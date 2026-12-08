@@ -533,3 +533,19 @@ a.row-main:hover .rec-v { color: var(--accent); }
 .names legend { padding: 0; margin-bottom: .5rem; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
 .names .check { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-height: var(--tap); font-size: .95rem; cursor: pointer; }
 .names .check input { width: 1.15rem; height: 1.15rem; flex: none; accent-color: var(--accent); }
+
+/* Análisis */
+.analisis-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; }
+.analisis-range .field { flex: 1 1 9rem; }
+.analisis-range .actions { flex: 0 0 auto; margin-top: 1.1rem; }
+.analisis-ex, .analisis-grid { font-size: .88rem; }
+.analisis-ex { min-width: 40rem; }
+td.cn, th.cn { text-align: right; padding-left: .6rem; white-space: nowrap; }
+.analisis-grid th[scope=row] { font: 600 .86rem/1.25 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); white-space: nowrap; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--paper); padding-right: .8rem; }
+.analisis-grid tr.tot th[scope=row], .analisis-grid tr.tot td { color: var(--ink-2); font-weight: 650; }
+.analisis-grid tr.tot:last-of-type td, .analisis-grid tr.tot:last-of-type th { border-bottom: 1px solid var(--rule); }
+.analisis-grid .empty { color: var(--muted); }
+.prog { white-space: nowrap; }
+.chg { font-weight: 650; }
+.chg.up { color: var(--ok); }
+.chg.down { color: var(--danger); }

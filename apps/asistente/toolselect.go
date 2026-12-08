@@ -18,7 +18,7 @@ const maxTools = 128
 // nombre de sus herramientas («pelis_lista» → «pelis») cuentan también.
 var appWords = map[string][]string{
 	"agenda":   {"agenda", "evento", "cita", "reunion", "calendario", "tarea", "recuerda", "recordatorio", "avisa", "correo", "email", "mail", "contacto", "telefono", "cumple", "rutina", "hoy", "manana", "semana", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo", "resumen", "hueco", "envio", "paquete", "pedido"},
-	"entreno":  {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "comida", "comido", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion"},
+	"entreno":  {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "comida", "comido", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion", "progres", "analisis", "volumen", "1rm", "plan"},
 	"compra":   {"compra", "lista", "super", "mercadona", "leche", "huevos", "pan", "comprar"},
 	"papeles":  {"papeles", "documento", "dni", "pasaporte", "carne", "nie", "tie", "itv", "seguro", "garantia", "contrato", "caduca", "vence", "renovar"},
 	"libros":   {"libro", "leyendo", "novela", "autor", "capitulo", "comic", "manga", "manhwa", "biblioteca", "isbn"},

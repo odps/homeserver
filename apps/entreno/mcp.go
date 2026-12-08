@@ -117,6 +117,7 @@ func exView(e exerciseLog, custom map[string]string) exerciseView {
 }
 
 func addTools(server *mcp.Server, svc *service) {
+	addAnalysisTool(server, svc)
 	mcp.AddTool(server, &mcp.Tool{Name: "entreno_registrar", Description: "Apunta ejercicios del gimnasio en la sesión de hoy (o de la fecha), en el formato de las notas de la persona. Lo interpreta el programa, no tú: pasa el texto tal cual lo dice o lo dicta. Devuelve lo apuntado y los nombres que no reconoce (pregúntale a cuál corresponden y usa entreno_alias)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in recordIn) (*mcp.CallToolResult, recordOut, error) {
 			who, err := identity(req)

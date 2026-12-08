@@ -85,6 +85,7 @@ type pageData struct {
 
 	// Progreso
 	Progress *progressPage
+	Analysis *analysisPage
 
 	// Comida: el día, buscar, Open Food Facts, los habituales y los objetivos
 	Nutri  *nutriPage
@@ -252,6 +253,8 @@ func (w *web) routes(mux *http.ServeMux) {
 	})))
 	mux.HandleFunc("GET /{$}", w.user(w.home))
 	mux.HandleFunc("GET /progreso", w.user(w.progressPage))
+	mux.HandleFunc("GET /analisis", w.user(w.analysisPage))
+	mux.HandleFunc("GET /analisis.csv", w.user(w.analysisCSV))
 	mux.HandleFunc("GET /apuntar", w.user(w.recordForm))
 	mux.HandleFunc("POST /apuntar", w.user(w.recordPost))
 	mux.HandleFunc("POST /alias", w.user(w.aliasPost))

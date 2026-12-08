@@ -1,0 +1,89 @@
+{{define "analisis.html"}}{{template "head" .}}
+{{$a := .Analysis}}
+<section class="hero compact">
+  <p class="eyebrow"><a href="{{.Base}}/progreso">Progreso</a></p>
+  <h1 class="date">Análisis</h1>
+  <div class="hero-meta">
+    <span>{{if $a.Range}}{{$a.Range}}{{else}}El desglose de un periodo, por semanas o por meses{{end}}</span>
+  </div>
+</section>
+
+<section class="group analisis-form">
+  <nav class="chips" aria-label="Periodos rápidos">{{range $a.Presets}}<a href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+  <form method="get" action="{{.Base}}/analisis" class="analisis-range">
+    <label class="field">Desde <input type="date" name="desde" value="{{$a.Desde}}" max="{{.Today}}"></label>
+    <label class="field">Hasta <input type="date" name="hasta" value="{{$a.Hasta}}" max="{{.Today}}"></label>
+    <label class="field">Agrupar
+      <select name="agrupar">
+        <option value=""{{if eq $a.By ""}} selected{{end}}>Automático</option>
+        <option value="semana"{{if eq $a.By "semana"}} selected{{end}}>Por semanas</option>
+        <option value="mes"{{if eq $a.By "mes"}} selected{{end}}>Por meses</option>
+      </select></label>
+    <div class="actions tight"><button class="btn primary">Ver</button></div>
+  </form>
+  {{with $a.Err}}<p class="toast error" role="alert">{{.}}</p>{{end}}
+</section>
+
+{{if not $a.Err}}{{if $a.Empty}}
+<section class="group">
+  <p class="quiet">No hay sesiones de gimnasio en este periodo. Prueba con otro más largo.</p>
+</section>
+{{else}}
+<section class="group">
+  <h2 class="label">Resumen</h2>
+  <dl class="stats">{{range $a.Cards}}
+    <div class="stat"><dt class="stat-k">{{.Label}}</dt><dd class="stat-v tnum">{{.Value}}</dd>{{with .Note}}<dd class="stat-s">{{.}}</dd>{{end}}{{if .Delta}}<dd class="stat-s chg{{if .Down}} down{{else}} up{{end}}">{{.Delta}}</dd>{{end}}</div>{{end}}
+  </dl>
+  <p class="quiet">El periodo anterior es uno igual de largo justo antes. Las series de trabajo son las que llevan al menos el 80 % de la carga más alta de ese ejercicio ese día (sin carga, todas); el volumen suma kg × repeticiones de esas series (con carga por lado, los dos lados).</p>
+</section>
+
+<section class="group">
+  <div class="group-head"><h2 class="label">Por ejercicio</h2>{{with $a.CSV}}<p class="more"><a href="{{.}}" download>Descargar CSV</a></p>{{end}}</div>
+  <div class="scroll">
+  <table class="history analisis-ex">
+    <thead><tr><th>Ejercicio</th><th class="cn">Sesiones</th><th class="cn">Series</th><th class="cn">Reps</th><th class="cn">Volumen</th><th class="cn">Mejor</th><th>Progresión</th></tr></thead>
+    <tbody>{{range $a.Rows}}
+      <tr>
+        <td>{{if .Key}}<a href="{{$.Base}}/ejercicio/{{.Key}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+        <td class="cn">{{.Sessions}}</td><td class="cn">{{.Sets}}</td><td class="cn">{{.Reps}}</td>
+        <td class="cn">{{.Volume}}</td><td class="cn">{{.Best}}</td>
+        <td class="prog">{{if .Change}}<span class="tnum">{{.First}} → {{.Last}}</span> <strong class="chg{{if .Up}} up{{end}}{{if .Down}} down{{end}}">{{.Change}}</strong><br><span class="stat-s">{{.FirstDay}} → {{.LastDay}}</span>{{else if .Last}}<span class="tnum">{{.Last}}</span> <span class="stat-s">una sola vez</span>{{end}}</td>
+      </tr>{{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="quiet">«Mejor» y «Progresión» usan el 1RM estimado (Epley, con el RIR); sin carga, las repeticiones de la mejor serie. La progresión compara la primera y la última sesión del periodo.</p>
+</section>
+
+<section class="group">
+  <h2 class="label">Por {{if eq $a.By "mes"}}mes{{else}}semana{{end}}</h2>
+  <div class="scroll">
+  <table class="history analisis-grid">
+    <thead><tr><th></th>{{range $a.Cols}}<th class="cn">{{.}}</th>{{end}}</tr></thead>
+    <tbody>
+      <tr class="tot"><th scope="row">Sesiones</th>{{range $a.Totals}}<td class="cn">{{.Sessions}}</td>{{end}}</tr>
+      <tr class="tot"><th scope="row">Series</th>{{range $a.Totals}}<td class="cn">{{.Sets}}</td>{{end}}</tr>
+      <tr class="tot"><th scope="row">Volumen (kg)</th>{{range $a.Totals}}<td class="cn">{{.Volume}}</td>{{end}}</tr>
+      {{range $a.Rows}}{{if .InMatrix}}<tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td class="cn">{{if .}}{{.}}{{else}}<span class="empty">·</span>{{end}}</td>{{end}}</tr>{{end}}{{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="quiet">En cada ejercicio, la mejor marca de cada {{if eq $a.By "mes"}}mes{{else}}semana{{end}} (1RM estimado o repeticiones); «·», no se hizo.{{if $a.More}} Salen los ejercicios más frecuentes; los otros {{$a.More}} están en la tabla de arriba y en el CSV.{{end}}</p>
+</section>
+
+{{with $a.Muscles}}
+<section class="group">
+  <h2 class="label">Series por grupo muscular</h2>
+  <div class="scroll">
+  <table class="history analisis-grid">
+    <thead><tr><th></th><th class="cn">Total</th><th class="cn">Por semana</th>{{range $a.Cols}}<th class="cn">{{.}}</th>{{end}}</tr></thead>
+    <tbody>{{range .}}
+      <tr><th scope="row">{{.Name}}</th><td class="cn">{{.Total}}</td><td class="cn">{{.PerWeek}}</td>{{range .Cells}}<td class="cn">{{if .}}{{.}}{{else}}<span class="empty">·</span>{{end}}</td>{{end}}</tr>{{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="quiet">Series de trabajo de los músculos principales de cada ejercicio, como en Progreso. Como referencia, se suelen recomendar de 10 a 20 por semana y grupo para ganar músculo.</p>
+</section>
+{{end}}
+{{end}}{{end}}
+{{template "foot" .}}{{end}}
