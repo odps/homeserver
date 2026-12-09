@@ -101,6 +101,9 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 // la ruta de cada app (para que una app instalada no salga de su ventana) y
 // nunca llegan a la app; el resto pasa por appAuth al proxy.
 func (g *gateway) appRoutes(w http.ResponseWriter, r *http.Request) {
+	if a, ok := g.apps[r.PathValue("app")]; ok && g.toSite(w, r, a) {
+		return
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/"+r.PathValue("app")+"/")
 	switch {
 	case rest == "_login" && r.Method == http.MethodGet:
@@ -138,7 +141,7 @@ func setAppCookie(w http.ResponseWriter, value string) {
 // instalada no salga de su ventana) o responde 401 a las peticiones de API.
 func (g *gateway) appDenied(w http.ResponseWriter, r *http.Request, app string) {
 	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
-		http.Redirect(w, r, "/"+app+"/_login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+		http.Redirect(w, r, appBase(r, app)+"/_login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer realm="homeserver"`)
@@ -147,6 +150,38 @@ func (g *gateway) appDenied(w http.ResponseWriter, r *http.Request, app string) 
 		w.Header().Add("WWW-Authenticate", `Basic realm="homeserver `+app+`", charset="UTF-8"`)
 	}
 	http.Error(w, "no autorizado", http.StatusUnauthorized)
+}
+
+// appBase es dónde están el login y la salida de la app: /<app>, o /_hs en
+// una app servida en su propio puerto (site.go).
+func appBase(r *http.Request, app string) string {
+	if isSite(r) {
+		return siteBase
+	}
+	return "/" + app
+}
+
+// loginData son los datos de la página de login de la app.
+func (g *gateway) loginData(r *http.Request, app, next string) map[string]any {
+	d := map[string]any{"App": app, "Title": g.appTitle(app), "Next": next, "Base": appBase(r, app),
+		"Icon": "/" + app + "/assets/icon.svg", "Manifest": "/" + app + "/manifest.webmanifest", "Static": "/static"}
+	if isSite(r) {
+		d["Icon"], d["Manifest"], d["Static"] = siteBase+"/static/icon.svg", "", siteBase+"/static"
+	}
+	return d
+}
+
+// nextFor es appNext, o en una app con su propio puerto cualquier ruta local
+// que no sea de la pasarela.
+func nextFor(r *http.Request, app, next string) string {
+	if isSite(r) {
+		next = safeNext(next)
+		if next == siteBase || strings.HasPrefix(next, siteBase+"/") {
+			return "/"
+		}
+		return next
+	}
+	return appNext(app, next)
 }
 
 // appNext solo admite rutas dentro de la misma app.
@@ -171,7 +206,7 @@ func (g *gateway) appLoginPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.render(w, "app-login.html", map[string]any{"App": app, "Title": g.appTitle(app), "Next": appNext(app, r.URL.Query().Get("next"))})
+	g.render(w, "app-login.html", g.loginData(r, app, nextFor(r, app, r.URL.Query().Get("next"))))
 }
 
 func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
@@ -183,10 +218,12 @@ func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	ip, now := clientIP(r), g.clock()
 	username := strings.ToLower(strings.TrimSpace(r.FormValue("username")))
-	next := appNext(app, r.FormValue("next"))
+	next := nextFor(r, app, r.FormValue("next"))
 	fail := func(status int, msg string) {
+		d := g.loginData(r, app, next)
+		d["Username"], d["Error"] = username, msg
 		w.WriteHeader(status)
-		g.render(w, "app-login.html", map[string]any{"App": app, "Title": g.appTitle(app), "Next": next, "Username": username, "Error": msg})
+		g.render(w, "app-login.html", d)
 	}
 	if !g.ipLimit.allowed(ip, now) || !g.globalLimit.allowed("*", now) || !g.userLimit.allowed(username, now) {
 		g.audit.add("app_login_bloqueado", ip, map[string]string{"app": app, "usuario": username})
@@ -225,7 +262,7 @@ func (g *gateway) appLogout(w http.ResponseWriter, r *http.Request) {
 		g.appSessions.revokeCookie(c.Value, g.clock())
 	}
 	http.SetCookie(w, &http.Cookie{Name: appCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, "/"+app+"/_login", http.StatusSeeOther)
+	http.Redirect(w, r, appBase(r, app)+"/_login", http.StatusSeeOther)
 }
 
 // La página de cuenta pasa por appAuth: solo la ve quien ya ha entrado.

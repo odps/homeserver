@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -24,6 +26,9 @@ func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string,
 	for _, a := range m.Apps {
 		if err := u.provision(ctx, a.Name); err != nil {
 			return nil, fmt.Errorf("aprovisionar %s: %w", a.Name, err)
+		}
+		if err := u.prepareDB(ctx, a); err != nil {
+			return nil, fmt.Errorf("base de datos de %s: %w", a.Name, err)
 		}
 		// Ficheros de la app (libros, imágenes…): fuera de las releases para
 		// que sobrevivan a los despliegues.
@@ -89,11 +94,40 @@ func (u *updater) provision(ctx context.Context, name string) error {
 	return err
 }
 
+// prepareDB crea las extensiones que la app necesita (su rol no puede) y, en
+// las apps de Node, pone su schema primero en el search_path de su rol: sus
+// consultas no siempre lo nombran. Idempotente.
+func (u *updater) prepareDB(ctx context.Context, a appSpec) error {
+	if len(a.Extensions) == 0 && a.Kind != kindNode {
+		return nil
+	}
+	conn, err := pgx.Connect(ctx, u.cfg.AdminDSN)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	for _, e := range a.Extensions {
+		if _, err := conn.Exec(ctx, fmt.Sprintf("CREATE EXTENSION IF NOT EXISTS %s WITH SCHEMA public", pgx.Identifier{e}.Sanitize())); err != nil {
+			return err
+		}
+	}
+	if a.Kind == kindNode {
+		role, schema := pgx.Identifier{"app_" + a.Name}.Sanitize(), pgx.Identifier{a.Name}.Sanitize()
+		if _, err := conn.Exec(ctx, fmt.Sprintf("ALTER ROLE %s SET search_path = %s, public", role, schema)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // writeService escribe el servicio runit de la app. Se reescribe en cada
 // despliegue por si cambia el puerto; devuelve si el script cambió.
 func (u *updater) writeService(a appSpec) (bool, error) {
 	dir := filepath.Join(u.cfg.SvDir, a.Name)
 	sh := filepath.Join(u.cfg.Prefix, "bin", "sh")
+	if a.Kind == kindNode {
+		return u.writeRun(dir, sh, u.nodeService(a, sh))
+	}
 	run := fmt.Sprintf(`#!%s
 # Generado por el updater de homeserver; no editar.
 exec 2>&1
@@ -104,6 +138,32 @@ export ADDR="127.0.0.1:%d"
 export DATA_DIR="%s"
 exec %s
 `, sh, u.path("env", a.Name+".env"), a.Port, u.path("data", a.Name), u.path("current", "bin", a.Name))
+	return u.writeRun(dir, sh, run)
+}
+
+// nodeService es el script de una app de Node: sus variables de apps.json,
+// luego las de env/<app>.env (que mandan), y node con su fichero.
+func (u *updater) nodeService(a appSpec, sh string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "#!%s\n# Generado por el updater de homeserver; no editar.\nexec 2>&1\n", sh)
+	fmt.Fprintf(&b, "export PREFIX=\"%s\"\nexport DATA_DIR=\"%s\"\nexport PORT=\"%d\" HOSTNAME=\"127.0.0.1\"\n",
+		u.cfg.Prefix, u.path("data", a.Name), a.Port)
+	b.WriteString("export NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 CHECKPOINT_DISABLE=1\n")
+	keys := make([]string, 0, len(a.Env))
+	for k := range a.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "export %s=\"%s\"\n", k, a.Env[k])
+	}
+	fmt.Fprintf(&b, "set -a\n. %s\nset +a\n", u.path("env", a.Name+".env"))
+	fmt.Fprintf(&b, "exec %s %s\n", filepath.Join(u.cfg.Prefix, "bin", "node"), u.path("current", a.Main))
+	return b.String()
+}
+
+// writeRun deja el script run y el de su log; dice si run cambió.
+func (u *updater) writeRun(dir, sh, run string) (bool, error) {
 	// svlogger de termux-services guarda el log en $PREFIX/var/log/sv/<servicio>.
 	logRun := fmt.Sprintf("#!%s\nexec %s \"$@\"\n", sh, filepath.Join(u.cfg.Prefix, "share", "termux-services", "svlogger"))
 

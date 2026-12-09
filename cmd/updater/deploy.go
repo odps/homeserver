@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -31,7 +32,27 @@ type manifest struct {
 type appSpec struct {
 	Name string `json:"name"`
 	Port int    `json:"port"`
+	// Kind: "" (Go, de este repo) o "node" (una app de Node.js de otro repo,
+	// Dossier: ver vendor.go y nodeService).
+	Kind   string      `json:"kind,omitempty"`
+	Vendor *vendorSpec `json:"vendor,omitempty"`
+	// Extensiones de PostgreSQL que la app necesita y su rol no puede crear
+	// (las crea el updater en public).
+	Extensions []string `json:"extensions,omitempty"`
+	// Solo para las de Node: el fichero que se ejecuta (dentro de la
+	// release) y las variables de entorno que llevan, que pueden usar
+	// ${PREFIX}, ${DATA_DIR} y ${PORT}. Las de env/<app>.env mandan sobre ellas.
+	Main string            `json:"main,omitempty"`
+	Env  map[string]string `json:"env,omitempty"`
 }
+
+const kindNode = "node"
+
+var (
+	validEnvKey   = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+	validEnvValue = regexp.MustCompile(`^[A-Za-z0-9 ._,:/=+@%{}$-]{0,256}$`)
+	validMain     = regexp.MustCompile(`^[a-z][a-z0-9_]*/[A-Za-z0-9._-]+\.m?js$`)
+)
 
 type updater struct {
 	cfg  config
@@ -109,6 +130,9 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 	if err != nil {
 		return err
 	}
+	if err := u.ensureVendors(ctx, m, r.Tag); err != nil {
+		return err
+	}
 	if _, err := u.ensureApps(ctx, m); err != nil {
 		return err
 	}
@@ -159,6 +183,9 @@ func (u *updater) reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := u.ensureVendors(ctx, m, tag); err != nil {
+		return err
+	}
 	changed, err := u.ensureApps(ctx, m)
 	if err != nil {
 		return err
@@ -187,6 +214,27 @@ func (u *updater) manifest(tag string) (manifest, error) {
 	for _, a := range m.Apps {
 		if !validName.MatchString(a.Name) || a.Port < 1024 || a.Port > 65535 {
 			return m, fmt.Errorf("apps.json de %s: app no válida %+v", tag, a)
+		}
+		if a.Kind != "" && a.Kind != kindNode || (a.Kind == kindNode) != (a.Vendor != nil) {
+			return m, fmt.Errorf("apps.json de %s: %s: tipo o paquete no válidos", tag, a.Name)
+		}
+		if a.Vendor != nil {
+			if err := a.Vendor.valid(); err != nil {
+				return m, fmt.Errorf("apps.json de %s: %s: %w", tag, a.Name, err)
+			}
+		}
+		if a.Kind == kindNode && !validMain.MatchString(a.Main) {
+			return m, fmt.Errorf("apps.json de %s: %s: main no válido %q", tag, a.Name, a.Main)
+		}
+		for k, v := range a.Env {
+			if !validEnvKey.MatchString(k) || !validEnvValue.MatchString(v) {
+				return m, fmt.Errorf("apps.json de %s: %s: variable no válida %q", tag, a.Name, k)
+			}
+		}
+		for _, e := range a.Extensions {
+			if !validName.MatchString(e) {
+				return m, fmt.Errorf("apps.json de %s: %s: extensión no válida %q", tag, a.Name, e)
+			}
 		}
 	}
 	for _, s := range m.Services {
@@ -235,14 +283,21 @@ func (u *updater) checkAll(ctx context.Context, m manifest, tag string) error {
 }
 
 // waitHealthy espera hasta 45 s a que /health responda 200 con la versión tag.
+// Las apps de Node (Dossier) tienen su propia comprobación, sin la versión del
+// homeserver, y tardan más en arrancar: migraciones, temas y Next.js.
 func (u *updater) waitHealthy(ctx context.Context, a appSpec, tag string) error {
 	url := fmt.Sprintf("http://127.0.0.1:%d/health", a.Port)
-	deadline := time.Now().Add(45 * time.Second)
+	wait := 45 * time.Second
+	if a.Kind == kindNode {
+		url = fmt.Sprintf("http://127.0.0.1:%d/api/health", a.Port)
+		wait = 4 * time.Minute
+	}
+	deadline := time.Now().Add(wait)
 	last := errors.New("sin respuesta")
 	for time.Now().Before(deadline) {
 		if h, err := getHealth(ctx, url); err != nil {
 			last = err
-		} else if h.Version != tag {
+		} else if a.Kind != kindNode && h.Version != tag {
 			last = fmt.Errorf("responde la versión %s", h.Version)
 		} else {
 			return nil
@@ -357,6 +412,7 @@ func (u *updater) prune() {
 		os.RemoveAll(u.path("releases", tags[0]))
 		tags = tags[1:]
 	}
+	u.pruneVendors()
 
 	dumps, _ := filepath.Glob(u.path("backups", "*.dump"))
 	slices.Sort(dumps)

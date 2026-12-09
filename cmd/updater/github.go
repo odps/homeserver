@@ -183,6 +183,19 @@ func extract(r io.Reader, dir string) error {
 			if err := os.MkdirAll(dst, 0o755); err != nil {
 				return err
 			}
+		case tar.TypeSymlink:
+			// Los paquetes de Next.js (Dossier) enlazan módulos dentro de sí
+			// mismos; un enlace que salga del paquete no se admite.
+			target := filepath.Join(filepath.Dir(hdr.Name), hdr.Linkname)
+			if filepath.IsAbs(hdr.Linkname) || !filepath.IsLocal(target) {
+				return fmt.Errorf("enlace no permitido en el paquete: %s -> %s", hdr.Name, hdr.Linkname)
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(hdr.Linkname, dst); err != nil {
+				return err
+			}
 		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 				return err

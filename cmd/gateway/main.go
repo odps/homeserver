@@ -127,6 +127,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")
 	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(apps), "totp", totp != nil)
 	go g.runAlerts(context.Background())
+	g.listenSites()
 	return g.listen(addr)
 }
 

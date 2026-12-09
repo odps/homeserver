@@ -39,6 +39,19 @@ type appSpec struct {
 	// largos a la app, para subir y descargar ficheros grandes con datos móviles.
 	MaxUploadMB int    `json:"max_upload_mb"`
 	Title       string `json:"title"`
+	// Site: la app se sirve entera en su propio puerto (site.go).
+	Site *siteSpec `json:"site,omitempty"`
+	// Kind "node": una app de otro repositorio (Dossier), con su propia
+	// comprobación de salud en /api/health.
+	Kind string `json:"kind,omitempty"`
+}
+
+// healthPath es dónde responde la app si está bien.
+func (a appSpec) healthPath() string {
+	if a.Kind == "node" {
+		return "/api/health"
+	}
+	return "/health"
 }
 
 const defaultUploadMB = 32
