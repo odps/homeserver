@@ -4,8 +4,9 @@
 // - Mis dispositivos se ven entre sí en todos los puertos (autogroup:self).
 // - El nodo público xperia-web (Tailscale userspace en Termux) va etiquetado
 //   como tag:web. Su netstack reenviaría al tailnet cualquier puerto local del
-//   móvil (PostgreSQL incluido), así que solo se permite el 443, que es la
-//   pasarela con login. Funnel no pasa por estas reglas.
+//   móvil (PostgreSQL incluido), así que solo se permiten el 443 y el 8443,
+//   que son la pasarela con login (el 8443, Dossier con su propio puerto).
+//   Funnel no pasa por estas reglas.
 // - Los nodos etiquetados no caducan.
 {
 	"tagOwners": {
@@ -14,7 +15,7 @@
 
 	"grants": [
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
-		{"src": ["autogroup:member"], "dst": ["tag:web"], "ip": ["tcp:443"]},
+		{"src": ["autogroup:member"], "dst": ["tag:web"], "ip": ["tcp:443", "tcp:8443"]},
 	],
 
 	"nodeAttrs": [
