@@ -14,28 +14,7 @@
     { "name": "coche", "port": 8112, "title": "Coche" },
     { "name": "habitos", "port": 8113, "title": "Hábitos" },
     { "name": "leer", "port": 8114, "title": "Leer después" },
-    { "name": "series", "port": 8115, "title": "Series y pelis" },
-    {
-      "name": "dossier", "port": 8116, "title": "Dossier",
-      "kind": "node", "main": "dossier/start.mjs",
-      "vendor": {
-        "repo": "odps/dossier", "tag": "xperia-v1.15.3.1", "asset": "dossier-termux.tar.gz",
-        "sha256": "368e988f304c25a642bdb26e6b52eac16e87348e4b849906c66b017c3bcd0500", "dir": "dossier"
-      },
-      "extensions": ["citext"],
-      "env": {
-        "DOSSIER_DATA_DIR": "${DATA_DIR}",
-        "DOSSIER_DB_SCHEMA": "dossier",
-        "DOSSIER_TRUST_PROXY_AUTH": "1",
-        "DOSSIER_TELEMETRY": "off",
-        "DOSSIER_JOBS_ARBEITSAGENTUR": "off",
-        "DOSSIER_CHROMIUM_PATH": "${PREFIX}/bin/chromium-browser",
-        "DOSSIER_CHROMIUM_ARGS": "--no-sandbox",
-        "NODE_OPTIONS": "--max-old-space-size=512"
-      },
-      "site": { "listen": "127.0.0.1:8099", "public_port": 8443 },
-      "max_upload_mb": 25
-    }
+    { "name": "series", "port": 8115, "title": "Series y pelis" }
   ],
   "services": ["netwatch", "gateway", "tailscale_web"]
 }
