@@ -118,6 +118,11 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 					resp.Header.Set("Location", local)
 				}
 			}
+			// La app decide su Cross-Origin-Opener-Policy cuando la manda (la
+			// ventana /fill de Dossier necesita su opener): sin esto saldrían dos.
+			if resp.Header.Get("Cross-Origin-Opener-Policy") != "" {
+				w.Header().Del("Cross-Origin-Opener-Policy")
+			}
 			if resp.Header.Get("Content-Security-Policy") == "" {
 				resp.Header.Set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 			}

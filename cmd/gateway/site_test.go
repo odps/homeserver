@@ -23,6 +23,9 @@ func TestSiteApp(t *testing.T) {
 			http.Redirect(w, r, "http://127.0.0.1:8116/welcome", http.StatusTemporaryRedirect)
 		case "/fuera":
 			http.Redirect(w, r, "https://ejemplo.com/a", http.StatusTemporaryRedirect)
+		case "/fill":
+			w.Header().Set("Cross-Origin-Opener-Policy", "unsafe-none")
+			io.WriteString(w, "fill")
 		default:
 			io.WriteString(w, "dossier:"+r.URL.Path)
 		}
@@ -80,6 +83,13 @@ func TestSiteApp(t *testing.T) {
 		resp, _ = c.Get(site.URL + path)
 		if resp.Header.Get("Location") != want {
 			t.Errorf("%s: Location %q, quería %q", path, resp.Header.Get("Location"), want)
+		}
+	}
+	// La Cross-Origin-Opener-Policy de la app manda sobre la de la pasarela.
+	for path, want := range map[string]string{"/fill": "unsafe-none", "/profile": "same-origin"} {
+		resp, _ = c.Get(site.URL + path)
+		if got := resp.Header.Values("Cross-Origin-Opener-Policy"); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: Cross-Origin-Opener-Policy %q, quería %q", path, got, want)
 		}
 	}
 	// Lo de la pasarela que no existe no llega a la app.
