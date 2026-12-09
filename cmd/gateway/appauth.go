@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"homeserver/platform/proxykey"
 )
 
 // Acceso a las apps con cuentas propias (sin 2FA) y sesiones largas. Es un
@@ -18,7 +20,8 @@ import (
 const appCookie = "__Host-hs_app"
 
 // Cabeceras que la pasarela fija para las apps. Las que mande el cliente se
-// borran siempre: las apps solo escuchan en 127.0.0.1 y confían en ellas.
+// borran siempre: las apps solo escuchan en 127.0.0.1 y confían en ellas si
+// llevan la clave de la pasarela (proxykey.go), que se pone al reenviar.
 var authHeaders = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role"}
 
 func setAuthHeaders(r *http.Request, user, name, role string) {
@@ -39,6 +42,7 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 		for _, h := range authHeaders {
 			r.Header.Del(h)
 		}
+		r.Header.Del(proxykey.Header)
 		// El manifiesto y los iconos son públicos: el navegador los pide sin
 		// cookies al instalar la app, y no revelan nada.
 		if r.Method == http.MethodGet && publicAsset(strings.TrimPrefix(r.URL.Path, "/"+app+"/")) {

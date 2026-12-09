@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 // Agenda: los avisos de vencimiento los manda la Agenda, como eventos de todo
@@ -65,6 +67,7 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []expiry) (a
 		return res, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	app.SignInternal(req)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return res, errNoAgenda

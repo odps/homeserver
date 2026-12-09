@@ -38,6 +38,7 @@ import (
 	"golang.org/x/term"
 
 	_ "homeserver/platform/netfix" // DNS en Android: los avisos salen a api.telegram.org
+	"homeserver/platform/proxykey"
 	"homeserver/platform/version"
 )
 
@@ -122,6 +123,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		log:          log,
 		srvDir:       srv,
 		alerts:       newAlerter(srv),
+		appKey:       newAppKey(filepath.Join(srv, "env", proxykey.File), log),
 		svDir:        env("SVDIR", filepath.Join(env("PREFIX", "/data/data/com.termux/files/usr"), "var", "service")),
 	}
 	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")

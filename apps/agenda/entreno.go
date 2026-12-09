@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/emersion/go-ical"
+
+	"homeserver/platform/app"
 )
 
 // Entreno: las rutinas de gimnasio con días fijos salen en el calendario de
@@ -199,6 +201,7 @@ func appToday(name, base string) func(ctx context.Context, owner string) ([]stri
 		body, _ := json.Marshal(map[string]string{"usuario": owner})
 		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/interno/hoy", strings.NewReader(string(body)))
 		req.Header.Set("Content-Type", "application/json")
+		app.SignInternal(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("%s no responde: %w", name, err)

@@ -63,6 +63,7 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []agendaRout
 		return res, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	app.SignInternal(req)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return res, errNoAgenda

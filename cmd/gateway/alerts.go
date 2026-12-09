@@ -429,6 +429,7 @@ func (g *gateway) alertNews(ctx context.Context, c alertsConfig, s *alertsState,
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/digest/texto?por_seccion=%d", app.Port, per), nil)
 	setAuthHeaders(req, c.User, u.Name, u.Role)
+	g.signApp(req.Header)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
@@ -535,6 +536,7 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/avisos", app.Port), nil)
 	setAuthHeaders(req, c.User, u.Name, u.Role)
+	g.signApp(req.Header)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
@@ -592,6 +594,7 @@ func (g *gateway) alertChapters(ctx context.Context, c alertsConfig, s *alertsSt
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/series", app.Port), nil)
 	setAuthHeaders(req, c.User, u.Name, u.Role)
+	g.signApp(req.Header)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		g.log.Warn("avisos: series", "err", err)

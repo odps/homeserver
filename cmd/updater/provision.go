@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"homeserver/platform/proxykey"
 )
 
 // validName limita los nombres de app a identificadores seguros para usarlos
@@ -23,6 +25,11 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 // escrito. Es idempotente. Devuelve las apps cuyo script de arranque cambió,
 // que hay que reiniciar para que lo apliquen.
 func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string, err error) {
+	// La clave de la pasarela va antes que los scripts, que la usan.
+	keyNew, err := u.ensureProxyKey()
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range m.Apps {
 		if err := u.provision(ctx, a.Name); err != nil {
 			return nil, fmt.Errorf("aprovisionar %s: %w", a.Name, err)
@@ -39,11 +46,29 @@ func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string,
 		if err != nil {
 			return nil, fmt.Errorf("servicio %s: %w", a.Name, err)
 		}
-		if c {
+		if c || keyNew {
 			changed = append(changed, a.Name)
 		}
 	}
 	return changed, nil
+}
+
+// proxyKeyPath es la clave compartida entre la pasarela y las apps
+// (platform/proxykey), con los demás secretos que crea el updater.
+func (u *updater) proxyKeyPath() string { return u.path("env", proxykey.File) }
+
+// ensureProxyKey crea la clave de la pasarela si falta (0600; una que ya
+// existe no se cambia). Dice si es nueva: entonces hay que reiniciar las apps
+// y la pasarela para que la lean.
+func (u *updater) ensureProxyKey() (bool, error) {
+	created, err := proxykey.Ensure(u.proxyKeyPath())
+	if err != nil {
+		return false, fmt.Errorf("clave de la pasarela: %w", err)
+	}
+	if created {
+		u.log.Info("clave de la pasarela creada", "fichero", u.proxyKeyPath())
+	}
+	return created, nil
 }
 
 // provision crea el rol app_<nombre> con una contraseña aleatoria y el schema
@@ -136,8 +161,9 @@ set -a
 set +a
 export ADDR="127.0.0.1:%d"
 export DATA_DIR="%s"
+export %s="%s"
 exec %s
-`, sh, u.path("env", a.Name+".env"), a.Port, u.path("data", a.Name), u.path("current", "bin", a.Name))
+`, sh, u.path("env", a.Name+".env"), a.Port, u.path("data", a.Name), proxykey.EnvFile, u.proxyKeyPath(), u.path("current", "bin", a.Name))
 	return u.writeRun(dir, sh, run)
 }
 
@@ -171,6 +197,9 @@ func (u *updater) nodeService(a appSpec, sh string) string {
 		}
 		b.WriteString("unset v\n")
 	}
+	// La clave de la pasarela, igual: leída con sed, nunca ejecutada ni
+	// escrita en el log. La app la compara con la cabecera X-HS-Proxy-Key.
+	fmt.Fprintf(&b, "v=$(sed -n '1p' \"%s\" 2>/dev/null); [ -n \"$v\" ] && export DOSSIER_PROXY_SECRET=\"$v\"\nunset v\n", u.proxyKeyPath())
 	fmt.Fprintf(&b, "set -a\n. %s\nset +a\n", u.path("env", a.Name+".env"))
 	fmt.Fprintf(&b, "exec %s %s\n", filepath.Join(u.cfg.Prefix, "bin", "node"), u.path("current", a.Main))
 	return b.String()

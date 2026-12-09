@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 // Tareas programadas: leer los feeds cada 30 minutos y preparar el digest de
@@ -198,6 +200,7 @@ func assistantSummarizer(base string) func(context.Context, string) (string, err
 		body, _ := json.Marshal(map[string]string{"prompt": prompt})
 		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/interno/resumir", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		app.SignInternal(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			return "", fmt.Errorf("el asistente no responde: %w", err)

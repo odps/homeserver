@@ -94,6 +94,7 @@ type gateway struct {
 	svDir        string
 	slowPhone    cached[phoneStatus]
 	alerts       *alerter         // avisos por Telegram; nil en los tests que no los usan
+	appKey       *appKey          // clave para las apps (proxykey.go); nil: no se manda
 	now          func() time.Time // sustituible en los tests
 }
 
@@ -398,6 +399,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			for _, h := range authHeaders {
 				pr.Out.Header.Set(h, r.Header.Get(h))
 			}
+			g.signApp(pr.Out.Header)
 			// Las credenciales de la pasarela no llegan a las apps.
 			pr.Out.Header.Del("Authorization")
 			removeCookie(pr.Out, cookieName)

@@ -7,6 +7,8 @@
 //	ADDR          dirección HTTP, por ejemplo "127.0.0.1:8101" (por defecto
 //	              127.0.0.1:8080): solo local, se accede por la pasarela
 //	DATA_DIR      carpeta para los ficheros de la app (la crea el updater)
+//	HS_PROXY_KEY_FILE  fichero con la clave de la pasarela (~/srv/env/proxy.key,
+//	              lo pone el updater): sin ella no se cree X-Auth-User (proxy.go)
 package app
 
 import (
@@ -72,6 +74,9 @@ func run(a App, log *slog.Logger) error {
 		addr = "127.0.0.1:8080"
 	}
 
+	key, mode := loadProxyKey(log)
+	proxyKey = key
+
 	pool, err := Connect(ctx, dsn, a.Name)
 	if err != nil {
 		return err
@@ -96,7 +101,7 @@ func run(a App, log *slog.Logger) error {
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	))
 
-	srv := &http.Server{Addr: addr, Handler: env.Mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: guard(key, mode, env.Mux), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("escuchando", "addr", addr, "version", version.Version)

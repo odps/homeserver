@@ -17,6 +17,7 @@
 //	releases/<tag>/   bin/, apps.json, VERSION
 //	current           enlace a la release activa
 //	env/<app>.env     DATABASE_URL de cada app (permisos 600)
+//	env/proxy.key     clave entre la pasarela y las apps (600, platform/proxykey)
 //	data/<app>/       ficheros de cada app (DATA_DIR)
 //	backups/          pg_dump antes de cada cambio de versión
 //	backups/copias/   copias completas cifradas para sacar del móvil (offsite.go)

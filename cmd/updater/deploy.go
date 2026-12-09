@@ -197,18 +197,27 @@ func (u *updater) reconcile(ctx context.Context) error {
 	if err := u.ensureVendors(ctx, m, tag); err != nil {
 		return err
 	}
+	keyNew, err := u.ensureProxyKey()
+	if err != nil {
+		return err
+	}
 	changed, err := u.ensureApps(ctx, m)
 	if err != nil {
 		return err
 	}
 	for _, a := range m.Apps {
 		cmd := "up"
-		if slices.Contains(changed, a.Name) {
+		if keyNew || slices.Contains(changed, a.Name) {
 			cmd = "restart"
 		}
 		if err := u.sv(ctx, cmd, a.Name); err != nil {
 			return err
 		}
+	}
+	if keyNew {
+		// Clave nueva (la primera vez, o porque se borró): la pasarela tiene
+		// que mandar la misma que acaban de leer las apps.
+		u.restartServices(ctx, m)
 	}
 	return u.checkAll(ctx, m, tag)
 }
@@ -282,6 +291,12 @@ func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) e
 			return err
 		}
 	}
+	u.restartServices(ctx, m)
+	return u.checkAll(ctx, m, tag)
+}
+
+// restartServices reinicia los servicios auxiliares que existen (la pasarela).
+func (u *updater) restartServices(ctx context.Context, m manifest) {
 	for _, s := range m.Services {
 		if _, err := os.Stat(filepath.Join(u.cfg.SvDir, s)); err != nil {
 			continue
@@ -290,7 +305,6 @@ func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) e
 			u.log.Error("reiniciar servicio auxiliar", "servicio", s, "err", err)
 		}
 	}
-	return u.checkAll(ctx, m, tag)
 }
 
 func (u *updater) checkAll(ctx context.Context, m manifest, tag string) error {

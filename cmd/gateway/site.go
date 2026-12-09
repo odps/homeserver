@@ -98,6 +98,7 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			for _, h := range authHeaders {
 				pr.Out.Header.Set(h, r.Header.Get(h))
 			}
+			g.signApp(pr.Out.Header)
 			pr.Out.Header.Del("Authorization")
 			removeCookie(pr.Out, cookieName)
 			removeCookie(pr.Out, appCookie)

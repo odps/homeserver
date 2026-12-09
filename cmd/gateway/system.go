@@ -45,6 +45,7 @@ func (g *gateway) appStatuses(ctx context.Context) []appStatus {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d%s", a.Port, a.healthPath()), nil)
+			g.signApp(req.Header)
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				st.Error = "no responde"

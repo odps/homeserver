@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 // assistantSummarizer pide el resumen al asistente (que tiene el modelo y sus
@@ -18,6 +20,7 @@ func assistantSummarizer(base string) func(context.Context, string) (string, err
 		body, _ := json.Marshal(map[string]string{"prompt": prompt})
 		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/interno/resumir", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		app.SignInternal(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			return "", fmt.Errorf("el asistente no responde: %w", err)

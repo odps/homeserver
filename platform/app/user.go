@@ -8,8 +8,9 @@ import (
 )
 
 // Identity es quién hace la petición, según las cabeceras que fija la
-// pasarela. Las apps solo escuchan en 127.0.0.1, así que nadie de fuera puede
-// fijarlas: la pasarela borra las que mande el cliente.
+// pasarela. Las apps solo escuchan en 127.0.0.1 y la pasarela borra las que
+// mande el cliente; además, como otras apps del móvil sí llegan a 127.0.0.1,
+// solo valen si traen la clave de la pasarela (proxy.go).
 type Identity struct {
 	User string // nombre de usuario; vacío si no hay
 	Name string // nombre visible
@@ -38,10 +39,11 @@ func UserFrom(h http.Header) Identity {
 func User(r *http.Request) Identity { return UserFrom(r.Header) }
 
 // Internal dice si la petición viene de otra app del propio servidor (desde
-// 127.0.0.1 y sin pasar por la pasarela, que siempre pone X-Forwarded-Prefix).
-// Lo usan las rutas /interno/… entre apps, que no llevan identidad.
+// 127.0.0.1, con la clave de la pasarela, que mandan con SignInternal, y sin
+// pasar por la pasarela, que siempre pone X-Forwarded-Prefix). Lo usan las
+// rutas /interno/… entre apps, que no llevan identidad.
 func Internal(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	ip := net.ParseIP(host)
-	return err == nil && ip != nil && ip.IsLoopback() && r.Header.Get("X-Forwarded-Prefix") == ""
+	return err == nil && ip != nil && ip.IsLoopback() && r.Header.Get("X-Forwarded-Prefix") == "" && !untrusted(r)
 }
