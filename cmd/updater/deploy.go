@@ -44,7 +44,18 @@ type appSpec struct {
 	// ${PREFIX}, ${DATA_DIR} y ${PORT}. Las de env/<app>.env mandan sobre ellas.
 	Main string            `json:"main,omitempty"`
 	Env  map[string]string `json:"env,omitempty"`
+	// EnvFrom toma variables de un fichero KEY=VALUE de otra app (Dossier usa
+	// la clave del modelo que el panel guarda para el asistente), sin copiarlas
+	// en ningún sitio: el script las lee al arrancar.
+	EnvFrom []envFrom `json:"env_from,omitempty"`
 }
+
+type envFrom struct {
+	File string            `json:"file"` // relativo a ~/srv: data/asistente/claves.env
+	Vars map[string]string `json:"vars"` // variable de la app → variable del fichero
+}
+
+var validEnvFile = regexp.MustCompile(`^data/[a-z][a-z0-9_]*/[a-z][a-z0-9_.-]*\.env$`)
 
 const kindNode = "node"
 
@@ -225,6 +236,16 @@ func (u *updater) manifest(tag string) (manifest, error) {
 		}
 		if a.Kind == kindNode && !validMain.MatchString(a.Main) {
 			return m, fmt.Errorf("apps.json de %s: %s: main no válido %q", tag, a.Name, a.Main)
+		}
+		for _, ef := range a.EnvFrom {
+			if a.Kind != kindNode || !validEnvFile.MatchString(ef.File) || len(ef.Vars) == 0 {
+				return m, fmt.Errorf("apps.json de %s: %s: env_from no válido %q", tag, a.Name, ef.File)
+			}
+			for k, v := range ef.Vars {
+				if !validEnvKey.MatchString(k) || !validEnvKey.MatchString(v) {
+					return m, fmt.Errorf("apps.json de %s: %s: variable no válida %q", tag, a.Name, k)
+				}
+			}
 		}
 		for k, v := range a.Env {
 			if !validEnvKey.MatchString(k) || !validEnvValue.MatchString(v) {

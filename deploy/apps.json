@@ -19,8 +19,8 @@
       "name": "dossier", "port": 8116, "title": "Dossier",
       "kind": "node", "main": "dossier/start.mjs",
       "vendor": {
-        "repo": "odps/dossier", "tag": "xperia-v1.15.3.2", "asset": "dossier-termux.tar.gz",
-        "sha256": "cda6a735302f0ab08b1aca06befeb1d6be9abaaf0e342e95a695b4607e6987d0", "dir": "dossier"
+        "repo": "odps/dossier", "tag": "xperia-v1.15.3.4", "asset": "dossier-termux.tar.gz",
+        "sha256": "8ffc2f34b4f0c0a3b128871725001b5d440a362f4a28c66dcf665a2656b1b186", "dir": "dossier"
       },
       "extensions": ["citext"],
       "env": {
@@ -31,8 +31,15 @@
         "DOSSIER_JOBS_ARBEITSAGENTUR": "off",
         "DOSSIER_CHROMIUM_PATH": "${PREFIX}/bin/chromium-browser",
         "DOSSIER_CHROMIUM_ARGS": "--no-sandbox",
-        "NODE_OPTIONS": "--max-old-space-size=512"
+        "NODE_OPTIONS": "--max-old-space-size=512",
+        "DOSSIER_AI_PROVIDER": "openai",
+        "DOSSIER_AI_MODEL": "gpt-5.4",
+        "DOSSIER_AI_REASONING_EFFORT": "high",
+        "DOSSIER_AI_TIMEOUT_SECONDS": "300"
       },
+      "env_from": [
+        { "file": "data/asistente/claves.env", "vars": { "DOSSIER_AI_URL": "LLM_BASE_URL", "DOSSIER_AI_KEY": "LLM_API_KEY" } }
+      ],
       "site": { "listen": "127.0.0.1:8099", "public_port": 8443 },
       "max_upload_mb": 25
     }

@@ -157,6 +157,20 @@ func (u *updater) nodeService(a appSpec, sh string) string {
 	for _, k := range keys {
 		fmt.Fprintf(&b, "export %s=\"%s\"\n", k, a.Env[k])
 	}
+	// Variables de otro fichero: se leen con sed (el valor no se ejecuta) y
+	// solo si está y tiene valor.
+	for _, ef := range a.EnvFrom {
+		file := u.path(filepath.FromSlash(ef.File))
+		dsts := make([]string, 0, len(ef.Vars))
+		for k := range ef.Vars {
+			dsts = append(dsts, k)
+		}
+		sort.Strings(dsts)
+		for _, k := range dsts {
+			fmt.Fprintf(&b, "v=$(sed -n 's/^%s=//p' \"%s\" 2>/dev/null | tail -n 1); [ -n \"$v\" ] && export %s=\"$v\"\n", ef.Vars[k], file, k)
+		}
+		b.WriteString("unset v\n")
+	}
 	fmt.Fprintf(&b, "set -a\n. %s\nset +a\n", u.path("env", a.Name+".env"))
 	fmt.Fprintf(&b, "exec %s %s\n", filepath.Join(u.cfg.Prefix, "bin", "node"), u.path("current", a.Main))
 	return b.String()

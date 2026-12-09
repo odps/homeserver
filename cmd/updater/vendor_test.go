@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -185,5 +187,47 @@ func TestExtractSymlinks(t *testing.T) {
 		if err := extract(bytes.NewReader(mk(bad)), filepath.Join(t.TempDir(), "y")); err == nil {
 			t.Errorf("acepta el enlace %q", bad)
 		}
+	}
+}
+
+// env_from lee las variables de otro fichero sin ejecutar su valor.
+func TestNodeServiceEnvFrom(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("sin sh con rutas de Unix")
+	}
+	dir := t.TempDir()
+	u := newUpdater(config{SrvDir: dir, Prefix: "/pfx"}, slog.New(slog.DiscardHandler))
+	os.MkdirAll(filepath.Join(dir, "data", "asistente"), 0o700)
+	key := "sk-a$b`touch PWNED`\"c'd"
+	os.WriteFile(filepath.Join(dir, "data", "asistente", "claves.env"),
+		[]byte("# Claves\nLLM_BASE_URL=https://recurso.openai.azure.com/openai/v1\nLLM_API_KEY="+key+"\n"), 0o600)
+	os.WriteFile(u.path("env", "dossier.env"), []byte("DATABASE_URL=x\n"), 0o600)
+	app := appSpec{Name: "dossier", Port: 8116, Kind: kindNode, Main: "dossier/start.mjs",
+		Env:     map[string]string{"DOSSIER_AI_MODEL": "gpt-5.4"},
+		EnvFrom: []envFrom{{File: "data/asistente/claves.env", Vars: map[string]string{"DOSSIER_AI_KEY": "LLM_API_KEY", "DOSSIER_AI_URL": "LLM_BASE_URL", "DOSSIER_NADA": "NO_EXISTE"}}}}
+	run := u.nodeService(app, sh)
+	// En lugar de arrancar node, enseña las variables.
+	run = run[:strings.LastIndex(run, "exec ")] + `printf '%s\n%s\n%s\n%s' "$DOSSIER_AI_KEY" "$DOSSIER_AI_URL" "${DOSSIER_NADA-sin}" "$DOSSIER_AI_MODEL"`
+	cmd := exec.Command(sh, "-c", run)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := key + "\nhttps://recurso.openai.azure.com/openai/v1\nsin\ngpt-5.4"
+	if string(out) != want {
+		t.Fatalf("variables:\n%q\nquería\n%q", out, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "PWNED")); err == nil {
+		t.Fatal("se ejecutó el valor de la clave")
+	}
+	// Un fichero fuera de data/ no se admite.
+	os.MkdirAll(filepath.Join(dir, "releases", "t"), 0o755)
+	os.WriteFile(filepath.Join(dir, "releases", "t", "apps.json"), []byte(`{"apps":[{"name":"x","port":8200,"kind":"node","main":"x/s.mjs",
+		"env_from":[{"file":"../../etc/passwd.env","vars":{"A":"B"}}],
+		"vendor":{"repo":"o/x","tag":"t","asset":"a.tgz","sha256":"`+strings.Repeat("a", 64)+`","dir":"x"}}]}`), 0o600)
+	if _, err := u.manifest("t"); err == nil {
+		t.Fatal("acepta un env_from fuera de data/")
 	}
 }
