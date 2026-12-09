@@ -153,7 +153,7 @@ func TestRepoManifest(t *testing.T) {
 			node++
 		}
 	}
-	if node > 1 {
+	if node != 1 {
 		t.Fatalf("apps de Node: %d", node)
 	}
 }
