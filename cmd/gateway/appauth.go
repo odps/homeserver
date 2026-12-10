@@ -105,7 +105,7 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 // la ruta de cada app (para que una app instalada no salga de su ventana) y
 // nunca llegan a la app; el resto pasa por appAuth al proxy.
 func (g *gateway) appRoutes(w http.ResponseWriter, r *http.Request) {
-	if a, ok := g.apps[r.PathValue("app")]; ok && g.toSite(w, r, a) {
+	if a, ok := g.apps[r.PathValue("app")]; ok && (g.siteMCP(w, r, a) || g.toSite(w, r, a)) {
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/"+r.PathValue("app")+"/")
