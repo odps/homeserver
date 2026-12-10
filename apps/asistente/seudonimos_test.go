@@ -58,6 +58,16 @@ func TestPseudonyms(t *testing.T) {
 		!strings.Contains(js, "«ENLACE_1»") || !strings.Contains(js, "Dentista") {
 		t.Fatalf("JSON: %s", js)
 	}
+	// El perfil de Dossier, con sus campos en inglés.
+	dj := p.hideJSON(ctx, `{"basics":{"name":"Ana","phone":"600 111 222","address":"Calle Luna 5, Sevilla","date_of_birth":"1991-02-03","linkedin":"https://linkedin.com/in/ana-x","city":"Sevilla"}}`)
+	for _, leak := range []string{"600 111 222", "Luna", "1991", "ana-x"} {
+		if strings.Contains(dj, leak) {
+			t.Fatalf("Dossier: %q en %s", leak, dj)
+		}
+	}
+	if !strings.Contains(dj, `"name":"Ana"`) || !strings.Contains(dj, `"city":"Sevilla"`) {
+		t.Fatalf("Dossier: %s", dj)
+	}
 	args := p.revealJSON(ctx, `{"destino":"«DIR_1:Madrid»","texto":"cita en DIR_1"}`)
 	if !strings.Contains(args, `"destino":"Calle Pez 3, 28013 Madrid"`) || !strings.Contains(args, "cita en Calle Pez 3") {
 		t.Fatalf("argumentos: %s", args)

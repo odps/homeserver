@@ -20,12 +20,17 @@ import (
 // cookie es del dominio, así que la sesión vale en los dos puertos. Lo suyo de
 // la pasarela va bajo /_hs/ (login, salida, estilos); todo lo demás pasa a la
 // app tal cual, con X-Auth-User como el resto.
+//
+// Su MCP, si lo tiene (site.mcp, /api/mcp en Dossier), se sirve además en
+// /<app>/mcp del puerto normal, como el de las demás apps: es donde lo busca
+// el asistente (apps/asistente/mcpclient.go), y no sigue redirecciones.
 
 const siteBase = "/_hs"
 
 type siteSpec struct {
-	Listen     string `json:"listen"`      // 127.0.0.1:8099
-	PublicPort int    `json:"public_port"` // 8443
+	Listen     string `json:"listen"`        // 127.0.0.1:8099
+	PublicPort int    `json:"public_port"`   // 8443
+	MCP        string `json:"mcp,omitempty"` // /api/mcp: la ruta del MCP de la app
 }
 
 type siteKey struct{}
@@ -156,6 +161,25 @@ func (g *gateway) listenSites() {
 			}
 		}()
 	}
+}
+
+// siteMCP atiende /<app>/mcp del puerto normal para una app con su propio
+// puerto: pasa por appAuth (token o sesión de una cuenta con la app) y llega
+// a la ruta del MCP de la app como por su puerto propio, con la identidad y
+// la clave de la pasarela y sin la cabecera Authorization.
+func (g *gateway) siteMCP(w http.ResponseWriter, r *http.Request, a appSpec) bool {
+	if a.Site == nil || a.Site.MCP == "" || r.URL.Path != "/"+a.Name+"/mcp" {
+		return false
+	}
+	g.appAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Una herramienta puede tardar (una búsqueda de empleo): plazos de la app.
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+		rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
+		r.URL.Path, r.URL.RawPath = a.Site.MCP, ""
+		g.siteProxy(w, r)
+	})).ServeHTTP(w, r)
+	return true
 }
 
 // toSite manda /<app>/… del puerto normal a la dirección propia de la app.

@@ -35,6 +35,9 @@ var piiFields = map[string]string{
 	"telefono": "TEL", "telefonos": "TEL", "correos": "EMAIL", "correo": "EMAIL", "email": "EMAIL",
 	"mapa": "ENLACE", "ruta": "ENLACE", "cumpleanos": "CUMPLE",
 	"numero": "DOC", // números de documento (papeles) y de seguimiento (envíos)
+	// Dossier (MCP en inglés): el contacto del perfil y de sus referencias.
+	"phone": "TEL", "address": "DIR", "date_of_birth": "CUMPLE",
+	"linkedin": "ENLACE", "website": "ENLACE", "github_url": "ENLACE", "portfolio_url": "ENLACE",
 }
 
 var (

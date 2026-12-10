@@ -72,3 +72,32 @@ func TestPickTools(t *testing.T) {
 		t.Fatalf("pocas: %d", len(got))
 	}
 }
+
+// Dossier trae muchas herramientas (unas 50): entra entera cuando se habla
+// de empleo, del currículum o del perfil, y si no, cede el sitio a las demás.
+func TestPickToolsDossier(t *testing.T) {
+	var all []tool
+	all = append(all, fakeTools("", "notas", 14)...)
+	all = append(all, fakeTools("agenda", "agenda", 30)...)
+	all = append(all, fakeTools("entreno", "entreno", 20)...)
+	all = append(all, fakeTools("compra", "compra", 6)...)
+	all = append(all, fakeTools("papeles", "papeles", 6)...)
+	all = append(all, fakeTools("gastos", "gastos", 6)...)
+	all = append(all, fakeTools("libros", "libros", 12)...)
+	all = append(all, fakeTools("dossier", "dossier", 45)...)
+	// Las de upstream empiezan por un verbo en inglés, que no cuenta como clave.
+	for _, prefix := range []string{"list", "get", "set", "search"} {
+		all = append(all, fakeTools("dossier", prefix, 1)...)
+	}
+	if len(all) <= maxTools {
+		t.Fatalf("el caso de prueba debe pasar del máximo: %d", len(all))
+	}
+	for _, text := range []string{"Actualiza mi currículum con el puesto nuevo", "¿Qué pone mi perfil de LinkedIn?", "Sube mi salario esperado a 45.000", "Cambia el modelo de Dossier"} {
+		if c := count(pickTools(all, text, nil)); c["dossier"] != 49 {
+			t.Errorf("%q: %v", text, c)
+		}
+	}
+	if c := count(pickTools(all, "Apunta leche en la lista de la compra", nil)); c["dossier"] != 0 || c["compra"] != 6 {
+		t.Errorf("compra: %v", c)
+	}
+}

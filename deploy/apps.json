@@ -40,7 +40,7 @@
       "env_from": [
         { "file": "data/asistente/claves.env", "vars": { "DOSSIER_AI_URL": "LLM_BASE_URL", "DOSSIER_AI_KEY": "LLM_API_KEY" } }
       ],
-      "site": { "listen": "127.0.0.1:8099", "public_port": 8443 },
+      "site": { "listen": "127.0.0.1:8099", "public_port": 8443, "mcp": "/api/mcp" },
       "max_upload_mb": 25
     }
   ],

@@ -30,10 +30,17 @@ var appWords = map[string][]string{
 	"habitos":  {"habito", "racha", "diario", "animo", "energia", "dormido", "sueno", "medita", "vasos", "hecho"},
 	"leer":     {"leer", "articulo", "enlace", "link", "http", "https", "www", "guarda"},
 	"series":   {"serie", "episodio", "temporada", "capitulo", "peli", "pelicula", "juego", "juegos", "estreno", "netflix", "hbo", "visto", "ver"},
+	// Dossier: la búsqueda de empleo, el currículum, el perfil y sus ajustes.
+	"dossier": {"dossier", "curriculum", "cv", "perfil", "empleo", "trabajo", "candidatura", "oferta", "vacante", "entrevista", "linkedin", "salario", "sueldo", "puesto", "experiencia", "aptitud", "habilidad", "certificac", "portafolio", "preaviso", "reclutador", "recruiter", "headhunter", "portal"},
 }
 
 // appOrder es el orden de reserva cuando no hay pistas: de más a menos usada.
-var appOrder = []string{"agenda", "entreno", "compra", "papeles", "gastos", "habitos", "cartera", "casa", "coche", "series", "leer", "libros", "noticias"}
+var appOrder = []string{"agenda", "entreno", "compra", "papeles", "gastos", "habitos", "cartera", "casa", "coche", "series", "leer", "libros", "noticias", "dossier"}
+
+// verbPrefixes son comienzos de herramientas en inglés que no dicen de qué
+// app son (las de Dossier de upstream: «list_applications», «get_profile»…)
+// y que, como claves, harían que «lista» o «seta» trajeran la app.
+var verbPrefixes = map[string]bool{"get": true, "list": true, "set": true, "save": true, "search": true, "more": true, "update": true, "draft": true, "check": true, "add": true, "delete": true}
 
 var reUsedTools = regexp.MustCompile(`\[Herramientas:([^\]\n]*)\]`)
 
@@ -68,7 +75,7 @@ func pickTools(tools []tool, text string, recent []string) []tool {
 	for _, app := range apps {
 		keys := append([]string{app}, appWords[app]...)
 		for _, t := range byApp[app] {
-			if p, _, ok := strings.Cut(t.def.Function.Name, "_"); ok && len(p) >= 3 {
+			if p, _, ok := strings.Cut(t.def.Function.Name, "_"); ok && len(p) >= 3 && !verbPrefixes[p] {
 				keys = append(keys, p)
 			}
 		}
