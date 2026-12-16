@@ -243,7 +243,11 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		g.alertCartera(ctx, c, add)
 		for _, a := range noticeApps {
 			if c.appOn(a.Name) {
-				g.alertApp(ctx, c, a.Name, linkTo(c, a.Name), add)
+				text := linkTo(c, a.Name)
+				if a.OwnLink {
+					text = func(n appNotice) string { return n.Text }
+				}
+				g.alertApp(ctx, c, a.Name, text, add)
 			}
 		}
 		if now.Sub(a.chaptersAt) >= 10*time.Minute {
@@ -481,18 +485,21 @@ func (g *gateway) alertCartera(ctx context.Context, c alertsConfig, add func(kin
 }
 
 // noticeApp es una app cuyos avisos (GET /api/avisos) se reenvían tal cual,
-// con el enlace a ella, y se encienden o apagan en Avisos.
+// con el enlace a ella, y se encienden o apagan en Avisos. OwnLink: la app ya
+// pone su enlace en el texto (Dossier, que va en su propio puerto).
 type noticeApp struct {
 	Name, Title, Desc string
+	OwnLink           bool
 }
 
 var noticeApps = []noticeApp{
-	{"gastos", "Gastos", "Cobros de suscripciones que se acercan y presupuestos superados"},
-	{"casa", "Casa", "Mantenimiento de la casa y, si lo activas en la app, el precio de la luz"},
-	{"coche", "Coche", "Mantenimiento del coche por fecha o por kilómetros"},
-	{"habitos", "Hábitos", "Recordatorios de los hábitos que aún no has hecho"},
-	{"leer", "Leer después", "Recordatorios de lo que tienes pendiente de leer, si los activas en la app"},
-	{"series", "Series y pelis", "Episodios nuevos y estrenos de temporada de las series que sigues"},
+	{"gastos", "Gastos", "Cobros de suscripciones que se acercan y presupuestos superados", false},
+	{"casa", "Casa", "Mantenimiento de la casa y, si lo activas en la app, el precio de la luz", false},
+	{"coche", "Coche", "Mantenimiento del coche por fecha o por kilómetros", false},
+	{"habitos", "Hábitos", "Recordatorios de los hábitos que aún no has hecho", false},
+	{"leer", "Leer después", "Recordatorios de lo que tienes pendiente de leer, si los activas en la app", false},
+	{"dossier", "Dossier", "Ofertas nuevas del agente, respuestas, entrevistas y seguimientos de candidaturas", true},
+	{"series", "Series y pelis", "Episodios nuevos y estrenos de temporada de las series que sigues", false},
 }
 
 // appOn dice si los avisos de una app de noticeApps están encendidos.

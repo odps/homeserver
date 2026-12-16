@@ -576,6 +576,43 @@ func TestNoticeAppsAlert(t *testing.T) {
 	}
 }
 
+// Dossier pone su propio enlace (va en su puerto): el aviso sale tal cual.
+func TestNoticeAppOwnLink(t *testing.T) {
+	h := newHarness(t)
+	g := h.g
+	bot := &fakeBot{}
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m tgMessage
+		json.NewDecoder(r.Body).Decode(&m)
+		bot.mu.Lock()
+		bot.sent = append(bot.sent, m)
+		bot.mu.Unlock()
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer tg.Close()
+	g.alerts.telegramAPI = tg.URL
+	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
+	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/avisos" || r.Header.Get("X-Auth-User") != "ana" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`[{"tipo":"draft.ready","texto":"A draft is ready\nhttps://srv.example:8443/applications/1"}]`))
+	}))
+	defer srv.Close()
+	g.apps = map[string]appSpec{"dossier": {Name: "dossier", Port: portOf(t, srv)}}
+	g.users.create("ana", "Ana", []string{"dossier"}, "usuario")
+	c := defaultAlerts()
+	c.User, c.PublicURL, c.QuietFrom, c.QuietTo = "ana", "https://srv.example", "", ""
+	c.Apps.On, c.News.On = false, false
+	g.alerts.saveConfig(c)
+	g.checkAlerts(context.Background(), time.Date(2026, 12, 16, 12, 0, 0, 0, madrid))
+	if got := bot.take(); len(got) != 1 || got[0].Text != "A draft is ready\nhttps://srv.example:8443/applications/1" {
+		t.Fatalf("dossier: %+v", got)
+	}
+}
+
 // El resumen de la mañana lleva sus títulos en negrita (posiciones UTF-16:
 // los emojis cuentan 2); un aviso de un solo bloque, sin formato.
 func TestHeadings(t *testing.T) {
