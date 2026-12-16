@@ -18,7 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        # Copia oficial en ECR Public: Docker Hub rechaza a veces las descargas anónimas.
+        image: public.ecr.aws/docker/library/postgres:18
         env:
           POSTGRES_PASSWORD: test
         ports: ["5432:5432"]
