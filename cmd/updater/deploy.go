@@ -208,7 +208,7 @@ func (u *updater) reconcile(ctx context.Context) error {
 	for _, a := range m.Apps {
 		cmd := "up"
 		if keyNew || slices.Contains(changed, a.Name) {
-			cmd = "restart"
+			cmd = "force-restart"
 		}
 		if err := u.sv(ctx, cmd, a.Name); err != nil {
 			return err
@@ -286,8 +286,11 @@ func (u *updater) switchTo(tag string) error {
 }
 
 func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) error {
+	// force-restart: una app que no se para con TERM en 7 s (Next.js espera a
+	// que se cierren las conexiones abiertas, como el stream de un cliente MCP)
+	// recibe KILL, en vez de dejar la release a medias y descartarla.
 	for _, a := range m.Apps {
-		if err := u.sv(ctx, "restart", a.Name); err != nil {
+		if err := u.sv(ctx, "force-restart", a.Name); err != nil {
 			return err
 		}
 	}
