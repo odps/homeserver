@@ -19,8 +19,8 @@
       "name": "dossier", "port": 8116, "title": "Dossier",
       "kind": "node", "main": "dossier/start.mjs",
       "vendor": {
-        "repo": "odps/dossier", "tag": "xperia-v1.15.3.10", "asset": "dossier-termux.tar.gz",
-        "sha256": "c5479d52bad118f01d503b50dafcd7b717d1df6a79127a75a462046c0fb82f18", "dir": "dossier"
+        "repo": "odps/dossier", "tag": "xperia-v1.15.3.11", "asset": "dossier-termux.tar.gz",
+        "sha256": "a9aeac65bde21936688c69c3730d2ec9d821223ed5c33dbd7310def2e3b5c751", "dir": "dossier"
       },
       "extensions": ["citext"],
       "env": {
