@@ -22,8 +22,8 @@ func (a *api) catalogRoutes(mux *http.ServeMux) {
 
 func (a *api) catalogFail(w http.ResponseWriter, err error) {
 	if errors.Is(err, errUpstream) {
-		a.log.Warn("catálogo", "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": errUpstream.Error()})
+		a.log.Warn("catálogo", "err", reason(err))
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": upstreamText(err)})
 		return
 	}
 	a.fail(w, err)
@@ -111,7 +111,7 @@ func (a *api) importBook(ctx context.Context, who app.Identity, source, id, visi
 	up, err := a.files.receive(resp.Body, maxBookBytes)
 	resp.Body.Close()
 	if err != nil {
-		return Book{}, false, bad("%s", err)
+		return Book{}, false, err
 	}
 	defer func() {
 		if up != nil {
@@ -183,7 +183,8 @@ func (a *api) importBook(ctx context.Context, who app.Identity, source, id, visi
 	if err != nil {
 		return Book{}, false, err
 	}
-	a.log.Info("libro importado", "id", newID, "usuario", who.User, "fuente", src, "titulo", b.Title, "bytes", b.Size)
+	// Sin el id de la fuente: en Wikisource e Internet Archive es el título.
+	a.log.Info("libro importado", "id", newID, "usuario", who.User, "fuente", source, "bytes", b.Size)
 	a.queueMeta(newID)
 	return saved, false, nil
 }

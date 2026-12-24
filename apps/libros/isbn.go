@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -243,7 +242,7 @@ func (a *api) isbnLookup(w http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		a.catalogFail(w, err)
 		return
 	}
 	// Con referencia a la portada, como los resultados por título.
@@ -252,6 +251,16 @@ func (a *api) isbnLookup(w http.ResponseWriter, r *http.Request, who app.Identit
 		out.Ref = a.catalog.rememberCover(info.coverURL)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// coverFail responde cuando no se ha podido traer una portada de fuera.
+func (a *api) coverFail(w http.ResponseWriter, err error) {
+	if errors.As(err, new(badRequest)) {
+		a.fail(w, err)
+		return
+	}
+	a.log.Warn("descargar portada", "err", reason(err))
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "no se pudo descargar la portada"})
 }
 
 // putCover cambia la portada: una imagen en el cuerpo, o ?isbn= para usar la
@@ -275,7 +284,7 @@ func (a *api) putCover(w http.ResponseWriter, r *http.Request, who app.Identity)
 			return
 		}
 		if data, _, err = a.catalog.fetchImage(r.Context(), u); err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("no se pudo descargar la portada: %s", err)})
+			a.coverFail(w, err)
 			return
 		}
 	} else if q := r.URL.Query().Get("isbn"); q != "" {
@@ -290,7 +299,7 @@ func (a *api) putCover(w http.ResponseWriter, r *http.Request, who app.Identity)
 			return
 		}
 		if data, _, err = a.catalog.fetchImage(r.Context(), info.coverURL); err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("no se pudo descargar la portada: %s", err)})
+			a.coverFail(w, err)
 			return
 		}
 	} else {

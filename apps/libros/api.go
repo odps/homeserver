@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"homeserver/platform/app"
 )
@@ -71,7 +70,7 @@ func (a *api) user(h handler) http.HandlerFunc {
 		if who.IsAdmin() {
 			a.legacy.Do(func() {
 				if n, err := a.store.claimLegacy(r.Context(), who); err != nil {
-					a.log.Error("asignar datos anteriores", "err", err)
+					a.log.Error("asignar datos anteriores", "err", reason(err))
 				} else if n > 0 {
 					a.log.Info("datos anteriores asignados", "usuario", who.User, "libros", n)
 				}
@@ -97,7 +96,7 @@ func (a *api) fail(w http.ResponseWriter, err error) {
 	case errors.As(err, new(badRequest)):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	default:
-		a.log.Error("libros", "err", err)
+		a.log.Error("libros", "err", reason(err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "error interno"})
 	}
 }
@@ -193,9 +192,12 @@ var visibilities = map[string]bool{"privado": true, "compartido": true}
 func clean(s string, max int) string {
 	s = strings.TrimSpace(strings.ToValidUTF8(s, ""))
 	s = strings.Join(strings.Fields(s), " ")
-	for utf8.RuneCountInString(s) > max {
-		_, size := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-size]
+	n := 0
+	for i := range s { // una sola pasada: la descripción de un EPUB puede medir 1 MB
+		if n == max {
+			return s[:i]
+		}
+		n++
 	}
 	return s
 }
@@ -245,7 +247,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, who app.Identity) {
 			break
 		}
 		if err != nil {
-			a.fail(w, bad("formulario incompleto: %s", err))
+			a.fail(w, bad("formulario incompleto"))
 			return
 		}
 		switch part.FormName() {
@@ -266,7 +268,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, who app.Identity) {
 			}
 			fileName = filepath.Base(part.FileName())
 			if up, err = a.files.receive(part, maxBookBytes); err != nil {
-				a.fail(w, bad("%s", err))
+				a.fail(w, err)
 				return
 			}
 		}
@@ -321,7 +323,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, who app.Identity) {
 		a.fail(w, err)
 		return
 	}
-	a.log.Info("libro añadido", "id", id, "usuario", who.User, "titulo", b.Title, "formato", format, "visibilidad", visibility, "bytes", b.Size)
+	a.log.Info("libro añadido", "id", id, "usuario", who.User, "formato", format, "visibilidad", visibility, "bytes", b.Size)
 	a.queueMeta(id)
 	writeJSON(w, http.StatusCreated, map[string]any{"book": saved, "duplicate": false})
 }
@@ -447,7 +449,7 @@ func (a *api) remove(w http.ResponseWriter, r *http.Request, who app.Identity) {
 		return
 	}
 	a.removeFileIfUnused(r.Context(), b)
-	a.log.Info("libro borrado", "id", b.ID, "usuario", who.User, "titulo", b.Title)
+	a.log.Info("libro borrado", "id", b.ID, "usuario", who.User)
 	w.WriteHeader(http.StatusNoContent)
 }
 

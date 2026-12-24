@@ -1,9 +1,7 @@
 package main
 
 import (
-	"archive/zip"
 	"encoding/xml"
-	"io"
 	"path"
 	"strings"
 )
@@ -51,36 +49,22 @@ type opfPackage struct {
 // readEPUBMeta devuelve lo que pueda leer; un EPUB raro no es un error.
 func readEPUBMeta(file string) epubMeta {
 	var m epubMeta
-	z, err := zip.OpenReader(file)
+	z, err := openBookZip(file)
 	if err != nil {
 		return m
 	}
 	defer z.Close()
-	read := func(name string, max int64) []byte {
-		for _, f := range z.File {
-			if f.Name == name {
-				rc, err := f.Open()
-				if err != nil {
-					return nil
-				}
-				defer rc.Close()
-				b, _ := io.ReadAll(io.LimitReader(rc, max))
-				return b
-			}
-		}
-		return nil
-	}
 	var container struct {
 		Rootfiles []struct {
 			FullPath string `xml:"full-path,attr"`
 		} `xml:"rootfiles>rootfile"`
 	}
-	if xml.Unmarshal(read("META-INF/container.xml", 64<<10), &container) != nil || len(container.Rootfiles) == 0 {
+	if xml.Unmarshal(z.read("META-INF/container.xml", 64<<10), &container) != nil || len(container.Rootfiles) == 0 {
 		return m
 	}
 	opfPath := container.Rootfiles[0].FullPath
 	var opf opfPackage
-	if xml.Unmarshal(read(opfPath, 1<<20), &opf) != nil {
+	if xml.Unmarshal(z.read(opfPath, 1<<20), &opf) != nil {
 		return m
 	}
 	md := opf.Metadata
@@ -110,7 +94,7 @@ func readEPUBMeta(file string) epubMeta {
 	for _, it := range opf.Manifest.Items {
 		if strings.Contains(it.Properties, "cover-image") || (coverID != "" && it.ID == coverID) {
 			if strings.HasPrefix(it.MediaType, "image/") {
-				m.cover = read(path.Join(path.Dir(opfPath), it.Href), maxCoverBytes)
+				m.cover = z.read(path.Join(path.Dir(opfPath), it.Href), maxCoverBytes)
 				break
 			}
 		}

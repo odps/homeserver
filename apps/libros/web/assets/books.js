@@ -468,6 +468,7 @@ function openUpload() {
     h('header', {}, h('h2', {}, 'Añadir libros'),
       h('button', { class: 'icon-btn', 'aria-label': 'Cerrar', onclick: () => { dlg.close(); if (added) reshow() } }, icon('close'))),
     h('label', {}, 'Quién verá los libros que subas', visibility),
+    h('p', { class: 'meta' }, 'A los compartidos se les buscan solos en internet los datos que falten. A los que solo ves tú, no: puedes buscarlos desde «Editar datos y portada».'),
     drop, input, queue))
   dlg.onclose = () => { if (added) reshow(); dlg.onclose = null }
   dlg.showModal()

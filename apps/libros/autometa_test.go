@@ -60,6 +60,7 @@ func TestAutofill(t *testing.T) {
 	upload := func(name string, meta map[string]any) Book {
 		t.Helper()
 		epub := zipBytes(t, map[string]string{"mimetype": "application/epub+zip", "META-INF/container.xml": "<c/>", "x": name})
+		meta["visibility"] = "compartido" // los privados no se buscan solos
 		status, out := h.upload(t, name, epub, meta)
 		if status != http.StatusCreated {
 			t.Fatalf("subida: %d %s", status, out["error"])

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
-	_ "image/png" // portadas de Flame
 	"io"
 	"log/slog"
 	"net/http"
@@ -346,7 +345,7 @@ func (sv *seriesService) search(ctx context.Context, who app.Identity, source st
 				notice = errBlocked.Error()
 			}
 			failed = append(failed, names[i])
-			sv.log.Warn("buscar series", "fuente", names[i], "err", errs[i])
+			sv.log.Warn("buscar series", "fuente", names[i], "err", reason(errs[i]))
 		}
 		more = more || mores[i]
 	}
@@ -405,16 +404,16 @@ func (sv *seriesService) watch(ctx context.Context, every time.Duration) {
 	for {
 		list, err := sv.store.stale(ctx, every)
 		if err != nil {
-			sv.log.Error("series pendientes de comprobar", "err", err)
+			sv.log.Error("series pendientes de comprobar", "err", reason(err))
 		}
 		for _, s := range list {
 			rctx, cancel := context.WithTimeout(ctx, time.Minute)
 			_, added, err := sv.refresh(rctx, s.Source, s.SourceID)
 			cancel()
 			if err != nil {
-				sv.log.Warn("comprobar serie", "serie", s.Title, "err", err)
+				sv.log.Warn("comprobar serie", "id", s.ID, "fuente", s.Source, "err", reason(err))
 			} else if added > 0 {
-				sv.log.Info("capítulos nuevos", "serie", s.Title, "nuevos", added)
+				sv.log.Info("capítulos nuevos", "id", s.ID, "fuente", s.Source, "nuevos", added)
 			}
 			select {
 			case <-ctx.Done():
@@ -470,7 +469,8 @@ func (a *api) seriesSearch(w http.ResponseWriter, r *http.Request, who app.Ident
 // upstreamFail distingue los errores de la web de origen de los nuestros.
 func (a *api) upstreamFail(w http.ResponseWriter, err error) {
 	if errors.Is(err, errUpstream) {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		a.log.Warn("web de cómics", "err", reason(err))
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": upstreamText(err)})
 		return
 	}
 	if errors.Is(err, errNotFound) {
@@ -500,7 +500,7 @@ func (a *api) seriesFollow(w http.ResponseWriter, r *http.Request, who app.Ident
 		a.fail(w, err)
 		return
 	}
-	a.log.Info("serie seguida", "usuario", who.User, "fuente", in.Source, "id", in.ID)
+	a.log.Info("serie seguida", "usuario", who.User, "fuente", in.Source, "id", id)
 	a.seriesDetail(w, r, who, id)
 }
 
@@ -522,7 +522,7 @@ func (a *api) seriesGet(w http.ResponseWriter, r *http.Request, who app.Identity
 	if s.CheckedAt == nil || time.Since(*s.CheckedAt) > 15*time.Minute {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		if _, _, err := a.series.refresh(ctx, s.Source, s.SourceID); err != nil {
-			a.log.Warn("comprobar serie", "serie", s.Title, "err", err)
+			a.log.Warn("comprobar serie", "id", s.ID, "fuente", s.Source, "err", reason(err))
 		}
 		cancel()
 	}
@@ -698,15 +698,23 @@ func (cc *coverCache) fetch(ctx context.Context, rawURL string) ([]byte, error) 
 // shrinkImage reduce una imagen a ese ancho (promediando píxeles) y la
 // guarda en JPEG.
 func shrinkImage(data []byte, width int) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
+	var dst *image.RGBA
+	if err := withImage(data, func(src image.Image) { dst = shrinkTo(src, width) }); err != nil {
 		return nil, err
 	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func shrinkTo(src image.Image, width int) *image.RGBA {
 	b := src.Bounds()
 	if b.Dx() <= width {
 		width = b.Dx()
 	}
-	height := b.Dy() * width / b.Dx()
+	height := max(1, b.Dy()*width/b.Dx())
 	dst := image.NewRGBA(image.Rect(0, 0, width, height))
 	for y := 0; y < height; y++ {
 		y0, y1 := b.Min.Y+y*b.Dy()/height, b.Min.Y+(y+1)*b.Dy()/height
@@ -723,9 +731,5 @@ func shrinkImage(data []byte, width int) ([]byte, error) {
 			dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = uint8(r/n>>8), uint8(g/n>>8), uint8(bl/n>>8), 255
 		}
 	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return dst
 }

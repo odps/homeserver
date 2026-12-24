@@ -1,12 +1,10 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -48,7 +46,9 @@ type upload struct {
 	head   []byte // primeros bytes, para reconocer el formato
 }
 
-// receive copia r a un temporal calculando el SHA-256, hasta max bytes.
+// receive copia r a un temporal calculando el SHA-256, hasta max bytes. Lo que
+// es culpa del fichero o de la conexión vuelve como badRequest; un fallo del
+// disco, tal cual (no se le cuenta a nadie: lleva la ruta).
 func (f files) receive(r io.Reader, max int64) (*upload, error) {
 	t, err := os.CreateTemp(filepath.Join(f.dir, "tmp"), "up-*")
 	if err != nil {
@@ -56,15 +56,19 @@ func (f files) receive(r io.Reader, max int64) (*upload, error) {
 	}
 	h := sha256.New()
 	head := &headBuffer{max: 4096}
-	n, err := io.Copy(io.MultiWriter(t, h, head), io.LimitReader(r, max+1))
+	src := &sourceReader{r: r}
+	n, err := io.Copy(io.MultiWriter(t, h, head), io.LimitReader(src, max+1))
 	if cerr := t.Close(); err == nil {
 		err = cerr
 	}
+	if src.failed {
+		err = bad("la transferencia se ha cortado a medias")
+	}
 	if err == nil && n > max {
-		err = fmt.Errorf("el fichero supera %d MB", max>>20)
+		err = bad("el fichero supera %d MB", max>>20)
 	}
 	if err == nil && n == 0 {
-		err = errors.New("fichero vacío")
+		err = bad("fichero vacío")
 	}
 	if err != nil {
 		os.Remove(t.Name())
@@ -74,6 +78,18 @@ func (f files) receive(r io.Reader, max int64) (*upload, error) {
 }
 
 func (u *upload) discard() { os.Remove(u.tmp) }
+
+// sourceReader recuerda si lo que falló fue leer de quien envía el fichero.
+type sourceReader struct {
+	r      io.Reader
+	failed bool
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.failed = s.failed || (err != nil && err != io.EOF)
+	return n, err
+}
 
 type headBuffer struct {
 	b   []byte
@@ -109,7 +125,10 @@ func detectFormat(u *upload, fileName string) (string, error) {
 }
 
 func zipFormat(path, ext string) (string, error) {
-	z, err := zip.OpenReader(path)
+	z, err := openBookZip(path)
+	if errors.Is(err, errZipIndex) {
+		return "", errZipIndex
+	}
 	if err != nil {
 		return "", errors.New("zip dañado")
 	}
@@ -152,19 +171,23 @@ func (f files) commit(u *upload, b Book) error {
 	return nil
 }
 
-// saveCover guarda la portada si es una imagen reconocible.
+// saveCover guarda la portada si es una imagen reconocible y de un tamaño
+// razonable.
 func (f files) saveCover(b Book, r io.Reader) error {
 	data, err := io.ReadAll(io.LimitReader(r, maxCoverBytes+1))
 	if err != nil {
 		return err
 	}
 	if len(data) > maxCoverBytes {
-		return errors.New("portada demasiado grande")
+		return bad("la portada debe ser una imagen de 5 MB como máximo")
 	}
 	switch http.DetectContentType(data) {
 	case "image/jpeg", "image/png", "image/gif", "image/webp":
 	default:
-		return errors.New("la portada no es una imagen")
+		return bad("la portada debe ser una imagen JPEG, PNG, GIF o WebP")
+	}
+	if _, err := measure(data); errors.Is(err, errImageHuge) {
+		return err
 	}
 	return os.WriteFile(f.coverPath(b), data, 0o600)
 }

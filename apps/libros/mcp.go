@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -170,9 +171,33 @@ type statusIn struct {
 	Estado string `json:"estado" jsonschema:"pendiente, leyendo o leido"`
 }
 
+// addTool registra una tool cuyos errores internos se quedan en el log: a la IA
+// solo le llega lo que está escrito para una persona.
+func addTool[In, Out any](server *mcp.Server, log *slog.Logger, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = toolError(log, tool.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+func toolError(log *slog.Logger, tool string, err error) error {
+	switch {
+	case errors.As(err, new(badRequest)), errors.Is(err, errNoUser), errors.Is(err, errNotFound), errors.Is(err, errForbidden):
+		return err
+	case errors.Is(err, errUpstream):
+		log.Warn("tool", "tool", tool, "err", reason(err))
+		return errors.New(upstreamText(err))
+	}
+	log.Error("tool", "tool", tool, "err", reason(err))
+	return errors.New("error interno")
+}
+
 func addTools(server *mcp.Server, a *api, ss seriesStore) {
-	s := a.store
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_leyendo", Description: "Libros que se están leyendo, con el porcentaje, el último dispositivo y cuándo"},
+	s, log := a.store, a.log
+	addTool(server, log, &mcp.Tool{Name: "libros_leyendo", Description: "Libros que se están leyendo, con el porcentaje, el último dispositivo y cuándo"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, booksOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -181,7 +206,7 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			books, err := s.list(ctx, who, listQuery{Status: "leyendo", Sort: "recent", Limit: 20})
 			return nil, toOut(books, false), err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_buscar", Description: "Busca en la biblioteca de la persona por palabras (todas deben aparecer en título, autor, género o serie) y/o estado. Con «varios» comprueba varios libros en una sola llamada.",
+	addTool(server, log, &mcp.Tool{Name: "libros_buscar", Description: "Busca en la biblioteca de la persona por palabras (todas deben aparecer en título, autor, género o serie) y/o estado. Con «varios» comprueba varios libros en una sola llamada.",
 		InputSchema: searchSchema()},
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, searchOut, error) {
 			who, err := identity(req)
@@ -189,7 +214,7 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 				return nil, searchOut{}, err
 			}
 			if in.Estado != "" && !statuses[in.Estado] {
-				return nil, searchOut{}, errors.New("estado no válido: pendiente, leyendo o leido")
+				return nil, searchOut{}, bad("estado no válido: pendiente, leyendo o leido")
 			}
 			if len(in.Varios) > 0 {
 				if len(in.Varios) > 15 {
@@ -219,14 +244,14 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			}
 			return nil, out, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_catalogo_buscar", Description: "Busca libros gratuitos y legales (dominio público o licencia libre) en Project Gutenberg, Wikisource e Internet Archive. Es la única forma de conseguir un libro: si no aparece aquí, no está disponible gratis legalmente."},
+	addTool(server, log, &mcp.Tool{Name: "libros_catalogo_buscar", Description: "Busca libros gratuitos y legales (dominio público o licencia libre) en Project Gutenberg, Wikisource e Internet Archive. Es la única forma de conseguir un libro: si no aparece aquí, no está disponible gratis legalmente."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in catalogSearchIn) (*mcp.CallToolResult, catalogOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, catalogOut{}, err
 			}
 			if strings.TrimSpace(in.Texto) == "" {
-				return nil, catalogOut{}, errors.New("falta el texto a buscar")
+				return nil, catalogOut{}, bad("falta el texto a buscar")
 			}
 			p, err := a.catalog.search(ctx, "todas", in.Texto, in.Idioma, 1)
 			if err != nil {
@@ -253,7 +278,7 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			}
 			return nil, out, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_anadir", Description: "Descarga a la biblioteca de la persona un libro encontrado con libros_catalogo_buscar"},
+	addTool(server, log, &mcp.Tool{Name: "libros_anadir", Description: "Descarga a la biblioteca de la persona un libro encontrado con libros_catalogo_buscar"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in importIn) (*mcp.CallToolResult, importOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -265,7 +290,7 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			}
 			return nil, importOut{Libro: summarize(b, false), YaLoTenia: dup}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_detalle", Description: "Metadatos y descripción de un libro"},
+	addTool(server, log, &mcp.Tool{Name: "libros_detalle", Description: "Metadatos y descripción de un libro"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, bookSummary, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -274,14 +299,14 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			b, err := s.get(ctx, who, in.ID)
 			return nil, summarize(b, true), err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_estado", Description: "Cambia el estado de lectura de un libro para esta persona (pendiente, leyendo o leido)"},
+	addTool(server, log, &mcp.Tool{Name: "libros_estado", Description: "Cambia el estado de lectura de un libro para esta persona (pendiente, leyendo o leido)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in statusIn) (*mcp.CallToolResult, bookSummary, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, bookSummary{}, err
 			}
 			if !statuses[in.Estado] {
-				return nil, bookSummary{}, errors.New("estado no válido: pendiente, leyendo o leido")
+				return nil, bookSummary{}, bad("estado no válido: pendiente, leyendo o leido")
 			}
 			if err := s.setStatus(ctx, who, in.ID, in.Estado); err != nil {
 				return nil, bookSummary{}, err
@@ -289,8 +314,8 @@ func addTools(server *mcp.Server, a *api, ss seriesStore) {
 			b, err := s.get(ctx, who, in.ID)
 			return nil, summarize(b, false), err
 		})
-	addSeriesTools(server, ss)
-	addSettingsTools(server, s)
+	addSeriesTools(server, ss, log)
+	addSettingsTools(server, s, log)
 }
 
 // settingsView son los ajustes de la persona: los del lector (iguales en
@@ -338,8 +363,8 @@ func set[T any](dst *T, v *T) bool {
 	return true
 }
 
-func addSettingsTools(server *mcp.Server, s store) {
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_ajustes_ver", Description: "Ajustes de esta persona: los del lector (colores, letra, márgenes, modo; iguales en todos sus dispositivos) y las preferencias de la app (idioma de búsqueda, fuente de cómics, visibilidad al añadir, tema)"},
+func addSettingsTools(server *mcp.Server, s store, log *slog.Logger) {
+	addTool(server, log, &mcp.Tool{Name: "libros_ajustes_ver", Description: "Ajustes de esta persona: los del lector (colores, letra, márgenes, modo; iguales en todos sus dispositivos) y las preferencias de la app (idioma de búsqueda, fuente de cómics, visibilidad al añadir, tema)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, settingsView, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -348,7 +373,7 @@ func addSettingsTools(server *mcp.Server, s store) {
 			d, err := s.settings(ctx, who)
 			return nil, viewSettings(d), err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_ajustes_cambiar", Description: "Cambia los ajustes del lector o las preferencias de la app. Cambia solo lo que la persona ha pedido de forma explícita; lo que no se indica se queda como está. Devuelve los ajustes como quedan; los dispositivos los toman al abrir el lector."},
+	addTool(server, log, &mcp.Tool{Name: "libros_ajustes_cambiar", Description: "Cambia los ajustes del lector o las preferencias de la app. Cambia solo lo que la persona ha pedido de forma explícita; lo que no se indica se queda como está. Devuelve los ajustes como quedan; los dispositivos los toman al abrir el lector."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in settingsIn) (*mcp.CallToolResult, settingsView, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -370,10 +395,10 @@ func addSettingsTools(server *mcp.Server, s store) {
 				prefs = prefs || ch
 			}
 			if reader && !r.valid() {
-				return nil, settingsView{}, errors.New("ajustes del lector no válidos: tema light, sepia o dark; tamaño de 70 a 200; interlineado de 1 a 2.5; márgenes narrow, normal o wide; modo paginated o scrolled; letra original, serif o sans")
+				return nil, settingsView{}, bad("ajustes del lector no válidos: tema light, sepia o dark; tamaño de 70 a 200; interlineado de 1 a 2.5; márgenes narrow, normal o wide; modo paginated o scrolled; letra original, serif o sans")
 			}
 			if prefs && !p.valid() {
-				return nil, settingsView{}, errors.New("preferencias no válidas: idioma es, en, fr, de, it, pt, ca o vacío (todos); cómics todas, asura o flame; visibilidad privado o compartido; tema de la app system, light o dark")
+				return nil, settingsView{}, bad("preferencias no válidas: idioma es, en, fr, de, it, pt, ca o vacío (todos); cómics todas, asura o flame; visibilidad privado o compartido; tema de la app system, light o dark")
 			}
 			if reader {
 				// Más reciente que lo guardado, aunque un dispositivo vaya adelantado.
@@ -409,8 +434,8 @@ type seriesOut struct {
 	Series []seriesSummary `json:"series"`
 }
 
-func addSeriesTools(server *mcp.Server, ss seriesStore) {
-	mcp.AddTool(server, &mcp.Tool{Name: "libros_series", Description: "Series de cómic (manga, manhwa) que sigue esta persona, con los capítulos sin leer y el enlace al siguiente"},
+func addSeriesTools(server *mcp.Server, ss seriesStore, log *slog.Logger) {
+	addTool(server, log, &mcp.Tool{Name: "libros_series", Description: "Series de cómic (manga, manhwa) que sigue esta persona, con los capítulos sin leer y el enlace al siguiente"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, seriesOut, error) {
 			who, err := identity(req)
 			if err != nil {

@@ -8,9 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/gif" // para medir portadas
-	_ "image/jpeg"
-	_ "image/png"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,10 +25,13 @@ import (
 // autor. Por título solo vale un resultado que coincide de forma clara: mejor
 // nada que los datos de otro libro.
 //
-//   - Cada libro que se añade se mejora solo: lo que falta se rellena y lo que
-//     se encuentra mejor sustituye a lo que traía (sinopsis más larga, nombres
-//     de autor completos, portada con más resolución, título si venía del
-//     nombre del fichero). Ver mergeMeta.
+//   - Solo se hace por su cuenta con los libros compartidos. Buscar uno es
+//     contarle a terceros qué se lee: de los privados no sale nada hasta que
+//     alguien pulsa «Buscar datos en internet» en ese libro.
+//   - Cada libro compartido que se añade se mejora solo: lo que falta se
+//     rellena y lo que se encuentra mejor sustituye a lo que traía (sinopsis
+//     más larga, nombres de autor completos, portada con más resolución,
+//     título si venía del nombre del fichero). Ver mergeMeta.
 //   - Los que ya había se revisan poco a poco; si alguien los editó a mano,
 //     solo se rellena lo que falta.
 //   - En «Editar datos» se puede buscar a mano y elegir entre varios resultados.
@@ -118,12 +118,15 @@ func searchAuthor(a string) string {
 }
 
 // blankCover: una portada casi de un solo color (las páginas que el navegador
-// no supo dibujar salen en blanco). Se trata como si no hubiera portada.
+// no supo dibujar salen en blanco). Se trata como si no hubiera portada. La que
+// no se puede leer (o es demasiado grande para intentarlo) no cuenta como tal.
 func blankCover(data []byte) bool {
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return false
-	}
+	blank := false
+	withImage(data, func(img image.Image) { blank = isBlank(img) })
+	return blank
+}
+
+func isBlank(img image.Image) bool {
 	b := img.Bounds()
 	if b.Dx() == 0 || b.Dy() == 0 {
 		return true
@@ -333,6 +336,7 @@ type metaGap struct {
 	Published   *string
 	Publisher   *string
 	Language    *string
+	Visibility  string
 }
 
 // edited: alguien cambió los datos a mano después de añadirlo (la portada o
@@ -444,9 +448,9 @@ func lang2or(code string) string {
 	return code
 }
 
-// coverPixels mide una portada (0 si no se reconoce el formato).
+// coverPixels mide una portada (0 si no se puede medir o es demasiado grande).
 func coverPixels(data []byte) int {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	cfg, err := measure(data)
 	if err != nil {
 		return 0
 	}
@@ -506,8 +510,12 @@ func (a *api) findMeta(ctx context.Context, g metaGap) (isbnInfo, bool, error) {
 }
 
 // autofill mejora los datos de un libro. Un fallo de red no lo marca como
-// revisado: se reintentará en la siguiente vuelta.
+// revisado: se reintentará en la siguiente vuelta. Con un libro privado no
+// hace nada: se queda sin revisar por si algún día se comparte.
 func (a *api) autofill(ctx context.Context, g metaGap) error {
+	if g.Visibility != "compartido" {
+		return nil
+	}
 	info, ok, err := a.findMeta(ctx, g)
 	if err != nil {
 		return err
@@ -540,7 +548,7 @@ func (a *api) autofill(ctx context.Context, g metaGap) error {
 			}
 		}
 	}
-	a.log.Info("datos del libro mejorados", "id", g.ID, "titulo", g.Title, "solo_huecos", !upgrade)
+	a.log.Info("datos del libro mejorados", "id", g.ID, "solo_huecos", !upgrade)
 	return nil
 }
 
@@ -561,39 +569,49 @@ func (a *api) metaWorker(ctx context.Context) {
 	tick := time.NewTimer(time.Minute)
 	defer tick.Stop()
 	checkedBlank := false // las portadas en blanco se buscan una vez al arrancar
-	run := func(g metaGap) {
-		cctx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		if err := a.autofill(cctx, g); err != nil {
-			a.log.Warn("completar datos", "id", g.ID, "err", err)
-		}
-	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case id := <-a.metaQueue:
-			if g, err := a.store.metaGap(ctx, id); err == nil {
-				run(g)
-			}
+			a.fillOne(ctx, id)
 		case <-tick.C:
 			if !checkedBlank {
 				a.markBlankCovers(ctx)
 				checkedBlank = true
 			}
-			gaps, err := a.store.needingMeta(ctx, 20)
-			if err != nil {
-				a.log.Warn("libros sin datos", "err", err)
-			}
-			for _, g := range gaps {
-				run(g)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(3 * time.Second):
-				}
-			}
+			a.fillRound(ctx, 3*time.Second)
 			tick.Reset(30 * time.Minute)
+		}
+	}
+}
+
+// fillOne lee el libro justo antes de buscarlo: entre que se apunta y le toca
+// pueden haberlo hecho privado.
+func (a *api) fillOne(ctx context.Context, id int64) {
+	g, err := a.store.metaGap(ctx, id)
+	if err != nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := a.autofill(cctx, g); err != nil {
+		a.log.Warn("completar datos", "id", id, "err", reason(err))
+	}
+}
+
+// fillRound mejora unos cuantos libros sin revisar, con una pausa entre ellos.
+func (a *api) fillRound(ctx context.Context, pause time.Duration) {
+	gaps, err := a.store.needingMeta(ctx, 20)
+	if err != nil {
+		a.log.Warn("libros sin datos", "err", reason(err))
+	}
+	for _, g := range gaps {
+		a.fillOne(ctx, g.ID)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
 		}
 	}
 }

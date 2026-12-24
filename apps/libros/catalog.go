@@ -163,7 +163,7 @@ func (blockedError) Unwrap() error { return errUpstream }
 func (c *catalog) get(ctx context.Context, rawURL string) (*http.Response, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || !c.allowed(u) {
-		return nil, fmt.Errorf("sitio no permitido: %s", rawURL)
+		return nil, errors.New("sitio no permitido")
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	req.Header.Set("User-Agent", userAgent)
@@ -173,14 +173,14 @@ func (c *catalog) get(ctx context.Context, rawURL string) (*http.Response, error
 		if errors.As(err, &cert) {
 			return nil, errBlocked
 		}
-		return nil, fmt.Errorf("%w (%v)", errUpstream, err)
+		return nil, fmt.Errorf("%w (%s)", errUpstream, netReason(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, errNotFound
 		}
-		return nil, fmt.Errorf("%w (%s)", errUpstream, resp.Status)
+		return nil, fmt.Errorf("%w (%d)", errUpstream, resp.StatusCode)
 	}
 	return resp, nil
 }
@@ -191,7 +191,10 @@ func (c *catalog) getJSON(ctx context.Context, rawURL string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v); err != nil {
+		return fmt.Errorf("%w (respuesta no válida)", errUpstream)
+	}
+	return nil
 }
 
 // Idiomas que ofrece la app (ISO 639-1) y su código en Internet Archive.
@@ -339,7 +342,7 @@ func (c *catalog) getFeed(ctx context.Context, rawURL string) (atomFeed, error) 
 	}
 	defer resp.Body.Close()
 	if err := xml.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&f); err != nil {
-		return f, fmt.Errorf("%w (%v)", errUpstream, err)
+		return f, fmt.Errorf("%w (respuesta no válida)", errUpstream)
 	}
 	return f, nil
 }
@@ -700,6 +703,11 @@ func (c *catalog) fetchImage(ctx context.Context, rawURL string) ([]byte, string
 	ct := http.DetectContentType(data)
 	if !strings.HasPrefix(ct, "image/") {
 		return nil, "", errors.New("la portada no es una imagen")
+	}
+	// Tampoco se reenvían al navegador las que declaran un tamaño absurdo. Las
+	// que no se saben medir pasan: el servidor nunca las descodifica.
+	if _, err := measure(data); errors.Is(err, errImageHuge) {
+		return nil, "", err
 	}
 	return data, ct, nil
 }
