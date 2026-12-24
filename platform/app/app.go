@@ -94,7 +94,7 @@ func run(a App, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool(pool.Close, poolClose)
 	if err := db.MigrateSteps(ctx, pool, a.Name, a.Migrations, "migrations", a.Steps); err != nil {
 		return err
 	}
@@ -118,9 +118,7 @@ func run(a App, log *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return drain(srv, drainTime)
 }
 
 // handler añade a lo que registró Setup lo común a todas las apps: /health, /mcp,

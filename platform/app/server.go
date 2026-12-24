@@ -23,6 +23,12 @@ const (
 	idleTimeout = 2 * time.Minute
 	// maxHeaderBytes: la pasarela admite 32 KB y añade las suyas.
 	maxHeaderBytes = 64 << 10
+
+	// Al parar, runit mata a los 7 s a la app que siga viva (sv restart y
+	// force-restart, cmd/updater): entre las dos esperas tiene que dar tiempo a
+	// salir por su pie.
+	drainTime = 6 * time.Second        // acabar las peticiones a medias
+	poolClose = 500 * time.Millisecond // cerrar las conexiones a la base
 )
 
 // newServer es el servidor HTTP común. No lleva ReadTimeout ni WriteTimeout:
@@ -35,6 +41,36 @@ func newServer(addr string, h http.Handler) *http.Server {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
+	}
+}
+
+// drain deja de aceptar y espera a las peticiones a medias. Las que no acaben a
+// tiempo se cortan, y con ello se cancela su contexto: así sueltan la base.
+func drain(srv *http.Server, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		srv.Close()
+		return errors.New("había peticiones sin acabar al parar: se han cortado")
+	}
+	return err
+}
+
+// closePool cierra las conexiones a la base, pero no espera más de limit:
+// pgxpool aguarda a que se devuelvan todas, y una tarea de fondo puede tener la
+// suya mucho rato. Las tareas no se cancelan antes, durante la espera de drain,
+// para que puedan acabar lo que tienen a medias; lo que quede lo corta la salida
+// del proceso, y PostgreSQL deshace la transacción.
+func closePool(closeAll func(), limit time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		closeAll()
+	}()
+	select {
+	case <-done:
+	case <-time.After(limit):
 	}
 }
 
