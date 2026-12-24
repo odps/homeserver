@@ -40,7 +40,7 @@ export async function show(view, r) {
 
 export function bookCover(b, { downloaded = false } = {}) {
   const c = h('div', { class: 'cover' },
-    h('div', { class: 'ph', style: `--c1: hsl(${hue(b.title)} 30% 42%); --c2: hsl(${hue(b.title)} 35% 24%)` },
+    h('div', { class: 'ph', style: `--c1: hsl(${hue(b.title)} 30% 35%); --c2: hsl(${hue(b.title)} 35% 24%)` },
       h('b', {}, b.title), h('small', {}, b.authors?.[0] ?? '')))
   if (b.has_cover) {
     const img = h('img', { src: coverURL(b), alt: '', loading: 'lazy', onerror: () => img.remove() })
@@ -275,11 +275,12 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
   const img = cover.querySelector('img')
   if (img) ambient(img, hero)
 
+  const lookup = !offline && missingData(book) ? lookupCard(book) : null
   const desc = book.description ? (() => {
     const p = h('div', { class: 'prose clamp' }, book.description)
     const more = h('button', { class: 'linkish', onclick: () => { p.classList.toggle('clamp'); more.textContent = p.classList.contains('clamp') ? 'Leer más' : 'Leer menos' } }, 'Leer más')
     return h('div', {}, h('h3', {}, 'Sinopsis'), p, book.description.length > 400 ? more : null)
-  })() : h('p', { class: 'meta' }, book.can_edit ? 'Sin sinopsis. Puedes añadirla o buscarla en internet desde «Editar datos».' : 'Sin sinopsis.')
+  })() : h('p', { class: 'meta' }, book.can_edit ? `Sin sinopsis. Puedes añadirla${lookup ? '' : ' o buscarla en internet'} desde «Editar datos y portada».` : 'Sin sinopsis.')
 
   const info = [
     ['Géneros', book.genres.join(', ')],
@@ -295,7 +296,7 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
     backLink(),
     hero,
     h('div', { class: 'detail-body' },
-      h('div', {}, desc),
+      h('div', {}, lookup, desc),
       h('aside', {},
         h('div', { class: 'card' }, h('h3', {}, 'Detalles'), h('dl', { class: 'kv' }, ...info.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
         devices.length ? h('div', { class: 'card' }, h('h3', {}, 'Progreso por dispositivo'),
@@ -305,13 +306,45 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
             h('span', { class: 'meta' }, ago(d.updated_at)))))) : null)))
 }
 
+// Buscar datos es contarle a otros qué se lee: de un libro privado solo sale algo
+// cuando lo pide su dueño, y se dice qué se envía y a quién.
+const SENT = 'a Open Library y Google Books'
+
+const missingData = b => b.visibility === 'privado' && b.can_edit && (!b.description || !b.has_cover || !b.authors.length)
+
+function lookupCard(book) {
+  const missing = [!book.authors.length && 'el autor', !book.description && 'la sinopsis', !book.has_cover && 'la portada'].filter(Boolean)
+  const search = async e => {
+    const btn = e.currentTarget
+    btn.disabled = true
+    btn.lastChild.textContent = 'Buscando…'
+    try {
+      const { found, book: b } = await api(`api/books/${book.id}/datos`, { method: 'POST' })
+      const same = JSON.stringify(editable(b)) === JSON.stringify(editable(book)) && coverURL(b) === coverURL(book)
+      if (found && !same) toast('Datos encontrados y guardados')
+      reshow()
+      // Sin un resultado claro (o que no aporta nada), se enseñan los que haya.
+      if (!found || same) openEdit(b, { search: true })
+    } catch (err) {
+      toast(err.message)
+      btn.disabled = false
+      btn.lastChild.textContent = 'Buscar datos en internet'
+    }
+  }
+  return h('div', { class: 'card lookup' },
+    h('p', {}, `Este libro solo lo ves tú, así que no se ha buscado en internet. Le falta ${new Intl.ListFormat('es').format(missing)}.`),
+    h('button', { class: 'btn', onclick: search }, icon('search'), h('span', {}, 'Buscar datos en internet')),
+    h('p', { class: 'meta' }, `Se envían el título y el autor ${book.isbn ? '(o el ISBN) ' : ''}${SENT}.`))
+}
+
 const editable = b => ({
   title: b.title, authors: b.authors, genres: b.genres, series: b.series ?? '', series_index: b.series_index,
   language: b.language ?? '', publisher: b.publisher ?? '', published: b.published ?? '', description: b.description ?? '',
   isbn: b.isbn ?? '',
 })
 
-function openEdit(book) {
+// search: se abre buscando ya en internet, porque se acaba de pedir.
+function openEdit(book, { search = false } = {}) {
   const dlg = $('#dialog')
   const f = name => h('input', { type: 'text', name, value: (Array.isArray(book[name]) ? book[name].join(', ') : book[name]) ?? '' })
   let newCover = null   // imagen elegida a mano
@@ -333,8 +366,9 @@ function openEdit(book) {
   const isbnInput = h('input', { type: 'text', name: 'isbn', inputmode: 'numeric', value: book.isbn ?? '', placeholder: '978…' })
   // Busca con lo que haya en el formulario: por ISBN (si lo hay) y por título
   // y autor a la vez, y enseña todos los resultados para elegir.
-  const searchWeb = async e => {
-    const btn = e.currentTarget
+  const searchBtn = h('button', { type: 'button', class: 'btn small', onclick: () => searchWeb() }, icon('search'), 'Buscar datos en internet')
+  const searchWeb = async () => {
+    const btn = searchBtn
     const title = form.elements.title.value.trim()
     const author = form.elements.authors.value.split(',')[0].trim()
     const isbn = isbnInput.value.trim()
@@ -421,8 +455,8 @@ function openEdit(book) {
     h('label', { class: 'full' }, 'Título', f('title')),
     h('label', { class: 'full' }, 'Autores (separados por comas)', f('authors')),
     h('label', { class: 'full' }, 'ISBN (opcional)', isbnInput),
-    h('div', { class: 'full' }, h('button', { type: 'button', class: 'btn small', onclick: searchWeb }, icon('search'), 'Buscar datos en internet'),
-      h('p', { class: 'meta' }, 'Con el título, el autor y el ISBN que haya escritos; eliges el resultado que corresponde.')),
+    h('div', { class: 'full' }, searchBtn,
+      h('p', { class: 'meta' }, `Se envían el título, el autor y el ISBN que haya escritos ${SENT}; eliges el resultado que corresponde.`)),
     found,
     h('label', { class: 'full' }, 'Géneros (separados por comas)', f('genres')),
     h('label', {}, 'Serie', f('series')),
@@ -436,6 +470,10 @@ function openEdit(book) {
   dlg.replaceChildren(h('div', { class: 'sheet' }, h('header', {}, h('h2', {}, 'Editar libro'),
     h('button', { class: 'icon-btn', 'aria-label': 'Cerrar', onclick: () => dlg.close() }, icon('close'))), form))
   if (!dlg.open) dlg.showModal()
+  if (search) {
+    searchWeb()
+    found.scrollIntoView({ block: 'center' })
+  }
 }
 
 // Subida: metadatos y portada se extraen aquí con foliate-js.
@@ -455,26 +493,39 @@ function openUpload() {
   const visibility = h('select', { 'aria-label': 'Quién los ve' },
     ...[['privado', 'Solo yo'], ['compartido', 'Todos los usuarios']].map(([v, l]) =>
       h('option', { value: v, selected: prefs().visibility === v }, l)))
+  // Sin marcar siempre: que salga algo de un libro privado se decide cada vez.
+  const lookup = h('input', { type: 'checkbox' })
+  const lookupRow = h('label', { class: 'check' }, lookup, 'Buscar en internet los datos que falten')
+  const lookupNote = h('p', { class: 'meta' })
+  const explain = () => {
+    const shared = visibility.value === 'compartido'
+    lookupRow.hidden = shared
+    lookupNote.textContent = shared
+      ? `Los datos que falten se buscan solos en internet: el título y el autor (o el ISBN) se envían ${SENT}.`
+      : `Si lo marcas, el título y el autor (o el ISBN) de los libros que subas ahora se envían ${SENT}. Si no, no sale nada; puedes buscarlos después en la ficha de cada uno.`
+  }
+  visibility.addEventListener('change', explain)
+  explain()
   function add(files) {
     for (const file of files) {
       const status = h('span', {}, 'En cola')
       const bar = h('i', { style: 'width:0' })
       queue.append(h('li', {}, h('div', { class: 'row' }, h('span', {}, file.name), status), h('div', { class: 'bar' }, bar)))
       // De uno en uno: el móvil y la conexión lo agradecen.
-      chain = chain.then(() => uploadOne(file, status, bar, visibility.value)).then(ok => { if (ok) added++ })
+      chain = chain.then(() => uploadOne(file, status, bar, { visibility: visibility.value, lookup: lookup.checked })).then(ok => { if (ok) added++ })
     }
   }
   dlg.replaceChildren(h('div', { class: 'sheet' },
     h('header', {}, h('h2', {}, 'Añadir libros'),
       h('button', { class: 'icon-btn', 'aria-label': 'Cerrar', onclick: () => { dlg.close(); if (added) reshow() } }, icon('close'))),
     h('label', {}, 'Quién verá los libros que subas', visibility),
-    h('p', { class: 'meta' }, 'A los compartidos se les buscan solos en internet los datos que falten. A los que solo ves tú, no: puedes buscarlos desde «Editar datos y portada».'),
+    lookupRow, lookupNote,
     drop, input, queue))
   dlg.onclose = () => { if (added) reshow(); dlg.onclose = null }
   dlg.showModal()
 }
 
-async function uploadOne(file, status, bar, visibility) {
+async function uploadOne(file, status, bar, options) {
   if (file.size > 250 * 1024 * 1024) {
     status.textContent = 'Supera 250 MB'
     status.className = 'err'
@@ -489,7 +540,7 @@ async function uploadOne(file, status, bar, visibility) {
     status.textContent = 'Sin metadatos, subiendo…'
   }
   const form = new FormData()
-  form.append('meta', JSON.stringify({ ...meta, visibility }))
+  form.append('meta', JSON.stringify({ ...meta, ...options }))
   if (cover) form.append('cover', cover, 'cover.jpg')
   form.append('file', file, file.name)
   return new Promise(resolve => {

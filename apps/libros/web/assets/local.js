@@ -149,6 +149,22 @@ export async function loadFile(book, { keep = false, onProgress } = {}) {
   return new File([blob], book.file_name, { type: blob.type })
 }
 
+// forgetAccount borra de este dispositivo lo que se guarda de la persona: la
+// copia de su biblioteca, las portadas, sus posiciones y, con books, los libros
+// descargados. El progreso que aún no se ha podido enviar se queda: es el único
+// sitio donde está, y sale solo cuando vuelva a entrar. También se quedan los
+// ajustes del dispositivo (su nombre, el tema).
+export async function forgetAccount({ books = false } = {}) {
+  if ('caches' in window) {
+    for (const name of ['libros-data', 'libros-covers', ...(books ? [BOOKS] : [])]) await caches.delete(name)
+  }
+  const pending = new Set(await keys('queue'))
+  for (const k of await keys('local')) {
+    if (String(k).startsWith(`${me.user}|`) && !pending.has(k)) await del('local', k)
+  }
+  for (const k of [`libros.library.${me.user}`, 'libros.me', 'libros.prefs']) localStorage.removeItem(k)
+}
+
 // Copia local de la biblioteca para verla sin conexión.
 export function rememberLibrary(books) {
   try { localStorage.setItem(`libros.library.${me.user}`, JSON.stringify(books)) } catch {}

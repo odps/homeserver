@@ -181,6 +181,12 @@ if ('serviceWorker' in navigator) {
   })
 }
 
+// replaceMe dice si se ha podido guardar: sin eso, recargar no acabaría nunca.
+function replaceMe(who) {
+  try { localStorage.setItem('libros.me', JSON.stringify(who)) } catch {}
+  try { return JSON.parse(localStorage.getItem('libros.me')).user === who.user } catch { return false }
+}
+
 // Quién soy: si ya entró antes en este dispositivo, se arranca con lo que se
 // recuerda y se comprueba en segundo plano (así abre sin esperar a la red);
 // la primera vez, de la red.
@@ -189,6 +195,9 @@ try { remembered = JSON.parse(localStorage.getItem('libros.me')) } catch {}
 if (remembered?.user) {
   Object.assign(me, remembered)
   api('api/me').then(fresh => {
+    // Ha entrado otra persona: se empieza de nuevo, para que lo de abajo borre lo
+    // de la anterior antes de enseñar nada.
+    if (fresh.user !== remembered.user && replaceMe(fresh)) return location.reload()
     Object.assign(me, fresh)
     try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
     window.dispatchEvent(new Event('libros:me'))

@@ -79,7 +79,7 @@ func TestPrivateBooksAreNotLookedUp(t *testing.T) {
 	})
 	h := newHarness(t)
 	h.api.catalog = testCatalog(src)
-	h.api.metaQueue = make(chan int64, 8)
+	h.api.metaQueue = make(chan metaJob, 8)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -118,7 +118,7 @@ func TestPrivateBooksAreNotLookedUp(t *testing.T) {
 	// Se hace privado entre que se apunta y le toca.
 	before := rec.all()
 	h.do(t, "PATCH", "/api/books/"+itoa(shared.ID), map[string]any{"title": "Don Quijote", "visibility": "privado"})
-	h.api.fillOne(context.Background(), shared.ID)
+	h.api.fillOne(context.Background(), metaJob{id: shared.ID})
 	if rec.all() != before {
 		t.Fatal("se busca un libro que ya es privado")
 	}
@@ -159,9 +159,9 @@ func TestLogsWithoutTitles(t *testing.T) {
 	ctx := context.Background()
 
 	b := uploadBook(t, h, "CANARIO-fichero.epub", map[string]any{"title": "CANARIO titulo", "authors": []string{"CANARIO autor"}, "visibility": "compartido"})
-	h.api.fillOne(ctx, b.ID)
+	h.api.fillOne(ctx, metaJob{id: b.ID})
 	q := uploadBook(t, h, "CANARIO2.epub", map[string]any{"title": "Don Quijote", "authors": []string{"Cervantes"}, "visibility": "compartido"})
-	h.api.fillOne(ctx, q.ID)
+	h.api.fillOne(ctx, metaJob{id: q.ID})
 	h.do(t, "POST", "/api/catalog/import", map[string]any{"source": "gutenberg", "id": "2000"})
 	// En Wikisource el id es el título.
 	if resp := h.do(t, "POST", "/api/catalog/import", map[string]any{"source": "wikisource", "id": "es:CANARIO importado"}); resp.StatusCode != http.StatusCreated {

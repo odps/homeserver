@@ -1,8 +1,8 @@
-// Perfil: tu cuenta (nombre visible, contraseña y dispositivos), un resumen
+// Perfil: tu cuenta (nombre visible, «Mi cuenta» y salir), un resumen
 // de lo leído, las preferencias de la app, los ajustes de lectura (con vista
 // previa) y lo propio de este dispositivo.
-import { h, icon, api, toast, me, device, plural, Offline } from './util.js'
-import { cachedLibrary, downloadedIds, pendingCount } from './local.js'
+import { $, h, icon, api, toast, me, device, plural, Offline } from './util.js'
+import { cachedLibrary, downloadedIds, pendingCount, flushQueue, forgetAccount } from './local.js'
 import { prefs, savePrefs } from './prefs.js'
 import { readerSettings, saveReaderSettings, syncSettings } from './settings.js'
 import { installed, installHelp } from './install.js'
@@ -45,8 +45,7 @@ function render(view, books, series, { downloaded = 0, pending = 0 }) {
     h('div', { class: 'settings' },
       prefsCard(rerender),
       readerCard(),
-      deviceCard(downloaded, pending),
-      accountLinks()))
+      deviceCard(downloaded, pending)))
 }
 
 // --- Cuenta ---
@@ -83,17 +82,57 @@ function accountCard(view) {
     input.select()
   }
   paintName()
-  return h('div', { class: 'profile-card' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial), nameBox)
+  return h('div', {},
+    h('div', { class: 'profile-card' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial), nameBox),
+    // Arriba del todo: a dos toques desde cualquier página (Perfil y esto).
+    h('div', { class: 'account-actions' },
+      h('a', { class: 'btn', href: '_cuenta', title: 'Contraseña y dispositivos con la sesión abierta' }, icon('key'), 'Mi cuenta'),
+      h('form', { method: 'post', action: '_logout', onsubmit: signOut }, h('button', { class: 'btn' }, icon('logout'), 'Salir'))))
 }
 
-function accountLinks() {
-  return h('div', { class: 'card' },
-    h('h2', {}, 'Cuenta y seguridad'),
-    h('p', { class: 'meta' }, 'Tu sesión dura mientras uses la app (se cierra tras 90 días sin uso).'),
-    h('a', { class: 'linkrow', href: '_cuenta' }, icon('key'), h('span', {}, 'Contraseña y dispositivos conectados'), icon('chevron')),
-    !installed() ? h('button', { class: 'linkrow', onclick: () => installHelp() }, icon('download'), h('span', {}, 'Instalar la app en este dispositivo'), icon('chevron')) : null,
-    h('form', { method: 'post', action: '_logout', class: 'linkform' },
-      h('button', { class: 'linkrow danger' }, icon('logout'), h('span', {}, 'Cerrar sesión'))))
+// signOut cierra la sesión y quita de este dispositivo lo que era de la persona.
+// Primero se envía el progreso pendiente y se cierra; solo entonces se borra: si
+// no hay red, no se cierra y no se pierde nada.
+async function signOut(e) {
+  e.preventDefault()
+  const btn = e.target.querySelector('button')
+  btn.disabled = true
+  try {
+    const saved = (await downloadedIds()).size
+    const books = saved ? await askBooks(saved) : false
+    if (books === null) return
+    await Promise.race([flushQueue().catch(() => {}), new Promise(done => setTimeout(done, 4000))])
+    const resp = await fetch('_logout', { method: 'POST', redirect: 'manual' }) // contesta con el salto al login
+    if (resp.type !== 'opaqueredirect' && !resp.ok) throw new Error(`error ${resp.status}`)
+    await forgetAccount({ books }).catch(err => console.warn('borrar la copia local', err))
+    location.href = './'
+  } catch (err) {
+    console.warn('cerrar sesión', err)
+    toast('No se ha podido cerrar la sesión. Comprueba la conexión y prueba otra vez.')
+  } finally {
+    btn.disabled = false
+  }
+}
+
+// askBooks pregunta qué hacer con los libros descargados: true, quitarlos; false,
+// dejarlos; null, no salir.
+function askBooks(n) {
+  return new Promise(resolve => {
+    const dlg = $('#dialog')
+    let answer = null
+    const pick = v => { answer = v; dlg.close() }
+    dlg.addEventListener('close', () => resolve(answer), { once: true })
+    dlg.replaceChildren(h('div', { class: 'sheet' },
+      h('header', {}, h('h2', {}, 'Salir de Libros'),
+        h('button', { class: 'icon-btn', 'aria-label': 'Cerrar', onclick: () => dlg.close() }, icon('close'))),
+      h('p', { style: 'margin:0' }, `Hay ${plural(n, 'libro guardado', 'libros guardados')} en este dispositivo para leer sin conexión. ¿${n === 1 ? 'Lo quitas' : 'Los quitas'} también? En tu biblioteca no se borra nada.`),
+      h('p', { class: 'meta', style: 'margin:0' }, 'Si otras personas usan este dispositivo, mejor quitarlos. Si los dejas, estarán aquí cuando vuelvas a entrar.'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', onclick: () => pick(true) }, 'Quitar y salir'),
+        h('button', { class: 'btn', onclick: () => pick(false) }, 'Dejar y salir'),
+        h('button', { class: 'btn ghost', onclick: () => dlg.close() }, 'Cancelar'))))
+    dlg.showModal()
+  })
 }
 
 // --- Preferencias ---
@@ -156,5 +195,6 @@ function deviceCard(downloaded, pending) {
     setting('Nombre', 'Se ve en el progreso de cada libro', h('input', { type: 'text', value: localStorage.getItem('libros.device.name') ?? '', placeholder: d.name,
       onchange: e => { localStorage.setItem('libros.device.name', e.target.value.trim()); toast('Nombre del dispositivo guardado') } })),
     setting('Guardados sin conexión', null, h('span', { class: 'meta' }, plural(downloaded, 'libro', 'libros'))),
-    pending ? setting('Pendiente de sincronizar', null, h('span', { class: 'status new' }, plural(pending, 'libro', 'libros'))) : null)
+    pending ? setting('Pendiente de sincronizar', null, h('span', { class: 'status new' }, plural(pending, 'libro', 'libros'))) : null,
+    !installed() ? h('button', { class: 'linkrow', onclick: () => installHelp() }, icon('download'), h('span', {}, 'Instalar la app en este dispositivo'), icon('chevron')) : null)
 }

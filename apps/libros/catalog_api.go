@@ -185,7 +185,7 @@ func (a *api) importBook(ctx context.Context, who app.Identity, source, id, visi
 	}
 	// Sin el id de la fuente: en Wikisource e Internet Archive es el título.
 	a.log.Info("libro importado", "id", newID, "usuario", who.User, "fuente", source, "bytes", b.Size)
-	a.queueMeta(newID)
+	a.queueMeta(metaJob{id: newID})
 	return saved, false, nil
 }
 

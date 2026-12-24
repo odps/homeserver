@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -135,5 +139,96 @@ func TestServiceWorkerCaches(t *testing.T) {
 	}))
 	if out, err := exec.Command(node, "testdata/sw_prueba.mjs", now.URL, next.URL).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Al salir no queda en el dispositivo nada de la persona, salvo lo que aún no se
+// ha enviado y los libros descargados si dice que no (testdata/salir_prueba.mjs).
+func TestSignOutForgets(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/salir_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+var (
+	reToken = regexp.MustCompile(`--([a-z0-9-]+): *(#[0-9a-f]{6});`)
+	reSize  = regexp.MustCompile(`font-size: *([0-9.]+)rem`)
+)
+
+// luminance es la de WCAG de un color #rrggbb.
+func luminance(hex string) float64 {
+	sum := 0.0
+	for i, weight := range []float64{0.2126, 0.7152, 0.0722} {
+		n, _ := strconv.ParseUint(hex[1+2*i:3+2*i], 16, 8)
+		v := float64(n) / 255
+		if v <= 0.04045 {
+			v /= 12.92
+		} else {
+			v = math.Pow((v+0.055)/1.055, 2.4)
+		}
+		sum += weight * v
+	}
+	return sum
+}
+
+func contrast(a, b string) float64 {
+	x, y := luminance(a), luminance(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// Los textos se leen (4,5:1) y se ve el contorno de los controles (3:1) en los
+// dos temas, y ninguna letra baja de 11 px.
+func TestReadableColors(t *testing.T) {
+	b, err := webFS.ReadFile("web/assets/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	block := func(start string) map[string]string {
+		t.Helper()
+		_, rest, ok := strings.Cut(css, start)
+		body, _, _ := strings.Cut(rest, "}")
+		if !ok {
+			t.Fatalf("no está %q", start)
+		}
+		out := map[string]string{}
+		for _, m := range reToken.FindAllStringSubmatch(body, -1) {
+			out[m[1]] = m[2]
+		}
+		return out
+	}
+	light, dark, system := block(":root {"), block(":root[data-theme=dark] {"), block(":root:not([data-theme=light]) {")
+	if !maps.Equal(dark, system) {
+		t.Errorf("el tema oscuro elegido y el del sistema no son iguales:\n%v\n%v", dark, system)
+	}
+	for name, c := range map[string]map[string]string{"claro": light, "oscuro": dark} {
+		check := func(front, back string, least float64) {
+			t.Helper()
+			if c[front] == "" || c[back] == "" {
+				t.Fatalf("%s: falta %s o %s", name, front, back)
+			}
+			if got := contrast(c[front], c[back]); got < least {
+				t.Errorf("%s: %s sobre %s da %.2f, quiero %.1f", name, front, back, got, least)
+			}
+		}
+		for _, back := range []string{"bg", "surface", "surface-2"} {
+			for _, front := range []string{"text", "muted", "accent", "new", "danger"} {
+				check(front, back, 4.5)
+			}
+			check("line", back, 3)
+		}
+		check("muted", "accent-soft", 4.5)
+		check("new", "new-soft", 4.5)
+		check("accent-text", "accent", 4.5)
+		check("new-text", "new", 4.5)
+	}
+	for _, m := range reSize.FindAllStringSubmatch(css, -1) {
+		if rem, _ := strconv.ParseFloat(m[1], 64); rem*16 < 11 {
+			t.Errorf("letra de %s: %.1f px", m[0], rem*16)
+		}
 	}
 }

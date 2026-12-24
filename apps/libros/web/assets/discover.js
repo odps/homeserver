@@ -149,7 +149,7 @@ function renderResults(view) {
 
 function bookResult(item) {
   const c = h('div', { class: 'cover' },
-    h('div', { class: 'ph', style: `--c1: hsl(${hue(item.title)} 30% 42%); --c2: hsl(${hue(item.title)} 35% 24%)` },
+    h('div', { class: 'ph', style: `--c1: hsl(${hue(item.title)} 30% 35%); --c2: hsl(${hue(item.title)} 35% 24%)` },
       h('b', {}, item.title), h('small', {}, item.authors?.[0] ?? '')))
   if (item.has_cover) {
     const img = h('img', { src: `api/catalog/cover?source=${encodeURIComponent(item.source)}&id=${encodeURIComponent(item.id)}`, alt: '', loading: 'lazy', onerror: () => img.remove() })

@@ -129,6 +129,8 @@ self.addEventListener('fetch', event => {
   }
   // El catálogo público solo funciona con red: no se guarda en el dispositivo.
   if (path.startsWith('api/catalog/')) return
+  // Ni lo que se busca de un libro en internet: sin red no sirve de nada.
+  if (path.startsWith('api/meta/') || path.startsWith('api/isbn/')) return
   if (/^api\/books\/\d+\/file$/.test(path)) {
     event.respondWith(caches.open(BOOKS).then(c => c.match(req)).then(hit => hit ?? fetch(req)))
     return

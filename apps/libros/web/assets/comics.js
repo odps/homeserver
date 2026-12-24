@@ -40,7 +40,7 @@ export async function show(view, r) {
 
 export function seriesCover(title, src, pill) {
   const c = h('div', { class: 'cover' },
-    h('div', { class: 'ph', style: `--c1: hsl(${hue(title)} 30% 42%); --c2: hsl(${hue(title)} 35% 24%)` }, h('b', {}, title)))
+    h('div', { class: 'ph', style: `--c1: hsl(${hue(title)} 30% 35%); --c2: hsl(${hue(title)} 35% 24%)` }, h('b', {}, title)))
   if (src) {
     const img = h('img', { src, alt: '', loading: 'lazy', onerror: () => img.remove() })
     c.append(img)

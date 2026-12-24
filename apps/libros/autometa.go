@@ -27,7 +27,8 @@ import (
 //
 //   - Solo se hace por su cuenta con los libros compartidos. Buscar uno es
 //     contarle a terceros qué se lee: de los privados no sale nada hasta que
-//     alguien pulsa «Buscar datos en internet» en ese libro.
+//     alguien pulsa «Buscar datos en internet» en ese libro o marca esa opción
+//     al subirlo.
 //   - Cada libro compartido que se añade se mejora solo: lo que falta se
 //     rellena y lo que se encuentra mejor sustituye a lo que traía (sinopsis
 //     más larga, nombres de autor completos, portada con más resolución,
@@ -516,17 +517,25 @@ func (a *api) autofill(ctx context.Context, g metaGap) error {
 	if g.Visibility != "compartido" {
 		return nil
 	}
+	_, err := a.lookUp(ctx, g)
+	return err
+}
+
+// lookUp busca los datos del libro en internet y lo mejora con ellos. Quien
+// llama ya sabe que se puede: el libro es compartido o su dueño lo ha pedido.
+// found: hay un resultado que es claramente ese libro.
+func (a *api) lookUp(ctx context.Context, g metaGap) (found bool, err error) {
 	info, ok, err := a.findMeta(ctx, g)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return a.store.markMetaChecked(ctx, g.ID)
+		return false, a.store.markMetaChecked(ctx, g.ID)
 	}
 	upgrade := !g.edited()
 	saved, err := a.store.saveMeta(ctx, g, mergeMeta(g, info, upgrade))
 	if err != nil || !saved {
-		return err // !saved: alguien lo editó mientras se buscaba; manda lo suyo
+		return true, err // !saved: alguien lo editó mientras se buscaba; manda lo suyo
 	}
 	if g.HasCover {
 		if cur, err := os.ReadFile(a.files.coverPath(Book{SHA256: g.SHA256})); err == nil && blankCover(cur) {
@@ -549,16 +558,25 @@ func (a *api) autofill(ctx context.Context, g metaGap) error {
 		}
 	}
 	a.log.Info("datos del libro mejorados", "id", g.ID, "solo_huecos", !upgrade)
-	return nil
+	return true, nil
 }
 
-// queueMeta pide completar un libro recién añadido (sin esperar).
-func (a *api) queueMeta(id int64) {
+// metaJob es un libro que completar. asked: lo ha pedido la persona al subirlo,
+// y entonces se busca aunque sea privado.
+type metaJob struct {
+	id    int64
+	asked bool
+}
+
+// queueMeta pide completar un libro recién añadido (sin esperar). Lo pendiente no
+// sobrevive a un reinicio: los compartidos los recoge la vuelta periódica y en
+// los privados queda el botón de su ficha.
+func (a *api) queueMeta(job metaJob) {
 	if a.metaQueue == nil {
 		return
 	}
 	select {
-	case a.metaQueue <- id:
+	case a.metaQueue <- job:
 	default: // cola llena: ya lo recogerá la vuelta periódica
 	}
 }
@@ -573,8 +591,8 @@ func (a *api) metaWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case id := <-a.metaQueue:
-			a.fillOne(ctx, id)
+		case job := <-a.metaQueue:
+			a.fillOne(ctx, job)
 		case <-tick.C:
 			if !checkedBlank {
 				a.markBlankCovers(ctx)
@@ -588,15 +606,20 @@ func (a *api) metaWorker(ctx context.Context) {
 
 // fillOne lee el libro justo antes de buscarlo: entre que se apunta y le toca
 // pueden haberlo hecho privado.
-func (a *api) fillOne(ctx context.Context, id int64) {
-	g, err := a.store.metaGap(ctx, id)
+func (a *api) fillOne(ctx context.Context, job metaJob) {
+	g, err := a.store.metaGap(ctx, job.id)
 	if err != nil {
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := a.autofill(cctx, g); err != nil {
-		a.log.Warn("completar datos", "id", id, "err", reason(err))
+	if job.asked {
+		_, err = a.lookUp(cctx, g)
+	} else {
+		err = a.autofill(cctx, g)
+	}
+	if err != nil {
+		a.log.Warn("completar datos", "id", job.id, "err", reason(err))
 	}
 }
 
@@ -607,13 +630,45 @@ func (a *api) fillRound(ctx context.Context, pause time.Duration) {
 		a.log.Warn("libros sin datos", "err", reason(err))
 	}
 	for _, g := range gaps {
-		a.fillOne(ctx, g.ID)
+		a.fillOne(ctx, metaJob{id: g.ID})
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(pause):
 		}
 	}
+}
+
+// fillNow es el botón «Buscar datos en internet» de la ficha: completa el libro
+// en el momento, también si es privado (lo pide quien lo puede cambiar). Con
+// found=false no hay un resultado claro, y la web enseña los que haya para elegir.
+func (a *api) fillNow(w http.ResponseWriter, r *http.Request, who app.Identity) {
+	b, err := a.load(r, who)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if !b.CanEdit {
+		a.fail(w, errForbidden)
+		return
+	}
+	g, err := a.store.metaGap(r.Context(), b.ID)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	found, err := a.lookUp(ctx, g)
+	if err != nil {
+		a.catalogFail(w, err)
+		return
+	}
+	if b, err = a.store.get(r.Context(), who, b.ID); err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"found": found, "book": b})
 }
 
 // metaSearch es la búsqueda manual de «Editar datos».

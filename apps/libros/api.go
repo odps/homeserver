@@ -28,7 +28,7 @@ type api struct {
 	log     *slog.Logger
 	legacy  sync.Once // asignación de los datos anteriores a las cuentas
 	// Libros recién añadidos a los que buscar los datos que falten (nil: no se buscan).
-	metaQueue chan int64
+	metaQueue chan metaJob
 }
 
 func (a *api) routes(mux *http.ServeMux) {
@@ -44,6 +44,7 @@ func (a *api) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/books/{id}/status", a.user(a.status))
 	mux.HandleFunc("PUT /api/books/{id}/favorito", a.user(a.favorite))
 	mux.HandleFunc("GET /api/books/{id}/file", a.user(a.file))
+	mux.HandleFunc("POST /api/books/{id}/datos", a.user(a.fillNow))
 	mux.HandleFunc("GET /api/books/{id}/cover", a.user(a.cover))
 	mux.HandleFunc("PUT /api/books/{id}/cover", a.user(a.putCover))
 	mux.HandleFunc("GET /api/isbn/{isbn}", a.user(a.isbnLookup))
@@ -168,6 +169,9 @@ type metaIn struct {
 	Description string   `json:"description"`
 	ISBN        string   `json:"isbn"`
 	Visibility  string   `json:"visibility"`
+	// Lookup, solo al subir: la persona ha pedido buscar en internet los datos que
+	// falten, también si el libro es privado.
+	Lookup bool `json:"lookup"`
 }
 
 // apply copia los metadatos saneados al libro.
@@ -324,7 +328,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request, who app.Identity) {
 		return
 	}
 	a.log.Info("libro añadido", "id", id, "usuario", who.User, "formato", format, "visibilidad", visibility, "bytes", b.Size)
-	a.queueMeta(id)
+	a.queueMeta(metaJob{id: id, asked: meta.Lookup})
 	writeJSON(w, http.StatusCreated, map[string]any{"book": saved, "duplicate": false})
 }
 
