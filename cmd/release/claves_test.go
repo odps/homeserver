@@ -1,0 +1,240 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"filippo.io/age"
+
+	"homeserver/platform/firma"
+)
+
+const frase = "nube cuchara tren violeta martes"
+
+// prueba es una consola que contesta sola: frases, a lo que se pide sin eco, y
+// lineas, a lo demás.
+func prueba(frases []string, lineas ...string) (*consola, *bytes.Buffer) {
+	var out bytes.Buffer
+	return &consola{
+		in: bufio.NewReader(strings.NewReader(strings.Join(append(lineas, ""), "\n"))), out: &out,
+		secret: func(_ io.Writer, _ string) (string, error) {
+			if len(frases) == 0 {
+				return "", errors.New("no esperaba que se pidiera la frase")
+			}
+			f := frases[0]
+			frases = frases[1:]
+			return f, nil
+		},
+	}, &out
+}
+
+func almacenPrueba(t *testing.T) *almacen {
+	return &almacen{dir: filepath.Join(t.TempDir(), ".homeserver"), proteger: func(string) error { return nil }, factor: 1}
+}
+
+func conClaves(t *testing.T) (*almacen, clavesPublicas) {
+	t.Helper()
+	a := almacenPrueba(t)
+	c, _ := prueba([]string{frase, frase})
+	if err := a.crear(c); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := a.publicas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, pub
+}
+
+func TestCrearClaves(t *testing.T) {
+	a := almacenPrueba(t)
+	protegida := false
+	a.proteger = func(dir string) error {
+		entries, err := os.ReadDir(dir)
+		protegida = err == nil && len(entries) == 0
+		return err
+	}
+	// Una mala, dos que no coinciden y la buena.
+	c, out := prueba([]string{"corta", frase, frase + "x", frase, frase})
+	if err := a.crear(c); err != nil {
+		t.Fatal(err)
+	}
+	if !protegida {
+		t.Error("la carpeta se tiene que cerrar antes de escribir nada en ella")
+	}
+	pub, err := a.publicas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.Actual == pub.Siguiente || pub.Actual == "" || !strings.HasPrefix(pub.Copias, "age1") {
+		t.Fatalf("%+v", pub)
+	}
+
+	// Las privadas no están en claro en ningún sitio: ni en pantalla ni en disco.
+	id, err := a.identidadCopias(frase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretos := []string{id.String(), "AGE-SECRET-KEY", cabeceraFirma, frase}
+	for _, f := range []string{ficheroActual, ficheroSiguiente} {
+		k, err := a.claveFirma(f, frase)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secretos = append(secretos, base64.StdEncoding.EncodeToString(k.Seed()), string(k.Seed()))
+	}
+	donde := map[string]string{"la pantalla": out.String()}
+	entries, _ := os.ReadDir(a.dir)
+	if len(entries) != 4 {
+		t.Errorf("tiene que haber 4 ficheros y hay %d", len(entries))
+	}
+	for _, e := range entries {
+		b, _ := os.ReadFile(a.path(e.Name()))
+		donde[e.Name()] = string(b)
+	}
+	for name, text := range donde {
+		for _, s := range secretos {
+			if strings.Contains(text, s) {
+				t.Errorf("%s enseña un secreto", name)
+			}
+		}
+	}
+	// Lo que hay que copiar en claves.go sale en pantalla, y se puede leer de vuelta.
+	for _, s := range []string{pub.Actual, pub.Siguiente, pub.Copias, a.dir, "DOS copias"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("el resumen no dice %q", s)
+		}
+	}
+
+	// No se pisan nunca, aunque solo quede una.
+	antes := donde[ficheroCopias]
+	os.Remove(a.path(ficheroPublicas))
+	os.Remove(a.path(ficheroActual))
+	c, _ = prueba([]string{frase, frase})
+	if err := a.crear(c); err == nil || !strings.Contains(err.Error(), "ya hay claves") {
+		t.Fatalf("ha creado claves encima de otras: %v", err)
+	}
+	if b, _ := os.ReadFile(a.path(ficheroCopias)); string(b) != antes {
+		t.Error("ha cambiado la clave de las copias")
+	}
+}
+
+// Los ficheros los abre también cualquier programa de age, sin esta herramienta.
+func TestClavesEnFormatoEstandar(t *testing.T) {
+	a, pub := conClaves(t)
+	f, err := os.Open(a.path(ficheroCopias))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	scrypt, _ := age.NewScryptIdentity(frase)
+	r, err := age.Decrypt(f, scrypt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := age.ParseIdentities(r)
+	if err != nil || len(ids) != 1 || ids[0].(*age.X25519Identity).Recipient().String() != pub.Copias {
+		t.Fatalf("%v %v", ids, err)
+	}
+}
+
+func TestEnsayo(t *testing.T) {
+	a, _ := conClaves(t)
+	c, out := prueba([]string{frase})
+	if err := a.ensayo(c); err != nil || !strings.Contains(out.String(), "Bien") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c, _ = prueba([]string{"otra frase cualquiera, larga"})
+	if err := a.ensayo(c); err == nil || !strings.Contains(err.Error(), "no es esa") {
+		t.Fatalf("con otra frase: %v", err)
+	}
+	// Una privada que no es la de la pública: se firmaría algo que nadie acepta.
+	a2, _ := conClaves(t)
+	b, _ := os.ReadFile(a2.path(ficheroSiguiente))
+	os.WriteFile(a.path(ficheroSiguiente), b, 0o600)
+	c, _ = prueba([]string{frase})
+	if err := a.ensayo(c); err == nil || !strings.Contains(err.Error(), "pareja") {
+		t.Fatalf("con la clave de otro: %v", err)
+	}
+	// Dañado en el disco.
+	b[len(b)-1] ^= 1
+	os.WriteFile(a.path(ficheroSiguiente), b, 0o600)
+	c, _ = prueba([]string{frase})
+	if err := a.ensayo(c); err == nil {
+		t.Fatal("no se nota que el fichero está dañado")
+	}
+}
+
+func TestRotar(t *testing.T) {
+	a, antes := conClaves(t)
+	// Rotar tiene que servir también cuando la actual se ha perdido.
+	os.Remove(a.path(ficheroActual))
+	c, _ := prueba([]string{frase}, "no")
+	if err := a.rotar(c); err == nil {
+		t.Fatal("ha rotado sin confirmación")
+	}
+	c, out := prueba([]string{frase}, "sí")
+	if err := a.rotar(c); err != nil {
+		t.Fatal(err)
+	}
+	ahora, err := a.publicas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ahora.Actual != antes.Siguiente || ahora.Siguiente == antes.Siguiente || ahora.Siguiente == antes.Actual || ahora.Copias != antes.Copias {
+		t.Fatalf("de %+v a %+v", antes, ahora)
+	}
+	if !strings.Contains(out.String(), ahora.Siguiente) {
+		t.Error("no dice la clave nueva")
+	}
+	c, _ = prueba([]string{frase})
+	if err := a.ensayo(c); err != nil {
+		t.Fatal(err)
+	}
+	// Una release firmada después de rotar la acepta un móvil con las claves de antes.
+	k, _ := a.claveFirma(ficheroActual, frase)
+	msg := []byte(contextoEnsayo + "x")
+	viejas := firma.ParseKeys(antes.Actual, antes.Siguiente)
+	if !ed25519.Verify(viejas[1].Key, msg, ed25519.Sign(k, msg)) {
+		t.Error("el móvil no aceptaría la clave después de rotar")
+	}
+	if old, _ := filepath.Glob(a.path("antiguas/*/*")); len(old) != 2 { // la siguiente y las públicas
+		t.Errorf("no se ha apartado lo viejo: %v", old)
+	}
+
+	// Si algo falla al final, todo vuelve a su sitio.
+	a.factor = 1
+	os.Mkdir(a.path(ficheroActual)+".nueva", 0o700)
+	os.WriteFile(a.path(ficheroActual)+".nueva/x", nil, 0o600)
+	c, _ = prueba([]string{frase}, "sí")
+	if err := a.rotar(c); err == nil {
+		t.Fatal("esperaba un fallo")
+	}
+	if p, err := a.publicas(); err != nil || p != ahora {
+		t.Fatalf("un fallo al rotar ha cambiado las claves: %+v %v", p, err)
+	}
+}
+
+func TestFraseBuena(t *testing.T) {
+	for _, p := range []string{frase, "Mi perra Lola come 3 galletas", "xK9#mQ2$vL7@pW4!"} {
+		if err := fraseBuena(p); err != nil {
+			t.Errorf("%q: %v", p, err)
+		}
+	}
+	for _, p := range []string{
+		"", "corta", "quince-letras-1", "aaaaaaaaaaaaaaaaaaaa", "abababababababababab", "contraseña1234567890",
+		"homeserver homeserver", "melocotón melocotón melocotón", " " + frase, frase + " ", "con tabulador\tdentro de ella", "qwertyuiopasdfghjkl",
+	} {
+		if fraseBuena(p) == nil {
+			t.Errorf("%q se da por buena", p)
+		}
+	}
+}
