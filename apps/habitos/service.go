@@ -268,16 +268,26 @@ func (s *service) checkDay(d time.Time) error {
 
 // setAmount guarda la cantidad hecha un día (0 la quita).
 func (s *service) setAmount(ctx context.Context, owner string, h habit, day time.Time, amount float64, origin string) error {
+	return s.changeAmount(ctx, owner, h, day, origin, func(float64) float64 { return amount })
+}
+
+// changeAmount cambia la cantidad de un día según la que haya (0 la quita).
+// Se lee y se guarda sin que nadie se cuele en medio: dos toques seguidos en
+// «+1», o la web y Talia a la vez, suman los dos.
+func (s *service) changeAmount(ctx context.Context, owner string, h habit, day time.Time, origin string, change func(cur float64) float64) error {
 	if err := s.checkDay(day); err != nil {
 		return err
 	}
-	if math.IsNaN(amount) || amount < 0 || amount > maxTarget*10 {
-		return bad("Esa cantidad no tiene sentido.")
-	}
-	if h.Kind != kindAmount && amount > 0 {
-		amount = 1
-	}
-	return s.store.setMark(ctx, owner, h.ID, day, math.Round(amount*1000)/1000, origin)
+	return s.store.changeMark(ctx, owner, h.ID, day, origin, func(cur float64) (float64, error) {
+		amount := change(cur)
+		if math.IsNaN(amount) || amount < 0 || amount > maxTarget*10 {
+			return 0, bad("Esa cantidad no tiene sentido.")
+		}
+		if h.Kind != kindAmount && amount > 0 {
+			amount = 1
+		}
+		return math.Round(amount*1000) / 1000, nil
+	})
 }
 
 // ---- Diario ----

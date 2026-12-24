@@ -237,16 +237,16 @@ func TestWebFlows(t *testing.T) {
 	e.c.set(at(10, 5))
 	e.svc.setAmount(ctx, "ana", mustHabit(t, e.svc, water), dayOf(testNow()), 3, "web")
 	e.svc.remind(ctx)
-	code, _, body := e.do("GET", "/api/avisos", "ana", nil)
+	code, _, body := e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "habitos" || !strings.Contains(list[0].Text, "Beber agua: llevas 3 de 8 vasos") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("GET", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
-	if _, _, body = e.do("GET", "/api/avisos", "bob", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.do("POST", "/api/avisos", "bob", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("bob recibe avisos de ana: %s", body)
 	}
 	call := func(gateway bool) *httptest.ResponseRecorder {

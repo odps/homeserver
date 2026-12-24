@@ -202,7 +202,7 @@ func (w *web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /diario/borrar", w.user(w.journalDelete))
 	mux.HandleFunc("POST /ajustes", w.user(w.settingsPost))
 	mux.HandleFunc("GET /datos", w.user(w.dataPage))
-	mux.HandleFunc("GET /api/avisos", w.user(w.notices))
+	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
 	mux.HandleFunc("POST /interno/hoy", w.internalToday)
 }
 
@@ -418,13 +418,8 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.fail(rw, "marcar", err)
 		return
 	}
-	m, err := w.svc.store.habitMarks(r.Context(), who.User, id)
-	if err != nil {
-		w.fail(rw, "marcar", err)
-		return
-	}
-	cur := m[isoDay(day)]
 	var amount float64
+	change := func(float64) float64 { return amount }
 	switch f.Get("accion") {
 	case "hecho":
 		amount = h.target()
@@ -435,7 +430,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		if err != nil {
 			step = 1
 		}
-		amount = cur + step
+		change = func(cur float64) float64 { return cur + step }
 	case "fijar":
 		v := strings.TrimSpace(f.Get("cantidad"))
 		if v != "" {
@@ -448,7 +443,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		http.Error(rw, "Acción no válida.", http.StatusBadRequest)
 		return
 	}
-	if err := w.svc.setAmount(r.Context(), who.User, h, day, amount, "web"); err != nil {
+	if err := w.svc.changeAmount(r.Context(), who.User, h, day, "web", change); err != nil {
 		if isInput(err) {
 			problem := "numero"
 			if day.After(w.svc.today()) {
@@ -984,8 +979,9 @@ func sleepCorrText(list []entry, from time.Time) string {
 
 // ---- Para la pasarela y la Agenda ----
 
-// notices entrega a la pasarela los avisos pendientes y los da por
-// entregados.
+// notices es POST /api/avisos: entrega a la pasarela los avisos pendientes y
+// los da por entregados. No es un GET porque pedirlo los gasta: un enlace o
+// una imagen de otra página no deben poder hacerlo.
 func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.clock())
 	if err != nil {

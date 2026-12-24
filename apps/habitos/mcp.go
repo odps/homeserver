@@ -25,7 +25,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 func r2(v float64) float64 { return math.Round(v*100) / 100 }
@@ -262,8 +262,31 @@ func entryOut(day time.Time, d entryData) journalOut {
 	return journalOut{Fecha: isoDay(day), Animo: d.Mood, Energia: d.Energy, Sueno: d.Sleep, Etiquetas: d.Tags, TieneNota: d.Note != ""}
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	switch {
+	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errDuplicate):
+		return err
+	}
+	s.log.Error("habitos mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en Hábitos; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "habitos_hoy", Description: "Los hábitos de la persona para hoy (u otro día): cuáles tocan, si están hechos, la cantidad apuntada, la racha actual y la mejor (calculadas por el programa) y si ha escrito el diario (sin su contenido)"},
+	addTool(server, svc, &mcp.Tool{Name: "habitos_hoy", Description: "Los hábitos de la persona para hoy (u otro día): cuáles tocan, si están hechos, la cantidad apuntada, la racha actual y la mejor (calculadas por el programa) y si ha escrito el diario (sin su contenido)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in todayIn) (*mcp.CallToolResult, todayOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -290,7 +313,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "habitos_marcar", Description: "Marca un hábito como hecho (hoy u otro día), suma o fija la cantidad en los de cantidad, o lo desmarca. Devuelve cómo queda y su racha"},
+	addTool(server, svc, &mcp.Tool{Name: "habitos_marcar", Description: "Marca un hábito como hecho (hoy u otro día), suma o fija la cantidad en los de cantidad, o lo desmarca. Devuelve cómo queda y su racha"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in markIn) (*mcp.CallToolResult, markOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -308,31 +331,30 @@ func addTools(server *mcp.Server, svc *service) {
 			if err != nil {
 				return nil, markOut{}, err
 			}
-			m := v.m(h)
-			cur := m[isoDay(day)]
-			var amount float64
-			switch {
-			case in.Deshacer:
-				amount = 0
-			case h.Kind != kindAmount:
-				amount = 1
-			case in.Cantidad == nil:
-				amount = math.Max(cur, h.target())
-			case in.Fijar:
-				amount = *in.Cantidad
-			default:
-				amount = cur + *in.Cantidad
+			change := func(cur float64) float64 {
+				switch {
+				case in.Deshacer:
+					return 0
+				case h.Kind != kindAmount:
+					return 1
+				case in.Cantidad == nil:
+					return math.Max(cur, h.target())
+				case in.Fijar:
+					return *in.Cantidad
+				}
+				return cur + *in.Cantidad
 			}
-			if err := svc.setAmount(ctx, who.User, h, day, amount, "asistente"); err != nil {
+			if err := svc.changeAmount(ctx, who.User, h, day, "asistente", change); err != nil {
 				return nil, markOut{}, err
 			}
-			if m, err = svc.store.habitMarks(ctx, who.User, h.ID); err != nil {
+			m, err := svc.store.habitMarks(ctx, who.User, h.ID)
+			if err != nil {
 				return nil, markOut{}, err
 			}
 			return nil, markOut{Fecha: isoDay(day), Habito: habitOutOf(h, m, v.today, day)}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "habitos_crear", Description: "Crea un hábito: de sí o no o de cantidad con objetivo diario (8 vasos de agua, 20 min de lectura); diario, unos días de la semana o N veces por semana; con recordatorio opcional. Los entrenamientos del gimnasio van en Entreno, no aquí"},
+	addTool(server, svc, &mcp.Tool{Name: "habitos_crear", Description: "Crea un hábito: de sí o no o de cantidad con objetivo diario (8 vasos de agua, 20 min de lectura); diario, unos días de la semana o N veces por semana; con recordatorio opcional. Los entrenamientos del gimnasio van en Entreno, no aquí"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, habitOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -361,7 +383,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, habitOutOf(h, marks{}, today, today), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "habitos_estadisticas", Description: "Rachas y porcentaje cumplido (esta semana, este mes, últimos 30 días) de cada hábito, y medias de ánimo, energía y sueño del diario los días que se hizo y los que no (últimos 90 días). Son medias simples calculadas por el programa: no prueban causas"},
+	addTool(server, svc, &mcp.Tool{Name: "habitos_estadisticas", Description: "Rachas y porcentaje cumplido (esta semana, este mes, últimos 30 días) de cada hábito, y medias de ánimo, energía y sueño del diario los días que se hizo y los que no (últimos 90 días). Son medias simples calculadas por el programa: no prueban causas"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in statsIn) (*mcp.CallToolResult, statsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -411,7 +433,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "diario_apuntar", Description: "Apunta en el diario de un día (hoy por defecto) el ánimo (1–5), la energía (1–5), las horas de sueño, una nota y etiquetas. Lo que no se pasa se queda como estaba; la nota se añade a la que hubiera. No devuelve la nota"},
+	addTool(server, svc, &mcp.Tool{Name: "diario_apuntar", Description: "Apunta en el diario de un día (hoy por defecto) el ánimo (1–5), la energía (1–5), las horas de sueño, una nota y etiquetas. Lo que no se pasa se queda como estaba; la nota se añade a la que hubiera. No devuelve la nota"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in journalIn) (*mcp.CallToolResult, journalOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -461,7 +483,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, entryOut(day, saved.entryData), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "diario_ver", Description: "El diario entre dos fechas (como mucho 93 días): ánimo, energía, sueño y etiquetas de cada día, con las medias. La nota de cada día es muy personal: pide incluir_notas solo si la persona quiere saber lo que escribió esos días"},
+	addTool(server, svc, &mcp.Tool{Name: "diario_ver", Description: "El diario entre dos fechas (como mucho 93 días): ánimo, energía, sueño y etiquetas de cada día, con las medias. La nota de cada día es muy personal: pide incluir_notas solo si la persona quiere saber lo que escribió esos días"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in viewIn) (*mcp.CallToolResult, viewOut, error) {
 			who, err := identity(req)
 			if err != nil {

@@ -176,10 +176,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if _, err := svc.store.habit(ctx, "luis", med.ID); !errors.Is(err, errNotFound) {
 		t.Fatal("luis ve un hábito de ana")
 	}
-	if err := svc.store.setMark(ctx, "luis", med.ID, today, 1, "web"); !errors.Is(err, errNotFound) {
+	if err := svc.setAmount(ctx, "luis", med, today, 1, "web"); !errors.Is(err, errNotFound) {
 		t.Fatalf("luis marca un hábito de ana: %v", err)
 	}
-	if err := svc.store.setMark(ctx, "luis", med.ID, ago(1), 0, "web"); !errors.Is(err, errNotFound) {
+	if err := svc.setAmount(ctx, "luis", med, ago(1), 0, "web"); !errors.Is(err, errNotFound) {
 		t.Fatalf("luis desmarca un hábito de ana: %v", err)
 	}
 	if m, _ := svc.store.habitMarks(ctx, "ana", med.ID); len(m) != 3 {

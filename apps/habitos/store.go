@@ -230,32 +230,48 @@ func (s store) collectMarks(rows pgx.Rows) (map[int64]marks, error) {
 	return out, err
 }
 
-// setMark guarda la cantidad hecha un día (0 la quita). El hábito tiene que
-// ser de la misma persona.
-func (s store) setMark(ctx context.Context, owner string, habitID int64, day time.Time, amount float64, origin string) error {
-	if amount <= eps {
-		var ok bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM habits WHERE owner = $1 AND id = $2)`, owner, habitID).Scan(&ok); err != nil {
+// changeMark cambia la cantidad de un día según la que haya (0 si no hay
+// nada; dejarla en 0 la quita). El hábito tiene que ser de la misma persona. La
+// cantidad va cifrada, así que no se puede sumar en un UPDATE: se lee y se
+// guarda en una transacción con el hábito bloqueado. Se bloquea el hábito y no
+// la marca porque la primera del día aún no existe.
+func (s store) changeMark(ctx context.Context, owner string, habitID int64, day time.Time, origin string, change func(cur float64) (float64, error)) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM habits WHERE owner = $1 AND id = $2 FOR NO KEY UPDATE`, owner, habitID).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		} else if err != nil {
 			return err
 		}
-		if !ok {
-			return errNotFound
+		var cur checkinData
+		var sealed []byte
+		err = tx.QueryRow(ctx, `SELECT sealed FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, isoDay(day)).Scan(&sealed)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			if err := s.box.OpenJSON(sealCheckin, sealed, &cur); err != nil {
+				return err
+			}
 		}
-		_, err := s.db.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, isoDay(day))
+		amount, err := change(cur.Amount)
+		if err != nil {
+			return err
+		}
+		if amount <= eps {
+			_, err := tx.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, isoDay(day))
+			return err
+		}
+		if sealed, err = s.box.SealJSON(sealCheckin, checkinData{Amount: amount, Origin: origin}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO checkins (habit_id, owner, day, updated_at, sealed) VALUES ($1, $2, $3, now(), $4)
+			ON CONFLICT (habit_id, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
+			habitID, owner, isoDay(day), sealed)
 		return err
-	}
-	sealed, err := s.box.SealJSON(sealCheckin, checkinData{Amount: amount, Origin: origin})
-	if err != nil {
-		return err
-	}
-	tag, err := s.db.Exec(ctx, `INSERT INTO checkins (habit_id, owner, day, updated_at, sealed)
-		SELECT id, owner, $3::date, now(), $4::bytea FROM habits WHERE owner = $1 AND id = $2
-		ON CONFLICT (habit_id, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
-		owner, habitID, isoDay(day), sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	})
 }
 
 // ---- Diario ----
