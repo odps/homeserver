@@ -329,6 +329,11 @@ func TestPanelForms(t *testing.T) {
 	if resp := post("/panel/tokens", form, "https://evil.example"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("otro origen: %d", resp.StatusCode)
 	}
+	// Una página con la política no-referrer, o un marco aislado, manda «null»: no
+	// dice de dónde viene y no vale. Por eso las apps no pueden usar esa política.
+	if resp := post("/panel/tokens", form, "null"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("origen null: %d", resp.StatusCode)
+	}
 	if resp := post("/panel/tokens", url.Values{"name": {"agente"}, "apps": {"hola"}}, h.gw.URL); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("sin CSRF: %d", resp.StatusCode)
 	}

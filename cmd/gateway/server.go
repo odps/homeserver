@@ -33,6 +33,7 @@ var webFS embed.FS
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"since":  func(t time.Time) string { return humanDuration(time.Since(t)) },
 	"date":   func(t time.Time) string { return t.Local().Format("02/01 15:04") },
+	"day":    func(t time.Time) string { return t.In(madrid).Format("02/01/2006") },
 	"short":  func(s string) string { return truncate(s, 60) },
 	"join":   strings.Join,
 	"miles":  miles,

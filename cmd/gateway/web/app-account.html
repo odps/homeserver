@@ -7,14 +7,14 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/{{.App}}/assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="{{.Icon}}" type="image/svg+xml">
 <link rel="stylesheet" href="{{static "/static" "app.css"}}">
 <script src="{{static "/static" "app.js"}}" defer></script>
 </head>
 <body>
 <header class="account-bar">
-  <a class="button ghost small" href="/{{.App}}/"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>{{.Title}}</a>
-  <form method="post" action="/{{.App}}/_logout"><button class="ghost small">Salir</button></form>
+  <a class="button ghost" href="/{{.App}}/"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg><span>Volver a {{.Title}}</span></a>
+  <form method="post" action="/{{.App}}/_logout"><button class="ghost" title="Cerrar la sesión en este dispositivo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="m15 17 5-5-5-5"/><path d="M20 12H9"/></svg>Salir</button></form>
 </header>
 <main class="account">
   {{with .Msg}}<div class="flash" role="status"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.6-4.9"/></svg><p>{{.}}</p></div>{{end}}
@@ -37,7 +37,8 @@
     </form>
   </section>
   <section class="panel" aria-labelledby="h-dev">
-    <h2 id="h-dev">Dispositivos con sesión abierta</h2>
+    <div><h2 id="h-dev">Dispositivos con sesión abierta</h2>
+    <p class="hint">En este dispositivo tendrás que volver a entrar el {{day .Expires}} como muy tarde: una sesión dura {{.Days}} días como máximo, aunque la uses. Para cerrarla ya, pulsa «Salir».</p></div>
     <ul class="list">
       {{range .Sessions}}
       <li><span class="grow"><span class="small">{{short .Agent}}</span><br><span class="muted small">{{.IP}} · activa hace {{since .LastSeen}}</span></span>{{if eq .ID $.SessionID}}<span class="pill ok">este</span>{{end}}</li>

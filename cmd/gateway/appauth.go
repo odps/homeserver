@@ -44,8 +44,11 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 		}
 		r.Header.Del(proxykey.Header)
 		// El manifiesto y los iconos son públicos: el navegador los pide sin
-		// cookies al instalar la app, y no revelan nada.
-		if r.Method == http.MethodGet && publicAsset(strings.TrimPrefix(r.URL.Path, "/"+app+"/")) {
+		// cookies al instalar la app, el login enseña el icono, y no revelan nada.
+		// En el puerto propio de una app (Dossier), nada: allí el login usa los de
+		// /_hs/ y las rutas son las de la app, que no cuenta con peticiones sin
+		// usuario.
+		if r.Method == http.MethodGet && !isSite(r) && publicAsset(strings.TrimPrefix(r.URL.Path, "/"+app+"/")) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -130,8 +133,30 @@ func (g *gateway) appRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func publicAsset(p string) bool {
-	return p == "manifest.webmanifest" || p == "assets/icon.svg" ||
-		(strings.HasPrefix(p, "assets/icon-") && strings.HasSuffix(p, ".png") && !strings.Contains(p, "/../"))
+	name, icon := strings.CutPrefix(p, "assets/icon-")
+	return p == "manifest.webmanifest" || p == "assets/icon.svg" || p == "static/icon.svg" ||
+		icon && strings.HasSuffix(name, ".png") && !strings.Contains(name, "/")
+}
+
+// Lo que tiene cada app para su página de entrada y su cuenta. Casi todas
+// sirven su icono en static/icon.svg y no tienen manifiesto; aquí, las demás.
+// Vacío: el icono de la pasarela.
+const iconoNormal = "static/icon.svg"
+
+var iconos = map[string]string{"libros": "assets/icon.svg", "asistente": "", "hola": ""}
+
+var conManifiesto = map[string]bool{"libros": true}
+
+// appIcon es la dirección pública del icono de la app.
+func appIcon(app string) string {
+	p, ok := iconos[app]
+	if !ok {
+		p = iconoNormal
+	}
+	if p == "" {
+		return "/static/icon.svg"
+	}
+	return "/" + app + "/" + p
 }
 
 func setAppCookie(w http.ResponseWriter, value string) {
@@ -168,7 +193,10 @@ func appBase(r *http.Request, app string) string {
 // loginData son los datos de la página de login de la app.
 func (g *gateway) loginData(r *http.Request, app, next string) map[string]any {
 	d := map[string]any{"App": app, "Title": g.appTitle(app), "Next": next, "Base": appBase(r, app),
-		"Icon": "/" + app + "/assets/icon.svg", "Manifest": "/" + app + "/manifest.webmanifest", "Static": "/static"}
+		"Icon": appIcon(app), "Manifest": "", "Static": "/static", "Days": int(appSessionTTL.Hours() / 24)}
+	if conManifiesto[app] {
+		d["Manifest"] = "/" + app + "/manifest.webmanifest"
+	}
 	if isSite(r) {
 		d["Icon"], d["Manifest"], d["Static"] = siteBase+"/static/icon.svg", "", siteBase+"/static"
 	}
@@ -302,6 +330,7 @@ func (g *gateway) renderAccount(w http.ResponseWriter, r *http.Request, status i
 	}
 	g.renderStatus(w, r, status, "app-account.html", map[string]any{
 		"App": app, "Title": g.appTitle(app), "Username": sess.User, "Name": u.Name, "CSRF": taparCSRF(sess.CSRF),
+		"Icon": appIcon(app), "Expires": g.appSessions.caduca(sess), "Days": int(appSessionTTL.Hours() / 24),
 		"SessionID": sess.ID, "Sessions": mine, "Msg": msg, "Error": errMsg, "MinLen": minAppPassword,
 	})
 }
