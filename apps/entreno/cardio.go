@@ -86,26 +86,26 @@ type cardioLog struct {
 
 func (c *cardioLog) check() error {
 	if _, ok := cardioTypeOf(c.Type); !ok {
-		return errors.New("tipo de cardio desconocido")
+		return userErr("tipo de cardio desconocido")
 	}
 	if c.Seconds < 60 || c.Seconds > 24*3600 {
-		return errors.New("la duración tiene que estar entre 1 minuto y 24 horas")
+		return userErr("la duración tiene que estar entre 1 minuto y 24 horas")
 	}
 	if c.Meters < 0 || c.Meters > 500000 {
-		return errors.New("la distancia no es válida")
+		return userErr("la distancia no es válida")
 	}
 	if c.HR != 0 && (c.HR < 40 || c.HR > 230) {
-		return errors.New("el pulso medio tiene que estar entre 40 y 230")
+		return userErr("el pulso medio tiene que estar entre 40 y 230")
 	}
 	if c.Kcal < 0 || c.Kcal > 10000 {
-		return errors.New("las kcal no son válidas")
+		return userErr("las kcal no son válidas")
 	}
 	if c.RPE < 0 || c.RPE > 10 {
-		return errors.New("el esfuerzo va del 1 al 10")
+		return userErr("el esfuerzo va del 1 al 10")
 	}
 	c.Note = strings.TrimSpace(c.Note)
 	if utf8.RuneCountInString(c.Note) > 300 {
-		return errors.New("la nota pasa de 300 caracteres")
+		return userErr("la nota pasa de 300 caracteres")
 	}
 	return nil
 }
@@ -290,20 +290,20 @@ func parseDuration(s string) (int, error) {
 	s = strings.TrimSpace(strings.ReplaceAll(s, ",", "."))
 	s = strings.TrimSuffix(strings.TrimSuffix(s, "min"), " ")
 	if s == "" {
-		return 0, errors.New("falta la duración")
+		return 0, userErr("falta la duración")
 	}
 	if m := reDuration.FindStringSubmatch(s); m != nil {
 		h, _ := strconv.Atoi(m[1])
 		mi, _ := strconv.Atoi(m[2])
 		se, _ := strconv.Atoi(m[3])
 		if se >= 60 || (m[1] != "" && mi >= 60) {
-			return 0, errors.New("la duración no es válida (usa 45, 45:30 o 1:05:30)")
+			return 0, userErr("la duración no es válida (usa 45, 45:30 o 1:05:30)")
 		}
 		return h*3600 + mi*60 + se, nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil || f <= 0 || f > 24*60 {
-		return 0, errors.New("la duración no es válida (usa 45, 45:30 o 1:05:30)")
+		return 0, userErr("la duración no es válida (usa 45, 45:30 o 1:05:30)")
 	}
 	return int(math.Round(f * 60)), nil
 }
@@ -316,7 +316,7 @@ func parseNumber(s string) (float64, error) {
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, errors.New("número no válido")
+		return 0, userErr("número no válido")
 	}
 	return f, nil
 }

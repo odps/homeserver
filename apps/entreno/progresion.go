@@ -285,18 +285,18 @@ func (s *service) logSet(ctx context.Context, owner, key string, st setLog, at t
 			return 0, err
 		}
 		if _, ok := custom[key]; !ok {
-			return 0, fmt.Errorf("ejercicio desconocido: %s", key)
+			return 0, userErrf("ejercicio desconocido: %s", key)
 		}
 	}
 	if st.Reps < 0 || st.Reps > 1000 || st.Seconds < 0 || st.Seconds > 7200 || st.Meters < 0 || st.Meters > 100000 || st.Kg < 0 || st.Kg > 1000 {
-		return 0, fmt.Errorf("serie no válida")
+		return 0, userErr("serie no válida")
 	}
 	if st.RIR != nil && (*st.RIR < 0 || *st.RIR > 10) {
-		return 0, fmt.Errorf("RIR no válido")
+		return 0, userErr("RIR no válido")
 	}
 	st.ID = strings.TrimSpace(st.ID)
 	if len(st.ID) > 64 {
-		return 0, fmt.Errorf("id de serie no válido")
+		return 0, userErr("id de serie no válido")
 	}
 	return s.store.appendSet(ctx, owner, at, key, st)
 }

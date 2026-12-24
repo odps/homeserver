@@ -410,7 +410,7 @@ func (w *web) apiSet(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 			fail(http.StatusBadRequest, se.Error())
 			return
 		}
-		w.svc.log.Error("entreno web", "op", "api serie", "err", err)
+		w.svc.logErr("api serie", err)
 		fail(http.StatusInternalServerError, "Algo ha fallado.")
 		return
 	}
@@ -424,7 +424,7 @@ func (w *web) apiSet(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 	}
 	sid, err := w.svc.logSet(r.Context(), who.User, in.Key, st, at)
 	if err != nil {
-		w.svc.log.Error("entreno web", "op", "api serie", "err", err)
+		w.svc.logErr("api serie", err)
 		fail(http.StatusInternalServerError, "Algo ha fallado.")
 		return
 	}

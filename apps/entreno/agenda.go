@@ -69,14 +69,14 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []agendaRout
 		return res, errNoAgenda
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&res); err != nil && resp.StatusCode == http.StatusOK {
-		return res, err
-	}
+	derr := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&res)
+	// Lo que cuente la Agenda queda en res.Error, no en el error, que acaba en
+	// el log: podría repetir algo de lo que se le ha mandado.
 	if resp.StatusCode != http.StatusOK {
-		if res.Error == "" {
-			res.Error = resp.Status
-		}
-		return res, fmt.Errorf("agenda: %s", res.Error)
+		return res, fmt.Errorf("la agenda respondió %d", resp.StatusCode)
+	}
+	if derr != nil {
+		return res, errors.New("la agenda ha respondido algo que no se entiende")
 	}
 	return res, nil
 }

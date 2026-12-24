@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -34,9 +35,15 @@ import (
 //   - Solo se sirven a su dueño, sin caché. No pasan nunca por la IA.
 
 const (
-	sealPhoto   = "entreno/photos"
-	maxPhoto    = 15 << 20 // lo que sube el móvil
-	maxPixels   = 50e6     // por encima, no se descodifica (bombas de descompresión)
+	sealPhoto = "entreno/photos"
+	maxPhoto  = 15 << 20 // lo que sube el móvil
+	// maxPixels: por encima no se descodifica. Son 24 megapíxeles «de cámara»,
+	// que en realidad son 24,5 (5712×4284): el 24 justo dejaría fuera a los
+	// móviles que hacen fotos de 24 por defecto. Las de 48-50 se rechazan con
+	// un mensaje que dice qué hacer: descodificarlas reducidas sin gastar esa
+	// memoria pediría otro descodificador de JPEG (el de Go no sabe).
+	maxPixels   = 25e6
+	maxSide     = 16000
 	photoSide   = 1600
 	thumbSide   = 480
 	photoQ      = 85
@@ -150,7 +157,7 @@ func (s *service) savePhoto(ctx context.Context, owner string, day time.Time, po
 	if n >= maxPhotoDay {
 		return "", photoErr("ya hay muchas fotos ese día: borra alguna antes")
 	}
-	full, thumb, w, h, err := processPhoto(raw)
+	full, thumb, w, h, err := processTurn(ctx, raw)
 	if err != nil {
 		return "", err
 	}
@@ -260,6 +267,33 @@ func (s *service) deletePhoto(ctx context.Context, owner, id string) error {
 
 // ---- Imagen ----
 
+// photoTurn deja descodificar una sola foto a la vez en todo el proceso: cada
+// una puede pedir unos 100 MB y el móvil va justo de memoria.
+var photoTurn = make(chan struct{}, 1)
+
+// processTurn es processPhoto cuando toca (photoTurn). Si la persona se va
+// mientras espera, no se hace nada.
+func processTurn(ctx context.Context, raw []byte) (full, thumb []byte, w, h int, err error) {
+	select {
+	case photoTurn <- struct{}{}:
+		defer func() { <-photoTurn }()
+	case <-ctx.Done():
+		return nil, nil, 0, 0, ctx.Err()
+	}
+	return processPhoto(raw)
+}
+
+// checkSize mira las medidas que declara la foto, antes de reservar nada.
+func checkSize(w, h int) error {
+	if px := float64(w) * float64(h); px > maxPixels {
+		return photoErr(fmt.Sprintf("la foto tiene %.0f megapíxeles y el máximo son 24. Hazla con el modo normal de la cámara (sin alta resolución) o súbela recortada", px/1e6))
+	}
+	if w > maxSide || h > maxSide {
+		return photoErr("la foto es demasiado larga: súbela recortada")
+	}
+	return nil
+}
+
 // processPhoto comprueba la imagen, la endereza, la reduce y la vuelve a
 // codificar en JPEG (sin metadatos). Devuelve la foto y la miniatura.
 func processPhoto(raw []byte) (full, thumb []byte, w, h int, err error) {
@@ -276,8 +310,8 @@ func processPhoto(raw []byte) (full, thumb []byte, w, h int, err error) {
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 {
 		return nil, nil, 0, 0, bad
 	}
-	if float64(cfg.Width)*float64(cfg.Height) > maxPixels || cfg.Width > 16000 || cfg.Height > 16000 {
-		return nil, nil, 0, 0, photoErr("la foto es demasiado grande")
+	if err := checkSize(cfg.Width, cfg.Height); err != nil {
+		return nil, nil, 0, 0, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {

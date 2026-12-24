@@ -96,10 +96,23 @@ type photoPage struct {
 	Confirm              bool
 }
 
+// formErr es el texto de un error de un formulario: los escritos para la
+// persona, tal cual; cualquier otro, sin su detalle.
+func formErr(err error) string {
+	var pe photoErr
+	if errors.As(err, &pe) {
+		return string(pe)
+	}
+	if msg, ok := publicMsg(err); ok {
+		return msg
+	}
+	return string(errInternal)
+}
+
 // sentence pone en mayúscula la primera letra y el punto final («la nota
 // pasa de 300 caracteres» → «La nota pasa de 300 caracteres.»).
 func sentence(err error) string {
-	s := err.Error()
+	s := formErr(err)
 	r, n := utf8.DecodeRuneInString(s)
 	s = string(unicode.ToUpper(r)) + s[n:]
 	if !strings.HasSuffix(s, ".") {
@@ -117,10 +130,10 @@ func (w *web) dayFor(f string) (time.Time, error) {
 	}
 	d, err := time.ParseInLocation("2006-01-02", f, madrid)
 	if err != nil || d.Year() < 2000 {
-		return time.Time{}, errors.New("La fecha no es válida.")
+		return time.Time{}, userErr("La fecha no es válida.")
 	}
 	if d.After(now.AddDate(0, 0, 1)) {
-		return time.Time{}, errors.New("La fecha no puede ser de después de mañana.")
+		return time.Time{}, userErr("La fecha no puede ser de después de mañana.")
 	}
 	return d.Add(12 * time.Hour), nil
 }
@@ -259,7 +272,7 @@ func (w *web) weightPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Error: msg}, wf, pf) }
 	day, err := w.dayFor(wf.Date)
 	if err != nil {
-		bad(err.Error())
+		bad(sentence(err))
 		return
 	}
 	kg, err := parseNumber(wf.Kg)
@@ -403,17 +416,17 @@ func (w *web) bodyDayDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 	var f photoForm
 	var raw []byte
-	tooBig := errors.New("La foto pasa de 15 MB.")
+	tooBig := userErr("La foto pasa de 15 MB.")
 	readErr := func(err error) error {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {
 			return tooBig
 		}
-		return errors.New("No se ha podido leer la foto. Prueba otra vez.")
+		return userErr("No se ha podido leer la foto. Prueba otra vez.")
 	}
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return f, nil, errors.New("Elige una foto.")
+		return f, nil, userErr("Elige una foto.")
 	}
 	for n := 0; ; n++ {
 		part, err := mr.NextPart()
@@ -424,7 +437,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 			return f, nil, readErr(err)
 		}
 		if n >= maxPhotoParts {
-			return f, nil, errors.New("El formulario no es válido.")
+			return f, nil, userErr("El formulario no es válido.")
 		}
 		switch name := part.FormName(); name {
 		case "foto":
@@ -444,7 +457,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 				return f, nil, readErr(err)
 			}
 			if len(b) > maxPhotoField || !utf8.Valid(b) {
-				return f, nil, errors.New("La nota es demasiado larga.")
+				return f, nil, userErr("La nota es demasiado larga.")
 			}
 			v := strings.TrimSpace(string(b))
 			switch name {
@@ -459,7 +472,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 		part.Close()
 	}
 	if raw == nil {
-		return f, nil, errors.New("Elige una foto.")
+		return f, nil, userErr("Elige una foto.")
 	}
 	return f, raw, nil
 }
@@ -473,12 +486,12 @@ func (w *web) photoUpload(rw http.ResponseWriter, r *http.Request, who app.Ident
 	wf := weightForm{Date: w.now().Format("2006-01-02")}
 	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Error: msg}, wf, f) }
 	if err != nil {
-		bad(err.Error())
+		bad(sentence(err))
 		return
 	}
 	day, err := w.dayFor(f.Date)
 	if err != nil {
-		bad(err.Error())
+		bad(sentence(err))
 		return
 	}
 	if _, err := w.svc.savePhoto(r.Context(), who.User, day, f.Pose, f.Note, raw); err != nil {

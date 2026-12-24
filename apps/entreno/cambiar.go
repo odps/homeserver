@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -184,7 +182,7 @@ func (s *service) validExercise(ctx context.Context, owner, key string) (bool, e
 // moveExercise comprueba las claves y pasa lo apuntado de un ejercicio a otro.
 func (s *service) moveExercise(ctx context.Context, owner, from, to string, names []string) (moveResult, error) {
 	if from == to {
-		return moveResult{}, errors.New("elige otro ejercicio: es el mismo")
+		return moveResult{}, userErr("elige otro ejercicio: es el mismo")
 	}
 	for _, k := range []string{from, to} {
 		ok, err := s.validExercise(ctx, owner, k)
@@ -192,7 +190,7 @@ func (s *service) moveExercise(ctx context.Context, owner, from, to string, name
 			return moveResult{}, err
 		}
 		if !ok {
-			return moveResult{}, fmt.Errorf("el ejercicio «%s» no existe", k)
+			return moveResult{}, userErrf("el ejercicio «%s» no existe", k)
 		}
 	}
 	res, err := s.store.moveExercise(ctx, owner, from, to, names)
@@ -203,6 +201,8 @@ func (s *service) moveExercise(ctx context.Context, owner, from, to string, name
 }
 
 // ---- Web ----
+
+const maxMoveForm = 32 << 10
 
 // moveView es la página «Pasar a otro ejercicio».
 type moveView struct {
@@ -250,7 +250,7 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		notFound(rw)
 		return
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(rw, r.Body, maxMoveForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(rw, "El formulario es demasiado grande.", http.StatusRequestEntityTooLarge)
 		return
@@ -276,7 +276,12 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	res, err := w.svc.moveExercise(r.Context(), who.User, key, to, names)
 	if err != nil {
-		w.renderMove(rw, r, who, capFirst(err.Error())+".")
+		msg, ok := userMsg(err)
+		if !ok {
+			w.fail(rw, "cambiar ejercicio", err)
+			return
+		}
+		w.renderMove(rw, r, who, msg)
 		return
 	}
 	if res.Moved == 0 {

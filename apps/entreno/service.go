@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -58,9 +57,9 @@ func (s *service) record(ctx context.Context, owner, text string, at time.Time, 
 	res.Notes = notes
 	if len(res.Saved) == 0 {
 		if len(res.Unknown) > 0 {
-			return res, fmt.Errorf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", "))
+			return res, userErrf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", "))
 		}
-		return res, errors.New("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
+		return res, userErr("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
 	}
 	if id, ok := s.store.sessionOn(ctx, owner, at, ""); ok {
 		res.SessionID = id
@@ -125,7 +124,7 @@ func (s *service) previewImport(ctx context.Context, owner, text string) (*impor
 	}
 	sessions := chatSessions(parseChat(text, madrid), nm)
 	if len(sessions) == 0 {
-		return nil, errors.New("no he encontrado entrenos en el fichero: ¿es la exportación del chat (.txt o .md)?")
+		return nil, userErr("no he encontrado entrenos en el fichero: ¿es la exportación del chat (.txt o .md)?")
 	}
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -148,7 +147,7 @@ func (s *service) previewImport(ctx context.Context, owner, text string) (*impor
 func (s *service) confirmImport(ctx context.Context, owner, id string, mapping map[string]string) (saved, skipped int, err error) {
 	p, ok := s.imports.get(owner, id)
 	if !ok {
-		return 0, 0, errors.New("la vista previa ha caducado: vuelve a subir el fichero")
+		return 0, 0, userErr("la vista previa ha caducado: vuelve a subir el fichero")
 	}
 	keys := map[string]string{}
 	for name := range p.Unknown {
@@ -163,7 +162,7 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 			s.store.setAlias(ctx, owner, name, key)
 		default:
 			if _, ok := lookup(to); !ok {
-				return 0, 0, fmt.Errorf("ejercicio desconocido: %s", to)
+				return 0, 0, userErrf("ejercicio desconocido: %s", to)
 			}
 			keys[name] = to
 			if err := s.store.setAlias(ctx, owner, name, to); err != nil {

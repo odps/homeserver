@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -41,7 +39,7 @@ type routine struct {
 	Position int           `json:"-"`
 }
 
-var errRoutine = errors.New("la rutina necesita un nombre y al menos un ejercicio")
+var errRoutine error = userErr("la rutina necesita un nombre y al menos un ejercicio")
 
 // check valida y corrige lo que viene de un formulario o del asistente.
 func (r *routine) check() error {
@@ -50,7 +48,7 @@ func (r *routine) check() error {
 		return errRoutine
 	}
 	if len([]rune(r.Name)) > 60 {
-		return errors.New("el nombre de la rutina es demasiado largo")
+		return userErr("el nombre de la rutina es demasiado largo")
 	}
 	days := r.Days[:0]
 	for _, d := range r.Days {
@@ -66,20 +64,20 @@ func (r *routine) check() error {
 	} else {
 		t, err := time.Parse("15:04", r.Hour)
 		if err != nil {
-			return errors.New("la hora va en formato HH:MM")
+			return userErr("la hora va en formato HH:MM")
 		}
 		r.Hour = t.Format("15:04")
 		if r.Minutes == 0 {
 			r.Minutes = 75
 		}
 		if r.Minutes < 15 || r.Minutes > 300 {
-			return errors.New("la duración va de 15 a 300 minutos")
+			return userErr("la duración va de 15 a 300 minutos")
 		}
 	}
 	for i := range r.Items {
 		it := &r.Items[i]
 		if _, ok := lookup(it.Key); !ok && !strings.HasPrefix(it.Key, "u") {
-			return fmt.Errorf("ejercicio desconocido: %s", it.Key)
+			return userErrf("ejercicio desconocido: %s", it.Key)
 		}
 		it.Sets = clamp(it.Sets, 1, 10)
 		it.Min = clamp(it.Min, 1, 600)
@@ -145,7 +143,7 @@ func (s store) saveRoutine(ctx context.Context, owner string, r routine) (int64,
 	}
 	for _, it := range r.Items {
 		if _, ok := lookup(it.Key); !ok && custom[it.Key] == "" {
-			return 0, fmt.Errorf("ejercicio desconocido: %s", it.Key)
+			return 0, userErrf("ejercicio desconocido: %s", it.Key)
 		}
 	}
 	sealed, err := s.box.SealJSON(sealRoutine, r)

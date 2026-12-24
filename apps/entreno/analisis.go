@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -137,7 +136,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 	if to != "" {
 		t, err := time.ParseInLocation("2006-01-02", to, madrid)
 		if err != nil {
-			return time.Time{}, time.Time{}, "", errors.New("«hasta» es una fecha AAAA-MM-DD")
+			return time.Time{}, time.Time{}, "", userErr("«hasta» es una fecha AAAA-MM-DD")
 		}
 		end = t
 	}
@@ -145,7 +144,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 	if from != "" {
 		t, err := time.ParseInLocation("2006-01-02", from, madrid)
 		if err != nil {
-			return time.Time{}, time.Time{}, "", errors.New("«desde» es una fecha AAAA-MM-DD")
+			return time.Time{}, time.Time{}, "", userErr("«desde» es una fecha AAAA-MM-DD")
 		}
 		start = t
 	}
@@ -153,10 +152,10 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 		end = today
 	}
 	if start.After(end) {
-		return time.Time{}, time.Time{}, "", errors.New("«desde» va después de «hasta»")
+		return time.Time{}, time.Time{}, "", userErr("«desde» va después de «hasta»")
 	}
 	if end.Sub(start).Hours()/24 > analysisMaxDays {
-		return time.Time{}, time.Time{}, "", errors.New("el periodo puede ser de 5 años como mucho")
+		return time.Time{}, time.Time{}, "", userErr("el periodo puede ser de 5 años como mucho")
 	}
 	days := int(math.Round(end.Sub(start).Hours()/24)) + 1
 	switch by {
@@ -167,7 +166,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 			by = byMonth
 		}
 	default:
-		return time.Time{}, time.Time{}, "", errors.New("agrupar por «semana» o por «mes»")
+		return time.Time{}, time.Time{}, "", userErr("agrupar por «semana» o por «mes»")
 	}
 	if by == byWeek && days/7 > analysisMaxCols {
 		by = byMonth

@@ -66,10 +66,10 @@ type offClient struct {
 }
 
 func newOFF() *offClient {
-	return &offClient{http: &http.Client{Timeout: 15 * time.Second}, base: "https://" + offHost}
+	return &offClient{http: newSafeClient(15 * time.Second), base: "https://" + offHost}
 }
 
-var errOFFBusy = errors.New("Open Food Facts limita las búsquedas: espera unos segundos")
+var errOFFBusy error = userErr("Open Food Facts limita las búsquedas: espera unos segundos")
 
 type offRaw struct {
 	Code       string         `json:"code"`
@@ -131,7 +131,7 @@ func (c *offClient) get(ctx context.Context, path string, q url.Values, out any)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("Open Food Facts no responde")
+		return userErr("Open Food Facts no responde")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -141,7 +141,7 @@ func (c *offClient) get(ctx context.Context, path string, q url.Values, out any)
 		return errNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Open Food Facts respondió %d", resp.StatusCode)
+		return userErrf("Open Food Facts respondió %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, offMaxBody))
 	if err != nil {
@@ -154,7 +154,7 @@ func (c *offClient) get(ctx context.Context, path string, q url.Values, out any)
 func (c *offClient) barcode(ctx context.Context, code string) (offProduct, error) {
 	code = strings.TrimSpace(code)
 	if !reBarcode.MatchString(code) {
-		return offProduct{}, errors.New("el código de barras son de 8 a 14 cifras")
+		return offProduct{}, userErr("el código de barras son de 8 a 14 cifras")
 	}
 	var res struct {
 		Status  int    `json:"status"`
@@ -162,14 +162,14 @@ func (c *offClient) barcode(ctx context.Context, code string) (offProduct, error
 	}
 	if err := c.get(ctx, "/api/v2/product/"+code+".json", url.Values{"fields": {offFields}}, &res); err != nil {
 		if errors.Is(err, errNotFound) {
-			return offProduct{}, errors.New("ese código no está en Open Food Facts")
+			return offProduct{}, userErr("ese código no está en Open Food Facts")
 		}
 		return offProduct{}, err
 	}
 	res.Product.Code = code
 	p, ok := res.Product.product()
 	if res.Status != 1 || !ok {
-		return offProduct{}, errors.New("ese código no está en Open Food Facts o no tiene los valores nutricionales")
+		return offProduct{}, userErr("ese código no está en Open Food Facts o no tiene los valores nutricionales")
 	}
 	return p, nil
 }
@@ -178,7 +178,7 @@ func (c *offClient) barcode(ctx context.Context, code string) (offProduct, error
 func (c *offClient) search(ctx context.Context, text string) ([]offProduct, error) {
 	text = strings.Join(strings.Fields(text), " ")
 	if text == "" {
-		return nil, errors.New("escribe qué buscar")
+		return nil, userErr("escribe qué buscar")
 	}
 	if len([]rune(text)) > 80 {
 		text = string([]rune(text)[:80])

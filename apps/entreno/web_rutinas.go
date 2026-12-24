@@ -235,19 +235,8 @@ func (w *web) detectSave(rw http.ResponseWriter, r *http.Request, who app.Identi
 // routineErr es el mensaje para la persona si el error es de validación
 // («» si es interno).
 func routineErr(err error) string {
-	msg := err.Error()
-	if errors.Is(err, errRoutine) || strings.HasPrefix(msg, "el nombre") || strings.HasPrefix(msg, "la hora") || strings.HasPrefix(msg, "la duración") || strings.HasPrefix(msg, "ejercicio desconocido") {
-		return capFirst(msg) + "."
-	}
-	return ""
-}
-
-func capFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r, n := utf8.DecodeRuneInString(s)
-	return strings.ToUpper(string(r)) + s[n:]
+	msg, _ := userMsg(err)
+	return msg
 }
 
 // ---- Formulario ----

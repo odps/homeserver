@@ -5,15 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
 )
@@ -30,6 +27,7 @@ const (
 	nutriHomeDays = 14 // la tarjeta del inicio sale si hay algo en estos días
 	maxFoodText   = 2000
 	maxFoodQuery  = 80
+	maxAmount     = 5000 // g, ml o unidades de una cosa
 )
 
 // ---- Lo que reciben las plantillas ----
@@ -443,13 +441,10 @@ func (w *web) renderNutri(rw http.ResponseWriter, r *http.Request, who app.Ident
 	w.render(rw, r, "nutricion.html", d)
 }
 
-// userMsg separa los errores que se pueden enseñar (validación, en
-// español) de los internos (base de datos, red), que solo se registran.
+// userMsg es el error como frase para la página; false si es interno (base de
+// datos, red…), que solo se registra.
 func userMsg(err error) (string, bool) {
-	var pg *pgconn.PgError
-	var ce *pgconn.ConnectError
-	var ne net.Error
-	if errors.As(err, &pg) || errors.As(err, &ce) || errors.As(err, &ne) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if _, ok := publicMsg(err); !ok {
 		return "", false
 	}
 	return sentence(err), true
@@ -480,7 +475,7 @@ func (w *web) postDay(rw http.ResponseWriter, r *http.Request) (time.Time, bool)
 // amountOf lee una cantidad (g, ml o unidades; con coma o punto).
 func amountOf(s string) (float64, bool) {
 	v, err := parseNumber(s)
-	return v, err == nil && v > 0 && v <= 5000
+	return v, err == nil && v > 0 && v <= maxAmount
 }
 
 const badAmount = "La cantidad no es válida: en g, ml o unidades, por ejemplo 150."
@@ -550,7 +545,7 @@ func (w *web) quickGeneric(ctx context.Context, owner string, g genericFood, amo
 		return err
 	}
 	if _, ok := measures[singular(u)]; !ok {
-		return errors.New("esa unidad no vale")
+		return userErr("esa unidad no vale")
 	}
 	e, err := genericEntry(g, foodReq{Amount: amount, Unit: singular(u)})
 	if err != nil {
@@ -914,11 +909,8 @@ func (w *web) saveOrigin(rw http.ResponseWriter, r *http.Request, who app.Identi
 // offMsg es lo que se dice cuando Open Food Facts falla: sus avisos tal
 // cual; lo demás, sin detalles.
 func offMsg(err error) string {
-	m := err.Error()
-	for _, p := range []string{"Open Food Facts", "ese código", "el código", "escribe"} {
-		if strings.HasPrefix(m, p) {
-			return sentence(err)
-		}
+	if msg, ok := userMsg(err); ok && !errors.Is(err, errNotFound) {
+		return msg
 	}
 	return "Open Food Facts no responde bien ahora. Prueba en un rato."
 }
@@ -947,7 +939,7 @@ func (w *web) offPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		var err error
 		switch {
 		case w.svc.off == nil:
-			err = errors.New("Open Food Facts no está disponible")
+			err = userErr("Open Food Facts no está disponible")
 		case p.Code != "":
 			var prod offProduct
 			if prod, err = w.svc.off.barcode(ctx, p.Code); err == nil {
@@ -986,7 +978,7 @@ func (w *web) renderOFF(rw http.ResponseWriter, r *http.Request, who app.Identit
 // salen del formulario.
 func (w *web) offProductFor(ctx context.Context, code string) (offProduct, error) {
 	if w.svc.off == nil {
-		return offProduct{}, errors.New("Open Food Facts no está disponible")
+		return offProduct{}, userErr("Open Food Facts no está disponible")
 	}
 	return w.svc.off.barcode(ctx, code)
 }

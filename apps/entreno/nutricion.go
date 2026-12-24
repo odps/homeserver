@@ -86,7 +86,7 @@ func (m macros) rounded() macros {
 
 func (m macros) check() error {
 	if m.Kcal < 0 || m.Kcal > 20000 || m.Prot < 0 || m.Prot > 1000 || m.Carb < 0 || m.Carb > 3000 || m.Fat < 0 || m.Fat > 1000 {
-		return errors.New("los valores no son válidos")
+		return userErr("los valores no son válidos")
 	}
 	return nil
 }
@@ -118,16 +118,16 @@ func (g goals) set() bool { return g.Kcal > 0 || g.Prot > 0 || g.Carb > 0 || g.F
 
 func (g goals) check() error {
 	if g.Kcal != 0 && (g.Kcal < 800 || g.Kcal > 8000) {
-		return errors.New("las kcal del día tienen que estar entre 800 y 8000")
+		return userErr("las kcal del día tienen que estar entre 800 y 8000")
 	}
 	if g.Prot != 0 && (g.Prot < 20 || g.Prot > 500) {
-		return errors.New("la proteína tiene que estar entre 20 y 500 g")
+		return userErr("la proteína tiene que estar entre 20 y 500 g")
 	}
 	if g.Carb != 0 && (g.Carb < 20 || g.Carb > 1200) {
-		return errors.New("los hidratos tienen que estar entre 20 y 1200 g")
+		return userErr("los hidratos tienen que estar entre 20 y 1200 g")
 	}
 	if g.Fat != 0 && (g.Fat < 10 || g.Fat > 400) {
-		return errors.New("la grasa tiene que estar entre 10 y 400 g")
+		return userErr("la grasa tiene que estar entre 10 y 400 g")
 	}
 	return nil
 }
@@ -205,21 +205,21 @@ type mealItem struct {
 func (f *food) check() error {
 	f.Name = strings.Join(strings.Fields(f.Name), " ")
 	if f.Name == "" || utf8.RuneCountInString(f.Name) > 80 {
-		return errors.New("el nombre tiene que tener entre 1 y 80 caracteres")
+		return userErr("el nombre tiene que tener entre 1 y 80 caracteres")
 	}
 	switch f.Base {
 	case baseG, baseML, baseUd:
 	default:
-		return errors.New("la base tiene que ser g, ml o ud")
+		return userErr("la base tiene que ser g, ml o ud")
 	}
 	if err := f.Per.check(); err != nil {
 		return err
 	}
 	if f.Per.Kcal == 0 && f.Per.Prot == 0 && f.Per.Carb == 0 && f.Per.Fat == 0 {
-		return errors.New("faltan las kcal o la proteína")
+		return userErr("faltan las kcal o la proteína")
 	}
 	if f.Base != baseUd && f.Per.Kcal > 950 {
-		return errors.New("más de 950 kcal por 100 g no es posible: ¿son los valores de la ración?")
+		return userErr("más de 950 kcal por 100 g no es posible: ¿son los valores de la ración?")
 	}
 	if f.Portion <= 0 {
 		f.Portion = 1
@@ -228,21 +228,21 @@ func (f *food) check() error {
 		}
 	}
 	if f.Portion > 5000 {
-		return errors.New("la ración es demasiado grande")
+		return userErr("la ración es demasiado grande")
 	}
 	f.Unit = strings.TrimSpace(f.Unit)
 	if f.Base != baseUd {
 		f.Unit = ""
 	}
 	if utf8.RuneCountInString(f.Unit) > 30 {
-		return errors.New("el nombre de la unidad es demasiado largo")
+		return userErr("el nombre de la unidad es demasiado largo")
 	}
 	if len(f.Items) > 40 {
-		return errors.New("demasiados ingredientes")
+		return userErr("demasiados ingredientes")
 	}
 	f.Note = strings.TrimSpace(f.Note)
 	if utf8.RuneCountInString(f.Note) > 300 {
-		return errors.New("la nota pasa de 300 caracteres")
+		return userErr("la nota pasa de 300 caracteres")
 	}
 	return nil
 }
@@ -291,7 +291,7 @@ func (s store) saveFood(ctx context.Context, owner string, f food) (int64, error
 		return 0, err
 	}
 	if n >= maxFoods {
-		return 0, fmt.Errorf("ya tienes %d alimentos guardados: borra alguno", maxFoods)
+		return 0, userErrf("ya tienes %d alimentos guardados: borra alguno", maxFoods)
 	}
 	var id int64
 	err = s.db.QueryRow(ctx, `INSERT INTO foods (owner, sealed) VALUES ($1, $2) RETURNING id`, owner, sealed).Scan(&id)
@@ -372,28 +372,28 @@ type mealEntry struct {
 
 func (e *mealEntry) check() error {
 	if slotLabel(e.Meal) == "" {
-		return errors.New("la comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
+		return userErr("la comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
 	}
 	e.Name = strings.Join(strings.Fields(e.Name), " ")
 	if e.Name == "" || utf8.RuneCountInString(e.Name) > 120 {
-		return errors.New("el nombre tiene que tener entre 1 y 120 caracteres")
+		return userErr("el nombre tiene que tener entre 1 y 120 caracteres")
 	}
 	if e.Amount < 0 || e.Amount > 10000 {
-		return errors.New("la cantidad no es válida")
+		return userErr("la cantidad no es válida")
 	}
 	if utf8.RuneCountInString(e.Unit) > 30 {
-		return errors.New("la unidad es demasiado larga")
+		return userErr("la unidad es demasiado larga")
 	}
 	if err := e.macros.check(); err != nil {
 		return err
 	}
 	if e.Kcal > 6000 {
-		return errors.New("más de 6000 kcal de una vez no parece correcto")
+		return userErr("más de 6000 kcal de una vez no parece correcto")
 	}
 	e.macros = e.macros.rounded()
 	e.Note = strings.TrimSpace(e.Note)
 	if utf8.RuneCountInString(e.Note) > 300 {
-		return errors.New("la nota pasa de 300 caracteres")
+		return userErr("la nota pasa de 300 caracteres")
 	}
 	return nil
 }
@@ -401,7 +401,7 @@ func (e *mealEntry) check() error {
 // addMeals apunta varias cosas de una vez (en la misma transacción).
 func (s store) addMeals(ctx context.Context, owner string, at time.Time, source string, list []mealEntry) ([]int64, error) {
 	if len(list) == 0 {
-		return nil, errors.New("no hay nada que apuntar")
+		return nil, userErr("no hay nada que apuntar")
 	}
 	for i := range list {
 		if err := list[i].check(); err != nil {
@@ -419,7 +419,7 @@ func (s store) addMeals(ctx context.Context, owner string, at time.Time, source 
 			return err
 		}
 		if n+len(list) > maxEntryDay {
-			return fmt.Errorf("como mucho %d cosas apuntadas por día", maxEntryDay)
+			return userErrf("como mucho %d cosas apuntadas por día", maxEntryDay)
 		}
 		for _, e := range list {
 			sealed, err := s.box.SealJSON(sealMeal, e)

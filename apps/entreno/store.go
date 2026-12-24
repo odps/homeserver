@@ -14,7 +14,7 @@ import (
 	"homeserver/platform/seal"
 )
 
-var errNotFound = errors.New("no existe")
+var errNotFound error = userErr("no existe")
 
 // store guarda lo de cada persona cifrado (platform/seal).
 type store struct {
@@ -304,7 +304,7 @@ type customData struct {
 func (s store) addCustom(ctx context.Context, owner, name, kind string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("falta el nombre del ejercicio")
+		return "", userErr("falta el nombre del ejercicio")
 	}
 	if kind == "" {
 		kind = "reps"

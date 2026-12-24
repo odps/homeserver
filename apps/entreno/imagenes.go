@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,7 +21,7 @@ import (
 // Imágenes de las fichas: se bajan de wger o de free-exercise-db la primera
 // vez que se ven y se guardan en el móvil (DATA_DIR/imagenes). Así la web no
 // carga nada de fuera (la CSP no lo deja) y esas webs no saben cuándo se mira
-// una ficha.
+// una ficha. Se piden con newSafeClient (red.go).
 
 var imageHosts = map[string]bool{"wger.de": true, "raw.githubusercontent.com": true}
 
@@ -37,7 +38,7 @@ func newImageCache() *imageCache {
 	if dir == "" {
 		dir = "data"
 	}
-	return &imageCache{dir: filepath.Join(dir, "imagenes"), client: &http.Client{Timeout: 20 * time.Second}}
+	return &imageCache{dir: filepath.Join(dir, "imagenes"), client: newSafeClient(20 * time.Second)}
 }
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
@@ -67,7 +68,11 @@ func (c *imageCache) get(raw string) (string, string, error) {
 	req.Header.Set("User-Agent", "homeserver-personal/1.0 (fichas de ejercicios)")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", "", errors.New("no se ha podido bajar la imagen")
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // sin la dirección: dice qué ejercicio se estaba mirando
+		}
+		return "", "", fmt.Errorf("no se ha podido bajar la imagen: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/") {
@@ -102,7 +107,8 @@ func (w *web) imagePage(rw http.ResponseWriter, r *http.Request, _ app.Identity)
 	}
 	path, ctype, err := w.images.get(imgs[n].URL)
 	if err != nil {
-		http.Error(rw, err.Error(), http.StatusBadGateway)
+		w.svc.log.Warn("imagen de una ficha", "err", err)
+		http.Error(rw, "La imagen no está disponible ahora.", http.StatusBadGateway)
 		return
 	}
 	f, err := os.Open(path)

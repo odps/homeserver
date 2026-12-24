@@ -54,6 +54,12 @@ const (
 	maxUpload  = 5 << 20 // fichero subido
 	maxUnzip   = 20 << 20
 	maxUnknown = 60 // nombres sin reconocer en un formulario
+	maxExName  = 120
+)
+
+const (
+	errLongText = userErr("El texto es demasiado largo: apunta cada sesión por separado.")
+	errLongName = userErr("El nombre del ejercicio es demasiado largo.")
 )
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
@@ -349,7 +355,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 
 // fail registra un error interno (sin datos de la persona) y lo dice.
 func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("entreno web", "op", op, "err", err)
+	w.svc.logErr(op, err)
 	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
 }
 
@@ -456,19 +462,19 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	}
 	d.Sessions = w.withCardio(d.Sessions, cardio)
 	if card, err := w.todayCard(ctx, who.User); err != nil {
-		w.svc.log.Error("entreno web", "op", "hoy toca", "err", err)
+		w.svc.logErr("hoy toca", err)
 	} else {
 		d.Hoy = card
 	}
 	today := w.now()
 	logs, err := w.svc.store.bodyLogs(ctx, who.User, dayOf(today).AddDate(0, 0, -60), dayOf(today).AddDate(0, 0, 1))
 	if err != nil {
-		w.svc.log.Error("entreno web", "op", "inicio cuerpo", "err", err)
+		w.svc.logErr("inicio cuerpo", err)
 	} else {
 		d.BodyCard = w.bodyCardOf(trend(logs, today))
 	}
 	if card, err := w.homeFoodCard(ctx, who.User); err != nil {
-		w.svc.log.Error("entreno web", "op", "inicio comida", "err", err)
+		w.svc.logErr("inicio comida", err)
 	} else {
 		d.FoodCard = card
 	}
@@ -525,18 +531,22 @@ func (w *web) recordForm(rw http.ResponseWriter, r *http.Request, who app.Identi
 	w.render(rw, r, "apuntar.html", d)
 }
 
-// atFor es el momento de la sesión: hoy, ahora; otro día, a mediodía.
-func (w *web) atFor(date string) (time.Time, error) {
-	now := w.now()
+// atFor es doneAt para los formularios.
+func (w *web) atFor(date string) (time.Time, error) { return w.svc.doneAt(date) }
+
+// doneAt es el momento de algo ya hecho (una sesión, una comida): hoy, ahora;
+// otro día, a mediodía. Nada futuro. Vale para la web y para las tools.
+func (s *service) doneAt(date string) (time.Time, error) {
+	now := s.clock().In(madrid)
 	if date == "" || date == now.Format("2006-01-02") {
 		return now, nil
 	}
 	d, err := time.ParseInLocation("2006-01-02", date, madrid)
 	if err != nil || d.Year() < 2000 {
-		return time.Time{}, errors.New("La fecha no es válida.")
+		return time.Time{}, userErr("La fecha no es válida.")
 	}
 	if d.After(now) {
-		return time.Time{}, errors.New("La fecha no puede ser futura.")
+		return time.Time{}, userErr("La fecha no puede ser futura.")
 	}
 	return d.Add(12 * time.Hour), nil
 }
@@ -553,11 +563,11 @@ func (w *web) recordInput(rw http.ResponseWriter, r *http.Request, d *pageData) 
 	at, err := w.atFor(d.Date)
 	switch {
 	case err != nil:
-		d.Error = err.Error()
+		d.Error = formErr(err)
 	case d.Text == "":
 		d.Error = "Escribe lo que has hecho, un ejercicio por línea."
 	case utf8.RuneCountInString(d.Text) > maxText:
-		d.Error = "El texto es demasiado largo: apunta cada sesión por separado."
+		d.Error = string(errLongText)
 	default:
 		if d.Date == "" {
 			d.Date = at.Format("2006-01-02")
@@ -598,7 +608,12 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		}
 		d.Groups = append(customGroup(custom), catalogGroups()...)
 	default:
-		d.Error = err.Error() // «no he encontrado ningún ejercicio…»
+		msg, ok := publicMsg(err) // «no he encontrado ningún ejercicio…»
+		if !ok {
+			w.fail(rw, "apuntar", err)
+			return
+		}
+		d.Error = msg
 	}
 	w.render(rw, r, "apuntar.html", d)
 }
@@ -628,8 +643,8 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		if name == "" || to == "" {
 			continue
 		}
-		if utf8.RuneCountInString(name) > 120 {
-			d.Error = "El nombre del ejercicio es demasiado largo."
+		if utf8.RuneCountInString(name) > maxExName {
+			d.Error = string(errLongName)
 			w.render(rw, r, "apuntar.html", d)
 			return
 		}
@@ -688,8 +703,13 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	res, err := w.svc.record(ctx, who.User, d.Text, at, "web")
 	if len(res.Saved) == 0 { // lo que queda se dejó en «No apuntar»
-		if err != nil && !strings.HasPrefix(err.Error(), "no reconozco") {
-			d.Error = err.Error()
+		if err != nil && len(res.Unknown) == 0 {
+			msg, ok := publicMsg(err)
+			if !ok {
+				w.fail(rw, "alias", err)
+				return
+			}
+			d.Error = msg
 			w.render(rw, r, "apuntar.html", d)
 			return
 		}
@@ -1180,13 +1200,18 @@ func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Iden
 	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+64<<10)
 	text, err := readUpload(r)
 	if err != nil {
-		d.Error = err.Error()
+		d.Error = formErr(err)
 		w.render(rw, r, "importar.html", d)
 		return
 	}
 	p, err := w.svc.previewImport(r.Context(), who.User, text)
 	if err != nil {
-		d.Error = err.Error()
+		msg, ok := publicMsg(err)
+		if !ok {
+			w.fail(rw, "importar", err)
+			return
+		}
+		d.Error = msg
 		w.render(rw, r, "importar.html", d)
 		return
 	}
@@ -1200,25 +1225,25 @@ func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Iden
 func readUpload(r *http.Request) (string, error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return "", errors.New("Elige el fichero de la exportación.")
+		return "", userErr("Elige el fichero de la exportación.")
 	}
 	for {
 		part, err := mr.NextPart()
 		if err == io.EOF {
-			return "", errors.New("Elige el fichero de la exportación.")
+			return "", userErr("Elige el fichero de la exportación.")
 		}
 		if err != nil {
-			return "", errors.New("No se ha podido leer el fichero: ¿pasa de 5 MB?")
+			return "", userErr("No se ha podido leer el fichero: ¿pasa de 5 MB?")
 		}
 		if part.FormName() != "fichero" {
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxUpload+1))
 		if err != nil {
-			return "", errors.New("No se ha podido leer el fichero: ¿pasa de 5 MB?")
+			return "", userErr("No se ha podido leer el fichero: ¿pasa de 5 MB?")
 		}
 		if len(b) > maxUpload {
-			return "", errors.New("El fichero pasa de 5 MB: exporta el chat «Sin archivos».")
+			return "", userErr("El fichero pasa de 5 MB: exporta el chat «Sin archivos».")
 		}
 		return chatText(b)
 	}
@@ -1228,7 +1253,7 @@ func chatText(b []byte) (string, error) {
 	if bytes.HasPrefix(b, []byte("PK\x03\x04")) {
 		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 		if err != nil {
-			return "", errors.New("El .zip está dañado.")
+			return "", userErr("El .zip está dañado.")
 		}
 		var found bool
 		for _, f := range zr.File {
@@ -1238,29 +1263,29 @@ func chatText(b []byte) (string, error) {
 			}
 			rc, err := f.Open()
 			if err != nil {
-				return "", errors.New("El .zip está dañado.")
+				return "", userErr("El .zip está dañado.")
 			}
 			b, err = io.ReadAll(io.LimitReader(rc, maxUnzip+1))
 			rc.Close()
 			if err != nil {
-				return "", errors.New("El .zip está dañado.")
+				return "", userErr("El .zip está dañado.")
 			}
 			if len(b) > maxUnzip {
-				return "", errors.New("El chat del .zip es demasiado grande.")
+				return "", userErr("El chat del .zip es demasiado grande.")
 			}
 			found = true
 			break
 		}
 		if !found {
-			return "", errors.New("El .zip no trae el chat (.txt).")
+			return "", userErr("El .zip no trae el chat (.txt).")
 		}
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	if len(bytes.TrimSpace(b)) == 0 {
-		return "", errors.New("El fichero está vacío.")
+		return "", userErr("El fichero está vacío.")
 	}
 	if !utf8.Valid(b) {
-		return "", errors.New("El fichero no es texto: sube la exportación del chat (.txt, .md o .zip).")
+		return "", userErr("El fichero no es texto: sube la exportación del chat (.txt, .md o .zip).")
 	}
 	return string(b), nil
 }

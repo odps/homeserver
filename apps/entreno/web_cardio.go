@@ -233,7 +233,7 @@ func (w *web) cardioFrom(f cardioForm) (cardioLog, string) {
 	}
 	day, err := w.dayFor(f.Date)
 	if err != nil {
-		return cardioLog{}, err.Error()
+		return cardioLog{}, sentence(err)
 	}
 	now := w.now()
 	start := day

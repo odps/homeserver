@@ -301,7 +301,7 @@ func TestOpenFoodFacts(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newOFF()
-	c.base = srv.URL
+	c.base, c.http = srv.URL, srv.Client() // el servidor de pruebas es local y por HTTP
 	ctx := context.Background()
 	p, err := c.barcode(ctx, "8402001010484")
 	if err != nil || p.Title() != "Yogur natural proteínas (Marca)" || p.Serving != 125 || p.Per100.Prot != 9.6 || p.Liquid {

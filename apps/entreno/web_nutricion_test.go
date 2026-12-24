@@ -618,6 +618,7 @@ func TestWebOpenFoodFacts(t *testing.T) {
 	}))
 	defer srv.Close()
 	e.svc.off = newOFF()
+	e.svc.off.http = http.DefaultClient // el servidor de pruebas es local y por HTTP
 	e.svc.off.base = srv.URL
 
 	code, body := e.get("/nutricion/off?q=yogur&dia=2026-11-02&comida=desayuno", "ana")

@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -79,7 +79,7 @@ type analysisMuscOut struct {
 }
 
 func addAnalysisTool(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_analisis", Description: "Desglose del gimnasio en un periodo (por semanas o meses): sesiones, series de trabajo, volumen y, por ejercicio, su mejor 1RM estimado y cómo ha cambiado de la primera a la última vez, más las series por grupo muscular y la comparación con el periodo anterior. Para revisar cómo ha ido y preparar planes; da las cifras del programa sin recalcularlas"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_analisis", Description: "Desglose del gimnasio en un periodo (por semanas o meses): sesiones, series de trabajo, volumen y, por ejercicio, su mejor 1RM estimado y cómo ha cambiado de la primera a la última vez, más las series por grupo muscular y la comparación con el periodo anterior. Para revisar cómo ha ido y preparar planes; da las cifras del programa sin recalcularlas"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in analysisIn) (*mcp.CallToolResult, analysisOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -98,13 +98,16 @@ func addAnalysisTool(server *mcp.Server, svc *service) {
 			a := analyze(list, from, to, by, custom)
 			var only string
 			if e := strings.TrimSpace(in.Ejercicio); e != "" {
+				if utf8.RuneCountInString(e) > maxExName {
+					return nil, analysisOut{}, errLongName
+				}
 				nm, err := svc.store.matcherFor(ctx, who.User)
 				if err != nil {
 					return nil, analysisOut{}, err
 				}
 				key, ok := nm.resolve(e)
 				if !ok {
-					return nil, analysisOut{}, fmt.Errorf("no reconozco «%s»: búscalo con entreno_catalogo", e)
+					return nil, analysisOut{}, userErrf("no reconozco «%s»: búscalo con entreno_catalogo", e)
 				}
 				only = key
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -133,11 +134,17 @@ func remaining(g goals, total macros) *totalsView {
 	return &v
 }
 
-func (s *service) atFor(fecha string) (time.Time, error) {
-	if fecha == "" {
-		return s.clock(), nil
+// check aplica a un item los límites del formulario.
+func (it foodItemIn) check() error {
+	switch {
+	case strings.TrimSpace(it.Nombre) == "" || utf8.RuneCountInString(it.Nombre) > 120:
+		return userErr("el nombre tiene que tener entre 1 y 120 caracteres")
+	case it.Cantidad < 0 || it.Cantidad > maxAmount:
+		return userErrf("la cantidad de cada cosa va de 0 a %d", maxAmount)
+	case utf8.RuneCountInString(it.Unidad) > 30:
+		return userErr("la unidad es demasiado larga")
 	}
-	return s.dayArg(fecha)
+	return macros{it.Kcal, it.Proteina, it.Hidratos, it.Grasa}.check()
 }
 
 // itemsEntries pasa los items de la tool a lo que se apunta: con kcal, tal
@@ -145,7 +152,13 @@ func (s *service) atFor(fecha string) (time.Time, error) {
 func itemsEntries(items []foodItemIn, own []food) ([]mealEntry, error) {
 	var out []mealEntry
 	var problems []string
+	if len(items) > maxFoodItems {
+		return nil, errManyFoods
+	}
 	for _, it := range items {
+		if err := it.check(); err != nil {
+			return nil, err
+		}
 		if it.Kcal > 0 {
 			out = append(out, mealEntry{Name: it.Nombre, Amount: it.Cantidad, Unit: it.Unidad, Guess: true,
 				macros: macros{it.Kcal, it.Proteina, it.Hidratos, it.Grasa}})
@@ -170,7 +183,7 @@ func itemsEntries(items []foodItemIn, own []food) ([]mealEntry, error) {
 		out = append(out, list...)
 	}
 	if len(problems) > 0 {
-		return nil, errors.New(strings.Join(problems, "; ") + ". Si no está en la tabla, pasa kcal y proteína estimadas")
+		return nil, userErr(strings.Join(problems, "; ") + ". Si no está en la tabla, pasa kcal y proteína estimadas")
 	}
 	return out, nil
 }
@@ -221,16 +234,16 @@ func (s *service) nutritionSummary(ctx context.Context, owner string, day time.T
 }
 
 func addNutritionTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_comida_registrar", Description: "Apunta lo que ha comido la persona. Pasa «texto» tal cual lo dice («200 g de arroz, 2 huevos, 1 yogur griego»): el programa busca los valores en sus alimentos habituales y en una tabla básica. Si algo no está (un plato de restaurante, una foto de un plato), pásalo en «items» con kcal y proteína estimadas: queda marcado como estimado. Devuelve el total del día y lo que queda para el objetivo"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_comida_registrar", Description: "Apunta lo que ha comido la persona. Pasa «texto» tal cual lo dice («200 g de arroz, 2 huevos, 1 yogur griego»): el programa busca los valores en sus alimentos habituales y en una tabla básica. Si algo no está (un plato de restaurante, una foto de un plato), pásalo en «items» con kcal y proteína estimadas: queda marcado como estimado. Devuelve el total del día y lo que queda para el objetivo"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in foodLogIn) (*mcp.CallToolResult, foodLogOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, foodLogOut{}, err
 			}
 			if in.Comida != "" && slotLabel(in.Comida) == "" {
-				return nil, foodLogOut{}, errors.New("comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
+				return nil, foodLogOut{}, userErr("comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
 			}
-			at, err := svc.atFor(in.Fecha)
+			at, err := svc.doneAt(in.Fecha)
 			if err != nil {
 				return nil, foodLogOut{}, err
 			}
@@ -238,11 +251,14 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 			if err != nil {
 				return nil, foodLogOut{}, err
 			}
+			if utf8.RuneCountInString(in.Texto) > maxFoodText {
+				return nil, foodLogOut{}, errManyFoods
+			}
 			var list []mealEntry
 			if strings.TrimSpace(in.Texto) != "" {
 				l, _, err := resolveFoods(in.Texto, own)
 				if err != nil {
-					return nil, foodLogOut{}, fmt.Errorf("%v. Si no está en la tabla, pásalo en items con kcal y proteína estimadas", err)
+					return nil, foodLogOut{}, userErrf("%v. Si no está en la tabla, pásalo en items con kcal y proteína estimadas", err)
 				}
 				list = append(list, l...)
 			}
@@ -254,7 +270,7 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 				list = append(list, l...)
 			}
 			if len(list) == 0 {
-				return nil, foodLogOut{}, errors.New("no hay nada que apuntar: pasa texto o items")
+				return nil, foodLogOut{}, userErr("no hay nada que apuntar: pasa texto o items")
 			}
 			saved, _, err := svc.saveEntries(ctx, who.User, list, in.Comida, at, "asistente")
 			if err != nil {
@@ -275,20 +291,20 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 			out.TotalDia, out.Quedan = totalsOf(total), remaining(g, total)
 			return nil, out, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_nutricion", Description: "Lo comido un día (con id de cada cosa), el total, los objetivos, lo que queda y la media de los últimos 7 días apuntados, calculado por el programa"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_nutricion", Description: "Lo comido un día (con id de cada cosa), el total, los objetivos, lo que queda y la media de los últimos 7 días apuntados, calculado por el programa"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in nutritionIn) (*mcp.CallToolResult, nutritionOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, nutritionOut{}, err
 			}
-			day, err := svc.atFor(in.Fecha)
+			day, err := svc.doneAt(in.Fecha)
 			if err != nil {
 				return nil, nutritionOut{}, err
 			}
 			out, err := svc.nutritionSummary(ctx, who.User, day)
 			return nil, out, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_comida_borrar", Description: "Borra una cosa apuntada por su id (de entreno_nutricion). Confirma antes con la persona"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_comida_borrar", Description: "Borra una cosa apuntada por su id (de entreno_nutricion). Confirma antes con la persona"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, map[string]bool, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -296,25 +312,25 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 			}
 			if err := svc.store.deleteMeal(ctx, who.User, in.ID); err != nil {
 				if errors.Is(err, errNotFound) {
-					return nil, nil, fmt.Errorf("no hay nada apuntado con id %d", in.ID)
+					return nil, nil, userErrf("no hay nada apuntado con id %d", in.ID)
 				}
 				return nil, nil, err
 			}
 			return nil, map[string]bool{"borrado": true}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_comida_copiar", Description: "Copia a hoy lo comido otro día («lo mismo que ayer en el desayuno»): el día entero o una comida"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_comida_copiar", Description: "Copia a hoy lo comido otro día («lo mismo que ayer en el desayuno»): el día entero o una comida"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in copyIn) (*mcp.CallToolResult, foodLogOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, foodLogOut{}, err
 			}
-			from, err := svc.dayArg(in.Desde)
+			from, err := svc.doneAt(in.Desde)
 			if err != nil || in.Desde == "" {
-				return nil, foodLogOut{}, errors.New("desde va como AAAA-MM-DD")
+				return nil, foodLogOut{}, userErr("desde va como AAAA-MM-DD")
 			}
 			for _, k := range []string{in.Comida, in.A} {
 				if k != "" && slotLabel(k) == "" {
-					return nil, foodLogOut{}, errors.New("la comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
+					return nil, foodLogOut{}, userErr("la comida tiene que ser desayuno, almuerzo, comida, merienda, cena u otro")
 				}
 			}
 			at := svc.clock()
@@ -337,7 +353,7 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 			out.TotalDia, out.Quedan = totalsOf(total), remaining(g, total)
 			return nil, out, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_alimentos_buscar", Description: "Busca un alimento en los habituales de la persona y en la tabla básica, con sus kcal y macros"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_alimentos_buscar", Description: "Busca un alimento en los habituales de la persona y en la tabla básica, con sus kcal y macros"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, map[string][]foodView, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -348,12 +364,12 @@ func addNutritionTools(server *mcp.Server, svc *service) {
 				return nil, nil, err
 			}
 			out := []foodView{}
-			for _, m := range matchFoods(in.Texto, own, 30, 10) {
+			for _, m := range matchFoods(cutQuery(in.Texto), own, 30, 10) {
 				out = append(out, foodViewOf(m))
 			}
 			return nil, map[string][]foodView{"alimentos": out}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "entreno_nutricion_objetivos", Description: "Pone los objetivos diarios de kcal y proteína (e hidratos y grasa si los quiere). Lo que no se pase se queda como estaba. No los inventes: pregúntalos"},
+	addTool(server, svc, &mcp.Tool{Name: "entreno_nutricion_objetivos", Description: "Pone los objetivos diarios de kcal y proteína (e hidratos y grasa si los quiere). Lo que no se pase se queda como estaba. No los inventes: pregúntalos"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in goalsIn) (*mcp.CallToolResult, totalsView, error) {
 			who, err := identity(req)
 			if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -345,7 +344,7 @@ func ownEntry(f food, r foodReq) (mealEntry, error) {
 	switch {
 	case r.Unit == baseG || r.Unit == baseML:
 		if f.Base == baseUd {
-			return e, fmt.Errorf("«%s» se apunta por %s, no por %s", f.Name, plural(f.unitName(), 2), r.Unit)
+			return e, userErrf("«%s» se apunta por %s, no por %s", f.Name, plural(f.unitName(), 2), r.Unit)
 		}
 		e.Amount, e.Unit = r.Amount, f.unitName()
 	case f.Base == baseUd:
@@ -362,7 +361,7 @@ func ownEntry(f food, r foodReq) (mealEntry, error) {
 		e.Amount, e.Unit = n*f.Portion, f.unitName()
 	}
 	if e.Amount <= 0 {
-		return e, fmt.Errorf("falta la cantidad de «%s»", f.Name)
+		return e, userErrf("falta la cantidad de «%s»", f.Name)
 	}
 	e.macros = f.valuesFor(e.Amount)
 	return e, nil
@@ -377,7 +376,7 @@ func genericEntry(g genericFood, r foodReq) (mealEntry, error) {
 		e.Amount, e.Unit = r.Amount, g.base()
 	case r.Unit == "" || (g.Unit != "" && fold(r.Unit) == fold(g.Unit)):
 		if g.UnitG <= 0 {
-			return e, fmt.Errorf("¿cuántos gramos de %s?", strings.ToLower(g.Name))
+			return e, userErrf("¿cuántos gramos de %s?", strings.ToLower(g.Name))
 		}
 		n := r.Amount
 		if n == 0 {
@@ -388,7 +387,7 @@ func genericEntry(g genericFood, r foodReq) (mealEntry, error) {
 	default:
 		per, ok := measures[fold(r.Unit)]
 		if !ok {
-			return e, fmt.Errorf("no sé cuánto es «%s» de %s: dilo en gramos", r.Unit, strings.ToLower(g.Name))
+			return e, userErrf("no sé cuánto es «%s» de %s: dilo en gramos", r.Unit, strings.ToLower(g.Name))
 		}
 		n := r.Amount
 		if n == 0 {
@@ -398,21 +397,25 @@ func genericEntry(g genericFood, r foodReq) (mealEntry, error) {
 		e.Amount, e.Unit = n, plural(r.Unit, n)
 	}
 	if grams <= 0 {
-		return e, fmt.Errorf("falta la cantidad de %s", strings.ToLower(g.Name))
+		return e, userErrf("falta la cantidad de %s", strings.ToLower(g.Name))
 	}
 	e.macros = g.per100().scale(grams / 100)
 	return e, nil
 }
+
+const maxFoodItems = 30 // cosas de una vez
+
+const errManyFoods = userErr("demasiadas cosas de una vez: apunta menos")
 
 // resolveFoods entiende un texto entero. Si algo no se encuentra o no se
 // entiende, no se apunta nada: se devuelve qué falló.
 func resolveFoods(text string, own []food) ([]mealEntry, []string, error) {
 	parts := splitFoods(text)
 	if len(parts) == 0 {
-		return nil, nil, errors.New("escribe qué has comido (por ejemplo: «200 g de arroz, 2 huevos»)")
+		return nil, nil, userErr("escribe qué has comido (por ejemplo: «200 g de arroz, 2 huevos»)")
 	}
-	if len(parts) > 30 {
-		return nil, nil, errors.New("demasiadas cosas de una vez")
+	if len(parts) > maxFoodItems {
+		return nil, nil, errManyFoods
 	}
 	var out []mealEntry
 	var missing, problems []string
@@ -455,7 +458,7 @@ func resolveFoods(text string, own []food) ([]mealEntry, []string, error) {
 			}
 			msg += strings.Join(problems, "; ")
 		}
-		return nil, missing, errors.New(msg)
+		return nil, missing, userErr(msg)
 	}
 	return out, nil, nil
 }
@@ -555,7 +558,7 @@ func (s *service) copyMeals(ctx context.Context, owner string, from time.Time, m
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("ese día no hay nada apuntado que copiar")
+		return nil, userErr("ese día no hay nada apuntado que copiar")
 	}
 	if source != "asistente" {
 		source = "web"
@@ -586,7 +589,7 @@ func (s *service) saveMealAsFood(ctx context.Context, owner string, day time.Tim
 		f.Per = f.Per.add(e.macros)
 	}
 	if len(f.Items) == 0 {
-		return 0, errors.New("en esa comida no hay nada apuntado")
+		return 0, userErr("en esa comida no hay nada apuntado")
 	}
 	f.Per = f.Per.rounded()
 	if strings.TrimSpace(f.Name) == "" {
