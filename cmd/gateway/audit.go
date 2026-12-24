@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"iter"
 	"log/slog"
 	"os"
 	"sync"
@@ -58,48 +59,85 @@ const (
 )
 
 // tailJSONL devuelve las últimas n líneas válidas de un JSONL, de la más nueva a
-// la más antigua. Lee por bloques desde el final: los ficheros crecen (los de
-// despliegues y red no rotan) y solo interesa la cola.
+// la más antigua.
 func tailJSONL[T any](path string, n int) []T {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	pos, err := f.Seek(0, io.SeekEnd)
-	if err != nil {
+	if n <= 0 {
 		return nil
 	}
 	var out []T
-	add := func(line []byte) {
-		var v T
-		if len(line) > 0 && json.Unmarshal(line, &v) == nil {
-			out = append(out, v)
+	for v := range lineasJSONL[T](path) {
+		if out = append(out, v); len(out) == n {
+			break
 		}
 	}
+	return out
+}
+
+// lineasJSONL recorre las líneas válidas de un JSONL, de la más nueva a la más
+// antigua, y sigue por el .1 que deja la rotación. Quien solo quiere la cola se
+// para, y no se lee más.
+func lineasJSONL[T any](path string) iter.Seq[T] {
+	return func(yield func(T) bool) {
+		f, err := os.Open(path)
+		if err == nil {
+			defer f.Close()
+			if !delFinal(f, yield) {
+				return
+			}
+		}
+		// Sin path puede ser que lo estén rotando ahora mismo: vale el .1.
+		ant, err1 := os.Open(path + ".1")
+		if err1 != nil {
+			return
+		}
+		defer ant.Close()
+		if err == nil {
+			a, errA := f.Stat()
+			b, errB := ant.Stat()
+			if errA != nil || errB != nil || os.SameFile(a, b) {
+				return // lo han rotado mientras se leía: es el que ya está leído
+			}
+		}
+		delFinal(ant, yield)
+	}
+}
+
+// delFinal lee por bloques desde el final. Devuelve false si ya no hay que
+// seguir.
+func delFinal[T any](f *os.File, yield func(T) bool) bool {
+	pos, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return false
+	}
+	da := func(line []byte) bool {
+		var v T
+		if len(line) == 0 || json.Unmarshal(line, &v) != nil {
+			return true
+		}
+		return yield(v)
+	}
 	var buf []byte // lo leído que aún no se ha partido en líneas
-	for pos > 0 && len(out) < n {
+	for pos > 0 {
 		if len(buf) > maxLinea {
-			return out
+			return false
 		}
 		size := min(pos, bloqueJSONL)
 		pos -= size
 		block := make([]byte, size, int(size)+len(buf))
 		if _, err := f.ReadAt(block, pos); err != nil {
-			return out
+			return false
 		}
 		buf = append(block, buf...)
-		for len(out) < n {
+		for {
 			i := bytes.LastIndexByte(buf, '\n')
 			if i < 0 {
 				break
 			}
-			add(buf[i+1:])
+			if !da(buf[i+1:]) {
+				return false
+			}
 			buf = buf[:i]
 		}
 	}
-	if pos == 0 && len(out) < n {
-		add(buf)
-	}
-	return out
+	return da(buf)
 }

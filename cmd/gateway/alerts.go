@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,11 +110,12 @@ func defaultAlerts() alertsConfig {
 	return c
 }
 
+// sentAlert es un aviso en el historial. Sin su texto, que no va al disco en
+// claro.
 type sentAlert struct {
 	ID     string    `json:"id,omitempty"` // une un pendiente con su línea del historial
 	Time   time.Time `json:"time"`
 	Kind   string    `json:"kind"`
-	Text   string    `json:"-"` // nunca al disco en claro
 	Error  string    `json:"error,omitempty"`
 	Silent bool      `json:"silent,omitempty"`
 }
@@ -298,11 +300,11 @@ func writeJSONFile(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
+	// El estado de los avisos se guarda en cada ronda y casi nunca cambia.
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, b) {
+		return nil
 	}
-	return os.Rename(tmp, path)
+	return guardarFichero(path, b)
 }
 
 // runAlerts hace una ronda cada tanto (cadaRonda); los cómics, cada 10 minutos
@@ -346,9 +348,9 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 	if err != nil {
 		g.log.Warn("avisos pendientes perdidos", "err", err)
 	}
-	var out []sentAlert
+	var out []pendingAlert
 	add := func(kind, text string) {
-		out = append(out, sentAlert{ID: randomToken(6), Time: now, Kind: kind, Text: text})
+		out = append(out, pendingAlert{sentAlert{ID: randomToken(6), Time: now, Kind: kind, Silent: quiet(c, now), Error: errSinEnviar}, text})
 	}
 	if !s.Init {
 		// La primera vez solo se marca por dónde van los eventos: nada de
@@ -395,49 +397,70 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 			}
 		}
 	}
-	// Los que fallaron (sin red, Telegram caído) se reintentan durante 2 horas.
+	guarda := func() {
+		if err := a.saveState(s); err != nil {
+			g.log.Warn("estado de los avisos", "err", err)
+		}
+	}
+	if len(out) > 0 {
+		// Antes de enviar nada: si la pasarela muere a mitad, los avisos que las
+		// apps ya dan por entregados y los eventos ya leídos salen al volver.
+		s.pend.Outbox = append(s.pend.Outbox, out...)
+		for _, p := range out {
+			s.Log = append(s.Log, p.sentAlert)
+		}
+		if len(s.Log) > 30 {
+			s.Log = s.Log[len(s.Log)-30:]
+		}
+		guarda()
+	}
+	// Los que fallan (sin red, Telegram caído) se reintentan durante 2 horas.
 	var retry []pendingAlert
-	for _, p := range s.pend.Outbox {
-		al := p.sentAlert
-		al.Text = p.Text
-		if now.Sub(al.Time) > 2*time.Hour {
+	cola := s.pend.Outbox
+	for i, p := range cola {
+		if now.Sub(p.Time) > 2*time.Hour {
 			continue
 		}
-		if err := a.send(ctx, al.Text, quiet(c, now), headings(al)...); err != nil {
-			retry = append(retry, p)
-			continue
-		}
-		for i := range s.Log {
-			if s.Log[i].ID == al.ID && s.Log[i].Time.Equal(al.Time) && s.Log[i].Kind == al.Kind {
-				s.Log[i].Error = ""
+		err := a.send(ctx, p.Text, quiet(c, now), headings(p)...)
+		result := ""
+		if err != nil {
+			result = err.Error()
+			if p.Error == errSinEnviar { // en los reintentos no se repite
+				g.log.Warn("aviso", "tipo", p.Kind, "err", err)
 			}
+			p.Error = result
+			retry = append(retry, p)
+		}
+		for j := range s.Log {
+			if s.Log[j].ID == p.ID && s.Log[j].Time.Equal(p.Time) && s.Log[j].Kind == p.Kind {
+				s.Log[j].Error = result
+			}
+		}
+		if err == nil && i < len(cola)-1 {
+			// Uno enviado se apunta ya, para que un corte no lo repita.
+			s.pend.Outbox = append(slices.Clone(retry), cola[i+1:]...)
+			guarda()
 		}
 	}
 	s.pend.Outbox = retry
-	silent := quiet(c, now)
-	for _, al := range out {
-		al.Silent = silent
-		if err := a.send(ctx, al.Text, silent, headings(al)...); err != nil {
-			al.Error = err.Error()
-			g.log.Warn("aviso", "tipo", al.Kind, "err", err)
-			s.pend.Outbox = append(s.pend.Outbox, pendingAlert{al, al.Text})
-		}
-		s.Log = append(s.Log, al)
-	}
-	if len(s.Log) > 30 {
-		s.Log = s.Log[len(s.Log)-30:]
-	}
-	if err := a.saveState(s); err != nil {
-		g.log.Warn("estado de los avisos", "err", err)
-	}
+	guarda()
 }
 
-// alertEvents lee los eventos nuevos del updater y de netwatch.
+// errSinEnviar es lo que lleva un aviso apuntado hasta que se intenta enviar.
+// Solo se llega a ver si la pasarela se para en medio.
+const errSinEnviar = "la pasarela se paró antes de enviarlo"
+
+// alertEvents lee los eventos nuevos del updater y de netwatch: todos los que
+// haya desde el último leído, por orden.
 func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, text string)) {
-	for _, e := range tailJSONL[deployEvent](filepath.Join(g.srvDir, "state", "deploys.jsonl"), 50) {
+	var deploys []deployEvent
+	for e := range lineasJSONL[deployEvent](g.deploysPath()) {
 		if !e.Time.After(s.DeploysAt) {
-			continue
+			break
 		}
+		deploys = append(deploys, e)
+	}
+	for _, e := range slices.Backward(deploys) {
 		s.DeploysAt = e.Time
 		if !c.Enabled {
 			continue
@@ -449,30 +472,40 @@ func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, tex
 			add("despliegue", "Desplegada la versión "+e.Tag+".")
 		}
 	}
-	restarts := 0
-	for _, e := range tailJSONL[netEvent](filepath.Join(g.srvDir, "state", "netwatch.jsonl"), 50) {
-		if !e.Time.After(s.NetAt) {
+
+	// De la red, también lo ya leído del corte en curso: los reinicios de la wifi
+	// se cuentan al recuperarla, que puede ser varias rondas después.
+	var red []netEvent
+	for e := range lineasJSONL[netEvent](g.netwatchPath()) {
+		if !e.Time.After(s.NetAt) && e.Event == "recuperada" {
+			break
+		}
+		red = append(red, e)
+	}
+	restarts, leido := 0, s.NetAt
+	for _, e := range slices.Backward(red) {
+		if e.Event == "wifi_reiniciada" {
+			restarts++
+		}
+		if !e.Time.After(leido) {
 			continue
 		}
 		s.NetAt = e.Time
-		if !c.Enabled || !c.Network.On {
+		if e.Event != "recuperada" {
 			continue
 		}
-		switch e.Event {
-		case "wifi_reiniciada":
-			restarts++
-		case "recuperada":
-			secs, _ := e.Detail["corte_s"].(float64)
-			if secs >= float64(c.Network.MinMinutes*60) {
-				from := e.Time.Add(-time.Duration(secs) * time.Second).In(madrid)
-				text := fmt.Sprintf("El servidor estuvo sin red %s (de %s a %s).", humanDuration(time.Duration(secs)*time.Second), from.Format("15:04"), e.Time.In(madrid).Format("15:04"))
-				if restarts > 0 {
-					text += fmt.Sprintf(" Se reinició la wifi %d %s.", restarts, plural(restarts, "vez", "veces"))
-				}
-				add("red", text)
-			}
-			restarts = 0
+		n := restarts
+		restarts = 0
+		secs, _ := e.Detail["corte_s"].(float64)
+		if !c.Enabled || !c.Network.On || secs < float64(c.Network.MinMinutes*60) {
+			continue
 		}
+		from := e.Time.Add(-time.Duration(secs) * time.Second).In(madrid)
+		text := fmt.Sprintf("El servidor estuvo sin red %s (de %s a %s).", humanDuration(time.Duration(secs)*time.Second), from.Format("15:04"), e.Time.In(madrid).Format("15:04"))
+		if n > 0 {
+			text += fmt.Sprintf(" Se reinició la wifi %d %s.", n, plural(n, "vez", "veces"))
+		}
+		add("red", text)
 	}
 }
 
@@ -858,7 +891,7 @@ type tgEntity struct {
 // headings pone en negrita los títulos del resumen de la mañana de la Agenda:
 // la primera línea y cada una que va tras una línea en blanco. Los demás
 // avisos (de un solo bloque) van sin formato.
-func headings(al sentAlert) []tgEntity {
+func headings(al pendingAlert) []tgEntity {
 	if al.Kind != "agenda" || !strings.Contains(al.Text, "\n\n") {
 		return nil
 	}

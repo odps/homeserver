@@ -253,11 +253,7 @@ func setEnv(path, key, value string) error {
 		f.Close()
 	}
 	lines = append(lines, key+"='"+value+"'")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return guardarFichero(path, []byte(strings.Join(lines, "\n")+"\n"))
 }
 
 func listTokens(tokens *tokenStore) error {

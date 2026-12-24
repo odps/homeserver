@@ -376,13 +376,17 @@ func (g *gateway) deploys() deployStatus {
 			d.Backups = append(d.Backups, fileInfo{Name: filepath.Base(p), Size: humanBytes(st.Size()), Time: st.ModTime()})
 		}
 	}
-	d.Events = tailJSONL[deployEvent](filepath.Join(g.srvDir, "state", "deploys.jsonl"), 10)
+	d.Events = tailJSONL[deployEvent](g.deploysPath(), 10)
 	return d
 }
 
-func (g *gateway) netEvents() []netEvent {
-	return tailJSONL[netEvent](filepath.Join(g.srvDir, "state", "netwatch.jsonl"), 5)
-}
+func (g *gateway) netEvents() []netEvent { return tailJSONL[netEvent](g.netwatchPath(), 5) }
+
+// Los historiales del updater y de netwatch. Al pasar de 64 KB los rotan ellos a
+// .1, como la auditoría.
+func (g *gateway) deploysPath() string { return filepath.Join(g.srvDir, "state", "deploys.jsonl") }
+
+func (g *gateway) netwatchPath() string { return filepath.Join(g.srvDir, "state", "netwatch.jsonl") }
 
 func humanDuration(d time.Duration) string {
 	switch {

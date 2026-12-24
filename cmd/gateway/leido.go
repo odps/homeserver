@@ -56,11 +56,7 @@ func (l *leido[T]) guardar(path string, m map[string]T) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.m = nil
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return guardarFichero(path, b)
 }
 
 // leerJSON lee el fichero entero; si no existe, está vacío (st nil). La fecha y

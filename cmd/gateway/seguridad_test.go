@@ -67,8 +67,8 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 	}
 	for name, user := range map[string]string{"gateway-sessions.json": "", "gateway-app-sessions.json": "ana"} {
 		os.WriteFile(filepath.Join(dir, name), guardada(user), 0o600)
-		os.Mkdir(filepath.Join(dir, name+".tmp"), 0o700) // no se puede escribir
 	}
+	sincroniza(t, func(*os.File) error { return errors.New("sin espacio") })
 	log := slog.New(slog.DiscardHandler)
 	panel, apps, err := openSessions(dir, "hash-1", log)
 	if err != nil {
@@ -81,8 +81,8 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 		}
 	}
 	// Al haber sitio se guardan solas con el uso.
-	os.Remove(filepath.Join(dir, "gateway-sessions.json.tmp"))
-	panel.get("galleta", "", now.Add(2*time.Minute))
+	sincronizar = (*os.File).Sync
+	panel.get("galleta", "", now.Add(guardarUso+time.Minute))
 	if b, _ := os.ReadFile(filepath.Join(dir, "gateway-sessions.json")); !strings.Contains(string(b), `"cred":"`) {
 		t.Error("no se vuelve a intentar guardar")
 	}

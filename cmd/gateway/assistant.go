@@ -104,11 +104,7 @@ func writeEnvFile(path string, m map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return guardarFichero(path, []byte(b.String()))
 }
 
 // assistantStatus es lo que el asistente publica en estado.json.

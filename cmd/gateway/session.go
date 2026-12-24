@@ -28,6 +28,10 @@ const (
 	appSessionIdle = 90 * 24 * time.Hour
 )
 
+// guardarUso es cada cuánto se guarda, como mucho, el último uso de las sesiones.
+// Un apagón solo pierde esos minutos.
+const guardarUso = 5 * time.Minute
+
 type session struct {
 	ID       string    `json:"id"`             // identificador corto para el panel (no es la cookie)
 	User     string    `json:"user,omitempty"` // cuenta de app; vacío en las del panel
@@ -203,8 +207,8 @@ func (s *sessionStore) get(cookie, ip string, now time.Time) (*session, bool) {
 		return nil, false
 	}
 	sess.LastSeen, sess.IP = now, ip
-	// No escribe en disco en cada petición: como mucho una vez por minuto.
-	if now.Sub(s.lastFlush) > time.Minute {
+	// No escribe en disco en cada petición: el último uso solo cuenta en días.
+	if now.Sub(s.lastFlush) > guardarUso {
 		s.flushLocked(now)
 	}
 	copy := *sess
@@ -227,6 +231,9 @@ func (s *sessionStore) list(now time.Time) []session {
 func (s *sessionStore) expired(sess *session, now time.Time) bool {
 	return now.Sub(sess.Created) > s.ttl || now.Sub(sess.LastSeen) > s.idle
 }
+
+// caduca es cuándo deja de valer la sesión como muy tarde, se use lo que se use.
+func (s *sessionStore) caduca(sess *session) time.Time { return sess.Created.Add(s.ttl) }
 
 // knownIP dice si la cuenta tiene una sesión abierta usada por última vez desde
 // esa red.
@@ -289,11 +296,7 @@ func (s *sessionStore) flushLocked(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return guardarFichero(s.path, b)
 }
 
 func truncate(s string, n int) string {

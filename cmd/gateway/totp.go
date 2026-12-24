@@ -178,11 +178,7 @@ func (s *recoveryStore) load() ([]string, error) {
 
 func (s *recoveryStore) save(h []string) error {
 	b, _ := json.Marshal(h)
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return guardarFichero(s.path, b)
 }
 
 func hashRecovery(code string) string {
