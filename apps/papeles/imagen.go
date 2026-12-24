@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -18,12 +20,45 @@ import (
 // de progreso de Entreno.
 
 const (
-	maxPixels = 40e6 // por encima no se descodifica (bombas de descompresión)
+	// maxPixels: por encima no se descodifica. Son 24 megapíxeles «de cámara»,
+	// que en realidad son 24,5 (5712×4284): el 24 justo dejaría fuera a los
+	// móviles que hacen fotos de 24 por defecto. Las de 48-50 se rechazan con
+	// un mensaje que dice qué hacer: descodificarlas reducidas sin gastar esa
+	// memoria pediría otro descodificador de JPEG (el de Go no sabe).
+	maxPixels = 25e6
+	maxSide   = 16000
 	imageSide = 3000 // un escaneo se tiene que poder leer
 	thumbSide = 400
 	imageQ    = 88
 	thumbQ    = 76
 )
+
+// imageTurn deja descodificar una sola imagen a la vez en todo el proceso:
+// cada una puede pedir unos 100 MB y el móvil va justo de memoria.
+var imageTurn = make(chan struct{}, 1)
+
+// checkSize mira las medidas que declara la imagen, antes de reservar nada.
+func checkSize(w, h int) error {
+	if px := float64(w) * float64(h); px > maxPixels {
+		return fileErr(fmt.Sprintf("La imagen tiene %.0f megapíxeles y el máximo son 24. Haz la foto con el modo normal de la cámara (sin alta resolución) o súbela recortada.", px/1e6))
+	}
+	if w > maxSide || h > maxSide {
+		return fileErr("La imagen es demasiado larga: recórtala o súbela en varias partes.")
+	}
+	return nil
+}
+
+// reencodeTurn es reencode cuando toca (imageTurn). Si la persona se va
+// mientras espera, no se hace nada.
+func reencodeTurn(ctx context.Context, raw []byte, kind string) (full, thumb []byte, w, h int, err error) {
+	select {
+	case imageTurn <- struct{}{}:
+		defer func() { <-imageTurn }()
+	case <-ctx.Done():
+		return nil, nil, 0, 0, ctx.Err()
+	}
+	return reencode(raw, kind)
+}
 
 // reencode devuelve la imagen y su miniatura en JPEG, sin metadatos.
 func reencode(raw []byte, kind string) (full, thumb []byte, w, h int, err error) {
@@ -32,8 +67,8 @@ func reencode(raw []byte, kind string) (full, thumb []byte, w, h int, err error)
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 {
 		return nil, nil, 0, 0, bad
 	}
-	if float64(cfg.Width)*float64(cfg.Height) > maxPixels || cfg.Width > 16000 || cfg.Height > 16000 {
-		return nil, nil, 0, 0, fileErr("La imagen tiene demasiados píxeles (más de 40 megapíxeles).")
+	if err := checkSize(cfg.Width, cfg.Height); err != nil {
+		return nil, nil, 0, 0, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {

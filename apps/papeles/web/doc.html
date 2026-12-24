@@ -73,7 +73,7 @@
         {{if .Mini}}<img src="{{$.Base}}/archivo/{{.ID}}/mini" alt="{{.Name}}" loading="lazy">{{else}}<span class="file-icon" aria-hidden="true">{{.Kind}}</span>{{end}}
         <span class="file-name">{{.Name}}</span>
       </a>
-      <span class="file-meta">{{.Kind}} · {{.Size}}</span>
+      <span class="file-meta">{{.Kind}} · {{.Size}}{{if not .Mini}} · se descarga{{end}}</span>
       <a class="file-del" href="{{$.Base}}/doc/{{$d.ID}}?quitar={{.ID}}#archivos">Quitar…</a>
     </li>
     {{end}}
@@ -84,7 +84,7 @@
   {{if lt (len .Files) 10}}
   <form class="upload" method="post" action="{{.Base}}/doc/{{$d.ID}}/archivo" enctype="multipart/form-data">
     <label class="field">Añadir un archivo <input type="file" name="archivo" accept="image/*,application/pdf" required></label>
-    <p class="help">PDF, JPEG, PNG o WebP, hasta 15 MB. Las fotos se guardan sin los datos ocultos (lugar, móvil, hora).</p>
+    <p class="help">PDF, JPEG, PNG o WebP, hasta 15 MB (las fotos, hasta 24 megapíxeles). Las fotos se guardan sin los datos ocultos (lugar, móvil, hora).</p>
     <p class="actions"><button class="btn primary">Subir</button></p>
   </form>
   {{else}}

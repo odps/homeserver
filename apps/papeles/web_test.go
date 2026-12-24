@@ -138,7 +138,7 @@ func TestWebRender(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
 		}
 		// Miniaturas de muestra para que la ficha se vea como en el móvil.
-		_, _, thumb, _ := prepare("muestra.jpg", testJPEG(t, 320, 200))
+		_, _, thumb, _ := prepare(t.Context(), "muestra.jpg", testJPEG(t, 320, 200))
 		for _, id := range []string{"11", "12"} {
 			os.MkdirAll(filepath.Join(dir, "archivo", id), 0o755)
 			os.WriteFile(filepath.Join(dir, "archivo", id, "mini"), thumb, 0o644)
@@ -342,7 +342,8 @@ func TestWebFlows(t *testing.T) {
 		t.Fatalf("miniatura: %d %v", code, h)
 	}
 	code, _, h, pdf := e.doH("GET", "/archivo/"+pdfID, "ana", nil, "")
-	if code != 200 || pdf != testPDF || h.Get("Content-Type") != "application/pdf" || h.Get("Cache-Control") != "private, no-store" || h.Get("X-Content-Type-Options") != "nosniff" {
+	if code != 200 || pdf != testPDF || h.Get("Content-Type") != "application/pdf" || h.Get("Cache-Control") != "private, no-store" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.HasPrefix(h.Get("Content-Disposition"), "attachment") || !strings.Contains(h.Get("Content-Security-Policy"), "sandbox") {
 		t.Fatalf("pdf: %d %v", code, h)
 	}
 	if code, _ := e.get("/archivo/"+pdfID+"/mini", "ana"); code != http.StatusNotFound {

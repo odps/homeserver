@@ -143,7 +143,7 @@ func isHEIC(b []byte) bool {
 
 // prepare comprueba lo subido y devuelve los metadatos, el contenido que se
 // guarda y la miniatura (nil para los PDF).
-func prepare(name string, raw []byte) (fileMeta, []byte, []byte, error) {
+func prepare(ctx context.Context, name string, raw []byte) (fileMeta, []byte, []byte, error) {
 	if len(raw) == 0 {
 		return fileMeta{}, nil, nil, errEmptyFile
 	}
@@ -158,7 +158,7 @@ func prepare(name string, raw []byte) (fileMeta, []byte, []byte, error) {
 		m := fileMeta{Name: cleanName(name, ".pdf"), Type: typePDF, Size: len(raw)}
 		return m, raw, nil, nil
 	}
-	full, thumb, w, h, err := reencode(raw, kind)
+	full, thumb, w, h, err := reencodeTurn(ctx, raw, kind)
 	if err != nil {
 		return fileMeta{}, nil, nil, err
 	}
@@ -191,7 +191,7 @@ func cleanName(name, ext string) string {
 
 // addFile guarda un archivo en un documento de la persona.
 func (s *service) addFile(ctx context.Context, owner string, docID int64, name string, raw []byte) (int64, error) {
-	meta, content, thumb, err := prepare(name, raw)
+	meta, content, thumb, err := prepare(ctx, name, raw)
 	if err != nil {
 		return 0, err
 	}

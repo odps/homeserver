@@ -591,7 +591,7 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	var de docErr
 	switch {
 	case errors.As(err, &de):
-		w.renderForm(rw, r, who, f, err.Error())
+		w.renderForm(rw, r, who, f, de.Error())
 	case errors.Is(err, errNotFound):
 		notFound(rw)
 	case err != nil:
@@ -636,7 +636,7 @@ func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity
 	case errors.Is(err, errNotFound):
 		notFound(rw)
 	case errors.As(err, &de):
-		w.renderDoc(rw, r, who, id, err.Error())
+		w.renderDoc(rw, r, who, id, de.Error())
 	case err != nil:
 		w.fail(rw, "renovar", err)
 	default:
@@ -707,7 +707,7 @@ func (w *web) uploadFile(rw http.ResponseWriter, r *http.Request, who app.Identi
 	case errors.Is(err, errNotFound):
 		notFound(rw)
 	case errors.As(err, &fe):
-		w.renderDoc(rw, r, who, id, err.Error())
+		w.renderDoc(rw, r, who, id, fe.Error())
 	case err != nil:
 		w.fail(rw, "subir", err)
 	default:
@@ -741,13 +741,16 @@ func (w *web) serveFile(mini bool) func(http.ResponseWriter, *http.Request, app.
 		h.Set("Content-Length", strconv.Itoa(len(b)))
 		h.Set("Cache-Control", "private, no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		if ctype != typePDF {
-			// El visor de PDF del navegador no funciona con una CSP tan
-			// cerrada; el tipo fijo y nosniff impiden leerlo como HTML.
-			h.Set("Content-Security-Policy", "default-src 'none'")
-		}
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		if !mini {
-			h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": m.Name}))
+			// Los PDF se guardan tal como llegaron (pueden traer JavaScript o
+			// enlaces) y el visor del navegador no abre uno con «sandbox»: se
+			// descargan y los abre la app de PDF, fuera de este origen.
+			how := "inline"
+			if ctype == typePDF {
+				how = "attachment"
+			}
+			h.Set("Content-Disposition", mime.FormatMediaType(how, map[string]string{"filename": m.Name}))
 		}
 		rw.Write(b)
 	}

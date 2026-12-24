@@ -64,7 +64,7 @@ const testPDF = "%PDF-1.4\n1 0 obj << /Title (Escritura de Ana Pérez 12345678Z)
 var testHEIC = []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic")
 
 func TestPrepare(t *testing.T) {
-	m, full, thumb, err := prepare("C:\\fotos\\dni-delante.JPG", testJPEG(t, 80, 40))
+	m, full, thumb, err := prepare(t.Context(), "C:\\fotos\\dni-delante.JPG", testJPEG(t, 80, 40))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestPrepare(t *testing.T) {
 	}
 
 	// PNG con transparencia: JPEG sobre blanco.
-	m, full, _, err = prepare("captura.png", testPNG(t))
+	m, full, _, err = prepare(t.Context(), "captura.png", testPNG(t))
 	if err != nil || m.Type != typeJPEG || m.Name != "captura.jpg" {
 		t.Fatalf("png: %+v %v", m, err)
 	}
@@ -93,12 +93,12 @@ func TestPrepare(t *testing.T) {
 		t.Errorf("lo negro no es negro: %d", r>>8)
 	}
 
-	if m, _, _, err := prepare("foto.webp", testWebP); err != nil || m.Type != typeJPEG || m.W != 1 {
+	if m, _, _, err := prepare(t.Context(), "foto.webp", testWebP); err != nil || m.Type != typeJPEG || m.W != 1 {
 		t.Fatalf("webp: %+v %v", m, err)
 	}
 
 	// El PDF, tal cual y sin miniatura.
-	m, full, thumb, err = prepare("escritura.pdf", []byte(testPDF))
+	m, full, thumb, err = prepare(t.Context(), "escritura.pdf", []byte(testPDF))
 	if err != nil || m.Type != typePDF || m.Mini || thumb != nil || string(full) != testPDF || m.Name != "escritura.pdf" {
 		t.Fatalf("pdf: %+v %v", m, err)
 	}
@@ -116,11 +116,11 @@ func TestPrepare(t *testing.T) {
 		"vacío":     {nil, errEmptyFile},
 		"grande":    {append([]byte("%PDF-"), make([]byte, maxFile)...), errTooBig},
 	} {
-		if _, _, _, err := prepare(name, c.raw); !errors.Is(err, c.want) {
+		if _, _, _, err := prepare(t.Context(), name, c.raw); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, _, _, err := prepare("rota.jpg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3}); err == nil {
+	if _, _, _, err := prepare(t.Context(), "rota.jpg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3}); err == nil {
 		t.Error("acepta un JPEG roto")
 	}
 	if got := cleanName("../../etc/\"passwd\".exe", ".pdf"); got != "passwd.pdf" {

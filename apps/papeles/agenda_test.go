@@ -144,7 +144,7 @@ func TestAgendaSync(t *testing.T) {
 		t.Fatalf("sin agenda: %+v %v", res, err)
 	}
 	fa.set(http.StatusBadRequest, `{"error":"usuario desconocido"}`)
-	if _, err := svc.syncAgenda(ctx, "ana"); err == nil || !strings.Contains(err.Error(), "usuario desconocido") {
+	if res, err := svc.syncAgenda(ctx, "ana"); err == nil || !strings.Contains(res.Error, "usuario desconocido") || strings.Contains(err.Error(), "usuario") {
 		t.Fatalf("error de la agenda: %v", err)
 	}
 	fa.set(0, `no es json`)

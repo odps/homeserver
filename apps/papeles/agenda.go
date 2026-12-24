@@ -74,17 +74,16 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []expiry) (a
 	}
 	defer resp.Body.Close()
 	derr := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&res)
+	// Lo que cuente la Agenda queda en res.Error, no en el error, que acaba en
+	// el log: podría repetir algo de los documentos que se le han mandado.
 	if resp.StatusCode != http.StatusOK {
-		if res.Error == "" {
-			res.Error = resp.Status
-		}
-		return res, fmt.Errorf("agenda: %s", res.Error)
+		return res, fmt.Errorf("la agenda respondió %d", resp.StatusCode)
 	}
 	if derr != nil {
 		return res, errors.New("agenda: respuesta no válida")
 	}
 	if res.Error != "" {
-		return res, fmt.Errorf("agenda: %s", res.Error)
+		return res, errors.New("la agenda no ha aceptado los vencimientos")
 	}
 	return res, nil
 }

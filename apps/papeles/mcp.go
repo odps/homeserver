@@ -24,7 +24,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, docErr("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 func typeKeys() string {
@@ -148,7 +148,7 @@ func (in saveIn) merge(d *doc) error {
 		d.Months = *in.CadaMeses
 	}
 	if _, ok := typeOf(d.Type); !ok {
-		return fmt.Errorf("tipo no válido: usa una de estas claves: %s", typeKeys())
+		return docErr("tipo no válido: usa una de estas claves: " + typeKeys())
 	}
 	switch {
 	case in.Avisos != nil:
@@ -161,7 +161,7 @@ func (in saveIn) merge(d *doc) error {
 		case v == 0:
 			d.Amount = nil
 		case v < 0 || math.IsNaN(v) || math.IsInf(v, 0) || v*100 > maxAmount:
-			return errors.New("importe no válido")
+			return docErr("importe no válido")
 		default:
 			c := int64(math.Round(v * 100))
 			d.Amount = &c
@@ -171,7 +171,7 @@ func (in saveIn) merge(d *doc) error {
 }
 
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "papeles_lista", Description: "Documentos personales de la persona (DNI, pasaporte, carné, ITV, seguros, garantías, contratos…) con su caducidad y estado (caducado, caduca_pronto, vigente, sin_caducidad). Por defecto, los próximos vencimientos y lo ya caducado; con todos=true, todos. Sin números de documento: para eso, papeles_ver. Tipos: " + typeKeys()},
+	addTool(server, svc, &mcp.Tool{Name: "papeles_lista", Description: "Documentos personales de la persona (DNI, pasaporte, carné, ITV, seguros, garantías, contratos…) con su caducidad y estado (caducado, caduca_pronto, vigente, sin_caducidad). Por defecto, los próximos vencimientos y lo ya caducado; con todos=true, todos. Sin números de documento: para eso, papeles_ver. Tipos: " + typeKeys()},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -179,7 +179,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			if in.Tipo != "" {
 				if _, ok := typeOf(in.Tipo); !ok {
-					return nil, listOut{}, fmt.Errorf("tipo no válido: usa una de estas claves: %s", typeKeys())
+					return nil, listOut{}, docErr("tipo no válido: usa una de estas claves: " + typeKeys())
 				}
 			}
 			days := in.Dias
@@ -214,7 +214,7 @@ func addTools(server *mcp.Server, svc *service) {
 			})
 			return nil, out, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "papeles_ver", Description: "La ficha completa de un documento, con su número, fechas, renovación, avisos, importe y notas. " + filesNote},
+	addTool(server, svc, &mcp.Tool{Name: "papeles_ver", Description: "La ficha completa de un documento, con su número, fechas, renovación, avisos, importe y notas. " + filesNote},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, docFull, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -222,14 +222,14 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			d, err := svc.store.doc(ctx, who.User, in.ID)
 			if errors.Is(err, errNotFound) {
-				return nil, docFull{}, errors.New("no existe ese documento: búscalo con papeles_lista")
+				return nil, docFull{}, docErr("no existe ese documento: búscalo con papeles_lista")
 			}
 			if err != nil {
 				return nil, docFull{}, err
 			}
 			return nil, svc.full(d), nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "papeles_guardar", Description: "Crea un documento (sin id; tipo y título obligatorios) o cambia uno (con id: solo los campos que mandes, lo demás se queda igual). La Agenda avisará antes de la caducidad. Los archivos se suben en la web. Tipos: " + typeKeys()},
+	addTool(server, svc, &mcp.Tool{Name: "papeles_guardar", Description: "Crea un documento (sin id; tipo y título obligatorios) o cambia uno (con id: solo los campos que mandes, lo demás se queda igual). La Agenda avisará antes de la caducidad. Los archivos se suben en la web. Tipos: " + typeKeys()},
 		func(ctx context.Context, req *mcp.CallToolRequest, in saveIn) (*mcp.CallToolResult, docFull, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -238,12 +238,12 @@ func addTools(server *mcp.Server, svc *service) {
 			var d doc
 			if in.ID != 0 {
 				if d, err = svc.store.doc(ctx, who.User, in.ID); errors.Is(err, errNotFound) {
-					return nil, docFull{}, errors.New("no existe ese documento: búscalo con papeles_lista")
+					return nil, docFull{}, docErr("no existe ese documento: búscalo con papeles_lista")
 				} else if err != nil {
 					return nil, docFull{}, err
 				}
 			} else if in.Tipo == nil {
-				return nil, docFull{}, fmt.Errorf("falta el tipo: usa una de estas claves: %s", typeKeys())
+				return nil, docFull{}, docErr("falta el tipo: usa una de estas claves: " + typeKeys())
 			}
 			if err := in.merge(&d); err != nil {
 				return nil, docFull{}, err
@@ -258,7 +258,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			return nil, svc.full(d), nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "papeles_renovar", Description: "Renueva un documento: con nueva_caducidad, esa fecha; sin ella, la caducidad avanza lo que diga su cada_meses (ITV, seguros anuales). Si no tiene cada_meses, pide la fecha nueva a la persona"},
+	addTool(server, svc, &mcp.Tool{Name: "papeles_renovar", Description: "Renueva un documento: con nueva_caducidad, esa fecha; sin ella, la caducidad avanza lo que diga su cada_meses (ITV, seguros anuales). Si no tiene cada_meses, pide la fecha nueva a la persona"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in renewIn) (*mcp.CallToolResult, docFull, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -266,14 +266,14 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			d, err := svc.renewDoc(ctx, who.User, in.ID, strings.TrimSpace(in.Fecha))
 			if errors.Is(err, errNotFound) {
-				return nil, docFull{}, errors.New("no existe ese documento: búscalo con papeles_lista")
+				return nil, docFull{}, docErr("no existe ese documento: búscalo con papeles_lista")
 			}
 			if err != nil {
 				return nil, docFull{}, err
 			}
 			return nil, svc.full(d), nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "papeles_borrar", Description: "Borra un documento con todos sus archivos y su aviso en la Agenda. No se puede deshacer: antes de llamarla, di qué documento es y espera a que la persona lo confirme de forma explícita"},
+	addTool(server, svc, &mcp.Tool{Name: "papeles_borrar", Description: "Borra un documento con todos sus archivos y su aviso en la Agenda. No se puede deshacer: antes de llamarla, di qué documento es y espera a que la persona lo confirme de forma explícita"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, deleteOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -284,7 +284,7 @@ func addTools(server *mcp.Server, svc *service) {
 				err = svc.deleteDoc(ctx, who.User, in.ID)
 			}
 			if errors.Is(err, errNotFound) {
-				return nil, deleteOut{}, errors.New("no existe ese documento: búscalo con papeles_lista")
+				return nil, deleteOut{}, docErr("no existe ese documento: búscalo con papeles_lista")
 			}
 			if err != nil {
 				return nil, deleteOut{}, err
