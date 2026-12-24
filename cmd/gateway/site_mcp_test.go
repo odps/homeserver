@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"homeserver/platform/proxykey"
 )
@@ -133,5 +134,30 @@ func TestSiteMCPWithToken(t *testing.T) {
 	h.g.apps["sinmcp"] = appSpec{Name: "sinmcp", Port: portOf(t, backend), Site: &siteSpec{Listen: "127.0.0.1:0", PublicPort: 8444}}
 	if resp := post(h.gw.URL+"/sinmcp/mcp", agent); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("/sinmcp/mcp: %d", resp.StatusCode)
+	}
+}
+
+// Una herramienta de Dossier que tarda minutos no se corta con el plazo del
+// puerto normal.
+func TestSiteMCPPlazoLargo(t *testing.T) {
+	h := newHarness(t)
+	p := plazosNormales
+	p.respuesta, p.sitio = 200*time.Millisecond, 20*time.Second
+	h.g.plazos = &p
+	lenta := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(600 * time.Millisecond):
+			io.WriteString(w, "acabada")
+		case <-r.Context().Done():
+		}
+	})
+	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, lenta)}
+	h.g.apps["dossier"] = appSpec{Name: "dossier", Port: portOf(t, lenta), Site: &siteSpec{Listen: "127.0.0.1:0", PublicPort: 8443, MCP: "/api/mcp"}}
+	tok, _ := h.g.tokens.create("agente", "", []string{"dossier", "hola"}, 0)
+	if r := <-pideEnSegundoPlano(h.gw.URL+"/dossier/mcp", tok); r.err != nil || r.status != 200 || r.body != "acabada" {
+		t.Errorf("el MCP de Dossier se corta: %+v", r)
+	}
+	if r := <-pideEnSegundoPlano(h.gw.URL+"/hola/mcp", tok); r.status != http.StatusGatewayTimeout {
+		t.Errorf("las demás apps siguen con el plazo corto: %+v", r)
 	}
 }

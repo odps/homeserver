@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -175,4 +176,44 @@ func TestParadaNoEsperaDeMas(t *testing.T) {
 			t.Fatalf("un flujo abierto retuvo la parada %v", d)
 		}
 	})
+}
+
+// Una ronda de avisos empezada acaba antes de salir: lo recogido de las apps no
+// se vuelve a ofrecer.
+func TestParadaEsperaAvisos(t *testing.T) {
+	h := newHarness(t)
+	dentro, soltar := make(chan struct{}, 1), make(chan struct{})
+	var cancelado error
+	h.g.alerts.phone = func(ctx context.Context) phoneStatus {
+		dentro <- struct{}{}
+		<-soltar
+		cancelado = ctx.Err()
+		return phoneStatus{}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- h.g.atender(ctx, puertoLibre(t), time.Second, 20*time.Millisecond) }()
+	<-dentro
+	cancel()
+	select {
+	case err := <-errc:
+		t.Fatalf("sale con una ronda a medias: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(soltar)
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no para")
+	}
+	if cancelado != nil {
+		t.Errorf("la ronda sigue con el contexto cancelado: %v", cancelado)
+	}
+	if _, err := os.Stat(h.g.alerts.statePath); err != nil {
+		t.Errorf("la ronda no guardó su estado: %v", err)
+	}
 }

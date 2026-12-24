@@ -196,20 +196,25 @@ func writeJSONFile(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
-// runAlerts comprueba cada minuto; los cómics, cada 10 (libros los mira cada 30).
-func (g *gateway) runAlerts(ctx context.Context) {
+// runAlerts hace una ronda cada tanto (cadaRonda); los cómics, cada 10 minutos
+// (libros los mira cada 30).
+func (g *gateway) runAlerts(ctx context.Context, cada time.Duration) {
 	if g.alerts == nil {
 		return
 	}
-	tick := time.NewTicker(time.Minute)
+	tick := time.NewTicker(cada)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			// Una ronda empezada acaba aunque la pasarela se esté parando: con
-			// el contexto cancelado, todas las apps parecerían caídas.
+			if ctx.Err() != nil {
+				return
+			}
+			// Una ronda empezada sigue aunque la pasarela se esté parando
+			// (atender la espera un poco): con el contexto cancelado, todas las
+			// apps parecerían caídas, y los avisos ya recogidos se perderían.
 			g.checkAlerts(context.WithoutCancel(ctx), g.clock())
 		}
 	}

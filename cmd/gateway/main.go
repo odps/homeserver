@@ -134,8 +134,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	defer stop()
 	// Con la primera señal se para en orden; una segunda la mata ya.
 	context.AfterFunc(ctx, stop)
-	go g.runAlerts(ctx)
-	return g.servir(ctx, addr, esperaParada)
+	return g.atender(ctx, addr, esperaParada, cadaRonda)
 }
 
 // setupTOTP crea un secreto nuevo, enseña el QR, pide un código para comprobar

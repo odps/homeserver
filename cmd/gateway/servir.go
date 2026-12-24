@@ -11,8 +11,35 @@ import (
 // esperaParada es lo que se espera a las peticiones en curso al parar. runit
 // manda TERM y no mata: «sv restart» deja de mirar a los 7 s (el updater le da
 // 35, svArgs), pero la pasarela nueva arranca en cuanto acaba esta (solo «sv
-// force-restart» mandaría KILL).
+// force-restart» mandaría KILL). En un despliegue ayuda poco: el updater
+// reinicia antes las apps, y lo que pasaba por ellas ya se ha cortado.
 const esperaParada = 25 * time.Second
+
+const (
+	cadaRonda = time.Minute // entre rondas de avisos
+	// esperaAvisos es lo que se espera, además, a una ronda de avisos a medias:
+	// las apps dan por entregado lo que ya ha recogido. Sumado a esperaParada
+	// tiene que caber en los 35 s del updater.
+	esperaAvisos = 5 * time.Second
+)
+
+// atender sirve y manda los avisos hasta que ctx se cierra.
+func (g *gateway) atender(ctx context.Context, addr string, espera, ronda time.Duration) error {
+	avisos := make(chan struct{})
+	go func() {
+		defer close(avisos)
+		g.runAlerts(ctx, ronda)
+	}()
+	if err := g.servir(ctx, addr, espera); err != nil {
+		return err // no ha llegado a servir: no hay nada que esperar
+	}
+	select {
+	case <-avisos:
+	case <-time.After(esperaAvisos):
+		g.log.Warn("quedaba una ronda de avisos a medias: se corta")
+	}
+	return nil
+}
 
 func servidor(addr string, h http.Handler) *http.Server {
 	return &http.Server{
