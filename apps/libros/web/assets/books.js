@@ -1,7 +1,7 @@
 // Libros: la biblioteca separada por estados (en curso, por empezar, leídos,
 // favoritos) con búsqueda, filtros y orden, y la ficha de cada libro a
 // página completa. También la edición de datos y la subida de libros.
-import { $, h, icon, api, ago, pct, formatSize, toast, hue, device, me, coverURL, shrinkCover, ambient, menu, pick, plural, Offline } from './util.js'
+import { $, h, icon, api, ago, pct, formatSize, toast, hue, device, me, asMe, coverURL, shrinkCover, ambient, menu, pick, plural, Offline } from './util.js'
 import { rememberLibrary, cachedLibrary, downloadedIds, isDownloaded, loadFile, removeDownload, localProgress } from './local.js'
 import { prefs } from './prefs.js'
 
@@ -27,11 +27,18 @@ const state = {
   books: null,
 }
 
+// reshow vuelve a pintar la lista o la ficha tras un cambio, si sigue en pantalla:
+// los cambios lentos (una descarga, buscar datos) acaban cuando ya se está leyendo
+// o en otra página, y no pueden taparla.
 let reshow = () => {}
+const isDetail = id => /^\d+$/.test(id ?? '')
+const place = (section, id) => section === 'libros' ? isDetail(id) ? id : 'lista' : null
+const placeNow = () => place(...location.hash.split('/').slice(1))
 
 export async function show(view, r) {
-  reshow = () => show(view, r)
-  if (r.id && /^\d+$/.test(r.id)) return showDetail(view, Number(r.id))
+  const at = place(r.section, r.id)
+  reshow = () => { if (placeNow() === at) show(view, r) }
+  if (isDetail(r.id)) return showDetail(view, Number(r.id))
   if (r.id && TABS.some(([id]) => id === r.id)) state.tab = r.id
   return showList(view)
 }
@@ -320,11 +327,13 @@ function lookupCard(book) {
     btn.lastChild.textContent = 'Buscando…'
     try {
       const { found, book: b } = await api(`api/books/${book.id}/datos`, { method: 'POST' })
+      const here = placeNow() === String(book.id)
       const same = JSON.stringify(editable(b)) === JSON.stringify(editable(book)) && coverURL(b) === coverURL(book)
       if (found && !same) toast('Datos encontrados y guardados')
+      else if (!here) toast(`Sin datos claros de «${book.title}». Prueba desde su ficha.`)
       reshow()
       // Sin un resultado claro (o que no aporta nada), se enseñan los que haya.
-      if (!found || same) openEdit(b, { search: true })
+      if (here && (!found || same) && !$('#dialog').open) openEdit(b, { search: true })
     } catch (err) {
       toast(err.message)
       btn.disabled = false
@@ -507,12 +516,15 @@ function openUpload() {
   visibility.addEventListener('change', explain)
   explain()
   function add(files) {
+    // Lo que vale es lo marcado al añadir cada libro: cambiarlo para los siguientes
+    // no toca los que esperan en la cola.
+    const options = { visibility: visibility.value, lookup: lookup.checked }
     for (const file of files) {
       const status = h('span', {}, 'En cola')
       const bar = h('i', { style: 'width:0' })
       queue.append(h('li', {}, h('div', { class: 'row' }, h('span', {}, file.name), status), h('div', { class: 'bar' }, bar)))
       // De uno en uno: el móvil y la conexión lo agradecen.
-      chain = chain.then(() => uploadOne(file, status, bar, { visibility: visibility.value, lookup: lookup.checked })).then(ok => { if (ok) added++ })
+      chain = chain.then(() => uploadOne(file, status, bar, options)).then(ok => { if (ok) added++ })
     }
   }
   dlg.replaceChildren(h('div', { class: 'sheet' },
@@ -546,7 +558,7 @@ async function uploadOne(file, status, bar, options) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', 'api/books')
-    xhr.setRequestHeader('Accept', 'application/json')
+    for (const [k, v] of Object.entries({ Accept: 'application/json', ...asMe('api/books') })) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = e => {
       if (e.lengthComputable) {
         bar.style.width = `${(e.loaded / e.total) * 100}%`

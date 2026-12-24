@@ -9,7 +9,7 @@
 // install.js primero: el aviso de instalación puede llegar muy pronto.
 import './install.js'
 import { $, h, icon, api, banner, me, toast, Offline } from './util.js'
-import { flushQueue, pendingCount } from './local.js'
+import { flushQueue, pendingCount, forgetAccount } from './local.js'
 import { syncSettings } from './settings.js'
 import { applyTheme } from './prefs.js'
 
@@ -161,7 +161,11 @@ async function connectivity() {
   }
 }
 
-window.addEventListener('online', () => { connectivity(); toast('Conexión recuperada: progreso sincronizado') })
+window.addEventListener('online', () => {
+  if (!me.user) return location.reload() // se abrió sin saber de quién es
+  connectivity()
+  toast('Conexión recuperada: progreso sincronizado')
+})
 window.addEventListener('offline', connectivity)
 // Reintento periódico por si la red vuelve sin avisar (redes móviles).
 setInterval(() => navigator.onLine && flushQueue(), 60_000)
@@ -187,28 +191,56 @@ function replaceMe(who) {
   try { return JSON.parse(localStorage.getItem('libros.me')).user === who.user } catch { return false }
 }
 
-// Quién soy: si ya entró antes en este dispositivo, se arranca con lo que se
-// recuerda y se comprueba en segundo plano (así abre sin esperar a la red);
-// la primera vez, de la red.
+// identify pregunta de quién es la sesión y dice si es de quien se recuerda. Si ha
+// entrado otra persona se empieza de nuevo con ella, y lo de abajo borra lo de la
+// anterior. Hasta entonces me no cambia: lo que esta página aún guarde es de antes.
+let leaving = false
+async function identify() {
+  const fresh = await api('api/me')
+  if (leaving) return false
+  if (me.user && fresh.user !== me.user && replaceMe(fresh)) {
+    leaving = true
+    location.reload()
+    return false
+  }
+  Object.assign(me, fresh)
+  try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
+  window.dispatchEvent(new Event('libros:me'))
+  return true
+}
+window.addEventListener('libros:otrapersona', () => identify().catch(() => {}))
+
 let remembered = null
 try { remembered = JSON.parse(localStorage.getItem('libros.me')) } catch {}
+
+// Se ha salido desde otra app o desde «Mi cuenta»: la pasarela lo deja dicho en
+// una cookie (appLogout) y aquí se borra lo mismo que con el «Salir» de Perfil.
+if (/(^|; )hs_salida=/.test(document.cookie)) {
+  try {
+    if (remembered?.user) {
+      me.user = remembered.user
+      await forgetAccount()
+    }
+    document.cookie = 'hs_salida=; path=/; max-age=0; secure'
+  } catch (e) { console.warn('borrar la copia local', e) }
+  me.user = ''
+  remembered = null
+}
+
+// Quién soy: si ya entró antes en este dispositivo, se arranca con lo que se
+// recuerda y se comprueba en segundo plano (así abre sin esperar a la red);
+// la primera vez, de la red. Quien entra después de que a otra persona le caduque
+// la sesión (sin salir) ve lo de ella hasta que contesta api/me.
+let known
 if (remembered?.user) {
   Object.assign(me, remembered)
-  api('api/me').then(fresh => {
-    // Ha entrado otra persona: se empieza de nuevo, para que lo de abajo borre lo
-    // de la anterior antes de enseñar nada.
-    if (fresh.user !== remembered.user && replaceMe(fresh)) return location.reload()
-    Object.assign(me, fresh)
-    try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
-    window.dispatchEvent(new Event('libros:me'))
-  }).catch(e => {
+  known = identify()
+  known.catch(e => {
     if (e instanceof Offline && navigator.onLine) window.dispatchEvent(new Event('libros:sinservidor'))
   })
 } else {
-  try {
-    Object.assign(me, await api('api/me'))
-    try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
-  } catch {}
+  known = identify().catch(() => false)
+  await known
 }
 
 // Si en este navegador entra otra persona, se borran los libros guardados y
@@ -226,6 +258,9 @@ if (me.user) {
 applyTheme()
 renderNav()
 window.addEventListener('libros:me', renderNav)
-connectivity()
+// Lo pendiente no se envía hasta saber que la sesión es de esa persona. Si ahora no
+// se puede saber, lo hará el reintento de cada minuto o la vuelta de la red.
+if (navigator.onLine) known.then(ok => ok && connectivity(), () => {})
+else connectivity()
 route()
 refreshUnread()

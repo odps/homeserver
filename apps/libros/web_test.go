@@ -154,6 +154,18 @@ func TestSignOutForgets(t *testing.T) {
 	}
 }
 
+// En un navegador que usan varias personas, lo de una no acaba en la cuenta de otra,
+// y un cambio que tarda no tapa la página a la que se ha ido (testdata/persona_prueba.mjs).
+func TestSharedBrowser(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/persona_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 var (
 	reToken = regexp.MustCompile(`--([a-z0-9-]+): *(#[0-9a-f]{6});`)
 	reSize  = regexp.MustCompile(`font-size: *([0-9.]+)rem`)

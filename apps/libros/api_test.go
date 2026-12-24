@@ -218,6 +218,43 @@ func TestUploadListAndDedupe(t *testing.T) {
 	}
 }
 
+// Lo que una persona dejó sin enviar no se guarda en la cuenta de la que ha entrado
+// después en el mismo navegador: la página dice de quién es (asMe, en util.js).
+func TestNotAsSomeoneElse(t *testing.T) {
+	h := newHarness(t)
+	_, out := h.upload(t, "a.pdf", []byte("%PDF-1.7 libro"), map[string]any{"title": "Un PDF"})
+	var b Book
+	json.Unmarshal(out["book"], &b)
+	path := "/api/books/" + itoa(b.ID)
+	send := func(method, path, as string) int {
+		body, _ := json.Marshal(map[string]any{"device_id": "d", "device_name": "d", "location": "x", "fraction": 0.4})
+		req, _ := http.NewRequest(method, h.srv.URL+path, bytes.NewReader(body))
+		h.identify(req)
+		if as == "la misma" {
+			as = req.Header.Get("X-Auth-User")
+		}
+		req.Header.Set("X-Libros-User", as)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := send("PUT", path+"/progress", "otra"); got != http.StatusPreconditionFailed {
+		t.Errorf("progreso de otra persona: %d", got)
+	}
+	if got := send("GET", "/api/books", "otra"); got != http.StatusPreconditionFailed {
+		t.Errorf("biblioteca pedida por otra: %d", got)
+	}
+	if d := decode[struct{ Devices []Progress }](t, h.do(t, "GET", path, nil)); len(d.Devices) != 0 {
+		t.Fatalf("se ha guardado: %+v", d.Devices)
+	}
+	if got := send("PUT", path+"/progress", "la misma"); got != http.StatusOK {
+		t.Errorf("progreso propio: %d", got)
+	}
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestProgressSync(t *testing.T) {

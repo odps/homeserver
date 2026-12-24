@@ -168,7 +168,6 @@ export async function forgetAccount({ books = false } = {}) {
 // Copia local de la biblioteca para verla sin conexión.
 export function rememberLibrary(books) {
   try { localStorage.setItem(`libros.library.${me.user}`, JSON.stringify(books)) } catch {}
-  try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
 }
 export function cachedLibrary() {
   try { return JSON.parse(localStorage.getItem(`libros.library.${me.user}`)) ?? [] } catch { return [] }

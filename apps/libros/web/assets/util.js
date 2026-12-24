@@ -111,7 +111,7 @@ export async function api(path, opts = {}) {
   const read = !opts.method || opts.method === 'GET'
   const timer = read ? setTimeout(() => ctl.abort(), 12_000) : null
   try {
-    resp = await fetch(path, { signal: ctl.signal, ...opts, headers: { Accept: 'application/json', ...(opts.headers ?? {}) } })
+    resp = await fetch(path, { signal: ctl.signal, ...opts, headers: { Accept: 'application/json', ...asMe(path), ...(opts.headers ?? {}) } })
   } catch {
     throw new Offline('sin conexión')
   } finally {
@@ -123,6 +123,7 @@ export async function api(path, opts = {}) {
     sessionExpired()
     throw new Error('sesión caducada')
   }
+  if (resp.status === 412) window.dispatchEvent(new Event('libros:otrapersona'))
   if (!resp.ok) {
     let msg = `error ${resp.status}`
     try { msg = (await resp.json()).error ?? msg } catch {}
@@ -139,6 +140,12 @@ export function sessionExpired() {
 // Persona con la sesión abierta (la fija app.js al arrancar). Los datos locales
 // del dispositivo se guardan por persona, por si varias comparten navegador.
 export const me = { user: '', name: '', admin: false }
+
+// asMe dice al servidor en nombre de quién va la petición. La sesión es de todo
+// el navegador y puede haber cambiado (otra pestaña, el «Salir» de otra app): si
+// ya es de otra persona contesta 412 y no hace nada, y así lo de una no acaba en
+// la cuenta de otra. api/me no la lleva: es para saber quién es.
+export const asMe = path => me.user && path !== 'api/me' ? { 'X-Libros-User': me.user } : {}
 
 export function banner(content) {
   const b = $('#banner')

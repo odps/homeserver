@@ -66,6 +66,13 @@ func (a *api) user(h handler) http.HandlerFunc {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "hace falta una cuenta de usuario"})
 			return
 		}
+		// La página dice en nombre de quién pide (asMe, en util.js). Si en ese
+		// navegador ya ha entrado otra persona, no se hace nada: su progreso sin
+		// enviar acabaría en la cuenta de la otra.
+		if as := r.Header.Get("X-Libros-User"); as != "" && as != who.User {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": "en este navegador ha entrado otra persona: recarga la página"})
+			return
+		}
 		// El primer admin que entra hereda los libros y el progreso de antes
 		// de que hubiera cuentas.
 		if who.IsAdmin() {
