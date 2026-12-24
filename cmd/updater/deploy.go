@@ -132,16 +132,25 @@ func (u *updater) tick(ctx context.Context) (bool, error) {
 	return u.updaterChanged(), nil
 }
 
-// event añade una línea al historial de despliegues que muestra el panel.
+// maxHistorial es lo que ocupa como mucho el historial de despliegues (cientos de
+// ellos) antes de pasar a .1. La pasarela lee los dos (lineasJSONL).
+const maxHistorial = 64 << 10
+
+// event añade una línea al historial de despliegues que muestra el panel. La hora
+// va con decimales: la pasarela distingue por ella lo que ya ha avisado.
 func (u *updater) event(kind, tag, prev, detail string) {
-	f, err := os.OpenFile(u.path("state", "deploys.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	path := u.path("state", "deploys.jsonl")
+	if st, err := os.Stat(path); err == nil && st.Size() > maxHistorial {
+		os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		u.log.Error("historial de despliegues", "err", err)
 		return
 	}
 	defer f.Close()
 	json.NewEncoder(f).Encode(map[string]string{
-		"time": time.Now().UTC().Format(time.RFC3339), "event": kind, "tag": tag, "prev": prev, "detail": detail,
+		"time": time.Now().UTC().Format(time.RFC3339Nano), "event": kind, "tag": tag, "prev": prev, "detail": detail,
 	})
 }
 

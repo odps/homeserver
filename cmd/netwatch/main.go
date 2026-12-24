@@ -137,15 +137,23 @@ func (w *watcher) restartWifi(ctx context.Context) error {
 	return nil
 }
 
-// event deja constancia para avisos futuros (por ejemplo, el bot de Telegram).
+// maxHistorial es lo que ocupa como mucho el fichero de eventos (unos 600) antes
+// de pasar a .1. La pasarela lee los dos (lineasJSONL).
+const maxHistorial = 64 << 10
+
+// event deja constancia para el panel y los avisos de la pasarela, que distingue
+// por la hora, con decimales, lo que ya ha avisado.
 func (w *watcher) event(now time.Time, kind string, detail map[string]any) {
+	if st, err := os.Stat(w.events); err == nil && st.Size() > maxHistorial {
+		os.Rename(w.events, w.events+".1")
+	}
 	f, err := os.OpenFile(w.events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		w.log.Error("guardar evento", "err", err)
 		return
 	}
 	defer f.Close()
-	json.NewEncoder(f).Encode(map[string]any{"time": now.Format(time.RFC3339), "event": kind, "detail": detail})
+	json.NewEncoder(f).Encode(map[string]any{"time": now.Format(time.RFC3339Nano), "event": kind, "detail": detail})
 }
 
 type cmdError struct {

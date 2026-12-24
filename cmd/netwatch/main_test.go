@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,4 +105,50 @@ func events(t *testing.T, path string) []string {
 		out = append(out, e.Event)
 	}
 	return out
+}
+
+// El fichero de eventos no crece sin fin y conserva lo último.
+func TestEventosConTope(t *testing.T) {
+	w := newTestWatcher(t, &fake{})
+	start := time.Now()
+	for i := range 3000 {
+		w.event(start.Add(time.Duration(i)*time.Millisecond), "wifi_reiniciada", map[string]any{"n": i})
+	}
+	w.event(start.Add(time.Hour), "recuperada", nil)
+	total := int64(0)
+	for _, p := range []string{w.events, w.events + ".1"} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += st.Size()
+	}
+	if total > 2*maxHistorial+1024 {
+		t.Fatalf("%d bytes, el tope son %d", total, 2*maxHistorial)
+	}
+	all := append(events(t, w.events+".1"), events(t, w.events)...)
+	if len(all) < 500 || all[len(all)-1] != "recuperada" {
+		t.Fatalf("quedan %d eventos, el último %q", len(all), all[len(all)-1])
+	}
+}
+
+// Dos eventos del mismo segundo se distinguen por la hora: la pasarela sabe por
+// ella cuáles ha avisado ya.
+func TestHoraConDecimales(t *testing.T) {
+	w := newTestWatcher(t, &fake{})
+	now := time.Date(2026, 11, 1, 12, 0, 0, 100_000_000, time.UTC)
+	w.event(now, "wifi_reiniciada", nil)
+	w.event(now.Add(300*time.Millisecond), "recuperada", nil)
+	b, err := os.ReadFile(w.events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last time.Time
+	for line := range strings.Lines(string(b)) {
+		var e struct{ Time time.Time }
+		if json.Unmarshal([]byte(line), &e); !e.Time.After(last) {
+			t.Fatalf("hora sin decimales:\n%s", b)
+		}
+		last = e.Time
+	}
 }

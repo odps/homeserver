@@ -69,8 +69,9 @@ func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) e
 //  3. Arranca la pasarela.
 //
 // Sin peticiones a medias el corte es de unos 2 a 4 s; con alguna larga se suman
-// los hasta 30 s que la pasarela la espera. En el peor caso, con todo colgado,
-// son 35 + 7 + 7 s y el arranque.
+// los hasta 30 s que la pasarela la espera. Las apps de Go se paran ellas solas
+// en unos 6,5 s como mucho (platform/app), antes de los 7 a los que sv las mata. En
+// el peor caso, con todo colgado, son 35 + 7 + 7 s y el arranque.
 //
 // Un fallo de sv no lo detiene y no es un veredicto: sv también da error cuando
 // tiene que matar una app que no se para. Decide checkAll.
@@ -380,9 +381,10 @@ func getHealth(ctx context.Context, url string) (healthResp, error) {
 }
 
 // svArgs son los argumentos de sv. Las órdenes force-* mandan KILL a lo que no
-// se para en el plazo: 7 s para una app (Next.js espera a que se cierren las
-// conexiones abiertas, como el stream de un cliente MCP), y 35 para la pasarela,
-// que espera hasta 30 a lo que esté a medias (cmd/gateway/servir.go).
+// se para en el plazo: 7 s para una app (las de Go terminan en 6 lo que tengan a
+// medias; Next.js espera a que se cierren las conexiones abiertas, como el stream
+// de un cliente MCP), y 35 para la pasarela, que espera hasta 30 a lo que esté a
+// medias (cmd/gateway/servir.go).
 func svArgs(cmd string, dirs ...string) []string {
 	args := append([]string{cmd}, dirs...)
 	if cmd == "force-stop" {

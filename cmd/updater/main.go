@@ -24,7 +24,7 @@
 //	backups/          pg_dump antes de cada cambio de versión
 //	backups/copias/   copias completas cifradas para sacar del móvil (offsite.go)
 //	state/bad         tags que fallaron y no se reintentan
-//	state/deploys.jsonl  historial de despliegues que lee el panel
+//	state/deploys.jsonl  historial de despliegues que lee el panel (y .1, el anterior)
 package main
 
 import (
