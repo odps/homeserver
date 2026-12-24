@@ -42,6 +42,9 @@ jobs:
       - run: bash deploy/build.sh --comprobar android/arm64
       - run: go test -race ./...
       - run: bash .github/scripts/podar-releases_test.sh
+      # En su propio contenedor, sin usar el PostgreSQL de arriba.
+      - run: bash deploy/termux/ajustar-postgres_test.sh
+        timeout-minutes: 5
       # Falla si el código usa una dependencia con una vulnerabilidad conocida.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 

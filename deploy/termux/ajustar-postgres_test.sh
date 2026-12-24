@@ -9,7 +9,8 @@ read -r -d '' dentro <<'IN' || true
 set -eu
 export PREFIX=/t PATH=$PATH:/usr/lib/postgresql/18/bin
 cat > /ajustar.sh
-apt-get update -qq >/dev/null && apt-get install -y -qq runit >/dev/null 2>&1
+apt="apt-get -qq -o Acquire::Retries=3" # en el CI, que un corte de red no la tire
+$apt update >/dev/null && $apt install -y runit >/dev/null 2>&1
 conf=$PREFIX/var/lib/postgresql/postgresql.conf
 sv=$PREFIX/var/service/postgres
 mkdir -p $PREFIX/tmp $PREFIX/var/lib $sv

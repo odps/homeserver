@@ -13,16 +13,18 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `platform/app` | Arranque común: configuración, clave de la pasarela, base de datos, migraciones, `/health`, `/mcp`, límites del servidor HTTP, recuperación de pánicos y parada ordenada |
 | `platform/db` | Migraciones SQL por schema |
 | `platform/dbtest` | Schema temporal por test |
+| `platform/version` | Versión del binario y el `User-Agent` con el que las apps se presentan fuera |
 | `apps/<app>` | Cada app: `main.go`, `migrations/NNN_*.sql` |
 | `apps/libros` | Biblioteca y lector (EPUB, PDF, MOBI, AZW3, FB2, FBZ, CBZ) con progreso sincronizado entre dispositivos, PWA sin conexión y búsqueda en bibliotecas públicas legales (Project Gutenberg, Wikisource e Internet Archive con licencia libre); lector basado en [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT), incluido en `web/vendor/foliate` |
 | `apps/asistente` | Bot de Telegram privado: consulta las apps por MCP (libros, cómics), busca en internet (Brave Search), lee páginas y guarda notas. Modelo por API compatible con OpenAI (Groq, Gemini, OpenRouter); las claves se ponen en el panel (sección Asistente) |
+| Las demás de `apps/` | Noticias, agenda y correo, entreno, papeles, compra, cartera, gastos, casa, coche, hábitos, leer después y series |
 | `cmd/updater` | Updater pull con vuelta atrás |
 | `cmd/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
 | `cmd/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
 | `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se comprueban en cada despliegue y se reinician si cambia su binario |
 | `deploy/build.sh` | Compilación para android/arm64, linux/arm64 y linux/amd64 |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
-| `deploy/termux/ajustar-postgres.sh` | Sube `max_connections` a 40 en una instalación anterior (reinicia PostgreSQL). Se prueba con `ajustar-postgres_test.sh`, que necesita Docker |
+| `deploy/termux/ajustar-postgres.sh` | Sube `max_connections` a 40 en una instalación anterior (reinicia PostgreSQL). Lo prueba en el CI `ajustar-postgres_test.sh`, que necesita Docker |
 
 ## Añadir una app
 
@@ -33,6 +35,8 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `cmd/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba).
 
 Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
+
+Las que piden algo a un servicio de fuera se presentan todas igual, con `version.UserAgent`: un cliente automático personal, sin decir de quién ni hacerse pasar por un navegador (de momento, salvo las series de cómic de Libros).
 
 Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia el binario, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`.
 
@@ -46,7 +50,7 @@ Cada consulta se corta a los 30 s, y a los 5 s si espera a otra transacción. La
 
 ### Reinicio y vuelta atrás
 
-El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez, y después los demás servicios cuyo binario haya cambiado; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios cuyo binario haya cambiado; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
 
 `tailscale_web` y `netwatch` solo se reinician si el binario que ejecutan no es, byte a byte, el de la versión nueva: reiniciar `tailscaled` corta las conexiones de todo el mundo. Por eso `deploy/build.sh` compila `netwatch` sin la versión ni el commit, y falla si aun así cambia. Siguen en marcha aunque se borre la versión con la que arrancaron. Sus scripts los escribe `bootstrap.sh`: si se cambian a mano, hay que hacer `sv restart <servicio>`.
 
@@ -66,11 +70,11 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
   - Límites de intentos fallidos: 5 seguidos por cuenta y red, y luego esperas de 1 a 15 minutos; 20 por red y 30 en total cada 15 minutos; y como mucho 2 cálculos argon2 a la vez.
 - **Apps (usuarios):** cuentas propias, con usuario y contraseña y sin 2FA, que se gestionan en la sección «Usuarios» del panel.
   - Cada cuenta tiene sus apps permitidas y un rol: `usuario`, o `admin`, que gestiona el contenido compartido de todos.
-  - Se entra por `/<app>/_login`, dentro de la ruta de la app, para que una app instalada no salga de su ventana. Cada persona cambia su contraseña y cierra sus otros dispositivos en `/<app>/_cuenta`.
+  - Se entra por `/<app>/_login`, dentro de la ruta de la app, para que una app instalada no salga de su ventana. El menú de cuenta de cada app lleva a `/<app>/_cuenta`, donde cada persona cambia su contraseña y cierra sus otros dispositivos, y a «Salir».
   - La sesión dura 90 días como máximo, se use o no; después hay que volver a entrar.
   - Una sesión de app no abre el panel ni las apps que esa cuenta no tenga permitidas.
   - Límites de intentos: como los del panel, contados aparte y con 100 en total.
-  - El manifiesto y los iconos de cada app son públicos, porque el navegador los pide sin cookies al instalarla.
+  - El manifiesto y los iconos de cada app son públicos, porque el navegador los pide sin cookies al instalarla. En el puerto propio de una app (Dossier) no hay nada suyo público.
 - **Agente y clientes MCP:** `Authorization: Bearer <token>`. Cada token vale para unas apps concretas, caduca y puede actuar en nombre de un usuario (`gateway token new <nombre> [apps] [días] [usuario]` o desde el panel). Los tokens no abren el panel.
 - **Identidad hacia las apps:** reciben `X-Auth-User`, `X-Auth-Name` (codificado como URL) y `X-Auth-Role`, nunca el token ni las cookies. La pasarela borra esas cabeceras si las manda el cliente, y en Go se leen con `app.User(r)`.
   - Las rutas y tools con datos exigen una persona (`IsUser()`). `/health` no pide identidad y solo da la versión y si la base responde.
@@ -85,11 +89,14 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 
 ## Panel
 
-`/` es el panel de inicio. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Tiene cuatro secciones:
-- **Apps:** estado por `/health`, versión, abrir y reiniciar.
-- **Servicios runit.**
+`/` es el panel de inicio. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
+- **Apps:** estado por `/health`, versión, abrir y reiniciar, y los servicios runit.
 - **Móvil:** batería, temperatura, memoria, disco, wifi y eventos de `netwatch`.
 - **Despliegues:** versión activa, historial del updater, versiones descartadas y copias de la base de datos.
+- **Copias:** la copia cifrada de cada noche.
+- **Usuarios:** las cuentas de las apps.
+- **Asistente:** claves, modelo y permisos de Talia, el bot de Telegram.
+- **Avisos:** qué se avisa por Telegram y cuándo.
 - **Seguridad:** sesiones, tokens y auditoría.
 
 Cada sección se refresca sola.
