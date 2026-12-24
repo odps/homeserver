@@ -76,7 +76,7 @@ type changeIn struct {
 	Lugar    *string `json:"lugar,omitempty" jsonschema:"vacío para quitarlo"`
 	Notas    *string `json:"notas,omitempty" jsonschema:"vacío para quitarlas"`
 	Repetir  *string `json:"repetir,omitempty" jsonschema:"RRULE nueva, o vacío para que deje de repetirse"`
-	AvisoMin *int    `json:"aviso_min,omitempty" jsonschema:"minutos de antelación; 0 quita el aviso"`
+	AvisoMin *int    `json:"aviso_min,omitempty" jsonschema:"minutos de antelación; sustituye a los avisos_min que tenga y 0 los quita. Los otros_avisos se conservan"`
 }
 
 type idIn struct {
@@ -248,11 +248,7 @@ func addTools(server *mcp.Server, svc *service) {
 				if cur.Kind == "tarea" {
 					ev.Due, ev.AllDay = &t, &allDay
 				} else {
-					ev.Start, ev.AllDay = &t, &allDay
-					if in.Fin == nil && cur.Start != nil && cur.End != nil {
-						end := t.Add(cur.End.Sub(*cur.Start)) // mover sin cambiar la duración
-						ev.End = &end
-					}
+					ev.Start, ev.AllDay = &t, &allDay // sin fin, conserva la duración
 				}
 			}
 			if in.Fin != nil {

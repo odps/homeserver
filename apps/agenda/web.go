@@ -108,14 +108,19 @@ type formView struct {
 	AllDay     bool
 	Location   string
 	Notes      string
-	Repeat     string // "", DAILY, WEEKLY, MONTHLY, YEARLY o "keep" (una regla a medida que se conserva)
-	RepeatText string // la regla actual en palabras
-	Alarm      string // minutos de antelación, o "" sin aviso
-	Calendar   string // slug
+	Repeat     string   // "", DAILY, WEEKLY, MONTHLY, YEARLY o "keep" (una regla a medida que se conserva)
+	RepeatText string   // la regla actual en palabras
+	Alarm      string   // minutos de antelación, "" sin aviso o alarmNone
+	Others     []string // los demás avisos, en palabras: se conservan
+	Calendar   string   // slug
 	Done       bool
 	Maps       string
 	Route      string
 }
+
+// alarmNone es la opción «Quitar todos los avisos»: también los que el
+// formulario no puede cambiar.
+const alarmNone = "ninguno"
 
 type accountView struct {
 	ID      int64
@@ -341,7 +346,15 @@ func formOf(e entry) formView {
 	}
 	if len(e.Alarms) > 0 {
 		f.Alarm = strconv.Itoa(e.Alarms[0])
+		for _, n := range e.Alarms[1:] {
+			if n == 0 {
+				f.Others = append(f.Others, "a la hora")
+			} else {
+				f.Others = append(f.Others, spanText(time.Duration(n)*time.Minute)+" antes")
+			}
+		}
 	}
+	f.Others = append(f.Others, e.Others...)
 	return f
 }
 
@@ -358,8 +371,8 @@ func (w *web) editEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 	w.formPage(rw, r, who, formOf(e), "")
 }
 
-// readForm convierte el formulario en un cambio (todo lo que trae el
-// formulario se aplica).
+// readForm convierte el formulario en los datos de un evento o tarea nuevos.
+// Al guardar uno que ya existe, onlyChanges deja solo lo que se ha tocado.
 func readForm(r *http.Request) (formView, eventInput, error) {
 	f := formView{Kind: r.FormValue("tipo"), Title: r.FormValue("titulo"), Date: r.FormValue("fecha"), Start: r.FormValue("hora"),
 		EndDate: r.FormValue("fecha_fin"), End: r.FormValue("hora_fin"), AllDay: r.FormValue("todo_el_dia") != "",
@@ -368,6 +381,7 @@ func readForm(r *http.Request) (formView, eventInput, error) {
 	if f.Kind != "tarea" {
 		f.Kind = "evento"
 	}
+	f.Notes = cleanText(f.Notes) // el navegador manda \r\n
 	in := eventInput{Title: &f.Title, Location: &f.Location, Notes: &f.Notes}
 	alarms := []int{}
 	if n, err := strconv.Atoi(f.Alarm); err == nil && n >= 0 && f.Alarm != "" {
@@ -420,6 +434,58 @@ func readForm(r *http.Request) (formView, eventInput, error) {
 	return f, in, nil
 }
 
+var oneLine = strings.NewReplacer("\r", "", "\n", "")
+
+// onlyChanges quita del cambio lo que el formulario trae igual que estaba. Lo
+// que no se ha tocado no se escribe: el formulario enseña una versión reducida
+// (un solo aviso, horas de Madrid sin segundos, el texto en una línea) y al
+// reescribirla se perdería el resto.
+func onlyChanges(cur entry, f formView, in eventInput) eventInput {
+	old := formOf(cur)
+	if strings.TrimSpace(f.Title) == strings.TrimSpace(oneLine.Replace(old.Title)) {
+		in.Title = nil
+	}
+	if strings.TrimSpace(f.Location) == strings.TrimSpace(oneLine.Replace(old.Location)) {
+		in.Location = nil
+	}
+	if f.Notes == cleanText(old.Notes) {
+		in.Notes = nil
+	}
+	if f.Repeat == old.Repeat {
+		in.Repeat = nil
+	}
+	same := f.Date == old.Date
+	switch {
+	case cur.Kind == "tarea":
+		same = same && f.Start == old.Start
+	case f.AllDay && old.AllDay:
+		same = same && f.EndDate == old.EndDate
+	default:
+		same = same && f.AllDay == old.AllDay && f.Start == old.Start && f.EndDate == old.EndDate && f.End == old.End
+	}
+	if same {
+		in.Start, in.End, in.AllDay, in.Due, in.NoDue = nil, nil, nil, nil, false
+	}
+	// El desplegable enseña el primer aviso: se cambia ese y los demás siguen.
+	switch chosen := in.Alarms; {
+	case f.Alarm == alarmNone:
+		in.Alarms, in.NoAlarms = nil, true
+	case f.Alarm == old.Alarm:
+		in.Alarms = nil
+	default:
+		var rest []int
+		if len(cur.Alarms) > 0 {
+			rest = cur.Alarms[1:]
+		}
+		list := slices.Clone(rest)
+		if len(*chosen) > 0 && !slices.Contains(rest, (*chosen)[0]) {
+			list = append(slices.Clone(*chosen), rest...)
+		}
+		in.Alarms = &list
+	}
+	return in
+}
+
 func (w *web) createEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	f, in, err := readForm(r)
 	if err != nil {
@@ -448,12 +514,18 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 		http.NotFound(rw, r)
 		return
 	}
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	r.ParseForm()
 	r.Form.Set("tipo", cur.Kind)
 	f, in, err := readForm(r)
-	f.ID, f.RepeatText = cur.ID, cur.Repeat
+	f.ID, f.RepeatText, f.Others = cur.ID, cur.Repeat, formOf(cur).Others
 	if err == nil {
-		_, err = w.svc.update(r.Context(), who.User, cur.ID, in)
+		if in = onlyChanges(cur, f, in); in != (eventInput{}) {
+			_, err = w.svc.update(r.Context(), who.User, cur.ID, in)
+		}
 	}
 	if err != nil {
 		w.formPage(rw, r, who, f, err.Error())

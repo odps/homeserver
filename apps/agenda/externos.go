@@ -25,7 +25,30 @@ import (
 type extEvent struct {
 	mark  string                                        // huella de lo mandado
 	build func(now time.Time) (*ical.Calendar, error)   // el evento nuevo
-	carry func(old *ical.Component, cal *ical.Calendar) // lo que se conserva del viejo (nil: nada)
+	carry func(old *ical.Component, cal *ical.Calendar) // lo que se conserva del viejo, además de keepOwn (nil: nada)
+}
+
+// keepOwn pasa al evento rehecho lo que la persona le había añadido y la otra
+// app no manda: los avisos «N minutos antes» (los de Papeles van todos a una
+// hora fija) y las propiedades que el nuevo no trae (el lugar, el color, las
+// del móvil). Las fechas y repeticiones las decide siempre la otra app.
+func keepOwn(old *ical.Component, cal *ical.Calendar) {
+	m, err := master(cal)
+	if err != nil {
+		return
+	}
+	theirs := []string{ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropDuration, ical.PropRecurrenceRule,
+		ical.PropExceptionDates, ical.PropRecurrenceDates, ical.PropRecurrenceID}
+	for name, props := range old.Props {
+		if _, ok := m.Props[name]; !ok && !slices.Contains(theirs, name) {
+			m.Props[name] = props
+		}
+	}
+	for _, a := range old.Children {
+		if al, ok := alarmOf(a); ok && al.At.IsZero() {
+			m.Children = append(m.Children, a)
+		}
+	}
 }
 
 // syncExternal deja los eventos «prefix*» del calendario collID como want.
@@ -57,6 +80,7 @@ func (s *service) syncExternal(ctx context.Context, collID int64, prefix, markPr
 					if p := m.Props.Get(markProp); p != nil && p.Value == ev.mark {
 						continue // igual que estaba
 					}
+					keepOwn(m, cal)
 					if ev.carry != nil {
 						ev.carry(m, cal)
 					}

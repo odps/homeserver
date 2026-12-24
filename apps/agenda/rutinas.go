@@ -182,14 +182,17 @@ func (s *service) skip(ctx context.Context, owner string, id int64, day time.Tim
 		if i < 0 {
 			return entry{}, fmt.Errorf("el %s no toca", longDate(day))
 		}
+		// Una vez cambiada de hora se quita por la que le tocaba en la serie,
+		// no por la que tiene ahora.
 		occ := occs[i]
-		p := ical.NewProp(ical.PropExceptionDates)
-		if occ.AllDay {
-			p.SetDate(occ.Start.In(madrid))
-		} else {
-			p.SetDateTime(occ.Start.In(madrid))
+		if rid, _, ok := propTime(occ.Comp, ical.PropRecurrenceID); ok {
+			occ.Start = rid
 		}
+		_, _, allDay, _ := span(m)
+		p := ical.NewProp(ical.PropExceptionDates)
+		writeTimes(p, []time.Time{occ.Start}, allDay, zone(m.Props.Get(ical.PropDateTimeStart)))
 		m.Props.Add(p)
+		ensureMadridTZ(cal)
 		// Si esa vez estaba cambiada (RECURRENCE-ID), el cambio sobra.
 		cal.Children = slices.DeleteFunc(cal.Children, func(c *ical.Component) bool {
 			rid := c.Props.Get(ical.PropRecurrenceID)

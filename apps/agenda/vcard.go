@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +35,37 @@ type contact struct {
 	Updated   time.Time `json:"-"`
 }
 
+// quoteParams pone comillas a los parámetros que las necesitan (la etiqueta
+// de una dirección con «;» o «:»). El codificador de go-vcard no lo hace, y al
+// volver a leer la tarjeta se perdería el campo entero.
+func quoteParams(c vcard.Card) vcard.Card {
+	out := make(vcard.Card, len(c))
+	for k, fields := range c {
+		out[k] = slices.Clone(fields)
+		for i, f := range fields {
+			for name, values := range f.Params {
+				for j, v := range values {
+					if !strings.ContainsAny(v, ";:") || strings.HasPrefix(v, `"`) {
+						continue
+					}
+					if out[k][i] == f {
+						cp := *f
+						cp.Params = maps.Clone(f.Params)
+						out[k][i] = &cp
+					}
+					l := slices.Clone(out[k][i].Params[name])
+					l[j] = `"` + strings.ReplaceAll(v, `"`, "'") + `"`
+					out[k][i].Params[name] = l
+				}
+			}
+		}
+	}
+	return out
+}
+
 func encodeCard(c vcard.Card) (string, error) {
 	var buf bytes.Buffer
-	if err := vcard.NewEncoder(&buf).Encode(c); err != nil {
+	if err := vcard.NewEncoder(&buf).Encode(quoteParams(c)); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
@@ -70,7 +100,7 @@ func addressText(a *vcard.Address) string {
 	}
 	var parts []string
 	for _, p := range []string{a.ExtendedAddress, a.StreetAddress, strings.TrimSpace(a.PostalCode + " " + a.Locality), a.Region, a.Country} {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimSpace(strings.ReplaceAll(p, "\n", ", ")); p != "" { // en una línea, como la edita el formulario
 			parts = append(parts, p)
 		}
 	}
@@ -186,8 +216,9 @@ func contactSearch(c contact) string {
 }
 
 // contactInput son los datos que se cambian desde la app o el asistente; lo
-// demás de la tarjeta (foto, campos del móvil) se conserva. Las listas nil
-// no se tocan; vacías, se borran.
+// demás de la tarjeta (foto, etiquetas, campos del móvil) se conserva, y lo que
+// llega igual que se enseña no se reescribe. Las listas nil no se tocan;
+// vacías, se borran.
 type contactInput struct {
 	Name      *string
 	Org       *string
@@ -208,63 +239,137 @@ func newCard() vcard.Card {
 }
 
 func applyContact(c vcard.Card, in contactInput, now time.Time) error {
+	cur := viewContact(0, c)
 	if in.Name != nil {
-		name := strings.TrimSpace(*in.Name)
+		name := oneSpace(*in.Name)
 		if name == "" {
 			return errors.New("falta el nombre")
 		}
-		c.SetValue(vcard.FieldFormattedName, name)
-		given, family, _ := strings.Cut(name, " ")
-		c.SetName(&vcard.Name{GivenName: given, FamilyName: family})
+		// El nombre por partes (segundo nombre, tratamiento) solo se rehace si
+		// ha cambiado.
+		if name != oneSpace(cur.Name) || c.Value(vcard.FieldFormattedName) == "" {
+			if f := c.Preferred(vcard.FieldFormattedName); f != nil {
+				f.Value = name
+			} else {
+				c.SetValue(vcard.FieldFormattedName, name)
+			}
+			if name != oneSpace(cur.Name) || c.Name() == nil {
+				given, family, _ := strings.Cut(name, " ")
+				c.SetName(&vcard.Name{GivenName: given, FamilyName: family})
+			}
+		}
 	}
 	if strings.TrimSpace(c.Value(vcard.FieldFormattedName)) == "" {
 		return errors.New("falta el nombre")
 	}
-	set := func(field string, v *string) {
+	set := func(field string, v *string, shown string) {
 		if v == nil {
 			return
 		}
-		if s := strings.TrimSpace(*v); s != "" {
-			c.SetValue(field, s)
-		} else {
-			delete(c, field)
+		if s := cleanText(*v); s != cleanText(shown) {
+			setFirst(c, field, s)
 		}
 	}
-	set(vcard.FieldOrganization, in.Org)
-	set(vcard.FieldTitle, in.Role)
-	set(vcard.FieldNote, in.Notes)
-	if in.Birthday != nil {
+	set(vcard.FieldOrganization, in.Org, cur.Org)
+	set(vcard.FieldTitle, in.Role, cur.Role)
+	set(vcard.FieldNote, in.Notes, cur.Notes)
+	if in.Birthday != nil && strings.TrimSpace(*in.Birthday) != cur.Birthday {
 		b := normalBirthday(*in.Birthday)
 		if strings.TrimSpace(*in.Birthday) != "" && b == "" {
 			return errors.New("cumpleaños no válido: usa 1990-05-17 o --05-17")
 		}
-		set(vcard.FieldBirthday, &b)
-	}
-	list := func(field string, values []string, typ string) {
-		if values == nil {
-			return
+		if b == "" {
+			delete(c, vcard.FieldBirthday)
+		} else if b != cur.Birthday {
+			c.SetValue(vcard.FieldBirthday, b)
 		}
-		delete(c, field)
-		for _, v := range values {
-			if v = strings.TrimSpace(v); v != "" {
-				f := &vcard.Field{Value: v, Params: vcard.Params{}}
-				if typ != "" {
-					f.Params.Add(vcard.ParamType, typ)
-				}
-				c.Add(field, f)
+	}
+	setList(c, vcard.FieldEmail, in.Emails, func(f *vcard.Field) string { return f.Value },
+		func(f *vcard.Field, v string) { f.Value = v })
+	setList(c, vcard.FieldTelephone, in.Phones, func(f *vcard.Field) string { return strings.TrimPrefix(f.Value, "tel:") },
+		func(f *vcard.Field, v string) {
+			if strings.HasPrefix(f.Value, "tel:") {
+				v = "tel:" + v
 			}
-		}
-	}
-	list(vcard.FieldEmail, in.Emails, "")
-	list(vcard.FieldTelephone, in.Phones, "")
-	if in.Addresses != nil {
-		delete(c, vcard.FieldAddress)
-		for _, a := range in.Addresses {
-			if a = strings.TrimSpace(a); a != "" {
-				c.AddAddress(&vcard.Address{Field: &vcard.Field{Params: vcard.Params{}}, StreetAddress: strings.ReplaceAll(a, ";", ",")})
-			}
-		}
-	}
+			f.Value = v
+		})
+	setList(c, vcard.FieldAddress, in.Addresses, func(f *vcard.Field) string { return addressText(addressOf(f)) },
+		func(f *vcard.Field, v string) {
+			delete(f.Params, "LABEL") // era el texto de la dirección vieja
+			f.Value = ";;" + strings.ReplaceAll(v, ";", ",") + ";;;;"
+		})
 	c.SetRevision(now.UTC())
 	return nil
+}
+
+func oneSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func addressOf(f *vcard.Field) *vcard.Address {
+	return vcard.Card{vcard.FieldAddress: {f}}.Address()
+}
+
+// setFirst cambia el primer valor de un campo (el que se enseña) y deja sus
+// parámetros y los demás valores; vacío, lo quita.
+func setFirst(c vcard.Card, field, v string) {
+	l := c[field]
+	switch {
+	case v == "" && len(l) <= 1:
+		delete(c, field)
+	case v == "":
+		c[field] = l[1:]
+	case len(l) == 0:
+		c.SetValue(field, v)
+	default:
+		l[0].Value = v
+	}
+}
+
+// setList deja una lista de la tarjeta (correos, teléfonos, direcciones) como
+// dice values, en ese orden. Los que siguen conservan su campo tal cual (tipo,
+// preferido, etiqueta propia); si hay tantos como antes, el que no coincide es
+// el de su sitio corregido y conserva también el tipo.
+func setList(c vcard.Card, field string, values []string, shown func(*vcard.Field) string, change func(*vcard.Field, string)) {
+	if values == nil {
+		return
+	}
+	var want []string
+	for _, v := range values {
+		if v = oneSpace(v); v != "" {
+			want = append(want, v)
+		}
+	}
+	var old, out []*vcard.Field
+	for _, f := range c[field] {
+		if oneSpace(shown(f)) == "" {
+			out = append(out, f) // no se enseña: no se ha podido quitar
+		} else {
+			old = append(old, f)
+		}
+	}
+	used := make([]bool, len(old))
+	got := make([]*vcard.Field, len(want))
+	for i, v := range want {
+		for j, f := range old {
+			if !used[j] && oneSpace(shown(f)) == v {
+				got[i], used[j] = f, true
+				break
+			}
+		}
+	}
+	for i, v := range want {
+		if got[i] != nil {
+			continue
+		}
+		if len(want) == len(old) && !used[i] {
+			got[i], used[i] = old[i], true
+		} else {
+			got[i] = &vcard.Field{Params: vcard.Params{}}
+		}
+		change(got[i], v)
+	}
+	if out = append(got, out...); len(out) == 0 {
+		delete(c, field)
+	} else {
+		c[field] = out
+	}
 }

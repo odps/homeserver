@@ -372,7 +372,7 @@ func (b cardBackend) toObject(ctx context.Context, slug string, r cardRow) (card
 		return carddav.AddressObject{}, err
 	}
 	return carddav.AddressObject{Path: davFrom(ctx).home(cardHome) + slug + "/" + r.Name, ModTime: r.Updated,
-		ContentLength: int64(len(r.Data)), ETag: r.ETag, Card: c}, nil
+		ContentLength: int64(len(r.Data)), ETag: r.ETag, Card: quoteParams(c)}, nil
 }
 
 func (b cardBackend) GetAddressObject(ctx context.Context, p string, _ *carddav.AddressDataRequest) (*carddav.AddressObject, error) {

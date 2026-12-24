@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,9 +69,19 @@ func master(cal *ical.Calendar) (*ical.Component, error) {
 	return first, nil
 }
 
+// text es el texto de una propiedad. Hay calendarios que no escapan las comas
+// ni las barras: se enseña entero lo que mandaron, porque lo que se viera a
+// medias en el formulario se perdería al retocarlo.
 func text(c *ical.Component, name string) string {
-	s, _ := c.Props.Text(name)
-	return strings.TrimSpace(s)
+	p := c.Props.Get(name)
+	if p == nil {
+		return ""
+	}
+	l, err := p.TextList()
+	if err != nil {
+		return strings.TrimSpace(p.Value)
+	}
+	return strings.TrimSpace(strings.Join(l, ","))
 }
 
 // propTimes lee una fecha (o varias, separadas por comas, como en EXDATE).
@@ -287,27 +298,35 @@ type alarm struct {
 	At      time.Time
 }
 
+// alarmOf lee un VALARM (false si no lo es o no se entiende).
+func alarmOf(a *ical.Component) (alarm, bool) {
+	if a.Name != ical.CompAlarm {
+		return alarm{}, false
+	}
+	p := a.Props.Get(ical.PropTrigger)
+	if p == nil {
+		return alarm{}, false
+	}
+	if p.ValueType() == ical.ValueDateTime || !strings.HasPrefix(strings.TrimLeft(p.Value, "+-"), "P") {
+		ts, _, err := propTimes(p)
+		if err != nil {
+			return alarm{}, false
+		}
+		return alarm{At: ts[0]}, true
+	}
+	d, err := p.Duration()
+	if err != nil {
+		return alarm{}, false
+	}
+	return alarm{Offset: d, FromEnd: strings.EqualFold(p.Params.Get("RELATED"), "END")}, true
+}
+
 func alarms(c *ical.Component) []alarm {
 	var out []alarm
-	for _, a := range c.Children {
-		if a.Name != ical.CompAlarm {
-			continue
+	for _, ch := range c.Children {
+		if a, ok := alarmOf(ch); ok {
+			out = append(out, a)
 		}
-		p := a.Props.Get(ical.PropTrigger)
-		if p == nil {
-			continue
-		}
-		if p.ValueType() == ical.ValueDateTime || !strings.HasPrefix(strings.TrimLeft(p.Value, "+-"), "P") {
-			if ts, _, err := propTimes(p); err == nil {
-				out = append(out, alarm{At: ts[0]})
-			}
-			continue
-		}
-		d, err := p.Duration()
-		if err != nil {
-			continue
-		}
-		out = append(out, alarm{Offset: d, FromEnd: strings.EqualFold(p.Params.Get("RELATED"), "END")})
 	}
 	return out
 }
@@ -427,40 +446,66 @@ type eventInput struct {
 	Location *string
 	Notes    *string
 	Repeat   *string // RRULE (FREQ=WEEKLY;…) o "" para quitarla
-	Alarms   *[]int  // minutos de antelación; vacío: sin aviso
+	Alarms   *[]int  // minutos de antelación; vacío: sin aviso. Los demás avisos (a una hora fija…) se conservan
+	NoAlarms bool    // quitar todos los avisos, también esos
 	Due      *time.Time
 	NoDue    bool // tarea: quitar el vencimiento
 	Done     *bool
 }
 
-func setTime(c *ical.Component, name string, t time.Time, allDay bool) {
-	p := ical.NewProp(name)
-	if allDay {
-		p.SetDate(t.In(madrid))
-	} else {
-		p.SetDateTime(t.In(madrid))
+// before dice si un aviso es de los que se eligen en la app («N minutos
+// antes») y con cuántos minutos. Los otros (a una hora fija, contados desde
+// el final de un evento o para después) solo se enseñan.
+func (a alarm) before(comp string) (int, bool) {
+	if !a.At.IsZero() || a.Offset > 0 || (a.FromEnd && comp == ical.CompEvent) {
+		return 0, false
 	}
-	c.Props.Set(p)
+	return int(-a.Offset / time.Minute), true
 }
 
+func setTrigger(a *ical.Component, minutes int, fromEnd bool) {
+	p := ical.NewProp(ical.PropTrigger)
+	p.SetDuration(-time.Duration(minutes) * time.Minute)
+	if fromEnd {
+		p.Params.Set("RELATED", "END")
+	}
+	a.Props.Set(p)
+}
+
+// setAlarms deja los avisos «N minutos antes» como dice minutes. Los que ya
+// estaban no se rehacen (el móvil les pone sonido, correo o su propio
+// identificador), a uno que cambia solo se le cambia la antelación, y los
+// demás avisos se conservan.
 func setAlarms(c *ical.Component, title string, minutes []int, fromEnd bool) {
-	kept := c.Children[:0]
+	pending := slices.Clone(minutes)
+	same := map[*ical.Component]bool{}
 	for _, ch := range c.Children {
-		if ch.Name != ical.CompAlarm {
-			kept = append(kept, ch)
+		if a, ok := alarmOf(ch); ok {
+			if n, ok := a.before(c.Name); ok {
+				if i := slices.Index(pending, n); i >= 0 {
+					pending = slices.Delete(pending, i, i+1)
+					same[ch] = true
+				}
+			}
 		}
 	}
-	c.Children = kept
-	for _, m := range minutes {
+	c.Children = slices.DeleteFunc(c.Children, func(ch *ical.Component) bool {
+		a, ok := alarmOf(ch)
+		if _, simple := a.before(c.Name); !ok || !simple || same[ch] {
+			return false
+		}
+		if len(pending) == 0 {
+			return true
+		}
+		setTrigger(ch, pending[0], fromEnd)
+		pending = pending[1:]
+		return false
+	})
+	for _, n := range pending {
 		a := ical.NewComponent(ical.CompAlarm)
 		a.Props.SetText(ical.PropAction, "DISPLAY")
 		a.Props.SetText(ical.PropDescription, title)
-		p := ical.NewProp(ical.PropTrigger)
-		p.SetDuration(-time.Duration(m) * time.Minute)
-		if fromEnd {
-			p.Params.Set("RELATED", "END")
-		}
-		a.Props.Set(p)
+		setTrigger(a, n, fromEnd)
 		c.Children = append(c.Children, a)
 	}
 }
@@ -484,64 +529,61 @@ func newObject(comp string, in eventInput, now time.Time) (*ical.Calendar, error
 	return cal, nil
 }
 
-// applyInput cambia el componente principal con lo que traiga in.
+// applyInput cambia el componente principal con lo que traiga in, y solo eso:
+// cualquier otra propiedad o componente (avisos, asistentes, excepciones de la
+// serie, X-…) se queda como estaba.
 func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	c, err := master(cal)
 	if err != nil {
 		return err
 	}
 	if in.Title != nil {
-		if strings.TrimSpace(*in.Title) == "" {
+		title, old := cleanText(*in.Title), text(c, ical.PropSummary)
+		if title == "" {
 			return errors.New("falta el título")
 		}
-		c.Props.SetText(ical.PropSummary, strings.TrimSpace(*in.Title))
+		if title != old {
+			c.Props.SetText(ical.PropSummary, title)
+			// Los avisos que llevan el título copiado lo siguen.
+			for _, a := range c.Children {
+				if a.Name == ical.CompAlarm && old != "" && text(a, ical.PropDescription) == old {
+					a.Props.SetText(ical.PropDescription, title)
+				}
+			}
+		}
 	}
 	for name, v := range map[string]*string{ical.PropLocation: in.Location, ical.PropDescription: in.Notes} {
 		if v == nil {
 			continue
 		}
-		if s := strings.TrimSpace(*v); s != "" {
-			c.Props.SetText(name, s)
-		} else {
+		if s := cleanText(*v); s == "" {
 			c.Props.Del(name)
+		} else if s != text(c, name) {
+			c.Props.SetText(name, s)
 		}
 	}
+	var mv move
+	var oldDue bool
 	if c.Name == ical.CompEvent {
-		start, dur, allDay, ok := span(c)
-		if !ok && in.Start == nil {
-			return errors.New("falta cuándo empieza")
+		if mv, err = applyTimes(c, in); err != nil {
+			return err
 		}
-		if in.AllDay != nil {
-			allDay = *in.AllDay
-		}
-		if in.Start != nil {
-			start = *in.Start
-		}
-		end := start.Add(dur)
-		if in.End != nil {
-			end = *in.End
-		} else if in.Start != nil && dur == 0 && !allDay {
-			end = start.Add(time.Hour)
-		}
-		if allDay {
-			start = dayStart(start)
-			end = dayStart(end)
-			if !end.After(start) {
-				end = start.AddDate(0, 0, 1)
-			}
-		}
-		if end.Before(start) {
-			return errors.New("el evento acaba antes de empezar")
-		}
-		setTime(c, ical.PropDateTimeStart, start, allDay)
-		c.Props.Del(ical.PropDuration)
-		setTime(c, ical.PropDateTimeEnd, end, allDay)
 	} else {
 		if in.NoDue {
 			c.Props.Del(ical.PropDue)
 		} else if in.Due != nil {
-			allDay := in.AllDay != nil && *in.AllDay
-			setTime(c, ical.PropDue, *in.Due, allDay)
+			mv.from, _, mv.fromAllDay, oldDue = span(c)
+			mv.to, mv.allDay = *in.Due, in.AllDay != nil && *in.AllDay
+			mv.loc = madrid
+			if p := c.Props.Get(ical.PropDue); p != nil && !mv.allDay {
+				mv.loc = zone(p)
+			}
+			if !oldDue {
+				mv.from, mv.fromAllDay = mv.to, mv.allDay
+			}
+			if c.Props.Get(ical.PropDue) == nil || !mv.none() {
+				setDue(c, mv)
+			}
 		}
 		if in.Done != nil {
 			if *in.Done {
@@ -567,8 +609,17 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 			c.Props.Del(ical.PropRecurrenceDates)
 		}
 	}
-	if in.Alarms != nil {
+	if !mv.none() {
+		shiftFixedAlarms(c, mv)
+		moveSeries(cal, c, mv, in.Repeat != nil)
+	}
+	if in.NoAlarms {
+		c.Children = slices.DeleteFunc(c.Children, func(a *ical.Component) bool { return a.Name == ical.CompAlarm })
+	} else if in.Alarms != nil {
 		setAlarms(c, text(c, ical.PropSummary), *in.Alarms, c.Name == ical.CompToDo)
+	}
+	if in.Start != nil || in.End != nil || in.AllDay != nil || in.Due != nil {
+		ensureMadridTZ(cal)
 	}
 	c.Props.SetDateTime(ical.PropDateTimeStamp, now.UTC())
 	c.Props.SetDateTime(ical.PropLastModified, now.UTC())
@@ -580,20 +631,118 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	return nil
 }
 
+// cleanText quita los espacios de los lados y los retornos de carro con que
+// los navegadores mandan los textos de varias líneas (iCalendar no los admite).
+func cleanText(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r", ""))
+}
+
+// applyTimes cambia las fechas de un evento si in trae alguna, y devuelve lo
+// que se ha movido el comienzo.
+func applyTimes(c *ical.Component, in eventInput) (move, error) {
+	start, dur, allDay, ok := span(c)
+	if !ok && in.Start == nil {
+		return move{}, errors.New("falta cuándo empieza")
+	}
+	if in.Start == nil && in.End == nil && in.AllDay == nil {
+		return move{}, nil
+	}
+	mv := move{from: start, to: start, fromAllDay: allDay, allDay: allDay}
+	if in.AllDay != nil {
+		mv.allDay = *in.AllDay
+	}
+	if in.Start != nil {
+		mv.to = *in.Start
+	}
+	if mv.allDay {
+		mv.to = dayStart(mv.to)
+	}
+	if !ok {
+		mv.from, mv.fromAllDay = mv.to, mv.allDay
+	}
+	mv.loc = madrid
+	if !mv.allDay {
+		mv.loc = zone(c.Props.Get(ical.PropDateTimeStart))
+	}
+	var end time.Time
+	switch {
+	case in.End != nil:
+		end = *in.End
+	case !ok && !mv.allDay:
+		end = mv.to.Add(time.Hour)
+	case mv.fromAllDay != mv.allDay:
+		end = mv.to.Add(dur)
+	default:
+		end = mv.shift(start.Add(dur)) // misma duración, también en días con cambio de hora
+	}
+	if mv.allDay {
+		if end = dayStart(end); !end.After(mv.to) {
+			end = mv.to.AddDate(0, 0, 1)
+		}
+	}
+	if end.Before(mv.to) {
+		return move{}, errors.New("el evento acaba antes de empezar")
+	}
+	setSpan(c, mv, end, !ok)
+	return mv, nil
+}
+
 func dayStart(t time.Time) time.Time {
 	t = t.In(madrid)
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, madrid)
 }
 
-// alarmMinutes son las antelaciones (en minutos) de los avisos relativos.
+// alarmMinutes son las antelaciones (en minutos) de los avisos que se eligen
+// en la app.
 func alarmMinutes(c *ical.Component) []int {
 	var out []int
 	for _, a := range alarms(c) {
-		if a.At.IsZero() && a.Offset <= 0 {
-			out = append(out, int(-a.Offset/time.Minute))
+		if n, ok := a.before(c.Name); ok {
+			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// otherAlarms son, en palabras, los demás avisos: los que la app conserva
+// pero no cambia.
+func otherAlarms(c *ical.Component) []string {
+	var out []string
+	for _, a := range alarms(c) {
+		if _, ok := a.before(c.Name); ok {
+			continue
+		}
+		switch {
+		case !a.At.IsZero():
+			out = append(out, a.At.In(madrid).Format("el 02/01/2006 a las 15:04"))
+		case a.Offset > 0:
+			s := spanText(a.Offset) + " después"
+			if a.FromEnd {
+				s += " del final"
+			}
+			out = append(out, s)
+		case a.Offset == 0:
+			out = append(out, "al final")
+		default:
+			out = append(out, spanText(-a.Offset)+" antes del final")
+		}
+	}
+	return out
+}
+
+// spanText pone una antelación en palabras: «2 días», «1 hora», «45 minutos».
+func spanText(d time.Duration) string {
+	n, unit := int(d/time.Minute), "minuto"
+	switch {
+	case n > 0 && n%(24*60) == 0:
+		n, unit = n/(24*60), "día"
+	case n > 0 && n%60 == 0:
+		n, unit = n/60, "hora"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // describeRule pone en palabras las repeticiones más corrientes.

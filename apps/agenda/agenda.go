@@ -48,6 +48,7 @@ type entry struct {
 	Repeat   string     `json:"repeticion,omitempty"`
 	RRule    string     `json:"-"`
 	Alarms   []int      `json:"avisos_min,omitempty"`
+	Others   []string   `json:"otros_avisos,omitempty"` // a una hora fija, desde el final…: se ven, no se cambian aquí
 	Calendar string     `json:"calendario"`
 	Routine  bool       `json:"rutina,omitempty"` // del calendario de rutinas
 	Done     bool       `json:"hecha,omitempty"`
@@ -100,7 +101,7 @@ func (s *service) entryFrom(o object, cal *ical.Calendar, occ *occurrence, home 
 		c = occ.Comp
 	}
 	e := entry{ID: o.ID, Kind: "evento", Title: text(c, ical.PropSummary), Location: text(c, ical.PropLocation),
-		Notes: text(c, ical.PropDescription), Calendar: o.Calendar, Alarms: alarmMinutes(c), Routine: o.Calendar == routinesSlug}
+		Notes: text(c, ical.PropDescription), Calendar: o.Calendar, Alarms: alarmMinutes(c), Others: otherAlarms(c), Routine: o.Calendar == routinesSlug}
 	if m.Name == ical.CompToDo {
 		e.Kind = "tarea"
 		d, _ := derive(cal)

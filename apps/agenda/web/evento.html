@@ -58,9 +58,11 @@
         <option value="60"{{if eq $f.Alarm "60"}} selected{{end}}>1 hora antes</option>
         <option value="120"{{if eq $f.Alarm "120"}} selected{{end}}>2 horas antes</option>
         <option value="1440"{{if eq $f.Alarm "1440"}} selected{{end}}>1 día antes</option>
-        {{if not (eq $f.Alarm "" "0" "5" "10" "15" "30" "60" "120" "1440")}}<option value="{{$f.Alarm}}" selected>{{$f.Alarm}} minutos antes</option>{{end}}
+        {{if $f.Others}}<option value="ninguno"{{if eq $f.Alarm "ninguno"}} selected{{end}}>Quitar todos los avisos</option>{{end}}
+        {{if not (eq $f.Alarm "" "0" "5" "10" "15" "30" "60" "120" "1440" "ninguno")}}<option value="{{$f.Alarm}}" selected>{{$f.Alarm}} minutos antes</option>{{end}}
       </select></label>
   </div>
+  {{with $f.Others}}<p class="help">También avisa {{range $i, $o := .}}{{if $i}}; {{end}}{{$o}}{{end}}. {{if eq (len .) 1}}Ese aviso se conserva{{else}}Esos avisos se conservan{{end}} salvo que elijas «Quitar todos los avisos».</p>{{end}}
 
   {{if not $f.ID}}{{if gt (len .Calendars) 1}}
   <label class="field">Calendario
