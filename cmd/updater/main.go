@@ -7,6 +7,7 @@
 //
 //	updater                         el servicio
 //	updater volver [tag [motivo]]   vuelve a mano a una versión instalada (volver.go)
+//	updater comprobar               mira si este updater funciona aquí (comprobar.go)
 //
 // Configuración por variables de entorno:
 //
@@ -30,6 +31,7 @@
 //	backups/copias/   copias completas cifradas para sacar del móvil (offsite.go)
 //	state/bad         tags que no se instalan; estado.go dice hasta cuándo
 //	state/updater.json  lo que recuerda el updater (estado.go)
+//	state/updater-vivo.json  cuándo dio la última vuelta, para la pasarela (comprobar.go)
 //	state/deploys.jsonl  historial de despliegues que lee el panel (y .1, el anterior)
 package main
 
@@ -94,12 +96,18 @@ func logger() *slog.Logger { return slog.New(slog.NewTextHandler(os.Stderr, nil)
 
 func main() {
 	if len(os.Args) > 1 {
-		if os.Args[1] != "volver" {
-			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]]]")
+		var err error
+		switch os.Args[1] {
+		case "volver":
+			err = volverCmd(context.Background(), os.Args[2:], os.Stdout)
+		case "comprobar":
+			err = comprobarCmd(os.Args[2:], os.Stdout)
+		default:
+			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]] | comprobar]")
 			os.Exit(2)
 		}
-		if err := volverCmd(context.Background(), os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "updater volver:", err)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "updater %s: %v\n", os.Args[1], err)
 			os.Exit(1)
 		}
 		return
@@ -127,6 +135,9 @@ func main() {
 		restart, err := u.tick(ctx)
 		if err != nil {
 			log.Error("actualización", "err", err)
+		}
+		if ctx.Err() == nil {
+			u.avisaVivo(time.Now(), err)
 		}
 		if restart {
 			log.Info("la versión activa trae otro updater; salgo para que runit lo arranque")

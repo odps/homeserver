@@ -274,6 +274,7 @@ func servidorFalso(t *testing.T) (*updater, *runitFalso, manifest) {
 		binario: map[string]string{"netwatch": "netwatch", "tailscale_web": "tailscaled"},
 		puertos: map[string][]string{"aa": {aAddr}, "bb": {bAddr}, gatewayService: {pasarela, sitio}}}
 	u.exec, u.running = f.exec, f.running
+	u.prueba = func(context.Context, string, string) ([]byte, error) { return nil, nil }
 	t.Cleanup(func() {
 		for _, n := range []string{"aa", "bb", gatewayService} {
 			f.para(n)

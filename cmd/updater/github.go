@@ -213,8 +213,9 @@ func (u *updater) verificaFirma(ctx context.Context, r *release) (paquete, error
 // siempre se ha comprobado antes: se extrae aparte y se le cambia el nombre.
 func (u *updater) fetch(ctx context.Context, r *release) error {
 	dir := u.path("releases", r.Tag)
-	_, err := os.Stat(filepath.Join(dir, "apps.json"))
-	descargada := err == nil
+	// Con su lista ilegible (se fue la luz al extraerla) hay que volver a bajarla.
+	lista, err := os.ReadFile(filepath.Join(dir, "apps.json"))
+	descargada := err == nil && json.Valid(lista)
 	if descargada && len(u.claves) == 0 {
 		return nil
 	}
@@ -245,7 +246,7 @@ func (u *updater) fetch(ctx context.Context, r *release) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	return os.Rename(staging, dir)
+	return renombra(staging, dir)
 }
 
 // extrae deja en dir el contenido del paquete, o nada.

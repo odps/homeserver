@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -372,5 +373,29 @@ func TestOffsitePrune(t *testing.T) {
 		if strings.Contains(f, "202609") && !strings.Contains(f, "2026092") && !strings.Contains(f, "2026093") {
 			t.Fatalf("queda una copia de hace más de 4 semanas: %s", f)
 		}
+	}
+}
+
+// Una copia hecha con el reloj adelantado no deja sin copias hasta esa fecha.
+func TestOffsiteRelojAdelantado(t *testing.T) {
+	srv := t.TempDir()
+	u := offsiteUpdater(srv)
+	u.cfg.AdminDSN = "postgres://nadie@127.0.0.1:1/x?connect_timeout=1" // falla, pero lo intenta
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, madrid)
+	estado := func(last time.Time) string {
+		b, _ := json.Marshal(offsiteStatus{LastTry: last, LastOK: last})
+		return string(b)
+	}
+	putFiles(t, srv, map[string]string{
+		"state/copias.json":        fmt.Sprintf(`{"recipient":%q,"hour":4}`, id.Recipient().String()),
+		"state/copias-estado.json": estado(now.AddDate(0, 0, 40)),
+	})
+	u.maybeOffsite(context.Background(), now)
+	if s := u.offsiteStatus(); !s.LastTry.Equal(now) || s.Error == "" {
+		t.Fatalf("ni lo intenta: %+v", s)
 	}
 }

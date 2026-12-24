@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 //	                       y también los updaters anteriores a este: es lo que les
 //	                       impide reinstalar una versión de la que se ha vuelto
 //	state/updater.cerrojo  uno solo a la vez
+//	state/updater-vivo.json  la señal de cada vuelta (comprobar.go)
 type estado struct {
 	// Anterior es la release de la que se vino a la activa. prune no la borra.
 	Anterior string `json:"anterior,omitempty"`
@@ -136,7 +138,20 @@ func escribeSeguro(path string, b []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	return renombra(tmp, path)
+}
+
+// renombra cambia el nombre y espera a que el cambio esté en el disco. Lo segundo,
+// si se puede: Windows no deja sincronizar carpetas.
+func renombra(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(to)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // de da los fallos de un tag, para cambiarlos.

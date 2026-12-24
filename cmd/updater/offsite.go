@@ -131,7 +131,7 @@ func (u *updater) maybeOffsite(ctx context.Context, now time.Time) {
 	asked := err == nil
 	local := now.In(madrid)
 	due := local.Hour() >= c.Hour && s.LastOK.In(madrid).Format("2006-01-02") != local.Format("2006-01-02") &&
-		now.Sub(s.LastTry) > 30*time.Minute
+		(now.Sub(s.LastTry) > 30*time.Minute || s.LastTry.After(now)) // del futuro: el reloj iba mal
 	if !asked && !due {
 		return
 	}

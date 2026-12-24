@@ -270,36 +270,58 @@ func TestFalloAntesDeCambiar(t *testing.T) {
 }
 
 // El updater muere a mitad de un cambio. El siguiente lo termina, y si la versión
-// nueva no responde, vuelve.
+// nueva no responde, vuelve. Un fallo se cuenta una sola vez.
 func TestRetoma(t *testing.T) {
 	for name, c := range map[string]struct {
-		activa string
-		veces  int
-		rota   bool
-		quiere string
+		activa  string
+		cambio  cambio
+		rota    bool
+		prepara func(t *testing.T, u *updater)
+		quiere  string
+		eventos int
+		fallos  int // arranques fallidos de tag2
 	}{
-		"murió después de cambiar":           {activa: tag2, veces: 1, quiere: tag2},
-		"y la nueva no responde":             {activa: tag2, veces: 1, rota: true, quiere: tag1},
-		"murió dos veces":                    {activa: tag2, veces: 2, quiere: tag1},
-		"murió antes de cambiar o volviendo": {activa: tag1, veces: 1, quiere: tag1},
+		"murió después de cambiar": {activa: tag2, cambio: cambio{Veces: 1}, quiere: tag2, eventos: 1},
+		"y la nueva no responde":   {activa: tag2, cambio: cambio{Veces: 1}, rota: true, quiere: tag1, eventos: 1, fallos: 1},
+		"murió dos veces":          {activa: tag2, cambio: cambio{Veces: 2}, quiere: tag1, eventos: 1, fallos: 1},
+		"murió antes de cambiar":   {activa: tag1, cambio: cambio{Veces: 1}, quiere: tag2, eventos: 1},
+		"murió volviendo": {activa: tag1, cambio: cambio{Veces: 1, Fallo: "aa: no responde"}, prepara: func(t *testing.T, u *updater) {
+			u.suspende(cambio{De: tag1, A: tag2, Veces: 1, Fallo: "aa: no responde"})
+		}, quiere: tag1, eventos: 1, fallos: 1},
+		"la lista de la nueva está vacía": {activa: tag2, cambio: cambio{Veces: 1}, prepara: func(t *testing.T, u *updater) {
+			escribe(t, u.path("releases", tag2, "apps.json"), "")
+		}, quiere: tag1, eventos: 1, fallos: 1},
+		"alguien ha puesto otra": {activa: tag3, cambio: cambio{Veces: 1, Mano: true}, quiere: tag3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u, f, g, pkg := conGitHub(t)
-			g.publica(tag2, pkg("2"))
-			r, err := u.latest(context.Background())
-			if err != nil {
-				t.Fatal(err)
+			for _, tag := range []string{tag3, tag2} { // tag2, la que queda publicada
+				g.publica(tag, pkg(tag))
+				r, err := u.latest(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := u.fetch(context.Background(), r); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := u.fetch(context.Background(), r); err != nil {
-				t.Fatal(err)
+			if c.activa == tag3 {
+				g.publica(tag3, pkg(tag3))
 			}
-			if err := u.anota(func(s *estado) { s.EnCurso = &cambio{De: tag1, A: tag2, Veces: c.veces} }); err != nil {
+			c.cambio.De, c.cambio.A = tag1, tag2
+			if c.prepara != nil {
+				c.prepara(t, u)
+			}
+			if err := u.anota(func(s *estado) { s.EnCurso = &c.cambio }); err != nil {
 				t.Fatal(err)
 			}
 			if err := u.switchTo(c.activa); err != nil {
 				t.Fatal(err)
 			}
-			f.para(gatewayService)
+			for _, n := range []string{"aa", "bb", gatewayService} {
+				f.para(n)
+				f.arranca(n)
+			}
 			if c.rota {
 				f.rota = func(s, tag string) bool { return s == "aa" && tag == tag2 }
 			}
@@ -308,11 +330,69 @@ func TestRetoma(t *testing.T) {
 			if u.estado().EnCurso != nil {
 				t.Fatal("sigue a medias")
 			}
-			if len(eventos(t, u)) != 1 {
+			if len(eventos(t, u)) != c.eventos {
 				t.Fatalf("historial %v", eventos(t, u))
 			}
+			n := 0
+			if fa := u.estado().Fallos[tag2]; fa != nil {
+				n = fa.Arranques
+				if fa.Hasta.IsZero() {
+					t.Error("descartada para siempre a la primera")
+				}
+			}
+			if n != c.fallos {
+				t.Fatalf("%d fallos contados, quiero %d", n, c.fallos)
+			}
+			// Y no se queda atascado: la siguiente entra.
+			g.publica(tag4, pkg("4"))
+			if err := tick(t, u); err != nil {
+				t.Fatal(err)
+			}
+			quiereActiva(t, u, f, tag4)
 		})
 	}
+}
+
+// Si no se puede volver porque la anterior ya no está, current no se queda apuntando a
+// nada y el updater sigue instalando lo que venga.
+func TestSinAnterior(t *testing.T) {
+	u, f, g, pkg := conGitHub(t)
+	instala(t, u, f, g, nil, tag2, pkg("2"))
+	u.anota(func(s *estado) { s.EnCurso = &cambio{De: tag1, A: tag2, Veces: 2} })
+	os.RemoveAll(u.path("releases", tag1))
+	if err := tick(t, u); err == nil {
+		t.Fatal("sin error")
+	}
+	quiereActiva(t, u, f, tag2)
+	if u.estado().EnCurso != nil {
+		t.Fatal("sigue a medias")
+	}
+	instala(t, u, f, g, nil, tag3, pkg("3"))
+}
+
+// Una release que se quedó con la lista vacía se vuelve a bajar.
+func TestReleaseVacia(t *testing.T) {
+	u, f, g, pkg := conGitHub(t)
+	escribe(t, u.path("releases", tag2, "apps.json"), "")
+	instala(t, u, f, g, nil, tag2, pkg("2"))
+}
+
+// Una versión puesta a mano en releases/ puede traer una app nueva: se aprovisiona
+// antes de cambiar, y si no se puede, no se toca nada.
+func TestVolverAprovisiona(t *testing.T) {
+	u, f, _, _ := conGitHub(t)
+	b, _ := os.ReadFile(u.path("releases", tag1, "apps.json"))
+	_, port := dirLibre(t)
+	escribe(t, u.path("releases", tag2, "apps.json"), strings.Replace(string(b), `"apps":[`, fmt.Sprintf(`"apps":[{"name":"cc","port":%d},`, port), 1))
+	u.cfg.AdminDSN = "postgres://nadie@127.0.0.1:1/x?connect_timeout=1"
+	f.olvida()
+	if err := u.volver(context.Background(), tag2, ""); err == nil || !strings.Contains(err.Error(), "aprovisionar cc") {
+		t.Fatalf("%v", err)
+	}
+	if len(f.hechas()) != 0 {
+		t.Fatalf("ha tocado algo: %q", f.hechas())
+	}
+	quiereActiva(t, u, f, tag1)
 }
 
 // Una app que solo está en la versión descartada queda parada también tras

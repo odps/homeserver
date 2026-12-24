@@ -130,7 +130,7 @@ func (a sentAlert) What() string {
 	case strings.HasPrefix(a.Kind, "copia"):
 		return "Copias de seguridad"
 	}
-	if t := map[string]string{"despliegue": "Despliegue", "red": "Red", "disco": "Espacio libre", "app": "App caída o recuperada",
+	if t := map[string]string{"despliegue": "Despliegue", claveUpdater: "Updater parado", "red": "Red", "disco": "Espacio libre", "app": "App caída o recuperada",
 		"noticias": "Noticias", "agenda": "Agenda", "cartera": "Cartera", "capitulos": "Capítulos nuevos"}[a.Kind]; t != "" {
 		return t
 	}
@@ -367,6 +367,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		// tendría la ronda esperando hasta 20 s.
 		down := g.alertApps(ctx, c, &s, now, add)
 		g.alertCopias(c, &s, now, add)
+		g.alertUpdater(c, &s, now, add)
 		if !down["noticias"] {
 			g.alertNews(ctx, c, &s, now, add)
 		}

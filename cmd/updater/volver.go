@@ -76,7 +76,15 @@ func (u *updater) volver(ctx context.Context, tag, motivo string) error {
 	if err != nil {
 		return err
 	}
+	if err := u.compruebaUpdater(ctx, tag); err != nil {
+		return err
+	}
 	if err := u.ensureVendors(ctx, m, tag); err != nil {
+		return err
+	}
+	// Una puesta a mano en releases/ puede traer una app nueva (docs/despliegue.md,
+	// «Se han perdido todas las claves»): sin su rol y su env/ no arrancaría.
+	if _, err := u.provisionApps(ctx, m); err != nil {
 		return err
 	}
 	if motivo == "" {

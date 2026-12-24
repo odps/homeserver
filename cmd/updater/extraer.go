@@ -95,6 +95,11 @@ func extractFile(root *os.Root, name string, mode os.FileMode, r io.Reader) erro
 		return err
 	}
 	_, err = io.Copy(f, r)
+	if err == nil {
+		// Que esté en el disco de verdad: updater.json lo está, y si se va la luz no
+		// puede apuntar a una versión con los ficheros vacíos.
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

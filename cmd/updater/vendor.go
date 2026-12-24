@@ -94,7 +94,7 @@ func (u *updater) fetchVendor(ctx context.Context, v *vendorSpec, dest string) e
 		return rechaza("paquete", "el paquete no trae la carpeta %s", v.Dir)
 	}
 	os.RemoveAll(dest)
-	return os.Rename(staging, dest)
+	return renombra(staging, dest)
 }
 
 // pruneVendors borra las versiones de los paquetes que ya no usa ninguna

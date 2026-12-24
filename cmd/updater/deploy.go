@@ -92,6 +92,7 @@ type updater struct {
 	libre   func(path string) (int64, error)
 	exec    func(ctx context.Context, name string, args ...string) ([]byte, error)
 	running func(pid string) (name string, binary io.ReadCloser, err error)
+	prueba  func(ctx context.Context, bin, repo string) ([]byte, error) // comprobarUpdater
 	waits   waits
 }
 
@@ -101,7 +102,7 @@ func newUpdater(cfg config, log *slog.Logger) *updater {
 	}
 	// El cliente no tiene plazo: lo pone cada petición, que un paquete tarda.
 	u := &updater{cfg: cfg, log: log, http: &http.Client{}, claves: firma.PublicKeys(), libre: discoLibre,
-		exec: runCommand, running: runningBinary, waits: defaultWaits}
+		exec: runCommand, running: runningBinary, prueba: comprobarUpdater, waits: defaultWaits}
 	u.inicio = u.currentTag()
 	return u
 }
@@ -187,6 +188,9 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 	if err != nil {
 		return err
 	}
+	if err := u.compruebaUpdater(ctx, r.Tag); err != nil {
+		return err
+	}
 	if err := u.ensureVendors(ctx, m, r.Tag); err != nil {
 		return err
 	}
@@ -215,6 +219,9 @@ type cambio struct {
 	Motivo string `json:"motivo,omitempty"`
 	// Veces que se ha intentado: más de una, si el updater murió a mitad.
 	Veces int `json:"veces,omitempty"`
+	// Fallo es por qué no ha arrancado A. Si está, ya se ha contado y se está
+	// volviendo a De.
+	Fallo string `json:"fallo,omitempty"`
 }
 
 // cambia pone en marcha la versión c.A y comprueba que responde; si no, vuelve a
@@ -317,9 +324,16 @@ func (u *updater) hecho(c cambio) {
 // deshace vuelve a c.De porque c.A, cuyo manifiesto es m, no ha arrancado bien, y
 // lo apunta.
 func (u *updater) deshace(ctx context.Context, c cambio, m manifest, motivo error) error {
+	// Si el updater muere mientras vuelve, el siguiente entra por aquí otra vez: el
+	// fallo ya está contado, y contarlo dos veces la descartaría para siempre.
+	repetido := c.Fallo != ""
+	if !repetido {
+		c.Fallo = motivo.Error()
+		u.suspende(c)
+	}
 	var plan string
 	if !c.Mano {
-		plan = u.suspende(c.A, motivo)
+		plan = u.plan(c.A)
 	}
 	err := motivo
 	if c.De != "" {
@@ -332,29 +346,44 @@ func (u *updater) deshace(ctx context.Context, c cambio, m manifest, motivo erro
 			err = fmt.Errorf("%s descartada%s, sigue %s y responde: %w", c.A, plan, c.De, motivo)
 		}
 	}
-	// Si ni siquiera se ha podido cambiar el enlace, sigue a medias: la próxima
-	// vuelta lo intenta otra vez.
-	if c.De == "" || u.currentTag() == c.De {
+	// Si no se ha podido cambiar el enlace, sigue a medias: la próxima vuelta lo
+	// intenta otra vez, sin repetir el aviso. Salvo que ya no haya a qué volver.
+	vuelto := c.De == "" || u.currentTag() == c.De
+	if vuelto || !u.usable(c.De) {
 		u.anota(func(s *estado) { s.EnCurso = nil })
 	}
-	u.event("descartada", c.A, c.De, err.Error())
+	if vuelto || !repetido {
+		u.event("descartada", c.A, c.De, err.Error())
+	}
 	return &noArranca{err}
 }
 
-// suspende descarta una versión que no ha respondido y dice hasta cuándo.
-func (u *updater) suspende(tag string, motivo error) (plan string) {
-	u.descarta(tag)
-	plan = " (se probará otra vez en 1 h)"
+// suspende apunta, todo a la vez, que c.A no ha respondido, hasta cuándo queda
+// descartada y que se está volviendo. La que se ha elegido a mano no se descarta.
+func (u *updater) suspende(c cambio) {
+	if !c.Mano {
+		u.descarta(c.A)
+	}
 	u.anota(func(s *estado) {
-		f := s.de(tag)
+		s.EnCurso = &c
+		if c.Mano {
+			return
+		}
+		f := s.de(c.A)
 		f.Arranques++
-		f.Motivo, f.Hasta = motivo.Error(), time.Now().Add(descarteTemporal)
+		f.Motivo, f.Hasta = c.Fallo, time.Now().Add(descarteTemporal)
 		if f.Arranques >= arranquesMaximos {
 			f.Hasta = time.Time{}
-			plan = fmt.Sprintf(" (no se probará más: ha fallado %d veces)", f.Arranques)
 		}
 	})
-	return plan
+}
+
+// plan dice qué va a pasar con una versión que no ha respondido.
+func (u *updater) plan(tag string) string {
+	if f := u.estado().Fallos[tag]; f != nil && f.Hasta.IsZero() {
+		return fmt.Sprintf(" (no se probará más: ha fallado %d veces)", f.Arranques)
+	}
+	return " (se probará otra vez en 1 h)"
 }
 
 // regresa vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
@@ -382,17 +411,25 @@ func (u *updater) retoma(ctx context.Context) error {
 	}
 	actual := u.currentTag()
 	u.log.Warn("un cambio de versión se quedó a medias", "de", c.De, "a", c.A, "activa", actual)
-	if actual == c.A && (c.Veces < arranquesMaximos || c.De == "") {
-		return u.cambia(ctx, *c)
-	}
-	m, err := u.manifest(c.A)
-	if err != nil {
-		u.log.Error("manifiesto de la versión a medias", "err", err)
-	}
-	if c.De == "" {
+	if actual != c.A && (actual != c.De || c.Fallo == "") {
+		// O no se llegó a cambiar nada, o alguien ha puesto otra después (una persona, o
+		// un updater anterior, que no lee esto): no hay nada que terminar.
 		return u.anota(func(s *estado) { s.EnCurso = nil })
 	}
-	return u.deshace(context.WithoutCancel(ctx), *c, m, errors.New("el cambio de versión se interrumpió"))
+	m, err := u.manifest(c.A)
+	if err == nil && c.Fallo == "" && (c.Veces < arranquesMaximos || c.De == "") {
+		return u.cambia(ctx, *c)
+	}
+	motivo := errors.New("el cambio de versión se interrumpió")
+	switch {
+	case c.Fallo != "":
+		motivo = errors.New(c.Fallo)
+	case err != nil:
+		// Sin su lista no se puede poner en marcha: lo que sigue la trata como a
+		// cualquiera que no arranca, y deja paso a la siguiente release.
+		motivo = fmt.Errorf("%w: %w", motivo, err)
+	}
+	return u.deshace(context.WithoutCancel(ctx), *c, m, motivo)
 }
 
 // reconcile deja la versión actual aprovisionada y en marcha.
@@ -512,14 +549,23 @@ func (u *updater) manifest(tag string) (manifest, error) {
 	return m, nil
 }
 
+// usable dice si la release está en el móvil: current no puede apuntar a otra cosa.
+func (u *updater) usable(tag string) bool {
+	_, err := os.Stat(u.path("releases", tag, "apps.json"))
+	return err == nil
+}
+
 // switchTo apunta current a la release de forma atómica.
 func (u *updater) switchTo(tag string) error {
+	if !u.usable(tag) {
+		return fmt.Errorf("la versión %s no está en el móvil", tag)
+	}
 	tmp := u.path("current.tmp")
 	os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("releases", tag), tmp); err != nil {
 		return err
 	}
-	return os.Rename(tmp, u.path("current"))
+	return renombra(tmp, u.path("current"))
 }
 
 // backup guarda la base antes de cambiar de versión, cifrada si hay a quién

@@ -352,6 +352,7 @@ type deployStatus struct {
 	Bad      []string
 	Backups  []fileInfo
 	Events   []deployEvent
+	Problem  string // el updater no funciona (updater.go)
 }
 
 func (g *gateway) deploys() deployStatus {
@@ -379,6 +380,7 @@ func (g *gateway) deploys() deployStatus {
 		}
 	}
 	d.Events = tailJSONL[deployEvent](g.deploysPath(), 10)
+	d.Problem = g.updaterProblem(g.clock())
 	return d
 }
 

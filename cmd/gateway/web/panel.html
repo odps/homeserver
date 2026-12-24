@@ -88,7 +88,7 @@
 <div class="hero">
   <div>
     <p class="eyebrow">Panel de control</p>
-    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
+    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad $d.Problem}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
   </div>
   <p class="hero-meta"><span class="live" aria-hidden="true"></span>Actualizado {{date $p.Updated}}</p>
 </div>
@@ -134,10 +134,10 @@
     <span class="stat-sub">{{if $b.Status.Error}}la última falló{{else if $b.Problem}}el PC no la tiene{{else}}{{date $b.Status.LastOK}}{{end}}{{if $b.Asked}} · pedida otra{{end}}</span>
     {{end}}
   </a>
-  <a class="stat" href="#deploys" data-state="{{if not $d.Events}}off{{else if $deployBad}}bad{{else}}ok{{end}}">
+  <a class="stat" href="#deploys" data-state="{{if $d.Problem}}bad{{else if not $d.Events}}off{{else if $deployBad}}bad{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Versión</span>
     <span class="stat-value mono is-version">{{with $d.Current}}{{.}}{{else}}—{{end}}</span>
-    <span class="stat-sub">{{with $d.Events}}{{with index . 0}}{{.Event}} {{date .Time}}{{end}}{{else}}sin despliegues{{end}}</span>
+    <span class="stat-sub">{{if $d.Problem}}el updater no funciona{{else}}{{with $d.Events}}{{with index . 0}}{{.Event}} {{date .Time}}{{end}}{{else}}sin despliegues{{end}}{{end}}</span>
   </a>
 </div>
 {{end}}
@@ -259,6 +259,7 @@
 <header class="sec-head">
   <div><h2 id="h-deploys">Despliegues</h2><p class="sec-desc">Versión activa: <span class="chip mono">{{with .Deploys.Current}}{{.}}{{else}}ninguna{{end}}</span></p></div>
 </header>
+{{with .Deploys.Problem}}<p class="alert"><strong>{{.}}</strong></p>{{end}}
 <ol class="list timeline">
   {{range .Deploys.Events}}
   <li>
