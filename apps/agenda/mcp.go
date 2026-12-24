@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,7 +22,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, userErr("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 // parseWhen admite «2026-11-05», «2026-11-05 17:00», «2026-11-05T17:00» y RFC 3339.
@@ -40,7 +39,7 @@ func parseWhen(s string) (time.Time, bool, error) {
 	if t, err := time.ParseInLocation("2006-01-02", s, madrid); err == nil {
 		return t, true, nil
 	}
-	return time.Time{}, false, fmt.Errorf("fecha %q no válida: usa AAAA-MM-DD o AAAA-MM-DD HH:MM", s)
+	return time.Time{}, false, userErr("fecha %q no válida: usa AAAA-MM-DD o AAAA-MM-DD HH:MM", s)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -184,7 +183,7 @@ func addTools(server *mcp.Server, svc *service) {
 				to = dayStart(t).AddDate(0, 0, 1)
 			}
 			if !to.After(from) || to.Sub(from) > 400*24*time.Hour {
-				return nil, entriesOut{}, errors.New("el intervalo debe ir hacia delante y durar menos de un año")
+				return nil, entriesOut{}, userErr("el intervalo debe ir hacia delante y durar menos de un año")
 			}
 			now := svc.now()
 			l, err := svc.remaining(ctx, who.User, from, to, in.ConPasado)
@@ -357,7 +356,7 @@ func addTools(server *mcp.Server, svc *service) {
 				q.Categories = nil
 				for _, c := range in.Categorias {
 					if !slices.Contains(allCategories, c) {
-						return nil, mailListOut{}, fmt.Errorf("categoría desconocida %q: usa %s", c, strings.Join(allCategories, ", "))
+						return nil, mailListOut{}, userErr("categoría desconocida %q: usa %s", c, strings.Join(allCategories, ", "))
 					}
 					q.Categories = append(q.Categories, c)
 				}
@@ -425,7 +424,7 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 			}
 			if strings.TrimSpace(d.To) == "" || strings.TrimSpace(d.Body) == "" {
-				return nil, draftOut{}, errors.New("faltan el destinatario o el texto")
+				return nil, draftOut{}, userErr("faltan el destinatario o el texto")
 			}
 			a, err := svc.pickAccount(ctx, who.User, account)
 			if err != nil {
@@ -444,7 +443,7 @@ func addTools(server *mcp.Server, svc *service) {
 				return nil, linksOut{}, err
 			}
 			if strings.TrimSpace(in.Destino) == "" {
-				return nil, linksOut{}, errors.New("falta el destino")
+				return nil, linksOut{}, userErr("falta el destino")
 			}
 			origin := in.Origen
 			if origin == "" {
@@ -486,12 +485,12 @@ func (s *service) pickAccount(ctx context.Context, owner, address string) (mailA
 		return mailAccount{}, err
 	}
 	if len(list) == 0 {
-		return mailAccount{}, errors.New("no hay ninguna cuenta de correo conectada (Agenda → Ajustes)")
+		return mailAccount{}, userErr("no hay ninguna cuenta de correo conectada (Agenda → Ajustes)")
 	}
 	for _, a := range list {
 		if address == "" || strings.EqualFold(a.Address, strings.TrimSpace(address)) {
 			return a, nil
 		}
 	}
-	return mailAccount{}, fmt.Errorf("no hay ninguna cuenta %s", address)
+	return mailAccount{}, userErr("no hay ninguna cuenta %s", address)
 }

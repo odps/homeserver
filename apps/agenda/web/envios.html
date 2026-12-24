@@ -14,14 +14,14 @@
   <li class="row{{if eq .Status "incidencia"}} overdue{{end}}">
     <div class="row-main">
       <span class="title">{{with .Merchant}}{{.}}{{else}}{{with .Carrier}}{{.}}{{else}}Paquete{{end}}{{end}}</span>
-      <span class="meta"><span class="tag{{if eq .Status "incidencia"}} danger{{else if or (eq .Status "reparto") (eq .Status "recogida")}} accent{{end}}">{{.State}}</span>{{with .When}}<span>Llega el {{.}}</span>{{end}}{{if and .Merchant .Carrier}}<span>{{.Carrier}}</span>{{end}}{{with .Number}}<span class="tnum">{{.}}</span>{{end}}<span>{{ago .Updated}}</span></span>
+      <span class="meta"><span class="tag{{if eq .Status "incidencia"}} danger{{else if or (eq .Status "reparto") (eq .Status "recogida")}} accent{{end}}">{{.State}}</span>{{with .When}}<span>Llega el {{.}}</span>{{end}}{{if and .Merchant .Carrier}}<span>{{.Carrier}}</span>{{end}}{{with .Number}}<span class="tnum">{{.}}</span>{{end}}{{if .Link}}<span>Seguimiento en {{.Host}}</span>{{else if .Host}}<span>Enlace sin comprobar en el correo: {{.Host}}</span>{{end}}<span>{{ago .Updated}}</span></span>
       {{with .Text}}<span class="notes">{{.}}</span>{{end}}
     </div>
     {{with .Link}}<a class="btn small" href="{{.}}" rel="noopener noreferrer" target="_blank">Seguimiento</a>{{end}}
     <form method="post" action="{{$.Base}}/envios/{{.ID}}/quitar"><button class="btn small ghost" aria-label="Quitar de la lista">Quitar</button></form>
   </li>{{end}}
 </ul>
-<p class="help">El estado sale de los correos de la tienda y del transportista: no se consulta su web. Se guardan cifrados; los entregados se borran a los 30 días y los demás a los 90.</p>
+<p class="help">El estado sale de los correos de la tienda y del transportista: no se consulta su web. Solo hay botón de seguimiento si el enlace es de la web de un transportista conocido; los demás pueden ser una estafa. Se guardan cifrados; los entregados se borran a los 30 días y los demás a los 90.</p>
 {{else}}
 <section class="empty">
   <p class="big">Nada en camino.</p>

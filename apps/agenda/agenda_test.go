@@ -217,7 +217,7 @@ func gatewayLike(h http.Handler) http.Handler {
 func TestDAV(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	srv := httptest.NewServer(gatewayLike(newDAV(svc.store)))
+	srv := httptest.NewServer(gatewayLike(newDAV(svc.store, svc.log)))
 	defer srv.Close()
 	hc := webdav.HTTPClientWithBasicAuth(nil, "ana", "token-ana")
 

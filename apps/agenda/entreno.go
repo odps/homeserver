@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,11 +46,11 @@ var weekCodes = []string{"SU", "MO", "TU", "WE", "TH", "FR", "SA"}
 func (g *gymRoutine) check() error {
 	g.Name = strings.TrimSpace(g.Name)
 	if g.ID <= 0 || g.Name == "" || utf8.RuneCountInString(g.Name) > 60 || len(g.Days) == 0 || len(g.Days) > 7 {
-		return errors.New("rutina no válida")
+		return userErr("rutina no válida")
 	}
 	for _, d := range g.Days {
 		if d < 0 || d > 6 {
-			return errors.New("día no válido")
+			return userErr("día no válido")
 		}
 	}
 	slices.Sort(g.Days)
@@ -61,10 +60,10 @@ func (g *gymRoutine) check() error {
 		return nil
 	}
 	if _, err := time.Parse("15:04", g.Start); err != nil || len(g.Start) != 5 {
-		return errors.New("hora no válida")
+		return userErr("hora no válida")
 	}
 	if g.Minutes < 15 || g.Minutes > 300 {
-		return errors.New("duración no válida")
+		return userErr("duración no válida")
 	}
 	return nil
 }
@@ -145,7 +144,7 @@ func keepSkips(old *ical.Component, cal *ical.Calendar, g gymRoutine) {
 // eventos ha creado o cambiado y cuántos ha borrado.
 func (s *service) syncGym(ctx context.Context, owner string, list []gymRoutine) (changed, removed int, err error) {
 	if len(list) > maxGym {
-		return 0, 0, errors.New("demasiadas rutinas")
+		return 0, 0, userErr("demasiadas rutinas")
 	}
 	want := map[string]gymRoutine{}
 	for _, g := range list {
@@ -178,9 +177,9 @@ func (w *web) gymSyncPost(rw http.ResponseWriter, r *http.Request) {
 	}
 	changed, removed, err := w.svc.syncGym(r.Context(), in.User, in.Routines)
 	if err != nil {
-		w.svc.log.Warn("rutinas de entreno", "err", err)
+		msg := explain(w.svc.log, "rutinas de entreno", err)
 		rw.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
+		json.NewEncoder(rw).Encode(map[string]any{"error": msg})
 		return
 	}
 	json.NewEncoder(rw).Encode(map[string]any{"agenda": true, "cambiadas": changed, "quitadas": removed})
@@ -208,7 +207,7 @@ func appToday(name, base string) func(ctx context.Context, owner string) ([]stri
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("%s: %s", name, resp.Status)
+			return nil, &statusError{name, resp.StatusCode}
 		}
 		var out struct {
 			Lines []string `json:"lineas"`

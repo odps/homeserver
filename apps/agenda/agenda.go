@@ -216,7 +216,7 @@ func (s *service) entry(ctx context.Context, owner string, id int64) (entry, err
 
 func (s *service) searchEntries(ctx context.Context, owner, q string) ([]entry, error) {
 	if len(sealpkg.Words(q)) == 0 {
-		return nil, errors.New("faltan las palabras a buscar")
+		return nil, userErr("faltan las palabras a buscar")
 	}
 	objs, err := s.store.searchObjects(ctx, owner, q, 30)
 	if err != nil {
@@ -267,7 +267,7 @@ func (s *service) pickCalendar(ctx context.Context, owner, slug string) (collect
 			return c, nil
 		}
 	}
-	return collection{}, fmt.Errorf("no hay ningún calendario «%s»", slug)
+	return collection{}, userErr("no hay ningún calendario «%s»", slug)
 }
 
 // update cambia un evento o tarea; se reintenta si el móvil lo cambia a la vez.
@@ -346,7 +346,7 @@ func (s *service) saveContact(ctx context.Context, owner string, id int64, in co
 		if id == 0 {
 			books, err := s.store.collections(ctx, owner, "card")
 			if err != nil || len(books) == 0 {
-				return contact{}, errors.New("no hay libreta de contactos")
+				return contact{}, userErr("no hay libreta de contactos")
 			}
 			card, collID = newCard(), books[0].ID
 			name = card.Value(vcard.FieldUID) + ".vcf"
@@ -397,7 +397,7 @@ func (s *service) fireAlarms(ctx context.Context) {
 	now := s.now()
 	due, err := s.store.dueAlarms(ctx, now)
 	if err != nil {
-		s.log.Warn("avisos", "err", err)
+		s.log.Warn("avisos", "fallo", errKind(err))
 		return
 	}
 	for _, a := range due {
@@ -411,7 +411,7 @@ func (s *service) fireAlarms(ctx context.Context) {
 			for _, occ := range firing(cal, a.Next.Add(-time.Second), now) {
 				e := s.entryFrom(a.object, cal, &occ, p.Home)
 				if err := s.store.addNotice(ctx, a.Owner, "recordatorio", reminderText(e, now), now); err != nil {
-					s.log.Warn("aviso", "err", err)
+					s.log.Warn("aviso", "fallo", errKind(err))
 				}
 			}
 		}
@@ -566,7 +566,7 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 		lines, err := s.gym(gctx, owner)
 		cancel()
 		if err != nil {
-			s.log.Warn("resumen: entreno", "err", err)
+			s.log.Warn("resumen: entreno", "fallo", errKind(err))
 		}
 		section("🏋️ Entreno", bullets(lines))
 	}
@@ -577,7 +577,7 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 			lines, err := s.wallet(wctx, owner)
 			cancel()
 			if err != nil {
-				s.log.Warn("resumen: cartera", "err", err)
+				s.log.Warn("resumen: cartera", "fallo", errKind(err))
 			}
 			section("💰 Cartera", bullets(lines))
 		}
@@ -592,7 +592,7 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 				lines, err := e.today(ectx, owner)
 				cancel()
 				if err != nil {
-					s.log.Warn("resumen: "+e.Name, "err", err)
+					s.log.Warn("resumen: "+e.Name, "fallo", errKind(err))
 				}
 				section(e.Title, bullets(lines))
 			}
@@ -670,7 +670,7 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 			text, err := s.summarizer(sctx, mailPrompt(mails))
 			cancel()
 			if err != nil {
-				s.log.Warn("resumen del correo", "usuario", owner, "err", err)
+				s.log.Warn("resumen del correo", "fallo", errKind(err))
 			} else if text = strings.TrimSpace(text); text != "" {
 				section("💡 Lo importante del correo", []string{text})
 			}
@@ -743,7 +743,7 @@ func (s *service) setMailRules(ctx context.Context, owner string, important, ign
 	for _, l := range [][]string{important, ignore} {
 		for _, e := range l {
 			if strings.ContainsAny(e, " <>\"") || !strings.Contains(e, ".") {
-				return fmt.Errorf("«%s» no es una dirección ni un dominio (p. ej. ana@empresa.es o empresa.es)", e)
+				return userErr("«%s» no es una dirección ni un dominio (p. ej. ana@empresa.es o empresa.es)", e)
 			}
 		}
 	}
@@ -763,7 +763,7 @@ func (s *service) setMailRules(ctx context.Context, owner string, important, ign
 func (s *service) markSender(ctx context.Context, owner, addr, as string) error {
 	addr = strings.ToLower(strings.TrimSpace(addr))
 	if addr == "" {
-		return errors.New("el correo no tiene remitente")
+		return userErr("el correo no tiene remitente")
 	}
 	p, err := s.store.prefs(ctx, owner)
 	if err != nil {
@@ -778,7 +778,7 @@ func (s *service) markSender(ctx context.Context, owner, addr, as string) error 
 		ign = append(ign, addr)
 	case "":
 	default:
-		return fmt.Errorf("«%s»: usa importante, ignorar o nada", as)
+		return userErr("«%s»: usa importante, ignorar o nada", as)
 	}
 	return s.setMailRules(ctx, owner, imp, ign)
 }
@@ -871,7 +871,7 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 		ctx := context.Background()
 		text, err := s.summary(ctx, owner, now, p.SummaryAI)
 		if err != nil {
-			s.log.Warn("resumen de la mañana", "usuario", owner, "err", err)
+			s.log.Warn("resumen de la mañana", "fallo", errKind(err))
 			return
 		}
 		s.store.db.Exec(ctx, `UPDATE users SET summary_day = $2 WHERE username = $1`, owner, day)
@@ -913,18 +913,18 @@ func (s *service) run(ctx context.Context) {
 func (s *service) syncAll(ctx context.Context) {
 	list, err := s.store.accounts(ctx, "")
 	if err != nil {
-		s.log.Warn("correo", "err", err)
+		s.log.Warn("correo", "fallo", errKind(err))
 		return
 	}
 	for _, a := range list {
 		if n, err := s.mail.syncAccount(ctx, a); err != nil {
-			s.log.Warn("correo", "cuenta", a.Address, "err", err)
+			s.log.Warn("correo", "cuenta", a.ID, "fallo", errKind(err))
 		} else if n > 0 {
-			s.log.Info("correo nuevo", "cuenta", a.Address, "correos", n)
+			s.log.Info("correo nuevo", "cuenta", a.ID, "correos", n)
 		}
 	}
 	if err := s.store.pruneShipments(ctx, s.now()); err != nil {
-		s.log.Warn("envíos", "err", err)
+		s.log.Warn("envíos", "fallo", errKind(err))
 	}
 }
 

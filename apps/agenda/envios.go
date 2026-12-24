@@ -52,29 +52,34 @@ var statusNames = map[string]string{stOrdered: "pedido confirmado", stShipped: "
 
 type carrierDef struct {
 	Name   string
-	Labels []string       // partes del dominio del remitente o del enlace (correos en notificaciones.correos.es)
+	Labels []string       // partes del dominio del remitente (correos en notificaciones.correos.es)
 	Word   *regexp.Regexp // nombre en el texto del correo
+	// Dominios propios: solo sus enlaces se convierten en botón. Aquí no vale
+	// una parte del nombre, que cualquiera puede poner en el suyo
+	// (correos.entrega-pendiente.com). Comprobados en diciembre de 2026;
+	// mrw.com no es de MRW.
+	Domains []string
 }
 
 // carriers: el orden decide los empates (Correos Express antes que Correos).
 var carriers = []carrierDef{
-	{"Correos Express", []string{"correosexpress"}, regexp.MustCompile(`\bCorreos ?Express\b|(?i:\bcorreos ?express\b)`)},
-	{"Correos", []string{"correos"}, regexp.MustCompile(`\bCorreos\b|\bCORREOS\b`)}, // «correos» en minúscula es «emails»
-	{"SEUR", []string{"seur"}, regexp.MustCompile(`(?i)\bseur\b`)},
-	{"MRW", []string{"mrw"}, regexp.MustCompile(`(?i)\bmrw\b`)},
-	{"GLS", []string{"gls-spain", "gls-group", "gls-es", "gls"}, regexp.MustCompile(`\bGLS\b`)},
-	{"DHL", []string{"dhl", "dhlparcel"}, regexp.MustCompile(`(?i)\bdhl\b`)},
-	{"UPS", []string{"ups"}, regexp.MustCompile(`\bUPS\b`)}, // «ups» es también una interjección
-	{"FedEx", []string{"fedex"}, regexp.MustCompile(`(?i)\bfedex\b`)},
-	{"TNT", []string{"tnt"}, regexp.MustCompile(`\bTNT\b`)},
-	{"Nacex", []string{"nacex"}, regexp.MustCompile(`(?i)\bnacex\b`)},
-	{"InPost", []string{"inpost"}, regexp.MustCompile(`(?i)\binpost\b`)},
-	{"CTT", []string{"ctt", "cttexpress"}, regexp.MustCompile(`\bCTT\b`)},
-	{"Zeleris", []string{"zeleris"}, regexp.MustCompile(`(?i)\bzeleris\b`)},
-	{"Envialia", []string{"envialia"}, regexp.MustCompile(`(?i)\benvialia\b`)},
-	{"Paack", []string{"paack"}, regexp.MustCompile(`(?i)\bpaack\b`)},
-	{"Celeritas", []string{"celeritas", "celeritastransporte"}, regexp.MustCompile(`(?i)\bceleritas\b`)},
-	{"Amazon", []string{"amazon"}, regexp.MustCompile(`(?i)\bamazon logistics\b`)},
+	{"Correos Express", []string{"correosexpress"}, regexp.MustCompile(`\bCorreos ?Express\b|(?i:\bcorreos ?express\b)`), []string{"correosexpress.com", "correosexpress.es", "correosexpress.pt"}},
+	{"Correos", []string{"correos"}, regexp.MustCompile(`\bCorreos\b|\bCORREOS\b`), []string{"correos.es", "correos.com"}}, // «correos» en minúscula es «emails»
+	{"SEUR", []string{"seur"}, regexp.MustCompile(`(?i)\bseur\b`), []string{"seur.com", "seur.es"}},
+	{"MRW", []string{"mrw"}, regexp.MustCompile(`(?i)\bmrw\b`), []string{"mrw.es", "mrw.pt"}},
+	{"GLS", []string{"gls-spain", "gls-group", "gls-es", "gls"}, regexp.MustCompile(`\bGLS\b`), []string{"gls-spain.es", "gls-group.eu", "gls-group.com", "gls-group.net", "gls-es.com"}},
+	{"DHL", []string{"dhl", "dhlparcel"}, regexp.MustCompile(`(?i)\bdhl\b`), []string{"dhl.com", "dhl.es", "dhl.de", "dhlparcel.es", "dhlecommerce.es"}},
+	{"UPS", []string{"ups"}, regexp.MustCompile(`\bUPS\b`), []string{"ups.com"}}, // «ups» es también una interjección
+	{"FedEx", []string{"fedex"}, regexp.MustCompile(`(?i)\bfedex\b`), []string{"fedex.com"}},
+	{"TNT", []string{"tnt"}, regexp.MustCompile(`\bTNT\b`), []string{"tnt.com"}},
+	{"Nacex", []string{"nacex"}, regexp.MustCompile(`(?i)\bnacex\b`), []string{"nacex.es", "nacex.com"}},
+	{"InPost", []string{"inpost"}, regexp.MustCompile(`(?i)\binpost\b`), []string{"inpost.es", "inpost.eu", "inpost.pl"}},
+	{"CTT", []string{"ctt", "cttexpress"}, regexp.MustCompile(`\bCTT\b`), []string{"ctt.pt", "cttexpress.com"}},
+	{"Zeleris", []string{"zeleris"}, regexp.MustCompile(`(?i)\bzeleris\b`), []string{"zeleris.com"}},
+	{"Envialia", []string{"envialia"}, regexp.MustCompile(`(?i)\benvialia\b`), []string{"envialia.com"}},
+	{"Paack", []string{"paack"}, regexp.MustCompile(`(?i)\bpaack\b`), []string{"paack.co", "paack.app", "paack.es"}},
+	{"Celeritas", []string{"celeritas", "celeritastransporte"}, regexp.MustCompile(`(?i)\bceleritas\b`), []string{"celeritastransporte.com"}},
+	{"Amazon", []string{"amazon"}, regexp.MustCompile(`(?i)\bamazon logistics\b`), []string{"amazon.es", "amazon.com", "amazon.de", "amazon.fr", "amazon.it", "amazon.co.uk", "amazon.ie", "amazon.nl", "amazon.com.be", "amazon.pl", "amazon.se"}},
 }
 
 func carrierNamed(name string) *carrierDef {
@@ -243,7 +248,45 @@ var (
 	notTrack  = regexp.MustCompile(`unsubscribe|baja|preferenc|privacy|privacidad|legal|cookie|facebook|twitter|instagram|linkedin|youtube|tiktok|app-store|play\.google|apps\.apple`)
 )
 
-// linkScore puntúa un enlace como enlace de seguimiento (0: no lo es).
+// carrierByHost es el transportista dueño de un servidor: su dominio exacto o
+// un subdominio.
+func carrierByHost(host string) *carrierDef {
+	host = strings.ToLower(host)
+	for i := range carriers {
+		for _, d := range carriers[i].Domains {
+			if host == d || strings.HasSuffix(host, "."+d) {
+				return &carriers[i]
+			}
+		}
+	}
+	return nil
+}
+
+// trustedLink dice si un enlace sacado de un correo puede ser un botón: HTTPS,
+// sin usuario ni puerto, y en la web de un transportista conocido. El correo
+// no está verificado y una estafa trae el mismo aspecto que un aviso de verdad.
+func trustedLink(u string) bool {
+	pu, err := url.Parse(u)
+	return err == nil && pu.Scheme == "https" && pu.User == nil && pu.Port() == "" && carrierByHost(pu.Hostname()) != nil
+}
+
+// linkHost es el servidor de un enlace, para enseñarlo. Lo que no es ASCII sale
+// como «?»: hay letras de otros alfabetos iguales que las nuestras.
+func linkHost(u string) string {
+	pu, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		if r <= ' ' || r > '~' {
+			return '?'
+		}
+		return r
+	}, strings.ToLower(pu.Hostname()))
+}
+
+// linkScore puntúa un enlace como enlace de seguimiento (0: no lo es). Uno de
+// un transportista conocido gana siempre a los demás.
 func linkScore(u, number string) int {
 	if len(u) > 600 {
 		return 0
@@ -266,8 +309,8 @@ func linkScore(u, number string) int {
 	if score == 0 {
 		return 0
 	}
-	if carrierByDomain(pu.Hostname()) != nil {
-		score += 2
+	if trustedLink(u) {
+		score += 4
 	}
 	return score
 }
@@ -617,7 +660,7 @@ func detectShipment(m message) (shipmentInfo, bool) {
 	d.Link = bestLink(m, d.Number)
 	if d.Carrier == "" && d.Link != "" {
 		if u, err := url.Parse(d.Link); err == nil {
-			if c := carrierByDomain(u.Hostname()); c != nil {
+			if c := carrierByHost(u.Hostname()); c != nil {
 				d.Carrier = c.Name
 			}
 		}
@@ -704,6 +747,9 @@ func (r *shipmentRow) apply(d shipmentInfo, msgID int64, at time.Time) {
 		if *dst == "" {
 			*dst = src
 		}
+	}
+	if trustedLink(d.Link) && !trustedLink(r.Link) {
+		r.Link = d.Link // el del transportista, aunque antes llegara otro
 	}
 	if msgID != 0 && !slices.Contains(r.Messages, msgID) && len(r.Messages) < 30 {
 		r.Messages = append(r.Messages, msgID)
@@ -920,7 +966,8 @@ type shipmentView struct {
 	Merchant string    `json:"tienda"`
 	State    string    `json:"estado"`
 	Expected string    `json:"entrega_prevista"` // AAAA-MM-DD o ""
-	Link     string    `json:"enlace"`
+	Link     string    `json:"enlace" jsonschema:"enlace de seguimiento en la web de un transportista conocido; vacío si el del correo es de otra web, que no se da porque no está comprobado"`
+	Host     string    `json:"-"` // servidor del enlace que traía el correo, sea o no de fiar
 	Updated  time.Time `json:"actualizado"`
 	Order    string    `json:"pedido,omitempty"`
 	Text     string    `json:"ultimo_aviso,omitempty" jsonschema:"asunto del correo que dio el estado"`
@@ -931,8 +978,11 @@ type shipmentView struct {
 
 func viewShipment(r shipmentRow) shipmentView {
 	v := shipmentView{ID: r.ID, Carrier: r.Carrier, Number: r.Number, Merchant: r.Merchant, State: statusNames[r.Status],
-		Expected: r.Expected, Link: r.Link, Updated: r.Updated.In(madrid), Order: r.Order, Text: r.Text,
+		Expected: r.Expected, Host: linkHost(r.Link), Updated: r.Updated.In(madrid), Order: r.Order, Text: r.Text,
 		Messages: r.Messages, Status: r.Status}
+	if trustedLink(r.Link) {
+		v.Link = r.Link
+	}
 	if t, err := time.ParseInLocation("2006-01-02", r.Expected, madrid); err == nil {
 		v.When = dayLabel(t)
 	}
@@ -978,7 +1028,7 @@ func (s *service) hideShipment(ctx context.Context, owner string, id int64) (shi
 func (s *service) shipmentLines(ctx context.Context, owner string, now time.Time) []string {
 	list, err := s.shipments(ctx, owner, false)
 	if err != nil {
-		s.log.Warn("envíos", "usuario", owner, "err", err)
+		s.log.Warn("envíos", "fallo", errKind(err))
 		return nil
 	}
 	today := now.In(madrid).Format("2006-01-02")

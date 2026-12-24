@@ -40,19 +40,19 @@ type deadline struct {
 func (d *deadline) check() error {
 	d.Title = strings.TrimSpace(d.Title)
 	if d.ID <= 0 || d.Title == "" || utf8.RuneCountInString(d.Title) > 160 {
-		return errors.New("vencimiento no válido")
+		return userErr("vencimiento no válido")
 	}
 	t, err := time.ParseInLocation("2006-01-02", d.Date, madrid)
 	if err != nil || t.Year() < 2000 || t.Year() > 2200 {
-		return errors.New("fecha no válida")
+		return userErr("fecha no válida")
 	}
 	d.day = t
 	if len(d.Alarms) > 5 {
-		return errors.New("demasiados avisos")
+		return userErr("demasiados avisos")
 	}
 	for _, a := range d.Alarms {
 		if a < 0 || a > 365 {
-			return errors.New("aviso no válido")
+			return userErr("aviso no válido")
 		}
 	}
 	slices.Sort(d.Alarms)
@@ -111,7 +111,7 @@ func (s *service) deadlinesCalendar(ctx context.Context, owner string) (collecti
 // syncDeadlines deja el calendario de vencimientos como dice Papeles.
 func (s *service) syncDeadlines(ctx context.Context, owner string, list []deadline) (changed, removed int, err error) {
 	if len(list) > maxDeadlines {
-		return 0, 0, errors.New("demasiados vencimientos")
+		return 0, 0, userErr("demasiados vencimientos")
 	}
 	events := map[string]extEvent{}
 	for _, d := range list {
@@ -139,9 +139,9 @@ func (w *web) deadlinesPost(rw http.ResponseWriter, r *http.Request) {
 	}
 	changed, removed, err := w.svc.syncDeadlines(r.Context(), in.User, in.List)
 	if err != nil {
-		w.svc.log.Warn("vencimientos de papeles", "err", err)
+		msg := explain(w.svc.log, "vencimientos de papeles", err)
 		rw.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
+		json.NewEncoder(rw).Encode(map[string]any{"error": msg})
 		return
 	}
 	json.NewEncoder(rw).Encode(map[string]any{"agenda": true, "cambiados": changed, "quitados": removed})

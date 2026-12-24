@@ -55,7 +55,7 @@ func setup(env *app.Env, box *sealpkg.Box) error {
 	svc := &service{store: st, mail: newMailer(st, seal, env.Log), log: env.Log, summarizer: assistantSummarizer(assistant),
 		gym: gymToday(gym), wallet: appToday("cartera", wallet), extras: newExtras(), now: time.Now, geo: geo.New()}
 	go svc.run(context.Background())
-	(&web{svc: svc, dav: newDAV(st)}).routes(env.Mux)
+	(&web{svc: svc, dav: newDAV(st, env.Log)}).routes(env.Mux)
 	addTools(env.MCP, svc)
 	return nil
 }

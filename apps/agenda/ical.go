@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -26,6 +25,8 @@ var madrid = func() *time.Location {
 	}
 	return time.FixedZone("CET", 3600)
 }()
+
+const badRule = "la repetición no es válida: usa una regla como FREQ=WEEKLY;BYDAY=MO"
 
 const prodID = "-//homeserver//agenda//ES"
 
@@ -64,7 +65,7 @@ func master(cal *ical.Calendar) (*ical.Component, error) {
 		}
 	}
 	if first == nil {
-		return nil, errors.New("el calendario no tiene ningún evento ni tarea")
+		return nil, userErr("el calendario no tiene ningún evento ni tarea")
 	}
 	return first, nil
 }
@@ -109,12 +110,12 @@ func propTimes(p *ical.Prop) ([]time.Time, bool, error) {
 			t, err = time.ParseInLocation("20060102T150405", v, loc)
 		}
 		if err != nil {
-			return nil, false, fmt.Errorf("fecha %q no válida", v)
+			return nil, false, userErr("fecha %q no válida", v)
 		}
 		out = append(out, t)
 	}
 	if len(out) == 0 {
-		return nil, false, errors.New("fecha vacía")
+		return nil, false, userErr("fecha vacía")
 	}
 	return out, allDay, nil
 }
@@ -167,7 +168,7 @@ func derive(cal *ical.Calendar) (derived, error) {
 		Summary: text(m, ical.PropSummary), Location: text(m, ical.PropLocation), Description: text(m, ical.PropDescription),
 	}
 	if d.UID == "" {
-		return d, errors.New("falta el UID")
+		return d, userErr("falta el UID")
 	}
 	if m.Name == ical.CompToDo {
 		st := strings.ToUpper(text(m, ical.PropStatus))
@@ -205,12 +206,12 @@ func recurrence(c *ical.Component, start time.Time) (*rrule.Set, error) {
 	p := c.Props.Get(ical.PropRecurrenceRule)
 	opt, err := rrule.StrToROptionInLocation(p.Value, start.Location())
 	if err != nil {
-		return nil, fmt.Errorf("repetición no válida: %w", err)
+		return nil, userCause(err, badRule)
 	}
 	opt.Dtstart = start
 	rule, err := rrule.NewRRule(*opt)
 	if err != nil {
-		return nil, fmt.Errorf("repetición no válida: %w", err)
+		return nil, userCause(err, badRule)
 	}
 	set := &rrule.Set{}
 	set.RRule(rule)
@@ -540,7 +541,7 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	if in.Title != nil {
 		title, old := cleanText(*in.Title), text(c, ical.PropSummary)
 		if title == "" {
-			return errors.New("falta el título")
+			return userErr("falta el título")
 		}
 		if title != old {
 			c.Props.SetText(ical.PropSummary, title)
@@ -600,7 +601,7 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	if in.Repeat != nil {
 		if r := strings.TrimPrefix(strings.TrimSpace(*in.Repeat), "RRULE:"); r != "" {
 			if _, err := rrule.StrToROption(r); err != nil {
-				return fmt.Errorf("repetición no válida: %w", err)
+				return userCause(err, badRule)
 			}
 			c.Props.Set(&ical.Prop{Name: ical.PropRecurrenceRule, Value: strings.ToUpper(r), Params: ical.Params{}})
 		} else {
@@ -642,7 +643,7 @@ func cleanText(s string) string {
 func applyTimes(c *ical.Component, in eventInput) (move, error) {
 	start, dur, allDay, ok := span(c)
 	if !ok && in.Start == nil {
-		return move{}, errors.New("falta cuándo empieza")
+		return move{}, userErr("falta cuándo empieza")
 	}
 	if in.Start == nil && in.End == nil && in.AllDay == nil {
 		return move{}, nil
@@ -681,7 +682,7 @@ func applyTimes(c *ical.Component, in eventInput) (move, error) {
 		}
 	}
 	if end.Before(mv.to) {
-		return move{}, errors.New("el evento acaba antes de empezar")
+		return move{}, userErr("el evento acaba antes de empezar")
 	}
 	setSpan(c, mv, end, !ok)
 	return mv, nil

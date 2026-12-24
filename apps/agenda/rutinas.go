@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -68,12 +67,12 @@ func parseDays(in []string) ([]string, error) {
 				}
 			}
 			if !found {
-				return nil, fmt.Errorf("día «%s» no válido: usa lunes, martes… o laborables, fin de semana, todos", raw)
+				return nil, userErr("día «%s» no válido: usa lunes, martes… o laborables, fin de semana, todos", raw)
 			}
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("faltan los días de la semana")
+		return nil, userErr("faltan los días de la semana")
 	}
 	slices.SortFunc(out, func(a, b string) int {
 		return slices.IndexFunc(dayCodes, func(d struct{ code, name string }) bool { return d.code == a }) -
@@ -100,7 +99,7 @@ func (s *service) createRoutine(ctx context.Context, owner string, in routineInp
 	st, err1 := time.Parse("15:04", in.Start)
 	en, err2 := time.Parse("15:04", in.End)
 	if err1 != nil || err2 != nil {
-		return entry{}, errors.New("las horas van en formato HH:MM")
+		return entry{}, userErr("las horas van en formato HH:MM")
 	}
 	from := dayStart(in.From)
 	if in.From.IsZero() {
@@ -119,7 +118,7 @@ func (s *service) createRoutine(ctx context.Context, owner string, in routineInp
 	if in.Until != nil {
 		last := dayStart(*in.Until).AddDate(0, 0, 1).Add(-time.Second)
 		if last.Before(start) {
-			return entry{}, errors.New("la rutina acabaría antes de empezar")
+			return entry{}, userErr("la rutina acabaría antes de empezar")
 		}
 		rule += ";UNTIL=" + last.UTC().Format("20060102T150405Z")
 	}
@@ -175,12 +174,12 @@ func (s *service) skip(ctx context.Context, owner string, id int64, day time.Tim
 			return entry{}, err
 		}
 		if m.Props.Get(ical.PropRecurrenceRule) == nil {
-			return entry{}, errors.New("no se repite: para quitarlo, bórralo")
+			return entry{}, userErr("no se repite: para quitarlo, bórralo")
 		}
 		occs := occurrences(cal, dayStart(day), dayStart(day).AddDate(0, 0, 1))
 		i := slices.IndexFunc(occs, func(o occurrence) bool { return dayStart(o.Start).Equal(dayStart(day)) })
 		if i < 0 {
-			return entry{}, fmt.Errorf("el %s no toca", longDate(day))
+			return entry{}, userErr("el %s no toca", longDate(day))
 		}
 		// Una vez cambiada de hora se quita por la que le tocaba en la serie,
 		// no por la que tiene ahora.
@@ -233,11 +232,11 @@ func (s *service) freeSlots(ctx context.Context, owner string, from, to time.Tim
 	a, err1 := time.Parse("15:04", dayFrom)
 	b, err2 := time.Parse("15:04", dayTo)
 	if err1 != nil || err2 != nil || !b.After(a) {
-		return nil, errors.New("franja del día no válida: usa HH:MM-HH:MM")
+		return nil, userErr("franja del día no válida: usa HH:MM-HH:MM")
 	}
 	from, to = dayStart(from), dayStart(to).AddDate(0, 0, 1)
 	if to.Sub(from) > 31*24*time.Hour {
-		return nil, errors.New("como mucho, un mes de una vez")
+		return nil, userErr("como mucho, un mes de una vez")
 	}
 	items, err := s.agenda(ctx, owner, from, to)
 	if err != nil {

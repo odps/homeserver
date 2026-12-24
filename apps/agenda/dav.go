@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"regexp"
@@ -50,11 +51,12 @@ func (d davCtx) home(kind string) string { return d.principal() + kind + "/" }
 
 type davServer struct {
 	store store
+	log   *slog.Logger
 	now   func() time.Time
 }
 
-func newDAV(s store) *davServer {
-	return &davServer{store: s, now: time.Now}
+func newDAV(s store, log *slog.Logger) *davServer {
+	return &davServer{store: s, log: log, now: time.Now}
 }
 
 func (d *davServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +66,7 @@ func (d *davServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := d.store.ensureUser(r.Context(), who.User); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, explain(d.log, "dav: dar de alta la cuenta", err), http.StatusInternalServerError)
 		return
 	}
 	// Se trabaja con las rutas públicas (con el prefijo de la pasarela): son
@@ -99,7 +101,7 @@ func (d *davServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// lo que pide en el cuerpo dice a qué protocolo va.
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "no se ha podido leer la petición", http.StatusBadRequest)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -129,16 +131,24 @@ func split(ctx context.Context, kind, p string) (slug, name string, err error) {
 	return slug, name, nil
 }
 
-func httpErr(err error) error {
-	switch {
-	case err == nil:
+// httpErr pasa un error a HTTP. El cliente enseña el texto a la persona: solo
+// sale el que está escrito para ella. Lo que no es culpa de lo que ha mandado
+// (la base, el disco) es un 500, y el móvil lo reintenta.
+func (d *davServer) httpErr(err error) error {
+	if err == nil {
 		return nil
-	case errors.Is(err, errNotFound):
-		return webdav.NewHTTPError(http.StatusNotFound, err)
-	case errors.Is(err, errConflict):
-		return webdav.NewHTTPError(http.StatusPreconditionFailed, err)
 	}
-	return webdav.NewHTTPError(http.StatusBadRequest, err)
+	var ue *userError
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, errNotFound):
+		code = http.StatusNotFound
+	case errors.Is(err, errConflict):
+		code = http.StatusPreconditionFailed
+	case errors.As(err, &ue):
+		code = http.StatusBadRequest
+	}
+	return webdav.NewHTTPError(code, errors.New(explain(d.log, "dav", err)))
 }
 
 func etagParam(m webdav.ConditionalMatch) (string, bool) {
@@ -181,14 +191,14 @@ func (b calBackend) CreateCalendar(ctx context.Context, cal *caldav.Calendar) er
 	if name == "" {
 		name = slug
 	}
-	return httpErr(b.d.store.createCollection(ctx, collection{Owner: davFrom(ctx).user, Kind: "cal", Slug: slug, Name: name,
+	return b.d.httpErr(b.d.store.createCollection(ctx, collection{Owner: davFrom(ctx).user, Kind: "cal", Slug: slug, Name: name,
 		Components: []string{ical.CompEvent, ical.CompToDo}}))
 }
 
 func (b calBackend) ListCalendars(ctx context.Context) ([]caldav.Calendar, error) {
 	list, err := b.d.store.collections(ctx, davFrom(ctx).user, "cal")
 	if err != nil {
-		return nil, err
+		return nil, b.d.httpErr(err)
 	}
 	out := []caldav.Calendar{}
 	for _, c := range list {
@@ -204,7 +214,7 @@ func (b calBackend) GetCalendar(ctx context.Context, p string) (*caldav.Calendar
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	cal := b.calendar(ctx, c)
 	return &cal, nil
@@ -228,14 +238,14 @@ func (b calBackend) GetCalendarObject(ctx context.Context, p string, _ *caldav.C
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	o, err := b.d.store.objectByName(ctx, c.ID, name)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	co, err := b.toObject(ctx, o)
-	return &co, err
+	return &co, b.d.httpErr(err)
 }
 
 func (b calBackend) ListCalendarObjects(ctx context.Context, p string, _ *caldav.CalendarCompRequest) ([]caldav.CalendarObject, error) {
@@ -245,11 +255,11 @@ func (b calBackend) ListCalendarObjects(ctx context.Context, p string, _ *caldav
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	list, err := b.d.store.listObjects(ctx, c.ID)
 	if err != nil {
-		return nil, err
+		return nil, b.d.httpErr(err)
 	}
 	out := make([]caldav.CalendarObject, 0, len(list))
 	for _, o := range list {
@@ -267,7 +277,8 @@ func (b calBackend) QueryCalendarObjects(ctx context.Context, p string, q *calda
 	if err != nil {
 		return nil, err
 	}
-	return caldav.Filter(q, all)
+	out, err := caldav.Filter(q, all)
+	return out, b.d.httpErr(err)
 }
 
 func (b calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.Calendar, opts *caldav.PutCalendarObjectOptions) (*caldav.CalendarObject, error) {
@@ -280,17 +291,17 @@ func (b calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.C
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	ifMatch, _ := etagParam(opts.IfMatch)
 	_, noneWildcard := etagParam(opts.IfNoneMatch)
 	o, err := b.d.store.putObject(ctx, c.ID, name, cal, ifMatch, noneWildcard, b.d.now())
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	o.Calendar = slug
 	co, err := b.toObject(ctx, o)
-	return &co, err
+	return &co, b.d.httpErr(err)
 }
 
 func (b calBackend) DeleteCalendarObject(ctx context.Context, p string) error {
@@ -303,9 +314,9 @@ func (b calBackend) DeleteCalendarObject(ctx context.Context, p string) error {
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
-		return httpErr(err)
+		return b.d.httpErr(err)
 	}
-	return httpErr(b.d.store.deleteObject(ctx, c.ID, name, ""))
+	return b.d.httpErr(b.d.store.deleteObject(ctx, c.ID, name, ""))
 }
 
 // ---- CardDAV ----
@@ -328,7 +339,7 @@ func (b cardBackend) book(ctx context.Context, c collection) carddav.AddressBook
 func (b cardBackend) ListAddressBooks(ctx context.Context) ([]carddav.AddressBook, error) {
 	list, err := b.d.store.collections(ctx, davFrom(ctx).user, "card")
 	if err != nil {
-		return nil, err
+		return nil, b.d.httpErr(err)
 	}
 	out := []carddav.AddressBook{}
 	for _, c := range list {
@@ -344,7 +355,7 @@ func (b cardBackend) GetAddressBook(ctx context.Context, p string) (*carddav.Add
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "card", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	ab := b.book(ctx, c)
 	return &ab, nil
@@ -359,7 +370,7 @@ func (b cardBackend) CreateAddressBook(ctx context.Context, ab *carddav.AddressB
 	if name == "" {
 		name = slug
 	}
-	return httpErr(b.d.store.createCollection(ctx, collection{Owner: davFrom(ctx).user, Kind: "card", Slug: slug, Name: name}))
+	return b.d.httpErr(b.d.store.createCollection(ctx, collection{Owner: davFrom(ctx).user, Kind: "card", Slug: slug, Name: name}))
 }
 
 func (b cardBackend) DeleteAddressBook(ctx context.Context, p string) error {
@@ -382,14 +393,14 @@ func (b cardBackend) GetAddressObject(ctx context.Context, p string, _ *carddav.
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "card", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	r, err := b.d.store.cardByName(ctx, c.ID, name)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	ao, err := b.toObject(ctx, slug, r)
-	return &ao, err
+	return &ao, b.d.httpErr(err)
 }
 
 func (b cardBackend) ListAddressObjects(ctx context.Context, p string, _ *carddav.AddressDataRequest) ([]carddav.AddressObject, error) {
@@ -399,11 +410,11 @@ func (b cardBackend) ListAddressObjects(ctx context.Context, p string, _ *cardda
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "card", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	list, err := b.d.store.listCards(ctx, c.ID)
 	if err != nil {
-		return nil, err
+		return nil, b.d.httpErr(err)
 	}
 	out := make([]carddav.AddressObject, 0, len(list))
 	for _, r := range list {
@@ -419,7 +430,8 @@ func (b cardBackend) QueryAddressObjects(ctx context.Context, p string, q *cardd
 	if err != nil {
 		return nil, err
 	}
-	return carddav.Filter(q, all)
+	out, err := carddav.Filter(q, all)
+	return out, b.d.httpErr(err)
 }
 
 func (b cardBackend) PutAddressObject(ctx context.Context, p string, card vcard.Card, opts *carddav.PutAddressObjectOptions) (*carddav.AddressObject, error) {
@@ -432,16 +444,16 @@ func (b cardBackend) PutAddressObject(ctx context.Context, p string, card vcard.
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "card", slug)
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	ifMatch, _ := etagParam(opts.IfMatch)
 	_, noneWildcard := etagParam(opts.IfNoneMatch)
 	r, err := b.d.store.putCard(ctx, c.ID, name, card, ifMatch, noneWildcard, b.d.now())
 	if err != nil {
-		return nil, httpErr(err)
+		return nil, b.d.httpErr(err)
 	}
 	ao, err := b.toObject(ctx, slug, r)
-	return &ao, err
+	return &ao, b.d.httpErr(err)
 }
 
 func (b cardBackend) DeleteAddressObject(ctx context.Context, p string) error {
@@ -454,7 +466,7 @@ func (b cardBackend) DeleteAddressObject(ctx context.Context, p string) error {
 	}
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "card", slug)
 	if err != nil {
-		return httpErr(err)
+		return b.d.httpErr(err)
 	}
-	return httpErr(b.d.store.deleteCard(ctx, c.ID, name, ""))
+	return b.d.httpErr(b.d.store.deleteCard(ctx, c.ID, name, ""))
 }

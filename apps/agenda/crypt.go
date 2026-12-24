@@ -63,11 +63,11 @@ func (s *sealer) seal(plain string) []byte {
 func (s *sealer) open(b []byte) (string, error) {
 	n := s.aead.NonceSize()
 	if len(b) < n {
-		return "", errors.New("credencial dañada")
+		return "", userErr("credencial dañada")
 	}
 	plain, err := s.aead.Open(nil, b[:n], b[n:], nil)
 	if err != nil {
-		return "", errors.New("no se puede descifrar la credencial: vuelve a conectar la cuenta")
+		return "", userErr("no se puede descifrar la credencial: vuelve a conectar la cuenta")
 	}
 	return string(plain), nil
 }

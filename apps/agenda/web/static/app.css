@@ -234,7 +234,6 @@ textarea { resize: vertical; line-height: 1.5; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 ::placeholder { color: var(--muted); opacity: .8; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0 1rem; }
-.pair.wide-first { grid-template-columns: minmax(0, 1fr) 6.5rem; }
 .pair.dt { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0 .7rem; }
 .fs .switch { margin-top: .8rem; }
 .fs { border: 0; margin: 1.4rem 0 0; padding: 0; min-width: 0; }

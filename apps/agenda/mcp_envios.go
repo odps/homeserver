@@ -17,7 +17,7 @@ type shipmentsOut struct {
 }
 
 func addShipmentTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "envios_ver", Description: "Paquetes y pedidos de la persona, sacados de su correo sin IA: transportista, número de seguimiento, tienda, estado (pedido confirmado, enviado, en reparto, incidencia, disponible para recoger o entregado), entrega prevista (AAAA-MM-DD) y el enlace de seguimiento que traía el correo. Por defecto, solo los pendientes; los primeros, los que llegan antes. Para ver un correo del envío, correo_leer con uno de sus ids"},
+	mcp.AddTool(server, &mcp.Tool{Name: "envios_ver", Description: "Paquetes y pedidos de la persona, sacados de su correo sin IA: transportista, número de seguimiento, tienda, estado (pedido confirmado, enviado, en reparto, incidencia, disponible para recoger o entregado), entrega prevista (AAAA-MM-DD) y el enlace de seguimiento que traía el correo si es de la web de un transportista conocido. Por defecto, solo los pendientes; los primeros, los que llegan antes. Para ver un correo del envío, correo_leer con uno de sus ids"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in shipmentsIn) (*mcp.CallToolResult, shipmentsOut, error) {
 			who, err := identity(req)
 			if err != nil {

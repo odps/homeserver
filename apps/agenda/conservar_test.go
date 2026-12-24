@@ -30,7 +30,7 @@ func newPhoneAndWeb(t *testing.T, now string) *phoneAndWeb {
 	svc := newTestService(t)
 	svc.store.ensureUser(context.Background(), "ana")
 	svc.now = func() time.Time { return at(now) }
-	dav := newDAV(svc.store)
+	dav := newDAV(svc.store, svc.log)
 	dav.now = svc.now
 	p := &phoneAndWeb{t: t, svc: svc, mux: http.NewServeMux()}
 	(&web{svc: svc, dav: dav}).routes(p.mux)

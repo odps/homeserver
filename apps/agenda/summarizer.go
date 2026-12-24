@@ -26,10 +26,12 @@ func assistantSummarizer(base string) func(context.Context, string) (string, err
 			return "", fmt.Errorf("el asistente no responde: %w", err)
 		}
 		defer resp.Body.Close()
-		var out struct{ Texto, Error string }
-		json.NewDecoder(resp.Body).Decode(&out)
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("asistente: %s %s", resp.Status, out.Error)
+			return "", &statusError{"asistente", resp.StatusCode}
+		}
+		var out struct{ Texto string }
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			return "", err
 		}
 		return strings.TrimSpace(out.Texto), nil
 	}

@@ -21,8 +21,8 @@ import (
 )
 
 var (
-	errNotFound = errors.New("no existe")
-	errConflict = errors.New("ha cambiado mientras tanto")
+	errNotFound = userErr("no existe")
+	errConflict = userErr("ha cambiado mientras tanto")
 )
 
 // store guarda los datos personales cifrados (platform/seal): el texto de
@@ -132,8 +132,20 @@ func cityPart(s string) string {
 	return c
 }
 
+// defaultPrefs son los valores de lo que falte al leer unos ajustes ya
+// guardados: si se cambia uno, cambia para quien ya usaba la app sin haberlo
+// tocado. ensureUser los guarda enteros al dar de alta, pero los de antes del
+// cifrado pueden no traer todas las claves.
 func defaultPrefs() prefs {
 	return prefs{SummaryOn: true, SummaryAt: "07:45", SummaryAI: true, RemindersOn: true, DefaultMin: 15}
+}
+
+// newUserPrefs son los ajustes con los que empieza una cuenta. La IA, apagada:
+// el correo no sale del servidor hasta que la persona lo pide.
+func newUserPrefs() prefs {
+	p := defaultPrefs()
+	p.SummaryAI = false
+	return p
 }
 
 // fold pasa a minúsculas y quita las tildes, para buscar.
@@ -148,7 +160,7 @@ func etagOf(data string) string {
 func (s store) ensureUser(ctx context.Context, user string) error {
 	var created bool
 	err := s.db.QueryRow(ctx, `INSERT INTO users (username, prefs_sealed) VALUES ($1, $2)
-		ON CONFLICT (username) DO NOTHING RETURNING true`, user, s.box.Seal(sealPrefs, mustJSON(defaultPrefs()))).Scan(&created)
+		ON CONFLICT (username) DO NOTHING RETURNING true`, user, s.box.Seal(sealPrefs, mustJSON(newUserPrefs()))).Scan(&created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -313,10 +325,10 @@ func (s store) putObject(ctx context.Context, collID int64, name string, cal *ic
 	}
 	data, err := encodeCal(cal)
 	if err != nil {
-		return object{}, err
+		return object{}, userCause(err, "el evento no es un iCalendar válido")
 	}
 	if len(data) > 1<<20 {
-		return object{}, errors.New("el evento es demasiado grande")
+		return object{}, userErr("el evento es demasiado grande")
 	}
 	var next *time.Time
 	if t := nextAlarm(cal, now); !t.IsZero() {
@@ -506,10 +518,10 @@ func (s store) putCard(ctx context.Context, collID int64, name string, c vcard.C
 	}
 	data, err := encodeCard(c)
 	if err != nil {
-		return cardRow{}, err
+		return cardRow{}, userCause(err, "el contacto no es un vCard válido")
 	}
 	if len(data) > 2<<20 {
-		return cardRow{}, errors.New("el contacto es demasiado grande")
+		return cardRow{}, userErr("el contacto es demasiado grande")
 	}
 	v := viewContact(0, c)
 	etag := etagOf(data)

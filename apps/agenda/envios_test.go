@@ -469,3 +469,89 @@ func TestBackfillShipments(t *testing.T) {
 	}
 	noPlain(t, pool, "shipments", "Decathlon", "Amazon", "61234567890")
 }
+
+func TestTrustedLink(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://www.correos.es/localizador?n=1":           true,
+		"https://correos.es/localizador":                   true,
+		"https://WWW.SEUR.COM/livetracking/":               true,
+		"https://s.correosexpress.com/SeguimientoSinCP":    true,
+		"https://www.amazon.co.uk/progress-tracker/x":      true,
+		"http://www.correos.es/localizador":                false,
+		"https://correos.es.entrega-pendiente.com/envio":   false,
+		"https://correos.entrega-pendiente.com/envio":      false, // el nombre, como subdominio de otro
+		"https://correos-es.com/envio":                     false,
+		"https://micorreos.es/envio":                       false,
+		"https://www.correos.es@entrega.example/envio":     false,
+		"https://ana@www.correos.es/envio":                 false,
+		"https://www.correos.es:8443/envio":                false,
+		"https://entrega.example/https://www.correos.es/":  false,
+		"https://entrega.example/?u=https://www.seur.com/": false,
+		"https://www.c\u043erreos.es/envio":                false, // con una «о» cirílica
+		"https://entrega.example\\@www.correos.es/envio":   false,
+		"https://www.mrw.com/track":                        false, // no es de MRW
+		"javascript:alert(1)//www.correos.es/":             false,
+		"https://bit.ly/envio":                             false,
+		"":                                                 false,
+	} {
+		if got := trustedLink(u); got != want {
+			t.Errorf("%q: %v, quiero %v", u, got, want)
+		}
+	}
+	if h := linkHost("https://www.c\u043erreos.es/envio"); h != "www.c?rreos.es" {
+		t.Errorf("host con otro alfabeto: %q", h)
+	}
+	for _, c := range carriers {
+		if len(c.Domains) == 0 {
+			t.Errorf("%s no tiene dominios", c.Name)
+		}
+	}
+}
+
+// Una estafa con la forma de un aviso de Correos: sale en la lista, pero su
+// enlace no se convierte en botón ni le llega a Talia.
+var mailPhishing = sampleMail{"Correos", "notificaciones@correos.es", "Tu paquete está retenido en aduana",
+	"Tu envío PQ4C9H0712345670128001K está pendiente de pago de aranceles.\n" +
+		"Paga 1,99 € aquí: https://correos.es.entrega-pendiente.example/seguimiento/pago?envio=PQ4C9H0712345670128001K"}
+
+func TestPhishingLinkIsNotAButton(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	acct := shipmentsSetup(t, svc, "ana", mailPhishing)
+	page := func() string { return ask(t, svc, "ana", "GET", "/envios", nil).Body.String() }
+	body := page()
+	if strings.Contains(body, `href="https://`) || strings.Contains(body, ">Seguimiento</a>") || strings.Contains(body, "/seguimiento/pago") {
+		t.Fatalf("el enlace de la estafa es un botón:\n%s", body)
+	}
+	if !strings.Contains(body, "Enlace sin comprobar en el correo: correos.es.entrega-pendiente.example") {
+		t.Fatalf("no enseña de qué web es:\n%s", body)
+	}
+	l, err := svc.shipments(ctx, "ana", false)
+	if err != nil || len(l) != 1 || l[0].Link != "" {
+		t.Fatalf("para Talia: %+v %v", l, err)
+	}
+
+	// Llega el aviso de verdad, del mismo envío: gana el enlace de Correos, y
+	// otra estafa después no lo cambia.
+	for i, s := range []sampleMail{mailCorreos, mailPhishing} {
+		m := s.msg(monday.Add(time.Duration(i+1) * time.Hour))
+		m.AccountID, m.UID = acct, int64(50+i)
+		if m.ID, err = svc.store.saveMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.store.trackShipment(ctx, "ana", m); err != nil {
+			t.Fatal(err)
+		}
+		body = page()
+		if !strings.Contains(body, `href="https://www.correos.es/`) || !strings.Contains(body, "Seguimiento en www.correos.es") || strings.Contains(body, "entrega-pendiente") {
+			t.Fatalf("correo %d:\n%s", i, body)
+		}
+	}
+
+	// En un mismo correo con los dos enlaces, el del transportista.
+	both := mailPhishing
+	both.body += "\nMás información: https://www.correos.es/localizador"
+	if d, ok := detectShipment(both.msg(monday)); !ok || d.Link != "https://www.correos.es/localizador" {
+		t.Fatalf("elige %q", d.Link)
+	}
+}

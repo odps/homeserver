@@ -143,7 +143,7 @@ func (s store) deleteAccount(ctx context.Context, owner string, id int64) error 
 func (s store) accountSynced(ctx context.Context, a mailAccount, syncErr error) error {
 	msg := ""
 	if syncErr != nil {
-		msg = validText(syncErr.Error())
+		msg = publicError(syncErr) // lo ve la persona, en Ajustes
 	}
 	_, err := s.db.Exec(ctx, `UPDATE mail_accounts SET uidvalidity = $2, last_uid = $3, drafts = $4, secret = $5, error = $6,
 		synced_at = CASE WHEN $6 = '' THEN now() ELSE synced_at END WHERE id = $1`,
@@ -313,7 +313,10 @@ func newMailer(s store, seal *sealer, log *slog.Logger) *mailer {
 	m := &mailer{store: s, seal: seal, log: log, http: &http.Client{Timeout: 30 * time.Second},
 		msAuth: "https://login.microsoftonline.com/consumers"}
 	m.dial = func(a mailAccount) (*imapclient.Client, error) {
-		return imapclient.DialTLS(net.JoinHostPort(a.Host, fmt.Sprint(a.Port)), &imapclient.Options{Dialer: &net.Dialer{Timeout: 30 * time.Second}})
+		if a.Port != imapPort {
+			return nil, userErr(portMessage)
+		}
+		return imapclient.DialTLS(net.JoinHostPort(a.Host, fmt.Sprint(imapPort)), &imapclient.Options{Dialer: outsideDialer(30 * time.Second)})
 	}
 	return m
 }
@@ -336,11 +339,30 @@ func (x xoauth2) Start() (string, []byte, error) {
 // respuesta vacía para dar el NO.
 func (x xoauth2) Next([]byte) ([]byte, error) { return []byte{}, nil }
 
+// noMailServer es el mismo texto falle lo que falle hasta hablar IMAP (el
+// nombre, una dirección de la red local, el puerto cerrado, el certificado o
+// un servidor que no es de correo): no dice qué hay al otro lado.
+const noMailServer = "no se puede conectar con el servidor de correo: comprueba el nombre y que admita IMAP con TLS por el puerto 993"
+
+// loginError distingue un «no» del servidor de correo de una conexión que no
+// ha llegado a hablar IMAP.
+func loginError(err error, refused string) error {
+	var no *imap.Error
+	if errors.As(err, &no) {
+		return userCause(err, refused)
+	}
+	return userCause(err, noMailServer)
+}
+
 // connect abre la sesión IMAP; corta si ctx acaba.
 func (m *mailer) connect(ctx context.Context, a *mailAccount) (*imapclient.Client, error) {
 	c, err := m.dial(*a)
 	if err != nil {
-		return nil, fmt.Errorf("no se puede conectar con %s: %w", a.Host, err)
+		var ue *userError
+		if errors.As(err, &ue) {
+			return nil, err // el puerto
+		}
+		return nil, userCause(err, noMailServer)
 	}
 	context.AfterFunc(ctx, func() { c.Close() })
 	secret, err := m.seal.open(a.Secret)
@@ -360,13 +382,13 @@ func (m *mailer) connect(ctx context.Context, a *mailAccount) (*imapclient.Clien
 		err = c.Authenticate(xoauth2{a.Username, token})
 		if err != nil {
 			c.Close()
-			return nil, fmt.Errorf("Outlook no acepta el acceso: %w", err)
+			return nil, loginError(err, "Outlook no acepta el acceso: vuelve a conectar la cuenta")
 		}
 		return c, nil
 	}
 	if err := c.Login(a.Username, secret).Wait(); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("el servidor no acepta el usuario o la contraseña de aplicación: %w", err)
+		return nil, loginError(err, "el servidor no acepta el usuario o la contraseña de aplicación")
 	}
 	return c, nil
 }
@@ -378,7 +400,7 @@ func (m *mailer) syncAccount(ctx context.Context, a mailAccount) (int, error) {
 	defer cancel()
 	n, err := m.syncInbox(ctx, &a)
 	if serr := m.store.accountSynced(context.WithoutCancel(ctx), a, err); serr != nil {
-		m.log.Error("correo: no se ha guardado hasta dónde se ha leído", "cuenta", a.Address, "err", serr)
+		m.log.Error("correo: no se ha guardado hasta dónde se ha leído", "cuenta", a.ID, "fallo", errKind(serr))
 	}
 	return n, err
 }
@@ -391,7 +413,7 @@ func (m *mailer) syncInbox(ctx context.Context, a *mailAccount) (int, error) {
 	defer c.Close()
 	sel, err := c.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
-		return 0, fmt.Errorf("no se puede abrir la bandeja de entrada: %w", err)
+		return 0, userCause(err, "no se puede abrir la bandeja de entrada")
 	}
 	if int64(sel.UIDValidity) != a.UIDValidity {
 		// Los UID ya no valen: se empieza de cero.
@@ -403,7 +425,7 @@ func (m *mailer) syncInbox(ctx context.Context, a *mailAccount) (int, error) {
 	since := time.Now().AddDate(0, 0, -syncDays)
 	recent, err := c.UIDSearch(&imap.SearchCriteria{Since: since}, nil).Wait()
 	if err != nil {
-		return 0, fmt.Errorf("búsqueda en el buzón: %w", err)
+		return 0, userCause(err, "el servidor de correo no ha respondido a la búsqueda en el buzón")
 	}
 	window := recent.AllUIDs()
 	var fresh []imap.UID
@@ -440,7 +462,7 @@ func (m *mailer) syncInbox(ctx context.Context, a *mailAccount) (int, error) {
 	}
 	if len(window) > 0 {
 		if err := m.refreshFlags(ctx, c, a, window); err != nil {
-			m.log.Warn("correo: leídos", "cuenta", a.Address, "err", err)
+			m.log.Warn("correo: leídos", "cuenta", a.ID, "fallo", errKind(err))
 		}
 	}
 	if a.Drafts == "" {
@@ -454,7 +476,7 @@ func (m *mailer) syncInbox(ctx context.Context, a *mailAccount) (int, error) {
 func (m *mailer) fetchBatch(ctx context.Context, c *imapclient.Client, a *mailAccount, uids []imap.UID) (int, error) {
 	heads, err := c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Flags: true, Envelope: true, RFC822Size: true, InternalDate: true}).Collect()
 	if err != nil {
-		return 0, fmt.Errorf("leer correos: %w", err)
+		return 0, userCause(err, "no se han podido leer los correos del buzón")
 	}
 	var small, big []imap.UID
 	info := map[imap.UID]*imapclient.FetchMessageBuffer{}
@@ -476,7 +498,7 @@ func (m *mailer) fetchBatch(ctx context.Context, c *imapclient.Client, a *mailAc
 		}
 		msgs, err := c.Fetch(imap.UIDSetNum(set.uids...), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{set.sec}}).Collect()
 		if err != nil {
-			return 0, fmt.Errorf("leer correos: %w", err)
+			return 0, userCause(err, "no se han podido leer los correos del buzón")
 		}
 		for _, msg := range msgs {
 			if len(msg.BodySection) > 0 {
@@ -507,7 +529,7 @@ func (m *mailer) fetchBatch(ctx context.Context, c *imapclient.Client, a *mailAc
 		if id != 0 {
 			msg.ID = id
 			if err := m.store.trackShipment(ctx, a.Owner, msg); err != nil {
-				m.log.Warn("envíos", "cuenta", a.Address, "err", err)
+				m.log.Warn("envíos", "cuenta", a.ID, "fallo", errKind(err))
 			}
 		}
 	}
@@ -730,7 +752,7 @@ func composeDraft(a mailAccount, in draftInput, now time.Time) ([]byte, error) {
 		}
 		list, err := mail.ParseAddressList(f.value)
 		if err != nil {
-			return nil, fmt.Errorf("dirección no válida en %s: %q", map[string]string{"To": "para", "Cc": "cc"}[f.name], f.value)
+			return nil, userErr("dirección no válida en %s: %q", map[string]string{"To": "para", "Cc": "cc"}[f.name], f.value)
 		}
 		h.SetAddressList(f.name, list)
 	}
@@ -783,7 +805,7 @@ func (m *mailer) saveDraft(ctx context.Context, a mailAccount, in draftInput) (s
 		a.Drafts = findDrafts(c)
 	}
 	if a.Drafts == "" {
-		return "", errors.New("no encuentro la carpeta de borradores de " + a.Address)
+		return "", userErr("no encuentro la carpeta de borradores de %s", a.Address)
 	}
 	cmd := c.Append(a.Drafts, int64(len(raw)), &imap.AppendOptions{Flags: []imap.Flag{imap.FlagDraft, imap.FlagSeen}, Time: time.Now()})
 	if _, err := cmd.Write(raw); err != nil {
@@ -793,7 +815,7 @@ func (m *mailer) saveDraft(ctx context.Context, a mailAccount, in draftInput) (s
 		return "", err
 	}
 	if _, err := cmd.Wait(); err != nil {
-		return "", fmt.Errorf("el servidor no acepta el borrador: %w", err)
+		return "", userCause(err, "el servidor de correo no acepta el borrador")
 	}
 	m.store.db.Exec(ctx, `UPDATE mail_accounts SET drafts = $2, secret = $3 WHERE id = $1`, a.ID, a.Drafts, a.Secret)
 	c.Logout().Wait()
@@ -820,7 +842,7 @@ const msScope = "offline_access openid email https://outlook.office.com/IMAP.Acc
 // msToken pide un token a Microsoft; devuelve el de acceso y el refresh token.
 func (m *mailer) msToken(ctx context.Context, client string, form url.Values) (string, string, error) {
 	if client == "" {
-		return "", "", errors.New("falta el ID de la app de Microsoft (Ajustes)")
+		return "", "", userErr("falta el ID de la app de Microsoft (Ajustes)")
 	}
 	form.Set("client_id", client)
 	form.Set("scope", msScope)
@@ -850,23 +872,46 @@ func (m *mailer) msPost(ctx context.Context, path string, form url.Values) (msRe
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := m.http.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("Microsoft no responde: %w", err)
+		return out, userCause(err, "Microsoft no responde: inténtalo más tarde")
 	}
 	defer resp.Body.Close()
 	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
 	if out.Error != "" {
-		desc, _, _ := strings.Cut(out.Description, "\r\n")
-		return out, &msError{Code: out.Error, Text: desc}
+		me := &msError{Code: out.Error, AADSTS: aadsts.FindString(out.Description)}
+		return out, userCause(me, me.explain())
 	}
 	if resp.StatusCode != http.StatusOK {
-		return out, fmt.Errorf("Microsoft respondió %s", resp.Status)
+		return out, userCause(&statusError{"Microsoft", resp.StatusCode}, "Microsoft no responde bien: inténtalo más tarde")
 	}
 	return out, nil
 }
 
-type msError struct{ Code, Text string }
+// msError es un error de Microsoft: su código OAuth y el de Azure, sin la
+// descripción (puede llevar la dirección de la cuenta).
+type msError struct{ Code, AADSTS string }
 
-func (e *msError) Error() string { return "Microsoft: " + e.Code + ": " + e.Text }
+var aadsts = regexp.MustCompile(`AADSTS\d{1,9}`)
+
+func (e *msError) Error() string { return "Microsoft: " + e.Code + " " + e.AADSTS }
+
+// explain es el error en palabras; el código de Azure sirve para buscarlo.
+func (e *msError) explain() string {
+	s := "Microsoft no ha aceptado la conexión"
+	switch e.Code {
+	case "invalid_grant":
+		s = "Microsoft ya no acepta el acceso: vuelve a conectar la cuenta"
+	case "invalid_client", "unauthorized_client", "invalid_request", "invalid_scope":
+		s = "Microsoft no acepta la app: revisa el ID, los tipos de cuenta y «Allow public client flows» en Azure"
+	case "authorization_declined", "access_denied":
+		s = "no se ha dado el permiso en la página de Microsoft"
+	case "expired_token", "code_expired":
+		s = "el código ha caducado: vuelve a empezar"
+	}
+	if e.AADSTS != "" {
+		s += " (" + e.AADSTS + ")"
+	}
+	return s
+}
 
 // deviceFlow es una conexión de Outlook en curso: la persona abre la página
 // de Microsoft, escribe el código y autoriza; mientras, aquí se espera.
@@ -897,7 +942,7 @@ func (m *mailer) flow(user string) (deviceFlow, bool) {
 // startOutlook empieza la conexión de una cuenta de Outlook.
 func (m *mailer) startOutlook(ctx context.Context, user, client string) error {
 	if client == "" {
-		return errors.New("primero pon el ID de la app de Microsoft")
+		return userErr("primero pon el ID de la app de Microsoft")
 	}
 	r, err := m.msPost(ctx, "/oauth2/v2.0/devicecode", url.Values{"client_id": {client}, "scope": {msScope}})
 	if err != nil {
@@ -936,7 +981,7 @@ func (m *mailer) waitOutlook(user, client, device string, f *deviceFlow, interva
 			continue
 		}
 		if err != nil {
-			fail(err.Error())
+			fail(explain(m.log, "correo: conectar Outlook", err))
 			return
 		}
 		address := idTokenEmail(tok.IDToken)
@@ -947,12 +992,12 @@ func (m *mailer) waitOutlook(user, client, device string, f *deviceFlow, interva
 		a := mailAccount{Owner: user, Kind: "outlook", Address: address, Host: "outlook.office365.com", Port: 993,
 			Username: address, Secret: m.seal.seal(tok.RefreshToken), OAuthClient: client}
 		if err := m.testLogin(ctx, a); err != nil {
-			fail(err.Error())
+			fail(explain(m.log, "correo: conectar Outlook", err))
 			return
 		}
 		id, err := m.store.addAccount(context.Background(), a)
 		if err != nil {
-			fail(err.Error())
+			fail(explain(m.log, "correo: conectar Outlook", err))
 			return
 		}
 		f.mu.Lock()

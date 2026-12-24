@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -124,7 +123,7 @@ func addMoreTools(server *mcp.Server, svc *service) {
 			}
 			day, err := dayArg(in.Dia, svc.now())
 			if err != nil || in.Dia == "" {
-				return nil, entry{}, errors.New("falta el día (AAAA-MM-DD)")
+				return nil, entry{}, userErr("falta el día (AAAA-MM-DD)")
 			}
 			e, err := svc.skip(ctx, who.User, in.ID, day)
 			return nil, e, err
@@ -146,7 +145,7 @@ func addMoreTools(server *mcp.Server, svc *service) {
 			a, b := "08:00", "22:00"
 			if in.Franja != "" {
 				if _, err := fmt.Sscanf(in.Franja, "%5s-%5s", &a, &b); err != nil {
-					return nil, slotsOut{}, errors.New("franja no válida: usa HH:MM-HH:MM")
+					return nil, slotsOut{}, userErr("franja no válida: usa HH:MM-HH:MM")
 				}
 			}
 			minDur := 30 * time.Minute
@@ -237,13 +236,13 @@ func (s *service) changeSettings(ctx context.Context, owner string, in settingsI
 	}
 	if in.ResumenHora != nil {
 		if _, err := time.Parse("15:04", *in.ResumenHora); err != nil {
-			return errors.New("hora del resumen no válida: usa HH:MM")
+			return userErr("hora del resumen no válida: usa HH:MM")
 		}
 		p.SummaryAt = *in.ResumenHora
 	}
 	if in.AvisoPorDefecto != nil {
 		if *in.AvisoPorDefecto < 0 || *in.AvisoPorDefecto > 7*24*60 {
-			return errors.New("el aviso por defecto va de 0 a 10080 minutos")
+			return userErr("el aviso por defecto va de 0 a 10080 minutos")
 		}
 		p.DefaultMin = *in.AvisoPorDefecto
 	}
@@ -257,14 +256,14 @@ func (s *service) changeSettings(ctx context.Context, owner string, in settingsI
 	}
 	for name, on := range in.ResumenApps {
 		if !slices.ContainsFunc(s.extras, func(e extra) bool { return e.Name == name }) {
-			return errors.New("sección del resumen desconocida: " + name)
+			return userErr("sección del resumen desconocida: %s", name)
 		}
 		p.setExtra(name, on)
 	}
 	if in.CiudadTiempo != nil {
 		// El nombre va a Open-Meteo cada mañana: una dirección, no.
 		if !onlyCity(*in.CiudadTiempo) {
-			return errors.New("ciudad_tiempo es solo el nombre de la localidad («Madrid»), sin dirección, código postal ni comas")
+			return userErr("ciudad_tiempo es solo el nombre de la localidad («Madrid»), sin dirección, código postal ni comas")
 		}
 		p.WeatherCity = strings.TrimSpace(*in.CiudadTiempo)
 	}

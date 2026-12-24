@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"maps"
 	"net/url"
 	"slices"
@@ -243,7 +242,7 @@ func applyContact(c vcard.Card, in contactInput, now time.Time) error {
 	if in.Name != nil {
 		name := oneSpace(*in.Name)
 		if name == "" {
-			return errors.New("falta el nombre")
+			return userErr("falta el nombre")
 		}
 		// El nombre por partes (segundo nombre, tratamiento) solo se rehace si
 		// ha cambiado.
@@ -260,7 +259,7 @@ func applyContact(c vcard.Card, in contactInput, now time.Time) error {
 		}
 	}
 	if strings.TrimSpace(c.Value(vcard.FieldFormattedName)) == "" {
-		return errors.New("falta el nombre")
+		return userErr("falta el nombre")
 	}
 	set := func(field string, v *string, shown string) {
 		if v == nil {
@@ -276,7 +275,7 @@ func applyContact(c vcard.Card, in contactInput, now time.Time) error {
 	if in.Birthday != nil && strings.TrimSpace(*in.Birthday) != cur.Birthday {
 		b := normalBirthday(*in.Birthday)
 		if strings.TrimSpace(*in.Birthday) != "" && b == "" {
-			return errors.New("cumpleaños no válido: usa 1990-05-17 o --05-17")
+			return userErr("cumpleaños no válido: usa 1990-05-17 o --05-17")
 		}
 		if b == "" {
 			delete(c, vcard.FieldBirthday)
