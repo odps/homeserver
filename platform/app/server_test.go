@@ -11,11 +11,41 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// logBuffer guarda el log para leerlo mientras el servidor sigue escribiendo:
+// lo que se registra tras cortar una respuesta llega cuando el cliente ya sigue.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// waitFor espera a que el log contenga text.
+func (b *logBuffer) waitFor(t *testing.T, text string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(b.String(), text); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no se registra %q: %s", text, b.String())
+		}
+	}
+}
 
 // serve arranca el servidor común con los mismos envoltorios que run.
 func serve(t *testing.T, log *slog.Logger, mux *http.ServeMux) string {
@@ -57,7 +87,7 @@ func TestServerLimits(t *testing.T) {
 }
 
 func TestRecover(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logBuffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /cosa/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -109,16 +139,16 @@ func TestRecover(t *testing.T) {
 	if _, _, _, err := get("/medias"); err == nil {
 		t.Error("respuesta a medias dada por buena")
 	}
+	buf.waitFor(t, "GET /medias")
 	// ErrAbortHandler sigue cortando la conexión, sin registrarse.
-	buf.Reset()
 	if code, _, _, err := get("/corta"); err == nil {
 		t.Errorf("ErrAbortHandler tragado: %d", code)
 	}
-	if buf.Len() > 0 {
-		t.Errorf("ErrAbortHandler registrado: %s", buf.String())
-	}
 	if code, body, _, err := get("/bien"); err != nil || code != 200 || body != "bien" {
 		t.Fatalf("el servidor no sigue: %d %q %v", code, body, err)
+	}
+	if strings.Contains(buf.String(), "/corta") {
+		t.Errorf("ErrAbortHandler registrado: %s", buf.String())
 	}
 }
 
@@ -147,7 +177,7 @@ func TestRecoverKeepsSendfile(t *testing.T) {
 // El SDK ejecuta las tools en otra goroutine: sin recoverMCP, este test no
 // falla, se cae entero.
 func TestRecoverMCP(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logBuffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	server := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "test"}, nil)
 	type in struct {
@@ -194,7 +224,7 @@ func TestHealthHidesError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	var buf bytes.Buffer
+	var buf logBuffer
 	h := health("x", pool, slog.New(slog.NewTextHandler(&buf, nil)))
 	for range 2 {
 		rec := httptest.NewRecorder()
