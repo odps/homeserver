@@ -27,7 +27,9 @@ if [ ! -f "$pgdata/PG_VERSION" ]; then
 
 	# homeserver: ajustes para ~1,4 GB de RAM libre (benchmarks del 31-10-2026)
 	listen_addresses = '127.0.0.1'
-	max_connections = 30
+	# Las apps suman 32 como mucho (platform/app), más Dossier y el updater. En una
+	# instalación que ya existe lo cambia ajustar-postgres.sh.
+	max_connections = 40
 	shared_buffers = 32MB
 	work_mem = 2MB
 	maintenance_work_mem = 16MB

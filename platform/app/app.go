@@ -23,9 +23,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // la hora de Madrid en todas las apps, aunque el sistema no tenga zonas
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -45,6 +46,11 @@ type App struct {
 	Steps map[int]db.Step
 	// Setup registra las rutas HTTP y las tools MCP.
 	Setup func(*Env) error
+	// MaxConns son las conexiones a PostgreSQL que puede tener a la vez; 0, las
+	// de casi todas (defaultMaxConns). Pedir más solo si de verdad tiene muchas
+	// consultas simultáneas: la suma de todas no puede pasar de max_connections
+	// (deploy/termux/bootstrap.sh).
+	MaxConns int32
 }
 
 // Env es lo que recibe Setup.
@@ -84,7 +90,7 @@ func run(a App, log *slog.Logger) error {
 	}
 	proxyKey = key
 
-	pool, err := Connect(ctx, dsn, a.Name)
+	pool, err := connect(ctx, dsn, a.Name, a.MaxConns)
 	if err != nil {
 		return err
 	}
@@ -121,7 +127,7 @@ func run(a App, log *slog.Logger) error {
 // la clave de la pasarela y la red para los pánicos.
 func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
 	e.MCP.AddReceivingMiddleware(recoverMCP(e.Log)) // tras Setup: por fuera de todo
-	e.Mux.HandleFunc("GET /health", health(name, e.DB, e.Log))
+	e.Mux.HandleFunc("GET /health", health(name, e.DB.Ping, time.Now, e.Log))
 	e.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return e.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -129,35 +135,99 @@ func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
 	return guard(key, mode, recoverPanics(e.Log, e.Mux))
 }
 
+const (
+	// defaultMaxConns: son 15 procesos contra un solo PostgreSQL. Con dos, quien
+	// tenga una abierta (una transacción, o las filas de una consulta a medio
+	// leer) no puede pedir otra al pool: bastan dos peticiones así para que la
+	// app se quede bloqueada. Dentro de una transacción se usa siempre el tx.
+	defaultMaxConns = 2
+	// maxConnIdleTime: cada conexión abierta es un proceso de PostgreSQL. Las
+	// que no se usan se cierran (el pool lo mira una vez por minuto).
+	maxConnIdleTime = 2 * time.Minute
+	// maxConnLifetime renueva también las que siempre están ocupadas: el
+	// proceso del servidor engorda con el uso.
+	maxConnLifetime = 30 * time.Minute
+
+	// Límites de cada consulta, en milisegundos. Las migraciones los quitan
+	// mientras duran (db.MigrateSteps). Un trabajo que necesite más lo dice en
+	// su transacción, con SET LOCAL statement_timeout.
+	statementTimeout = "30000"
+	lockTimeout      = "5000" // esperando a otra transacción
+)
+
 // Connect abre un pool pequeño con search_path apuntando al schema de la app.
 func Connect(ctx context.Context, dsn, schema string) (*pgxpool.Pool, error) {
+	return connect(ctx, dsn, schema, 0)
+}
+
+func connect(ctx context.Context, dsn, schema string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("DATABASE_URL: %w", err)
 	}
-	cfg.MaxConns = 4
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	cfg.ConnConfig.RuntimeParams["application_name"] = schema
+	cfg.MaxConns = defaultMaxConns
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
+	}
+	cfg.MinConns, cfg.MinIdleConns = 0, 0
+	cfg.MaxConnIdleTime = maxConnIdleTime
+	cfg.MaxConnLifetime = maxConnLifetime
+	params := cfg.ConnConfig.RuntimeParams
+	params["search_path"] = schema
+	params["application_name"] = schema
+	params["statement_timeout"] = statementTimeout
+	params["lock_timeout"] = lockTimeout
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
+
+// healthEvery es cada cuánto pregunta /health a la base de verdad mientras
+// responda. La pasarela lo pide cada minuto: preguntando cada vez, ninguna app
+// llegaría a cerrar su conexión (maxConnIdleTime).
+const healthEvery = 5 * time.Minute
 
 // health responde sin identidad, así que no dice por qué falla la base (el
 // error de pgx lleva el usuario, la base y la dirección): eso va al log, una vez
 // por caída, porque la pasarela pregunta cada poco.
-func health(name string, pool *pgxpool.Pool, log *slog.Logger) http.HandlerFunc {
-	var down atomic.Bool
-	return func(w http.ResponseWriter, r *http.Request) {
+//
+// La primera vez pregunta siempre, y mientras la base no responda, también: así
+// la comprobación del updater tras desplegar es de verdad y la recuperación se
+// ve enseguida.
+func health(name string, ping func(context.Context) error, now func() time.Time, log *slog.Logger) http.HandlerFunc {
+	var mu sync.Mutex
+	var okAt time.Time // última vez que respondió; cero, nunca o desde que falla
+	var down bool
+	check := func(r *http.Request) bool {
+		mu.Lock()
+		recent := !okAt.IsZero() && now().Sub(okAt) < healthEvery
+		mu.Unlock()
+		if recent {
+			return true
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		status, dbState := http.StatusOK, "ok"
-		if err := pool.Ping(ctx); err != nil {
-			status, dbState = http.StatusServiceUnavailable, "no responde"
-			// Si es el cliente el que se ha ido, no dice nada de la base.
-			if r.Context().Err() == nil && !down.Swap(true) {
+		err := ping(ctx) // fuera del candado: con la base colgada tarda
+		mu.Lock()
+		defer mu.Unlock()
+		if err == nil {
+			if down {
+				log.Info("la base de datos vuelve a responder")
+			}
+			okAt, down = now(), false
+			return true
+		}
+		// Si es el cliente el que se ha ido, no dice nada de la base.
+		if r.Context().Err() == nil {
+			if !down {
 				log.Error("la base de datos no responde", "err", err)
 			}
-		} else if down.Swap(false) {
-			log.Info("la base de datos vuelve a responder")
+			okAt, down = time.Time{}, true
+		}
+		return false
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		status, dbState := http.StatusOK, "ok"
+		if !check(r) {
+			status, dbState = http.StatusServiceUnavailable, "no responde"
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

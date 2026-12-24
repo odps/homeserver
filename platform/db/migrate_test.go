@@ -102,3 +102,32 @@ func TestMigrateSteps(t *testing.T) {
 		t.Fatal("quería un error por un paso sin fichero")
 	}
 }
+
+// Los límites de las consultas de cada día (platform/app) no valen para una
+// migración, que puede cifrar una tabla entera, y vuelven al terminar.
+func TestMigrateWithoutTimeouts(t *testing.T) {
+	ctx := context.Background()
+	schema, pool := dbtest.Schema(t)
+	const q = "SELECT current_setting('statement_timeout') || ' ' || current_setting('lock_timeout')"
+	files := fstest.MapFS{"m/001_t.sql": {Data: []byte("CREATE TABLE t AS " + q + " AS limits")}}
+	var during, inSQL string
+	steps := map[int]db.Step{1: {Run: func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, q).Scan(&during)
+	}}}
+	if err := db.MigrateSteps(ctx, pool, schema, files, "m", steps); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT limits FROM t").Scan(&inSQL); err != nil {
+		t.Fatal(err)
+	}
+	if during != "0 0" || inSQL != "0 0" {
+		t.Errorf("límites durante la migración: %q en el SQL, %q en el paso", inSQL, during)
+	}
+	if n := pool.Stat().TotalConns(); n != 1 {
+		t.Fatalf("%d conexiones: la que se mira no es la de la migración", n)
+	}
+	var after string
+	if err := pool.QueryRow(ctx, q).Scan(&after); err != nil || after != "30s 5s" {
+		t.Errorf("límites después: %q (%v)", after, err)
+	}
+}

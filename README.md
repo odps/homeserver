@@ -22,6 +22,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se reinician y comprueban en cada despliegue |
 | `deploy/build.sh` | Compilación para android/arm64, linux/arm64 y linux/amd64 |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
+| `deploy/termux/ajustar-postgres.sh` | Sube `max_connections` a 40 en una instalación anterior (reinicia PostgreSQL). Se prueba con `ajustar-postgres_test.sh`, que necesita Docker |
 
 ## Añadir una app
 
@@ -34,6 +35,14 @@ Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json
 Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
 
 Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia el binario, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`.
+
+### Conexiones a la base de datos
+
+Cada app tiene 2 conexiones como mucho y cierra las que no usa en unos 2 minutos (`platform/app`). Si una necesita más de verdad, se pide con `MaxConns` en `app.App`; la suma de todas, más Dossier y el updater, tiene que caber en `max_connections` (40). Mientras una transacción o las filas de una consulta están abiertas no se puede usar el pool: se usa el `tx`, o se leen antes todas las filas. Con 2 conexiones, dos peticiones que lo hagan a la vez dejan la app bloqueada.
+
+Cada consulta se corta a los 30 s, y a los 5 s si espera a otra transacción. Las migraciones no tienen límite; un trabajo que necesite más lo dice en su transacción (`SET LOCAL statement_timeout`).
+
+`/health` pregunta a la base la primera vez, luego cada 5 minutos mientras responda, y en cada petición si ha dejado de responder.
 
 ### Reinicio y vuelta atrás
 

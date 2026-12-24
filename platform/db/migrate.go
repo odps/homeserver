@@ -55,6 +55,14 @@ func MigrateSteps(ctx context.Context, pool *pgxpool.Pool, schema string, files 
 	}
 	defer conn.Release()
 
+	// Una migración tarda lo que tarde (cifrar una tabla entera, VACUUM FULL) y
+	// espera a lo que haga falta: los límites del pool (platform/app) son para
+	// las consultas de cada día. Al acabar, la conexión vuelve a tenerlos.
+	if _, err := conn.Exec(ctx, "SET statement_timeout = 0; SET lock_timeout = 0"); err != nil {
+		return err
+	}
+	defer conn.Exec(context.Background(), "RESET statement_timeout; RESET lock_timeout")
+
 	// Evita que dos instancias migren a la vez.
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1))", schema); err != nil {
 		return err
