@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-vcard"
@@ -459,6 +460,28 @@ func truncate(s string, n int) string {
 	return s
 }
 
+// truncateWhole es truncate para lo que va a la IA: corta entre palabras y no
+// deja cifras al final. Quien oculta los datos personales después no reconoce
+// medio teléfono, medio IBAN ni medio correo.
+func truncateWhole(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	cut := string(r[:n])
+	if !unicode.IsSpace(r[n]) {
+		cut = cut[:strings.LastIndexFunc(cut, unicode.IsSpace)+1]
+	}
+	for {
+		cut = strings.TrimRightFunc(cut, unicode.IsSpace)
+		i := strings.LastIndexFunc(cut, unicode.IsSpace) + 1
+		if !strings.ContainsFunc(cut[i:], unicode.IsDigit) {
+			return cut + "…"
+		}
+		cut = cut[:i]
+	}
+}
+
 // summary es el resumen del día: agenda, tareas, cumpleaños y correo.
 func (s *service) summary(ctx context.Context, owner string, now time.Time, withAI bool) (string, error) {
 	return s.buildSummary(ctx, owner, now, withAI, false)
@@ -819,7 +842,7 @@ func mailPrompt(mails []message) string {
 			kind += " (" + m.Reason + ")"
 		}
 		fmt.Fprintf(&b, "--- Correo %d\nDe: %s <%s>\nAsunto: %s\nFecha: %s\nTipo: %s\n\n%s\n\n", i+1, m.FromName, m.FromAddr,
-			m.Subject, m.Date.In(madrid).Format("02/01 15:04"), kind, truncate(m.Body, 2000))
+			m.Subject, m.Date.In(madrid).Format("02/01 15:04"), kind, truncateWhole(m.Body, 2000))
 	}
 	return b.String()
 }

@@ -371,7 +371,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			counts, _ := svc.store.countMessages(ctx, who.User, q)
 			for i := range l {
-				l[i].Body = truncate(l[i].Body, 300)
+				l[i].Body = truncateWhole(l[i].Body, 300)
 			}
 			accts, _ := svc.store.accounts(ctx, who.User)
 			out := mailListOut{Correos: l, Cuentas: []string{}}
