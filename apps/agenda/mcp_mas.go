@@ -262,6 +262,10 @@ func (s *service) changeSettings(ctx context.Context, owner string, in settingsI
 		p.setExtra(name, on)
 	}
 	if in.CiudadTiempo != nil {
+		// El nombre va a Open-Meteo cada mañana: una dirección, no.
+		if !onlyCity(*in.CiudadTiempo) {
+			return errors.New("ciudad_tiempo es solo el nombre de la localidad («Madrid»), sin dirección, código postal ni comas")
+		}
 		p.WeatherCity = strings.TrimSpace(*in.CiudadTiempo)
 	}
 	if in.Casa != nil {

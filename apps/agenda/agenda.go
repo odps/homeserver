@@ -798,12 +798,13 @@ func (s *service) weather(ctx context.Context, owner string) (place string, day 
 	defer cancel()
 	lat, lon, label, err := s.geo.City(wctx, city)
 	if err != nil {
-		s.log.Warn("tiempo", "err", err)
+		// El error lleva la ciudad (también el de red, en la dirección).
+		s.log.Warn("tiempo: no se ha podido buscar la ciudad", "tipo", fmt.Sprintf("%T", err))
 		return "", day, false
 	}
 	f, err := s.geo.Weather(wctx, lat, lon, 1)
 	if err != nil || len(f.Days) == 0 {
-		s.log.Warn("tiempo", "err", err)
+		s.log.Warn("tiempo: sin previsión", "tipo", fmt.Sprintf("%T", err))
 		return "", day, false
 	}
 	return label, f.Days[0], true

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +56,41 @@ func TestWeatherInSummary(t *testing.T) {
 	if asked != "Sevilla" {
 		t.Fatalf("la ciudad elegida manda: %q", asked)
 	}
+	// Una dirección no entra como ciudad; si ya estaba guardada (o la escriben
+	// en la web), tampoco sale.
+	for _, addr := range []string{"Calle Pez 3, 28013 Madrid", "Calle Pez 3", "Calle Pez, Madrid"} {
+		if err := svc.changeSettings(ctx, "ana", settingsIn{CiudadTiempo: &addr}); err == nil {
+			t.Errorf("acepta %q como ciudad", addr)
+		}
+	}
+	p, _ = svc.store.prefs(ctx, "ana")
+	p.WeatherCity = "Calle Pez 3, 28013 Madrid"
+	svc.store.savePrefs(ctx, "ana", p)
+	svc.summary(ctx, "ana", day, false)
+	if asked != "Madrid" {
+		t.Fatalf("a Open-Meteo sale %q", asked)
+	}
+}
+
+// El fallo del tiempo no deja en el registro dónde está la persona.
+func TestWeatherErrorWithoutCity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) }))
+	svc := newTestService(t)
+	svc.geo = geo.New()
+	svc.geo.Meteo, svc.geo.Geocoding = srv.URL, srv.URL
+	var logged bytes.Buffer
+	svc.log = slog.New(slog.NewTextHandler(&logged, nil))
+	ctx := context.Background()
+	svc.store.ensureUser(ctx, "ana")
+	if err := svc.changeSettings(ctx, "ana", settingsIn{CiudadTiempo: ptr("Villainventada")}); err != nil {
+		t.Fatal(err)
+	}
+	svc.weather(ctx, "ana") // no la encuentra
+	srv.Close()
+	svc.weather(ctx, "ana") // sin red: el error lleva la dirección pedida
+	if s := logged.String(); strings.Count(s, "tiempo") != 2 || strings.Contains(s, "Villainventada") {
+		t.Fatalf("registro: %s", s)
+	}
 }
 
 // La ciudad del tiempo sale de la dirección sin el código postal, sin «CP»
@@ -74,7 +111,16 @@ func TestWeatherCityFromHome(t *testing.T) {
 			t.Errorf("%q → %q, quería %q", home, got, want)
 		}
 	}
-	if got := (prefs{Home: "Calle Falsa 1, CP", WeatherCity: "Valencia"}).weatherCity(); got != "Valencia" {
-		t.Fatalf("elegida: %q", got)
+	for city, want := range map[string]string{
+		"Valencia":                      "Valencia",
+		" Alcalá de Henares ":           "Alcalá de Henares",
+		"Madrid, España":                "Madrid",
+		"Calle Falsa 1, 46001 Valencia": "Valencia",
+		"Calle Falsa 1":                 "Sevilla", // no se sabe: la de casa
+		"Calle Falsa, 46001":            "Sevilla",
+	} {
+		if got := (prefs{Home: "Calle Otra 2, Sevilla", WeatherCity: city}).weatherCity(); got != want {
+			t.Errorf("elegida %q → %q, quería %q", city, got, want)
+		}
 	}
 }

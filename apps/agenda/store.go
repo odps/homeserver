@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-vcard"
@@ -65,18 +66,37 @@ type prefs struct {
 
 // weatherCity es la ciudad del tiempo: la elegida o la última parte de la
 // dirección de casa sin números («Calle Mayor 3, 28013 Madrid» → «Madrid»).
-// A Open-Meteo solo va este nombre, nunca la dirección.
+// A Open-Meteo solo va este nombre, nunca la dirección: si en la elegida han
+// escrito una, también se saca de ella la localidad.
 func (p prefs) weatherCity() string {
-	if c := strings.TrimSpace(p.WeatherCity); c != "" {
+	c := strings.TrimSpace(p.WeatherCity)
+	if c != "" && onlyCity(c) {
 		return c
 	}
-	parts := strings.Split(p.Home, ",")
-	if len(parts) < 2 {
-		return ""
+	if c = cityOf(c); c != "" {
+		return c
 	}
-	// De atrás adelante (sin la calle): la primera parte que, sin números,
-	// sin «CP» y sin el país, aún diga algo.
-	for i := len(parts) - 1; i >= 1; i-- {
+	return cityOf(p.Home)
+}
+
+// onlyCity dice si un texto puede ser el nombre de una localidad y no una
+// dirección.
+func onlyCity(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r == ',' || unicode.IsDigit(r) })
+}
+
+// cityOf saca la localidad de una dirección.
+func cityOf(addr string) string {
+	parts := strings.Split(addr, ",")
+	// La primera parte es la calle, salvo que no haya ningún número («Madrid,
+	// España»).
+	first := 1
+	if !strings.ContainsFunc(addr, unicode.IsDigit) && len(parts) > 1 {
+		first = 0
+	}
+	// De atrás adelante: la primera parte que, sin números, sin «CP» y sin el
+	// país, aún diga algo.
+	for i := len(parts) - 1; i >= first; i-- {
 		if c := cityPart(parts[i]); c != "" {
 			return c
 		}
