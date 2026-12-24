@@ -2,9 +2,42 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// Con esta variable, el propio test hace de programa de voz que falla y repite
+// lo que se le pide leer, como el de verdad.
+const vozFalla = "TEST_VOZ_FALLA"
+
+func init() {
+	if os.Getenv(vozFalla) != "" {
+		fmt.Println(os.Args)
+		os.Exit(1)
+	}
+}
+
+// El error de la voz va al registro: sin el texto leído.
+func TestVoiceErrorWithoutText(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, f := range []string{"tokens.txt", "voz.onnx"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(vozFalla, "1")
+	_, err = speaker{bin: bin, ffmpeg: bin, voiceDir: dir, tmp: t.TempDir()}.say(context.Background(), "cita con Lucía")
+	if err == nil || !strings.Contains(err.Error(), "la voz ha fallado") || strings.Contains(err.Error(), "Lucía") {
+		t.Fatalf("error: %v", err)
+	}
+}
 
 func TestSpeechText(t *testing.T) {
 	text, cut := speechText("📅 HOY\n• 09:00 · Dentista\n• 18:00 · Cena 🔁\nMapa: https://www.google.com/maps/search/?api=1&query=x")

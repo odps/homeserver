@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +26,7 @@ var (
 	// los datos dentro.
 	reDigits = regexp.MustCompile(`[+(]*\d(?:[ \x{a0}\x{202f}.()-]{0,2}\d)*`)
 	reNumber = regexp.MustCompile(`\d+`)
+	reISIN   = regexp.MustCompile(`(?i)\b[A-Z]{2}[A-Z0-9]{9}\d\b`)
 
 	// reHidden es una etiqueta como las que pone tag(): la pista solo lleva
 	// letras. Lo que no sea exactamente así no se da por oculto: un correo
@@ -149,6 +151,37 @@ func replaceDigits(s string, whole func(string) bool, at func(string, [][]int) i
 		b.WriteString(m[last:])
 		return b.String()
 	})
+}
+
+// outsideISIN aplica f a lo que no son ISIN (el código de una acción o un
+// fondo): las cifras de «DE0007164600» parecen un teléfono con prefijo 00.
+func outsideISIN(s string, f func(string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range reISIN.FindAllStringIndex(s, -1) {
+		if !validISIN(s[m[0]:m[1]]) {
+			continue
+		}
+		b.WriteString(f(s[last:m[0]]))
+		b.WriteString(s[m[0]:m[1]])
+		last = m[1]
+	}
+	b.WriteString(f(s[last:]))
+	return b.String()
+}
+
+// validISIN comprueba la cifra de control: Luhn con las letras pasadas a
+// números (A = 10… Z = 35).
+func validISIN(m string) bool {
+	var d []byte
+	for _, r := range strings.ToUpper(m) {
+		if r >= 'A' {
+			d = strconv.AppendInt(d, int64(r-'A'+10), 10)
+		} else {
+			d = append(d, byte(r))
+		}
+	}
+	return luhnSum(string(d))%10 == 0
 }
 
 // replaceIBAN cambia por tag los IBAN de s. La expresión se lleva también las

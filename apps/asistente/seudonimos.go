@@ -233,7 +233,9 @@ func (p *pseudonyms) hideText(ctx context.Context, s string) string {
 	s = outsideTags(s, func(s string) string { return replaceDigits(s, luhn, cardAt, tag("TARJETA")) })
 	match(reDNI, "DNI", validDNI)
 	match(rePlate, "MATRICULA", nil)
-	return outsideTags(s, func(s string) string { return replaceDigits(s, phoneLike, phoneAt, tag("TEL")) })
+	return outsideTags(s, func(s string) string {
+		return outsideISIN(s, func(s string) string { return replaceDigits(s, phoneLike, phoneAt, tag("TEL")) })
+	})
 }
 
 func digits(s string) string {
@@ -264,6 +266,11 @@ func luhn(m string) bool {
 	if len(d) < 13 || len(d) > 19 {
 		return false
 	}
+	return luhnSum(d)%10 == 0
+}
+
+// luhnSum es la suma de control de una tira de cifras.
+func luhnSum(d string) int {
 	sum := 0
 	for i := len(d) - 1; i >= 0; i-- {
 		n := int(d[i] - '0')
@@ -274,7 +281,7 @@ func luhn(m string) bool {
 		}
 		sum += n
 	}
-	return sum%10 == 0
+	return sum
 }
 
 func validIBAN(m string) bool {

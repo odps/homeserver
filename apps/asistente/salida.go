@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +28,23 @@ var outsideTools = map[string]bool{
 	"search_jobs": true, "get_posting": true, // Dossier: portales de empleo
 }
 
+// outsideFields son los argumentos que una herramienta de la persona guarda y
+// su app manda fuera después (la ciudad del tiempo, un activo que se busca en
+// CoinGecko): el resto de la llamada sí puede llevar datos reales.
+var outsideFields = map[string][]string{
+	"agenda_ajustes_cambiar":            {"ciudad_tiempo"}, // Open-Meteo, cada mañana
+	"cartera_apuntar":                   {"activo"},        // la fuente de precios
+	"cartera_seguimiento":               {"anadir"},
+	"dossier_agent_search_save":         {"keywords", "place", "country"}, // portales de empleo, cada día
+	"dossier_notification_channel_save": {"server", "topic"},              // ntfy
+	"noticias_ajustes_cambiar":          {"anadir_subforos"},              // Reddit
+}
+
+// isOutside no mira mayúsculas: una app puede leer igual «Place» que «place».
+func isOutside(tool, field string) bool {
+	return slices.ContainsFunc(outsideFields[tool], func(f string) bool { return strings.EqualFold(f, field) })
+}
+
 // maxToolResult es lo que se le da al modelo del resultado de una herramienta.
 const maxToolResult = 12000
 
@@ -38,7 +57,7 @@ const refusedLabel = "No se ha llamado: esta herramienta manda lo que le pasas f
 // los campos y un dato a medias no se reconoce.
 func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) string {
 	t := tools[call.Function.Name]
-	if p.leaks(ctx, call.Function.Arguments, t.reveal) {
+	if p.leaks(ctx, call.Function.Name, call.Function.Arguments, t.reveal) {
 		a.log.Warn("herramienta rechazada: llevaba datos personales fuera", "nombre", call.Function.Name)
 		return toJSON(map[string]string{"error": refusedLabel})
 	}
@@ -58,25 +77,25 @@ func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCa
 var reURLField = regexp.MustCompile(`(?i)(?:^|_)(?:url|uri|enlace|link|webhook|feed)$`)
 
 // leaks dice si unos argumentos sacarían un dato personal del servidor. En una
-// herramienta de la persona (own) solo puede pasar por una dirección con una
-// etiqueta dentro: la app la abriría con el dato puesto.
-func (p *pseudonyms) leaks(ctx context.Context, args string, own bool) bool {
+// herramienta de la persona (own) solo puede pasar por sus outsideFields o por
+// una dirección con una etiqueta dentro: la app la abriría con el dato puesto.
+func (p *pseudonyms) leaks(ctx context.Context, name, args string, own bool) bool {
 	vals, ok := decodeJSON(args)
 	if !ok {
 		return false // no es JSON: la herramienta no se ejecuta
 	}
-	var walk func(v any, field string) bool
-	walk = func(v any, field string) bool {
+	var walk func(v any, field string, own bool) bool
+	walk = func(v any, field string, own bool) bool {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, val := range x {
-				if (!own && p.personal(ctx, k)) || walk(val, k) {
+				if (!own && p.personal(ctx, k)) || walk(val, k, own && !isOutside(name, k)) {
 					return true
 				}
 			}
 		case []any:
 			for _, val := range x {
-				if walk(val, field) {
+				if walk(val, field, own) {
 					return true
 				}
 			}
@@ -92,7 +111,7 @@ func (p *pseudonyms) leaks(ctx context.Context, args string, own bool) bool {
 		return false
 	}
 	for _, v := range vals {
-		if walk(v, "") {
+		if walk(v, "", own) {
 			return true
 		}
 	}
@@ -102,17 +121,28 @@ func (p *pseudonyms) leaks(ctx context.Context, args string, own bool) bool {
 // personal dice si un texto lleva una etiqueta o un dato que se ocultaría (el
 // modelo puede haberlo leído en una foto), también codificado en una dirección.
 func (p *pseudonyms) personal(ctx context.Context, s string) bool {
-	for range 3 {
+	for range 10 {
 		if p.hasLabel(ctx, s) || p.hideText(ctx, s) != s {
 			return true
 		}
-		u, err := url.QueryUnescape(s)
-		if err != nil || u == s {
+		u := unescape(s)
+		if u == s {
 			return false
 		}
 		s = u
 	}
-	return false
+	return true // nadie codifica tantas veces una dirección normal
+}
+
+var reEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+
+// unescape es url.QueryUnescape sin rendirse ante un «%» suelto: uno en
+// cualquier sitio de la dirección dejaría sin mirar todo lo demás.
+func unescape(s string) string {
+	return reEscape.ReplaceAllStringFunc(strings.ReplaceAll(s, "+", " "), func(m string) string {
+		b, _ := hex.DecodeString(m[1:])
+		return string(b)
+	})
 }
 
 // hasLabel dice si un texto lleva una etiqueta. Sin comillas tiene que ser una

@@ -96,6 +96,11 @@ func TestLabelsStayInside(t *testing.T) {
 		{"sitios cerca", "lugares_cerca", `{"que":"«DIR_1:Madrid»"}`, true},
 		{"el tiempo", "tiempo", `{"lugar":"«DIR_1:Madrid»"}`, true},
 		{"parada", "bus_llegadas", `{"parada":"«TEL_1»"}`, true},
+		{"codificada tres veces", "web_leer", toJSON(map[string]string{"url": srv.URL + "/?t=" + url.QueryEscape(url.QueryEscape(url.QueryEscape("«TEL_1»")))}), true},
+		{"con un % suelto detrás", "web_leer", toJSON(map[string]string{"url": srv.URL + "/?d=" + url.QueryEscape(fakeAddr) + "&p=100%"}), true},
+		{"con un % suelto delante", "web_leer", toJSON(map[string]string{"url": srv.URL + "/?p=100%&d=%36%31%32345678"}), true},
+		{"% suelto sin datos", "web_leer", toJSON(map[string]string{"url": srv.URL + "/?p=100%&d=%36%31+hola"}), false},
+		{"un ISIN", "web_buscar", `{"consulta":"dividendo de DE0007164600 y IE0032126645"}`, false},
 		{"normal", "web_leer", toJSON(map[string]string{"url": srv.URL + "/hotel_1/DOC_77.html?dia=2026-12-24"}), false},
 		{"búsqueda normal", "web_buscar", `{"consulta":"farmacias de guardia en Madrid 24/12/2026"}`, false},
 	} {
@@ -133,6 +138,20 @@ func TestRevealOnlyForOwnApps(t *testing.T) {
 		{"leer_guardar", `{"url":"https://x.es/?t=«TEL_1»"}`, ""},
 		{"noticias_interes_anadir", `{"nombre":"x","busqueda":"«DIR_1:Madrid»"}`, ""},
 		{"leer_guardar", `{"url":"https://x.es/articulo"}`, `{"url":"https://x.es/articulo"}`},
+		{"cartera_precio", `{"consulta":"«TEL_1»"}`, ""},
+		{"cartera_precio", `{"consulta":"FR0000120271"}`, `{"consulta":"FR0000120271"}`},
+		// Lo que la app guarda y manda fuera después; el resto de la llamada, no.
+		{"agenda_ajustes_cambiar", `{"ciudad_tiempo":"«DIR_1:Madrid»"}`, ""},
+		{"agenda_ajustes_cambiar", toJSON(map[string]string{"ciudad_tiempo": fakeAddr}), ""},
+		{"agenda_ajustes_cambiar", `{"casa":"«DIR_1:Madrid»","ciudad_tiempo":"Madrid"}`, `{"casa":"` + fakeAddr + `","ciudad_tiempo":"Madrid"}`},
+		{"dossier_agent_search_save", `{"keywords":"diseño","place":"«DIR_1:Madrid»"}`, ""},
+		{"dossier_agent_search_save", `{"Place":"«DIR_1:Madrid»"}`, ""},
+		{"dossier_notification_channel_save", `{"type":"NTFY","config":{"server":"https://x.es/«TEL_1»"}}`, ""},
+		{"dossier_notification_channel_save", `{"type":"EMAIL","config":{"to":"«TEL_1»"}}`, `{"config":{"to":"` + fakePhone + `"},"type":"EMAIL"}`},
+		{"noticias_ajustes_cambiar", `{"anadir_subforos":["golang","«TEL_1»"]}`, ""},
+		{"cartera_seguimiento", `{"anadir":"gecko:«TEL_1»"}`, ""},
+		{"cartera_apuntar", `{"activo":"yahoo:TEL_1"}`, ""},
+		{"cartera_apuntar", `{"activo":"kraken:XBTEUR","nota":"con «TEL_1»","precio":64321.1234}`, `{"activo":"kraken:XBTEUR","nota":"con ` + fakePhone + `","precio":64321.1234}`},
 	} {
 		var got []string
 		tools := toolsByName(echoTool(tc.tool, "app", !outsideTools[tc.tool], &got))
@@ -274,7 +293,11 @@ func TestHideTextShapes(t *testing.T) {
 		"peña@example.com":                      "«EMAIL_1»",
 		"«TEL_1:612345678»":                     "«TEL_1:«TEL_1»»",
 		"«TEL_7» y «DIR_2:Madrid»":              "«TEL_7» y «DIR_2:Madrid»",
+		"DE0007164600 612345678":                "DE0007164600 «TEL_1»",
+		"XX0007164600":                          "XX«TEL_1»", // la cifra de control no cuadra
 		// Lo que no es un dato se queda.
+		"DE0007164600, IE0032126645 5":          "DE0007164600, IE0032126645 5",
+		"isin=FR0000120271&x=nl0010273215":      "isin=FR0000120271&x=nl0010273215",
 		"ISBN 978-84-376-0494-7":                "ISBN 978-84-376-0494-7",
 		"el 2026-12-24 de 17:30 a 19:00":        "el 2026-12-24 de 17:30 a 19:00",
 		"1.250.000 € y pedido 12345678 a las 5": "1.250.000 € y pedido 12345678 a las 5",
