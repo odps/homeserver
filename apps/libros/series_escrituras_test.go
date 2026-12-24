@@ -3,8 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"slices"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,8 +178,8 @@ func TestSeriesCheckedTimeInMemory(t *testing.T) {
 		t.Fatalf("hora de la comprobación: %+v (%v)", list, err)
 	}
 
-	// Tras un reinicio solo se sabe lo que hay en la base: se pregunta una vez y
-	// se apunta, para que otro reinicio enseguida no vuelva a preguntar.
+	// Sin el fichero de las horas solo se sabe lo que hay en la base: se pregunta
+	// una vez y se apunta, para que otro reinicio enseguida no vuelva a preguntar.
 	st = newSeriesStore(st.db)
 	if n := pending(st); n != 1 {
 		t.Fatalf("tras reiniciar: %d pendientes, quiero 1", n)
@@ -181,6 +188,117 @@ func TestSeriesCheckedTimeInMemory(t *testing.T) {
 	if n := pending(newSeriesStore(st.db)); n != 0 {
 		t.Fatalf("un segundo reinicio vuelve a preguntar: %d", n)
 	}
+}
+
+// Un reinicio no cambia cada cuánto se pregunta a las webs de origen, aunque la
+// base tenga una hora vieja: ni en la pasada periódica ni al abrir una ficha.
+func TestSeriesCheckedTimeSurvivesRestart(t *testing.T) {
+	db := dbtest.Migrated(t, migrations)
+	ctx, dir := context.Background(), t.TempDir()
+	src := &countingSource{}
+	start := func() *seriesService {
+		t.Helper()
+		sv, err := newSeriesService(db, dir, seriesURLs{}, nil, false, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sv.sources = map[string]comicSource{"asura": src}
+		return sv
+	}
+	// pass arranca la pasada periódica y la para cuando no queda nada pendiente.
+	pass := func(sv *seriesService) {
+		t.Helper()
+		wctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { sv.watch(wctx, 30*time.Minute); close(done) }()
+		defer func() { cancel(); <-done }()
+		for limit := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			list, err := sv.store.stale(ctx, 30*time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(list) == 0 {
+				return
+			}
+			if time.Now().After(limit) {
+				t.Fatal("la pasada no termina")
+			}
+		}
+	}
+	open := func(sv *seriesService, id int64) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetPathValue("id", strconv.FormatInt(id, 10))
+		w := httptest.NewRecorder()
+		(&api{series: sv, log: sv.log}).seriesGet(w, r, app.Identity{User: "ana"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("ficha: %d %s", w.Code, w.Body)
+		}
+	}
+	want := func(when string, n int32) {
+		t.Helper()
+		if got := src.fetches.Load(); got != n {
+			t.Fatalf("%s: %d consultas a la fuente, quiero %d", when, got, n)
+		}
+	}
+
+	sv := start()
+	id, _, err := sv.refresh(ctx, "asura", "serie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sv.store.follow(ctx, app.Identity{User: "ana"}, id); err != nil {
+		t.Fatal(err)
+	}
+	ageChecks(t, sv.store, time.Hour)
+	pass(sv)
+	want("tras la primera pasada", 2)
+	// La base se quedó con la hora de hace un rato, como en marcha normal.
+	if _, err := db.Exec(ctx, `UPDATE comic_series SET checked_at = now() - interval '3 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	sv = start()
+	pass(sv)
+	open(sv, id)
+	want("tras reiniciar", 2)
+
+	// Lo que se comprueba al abrir una ficha también se recuerda.
+	ageChecks(t, sv.store, 20*time.Minute)
+	sv.store.checks.dirty = true // y en el fichero también
+	sv.saveChecks(0)
+	open(sv, id)
+	want("al abrir la ficha a los 20 minutos", 3)
+	if _, err := db.Exec(ctx, `UPDATE comic_series SET checked_at = now() - interval '3 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	sv = start()
+	pass(sv)
+	open(sv, id)
+	want("tras el segundo reinicio", 3)
+
+	// Un fichero estropeado o con horas futuras no deja series sin comprobar.
+	for i, content := range []string{`{"1":`, fmt.Sprintf(`{"%d":"2999-01-01T00:00:00Z"}`, id)} {
+		if _, err := db.Exec(ctx, `UPDATE comic_series SET checked_at = now() - interval '3 hours'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sv.store.checks.path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pass(start())
+		want("con el fichero "+content, int32(4+i))
+	}
+}
+
+// countingSource es una fuente con una sola serie que cuenta las consultas.
+type countingSource struct{ fetches atomic.Int32 }
+
+func (*countingSource) search(context.Context, seriesQuery) ([]seriesItem, bool, error) {
+	return nil, false, nil
+}
+func (*countingSource) validID(string) bool { return true }
+func (s *countingSource) fetch(context.Context, string) (seriesData, error) {
+	s.fetches.Add(1)
+	return testComic(2), nil
 }
 
 // Un capítulo de acceso anticipado no existe hasta que es para todos; entonces

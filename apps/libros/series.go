@@ -74,15 +74,69 @@ func newSeriesStore(db *pgxpool.Pool) seriesStore {
 const checkSaveEvery = 6 * time.Hour
 
 // checkTimes recuerda cuándo se comprobó cada serie. La hora exacta está en
-// memoria: apuntarla en la base en cada pasada reescribía la fila entera solo
-// para eso, y desgasta la memoria del móvil. En la base se apunta al cambiar
-// algo, cada checkSaveEvery y en la primera comprobación de cada arranque; sin
-// esto último, un proceso que se reinicia en bucle volvería a preguntar a las
-// webs de origen cada vez.
+// memoria y en un fichero pequeño, para que un reinicio no vuelva a preguntar a
+// las webs de origen lo que se acaba de comprobar: apuntarla en la base en cada
+// pasada reescribía la fila entera solo para eso, y desgasta la memoria del
+// móvil. En la base se apunta al cambiar algo, cada checkSaveEvery y en la
+// primera comprobación de cada arranque; así, si el fichero no se puede
+// escribir, un proceso que se reinicia en bucle tampoco pregunta cada vez.
 type checkTimes struct {
-	mu    sync.Mutex
-	at    map[int64]time.Time
-	saved map[int64]time.Time
+	mu      sync.Mutex
+	at      map[int64]time.Time
+	saved   map[int64]time.Time
+	path    string    // fichero con at ("": solo en memoria)
+	written time.Time // última escritura del fichero
+	dirty   bool      // at tiene horas que no están en el fichero
+}
+
+// load lee las horas que dejó el proceso anterior y deja apuntado dónde
+// guardarlas. Sin fichero, o si no se entiende, valen las de la base.
+func (c *checkTimes) load(path string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.path = path
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var at map[int64]time.Time
+	if err := json.Unmarshal(b, &at); err != nil {
+		return err
+	}
+	now := time.Now()
+	for id, t := range at {
+		// Una hora futura (reloj mal puesto) dejaría la serie sin comprobar.
+		if !t.After(now) {
+			c.at[id] = t
+		}
+	}
+	return nil
+}
+
+// flush guarda las horas en el fichero si hay alguna nueva y ha pasado al menos
+// every desde la última vez.
+func (c *checkTimes) flush(every time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.path == "" || !c.dirty || time.Since(c.written) < every {
+		return nil
+	}
+	b, err := json.Marshal(c.at)
+	if err != nil {
+		return err
+	}
+	tmp := c.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, c.path); err != nil {
+		return err
+	}
+	c.written, c.dirty = time.Now(), false
+	return nil
 }
 
 // due dice si ya toca apuntar en la base que la serie se ha comprobado.
@@ -96,7 +150,7 @@ func (c *checkTimes) due(id int64, now time.Time) bool {
 func (c *checkTimes) mark(id int64, now time.Time, saved bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.at[id] = now
+	c.at[id], c.dirty = now, true
 	if saved {
 		c.saved[id] = now
 	}
@@ -389,8 +443,12 @@ func newSeriesService(db *pgxpool.Pool, dir string, urls seriesURLs, hosts []str
 	if err != nil {
 		return nil, err
 	}
+	store := newSeriesStore(db)
+	if err := store.checks.load(filepath.Join(dir, "series-comprobadas.json")); err != nil {
+		log.Warn("horas de comprobación de las series", "err", reason(err))
+	}
 	return &seriesService{
-		store:   newSeriesStore(db),
+		store:   store,
 		sources: map[string]comicSource{"asura": asura{c: c, urls: urls}, "flame": &flame{c: c, urls: urls}},
 		covers:  covers,
 		log:     log,
@@ -486,6 +544,14 @@ func (sv *seriesService) refresh(ctx context.Context, source, sourceID string) (
 	return sv.store.save(ctx, source, sourceID, d)
 }
 
+// saveChecks guarda en disco cuándo se comprobó cada serie. Si falla, solo se
+// pierde eso: tras un reinicio se preguntaría de más una vez.
+func (sv *seriesService) saveChecks(every time.Duration) {
+	if err := sv.store.checks.flush(every); err != nil {
+		sv.log.Warn("guardar las horas de comprobación", "err", reason(err))
+	}
+}
+
 // watch comprueba cada poco las series que alguien sigue, de una en una y
 // sin prisa para no cargar las webs de origen.
 func (sv *seriesService) watch(ctx context.Context, every time.Duration) {
@@ -505,12 +571,16 @@ func (sv *seriesService) watch(ctx context.Context, every time.Duration) {
 			} else if added > 0 {
 				sv.log.Info("capítulos nuevos", "id", s.ID, "fuente", s.Source, "nuevos", added)
 			}
+			// Un reinicio a media pasada repite como mucho el último minuto.
+			sv.saveChecks(time.Minute)
 			select {
 			case <-ctx.Done():
+				sv.saveChecks(0)
 				return
 			case <-time.After(3 * time.Second):
 			}
 		}
+		sv.saveChecks(0)
 		select {
 		case <-ctx.Done():
 			return
@@ -586,6 +656,7 @@ func (a *api) seriesFollow(w http.ResponseWriter, r *http.Request, who app.Ident
 		a.upstreamFail(w, err)
 		return
 	}
+	a.series.saveChecks(0)
 	if err := a.series.store.follow(r.Context(), who, id); err != nil {
 		a.fail(w, err)
 		return
@@ -615,6 +686,7 @@ func (a *api) seriesGet(w http.ResponseWriter, r *http.Request, who app.Identity
 			a.log.Warn("comprobar serie", "id", s.ID, "fuente", s.Source, "err", reason(err))
 		}
 		cancel()
+		a.series.saveChecks(0)
 	}
 	a.seriesDetail(w, r, who, id)
 }
