@@ -118,3 +118,54 @@ func TestMaxTokensParam(t *testing.T) {
 		}
 	}
 }
+
+// roundTrip contesta sin red.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Solo https, también tras una redirección; a otra web no llega ni de dónde se
+// viene ni la clave del buscador.
+func TestOnlyHTTPS(t *testing.T) {
+	w := newWebClient(false)
+	var asked []string
+	w.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.String()+" "+r.Header.Get("Referer")+r.Header.Get("X-Subscription-Token"))
+		rec := httptest.NewRecorder()
+		to := map[string]string{"/baja": "http://a.example/", "/otra": "https://b.example/fin", "/misma": "/fin", "/clave": "https://u:p@b.example/", "/bucle": "/bucle"}[r.URL.Path]
+		if to != "" {
+			rec.Header().Set("Location", to)
+			rec.WriteHeader(http.StatusFound)
+		} else {
+			rec.Header().Set("Content-Type", "text/plain")
+			rec.WriteString("texto")
+		}
+		return rec.Result(), nil
+	})
+	ctx := context.Background()
+	for _, u := range []string{"http://a.example/", "https://a.example/baja", "https://a.example/clave", "https://a.example/bucle"} {
+		asked = nil
+		if _, _, err := w.read(ctx, u); err == nil {
+			t.Errorf("abre %s", u)
+		}
+		if strings.Contains(strings.Join(asked, " "), "http://") {
+			t.Errorf("%s: sale por http: %q", u, asked)
+		}
+	}
+	asked = nil
+	if _, text, err := w.read(ctx, "https://a.example/misma"); err != nil || text != "texto" {
+		t.Errorf("a la misma web: %v %q", err, text)
+	}
+	asked = nil
+	if _, _, err := w.get(ctx, "https://a.example/otra", map[string]string{"X-Subscription-Token": "clave"}); err != nil || len(asked) != 2 || asked[1] != "https://b.example/fin " {
+		t.Errorf("a otra web: %v %q", err, asked)
+	}
+}
+
+// El modelo sabe qué ha pasado, sin direcciones internas.
+func TestPrivatePageError(t *testing.T) {
+	_, _, err := newWebClient(false).read(context.Background(), "https://127.0.0.1:1/")
+	if err == nil || !strings.Contains(err.Error(), "red de casa") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("%v", err)
+	}
+}

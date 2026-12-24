@@ -65,7 +65,7 @@ func (e providerError) Error() string {
 	return "el proveedor del modelo respondió " + e.status + ": " + e.msg
 }
 
-var errRateLimited = errors.New("el proveedor del modelo está limitando las peticiones; prueba en un rato")
+var errRateLimited error = said("el proveedor del modelo está limitando las peticiones; prueba en un rato")
 
 func (l llm) text(m chatMessage) string {
 	s, _ := m.Content.(string)
@@ -116,7 +116,7 @@ func (l llm) chat(ctx context.Context, msgs []chatMessage, tools []toolDef, choi
 		break
 	}
 	if len(out.Choices) == 0 {
-		return chatMessage{}, out.Usage, errors.New("el modelo no ha devuelto respuesta")
+		return chatMessage{}, out.Usage, said("el modelo no ha devuelto respuesta")
 	}
 	return out.Choices[0].Message, out.Usage, nil
 }
@@ -162,7 +162,7 @@ func (l llm) do(req *http.Request, out any) error {
 		if resp.StatusCode == http.StatusBadRequest && (e.Error.Code == "tool_use_failed" || strings.Contains(strings.ToLower(msg), "tool call")) {
 			return badToolCall{msg}
 		}
-		return providerError{resp.Status, msg}
+		return providerError{strings.TrimSpace(strconv.Itoa(resp.StatusCode) + " " + http.StatusText(resp.StatusCode)), msg}
 	}
 	return json.Unmarshal(data, out)
 }

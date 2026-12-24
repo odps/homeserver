@@ -87,3 +87,29 @@ func TestBestPhoto(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Al modelo no van ficheros de más de 5 MB, diga lo que diga Telegram de su
+// tamaño.
+func TestAttachmentLimit(t *testing.T) {
+	a, tgf, c, s := scripted(t)
+	ctx := context.Background()
+	tgf.files = map[string][]byte{"justo": make([]byte, maxAttachment), "grande": make([]byte, maxAttachment+1)}
+	photo := func(id string) *tgMessage {
+		m := msg(42, "")
+		m.Photo = []tgPhotoSize{{FileID: id, Width: 100, Height: 100}}
+		return m
+	}
+	pdf := msg(42, "")
+	pdf.Document = &tgFileRef{FileID: "justo", FileName: "a.pdf", MimeType: "application/pdf", FileSize: maxAttachment + 1}
+	for _, m := range []*tgMessage{photo("grande"), pdf} {
+		a.handle(ctx, a.tg(c), c, m)
+		if !strings.Contains(tgf.last(), "pasa de 5 MB") || s.n != 0 {
+			t.Fatalf("%q, %d peticiones", tgf.last(), s.n)
+		}
+	}
+	s.play("Una foto.")
+	a.handle(ctx, a.tg(c), c, photo("justo"))
+	if tgf.last() != "Una foto." {
+		t.Fatalf("5 MB justos: %q", tgf.last())
+	}
+}

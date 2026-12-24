@@ -22,6 +22,7 @@ type tool struct {
 	// public: lo que devuelve no es de la persona, y sus campos no se ocultan
 	// por el nombre (el «numero» de una parada no es el de un documento).
 	public bool
+	traits trait // qué puede hacer: politica.go
 }
 
 // own marca una herramienta que trabaja en el servidor con datos de la persona.
@@ -37,6 +38,7 @@ func newTool(name, description string, params map[string]any, run func(context.C
 	t.def.Function.Description = description
 	t.def.Function.Parameters = params
 	t.run = run
+	t.traits = traitsOf(name, description, nil)
 	return t
 }
 
@@ -115,7 +117,7 @@ func (a *agent) baseTools() []tool {
 				}
 				return `{"borrada":true}`, nil
 			}).own(),
-		newTool("web_leer", "Lee el texto de una página web (para resumirla o sacar datos). Úsala con enlaces de una búsqueda o que dé la persona.",
+		newTool("web_leer", "Lee el texto de una página web (para resumirla o sacar datos). Solo abre enlaces https que haya escrito la persona o que hayan salido de web_buscar, tal cual.",
 			object([]string{"url"}, map[string]map[string]any{"url": str("Dirección completa, con https://.")}),
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				var in struct{ URL string }

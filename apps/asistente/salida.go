@@ -177,7 +177,10 @@ func toolErr(err error) string {
 func modelErr(err error) string {
 	var pe providerError
 	var bad badToolCall
+	var ue *url.Error
 	switch {
+	case errors.As(err, &ue): // llevaría la dirección del proveedor
+		return "el proveedor del modelo no responde (" + toolErr(err) + ")"
 	case errors.As(err, &pe):
 		return "el proveedor del modelo respondió " + pe.status
 	case errors.As(err, &bad):

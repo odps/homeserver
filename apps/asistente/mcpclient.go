@@ -98,7 +98,7 @@ func (m *appTools) tools(ctx context.Context, apps []string, token string) ([]to
 				continue
 			}
 			nt := newTool(t.Name, t.Description, schemaFor(t.InputSchema), m.caller(app, t.Name, token))
-			nt.app, nt.reveal = app, !outsideTools[t.Name]
+			nt.app, nt.reveal, nt.traits = app, !outsideTools[t.Name], traitsOf(t.Name, t.Description, t.Annotations)
 			out = append(out, nt)
 		}
 	}
@@ -128,7 +128,7 @@ func (m *appTools) caller(app, name, token string) func(context.Context, json.Ra
 		json.Unmarshal(args, &a)
 		s, err := m.session(ctx, app, token)
 		if err != nil {
-			return "", fmt.Errorf("%s no responde: %w", app, err)
+			return "", fmt.Errorf("%s no responde ahora", app) // el error lleva direcciones internas
 		}
 		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: a})
 		if err != nil {

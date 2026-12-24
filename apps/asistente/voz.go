@@ -109,15 +109,21 @@ func (s speaker) say(ctx context.Context, text string) ([]byte, error) {
 	if !s.ready() {
 		return nil, errNoVoice
 	}
-	if err := os.MkdirAll(s.tmp, 0o700); err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp(s.tmp, "habla-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
+	var voice []byte
+	err := withTemp(s.tmp, "habla-", func(dir string) (err error) {
+		voice, err = s.sayIn(ctx, dir, text)
+		return err
+	})
+	return voice, err
+}
+
+func (s speaker) sayIn(ctx context.Context, dir, text string) ([]byte, error) {
 	wav, ogg := filepath.Join(dir, "voz.wav"), filepath.Join(dir, "voz.ogg")
+	for _, f := range []string{wav, ogg} {
+		if err := privateFile(f); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.bin, "--vits-model="+s.model(), "--vits-tokens="+filepath.Join(s.voiceDir, "tokens.txt"),
@@ -126,8 +132,8 @@ func (s speaker) say(ctx context.Context, text string) ([]byte, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("la voz ha fallado: %w", err) // su salida repite el texto leído
 	}
-	if out, err := exec.CommandContext(ctx, s.ffmpeg, "-nostdin", "-loglevel", "error", "-i", wav, "-c:a", "libopus", "-b:a", "32k", ogg).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("no se ha podido preparar la nota de voz: %s", strings.TrimSpace(string(out)))
+	if err := exec.CommandContext(ctx, s.ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", wav, "-c:a", "libopus", "-b:a", "32k", ogg).Run(); err != nil {
+		return nil, fmt.Errorf("no se ha podido preparar la nota de voz: %w", err)
 	}
 	return os.ReadFile(ogg)
 }

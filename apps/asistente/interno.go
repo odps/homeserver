@@ -45,7 +45,7 @@ func (a *agent) summarize(r *http.Request, prompt string) (string, error) {
 	if c.BaseURL == "" || c.APIKey == "" {
 		return "", errors.New("el asistente no tiene modelo configurado")
 	}
-	if used, err := a.store.today(ctx); err != nil || used >= c.DailyLimit {
+	if err := a.overBudget(ctx, c); err != nil {
 		return "", errors.New("el asistente ha llegado a su límite diario")
 	}
 	l := a.llm(c)

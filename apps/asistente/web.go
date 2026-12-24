@@ -46,7 +46,7 @@ func newWebClient(allowPrivate bool) *webClient {
 			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
 				// Rango de Tailscale (CGNAT): ahí están tus otros dispositivos.
 				(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) {
-				return fmt.Errorf("dirección no permitida: %s", host)
+				return errPrivate{}
 			}
 			return nil
 		}
@@ -57,10 +57,16 @@ func newWebClient(allowPrivate bool) *webClient {
 			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConns: 4, IdleConnTimeout: 60 * time.Second},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
-				return errors.New("demasiadas redirecciones")
+				return errTooManyRedirects
 			}
-			if !w.okScheme(req.URL) {
-				return errors.New("redirección a una dirección no permitida")
+			if !w.okScheme(req.URL) || req.URL.User != nil {
+				return errRedirect
+			}
+			// A otra web, por https y con la misma guarda (el dialer), pero sin
+			// la clave del buscador ni la dirección de la que se viene.
+			if !strings.EqualFold(req.URL.Host, via[len(via)-1].URL.Host) {
+				req.Header.Del("X-Subscription-Token")
+				req.Header.Del("Referer")
 			}
 			return nil
 		},
@@ -68,14 +74,43 @@ func newWebClient(allowPrivate bool) *webClient {
 	return w
 }
 
+// okScheme: solo https (http, en los tests).
 func (w *webClient) okScheme(u *url.URL) bool {
-	return u.Scheme == "https" || u.Scheme == "http"
+	return u.Scheme == "https" || (w.allowPrivate && u.Scheme == "http")
+}
+
+// errPrivate corta una conexión a la red de casa o al propio móvil.
+type errPrivate struct{}
+
+func (errPrivate) Error() string { return "dirección no permitida" }
+
+var (
+	errRedirect         = errors.New("la página lleva a una dirección que no es https")
+	errTooManyRedirects = errors.New("la página redirige demasiadas veces")
+)
+
+// webErr es el fallo de una descarga para el modelo: sin la dirección ni los
+// detalles de la red (llevarían IP internas).
+func webErr(err error) error {
+	var private errPrivate
+	var ne net.Error
+	switch {
+	case errors.Is(err, errRedirect):
+		return errRedirect
+	case errors.Is(err, errTooManyRedirects):
+		return errTooManyRedirects
+	case errors.As(err, &private):
+		return errors.New("esa dirección es de la red de casa: no se puede abrir")
+	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded):
+		return errors.New("la página ha tardado demasiado en contestar")
+	}
+	return errors.New("la página no responde")
 }
 
 func (w *webClient) get(ctx context.Context, rawURL string, header map[string]string) ([]byte, string, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || !w.okScheme(u) || u.Host == "" {
-		return nil, "", errors.New("dirección no válida")
+	if err != nil || !w.okScheme(u) || u.Host == "" || u.User != nil {
+		return nil, "", errors.New("dirección no válida: tiene que ser una página con https://")
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	req.Header.Set("User-Agent", webUserAgent)
@@ -85,14 +120,17 @@ func (w *webClient) get(ctx context.Context, rawURL string, header map[string]st
 	}
 	resp, err := w.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", webErr(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("la página respondió %s", resp.Status)
+		return nil, "", fmt.Errorf("la página respondió con el código %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 3<<20))
-	return b, resp.Header.Get("Content-Type"), err
+	if err != nil {
+		return nil, "", webErr(err)
+	}
+	return b, resp.Header.Get("Content-Type"), nil
 }
 
 func (w *webClient) search(ctx context.Context, q, braveKey string) ([]searchResult, error) {

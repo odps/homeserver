@@ -136,12 +136,6 @@ func (s store) deleteNote(ctx context.Context, id int64) error {
 
 // --- Uso del modelo ---
 
-func (s store) today(ctx context.Context) (int, error) {
-	var n int
-	err := s.db.QueryRow(ctx, `SELECT coalesce((SELECT requests FROM usage WHERE day = current_date), 0)`).Scan(&n)
-	return n, err
-}
-
 func (s store) addUsage(ctx context.Context, prompt, completion int) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO usage (day, requests, prompt_tokens, completion_tokens) VALUES (current_date, 1, $1, $2)
 		ON CONFLICT (day) DO UPDATE SET requests = usage.requests + 1, prompt_tokens = usage.prompt_tokens + excluded.prompt_tokens,
@@ -155,6 +149,8 @@ type usageDay struct {
 	CompletionTokens int64
 }
 
+func (u usageDay) tokens() int64 { return u.PromptTokens + u.CompletionTokens }
+
 func (s store) usageToday(ctx context.Context) (usageDay, error) {
 	var u usageDay
 	err := s.db.QueryRow(ctx, `SELECT requests, prompt_tokens, completion_tokens FROM usage WHERE day = current_date`).Scan(&u.Requests, &u.PromptTokens, &u.CompletionTokens)
@@ -162,6 +158,14 @@ func (s store) usageToday(ctx context.Context) (usageDay, error) {
 		return u, nil
 	}
 	return u, err
+}
+
+// usageMonth son los tokens de lo que va de mes.
+func (s store) usageMonth(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0)::bigint FROM usage
+		WHERE day >= date_trunc('month', current_date)`).Scan(&n)
+	return n, err
 }
 
 // --- Valores sueltos ---

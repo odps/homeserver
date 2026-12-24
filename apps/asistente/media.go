@@ -48,10 +48,22 @@ type tgCallback struct {
 	Data    string     `json:"data"`
 }
 
-const maxFileBytes = 15 << 20 // la Bot API no deja bajar más de 20 MB
+const (
+	maxVoiceBytes = 15 << 20 // la Bot API no deja bajar más de 20 MB
+	// Una foto o un PDF van enteros al modelo y se pagan por tamaño (un PDF,
+	// por página).
+	maxAttachment = 5 << 20
+)
 
-// download baja un fichero que se ha mandado al bot.
-func (t telegram) download(ctx context.Context, fileID string) ([]byte, error) {
+const (
+	tooBigVoice      = said("el audio es demasiado grande")
+	tooBigAttachment = said("pasa de 5 MB, que es lo máximo que puedo mirar. Mándame una foto más pequeña o solo las páginas que hagan falta")
+	errTelegramFile  = said("Telegram no me lo ha dado; vuelve a mandarlo")
+)
+
+// download baja un fichero que se ha mandado al bot, si no pasa de limit bytes
+// (tooBig es el error si pasa).
+func (t telegram) download(ctx context.Context, fileID string, limit int, tooBig error) ([]byte, error) {
 	var f struct {
 		FilePath string `json:"file_path"`
 		FileSize int    `json:"file_size"`
@@ -59,19 +71,29 @@ func (t telegram) download(ctx context.Context, fileID string) ([]byte, error) {
 	if err := t.call(ctx, "getFile", map[string]any{"file_id": fileID}, &f); err != nil {
 		return nil, err
 	}
-	if f.FileSize > maxFileBytes || f.FilePath == "" {
-		return nil, errors.New("el fichero es demasiado grande (más de 15 MB)")
+	if f.FileSize > limit {
+		return nil, tooBig
+	}
+	if f.FilePath == "" {
+		return nil, errTelegramFile
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", t.base+"/file/bot"+t.token+"/"+f.FilePath, nil)
 	resp, err := t.http.Do(req)
 	if err != nil {
-		return nil, errors.New("no se ha podido bajar el fichero de Telegram") // el error llevaría el token
+		return nil, errTelegramFile // el error llevaría el token
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Telegram no da el fichero (%s)", resp.Status)
+		return nil, errTelegramFile
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
+		return nil, errTelegramFile
+	}
+	if len(data) > limit { // el tamaño que da Telegram es orientativo
+		return nil, tooBig
+	}
+	return data, nil
 }
 
 // ---- Botones ----
@@ -137,7 +159,7 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 		"reply_markup": map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil)
 	choice := strings.TrimPrefix(cb.Data, "b:")
 	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).reveal(ctx, choice))
-	a.respond(ctx, tg, c, chat, choice, nil)
+	a.respondWith(ctx, tg, c, chat, choice, buttonLabel, nil, false)
 }
 
 // ---- Fotos y documentos ----
@@ -170,20 +192,24 @@ func bestPhoto(sizes []tgPhotoSize) tgPhotoSize {
 func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage) {
 	chat := m.Chat.ID
 	var id, mime, label string
+	if m.Document != nil && m.Document.FileSize > maxAttachment { // sin pedírselo siquiera a Telegram
+		tg.send(ctx, chat, "No he podido abrir el fichero: "+tooBigAttachment.Error()+".")
+		return
+	}
 	switch {
 	case len(m.Photo) > 0:
 		id, mime, label = bestPhoto(m.Photo).FileID, "image/jpeg", "[foto]"
 	case m.Document != nil && strings.HasPrefix(m.Document.MimeType, "image/"):
-		id, mime, label = m.Document.FileID, m.Document.MimeType, "[imagen: "+m.Document.FileName+"]"
+		id, mime, label = m.Document.FileID, m.Document.MimeType, "[imagen: "+fileName(m.Document)+"]"
 	case m.Document != nil && m.Document.MimeType == "application/pdf":
-		id, mime, label = m.Document.FileID, "application/pdf", "[PDF: "+m.Document.FileName+"]"
+		id, mime, label = m.Document.FileID, "application/pdf", "[PDF: "+fileName(m.Document)+"]"
 	default:
 		tg.send(ctx, chat, "De los documentos solo sé leer imágenes y PDF.")
 		return
 	}
-	data, err := tg.download(ctx, id)
+	data, err := tg.download(ctx, id, maxAttachment, tooBigAttachment)
 	if err != nil {
-		tg.send(ctx, chat, "No he podido abrir el fichero: "+err.Error())
+		tg.send(ctx, chat, "No he podido abrir el fichero: "+fileErr(err)+".")
 		return
 	}
 	part := imagePart(mime, data)
@@ -195,6 +221,21 @@ func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage
 		text = "Mira esto y dime qué es y si hay algo que convenga apuntar (una cita, un plazo, un gasto)."
 	}
 	a.respondWith(ctx, tg, c, chat, text, label, []map[string]any{part}, false)
+}
+
+// fileName es el nombre de un fichero para el historial, sin corchetes: cierran
+// la marca y lo de detrás parecería escrito por la persona.
+func fileName(f *tgFileRef) string {
+	return strings.NewReplacer("[", "(", "]", ")").Replace(f.FileName)
+}
+
+// fileErr es lo que se cuenta de un fichero que no se ha podido bajar.
+func fileErr(err error) string {
+	var own said
+	if errors.As(err, &own) {
+		return own.Error()
+	}
+	return errTelegramFile.Error()
 }
 
 // ---- Notas de voz ----
@@ -225,7 +266,7 @@ func newTranscriber(dataDir string) transcriber {
 	return t
 }
 
-var errNoWhisper = errors.New("no puedo escuchar notas de voz: falta instalar whisper en el móvil")
+var errNoWhisper error = said("no puedo escuchar notas de voz: falta instalar whisper en el móvil")
 
 func (t transcriber) ready() bool {
 	_, e1 := os.Stat(t.model)
@@ -240,42 +281,42 @@ func (t transcriber) transcribe(ctx context.Context, audio []byte) (string, erro
 	if !t.ready() {
 		return "", errNoWhisper
 	}
-	if err := os.MkdirAll(t.tmp, 0o700); err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(t.tmp, "voz-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
+	text := ""
+	err := withTemp(t.tmp, "voz-", func(dir string) (err error) {
+		text, err = t.transcribeIn(ctx, dir, audio)
+		return err
+	})
+	return text, err
+}
+
+func (t transcriber) transcribeIn(ctx context.Context, dir string, audio []byte) (string, error) {
 	in, wav := filepath.Join(dir, "nota.ogg"), filepath.Join(dir, "nota.wav")
 	if err := os.WriteFile(in, audio, 0o600); err != nil {
 		return "", err
 	}
+	if err := privateFile(wav); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, t.ffmpeg, "-nostdin", "-loglevel", "error", "-i", in, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("no se ha podido convertir el audio: %s", strings.TrimSpace(string(out)))
+	// Los errores no llevan lo que escriben los programas: puede ser la nota.
+	if err := exec.CommandContext(ctx, t.ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", in, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav).Run(); err != nil {
+		return "", fmt.Errorf("ffmpeg: %w", err)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
 	cmd := exec.CommandContext(ctx, t.whisper, "-m", t.model, "-l", "es", "-t", fmt.Sprint(t.threads), "-nt", "-np", "-f", wav)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", errors.New("la nota es demasiado larga para transcribirla aquí")
+			return "", said("la nota es demasiado larga para transcribirla aquí")
 		}
-		return "", fmt.Errorf("whisper ha fallado: %s", lastLine(stderr.String()))
+		return "", fmt.Errorf("whisper: %w", err)
 	}
 	text := strings.Join(strings.Fields(stdout.String()), " ")
 	if text == "" || text == "[BLANK_AUDIO]" {
-		return "", errors.New("no he entendido nada en la nota")
+		return "", said("no he entendido nada en la nota")
 	}
 	return text, nil
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
 }
 
 // gotVoice transcribe una nota de voz (o un audio) y la contesta como texto.
@@ -294,14 +335,19 @@ func (a *agent) gotVoice(ctx context.Context, tg telegram, c config, m *tgMessag
 		return
 	}
 	tg.typing(ctx, chat)
-	data, err := tg.download(ctx, f.FileID)
+	data, err := tg.download(ctx, f.FileID, maxVoiceBytes, tooBigVoice)
 	if err != nil {
-		tg.send(ctx, chat, "No he podido bajar la nota: "+err.Error())
+		tg.send(ctx, chat, "No he podido bajar la nota: "+fileErr(err)+".")
 		return
 	}
 	text, err := a.voice.transcribe(ctx, data)
 	if err != nil {
-		tg.send(ctx, chat, err.Error()+".")
+		var own said
+		if !errors.As(err, &own) {
+			a.log.Warn("transcribir", "err", err)
+			own = "no he podido transcribir la nota"
+		}
+		tg.send(ctx, chat, own.Error()+".")
 		return
 	}
 	tg.send(ctx, chat, "🎙 «"+text+"»")

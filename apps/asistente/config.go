@@ -20,7 +20,26 @@ type config struct {
 	AppsToken     string
 	AppsUser      string
 	Apps          []string
-	DailyLimit    int
+	DailyLimit    int // peticiones al modelo
+	DailyTokens   int // tokens de entrada y salida
+	AllowDelete   bool
+	PublicURL     string // https://… de la pasarela, para los enlaces a las apps
+}
+
+// defaultDailyTokens es el tope de tokens de un día si claves.env no trae
+// DAILY_TOKENS: como mucho el 15 % del presupuesto del mes (5 €), 0,75 €.
+// Con gpt-5.4-mini (0,75 $ por millón de entrada y 4,50 $ de salida, contando
+// 1 $ = 1 €), un 3 % de salida y sin descuento por caché, 0,86 € por millón:
+// 800.000 tokens son unos 0,69 €. Un mensaje normal gasta, estimado,
+// entre 30.000 y 80.000 (las herramientas van en cada petición).
+const defaultDailyTokens = 800_000
+
+// tokenLimit es el tope de tokens del día.
+func (c config) tokenLimit() int {
+	if c.DailyTokens <= 0 {
+		return defaultDailyTokens
+	}
+	return c.DailyTokens
 }
 
 func loadConfig(path string) (config, time.Time) {
@@ -60,6 +79,9 @@ func loadConfig(path string) (config, time.Time) {
 	if c.DailyLimit <= 0 {
 		c.DailyLimit = 200
 	}
+	c.DailyTokens, _ = strconv.Atoi(m["DAILY_TOKENS"])
+	c.AllowDelete = m["TALIA_BORRAR"] == "1" // cualquier otra cosa, no
+	c.PublicURL = m["URL_PUBLICA"]
 	return c, st.ModTime()
 }
 
