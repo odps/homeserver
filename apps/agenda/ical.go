@@ -608,6 +608,7 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 			c.Props.Del(ical.PropRecurrenceRule)
 			c.Props.Del(ical.PropExceptionDates)
 			c.Props.Del(ical.PropRecurrenceDates)
+			dropOverrides(cal, c)
 		}
 	}
 	if !mv.none() {
@@ -630,6 +631,20 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	}
 	c.Props.Set(&ical.Prop{Name: ical.PropSequence, Value: fmt.Sprint(seq + 1), Params: ical.Params{}})
 	return nil
+}
+
+// dropOverrides quita las veces cambiadas (RECURRENCE-ID) de una serie que ha
+// dejado de repetirse: sin serie serían eventos sueltos, que la agenda y el
+// móvil seguirían enseñando. Lo demás (la zona horaria, otros componentes) se
+// queda. Si m también es una vez cambiada, no hay serie que quitar: es una
+// invitación a días sueltos de la serie de otro, y todos cuentan.
+func dropOverrides(cal *ical.Calendar, m *ical.Component) {
+	if m.Props.Get(ical.PropRecurrenceID) != nil {
+		return
+	}
+	cal.Children = slices.DeleteFunc(cal.Children, func(c *ical.Component) bool {
+		return c != m && c.Name == m.Name && c.Props.Get(ical.PropRecurrenceID) != nil
+	})
 }
 
 // cleanText quita los espacios de los lados y los retornos de carro con que

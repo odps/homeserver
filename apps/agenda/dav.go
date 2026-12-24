@@ -40,8 +40,9 @@ const (
 type davKey struct{}
 
 type davCtx struct {
-	user   string
-	prefix string // ruta pública de la raíz DAV, sin barra final
+	user    string
+	prefix  string // ruta pública de la raíz DAV, sin barra final
+	ifMatch string // If-Match de la petición: la biblioteca no lo pasa al borrar
 }
 
 func davFrom(ctx context.Context) davCtx { return ctx.Value(davKey{}).(davCtx) }
@@ -74,7 +75,7 @@ func (d *davServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/")
 	r.URL.Path = base + r.URL.Path
 	r.URL.RawPath = ""
-	dc := davCtx{user: who.User, prefix: base + "/dav"}
+	dc := davCtx{user: who.User, prefix: base + "/dav", ifMatch: r.Header.Get("If-Match")}
 	rest := strings.Trim(strings.TrimPrefix(path.Clean(r.URL.Path), dc.prefix), "/")
 	parts := strings.Split(rest, "/")
 	if rest != "" && parts[0] != who.User {
@@ -160,6 +161,22 @@ func etagParam(m webdav.ConditionalMatch) (string, bool) {
 	}
 	t, _ := m.ETag()
 	return t, false
+}
+
+// deleteTag es la etag que tiene que tener lo que se borra («»: cualquiera). El
+// móvil la manda para no llevarse por delante un cambio que aún no ha visto. Lo
+// que no se entienda (una lista de etags) no coincide con ninguna: el cliente
+// recibe un 412, vuelve a leer y no se pierde nada.
+func deleteTag(ctx context.Context) string {
+	v := strings.TrimSpace(davFrom(ctx).ifMatch)
+	if v == "" || v == "*" {
+		return ""
+	}
+	// Con W/ también: puede ponerlo un intermediario.
+	if v = strings.Trim(strings.TrimPrefix(v, "W/"), `"`); v == "" {
+		return "?" // vacía: tampoco vale para borrar sin mirar
+	}
+	return v
 }
 
 // ---- CalDAV ----
@@ -316,7 +333,7 @@ func (b calBackend) DeleteCalendarObject(ctx context.Context, p string) error {
 	if err != nil {
 		return b.d.httpErr(err)
 	}
-	return b.d.httpErr(b.d.store.deleteObject(ctx, c.ID, name, ""))
+	return b.d.httpErr(b.d.store.deleteObject(ctx, c.ID, name, deleteTag(ctx)))
 }
 
 // ---- CardDAV ----
@@ -468,5 +485,5 @@ func (b cardBackend) DeleteAddressObject(ctx context.Context, p string) error {
 	if err != nil {
 		return b.d.httpErr(err)
 	}
-	return b.d.httpErr(b.d.store.deleteCard(ctx, c.ID, name, ""))
+	return b.d.httpErr(b.d.store.deleteCard(ctx, c.ID, name, deleteTag(ctx)))
 }
