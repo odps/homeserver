@@ -43,6 +43,10 @@ type agent struct {
 	tools     []tool
 	toolsAt   time.Time
 	problems  []string
+	refreshAt time.Time               // cuándo toca volver a comprobarlo todo
+	fails     int                     // comprobaciones seguidas en las que algo no ha contestado
+	status    string                  // lo último escrito en statusPath, sin la hora
+	statusAt  time.Time               // y cuándo
 	strangers map[int64]time.Time     // a quién se le dijo ya que el bot es privado
 	found     map[foundKey]foundLinks // enlaces que han dado web_buscar y las apps en cada chat
 }
@@ -98,7 +102,7 @@ func (a *agent) run(ctx context.Context) {
 			if c.TelegramToken != "" {
 				pollCancel = a.startPoll(ctx, c)
 			}
-			a.writeStatus(ctx)
+			a.writeStatus(ctx, true)
 		}
 		select {
 		case <-ctx.Done():
@@ -106,7 +110,7 @@ func (a *agent) run(ctx context.Context) {
 		case <-tick.C:
 		case <-statusTick.C:
 			a.refresh(ctx, false)
-			a.writeStatus(ctx)
+			a.writeStatus(ctx, false)
 		}
 	}
 }
@@ -143,25 +147,43 @@ func (a *agent) waitGateway(ctx context.Context) {
 	}
 }
 
-// refresh comprueba el bot, el modelo y las herramientas (al cambiar la
-// configuración y, las herramientas, cada 10 minutos).
+// refreshEvery es cada cuánto se vuelve a mirar qué bot, modelos y herramientas
+// hay. Un cambio en las claves no espera: run lo ve en segundos.
+const refreshEvery = 10 * time.Minute
+
+// nextRefresh es la espera hasta la próxima comprobación tras fails seguidas en
+// las que algo no ha contestado (la pasarela reiniciándose en un despliegue):
+// al minuto, a los dos, a los cuatro… Lo que solo falta por configurar no
+// cuenta: hasta que cambien las claves, la respuesta sería la misma.
+func nextRefresh(fails int) time.Duration {
+	if fails == 0 || fails > 4 {
+		return refreshEvery
+	}
+	return time.Minute << (fails - 1)
+}
+
+// refresh comprueba el bot, el modelo y las herramientas: siempre con all (al
+// cambiar la configuración) y, si no, cuando toca.
 func (a *agent) refresh(ctx context.Context, all bool) {
 	c := a.cfg()
+	began := time.Now()
 	a.mu.Lock()
-	// Con problemas (p. ej. la pasarela reiniciándose en un despliegue) se
-	// reintenta en cada vuelta del estado, cada minuto.
-	stale := all || time.Since(a.toolsAt) > 10*time.Minute || len(a.problems) > 0
+	due := all || !began.Before(a.refreshAt)
+	if all {
+		a.fails = 0
+	}
 	a.mu.Unlock()
-	if !stale {
+	if !due {
 		return
 	}
+	failed := false
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	problems := c.problems()
 	bot := ""
 	if c.TelegramToken != "" {
 		if me, err := a.tg(c).me(ctx); err != nil {
-			problems = append(problems, err.Error())
+			problems, failed = append(problems, err.Error()), true
 		} else {
 			bot = me.Username
 		}
@@ -171,7 +193,7 @@ func (a *agent) refresh(ctx context.Context, all bool) {
 		var err error
 		models, err = llm{base: c.BaseURL, key: c.APIKey, http: a.httpClient}.models(ctx)
 		if err != nil {
-			problems = append(problems, "No se pudo consultar el proveedor del modelo: "+modelErr(err))
+			problems, failed = append(problems, "No se pudo consultar el proveedor del modelo: "+modelErr(err)), true
 		} else if model == "" {
 			if model = pickModel(c.Provider, models); model == "" {
 				problems = append(problems, "Elige un modelo en el panel: no hay uno recomendado para este proveedor.")
@@ -182,13 +204,20 @@ func (a *agent) refresh(ctx context.Context, all bool) {
 	}
 	tools := a.builtinTools()
 	appTools, appProblems := a.apps.tools(ctx, c.Apps, c.AppsToken)
-	tools = append(tools, appTools...)
+	tools = sortTools(append(tools, appTools...))
 	problems = append(problems, appProblems...)
+	failed = failed || len(appProblems) > 0
 	if len(models) > 60 {
 		models = models[:60]
 	}
 	a.mu.Lock()
 	a.bot, a.model, a.models, a.tools, a.toolsAt, a.problems = bot, model, models, tools, time.Now(), problems
+	if a.fails++; !failed {
+		a.fails = 0
+	}
+	// Quien llama lo hace una vez por minuto: unos segundos de margen, para no
+	// saltarse una vuelta por milésimas.
+	a.refreshAt = began.Add(nextRefresh(a.fails) - 5*time.Second)
 	a.mu.Unlock()
 }
 
@@ -201,8 +230,13 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// writeStatus publica el estado para el panel.
-func (a *agent) writeStatus(ctx context.Context) {
+// statusEvery es cada cuánto se escribe el estado aunque no haya cambiado: el
+// panel da por parado al asistente si lleva más de cinco minutos sin hacerlo.
+const statusEvery = 4 * time.Minute
+
+// writeStatus publica el estado para el panel si ha cambiado o hace un rato que
+// no se escribe. force, siempre: el panel espera a uno posterior a las claves.
+func (a *agent) writeStatus(ctx context.Context, force bool) {
 	c := a.cfg()
 	u, _ := a.store.usageToday(ctx)
 	a.mu.Lock()
@@ -215,14 +249,27 @@ func (a *agent) writeStatus(ctx context.Context) {
 		names[i] = t.def.Function.Name
 	}
 	sort.Strings(names)
-	s := map[string]any{"updated_at": time.Now().UTC(), "bot": a.bot, "model": a.model, "models": a.models, "tools": names,
+	s := map[string]any{"bot": a.bot, "model": a.model, "models": a.models, "tools": names,
 		"problems": a.problems, "today": u.Requests, "limit": c.DailyLimit,
 		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": a.store.lastChat(ctx)}
+	now := time.Now()
+	same, _ := json.Marshal(s)
+	skip := !force && string(same) == a.status && now.Sub(a.statusAt) < statusEvery-5*time.Second
 	a.mu.Unlock()
+	if skip {
+		return
+	}
+	s["updated_at"] = now.UTC()
 	b, _ := json.MarshalIndent(s, "", "  ")
 	tmp := a.statusPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err == nil {
-		os.Rename(tmp, a.statusPath)
+	err := os.WriteFile(tmp, b, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, a.statusPath)
+	}
+	if err == nil {
+		a.mu.Lock()
+		a.status, a.statusAt = string(same), now
+		a.mu.Unlock()
 	}
 }
 
@@ -503,19 +550,24 @@ func (a *agent) overBudget(ctx context.Context, c config) error {
 	return nil
 }
 
+// systemPrompt son las instrucciones. La fecha va al final del todo: el
+// proveedor cobra menos por el comienzo que se repite de una petición a otra, y
+// con la hora arriba cambiaba entero cada minuto. Por lo mismo, nada de lo de
+// antes puede depender del momento ni del mensaje.
 func systemPrompt(c config, now time.Time) string {
 	end := ""
 	if !c.AllowDelete {
 		end = noDelete(c)
 	}
+	end += `
+
+Ahora es ` + nowText(now) + ` (hora de España).
+Próximos días: ` + nextDays(now) + `.`
 	who := "la persona dueña del servidor"
 	if c.AppsUser != "" {
 		who = "la persona dueña del servidor (usuario «" + c.AppsUser + "» en sus apps)"
 	}
 	return `Eres el asistente personal de ` + who + `, por Telegram. Hablas en español de España, con frases cortas y claras.
-
-Ahora es ` + nowText(now) + ` (hora de España).
-Próximos días: ` + nextDays(now) + `.
 
 Cómo trabajas:
 - Para todo lo que tenga que ver con sus libros, lecturas o series de cómic, usa las herramientas de las apps; no inventes datos de su biblioteca.

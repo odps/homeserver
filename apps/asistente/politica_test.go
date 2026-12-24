@@ -258,7 +258,7 @@ func TestNoDeletingFromChat(t *testing.T) {
 		t.Fatalf("a la persona: %q", got)
 	}
 	// El estado del panel dice lo mismo que se ofrece.
-	a.writeStatus(ctx)
+	a.writeStatus(ctx, true)
 	if b, _ := os.ReadFile(a.statusPath); strings.Contains(string(b), `"agenda_borrar"`) {
 		t.Errorf("estado: %s", b)
 	}
@@ -598,7 +598,7 @@ func TestDailyTokens(t *testing.T) {
 	if got := tgf.last(); !strings.Contains(got, "2.000 de 2.000 tokens (1.800 de entrada y 200 de salida)") || !strings.Contains(got, "Este mes: 2.000") {
 		t.Fatalf("/uso: %q", got)
 	}
-	a.writeStatus(ctx)
+	a.writeStatus(ctx, true)
 	if b, _ := os.ReadFile(a.statusPath); !strings.Contains(string(b), `"tokens_today": 2000`) || !strings.Contains(string(b), `"today": 2`) {
 		t.Fatalf("estado: %s", b)
 	}

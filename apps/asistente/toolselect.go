@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"sort"
@@ -34,8 +35,36 @@ var appWords = map[string][]string{
 	"dossier": {"dossier", "curriculum", "cv", "perfil", "empleo", "trabajo", "candidatura", "oferta", "vacante", "entrevista", "linkedin", "salario", "sueldo", "puesto", "experiencia", "aptitud", "habilidad", "certificac", "portafolio", "preaviso", "reclutador", "recruiter", "headhunter", "portal"},
 }
 
-// appOrder es el orden de reserva cuando no hay pistas: de más a menos usada.
-var appOrder = []string{"agenda", "entreno", "compra", "papeles", "gastos", "habitos", "cartera", "casa", "coche", "series", "leer", "libros", "noticias", "dossier"}
+// appOrder es el orden de las apps, de más a menos usada: en él van sus
+// herramientas al modelo y, si no caben todas y no hay pistas, se reparte el
+// sitio. Dossier va la última por tamaño, no por uso: con sus casi 50
+// herramientas dejaría fuera a media docena de apps, y sin ella caben las demás.
+// Entra en cuanto se la nombra (appWords).
+var appOrder = []string{"noticias", "libros", "entreno", "agenda", "cartera", "papeles", "compra", "casa", "habitos", "series", "coche", "leer", "gastos", "dossier"}
+
+func appRank(app string) int {
+	if i := slices.Index(appOrder, app); i >= 0 {
+		return i
+	}
+	return len(appOrder)
+}
+
+// sortTools pone las herramientas en un orden fijo: las propias, y las de cada
+// app juntas según appOrder y por nombre. El proveedor las lee antes que las
+// instrucciones: si bailan de un mensaje a otro, no reutiliza nada.
+func sortTools(tools []tool) []tool {
+	slices.SortStableFunc(tools, func(a, b tool) int {
+		if (a.app == "") != (b.app == "") {
+			if a.app == "" {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(appRank(a.app), appRank(b.app)), cmp.Compare(a.app, b.app),
+			cmp.Compare(a.def.Function.Name, b.def.Function.Name))
+	})
+	return tools
+}
 
 // verbPrefixes son comienzos de herramientas en inglés que no dicen de qué
 // app son (las de Dossier de upstream: «list_applications», «get_profile»…)
@@ -48,17 +77,18 @@ var reUsedTools = regexp.MustCompile(`\[Herramientas:([^\]\n]*)\]`)
 // asistente y, de las apps, primero las que pegan con lo que se habla (el
 // mensaje, los últimos de la persona y las herramientas usadas hace poco) y
 // luego las demás por orden, siempre la app entera o nada. Con pocas
-// herramientas, todas.
+// herramientas, todas. Las que quedan siguen en el orden en que venían.
 func pickTools(tools []tool, text string, recent []string) []tool {
 	if len(tools) <= maxTools {
 		return tools
 	}
 	byApp := map[string][]tool{}
-	var out []tool
+	keep := map[string]bool{"": true}
+	total := 0
 	var apps []string
 	for _, t := range tools {
 		if t.app == "" {
-			out = append(out, t)
+			total++
 			continue
 		}
 		if _, ok := byApp[t.app]; !ok {
@@ -94,21 +124,22 @@ func pickTools(tools []tool, text string, recent []string) []tool {
 			}
 		}
 	}
-	rank := func(app string) int {
-		if i := slices.Index(appOrder, app); i >= 0 {
-			return i
-		}
-		return len(appOrder)
-	}
 	sort.SliceStable(apps, func(i, j int) bool {
 		if score[apps[i]] != score[apps[j]] {
 			return score[apps[i]] > score[apps[j]]
 		}
-		return rank(apps[i]) < rank(apps[j])
+		return appRank(apps[i]) < appRank(apps[j])
 	})
 	for _, app := range apps {
-		if len(out)+len(byApp[app]) <= maxTools {
-			out = append(out, byApp[app]...)
+		if total+len(byApp[app]) <= maxTools {
+			keep[app] = true
+			total += len(byApp[app])
+		}
+	}
+	out := make([]tool, 0, total)
+	for _, t := range tools {
+		if keep[t.app] {
+			out = append(out, t)
 		}
 	}
 	return out

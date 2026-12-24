@@ -229,7 +229,7 @@ func fakeGateway(t *testing.T) *httptest.Server {
 func newTestAgent(t *testing.T) (*agent, *fakeTelegram, config) {
 	t.Helper()
 	box, _ := seal.Load("")
-	pool := dbtest.MigratedSteps(t, migrations, steps(box))
+	pool := oneConn(t, dbtest.MigratedSteps(t, migrations, steps(box)))
 	dir := t.TempDir()
 	tg := &fakeTelegram{}
 	tgSrv, llmSrv, gw := tg.server(t), fakeLLM(t), fakeGateway(t)
@@ -398,7 +398,7 @@ func TestAgentConversation(t *testing.T) {
 		t.Fatalf("límite diario: %q", tgf.last())
 	}
 	// Estado para el panel.
-	a.writeStatus(ctx)
+	a.writeStatus(ctx, true)
 	b, err := os.ReadFile(a.statusPath)
 	if err != nil || !strings.Contains(string(b), `"bot": "mibot"`) || !strings.Contains(string(b), "libros_leyendo") || strings.Contains(string(b), "gsk_prueba") {
 		t.Fatalf("estado: %v %s", err, b)

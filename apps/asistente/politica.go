@@ -549,8 +549,9 @@ func (a *agent) forgetFound(chat int64) {
 
 // ---- Dónde se borra ----
 
-// noDelete se añade al prompt mientras no se pueda borrar. Va al final y manda
-// sobre las líneas que hablan de borrar con confirmación.
+// noDelete se añade al prompt mientras no se pueda borrar. Va tras las demás
+// normas (detrás solo queda la fecha) y manda sobre las líneas que hablan de
+// borrar con confirmación.
 func noDelete(c config) string {
 	return `
 - Ahora mismo no puedes borrar nada desde el chat, aunque otras líneas de arriba hablen de borrar: no tienes herramientas para ello. Si te piden borrar, eliminar o quitar algo, no pidas confirmación ni digas que lo has hecho: di en una línea que se borra en la web y pon el enlace de su app escribiendo exactamente [[web:APP]] con el nombre de la app (` + strings.Join(c.Apps, ", ") + `), por ejemplo [[web:` + firstApp(c) + `]]; el programa lo cambia por la dirección. Las notas se borran con la orden /borrarnota y su número (sale en /notas). No vacíes ni sobrescribas algo para que parezca borrado. Tachar, completar, archivar o marcar sí puedes.`

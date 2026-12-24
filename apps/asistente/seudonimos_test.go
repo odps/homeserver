@@ -12,7 +12,7 @@ import (
 func TestPseudonyms(t *testing.T) {
 	ctx := context.Background()
 	box, _ := seal.Load("")
-	st := store{dbtest.MigratedSteps(t, migrations, steps(box)), box}
+	st := store{oneConn(t, dbtest.MigratedSteps(t, migrations, steps(box))), box}
 	p := newPseudonyms(st, 42, false)
 
 	in := "Llama al 612 345 678 o al +44 20 7946 0958, escribe a Ana.Ruiz@correo.es. IBAN ES91 2100 0418 4502 0005 1332, " +
