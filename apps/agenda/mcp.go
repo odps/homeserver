@@ -351,6 +351,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if err != nil {
 				return nil, mailListOut{}, err
 			}
+			svc.mailOpened()
 			q := mailQuery{Text: in.Texto, From: in.De, UnreadOnly: in.NoLeidos, Limit: 25, Categories: []string{catPersonal, catImportant}}
 			if len(in.Categorias) > 0 {
 				q.Categories = nil

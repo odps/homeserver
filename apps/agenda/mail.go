@@ -138,16 +138,26 @@ func (s store) deleteAccount(ctx context.Context, owner string, id int64) error 
 	return err
 }
 
-// accountSynced guarda hasta dónde se ha leído. Si falla, la siguiente vuelta
-// volvería a descargarlo todo: se devuelve el error para que conste.
-func (s store) accountSynced(ctx context.Context, a mailAccount, syncErr error) error {
+// syncedEvery es cada cuánto se escribe, sin más novedad, la hora de la última
+// sincronización: con un buzón quieto serían cientos de escrituras al día en la
+// memoria del móvil. La que se enseña es la de mailer.lastSync, que es exacta.
+const syncedEvery = 3 * time.Hour
+
+// accountSynced guarda hasta dónde se ha leído, si ha cambiado algo (también el
+// error, que lo ve la persona en Ajustes) o hace mucho que no se escribe. synced
+// es la última vez que fue bien; secret, el refresh token nuevo, si lo hay. Si
+// falla, la siguiente vuelta volvería a descargarlo todo: se devuelve el error
+// para que conste.
+func (s store) accountSynced(ctx context.Context, a mailAccount, secret []byte, synced *time.Time, syncErr error) error {
 	msg := ""
 	if syncErr != nil {
 		msg = publicError(syncErr) // lo ve la persona, en Ajustes
 	}
-	_, err := s.db.Exec(ctx, `UPDATE mail_accounts SET uidvalidity = $2, last_uid = $3, drafts = $4, secret = $5, error = $6,
-		synced_at = CASE WHEN $6 = '' THEN now() ELSE synced_at END WHERE id = $1`,
-		a.ID, a.UIDValidity, a.LastUID, validText(a.Drafts), a.Secret, msg)
+	_, err := s.db.Exec(ctx, `UPDATE mail_accounts SET uidvalidity = $2, last_uid = $3, drafts = $4, secret = coalesce($5, secret), error = $6,
+			synced_at = greatest(synced_at, $7) WHERE id = $1 AND (
+			(uidvalidity, last_uid, drafts, error) IS DISTINCT FROM ($2, $3, $4, $6) OR $5::bytea IS NOT NULL
+			OR ($6 = '' AND (synced_at IS NULL OR synced_at < $8)))`,
+		a.ID, a.UIDValidity, a.LastUID, validText(a.Drafts), secret, msg, synced, time.Now().Add(-syncedEvery))
 	return err
 }
 
@@ -307,6 +317,40 @@ type mailer struct {
 	dial   func(a mailAccount) (*imapclient.Client, error)
 	mu     sync.Map // id de cuenta → *sync.Mutex: una conexión a la vez por cuenta
 	flows  sync.Map // usuario → *deviceFlow
+	synced sync.Map // id de cuenta → time.Time: la última sincronización que fue bien
+	access sync.Map // id de cuenta → msAccess
+}
+
+// msAccess es un token de acceso de Outlook. Dura una hora: se reutiliza, en
+// memoria, en vez de pedir uno (y guardar el refresh token que trae) cada vez.
+type msAccess struct {
+	token string
+	until time.Time
+}
+
+// lastSync es la última vez que la cuenta se sincronizó bien. La de la base puede
+// ir con unas horas de retraso (syncedEvery).
+func (m *mailer) lastSync(a mailAccount) *time.Time {
+	if v, ok := m.synced.Load(a.ID); ok {
+		if t := v.(time.Time); a.SyncedAt == nil || t.After(*a.SyncedAt) {
+			return &t
+		}
+	}
+	return a.SyncedAt
+}
+
+// forget olvida lo que hay en memoria de una cuenta quitada.
+func (m *mailer) forget(id int64) {
+	m.synced.Delete(id)
+	m.access.Delete(id)
+}
+
+// rotated es el secreto a guardar tras conectar: ninguno si no ha cambiado.
+func rotated(before, after []byte) []byte {
+	if bytes.Equal(before, after) {
+		return nil
+	}
+	return after
 }
 
 func newMailer(s store, seal *sealer, log *slog.Logger) *mailer {
@@ -371,18 +415,32 @@ func (m *mailer) connect(ctx context.Context, a *mailAccount) (*imapclient.Clien
 		return nil, err
 	}
 	if a.Kind == "outlook" {
-		token, refresh, err := m.msToken(ctx, a.OAuthClient, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {secret}})
+		// Uno guardado puede haber dejado de valer antes de su hora: entonces se
+		// pide otro y se prueba una vez más.
+		cached, reuse := m.access.LoadAndDelete(a.ID)
+		if t, _ := cached.(msAccess); reuse && time.Now().Before(t.until) {
+			if err := c.Authenticate(xoauth2{a.Username, t.token}); err != nil {
+				c.Close()
+				return m.connect(ctx, a)
+			}
+			m.access.Store(a.ID, t)
+			return c, nil
+		}
+		tok, err := m.msToken(ctx, a.OAuthClient, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {secret}})
 		if err != nil {
 			c.Close()
 			return nil, err
 		}
-		if refresh != "" && refresh != secret {
-			a.Secret = m.seal.seal(refresh) // Microsoft rota el refresh token
+		if tok.RefreshToken != "" && tok.RefreshToken != secret {
+			a.Secret = m.seal.seal(tok.RefreshToken) // Microsoft rota el refresh token
 		}
-		err = c.Authenticate(xoauth2{a.Username, token})
+		err = c.Authenticate(xoauth2{a.Username, tok.AccessToken})
 		if err != nil {
 			c.Close()
 			return nil, loginError(err, "Outlook no acepta el acceso: vuelve a conectar la cuenta")
+		}
+		if life := time.Duration(tok.ExpiresIn)*time.Second - 5*time.Minute; a.ID != 0 && life > 0 {
+			m.access.Store(a.ID, msAccess{tok.AccessToken, time.Now().Add(life)})
 		}
 		return c, nil
 	}
@@ -398,8 +456,12 @@ func (m *mailer) syncAccount(ctx context.Context, a mailAccount) (int, error) {
 	defer m.lock(a.ID)()
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
+	before := a.Secret
 	n, err := m.syncInbox(ctx, &a)
-	if serr := m.store.accountSynced(context.WithoutCancel(ctx), a, err); serr != nil {
+	if err == nil {
+		m.synced.Store(a.ID, time.Now())
+	}
+	if serr := m.store.accountSynced(context.WithoutCancel(ctx), a, rotated(before, a.Secret), m.lastSync(a), err); serr != nil {
 		m.log.Error("correo: no se ha guardado hasta dónde se ha leído", "cuenta", a.ID, "fallo", errKind(serr))
 	}
 	return n, err
@@ -796,6 +858,7 @@ func (m *mailer) saveDraft(ctx context.Context, a mailAccount, in draftInput) (s
 	defer m.lock(a.ID)()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	before := a.Secret
 	c, err := m.connect(ctx, &a)
 	if err != nil {
 		return "", err
@@ -817,7 +880,7 @@ func (m *mailer) saveDraft(ctx context.Context, a mailAccount, in draftInput) (s
 	if _, err := cmd.Wait(); err != nil {
 		return "", userCause(err, "el servidor de correo no acepta el borrador")
 	}
-	m.store.db.Exec(ctx, `UPDATE mail_accounts SET drafts = $2, secret = $3 WHERE id = $1`, a.ID, a.Drafts, a.Secret)
+	m.store.db.Exec(ctx, `UPDATE mail_accounts SET drafts = $2, secret = coalesce($3, secret) WHERE id = $1`, a.ID, a.Drafts, rotated(before, a.Secret))
 	c.Logout().Wait()
 	return a.Drafts, nil
 }
@@ -839,18 +902,14 @@ func (m *mailer) testLogin(ctx context.Context, a mailAccount) error {
 
 const msScope = "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All"
 
-// msToken pide un token a Microsoft; devuelve el de acceso y el refresh token.
-func (m *mailer) msToken(ctx context.Context, client string, form url.Values) (string, string, error) {
+// msToken pide un token a Microsoft: el de acceso y el refresh token.
+func (m *mailer) msToken(ctx context.Context, client string, form url.Values) (msResponse, error) {
 	if client == "" {
-		return "", "", userErr("falta el ID de la app de Microsoft (Ajustes)")
+		return msResponse{}, userErr("falta el ID de la app de Microsoft (Ajustes)")
 	}
 	form.Set("client_id", client)
 	form.Set("scope", msScope)
-	tok, err := m.msPost(ctx, "/oauth2/v2.0/token", form)
-	if err != nil {
-		return "", "", err
-	}
-	return tok.AccessToken, tok.RefreshToken, nil
+	return m.msPost(ctx, "/oauth2/v2.0/token", form)
 }
 
 type msResponse struct {

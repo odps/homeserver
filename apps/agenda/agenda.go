@@ -30,7 +30,8 @@ type service struct {
 	wallet     func(ctx context.Context, owner string) ([]string, error) // nil: sin Cartera en el resumen
 	extras     []extra                                                   // secciones de otras apps en el resumen
 	now        func() time.Time
-	summaries  sync.Map // usuario → día cuyo resumen se está preparando
+	summaries  sync.Map      // usuario → día cuyo resumen se está preparando
+	looked     chan struct{} // alguien ha abierto el correo (mailOpened); nil en los tests
 }
 
 // entry es una vez de un evento, o una tarea, lista para mostrar.
@@ -879,7 +880,8 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 	}()
 }
 
-// run atiende los avisos cada minuto y lee el correo cada 5.
+// run atiende los avisos cada minuto y, aparte, lee el correo: por mucho que
+// tarde o se espacie, un recordatorio sale a su hora.
 func (s *service) run(ctx context.Context) {
 	go func() {
 		select {
@@ -887,16 +889,7 @@ func (s *service) run(ctx context.Context) {
 			return
 		case <-time.After(20 * time.Second):
 		}
-		tick := time.NewTicker(5 * time.Minute)
-		defer tick.Stop()
-		for {
-			s.syncAll(ctx)
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-			}
-		}
+		s.mailLoop(ctx, s.syncAll)
 	}()
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -906,6 +899,66 @@ func (s *service) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		}
+	}
+}
+
+// Cada cuánto se lee el correo. De noche casi nadie lo mira y cada vuelta
+// despierta la red del móvil.
+const (
+	mailEvery      = 5 * time.Minute
+	mailEveryNight = 30 * time.Minute
+	nightFrom      = "00:30" // hora de Madrid
+	nightTo        = "06:30"
+)
+
+func night(t time.Time) bool {
+	hm := t.In(madrid).Format("15:04")
+	return hm >= nightFrom && hm < nightTo
+}
+
+// nextMail es cuándo toca volver a leer el correo. looked: alguien lo ha abierto
+// desde la última vez, y entonces la noche no cuenta.
+func nextMail(last time.Time, looked bool) time.Time {
+	next := last.Add(mailEvery)
+	if looked || !night(next) {
+		return next
+	}
+	if next = last.Add(mailEveryNight); night(next) {
+		return next
+	}
+	// La primera del día, a la hora en que acaba la noche.
+	d := next.In(madrid)
+	end, _ := time.ParseInLocation("2006-01-02 15:04", d.Format("2006-01-02 ")+nightTo, madrid)
+	return end
+}
+
+// mailOpened avisa de que alguien está mirando el correo: de noche, si lo
+// guardado tiene más de mailEvery, se lee ya.
+func (s *service) mailOpened() {
+	select {
+	case s.looked <- struct{}{}:
+	default: // ya está avisado
+	}
+}
+
+// mailLoop llama a sync hasta que acabe ctx.
+func (s *service) mailLoop(ctx context.Context, sync func(context.Context)) {
+	for ctx.Err() == nil {
+		sync(ctx)
+		last, looked := time.Now(), false
+		for wait := time.Until(nextMail(last, looked)); wait > 0; wait = time.Until(nextMail(last, looked)) {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+			case <-s.looked:
+				looked = true
+			case <-t.C:
+			}
+			t.Stop()
+			if ctx.Err() != nil {
+				return
+			}
 		}
 	}
 }

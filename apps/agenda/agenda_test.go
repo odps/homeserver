@@ -102,7 +102,7 @@ func newTestService(t *testing.T) *service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := dbtest.MigratedSteps(t, migrations, steps(box))
+	pool := oneConn(t, dbtest.MigratedSteps(t, migrations, steps(box)))
 	st := store{pool, box}
 	seal, err := loadSealer("")
 	if err != nil {

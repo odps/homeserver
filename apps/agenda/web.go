@@ -153,11 +153,7 @@ type web struct {
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.Handle("/dav/", w.dav)
 	mux.HandleFunc("POST /interno/entreno/rutinas", w.gymSyncPost)
 	mux.HandleFunc("POST /interno/papeles/vencimientos", w.deadlinesPost)
@@ -295,9 +291,18 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 			}
 		}
 	}
-	if mails, err := w.svc.store.searchMessages(ctx, who.User, mailQuery{UnreadOnly: true, Since: time.Now().AddDate(0, 0, -7), Limit: 200}); err == nil {
-		data.Unread = len(mails)
-		data.Mails = mails[:min(len(mails), 5)]
+	w.svc.mailOpened()
+	// Cuántos hay lo cuenta la base; se descifran solo los que se enseñan.
+	unread := mailQuery{UnreadOnly: true, Since: time.Now().AddDate(0, 0, -7), Limit: 5}
+	if counts, err := w.svc.store.countMessages(ctx, who.User, unread); err == nil {
+		for _, n := range counts {
+			data.Unread += n
+		}
+	}
+	if data.Unread > 0 {
+		if data.Mails, err = w.svc.store.searchMessages(ctx, who.User, unread); err != nil {
+			data.Unread = 0
+		}
 	}
 	w.render(rw, r, "agenda.html", data)
 }
@@ -703,6 +708,7 @@ func (w *web) deleteContact(rw http.ResponseWriter, r *http.Request, who app.Ide
 // ---- Correo ----
 
 func (w *web) mailPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	w.svc.mailOpened()
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	unread := r.URL.Query().Get("no_leidos") != ""
 	cat := r.URL.Query().Get("cat")
@@ -855,8 +861,8 @@ func (w *web) accounts(ctx context.Context, owner string) ([]accountView, error)
 		if a.Port != imapPort {
 			v.Error = portMessage
 		}
-		if a.SyncedAt != nil {
-			v.Synced = ago(*a.SyncedAt)
+		if t := w.svc.mail.lastSync(a); t != nil {
+			v.Synced = ago(*t)
 		}
 		out = append(out, v)
 	}
@@ -983,6 +989,7 @@ func (w *web) deleteAccount(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.settingsPage(rw, r, who, w.explain("quitar una cuenta de correo", err))
 		return
 	}
+	w.svc.mail.forget(pathID(r))
 	back(rw, r, "/ajustes", "borrado")
 }
 
