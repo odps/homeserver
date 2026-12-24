@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,18 +52,20 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 }
 
 func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) error {
-	svErr := u.restart(ctx, m)
+	svErr := u.restart(ctx, m, tag)
 	if err := u.checkAll(ctx, m, tag); err != nil {
 		return errors.Join(err, svErr)
 	}
 	return nil
 }
 
-// restart reinicia lo que hay en m, en este orden:
+// restart pone en marcha la versión tag, que es la de current y cuyo manifiesto
+// es m, en este orden:
 //
 //  1. Para la pasarela: deja de aceptar y espera a las peticiones en curso, con
 //     las apps y Tailscale todavía en marcha para que puedan acabar.
-//  2. Reinicia las apps, todas a la vez, y luego los demás servicios.
+//  2. Reinicia las apps, todas a la vez, y luego los demás servicios, salvo los
+//     que ya ejecutan el binario de esta versión (runsBinaryOf).
 //  3. Arranca la pasarela.
 //
 // Sin peticiones a medias el corte es de unos 2 a 4 s; con alguna larga se suman
@@ -71,7 +74,7 @@ func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) e
 //
 // Un fallo de sv no lo detiene y no es un veredicto: sv también da error cuando
 // tiene que matar una app que no se para. Decide checkAll.
-func (u *updater) restart(ctx context.Context, m manifest) error {
+func (u *updater) restart(ctx context.Context, m manifest, tag string) error {
 	// Con la pasarela parada no se sale a medias, aunque al updater le llegue TERM.
 	ctx = context.WithoutCancel(ctx)
 	var errs []error
@@ -86,9 +89,14 @@ func (u *updater) restart(ctx context.Context, m manifest) error {
 		apps = append(apps, a.Name)
 	}
 	for _, s := range m.Services {
-		if s != gatewayService && u.enabled(s) {
-			others = append(others, s)
+		if s == gatewayService || !u.enabled(s) {
+			continue
 		}
+		if u.runsBinaryOf(ctx, s, tag) {
+			u.log.Info("no se reinicia: su binario es el mismo", "servicio", s)
+			continue
+		}
+		others = append(others, s)
 	}
 
 	// Las apps nuevas tardan unos segundos en tener supervisor: se espera aquí,
@@ -106,6 +114,70 @@ func (u *updater) restart(ctx context.Context, m manifest) error {
 	sv("force-restart", apps...)
 	sv("restart", others...)
 	return errors.Join(errs...)
+}
+
+// runsBinaryOf dice si el servicio está en marcha con el mismo binario, byte a
+// byte, que trae la versión tag. Entonces no hay por qué reiniciarlo: tailscaled
+// lleva las conexiones de todos los que están usando el servidor.
+//
+// Mira lo que está corriendo, no lo que traía la versión anterior: si un
+// reinicio falló o el updater murió a medias, no son lo mismo. Ante cualquier
+// duda dice que no, y se reinicia.
+//
+// El proceso puede quedarse meses en una versión que prune ya ha borrado. No le
+// falta nada: Linux conserva el fichero de un programa en marcha hasta que
+// termina, y si runit lo vuelve a arrancar usa el de current, que es igual.
+func (u *updater) runsBinaryOf(ctx context.Context, service, tag string) bool {
+	out, err := u.exec(ctx, "sv", svArgs("status", filepath.Join(u.cfg.SvDir, service))...)
+	if err != nil {
+		return false
+	}
+	pid, _, ok := svRunning(string(out))
+	if !ok {
+		return false
+	}
+	name, running, err := u.running(pid)
+	if err != nil {
+		u.log.Warn("no se puede leer el binario en marcha", "servicio", service, "err", err)
+		return false
+	}
+	defer running.Close()
+	next, err := os.Open(u.path("releases", tag, "bin", name))
+	if err != nil {
+		return false
+	}
+	defer next.Close()
+	return sameContent(running, next)
+}
+
+// runningBinary abre el binario que ejecuta un proceso y dice cómo se llama su
+// fichero (el del servicio tailscale_web es tailscaled).
+func runningBinary(pid string) (string, io.ReadCloser, error) {
+	exe := filepath.Join("/proc", pid, "exe")
+	target, err := os.Readlink(exe)
+	if err != nil {
+		return "", nil, err
+	}
+	f, err := os.Open(exe) // vale aunque el fichero ya no exista
+	if err != nil {
+		return "", nil, err
+	}
+	return strings.TrimSuffix(filepath.Base(target), " (deleted)"), f, nil
+}
+
+func sameContent(a, b io.Reader) bool {
+	ba, bb := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		na, erra := io.ReadFull(a, ba)
+		nb, errb := io.ReadFull(b, bb)
+		if !bytes.Equal(ba[:na], bb[:nb]) {
+			return false
+		}
+		if erra != nil || errb != nil {
+			ended := func(err error) bool { return err == io.EOF || err == io.ErrUnexpectedEOF }
+			return ended(erra) && ended(errb)
+		}
+	}
 }
 
 // startGateway insiste: es lo único que no puede quedarse parado.
@@ -260,18 +332,25 @@ func (u *updater) retry(ctx context.Context, wait time.Duration, check func() er
 // «;» es su log:
 //
 //	run: /ruta/netwatch: (pid 123) 45s, got TERM; run: log: (pid 122) 45s
-var svRun = regexp.MustCompile(`^run: [^;]*: \(pid \d+\) (\d+)s([^;\n]*)`)
+var svRun = regexp.MustCompile(`^run: [^;]*: \(pid (\d+)\) (\d+)s([^;\n]*)`)
+
+// svRunning saca de «sv status» el proceso del servicio y cuánto lleva, si está
+// en marcha y nadie lo está parando.
+func svRunning(status string) (pid string, up time.Duration, ok bool) {
+	m := svRun.FindStringSubmatch(status)
+	if m == nil || strings.Contains(m[3], "got TERM") || strings.Contains(m[3], "want down") {
+		return "", 0, false
+	}
+	secs, err := strconv.Atoi(m[2])
+	return m[1], time.Duration(secs) * time.Second, err == nil
+}
 
 // steady dice si lleva en marcha al menos min. Uno que arranca y muere sin
 // parar sale como «run» con 0 o 1 s, y uno que no acaba de pararse, con «got
 // TERM».
 func steady(status string, min time.Duration) bool {
-	m := svRun.FindStringSubmatch(status)
-	if m == nil || strings.Contains(m[2], "got TERM") || strings.Contains(m[2], "want down") {
-		return false
-	}
-	secs, err := strconv.Atoi(m[1])
-	return err == nil && time.Duration(secs)*time.Second >= min
+	_, up, ok := svRunning(status)
+	return ok && up >= min
 }
 
 type healthResp struct {

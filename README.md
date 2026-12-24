@@ -19,7 +19,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `cmd/updater` | Updater pull con vuelta atrás |
 | `cmd/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
 | `cmd/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
-| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se reinician y comprueban en cada despliegue |
+| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se comprueban en cada despliegue y se reinician si cambia su binario |
 | `deploy/build.sh` | Compilación para android/arm64, linux/arm64 y linux/amd64 |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
 | `deploy/termux/ajustar-postgres.sh` | Sube `max_connections` a 40 en una instalación anterior (reinicia PostgreSQL). Se prueba con `ajustar-postgres_test.sh`, que necesita Docker |
@@ -46,7 +46,9 @@ Cada consulta se corta a los 30 s, y a los 5 s si espera a otra transacción. La
 
 ### Reinicio y vuelta atrás
 
-El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez, y después los demás servicios; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez, y después los demás servicios cuyo binario haya cambiado; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+
+`tailscale_web` y `netwatch` solo se reinician si el binario que ejecutan no es, byte a byte, el de la versión nueva: reiniciar `tailscaled` corta las conexiones de todo el mundo. Por eso `deploy/build.sh` compila `netwatch` sin la versión ni el commit, y falla si aun así cambia. Siguen en marcha aunque se borre la versión con la que arrancaron. Sus scripts los escribe `bootstrap.sh`: si se cambian a mano, hay que hacer `sv restart <servicio>`.
 
 Una versión se da por buena cuando:
 - la pasarela responde en `/healthz` y, en el puerto propio de cada app que lo tiene (`site.listen`), en `/_hs/healthz`;

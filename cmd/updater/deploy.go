@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,7 +26,8 @@ type manifest struct {
 	Apps []appSpec `json:"apps"`
 	// Services son los demás binarios, sin base de datos: la pasarela, netwatch,
 	// Tailscale. Su servicio runit lo crea bootstrap.sh solo donde hace falta; el
-	// updater los reinicia y comprueba en cada despliegue si existen (restart.go).
+	// updater los comprueba en cada despliegue si existen, y los reinicia si su
+	// binario ha cambiado (restart.go).
 	Services []string `json:"services"`
 }
 
@@ -81,15 +83,16 @@ type updater struct {
 	last *release
 
 	// Sustituibles en los tests.
-	exec  func(ctx context.Context, name string, args ...string) ([]byte, error)
-	waits waits
+	exec    func(ctx context.Context, name string, args ...string) ([]byte, error)
+	running func(pid string) (name string, binary io.ReadCloser, err error)
+	waits   waits
 }
 
 func newUpdater(cfg config, log *slog.Logger) *updater {
 	for _, d := range []string{"releases", "env", "backups", "state", "data"} {
 		os.MkdirAll(filepath.Join(cfg.SrvDir, d), 0o700)
 	}
-	return &updater{cfg: cfg, log: log, http: &http.Client{Timeout: 5 * time.Minute}, exec: runCommand, waits: defaultWaits}
+	return &updater{cfg: cfg, log: log, http: &http.Client{Timeout: 5 * time.Minute}, exec: runCommand, running: runningBinary, waits: defaultWaits}
 }
 
 func assetName() string { return "homeserver_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz" }
