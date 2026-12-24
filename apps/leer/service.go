@@ -37,7 +37,17 @@ func newService(st store, f *fetcher, log *slog.Logger, now func() time.Time) *s
 		tags: map[string][]tagCount{}}
 }
 
-func (s *service) clock() time.Time { return s.now() }
+// madrid es la hora de las personas que usan la app: la del móvil puede ser otra.
+var madrid = func() *time.Location {
+	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
+		return l
+	}
+	return time.Local
+}()
+
+// clock es la hora, siempre en Madrid: de ella salen el domingo a las 10:00 y el
+// «hoy» y «ayer» de las listas.
+func (s *service) clock() time.Time { return s.now().In(madrid) }
 
 // inputError es un error de lo que ha escrito la persona: se le cuenta tal
 // cual.
@@ -442,7 +452,7 @@ func nextWeekly(now time.Time) time.Time {
 
 // weekly manda los domingos desde las 10:00 «tienes N pendientes» a quien
 // tenga puesto el aviso (por defecto, apagado) y tenga algo sin leer. Devuelve
-// false si no se ha podido mirar.
+// false si con alguien no ha podido: no queda apuntado y se vuelve a intentar.
 func (s *service) weekly(ctx context.Context) bool {
 	now := s.clock()
 	if now.Weekday() != time.Sunday || now.Hour() < weeklyHour {
@@ -453,18 +463,27 @@ func (s *service) weekly(ctx context.Context) bool {
 		s.log.Warn("aviso semanal", "err", err)
 		return false
 	}
+	ok := true
 	for _, o := range owners {
 		c, err := s.store.counts(ctx, o)
-		if err != nil || c.Unread == 0 {
-			continue
+		if err == nil {
+			err = s.store.addWeekly(ctx, o, weeklyText(c.Unread), now)
 		}
-		text := fmt.Sprintf("📚 Tienes %d artículos pendientes en Leer después.", c.Unread)
-		if c.Unread == 1 {
-			text = "📚 Tienes 1 artículo pendiente en Leer después."
-		}
-		if err := s.store.addNotice(ctx, o, text, now); err != nil {
+		if err != nil {
 			s.log.Warn("aviso semanal", "err", err)
+			ok = false
 		}
 	}
-	return true
+	return ok
+}
+
+// weeklyText es el aviso con n artículos sin leer; vacío si no hay ninguno.
+func weeklyText(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "📚 Tienes 1 artículo pendiente en Leer después."
+	}
+	return fmt.Sprintf("📚 Tienes %d artículos pendientes en Leer después.", n)
 }

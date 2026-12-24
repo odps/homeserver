@@ -11,7 +11,7 @@ import (
 func TestNextRound(t *testing.T) {
 	svc, s, c := newTestService(t)
 	ctx := context.Background()
-	if got, want := svc.round(ctx), nextWeekly(c.now()); !got.Equal(want) {
+	if got, want := svc.round(ctx), time.Date(2026, 11, 15, 10, 0, 0, 0, madrid); !got.Equal(want) {
 		t.Fatalf("sin nada: %v, quería %v", got, want)
 	}
 	s.flaky.Store(1)
@@ -56,10 +56,108 @@ func TestNextWeekly(t *testing.T) {
 		"2026-11-15 09:59": "2026-11-15 10:00",
 		"2026-11-15 10:00": "2026-11-22 10:00",
 		"2026-11-14 23:00": "2026-11-15 10:00",
+		"2026-10-24 23:00": "2026-10-25 10:00", // esa noche cambia la hora
 	} {
-		at, _ := time.Parse("2006-01-02 15:04", now)
+		at, _ := time.ParseInLocation("2006-01-02 15:04", now, madrid)
 		if got := nextWeekly(at).Format("2006-01-02 15:04"); got != want {
 			t.Errorf("desde %s: %s, quería %s", now, got, want)
+		}
+	}
+}
+
+// TestWeeklyRetries: si algo falla al contar los pendientes o al apuntar el
+// aviso, no se da por hecho y sale en la pasada siguiente, una sola vez.
+func TestWeeklyRetries(t *testing.T) {
+	for _, table := range []string{"articles", "notices"} {
+		svc, _, c := newTestService(t)
+		ctx := context.Background()
+		exec := func(sql string) {
+			t.Helper()
+			if _, err := svc.store.db.Exec(ctx, sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.now()); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range []string{"ana", "luis"} { // luis, sin nada pendiente
+			if err := svc.store.setPrefs(ctx, o, prefs{Size: "m", Weekly: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec(`ALTER TABLE ` + table + ` RENAME TO rota`)
+		if svc.weekly(ctx) {
+			t.Fatalf("sin %s: el aviso se da por bueno", table)
+		}
+		exec(`ALTER TABLE rota RENAME TO ` + table)
+		for range 2 {
+			if !svc.weekly(ctx) {
+				t.Fatalf("sin %s: no se recupera", table)
+			}
+		}
+		if n, err := svc.store.takeNotices(ctx, "ana", c.now()); err != nil || len(n) != 1 || n[0].Text != "📚 Tienes 1 artículo pendiente en Leer después." {
+			t.Fatalf("sin %s: %+v %v", table, n, err)
+		}
+		// A quien no tenía nada no le llega más tarde ese día.
+		if _, _, err := svc.store.add(ctx, "luis", meta{URL: "https://ejemplo.org/2"}, c.now()); err != nil {
+			t.Fatal(err)
+		}
+		if !svc.weekly(ctx) {
+			t.Fatal("no se recupera")
+		}
+		if n, err := svc.store.takeNotices(ctx, "luis", c.now()); err != nil || len(n) != 0 {
+			t.Fatalf("aviso sin pendientes: %+v %v", n, err)
+		}
+	}
+}
+
+// TestWeeklyInMadrid: el domingo a las 10:00 es el de Madrid, diga lo que diga la
+// zona del móvil.
+func TestWeeklyInMadrid(t *testing.T) {
+	svc, _, c := newTestService(t)
+	ctx := context.Background()
+	if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.now()); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[string]int{
+		"2026-11-08T08:59:00Z":      0, // 9:59
+		"2026-11-08T09:00:00Z":      1,
+		"2026-07-05T08:00:00Z":      1, // en verano, dos horas más
+		"2026-11-07T23:30:00-11:00": 1, // sábado en el móvil, domingo a las 11:30 aquí
+		"2026-11-08T23:30:00Z":      0, // ya es lunes
+		"2026-11-08T12:00:00+13:00": 0, // mediodía del domingo en el móvil, medianoche aquí
+	} {
+		now, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.t = now // con su zona
+		c.mu.Unlock()
+		if _, err := svc.store.db.Exec(ctx, `DELETE FROM prefs`); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.store.setPrefs(ctx, "ana", prefs{Size: "m", Weekly: true}); err != nil {
+			t.Fatal(err)
+		}
+		svc.weekly(ctx)
+		if n, err := svc.store.takeNotices(ctx, "ana", c.now()); err != nil || len(n) != want {
+			t.Errorf("%s: %d avisos, quería %d (%v)", at, len(n), want, err)
+		}
+	}
+}
+
+// TestSavedInMadrid: el día en que se guardó algo, también.
+func TestSavedInMadrid(t *testing.T) {
+	now := time.Date(2026, 1, 1, 9, 0, 0, 0, madrid)
+	for at, want := range map[string]string{
+		"2025-12-31T23:30:00Z": "hoy",
+		"2025-12-31T22:30:00Z": "ayer",
+		"2025-11-30T23:30:00Z": "1 dic 2025",
+	} {
+		saved, _ := time.Parse(time.RFC3339, at)
+		if got := savedES(saved, now); got != want {
+			t.Errorf("%s: %q, quería %q", at, got, want)
 		}
 	}
 }

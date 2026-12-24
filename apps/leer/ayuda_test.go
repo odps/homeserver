@@ -28,8 +28,9 @@ import (
 // conectarse. Los textos de ejemplo son inventados y genéricos (el
 // repositorio es público).
 
-// testNow es un domingo a las 10:30 (para el aviso semanal).
-func testNow() time.Time { return time.Date(2026, 11, 8, 10, 30, 0, 0, time.Local) }
+// testNow es un domingo a las 10:30 en Madrid (para el aviso semanal), pero dicho
+// en otra zona, como si el móvil la tuviera cambiada.
+func testNow() time.Time { return time.Date(2026, 11, 8, 9, 30, 0, 0, time.UTC) }
 
 type clock struct {
 	mu sync.Mutex

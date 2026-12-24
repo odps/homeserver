@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/seal"
@@ -421,18 +422,39 @@ func (s store) setPrefs(ctx context.Context, owner string, p prefs) error {
 }
 
 // weeklyOwners son quienes tienen el aviso semanal y aún no lo han recibido
-// ese día; los marca como avisados.
+// ese día.
 func (s store) weeklyOwners(ctx context.Context, day time.Time) ([]string, error) {
-	rows, _ := s.db.Query(ctx, `UPDATE prefs SET weekly_on = $1 WHERE weekly AND (weekly_on IS NULL OR weekly_on < $1) RETURNING owner`, day.Format("2006-01-02"))
-	list, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	sort.Strings(list)
-	return list, err
+	rows, _ := s.db.Query(ctx, `SELECT owner FROM prefs WHERE weekly AND (weekly_on IS NULL OR weekly_on < $1) ORDER BY owner`, day.Format(time.DateOnly))
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// addWeekly apunta el aviso semanal de una persona y lo da por hecho ese día, las
+// dos cosas o ninguna: si falla a medias, se vuelve a intentar. Sin texto (nada
+// pendiente) solo lo da por hecho.
+func (s store) addWeekly(ctx context.Context, owner, text string, now time.Time) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE prefs SET weekly_on = $2 WHERE owner = $1 AND weekly AND (weekly_on IS NULL OR weekly_on < $2)`,
+			owner, now.Format(time.DateOnly))
+		if err != nil || tag.RowsAffected() == 0 || text == "" {
+			return err // sin filas: ya se hizo, o lo acaba de apagar
+		}
+		return s.insertNotice(ctx, tx, owner, text, now)
+	})
 }
 
 // ---- Avisos para Telegram ----
 
 func (s store) addNotice(ctx context.Context, owner, text string, at time.Time) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ($1, $2, $3)`,
+	return s.insertNotice(ctx, s.db, owner, text, at)
+}
+
+// execer es el pool o una transacción.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (s store) insertNotice(ctx context.Context, db execer, owner, text string, at time.Time) error {
+	_, err := db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ($1, $2, $3)`,
 		owner, at, s.box.SealString(sealNotice, text))
 	return err
 }

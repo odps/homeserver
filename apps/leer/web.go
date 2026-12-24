@@ -240,7 +240,8 @@ func dateES(t time.Time) string {
 
 // savedES dice cuándo se guardó: hoy, ayer o la fecha.
 func savedES(t, now time.Time) string {
-	y1, m1, d1 := t.In(now.Location()).Date()
+	t = t.In(now.Location())
+	y1, m1, d1 := t.Date()
 	y2, m2, d2 := now.Date()
 	a := time.Date(y1, m1, d1, 0, 0, 0, 0, time.UTC)
 	b := time.Date(y2, m2, d2, 0, 0, 0, 0, time.UTC)
