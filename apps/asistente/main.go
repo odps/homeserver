@@ -12,7 +12,6 @@ package main
 import (
 	"context"
 	"embed"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,13 +28,8 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
-	box, err := seal.Load(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "asistente: clave de datos:", err)
-		os.Exit(1)
-	}
-	app.Run(app.App{Name: "asistente", Title: "Asistente", Migrations: migrations, Steps: steps(box),
-		Setup: func(env *app.Env) error { return setup(env, dir, box) }})
+	app.Run(app.App{Name: "asistente", Title: "Asistente", Migrations: migrations, Steps: steps, Keys: &app.Keys{Dir: dir},
+		Setup: func(env *app.Env) error { return setup(env, dir, env.Box) }})
 }
 
 func setup(env *app.Env, dir string, box *seal.Box) error {

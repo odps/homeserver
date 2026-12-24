@@ -1,12 +1,20 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/db"
 	"homeserver/platform/dbtest"
@@ -103,9 +111,10 @@ func TestMigrateSteps(t *testing.T) {
 	}
 }
 
-// Los límites de las consultas de cada día (platform/app) no valen para una
-// migración, que puede cifrar una tabla entera, y vuelven al terminar.
-func TestMigrateWithoutTimeouts(t *testing.T) {
+// El límite de cada consulta (platform/app) no vale para una migración, que puede
+// cifrar una tabla entera, pero a un bloqueo no espera para siempre. Los del pool
+// vuelven al terminar.
+func TestMigrateTimeouts(t *testing.T) {
 	ctx := context.Background()
 	schema, pool := dbtest.Schema(t)
 	const q = "SELECT current_setting('statement_timeout') || ' ' || current_setting('lock_timeout')"
@@ -120,7 +129,7 @@ func TestMigrateWithoutTimeouts(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT limits FROM t").Scan(&inSQL); err != nil {
 		t.Fatal(err)
 	}
-	if during != "0 0" || inSQL != "0 0" {
+	if during != "0 5s" || inSQL != "0 5s" {
 		t.Errorf("límites durante la migración: %q en el SQL, %q en el paso", inSQL, during)
 	}
 	if n := pool.Stat().TotalConns(); n != 1 {
@@ -129,5 +138,124 @@ func TestMigrateWithoutTimeouts(t *testing.T) {
 	var after string
 	if err := pool.QueryRow(ctx, q).Scan(&after); err != nil || after != "30s 5s" {
 		t.Errorf("límites después: %q (%v)", after, err)
+	}
+}
+
+// sums da lo guardado de cada migración en platform_meta.
+func sums(t *testing.T, pool *pgxpool.Pool) map[string]string {
+	t.Helper()
+	rows, _ := pool.Query(context.Background(), "SELECT key, encode(value, 'hex') FROM platform_meta")
+	out := map[string]string{}
+	var k, v string
+	if _, err := pgx.ForEachRow(rows, []any{&k, &v}, func() error { out[k] = v; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Cambiar un fichero ya aplicado se avisa y no se aplica. Poner la clase o
+// guardarlo con finales de línea de Windows no es cambiarlo.
+func TestMigrateChecksums(t *testing.T) {
+	ctx := context.Background()
+	schema, pool := dbtest.Schema(t)
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+
+	const one, two = "CREATE TABLE a (n int);\nCREATE TABLE b (n int);\n", "CREATE TABLE c (n int)"
+	migrate := func(one, two string) {
+		t.Helper()
+		buf.Reset()
+		files := fstest.MapFS{"m/001_a.sql": {Data: []byte(one)}, "m/002_c.sql": {Data: []byte(two)}}
+		if err := db.Migrate(ctx, pool, schema, files, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrate(one, two)
+	first := sums(t, pool)
+	if len(first) != 2 || first["migracion/001"] == first["migracion/002"] {
+		t.Fatalf("sumas: %v", first)
+	}
+	for name, same := range map[string]string{"igual": one, "con clase": "-- clase: expand\n" + one, "de Windows": strings.ReplaceAll(one, "\n", "\r\n")} {
+		if migrate(same, two); buf.Len() != 0 {
+			t.Errorf("%s: avisa: %s", name, buf.String())
+		}
+	}
+	for range 2 { // en cada arranque: el aviso no da por bueno el cambio
+		migrate(one+"CREATE TABLE d (n int);", two)
+		if s := buf.String(); strings.Count(s, "ha cambiado") != 1 || !strings.Contains(s, "001_a.sql") {
+			t.Errorf("no avisa del cambio: %q", s)
+		}
+	}
+	if now := sums(t, pool); !maps.Equal(now, first) {
+		t.Errorf("las sumas han cambiado: %v, eran %v", now, first)
+	}
+
+	// Lo que aplicó la versión anterior, que no guardaba sumas ni tenía la tabla.
+	if _, err := pool.Exec(ctx, "DROP TABLE platform_meta"); err != nil {
+		t.Fatal(err)
+	}
+	if migrate(one, two); buf.Len() != 0 || !maps.Equal(sums(t, pool), first) {
+		t.Errorf("sumas de lo ya aplicado: %v, aviso %q", sums(t, pool), buf.String())
+	}
+}
+
+func TestMigrationClass(t *testing.T) {
+	files := fstest.MapFS{
+		"m/001_a.sql": {Data: []byte("-- clase: expand\nSELECT 1")},
+		"m/002_b.sql": {Data: []byte("--clase:contract\r\nSELECT 1")},
+		"m/003_c.sql": {Data: []byte("-- Lo que sea.\n-- clase: data\nSELECT 1")},
+		"m/004_d.sql": {Data: []byte("-- clase: data")},
+	}
+	list, err := db.List(files, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []db.Info{{Version: 1, Name: "001_a.sql", Class: db.Expand}, {Version: 2, Name: "002_b.sql", Class: db.Contract},
+		{Version: 3, Name: "003_c.sql", Class: db.NoClass}, {Version: 4, Name: "004_d.sql", Class: db.Data}}
+	if !slices.Equal(list, want) {
+		t.Fatalf("clases: %+v", list)
+	}
+	files["m/005_e.sql"] = &fstest.MapFile{Data: []byte("-- clase: expandir\nSELECT 1")}
+	if _, err := db.List(files, "m"); err == nil || !strings.Contains(err.Error(), "005_e.sql") {
+		t.Fatalf("acepta una clase que no existe: %v", err)
+	}
+}
+
+// Una tabla ocupada no deja la migración, ni a quien espera detrás, colgada para
+// siempre: se rinde, y si se libera entre medias, acaba bien.
+func TestMigrateLockedTable(t *testing.T) {
+	db.SetLockTimes(t, 50*time.Millisecond, 10*time.Millisecond)
+	ctx := context.Background()
+	schema, pool := dbtest.Schema(t)
+	files := fstest.MapFS{"m/001_a.sql": {Data: []byte("CREATE TABLE a (n int)")}}
+	if err := db.Migrate(ctx, pool, schema, files, "m"); err != nil {
+		t.Fatal(err)
+	}
+	files["m/002_b.sql"] = &fstest.MapFile{Data: []byte("ALTER TABLE a ADD COLUMN m int")}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT * FROM a"); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var pg *pgconn.PgError
+	if err := db.Migrate(limited, pool, schema, files, "m"); !errors.As(err, &pg) || pg.Code != "55P03" {
+		t.Fatalf("con la tabla ocupada: %v", err)
+	}
+
+	runs := 0
+	steps := map[int]db.Step{1: {}, 2: {Run: func(context.Context, pgx.Tx) error { runs++; return nil }}}
+	db.SetLockTimes(t, 200*time.Millisecond, 10*time.Millisecond)
+	done := make(chan struct{})
+	time.AfterFunc(300*time.Millisecond, func() { tx.Rollback(ctx); close(done) })
+	defer func() { <-done }()
+	if err := db.MigrateSteps(limited, pool, schema, files, "m", steps); err != nil || runs != 1 {
+		t.Fatalf("al liberarse la tabla: %v, %d pasos", err, runs)
 	}
 }

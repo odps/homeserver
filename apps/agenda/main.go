@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"embed"
-	"fmt"
 	"os"
 	"time"
 
@@ -25,16 +24,20 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
-	box, err := sealpkg.Load(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "agenda: clave de datos:", err)
-		os.Exit(1)
-	}
-	app.Run(app.App{Name: "agenda", Title: "Agenda", Migrations: migrations, Steps: steps(box),
-		Setup: func(env *app.Env) error { return setup(env, box) }})
+	app.Run(app.App{Name: "agenda", Title: "Agenda", Migrations: migrations, Steps: steps, Keys: &app.Keys{Dir: dir,
+		Contexts: map[string]string{"users.prefs_sealed": sealPrefs},
+		// Los secretos del correo van con su propia clave (crypt.go).
+		Extra: []app.ExtraKey{{File: "clave-correo", Columns: []string{"mail_accounts.secret"}, Open: func(b []byte) error {
+			s, err := loadSealer(dir)
+			if err == nil {
+				_, err = s.open(b)
+			}
+			return err
+		}}}},
+		Setup: func(env *app.Env) error { return setup(env, dir, env.Box) }})
 }
 
-func setup(env *app.Env, box *sealpkg.Box) error {
+func setup(env *app.Env, dir string, box *sealpkg.Box) error {
 	assistant := os.Getenv("ASSISTANT_URL")
 	if assistant == "" {
 		assistant = "http://127.0.0.1:8103"
@@ -47,7 +50,7 @@ func setup(env *app.Env, box *sealpkg.Box) error {
 	if wallet == "" {
 		wallet = "http://127.0.0.1:8109"
 	}
-	seal, err := loadSealer(os.Getenv("DATA_DIR"))
+	seal, err := loadSealer(dir)
 	if err != nil {
 		return err
 	}

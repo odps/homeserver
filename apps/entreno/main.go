@@ -7,7 +7,6 @@ package main
 
 import (
 	"embed"
-	"fmt"
 	"os"
 
 	"homeserver/platform/app"
@@ -22,13 +21,10 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
-	box, err := seal.Load(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "entreno: clave de datos:", err)
-		os.Exit(1)
-	}
-	app.Run(app.App{Name: "entreno", Title: "Entreno", Migrations: migrations,
-		Setup: func(env *app.Env) error { return setup(env, box, dir) }})
+	app.Run(app.App{Name: "entreno", Title: "Entreno", Migrations: migrations, Keys: &app.Keys{Dir: dir, Contexts: map[string]string{
+		"custom_exercises.sealed": sealCustom, "body_logs.sealed": sealBody,
+		"nutrition_goals.sealed": sealGoals, "foods.sealed": sealFood, "food_logs.sealed": sealMeal}},
+		Setup: func(env *app.Env) error { return setup(env, env.Box, dir) }})
 }
 
 func setup(env *app.Env, box *seal.Box, dir string) error {

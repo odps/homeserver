@@ -33,6 +33,7 @@ import (
 
 	"homeserver/platform/db"
 	_ "homeserver/platform/netfix" // las apps también llaman a APIs externas
+	"homeserver/platform/seal"
 	"homeserver/platform/version"
 )
 
@@ -42,8 +43,11 @@ type App struct {
 	Title string
 	// Migrations contiene los ficheros migrations/NNN_*.sql.
 	Migrations embed.FS
-	// Steps son migraciones en Go que acompañan a los ficheros (db.Step).
-	Steps map[int]db.Step
+	// Keys son las claves de los datos cifrados; nil, la app no cifra nada.
+	Keys *Keys
+	// Steps da las migraciones en Go que acompañan a los ficheros (db.Step). Recibe
+	// la clave ya comprobada (nil sin Keys).
+	Steps func(*seal.Box) map[int]db.Step
 	// Setup registra las rutas HTTP y las tools MCP.
 	Setup func(*Env) error
 	// MaxConns son las conexiones a PostgreSQL que puede tener a la vez; 0, las
@@ -59,6 +63,7 @@ type Env struct {
 	Mux *http.ServeMux
 	MCP *mcp.Server
 	Log *slog.Logger
+	Box *seal.Box // la clave de la app, ya comprobada; nil sin App.Keys
 }
 
 // Run arranca la app y termina el proceso cuando se detiene.
@@ -95,7 +100,17 @@ func run(a App, log *slog.Logger) error {
 		return err
 	}
 	defer closePool(pool.Close, poolClose)
-	if err := db.MigrateSteps(ctx, pool, a.Name, a.Migrations, "migrations", a.Steps); err != nil {
+	var box *seal.Box
+	if a.Keys != nil {
+		if box, err = OpenKeys(ctx, pool, a.Name, *a.Keys, log); err != nil {
+			return err
+		}
+	}
+	var steps map[int]db.Step
+	if a.Steps != nil {
+		steps = a.Steps(box)
+	}
+	if err := db.MigrateSteps(ctx, pool, a.Name, a.Migrations, "migrations", steps); err != nil {
 		return err
 	}
 
@@ -104,6 +119,7 @@ func run(a App, log *slog.Logger) error {
 		Mux: http.NewServeMux(),
 		MCP: mcp.NewServer(&mcp.Implementation{Name: a.Name, Title: a.Title, Version: version.Version}, nil),
 		Log: log,
+		Box: box,
 	}
 	if err := a.Setup(env); err != nil {
 		return err
@@ -146,8 +162,8 @@ const (
 	// proceso del servidor engorda con el uso.
 	maxConnLifetime = 30 * time.Minute
 
-	// Límites de cada consulta, en milisegundos. Las migraciones los quitan
-	// mientras duran (db.MigrateSteps). Un trabajo que necesite más lo dice en
+	// Límites de cada consulta, en milisegundos. Las migraciones ponen los suyos
+	// mientras duran (db.WithLock). Un trabajo que necesite más lo dice en
 	// su transacción, con SET LOCAL statement_timeout.
 	statementTimeout = "30000"
 	lockTimeout      = "5000" // esperando a otra transacción

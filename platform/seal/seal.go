@@ -3,7 +3,7 @@
 // texto.
 //
 // Cada app tiene su clave (DATA_DIR/clave-datos, 32 bytes aleatorios que se
-// crean la primera vez). De ella salen dos subclaves: una para cifrar con
+// crean la primera vez; ver app.OpenKeys). De ella salen dos subclaves: una para cifrar con
 // AES-256-GCM y otra para las huellas (HMAC-SHA256). Un volcado de la base,
 // una copia o una consulta indebida solo ven bytes cifrados y números.
 //
@@ -24,6 +24,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -33,7 +34,10 @@ import (
 // KeyFile es el nombre del fichero de la clave dentro de DATA_DIR.
 const KeyFile = "clave-datos"
 
-const version = 1
+const (
+	version = 1
+	keySize = 32
+)
 
 // Box cifra y descifra con la clave de una app.
 type Box struct {
@@ -43,47 +47,92 @@ type Box struct {
 
 // Load lee dir/clave-datos o la crea. Sin dir (tests y desarrollo) la clave
 // solo dura lo que el proceso.
+//
+// Crear la clave sin mirar nada más solo vale si no puede haber ya datos
+// cifrados con otra. Las apps, que los tienen en la base, no usan Load: su clave
+// la abre app.OpenKeys, que lo comprueba.
 func Load(dir string) (*Box, error) {
-	key := make([]byte, 32)
 	if dir == "" {
+		key := make([]byte, keySize)
 		rand.Read(key)
 		return New(key)
 	}
 	path := filepath.Join(dir, KeyFile)
-	b, err := os.ReadFile(path)
-	switch {
-	case err == nil && len(b) == 32:
-		return New(b)
-	case err == nil:
-		return nil, errors.New("la clave de datos (" + path + ") está dañada: restáurala de una copia")
-	case !errors.Is(err, os.ErrNotExist):
+	key, err := ReadKey(path)
+	if errors.Is(err, os.ErrNotExist) {
+		key, err = CreateKey(path)
+	}
+	if err != nil {
 		return nil, err
 	}
-	rand.Read(key)
+	return New(key)
+}
+
+// ReadKey lee un fichero de clave. Si no está, el error es os.ErrNotExist.
+func ReadKey(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) != keySize {
+		return nil, errors.New("la clave (" + path + ") está dañada: restáurala de una copia")
+	}
+	return b, nil
+}
+
+// CreateKey crea un fichero con una clave nueva y espera a que esté de verdad en
+// el disco: lo que se cifre después no se podría leer si un apagón se la llevara.
+func CreateKey(path string) ([]byte, error) {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	// O_EXCL: si otra instancia la acaba de crear, se usa la suya.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		return Load(dir)
+		return ReadKey(path)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write(key); err != nil {
-		f.Close()
+	key := make([]byte, keySize)
+	rand.Read(key)
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = syncDir(dir)
+	}
+	if err != nil {
+		os.Remove(path) // a medias pasaría por dañada en el siguiente arranque
 		return nil, err
 	}
-	if err := f.Close(); err != nil {
-		return nil, err
+	return key, nil
+}
+
+// syncDir lleva al disco el directorio, donde está el nombre del fichero nuevo.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // no lo admite
 	}
-	return New(key)
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// CheckValue es el valor de comprobación de una clave: el HMAC de una constante.
+// Se guarda junto a los datos para saber si la clave que hay es la suya, y no
+// dice nada de ella (son 32 bytes al azar: no se puede probar hasta acertar).
+func CheckValue(key []byte, name string) []byte {
+	return derive(key, "comprobacion/"+name)
 }
 
 // New crea una Box con una clave de 32 bytes.
 func New(key []byte) (*Box, error) {
-	if len(key) != 32 {
+	if len(key) != keySize {
 		return nil, errors.New("la clave debe tener 32 bytes")
 	}
 	block, err := aes.NewCipher(derive(key, "cifrado"))

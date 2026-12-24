@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"embed"
-	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -25,13 +24,8 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
-	box, err := seal.Load(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "papeles: clave de datos:", err)
-		os.Exit(1)
-	}
-	app.Run(app.App{Name: "papeles", Title: "Papeles", Migrations: migrations,
-		Setup: func(env *app.Env) error { return setup(env, box, dir) }})
+	app.Run(app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{Dir: dir},
+		Setup: func(env *app.Env) error { return setup(env, env.Box, dir) }})
 }
 
 func setup(env *app.Env, box *seal.Box, dir string) error {
