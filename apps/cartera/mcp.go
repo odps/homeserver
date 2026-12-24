@@ -605,7 +605,7 @@ func addTools(server *mcp.Server, svc *service) {
 					}
 					_, _, err = svc.addFound(ctx, who.User, s, "", "", true)
 				case err == nil:
-					err = svc.store.setWatch(ctx, who.User, a.ID, true)
+					err = svc.setWatch(ctx, who.User, a.ID, true)
 				}
 				if err != nil {
 					return nil, watchOut{}, err
@@ -618,7 +618,7 @@ func addTools(server *mcp.Server, svc *service) {
 				} else if err != nil {
 					return nil, watchOut{}, err
 				}
-				if err := svc.store.setWatch(ctx, who.User, a.ID, false); err != nil {
+				if err := svc.setWatch(ctx, who.User, a.ID, false); err != nil {
 					return nil, watchOut{}, err
 				}
 			}

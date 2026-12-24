@@ -11,7 +11,6 @@ import (
 	"embed"
 	"fmt"
 	"os"
-	"time"
 
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
@@ -35,7 +34,7 @@ func main() {
 }
 
 func setup(env *app.Env, box *seal.Box) error {
-	svc := &service{store: store{env.DB, box}, market: newMarket(defaultURLs, false), log: env.Log, now: time.Now}
+	svc := newService(store{env.DB, box}, newMarket(defaultURLs, false), env.Log)
 	go svc.run(context.Background())
 	(&web{svc: svc}).routes(env.Mux)
 	addTools(env.MCP, svc)

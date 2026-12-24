@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -188,8 +189,8 @@ func step(a *alert, st alertState, now time.Time) (changed bool, fire string) {
 // checkAlerts evalúa las alertas de una persona y encola los avisos.
 func (s *service) checkAlerts(ctx context.Context, owner string) (int, error) {
 	list, err := s.store.alerts(ctx, owner)
-	if err != nil || len(list) == 0 {
-		return 0, err
+	if err != nil || !slices.ContainsFunc(list, func(a alert) bool { return a.Active }) {
+		return 0, err // sin ninguna encendida no hay que leer la cartera
 	}
 	now := s.clock()
 	v, err := s.load(ctx, owner)

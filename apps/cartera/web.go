@@ -198,11 +198,7 @@ type web struct{ svc *service }
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.summaryPage))
 	mux.HandleFunc("GET /activos", w.user(w.assetsPage))
 	mux.HandleFunc("POST /buscar", w.user(w.searchPost))
@@ -815,6 +811,7 @@ func (w *web) assetPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.fail(rw, "editar activo", err)
 		return
 	}
+	w.svc.nudge() // puede que ahora lo siga
 	if a.Manual > 0 {
 		w.svc.checkAlerts(ctx, who.User) // con el precio nuevo
 	}
@@ -1289,7 +1286,7 @@ func (w *web) watchPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	on := r.PostForm.Get("seguir") == "1"
-	err = w.svc.store.setWatch(r.Context(), who.User, id, on)
+	err = w.svc.setWatch(r.Context(), who.User, id, on)
 	switch {
 	case errors.Is(err, errNotFound):
 		notFound(rw)

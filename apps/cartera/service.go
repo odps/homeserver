@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 type service struct {
@@ -19,12 +21,24 @@ type service struct {
 	now    func() time.Time
 
 	yahooGap time.Duration // pausa entre peticiones a Yahoo (0 en los tests)
+	// Solo las usa la tarea periódica.
+	yahooLast  time.Time            // última petición a Yahoo de la tarea
+	yahooAsked map[string]time.Time // última respuesta de Yahoo por símbolo
 
 	mu       sync.Mutex
 	last     map[string]time.Time // última pasada de cada fuente
+	using    map[string]bool      // fuentes con algún activo que mirar; nil, sin saberlo
 	dailyOn  time.Time            // día de la última pasada diaria
 	kickOnce sync.Once
 	kickC    chan struct{}
+}
+
+// yahooPause separa las peticiones seguidas de la tarea: Yahoo no es oficial y
+// a las ráfagas responde con un 429, que son 15 minutos o más sin precios.
+const yahooPause = time.Second
+
+func newService(st store, m *market, log *slog.Logger) *service {
+	return &service{store: st, market: m, log: log, now: time.Now, yahooGap: yahooPause}
 }
 
 func (s *service) clock() time.Time {
@@ -187,6 +201,7 @@ func (s *service) addFound(ctx context.Context, owner, ref, kind, isin string, w
 	}
 	a, existed, err := s.store.addAsset(ctx, owner, d, watch)
 	if err != nil || existed {
+		s.nudge() // puede que ahora lo siga
 		return a, existed, err
 	}
 	if q == nil {
@@ -487,6 +502,8 @@ func (s *service) addOp(ctx context.Context, owner string, in opInput) (operatio
 	o.ID, err = s.store.addOp(ctx, owner, o)
 	if err == nil && (v.fx.first().IsZero() || o.Day.Before(v.fx.first())) {
 		s.kick() // faltan los cambios de esas fechas
+	} else {
+		s.nudge() // puede que ahora lo tenga
 	}
 	return o, err
 }
@@ -511,6 +528,8 @@ func (s *service) updateOp(ctx context.Context, owner string, id int64, in opInp
 	}
 	if o.Day.Before(v.fx.first()) {
 		s.kick()
+	} else {
+		s.nudge()
 	}
 	return o, nil
 }
@@ -563,7 +582,20 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 // Cada cuánto se pide a cada fuente.
 var every = map[string]time.Duration{sourceKraken: 5 * time.Minute, sourceGecko: 10 * time.Minute, sourceYahoo: 15 * time.Minute}
 
+// kick hace ya una pasada, con lo diario (cambios, históricos) otra vez.
 func (s *service) kick() {
+	s.mu.Lock()
+	s.dailyOn = time.Time{}
+	s.mu.Unlock()
+	s.nudge()
+}
+
+// nudge avisa a la tarea de que puede haber cambiado lo que hay que mirar (un
+// activo que se empieza a seguir o a tener), por si dormía.
+func (s *service) nudge() {
+	s.mu.Lock()
+	s.using = nil
+	s.mu.Unlock()
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
 	select {
 	case s.kickC <- struct{}{}:
@@ -574,22 +606,53 @@ func (s *service) kick() {
 // run actualiza precios, cambios e históricos y evalúa las alertas.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		s.round(rctx)
 		cancel()
+		now := s.clock()
+		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
 		case <-s.kickC:
-			s.mu.Lock()
-			s.dailyOn = time.Time{} // lo diario (cambios, históricos) otra vez
-			s.mu.Unlock()
+			wait.Stop()
 		}
 	}
+}
+
+// idleCheck es cada cuánto se mira si hay activos nuevos de una fuente que no
+// usaba nadie, aunque no haya avisado nadie (nudge).
+const idleCheck = time.Hour
+
+// nextRound es cuándo toca la siguiente pasada: la primera fuente en uso a la
+// que le toque o el cambio de día.
+func (s *service) nextRound(now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := dayOf(now)
+	if !today.Equal(s.dailyOn) {
+		return now
+	}
+	next := time.Date(today.Year(), today.Month(), today.Day()+1, 0, 0, 0, 0, madrid)
+	for src, d := range every {
+		if s.using != nil && !s.using[src] {
+			d = idleCheck
+		}
+		if t := s.last[src].Add(d); t.Before(next) {
+			next = t
+		}
+	}
+	return next
+}
+
+// setWatch pone un activo en seguimiento o lo quita.
+func (s *service) setWatch(ctx context.Context, owner string, id int64, on bool) error {
+	err := s.store.setWatch(ctx, owner, id, on)
+	s.nudge()
+	return err
 }
 
 // live son los activos de todos que se tienen o se siguen, por dueño.
@@ -627,20 +690,20 @@ func (s *service) live(ctx context.Context) ([]asset, error) {
 func (s *service) round(ctx context.Context) {
 	now := s.clock()
 	// Casi siempre no toca nada: entonces ni se lee la base de datos.
-	s.mu.Lock()
-	idle := dayOf(now).Equal(s.dailyOn)
-	for src, d := range every {
-		if now.Sub(s.last[src]) >= d {
-			idle = false
-		}
-	}
-	s.mu.Unlock()
-	if idle {
+	if now.Before(s.nextRound(now)) {
 		return
 	}
+	// Antes de leer: si mientras tanto alguien añade algo, using vuelve a nil.
+	s.mu.Lock()
+	s.using = map[string]bool{}
+	using := s.using
+	s.mu.Unlock()
 	assets, err := s.live(ctx)
 	if err != nil {
 		s.log.Warn("cartera: activos", "err", err)
+		s.mu.Lock()
+		s.using = nil
+		s.mu.Unlock()
 		return
 	}
 	touched := map[string]bool{}
@@ -660,9 +723,27 @@ func (s *service) round(ctx context.Context) {
 				mine = append(mine, a)
 			}
 		}
+		if len(mine) > 0 {
+			s.mu.Lock()
+			using[src] = true
+			s.mu.Unlock()
+		}
 		// En espera tras un error, se salta esta vez sin insistir.
 		if !due || len(mine) == 0 || !s.market.ready(src) {
 			continue
+		}
+		if src == sourceYahoo {
+			ask := mine[:0:0]
+			for _, a := range mine {
+				if quoteDue(a, now, s.yahooAsked[a.SourceID]) {
+					ask = append(ask, a)
+				} else {
+					// Sin pedir nada, las alertas se siguen mirando: también
+					// dependen de lo apuntado y de los cambios de divisas.
+					touched[a.Owner] = true
+				}
+			}
+			mine = ask
 		}
 		for _, owner := range s.refreshQuotes(ctx, src, mine) {
 			touched[owner] = true
@@ -694,8 +775,8 @@ func (s *service) round(ctx context.Context) {
 }
 
 // refreshQuotes pide las cotizaciones de una fuente (una llamada para todas
-// en Kraken y CoinGecko; una por símbolo, con pausa, en Yahoo) y las guarda.
-// Devuelve los dueños con algo nuevo.
+// en Kraken y CoinGecko; una por símbolo, con pausa, en Yahoo) y guarda las que
+// hayan cambiado. Devuelve los dueños de lo que ha respondido la fuente.
 func (s *service) refreshQuotes(ctx context.Context, src string, list []asset) []string {
 	ids := map[string]bool{}
 	var uniq []string
@@ -720,17 +801,20 @@ func (s *service) refreshQuotes(ctx context.Context, src string, list []asset) [
 		}
 		got = q
 	case sourceYahoo:
-		for i, id := range uniq {
-			if i > 0 && s.yahooGap > 0 {
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(s.yahooGap):
-				}
+		if s.yahooAsked == nil {
+			s.yahooAsked = map[string]time.Time{}
+		}
+		asked := s.clock()
+		for _, id := range uniq {
+			if s.waitYahoo(ctx) != nil {
+				return nil
 			}
 			info, err := s.market.yahooChart(ctx, id, "5d")
 			if errors.Is(err, errSourceWait) {
 				break // Yahoo se ha quejado: se espera, sin insistir
+			}
+			if err == nil || errors.Is(err, errNoMatch) {
+				s.yahooAsked[id] = asked
 			}
 			if err == nil {
 				got[id] = info.quote
@@ -738,14 +822,25 @@ func (s *service) refreshQuotes(ctx context.Context, src string, list []asset) [
 		}
 	}
 	owners := map[string]bool{}
+	saved := map[string]map[int64]quote{}
 	for _, a := range list {
 		q, ok := got[a.SourceID]
 		if !ok {
 			continue
 		}
-		if err := s.store.setQuote(ctx, a.Owner, a.ID, q); err != nil {
-			s.log.Warn("cartera: guardar cotización", "err", err)
-			continue
+		if saved[a.Owner] == nil {
+			m, err := s.store.quotes(ctx, a.Owner)
+			if err != nil {
+				s.log.Warn("cartera: leer cotizaciones", "err", err)
+				m = map[int64]quote{} // sin saber lo que hay, se guarda
+			}
+			saved[a.Owner] = m
+		}
+		if old, ok := saved[a.Owner][a.ID]; !ok || old.worthSaving(q) {
+			if err := s.store.setQuote(ctx, a.Owner, a.ID, q); err != nil {
+				s.log.Warn("cartera: guardar cotización", "err", err)
+				continue
+			}
 		}
 		owners[a.Owner] = true
 	}
@@ -754,6 +849,19 @@ func (s *service) refreshQuotes(ctx context.Context, src string, list []asset) [
 		out = append(out, o)
 	}
 	return out
+}
+
+// waitYahoo espera lo que falte para que la tarea pueda volver a pedir a Yahoo.
+func (s *service) waitYahoo(ctx context.Context) error {
+	if d := s.yahooGap - time.Since(s.yahooLast); d > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+		}
+	}
+	s.yahooLast = time.Now()
+	return nil
 }
 
 // fetchHistory pide el histórico de un activo: entero (lo que dé la fuente
@@ -790,7 +898,6 @@ func (s *service) refreshHistories(ctx context.Context, list []asset) []string {
 	today := dayOf(s.clock())
 	cache := map[string]series{}
 	owners := map[string]bool{}
-	yahooAsked := 0
 	for _, a := range list {
 		if a.Source == sourceManual {
 			continue
@@ -806,14 +913,9 @@ func (s *service) refreshHistories(ctx context.Context, list []asset) []string {
 				if !s.market.ready(sourceYahoo) {
 					continue
 				}
-				if yahooAsked > 0 && s.yahooGap > 0 {
-					select {
-					case <-ctx.Done():
-						return nil
-					case <-time.After(s.yahooGap):
-					}
+				if s.waitYahoo(ctx) != nil {
+					return nil
 				}
-				yahooAsked++
 			}
 			h, err = s.fetchHistory(ctx, a.assetData, !has)
 			if err != nil {
