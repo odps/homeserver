@@ -7,6 +7,12 @@ updates:
     groups:
       go:
         patterns: ["*"]
+  # Tailscale, en su propio módulo. Solo propone la versión: antes de aceptarla hay
+  # que mirar qué cambia, porque de él depende el acceso público.
+  - package-ecosystem: gomod
+    directory: /tools/tailscale
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

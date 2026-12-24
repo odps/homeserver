@@ -9,7 +9,8 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
 
-# Permisos mínimos por defecto; solo el job de release puede escribir.
+# Permisos mínimos por defecto. Solo escribe el job que crea el borrador, que no
+# compila ni ejecuta nada del repositorio salvo su script de podar.
 permissions:
   contents: read
 
@@ -36,24 +37,68 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/tailscale/go.sum
+      - name: gofmt
+        run: |
+          mal=$(gofmt -l .)
+          [ -z "$mal" ] || { echo "Sin gofmt:"; echo "$mal"; exit 1; }
       - run: go vet ./...
+      # Solo lo que hoy pasa limpio. Fuera, y pendiente de arreglar: código sin usar
+      # (U1000), estilo de los errores y de los literales (ST) y conversiones (S).
+      # SA4000 y SA4006 (comparaciones y asignaciones que no sirven) solo saltan en
+      # los tests: ahí no se miran.
+      - name: staticcheck
+        run: |
+          sc="go run honnef.co/go/tools/cmd/staticcheck@v0.8.2"
+          $sc -checks "inherit,-S1011,-S1016,-SA4000,-SA4006,-ST1005,-ST1013,-ST1018,-U1000" ./...
+          $sc -checks "SA4000,SA4006" -tests=false ./...
       # Los binarios del móvil: que un cambio que no compila para Android se vea
       # aquí (también en las pull requests) y no al hacer la release.
       - run: bash deploy/build.sh --comprobar android/arm64
+      # Ya no se publican paquetes de Linux, pero el código tiene que seguir valiendo
+      # para una Raspberry Pi (amd64 ya lo compilan los tests).
+      - run: CGO_ENABLED=0 GOARCH=arm64 go build ./...
       - run: go test -race ./...
       - run: bash .github/scripts/podar-releases_test.sh
+      - run: bash .github/scripts/hay-que-compilar_test.sh
+      - run: bash tools/tailscale/vulncheck_test.sh
       # En su propio contenedor, sin usar el PostgreSQL de arriba.
       - run: bash deploy/termux/ajustar-postgres_test.sh
         timeout-minutes: 5
       # Falla si el código usa una dependencia con una vulnerabilidad conocida.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      # Tailscale va en su propio módulo, que el de arriba no ve.
+      - run: bash tools/tailscale/vulncheck.sh
 
-  release:
-    needs: test
+  # Lo que solo cambia la documentación no crea un borrador.
+  cambios:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      actions: read # para saber cuál fue la última ejecución buena
+    outputs:
+      compilar: ${{ steps.mirar.outputs.compilar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: mirar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/hay-que-compilar.sh
+
+  # Compila el paquete del móvil y release.json. Sin permiso para escribir: aquí
+  # corren el compilador y las dependencias.
+  paquete:
+    needs: [test, cambios]
+    if: needs.cambios.outputs.compilar == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,28 +106,61 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/tailscale/go.sum
       - name: Tag
         id: tag
         # Empieza por fecha y hora para que se ordene solo; el updater lo usa.
         run: echo "tag=v$(date -u +%Y%m%d.%H%M%S)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - run: bash deploy/build.sh "${{ steps.tag.outputs.tag }}"
-      # En borrador: el updater del móvil consulta /releases/latest, que nunca
-      # devuelve borradores, así que no se despliega nada hasta que una persona
-      # lo publica. El tag de git se crea entonces, sobre el commit de --target.
+      - run: bash deploy/build.sh "$TAG"
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+      # Lo que lleva la release, con sus hashes: es lo que se firma.
+      - run: go run ./cmd/release manifiesto -tag "$TAG" -commit "$GITHUB_SHA" -dir dist
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paquete
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: paquete
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquete
+          path: dist
+      # En borrador, y sin firmar: el móvil no instala nada hasta que una persona lo
+      # comprueba y lo firma en su PC. El tag de git se crea al publicarlo, sobre el
+      # commit de --target.
       - name: Crear release en borrador
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.paquete.outputs.tag }}
         run: |
+          (cd dist && sha256sum -c checksums.txt)
+          # Por su nombre: si falta uno o sobra otro, aquí se para.
+          ficheros=(dist/homeserver_android_arm64.tar.gz dist/checksums.txt dist/release.json)
+          [ "$(find dist -type f | wc -l)" = "${#ficheros[@]}" ] || { ls -l dist; exit 1; }
           # Si falla una subida, gh deja el borrador a medias: se borra para que
           # nadie lo publique incompleto.
-          gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "$TAG" \
+          gh release create "$TAG" "${ficheros[@]}" --draft --target "$GITHUB_SHA" --title "$TAG" \
             --notes "$(git log -1 --format='%s%n%n%b')" ||
             { gh release delete "$TAG" --yes || true; exit 1; }
           {
-            echo "Borrador \`$TAG\` listo. Para desplegarlo en el móvil:"
+            echo "Borrador \`$TAG\` listo. Para comprobarlo, firmarlo y publicarlo, en el PC:"
             echo '```'
-            echo "gh release edit $TAG --draft=false --latest --repo $GITHUB_REPOSITORY"
+            echo "go run ./cmd/release aprobar $TAG"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Podar releases viejas

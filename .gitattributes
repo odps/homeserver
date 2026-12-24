@@ -1,1 +1,14 @@
+# Todo el texto con LF en cualquier máquina, también en un Windows con autocrlf: lo
+# que se incrusta en los binarios tiene que ser igual aquí y en CI, o la
+# comprobación de la release antes de firmarla (deploy/build.sh --binarios) fallaría.
 * text=auto eol=lf
+
+# Estos, byte a byte: que git no tenga que adivinar que no son texto.
+*.bcmap binary
+*.epub binary
+*.gz binary
+*.pfb binary
+*.png binary
+*.ttf binary
+*.wasm binary
+*.woff2 binary

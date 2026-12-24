@@ -1,0 +1,15 @@
+# Vulnerabilidades conocidas del Tailscale fijado en go.mod que se han revisado y
+# se admiten de momento. vulncheck.sh falla con cualquier otra. Formato:
+#   GO-AAAA-NNNN  motivo, fecha de la revisión y cuándo quitarla
+
+# idna de golang.org/x/net: mucha CPU con un nombre de host larguísimo. Solo se
+# llega desde «tailscale status» y con un proxy HTTP en el entorno, que el móvil no
+# usa; nada de eso lo elige un visitante. Revisada el 24-12-2026. Ninguna versión de
+# Tailscale la arregla todavía (hasta v1.106.8): quitarla cuando suba x/net a 0.64.0.
+GO-2026-7051
+
+# klauspost/compress: panic con ciertos datos zstd. Tailscale lo usa con lo que
+# manda su servidor de control y al comprimir su propio log, no con las peticiones
+# que llegan por Funnel; en el peor caso tailscaled muere y runit lo levanta.
+# Revisada el 24-12-2026. Arreglada en Tailscale v1.106.8: quitarla al actualizar.
+GO-2026-6865
