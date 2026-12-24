@@ -74,6 +74,13 @@ func (s store) prunePrices(ctx context.Context, before time.Time) error {
 	return err
 }
 
+// used dice si alguien ha apuntado algo en Casa (tareas, lecturas o ajustes).
+func (s store) used(ctx context.Context) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tasks) OR EXISTS (SELECT 1 FROM readings) OR EXISTS (SELECT 1 FROM settings)`).Scan(&ok)
+	return ok, err
+}
+
 // ---- Tareas de mantenimiento ----
 
 // Unidades de la periodicidad.

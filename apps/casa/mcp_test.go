@@ -81,11 +81,14 @@ func TestTools(t *testing.T) {
 		t.Fatalf("sin persona: %q", e)
 	}
 
-	// Luz: sin precios aún, y con los de hoy y mañana.
+	// Luz: sin precios aún (Red Eléctrica falla), y con los de hoy y mañana.
 	var lz luzOut
+	f.set(func(f *fakeREE) { f.fail = 502 })
 	if e := call(ana, "casa_luz", nil, &lz); e != "" || lz.Hoy != nil || !strings.Contains(lz.Nota, "Aún no están") {
 		t.Fatalf("sin precios: %+v %s", lz, e)
 	}
+	f.set(func(f *fakeREE) { f.fail = 0 })
+	c.add(gapToday)
 	svc.refreshPrices(ctx)
 	f.set(func(f *fakeREE) { f.published["2026-11-10"] = true })
 	c.set(at("2026-11-09", 20, 45))

@@ -311,6 +311,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if _, err := identity(req); err != nil {
 				return nil, luzOut{}, err
 			}
+			svc.askPrices(ctx)
 			today, tomorrow, err := svc.luz(ctx)
 			if err != nil {
 				return nil, luzOut{}, err

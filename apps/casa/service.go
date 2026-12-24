@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 type service struct {
@@ -20,7 +22,11 @@ type service struct {
 	mu         sync.Mutex
 	known      map[time.Time]bool // días con los precios ya guardados
 	lastFetch  time.Time
-	lastMaint  time.Time
+	wanted     wanted    // lo que se pide a REE
+	misses     int       // veces seguidas que ha respondido sin ello
+	unused     bool      // nadie ha apuntado nada en Casa: los precios, solo al mirarlos
+	maintOn    time.Time // día cuyo mantenimiento ya se ha avisado
+	maintRetry time.Time // no antes, si ha fallado
 	priceDone  time.Time // día cuyos avisos de precio ya se han repasado
 	cleanedOn  time.Time
 	kickOnce   sync.Once
@@ -56,7 +62,31 @@ const (
 	tomorrowFrom = 20*time.Hour + 15*time.Minute
 	gapToday     = 5 * time.Minute
 	gapTomorrow  = 10 * time.Minute
+	gapMax       = time.Hour
 )
+
+// wanted es el día que falta y si ya es el de hoy.
+type wanted struct {
+	day   time.Time
+	today bool
+}
+
+// gap es cuánto se espera para volver a pedir lo que falta: si REE responde
+// varias veces sin ello, cada vez más, hasta una hora. (Cuando falla, además,
+// cuenta la espera de ree.)
+func (w wanted) gap(misses int) time.Duration {
+	g := gapTomorrow
+	if w.today {
+		g = gapToday
+	}
+	return min(g<<min(max(misses-2, 0), 6), gapMax)
+}
+
+// clockAt es una hora del reloj de Madrid de un día (sin contar horas desde
+// medianoche: dos días al año no son las mismas).
+func clockAt(day time.Time, d time.Duration) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), 0, int(d/time.Minute), 0, 0, madrid)
+}
 
 // sinceMidnight es la hora del día en Madrid.
 func sinceMidnight(t time.Time) time.Duration {
@@ -107,12 +137,15 @@ func (s *service) refreshPrices(ctx context.Context) bool {
 	if !needToday && !needTomorrow {
 		return false
 	}
-	gap := gapTomorrow
+	want := wanted{tomorrow, false}
 	if needToday {
-		gap = gapToday
+		want = wanted{today, true}
 	}
 	s.mu.Lock()
-	due := now.Sub(s.lastFetch) >= gap
+	if s.wanted != want {
+		s.wanted, s.misses = want, 0
+	}
+	due := now.Sub(s.lastFetch) >= want.gap(s.misses)
 	if due {
 		s.lastFetch = now
 	}
@@ -139,7 +172,55 @@ func (s *service) refreshPrices(ctx context.Context) bool {
 		s.setKnown(d)
 		saved = true
 	}
+	s.mu.Lock()
+	if s.known[want.day] {
+		s.misses = 0
+	} else {
+		s.misses++
+	}
+	s.mu.Unlock()
 	return saved
+}
+
+// askWait es lo que espera una página a que REE responda: si tarda más, sale
+// sin los precios y ya estarán la próxima vez.
+const askWait = 5 * time.Second
+
+// askPrices pide los precios que falten cuando alguien los mira (la web, Talia
+// o el resumen de la mañana): si nadie usa nada más de Casa, no se piden solos.
+func (s *service) askPrices(ctx context.Context) {
+	now := s.clock()
+	today := dayOf(now)
+	s.mu.Lock()
+	want := wanted{today, true}
+	if s.known[today] {
+		want = wanted{today.Add(dayUnit), false}
+	}
+	need := !s.known[want.day] && (want.today || sinceMidnight(now) >= tomorrowFrom)
+	misses := 0
+	if s.wanted == want {
+		misses = s.misses
+	}
+	due := now.Sub(s.lastFetch) >= want.gap(misses)
+	s.mu.Unlock()
+	if !need || !due || !s.ree.ready() {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Aunque la persona se vaya, lo pedido se aprovecha.
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		s.refreshPrices(fctx)
+	}()
+	wait := time.NewTimer(askWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-wait.C:
+	}
 }
 
 // luzDay son los precios de un día ya con sus cuentas, para la web, Talia y
@@ -700,7 +781,11 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 
 // ---- Tarea periódica ----
 
+// kick hace ya una pasada, con los avisos otra vez.
 func (s *service) kick() {
+	s.mu.Lock()
+	s.priceDone, s.maintOn, s.maintRetry = time.Time{}, time.Time{}, time.Time{}
+	s.mu.Unlock()
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
 	select {
 	case s.kickC <- struct{}{}:
@@ -711,49 +796,103 @@ func (s *service) kick() {
 // run pide los precios, avisa de lo que toca y borra lo viejo.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		s.round(rctx)
 		cancel()
+		now := s.clock()
+		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
 		case <-s.kickC:
-			s.mu.Lock()
-			s.priceDone, s.lastMaint = time.Time{}, time.Time{}
-			s.mu.Unlock()
+			wait.Stop()
 		}
 	}
 }
 
-// Desde qué hora se avisa del mantenimiento y cada cuánto se mira.
+// Desde qué hora se avisa del mantenimiento. Basta una vez al día: lo que se
+// apunta ya vencido no se avisa (buildTask).
 const (
 	maintFrom = 9 * time.Hour
-	maintGap  = 10 * time.Minute
+	maintGap  = 10 * time.Minute // si falla
 )
+
+// nextRound es cuándo toca la siguiente pasada.
+func (s *service) nextRound(now time.Time) time.Time {
+	until := s.ree.status().Until
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := dayOf(now)
+	tomorrow := today.Add(dayUnit)
+	if !s.cleanedOn.Equal(today) {
+		return now
+	}
+	next := clockAt(tomorrow, 0)
+	sooner := func(t time.Time) {
+		if t.Before(next) {
+			next = t
+		}
+	}
+	if !s.maintOn.Equal(today) {
+		sooner(later(clockAt(today, maintFrom), s.maintRetry))
+	}
+	evening := clockAt(today, tomorrowFrom)
+	fetch := later(s.lastFetch.Add(s.wanted.gap(s.misses)), until)
+	switch {
+	case s.unused:
+		if now.Before(evening) {
+			sooner(evening)
+		}
+	case !s.known[today]:
+		sooner(fetch)
+	case !s.known[tomorrow]:
+		sooner(later(evening, fetch))
+	case !s.priceDone.Equal(tomorrow):
+		sooner(now)
+	}
+	return next
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
 
 // round es una pasada: precios, avisos y, una vez al día, limpieza.
 func (s *service) round(ctx context.Context) {
-	s.refreshPrices(ctx)
 	now := s.clock()
+	if now.Before(s.nextRound(now)) {
+		return
+	}
 	today := dayOf(now)
 	tomorrow := today.Add(dayUnit)
 
-	s.mu.Lock()
-	doPrice := !s.priceDone.Equal(tomorrow)
-	doMaint := sinceMidnight(now) >= maintFrom && now.Sub(s.lastMaint) >= maintGap
-	if doMaint {
-		s.lastMaint = now
+	used, err := s.store.used(ctx)
+	if err != nil {
+		s.log.Warn("casa: cuentas", "err", err)
+		used = true // sin saberlo, como siempre
 	}
+	s.mu.Lock()
+	s.unused = !used
+	doMaint := !s.maintOn.Equal(today) && sinceMidnight(now) >= maintFrom && !now.Before(s.maintRetry)
 	clean := !s.cleanedOn.Equal(today)
 	if clean {
 		s.cleanedOn = today
 	}
 	s.mu.Unlock()
 
+	if used {
+		s.refreshPrices(ctx)
+	}
+	s.mu.Lock()
+	// Antes de su hora solo si ya se sabe que están: no se va a la base a mirar.
+	doPrice := used && !s.priceDone.Equal(tomorrow) && (s.known[tomorrow] || sinceMidnight(now) >= tomorrowFrom)
+	s.mu.Unlock()
 	if doPrice && s.have(ctx, tomorrow) {
 		if err := s.checkPriceNotices(ctx, tomorrow); err != nil {
 			s.log.Warn("casa: avisos del precio", "err", err)
@@ -764,7 +903,15 @@ func (s *service) round(ctx context.Context) {
 		}
 	}
 	if doMaint {
-		if n, err := s.checkTasks(ctx); err != nil {
+		n, err := s.checkTasks(ctx)
+		s.mu.Lock()
+		if err != nil {
+			s.maintRetry = now.Add(maintGap)
+		} else {
+			s.maintOn = today
+		}
+		s.mu.Unlock()
+		if err != nil {
 			s.log.Warn("casa: avisos del mantenimiento", "err", err)
 		} else if n > 0 {
 			s.log.Info("casa: mantenimiento", "avisos", n)

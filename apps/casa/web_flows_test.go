@@ -78,6 +78,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
+	e.f.set(func(f *fakeREE) { f.fail = 502 })
 	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Aún no están los precios de hoy") {
 		t.Fatalf("luz sin precios: %d", code)
 	}
@@ -87,8 +88,9 @@ func TestWebFlows(t *testing.T) {
 		}
 	}
 
-	// Con los precios de hoy.
-	e.svc.refreshPrices(ctx)
+	// Con los precios de hoy: los pide la propia página.
+	e.f.set(func(f *fakeREE) { f.fail = 0 })
+	e.c.add(gapToday)
 	code, body := e.get("/", "ana")
 	if code != 200 || !strings.Contains(body, "0,203 €/kWh") || !strings.Contains(body, "de 13 a 16 h") || !strings.Contains(body, `class="b barata`) ||
 		!strings.Contains(body, "se publican hacia las 20:30") {
