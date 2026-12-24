@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -59,7 +60,58 @@ type Chapter struct {
 	EarlyUntil  *time.Time `json:"early_until"`
 }
 
-type seriesStore struct{ db *pgxpool.Pool }
+type seriesStore struct {
+	db     *pgxpool.Pool
+	checks *checkTimes
+}
+
+func newSeriesStore(db *pgxpool.Pool) seriesStore {
+	return seriesStore{db: db, checks: &checkTimes{at: map[int64]time.Time{}, saved: map[int64]time.Time{}}}
+}
+
+// checkSaveEvery es cada cuánto se apunta en la base que una serie sin
+// novedades se ha comprobado.
+const checkSaveEvery = 6 * time.Hour
+
+// checkTimes recuerda cuándo se comprobó cada serie. La hora exacta está en
+// memoria: apuntarla en la base en cada pasada reescribía la fila entera solo
+// para eso, y desgasta la memoria del móvil. En la base se apunta al cambiar
+// algo, cada checkSaveEvery y en la primera comprobación de cada arranque; sin
+// esto último, un proceso que se reinicia en bucle volvería a preguntar a las
+// webs de origen cada vez.
+type checkTimes struct {
+	mu    sync.Mutex
+	at    map[int64]time.Time
+	saved map[int64]time.Time
+}
+
+// due dice si ya toca apuntar en la base que la serie se ha comprobado.
+func (c *checkTimes) due(id int64, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, ok := c.saved[id]
+	return !ok || now.Sub(last) >= checkSaveEvery
+}
+
+func (c *checkTimes) mark(id int64, now time.Time, saved bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at[id] = now
+	if saved {
+		c.saved[id] = now
+	}
+}
+
+// last es la última comprobación: la de la base o la de memoria, la que sea
+// más reciente (nil si nunca se ha comprobado).
+func (c *checkTimes) last(id int64, stored *time.Time) *time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if at, ok := c.at[id]; ok && (stored == nil || at.After(*stored)) {
+		return &at
+	}
+	return stored
+}
 
 const seriesCols = `s.id, s.source, s.source_id, s.title, s.url, s.cover_url <> '', s.status, s.kind, s.authors, s.genres,
 	s.description, s.latest_number, s.latest_at, s.checked_at, f.username IS NOT NULL, coalesce(f.favorite, false), f.last_read,
@@ -71,7 +123,7 @@ const seriesPersonal = `LEFT JOIN comic_follows f ON f.series_id = s.id AND f.us
 	LEFT JOIN LATERAL (SELECT * FROM comic_chapters c WHERE c.series_id = s.id AND (f.last_read IS NULL OR c.number > f.last_read)
 		ORDER BY c.number LIMIT 1) n ON true`
 
-func scanSeries(row pgx.Row) (Series, error) {
+func (st seriesStore) scan(row pgx.Row) (Series, error) {
 	var s Series
 	var nNum *float32
 	var nTitle, nURL *string
@@ -82,6 +134,7 @@ func scanSeries(row pgx.Row) (Series, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, errNotFound
 	}
+	s.CheckedAt = st.checks.last(s.ID, s.CheckedAt)
 	if nNum != nil {
 		s.Next = &Chapter{Number: *nNum, Title: *nTitle, URL: *nURL, PublishedAt: nPub, EarlyUntil: nEarly}
 	}
@@ -99,7 +152,7 @@ func (s seriesStore) followed(ctx context.Context, who app.Identity) ([]Series, 
 	defer rows.Close()
 	out := []Series{}
 	for rows.Next() {
-		sr, err := scanSeries(rows)
+		sr, err := s.scan(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +162,7 @@ func (s seriesStore) followed(ctx context.Context, who app.Identity) ([]Series, 
 }
 
 func (s seriesStore) get(ctx context.Context, who app.Identity, id int64) (Series, error) {
-	return scanSeries(s.db.QueryRow(ctx, `SELECT `+seriesCols+` FROM comic_series s `+seriesPersonal+` WHERE s.id = $2`, who.User, id))
+	return s.scan(s.db.QueryRow(ctx, `SELECT `+seriesCols+` FROM comic_series s `+seriesPersonal+` WHERE s.id = $2`, who.User, id))
 }
 
 func (s seriesStore) chapters(ctx context.Context, id int64) ([]Chapter, error) {
@@ -119,7 +172,10 @@ func (s seriesStore) chapters(ctx context.Context, id int64) ([]Chapter, error) 
 }
 
 // save guarda (o actualiza) una serie con todos sus capítulos y devuelve su
-// id y cuántos capítulos son nuevos.
+// id y cuántos capítulos son nuevos. Solo escribe lo que cambia: cada pasada
+// trae todos los capítulos de cada serie, casi siempre iguales. Se compara antes
+// en vez de con un WHERE en el ON CONFLICT DO UPDATE porque este bloquea la fila
+// aunque luego no la cambie, y ese bloqueo también se escribe en disco.
 func (s seriesStore) save(ctx context.Context, source, sourceID string, d seriesData) (int64, int, error) {
 	var id int64
 	var added int
@@ -149,43 +205,60 @@ func (s seriesStore) save(ctx context.Context, source, sourceID string, d series
 			latestAt = c.PublishedAt
 		}
 	}
+	args := []any{source, sourceID, clean(d.Title, 500), d.URL, d.CoverURL, clean(d.Status, 40), clean(d.Kind, 40),
+		cleanList(d.Authors, 10, 200), cleanList(d.Genres, 15, 60), optionalText(d.Description, 5000), latest, latestAt}
+	// Round quita el reloj monótono, que se para con el móvil suspendido.
+	now := time.Now().Round(0)
+	saved := false
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO comic_series (source, source_id, title, url, cover_url, status, kind, authors, genres,
-				description, latest_number, latest_at, checked_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-			ON CONFLICT (source, source_id) DO UPDATE SET title = excluded.title, url = excluded.url, cover_url = excluded.cover_url,
-				status = excluded.status, kind = excluded.kind, authors = excluded.authors, genres = excluded.genres,
-				description = excluded.description, latest_number = excluded.latest_number, latest_at = excluded.latest_at,
-				checked_at = now()
-			RETURNING id`,
-			source, sourceID, clean(d.Title, 500), d.URL, d.CoverURL, clean(d.Status, 40), clean(d.Kind, 40),
-			cleanList(d.Authors, 10, 200), cleanList(d.Genres, 15, 60), optionalText(d.Description, 5000), latest, latestAt).Scan(&id)
-		if err != nil {
+		// Una misma serie, de una en una: la pueden comprobar a la vez la
+		// pasada periódica y alguien que abre su ficha.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('libros.comic_series'), hashtext($1))`, source+":"+sourceID); err != nil {
 			return err
 		}
-		var before int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM comic_chapters WHERE series_id = $1`, id).Scan(&before); err != nil {
+		var same bool
+		err := tx.QueryRow(ctx, `SELECT id, (title, url, cover_url, status, kind, authors, genres, description, latest_number, latest_at)
+				IS NOT DISTINCT FROM ($3::text, $4::text, $5::text, $6::text, $7::text, $8::text[], $9::text[], $10::text, $11::real, $12::timestamptz)
+			FROM comic_series WHERE source = $1 AND source_id = $2`, args...).Scan(&id, &same)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if saved = !same || s.checks.due(id, now); saved {
+			err := tx.QueryRow(ctx, `INSERT INTO comic_series (source, source_id, title, url, cover_url, status, kind, authors, genres,
+					description, latest_number, latest_at, checked_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+				ON CONFLICT (source, source_id) DO UPDATE SET title = excluded.title, url = excluded.url, cover_url = excluded.cover_url,
+					status = excluded.status, kind = excluded.kind, authors = excluded.authors, genres = excluded.genres,
+					description = excluded.description, latest_number = excluded.latest_number, latest_at = excluded.latest_at,
+					checked_at = now()
+				RETURNING id`, args...).Scan(&id)
+			if err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM comic_chapters WHERE series_id = $1 AND NOT (number = ANY($2))`, id, nums); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO comic_chapters (series_id, number, title, url, published_at, early_until)
-			SELECT $1, * FROM unnest($2::real[], $3::text[], $4::text[], $5::timestamptz[], $6::timestamptz[])
-			ON CONFLICT (series_id, number) DO UPDATE SET title = excluded.title, url = excluded.url,
-				published_at = excluded.published_at, early_until = excluded.early_until`,
-			id, nums, titles, urls, pubs, earlies)
-		if err != nil {
+		const chapters = `unnest($2::real[], $3::text[], $4::text[], $5::timestamptz[], $6::timestamptz[]) AS n(number, title, url, published_at, early_until)`
+		if _, err := tx.Exec(ctx, `UPDATE comic_chapters c SET title = n.title, url = n.url, published_at = n.published_at, early_until = n.early_until
+			FROM `+chapters+`
+			WHERE c.series_id = $1 AND c.number = n.number
+			  AND (c.title, c.url, c.published_at, c.early_until) IS DISTINCT FROM (n.title, n.url, n.published_at, n.early_until)`,
+			id, nums, titles, urls, pubs, earlies); err != nil {
 			return err
 		}
-		var after int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM comic_chapters WHERE series_id = $1`, id).Scan(&after); err != nil {
-			return err
-		}
-		added = max(0, after-before)
-		return nil
+		// Los que ya están se saltan sin tocarlos: las filas afectadas son
+		// justo los capítulos nuevos.
+		tag, err := tx.Exec(ctx, `INSERT INTO comic_chapters (series_id, number, title, url, published_at, early_until)
+			SELECT $1, n.* FROM `+chapters+` ON CONFLICT (series_id, number) DO NOTHING`, id, nums, titles, urls, pubs, earlies)
+		added = int(tag.RowsAffected())
+		return err
 	})
-	return id, added, err
+	if err != nil {
+		return 0, 0, err
+	}
+	s.checks.mark(id, now, saved)
+	return id, added, nil
 }
 
 func optionalText(s string, max int) string {
@@ -267,18 +340,35 @@ func (s seriesStore) coverURL(ctx context.Context, id int64) (string, error) {
 
 // stale son las series que alguien sigue y que no se han comprobado hace rato.
 func (s seriesStore) stale(ctx context.Context, older time.Duration) ([]Series, error) {
-	rows, err := s.db.Query(ctx, `SELECT s.id, s.source, s.source_id, s.title FROM comic_series s
-		WHERE EXISTS (SELECT 1 FROM comic_follows f WHERE f.series_id = s.id)
-		  AND (s.checked_at IS NULL OR s.checked_at < now() - $1::interval)
-		ORDER BY s.checked_at NULLS FIRST LIMIT 100`, older.String())
+	rows, err := s.db.Query(ctx, `SELECT s.id, s.source, s.source_id, s.title, s.checked_at FROM comic_series s
+		WHERE EXISTS (SELECT 1 FROM comic_follows f WHERE f.series_id = s.id)`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Series, error) {
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Series, error) {
 		var sr Series
-		err := r.Scan(&sr.ID, &sr.Source, &sr.SourceID, &sr.Title)
+		err := r.Scan(&sr.ID, &sr.Source, &sr.SourceID, &sr.Title, &sr.CheckedAt)
+		sr.CheckedAt = s.checks.last(sr.ID, sr.CheckedAt)
 		return sr, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	limit := time.Now().Round(0).Add(-older)
+	list = slices.DeleteFunc(list, func(sr Series) bool { return sr.CheckedAt != nil && !sr.CheckedAt.Before(limit) })
+	// Primero las que nunca se han comprobado y, después, las más antiguas.
+	slices.SortStableFunc(list, func(a, b Series) int {
+		switch {
+		case a.CheckedAt == nil && b.CheckedAt == nil:
+			return 0
+		case a.CheckedAt == nil:
+			return -1
+		case b.CheckedAt == nil:
+			return 1
+		}
+		return a.CheckedAt.Compare(*b.CheckedAt)
+	})
+	return list[:min(len(list), 100)], nil
 }
 
 // --- Servicio ---
@@ -300,7 +390,7 @@ func newSeriesService(db *pgxpool.Pool, dir string, urls seriesURLs, hosts []str
 		return nil, err
 	}
 	return &seriesService{
-		store:   seriesStore{db},
+		store:   newSeriesStore(db),
 		sources: map[string]comicSource{"asura": asura{c: c, urls: urls}, "flame": &flame{c: c, urls: urls}},
 		covers:  covers,
 		log:     log,

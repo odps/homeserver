@@ -169,7 +169,7 @@ func TestLogsWithoutTitles(t *testing.T) {
 	}
 	h.do(t, "POST", "/api/series", map[string]string{"source": "asura", "id": "killer-pietro"})
 	*chapters = 4
-	h.api.store.db.Exec(ctx, `UPDATE comic_series SET checked_at = now() - interval '1 hour'`)
+	ageChecks(t, sv.store, time.Hour)
 	wctx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { sv.watch(wctx, 30*time.Minute); close(done) }()
@@ -240,7 +240,7 @@ func TestErrorsWithoutInternals(t *testing.T) {
 	check("búsqueda", body(h.do(t, "GET", "/api/meta/buscar?title=x", nil), http.StatusBadGateway))
 	check("portada", body(h.do(t, "PUT", "/api/books/"+itoa(b.ID)+"/cover?ref="+ref, nil), http.StatusBadGateway))
 
-	sess, _ := mcpSession(t, h.api, seriesStore{h.api.store.db})
+	sess, _ := mcpSession(t, h.api, newSeriesStore(h.api.store.db))
 	tool := func(name string, args map[string]any) string {
 		t.Helper()
 		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})

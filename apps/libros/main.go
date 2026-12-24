@@ -17,7 +17,9 @@ import (
 var migrations embed.FS
 
 func main() {
-	app.Run(app.App{Name: "libros", Title: "Libros", Migrations: migrations, Setup: setup})
+	// Cuatro conexiones: la estantería pide muchas portadas a la vez, y además hay
+	// dos tareas de fondo.
+	app.Run(app.App{Name: "libros", Title: "Libros", Migrations: migrations, Setup: setup, MaxConns: 4})
 }
 
 func setup(env *app.Env) error {

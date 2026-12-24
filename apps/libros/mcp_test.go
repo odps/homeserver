@@ -59,7 +59,7 @@ func TestMCPSettingsTools(t *testing.T) {
 	pool := dbtest.Migrated(t, migrations)
 	st := store{pool}
 	ctx := context.Background()
-	sess, call := mcpSession(t, &api{store: st}, seriesStore{pool})
+	sess, call := mcpSession(t, &api{store: st}, newSeriesStore(pool))
 
 	var v settingsView
 	call("libros_ajustes_ver", nil, &v)
@@ -116,7 +116,7 @@ func TestMCPCatalogTools(t *testing.T) {
 	f, _ := newFiles(t.TempDir())
 	a := &api{store: store{pool}, files: f, log: slog.New(slog.NewTextHandler(io.Discard, nil)), catalog: testCatalog(src)}
 	ctx := context.Background()
-	sess, call := mcpSession(t, a, seriesStore{pool})
+	sess, call := mcpSession(t, a, newSeriesStore(pool))
 
 	// No lo tiene: la búsqueda lo dice y sugiere las bibliotecas libres.
 	var none searchOut

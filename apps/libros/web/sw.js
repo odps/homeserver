@@ -1,32 +1,32 @@
 // Service worker de Libros: la app y foliate-js se guardan al instalar para
 // abrir sin conexión; los libros guardados se sirven desde el dispositivo; la
 // biblioteca se pide a la red y, si no hay, se usa la última copia.
-// El servidor sustituye __VERSION__ por la versión desplegada: así cada
-// despliegue cambia este fichero y el navegador instala el nuevo.
+// El servidor pone aquí la huella de cada fichero de la app y una versión que
+// sale de ellas: este fichero solo cambia, y el navegador solo instala uno
+// nuevo, cuando cambia la interfaz; no en cada despliegue.
 const VERSION = '__VERSION__'
+const FILES = '__FILES__'
 const SHELL = 'libros-shell'
+const CACHE = `${SHELL}-${VERSION}`
 const DATA = 'libros-data'
 const COVERS = 'libros-covers'
 const BOOKS = 'libros-books'
 
+// pdf.js, con sus fuentes y tablas de caracteres, es casi todo el peso y solo
+// hace falta para los PDF: no se descarga hasta que se abre o se guarda uno.
+const isPdfjs = f => f.startsWith('vendor/foliate/vendor/pdfjs/')
+const PDFJS = Object.keys(FILES).filter(isPdfjs)
+const CORE = Object.keys(FILES).filter(f => !isPdfjs(f))
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const resp = await fetch('precache.json', { cache: 'no-store' })
-    const { files } = await resp.json()
-    const cache = await caches.open(`${SHELL}-${VERSION}`)
-    // Por tandas y sin que un fallo suelto lo pare todo: con cache.addAll
-    // bastaba un fichero que no llegase (pasarela ocupada, red móvil) para que
-    // la versión nueva no se instalase nunca. Lo que falte se pide a la red.
-    // cache: 'reload' evita copias viejas de la caché HTTP del navegador.
-    const get = async f => {
-      for (let i = 0; i < 2; i++) {
-        try {
-          const resp = await fetch(new Request(f, { cache: 'reload' }))
-          if (resp.ok) return cache.put(f, resp)
-        } catch {}
-      }
-    }
-    for (let i = 0; i < files.length; i += 8) await Promise.all(files.slice(i, i + 8).map(get))
+    // Con un PDF guardado para leer sin red, pdf.js es tan necesario como la app.
+    const need = await savedPDF() ? [...CORE, ...PDFJS] : CORE
+    // Si falta algo no se instala: sigue la versión anterior, que está entera y
+    // abre sin conexión. No se empieza de cero: lo descargado se queda, y el
+    // próximo intento (al abrir o en una hora) pide solo el resto.
+    if (!await fill(need)) throw new Error('la versión nueva no ha llegado entera')
+    await fill(PDFJS, { download: false })
     await self.skipWaiting()
   })())
 })
@@ -35,11 +35,73 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     // Borra las versiones anteriores de la app (los libros y portadas se quedan).
     for (const name of await caches.keys()) {
-      if (name.startsWith(SHELL + '-') && name !== `${SHELL}-${VERSION}`) await caches.delete(name)
+      if (name.startsWith(SHELL + '-') && name !== CACHE) await caches.delete(name)
     }
     await self.clients.claim()
   })())
 })
+
+// La página avisa cuando guarda un PDF: con lo que hace falta para leer ese, no
+// se podría abrir otro sin conexión.
+self.addEventListener('message', event => {
+  if (event.data === 'pdf') event.waitUntil(fill(PDFJS))
+})
+
+async function savedPDF() {
+  const books = await caches.open(BOOKS)
+  for (const req of await books.keys()) {
+    const resp = await books.match(req)
+    if (resp?.headers.get('Content-Type')?.includes('pdf')) return true
+  }
+  return false
+}
+
+// same dice si la respuesta es ese fichero, y no otra versión o una página de
+// error o de login.
+async function same(resp, file) {
+  if (resp.status !== 200) return false
+  const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', await resp.clone().arrayBuffer()))
+  return [...sum.slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('') === FILES[file]
+}
+
+// fill deja esos ficheros en la caché de esta versión. Los que no han cambiado
+// se copian de la anterior; los demás se descargan, por tandas y con un
+// reintento. Devuelve si han llegado todos.
+async function fill(files, { download = true } = {}) {
+  const cache = await caches.open(CACHE)
+  const older = []
+  for (const name of await caches.keys()) {
+    if (name.startsWith(SHELL + '-') && name !== CACHE) older.push(await caches.open(name))
+  }
+  // Sin sitio en el dispositivo no se guarda, pero la versión nueva sirve igual
+  // con red.
+  const put = (f, resp) => cache.put(f, resp).catch(e => console.warn('sin guardar', f, e))
+  const get = async f => {
+    if (await cache.match(f)) return true
+    for (const c of older) {
+      const resp = await c.match(f)
+      if (resp && await same(resp, f)) {
+        await put(f, resp)
+        return true
+      }
+    }
+    for (let i = 0; download && i < 2; i++) {
+      try {
+        const resp = await fetch(new Request(f, { cache: 'no-cache' }))
+        if (await same(resp, f)) {
+          await put(f, resp)
+          return true
+        }
+      } catch {}
+    }
+    return false
+  }
+  let all = true
+  for (let i = 0; i < files.length; i += 8) {
+    all = (await Promise.all(files.slice(i, i + 8).map(get))).every(Boolean) && all
+  }
+  return all
+}
 
 const scope = new URL(self.registration.scope)
 
@@ -54,7 +116,7 @@ self.addEventListener('fetch', event => {
   // falla, se queda colgada, y la app no abriría nunca.
   if (req.mode === 'navigate') {
     event.respondWith((async () => {
-      const saved = await caches.match('./', { ignoreSearch: true })
+      const saved = await (await caches.open(CACHE)).match('./')
       if (!saved) return fetch(req)
       try {
         const resp = await within(fetch(req), 4000)
@@ -86,8 +148,21 @@ self.addEventListener('fetch', event => {
     return
   }
   // Ficheros de la app y de foliate-js, de la versión activa.
-  event.respondWith(caches.open(`${SHELL}-${VERSION}`).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit ?? fetch(req)))
+  const file = path || './'
+  if (Object.hasOwn(FILES, file)) event.respondWith(shell(event, file))
 })
+
+// shell: de la versión guardada y, si falta (pdf.js, la primera vez), de la red,
+// guardándolo para la próxima.
+async function shell(event, file) {
+  const cache = await caches.open(CACHE)
+  const hit = await cache.match(file)
+  if (hit) return hit
+  const resp = await fetch(event.request)
+  const saved = resp.clone()
+  event.waitUntil(same(saved, file).then(ok => ok && cache.put(file, saved)).catch(() => {}))
+  return resp
+}
 
 async function cacheFirst(name, req) {
   const cache = await caches.open(name)

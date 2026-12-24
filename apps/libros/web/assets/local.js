@@ -105,6 +105,13 @@ export async function removeDownload(id) {
   await c.delete(fileURL(id))
 }
 
+// keepPdfReader pide al service worker que guarde el lector de PDF entero, que
+// no se descarga con la app: hace falta para abrir sin conexión el que se guarda.
+// Si ya lo tiene, no hace nada.
+function keepPdfReader(book) {
+  if (book.format === 'pdf') navigator.serviceWorker?.ready.then(reg => reg.active?.postMessage('pdf'))
+}
+
 // loadFile devuelve el libro como File: del dispositivo si está guardado o de
 // la red (informando del avance). Con keep, lo deja guardado para sin conexión.
 export async function loadFile(book, { keep = false, onProgress } = {}) {
@@ -133,9 +140,11 @@ export async function loadFile(book, { keep = false, onProgress } = {}) {
     const blob = new Blob(chunks, { type: resp.headers.get('Content-Type') ?? '' })
     if (keep && cache) {
       await cache.put(url, new Response(blob, { headers: { 'Content-Type': blob.type, 'Content-Length': String(blob.size) } }))
+      keepPdfReader(book)
     }
     return new File([blob], book.file_name, { type: blob.type })
   }
+  keepPdfReader(book) // por si la vez que se guardó se quedó a medias
   const blob = await resp.blob()
   return new File([blob], book.file_name, { type: blob.type })
 }

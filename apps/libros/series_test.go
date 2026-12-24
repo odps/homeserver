@@ -107,6 +107,22 @@ func newTestSeries(t *testing.T, h *harness) (*seriesService, *int) {
 	return sv, chapters
 }
 
+// ageChecks hace como si todas las series se hubieran comprobado hace d más de
+// lo que dice.
+func ageChecks(t *testing.T, s seriesStore, d time.Duration) {
+	t.Helper()
+	if _, err := s.db.Exec(context.Background(), `UPDATE comic_series SET checked_at = checked_at - $1::interval`, d.String()); err != nil {
+		t.Fatal(err)
+	}
+	s.checks.mu.Lock()
+	defer s.checks.mu.Unlock()
+	for _, m := range []map[int64]time.Time{s.checks.at, s.checks.saved} {
+		for id := range m {
+			m[id] = m[id].Add(-d)
+		}
+	}
+}
+
 func TestSeriesTracking(t *testing.T) {
 	h := newHarness(t)
 	sv, chapters := newTestSeries(t, h)
@@ -159,7 +175,7 @@ func TestSeriesTracking(t *testing.T) {
 	// Sale un capítulo nuevo: lo detecta la comprobación periódica.
 	*chapters = 4
 	ctx, cancel := context.WithCancel(context.Background())
-	h.api.store.db.Exec(ctx, `UPDATE comic_series SET checked_at = now() - interval '1 hour'`)
+	ageChecks(t, sv.store, time.Hour)
 	done := make(chan struct{})
 	go func() { sv.watch(ctx, 30*time.Minute); close(done) }()
 	deadline := time.Now().Add(5 * time.Second)
