@@ -9,10 +9,10 @@ import (
 )
 
 // esperaParada es lo que se espera a las peticiones en curso al parar. runit
-// manda TERM y no mata: «sv restart» deja de mirar a los 7 s (el updater le da
-// 35, svArgs), pero la pasarela nueva arranca en cuanto acaba esta (solo «sv
-// force-restart» mandaría KILL). En un despliegue ayuda poco: el updater
-// reinicia antes las apps, y lo que pasaba por ellas ya se ha cortado.
+// manda TERM y no mata: «sv restart» deja de mirar a los 7 s, pero la pasarela
+// nueva arranca en cuanto acaba esta. En un despliegue, el updater para la
+// pasarela antes que las apps, para que lo que esté a medias pueda acabar, y a
+// los 35 s la mata (cmd/updater/restart.go).
 const esperaParada = 25 * time.Second
 
 const (

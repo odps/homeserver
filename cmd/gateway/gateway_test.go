@@ -103,12 +103,16 @@ func TestSessions(t *testing.T) {
 func TestLimiter(t *testing.T) {
 	l := newLimiter(2, time.Minute)
 	now := time.Now()
-	l.fail("a", now)
-	l.fail("a", now)
-	if l.allowed("a", now) || !l.allowed("b", now) {
+	if !l.reserve("a", now) || !l.reserve("a", now) {
+		t.Fatal("no deja llegar al máximo")
+	}
+	if l.reserve("a", now) || !l.reserve("b", now) {
 		t.Fatal("el límite por clave no funciona")
 	}
-	if !l.allowed("a", now.Add(2*time.Minute)) {
+	if l.release("a"); !l.reserve("a", now) {
+		t.Fatal("un intento bueno sigue contando")
+	}
+	if !l.reserve("a", now.Add(2*time.Minute)) {
 		t.Fatal("la ventana no caduca")
 	}
 }
@@ -160,7 +164,7 @@ func newHarness(t *testing.T) *harness {
 	secret := newTOTPSecret()
 	v, _ := newTOTPVerifier(secret)
 	sessions, _ := newSessionStore(filepath.Join(dir, "s.json"), sessionTTL, sessionIdle)
-	appSessions, _ := newSessionStore(filepath.Join(dir, "as.json"), 0, appSessionIdle)
+	appSessions, _ := newSessionStore(filepath.Join(dir, "as.json"), appSessionTTL, appSessionIdle)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := &gateway{
 		passwordHash: hashPassword("correcta-y-larga"),
@@ -169,9 +173,9 @@ func newHarness(t *testing.T) *harness {
 		sessions:     sessions,
 		appSessions:  appSessions,
 		users:        &userStore{path: filepath.Join(dir, "u.json")},
-		ipLimit:      newLimiter(5, time.Minute),
-		globalLimit:  newLimiter(30, time.Minute),
-		userLimit:    newLimiter(10, time.Minute),
+		panelLogins:  newLoginLimits(20, 30),
+		appLogins:    newLoginLimits(20, 100),
+		passChanges:  newBackoff(),
 		tokens:       &tokenStore{path: filepath.Join(dir, "t.json")},
 		apps:         map[string]appSpec{"hola": {Name: "hola", Port: p}},
 		audit:        &auditLog{path: filepath.Join(dir, "audit.jsonl"), log: log},
@@ -241,8 +245,10 @@ func TestLoginNeedsBothFactors(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login con código de recuperación: %d", resp.StatusCode)
 	}
-	// Tras 4 fallos más la IP queda bloqueada incluso con datos correctos.
-	resp, _ = c.PostForm(h.gw.URL+"/login", url.Values{"password": {"mala"}, "code": {"1"}})
+	// Tras 5 fallos seguidos hay que esperar incluso con datos correctos.
+	for range backoffFree {
+		c.PostForm(h.gw.URL+"/login", url.Values{"password": {"mala"}, "code": {"1"}})
+	}
 	resp, _ = c.PostForm(h.gw.URL+"/login", url.Values{"password": {"correcta-y-larga"}, "code": {h.code()}})
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("sin bloqueo tras 5 fallos: %d", resp.StatusCode)
@@ -559,13 +565,13 @@ func TestAssistantConfig(t *testing.T) {
 	}
 	path := h.g.assistantPath("claves.env")
 	tgToken := "123456789:" + strings.Repeat("A", 35)
-	valid := url.Values{"action": {"save"}, "telegram_token": {tgToken}, "telegram_user": {"987654321"}, "provider": {"groq"},
+	valid := url.Values{"action": {"save"}, "telegram_token": {tgToken}, "telegram_user": {"987654321"}, "provider": {"custom"}, "llm_base_url": {"https://r.openai.azure.com/openai/v1/"},
 		"llm_key": {"gsk_clave-de-prueba-123"}, "daily_limit": {"200"}, "apps_user": {"ana"}}
 	if resp := post(valid); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("guardar: %d %s", resp.StatusCode, body(t, resp))
 	}
 	m := readEnvFile(path)
-	if m["TELEGRAM_TOKEN"] != tgToken || m["LLM_BASE_URL"] != "https://api.groq.com/openai/v1" || m["TELEGRAM_USER_ID"] != "987654321" ||
+	if m["TELEGRAM_TOKEN"] != tgToken || m["LLM_BASE_URL"] != "https://r.openai.azure.com/openai/v1" || m["TELEGRAM_USER_ID"] != "987654321" ||
 		!strings.HasPrefix(m["APPS_TOKEN"], "hs_") || m["APPS_USER"] != "ana" {
 		t.Fatalf("claves guardadas: %v", m)
 	}
@@ -594,23 +600,31 @@ func TestAssistantConfig(t *testing.T) {
 	if strings.Contains(page, tgToken) || strings.Contains(page, "gsk_clave") || strings.Contains(page, m["APPS_TOKEN"]) || !strings.Contains(page, "…AAAA") {
 		t.Fatal("el panel muestra un secreto o no lo enmascara")
 	}
-	keep := url.Values{"action": {"save"}, "telegram_user": {"987654321"}, "provider": {"gemini"}, "daily_limit": {"50"}, "apps_user": {"ana"}}
+	keep := url.Values{"action": {"save"}, "telegram_user": {"987654321"}, "provider": {"openai"}, "daily_limit": {"50"}, "apps_user": {"ana"}}
 	post(keep)
 	m2 := readEnvFile(path)
-	if m2["TELEGRAM_TOKEN"] != tgToken || m2["LLM_API_KEY"] != "gsk_clave-de-prueba-123" || m2["APPS_TOKEN"] != m["APPS_TOKEN"] || !strings.Contains(m2["LLM_BASE_URL"], "generativelanguage") {
+	if m2["TELEGRAM_TOKEN"] != tgToken || m2["LLM_API_KEY"] != "gsk_clave-de-prueba-123" || m2["APPS_TOKEN"] != m["APPS_TOKEN"] || !strings.Contains(m2["LLM_BASE_URL"], "api.openai.com") {
 		t.Fatalf("guardar sin secretos: %v", m2)
 	}
 	for _, bad := range []url.Values{
-		{"action": {"save"}, "telegram_token": {"no-es-un-token"}, "provider": {"groq"}, "daily_limit": {"200"}},
+		{"action": {"save"}, "telegram_token": {"no-es-un-token"}, "provider": {"openai"}, "daily_limit": {"200"}},
 		{"action": {"save"}, "provider": {"custom"}, "llm_base_url": {"http://interno:8080"}, "daily_limit": {"200"}},
 		{"action": {"save"}, "provider": {"custom"}, "llm_base_url": {"https://r.openai.azure.com/openai/responses?api-version=2025-04-01-preview"}, "daily_limit": {"200"}},
-		{"action": {"save"}, "provider": {"groq"}, "telegram_user": {"abc"}, "daily_limit": {"200"}},
-		{"action": {"save"}, "provider": {"groq"}, "llm_key": {"con espacio dentro"}, "daily_limit": {"200"}},
-		{"action": {"save"}, "provider": {"groq"}, "daily_limit": {"200"}, "apps_user": {"nadie"}},
+		{"action": {"save"}, "provider": {"openai"}, "telegram_user": {"abc"}, "daily_limit": {"200"}},
+		{"action": {"save"}, "provider": {"openai"}, "llm_key": {"con espacio dentro"}, "daily_limit": {"200"}},
+		{"action": {"save"}, "provider": {"openai"}, "daily_limit": {"200"}, "apps_user": {"nadie"}},
+		{"action": {"save"}, "provider": {"groq"}, "daily_limit": {"200"}, "apps_user": {"ana"}},
+		{"action": {"save"}, "provider": {"revisar"}, "daily_limit": {"200"}, "apps_user": {"ana"}},
+		{"action": {"save"}, "provider": {"custom"}, "llm_base_url": {"https://openrouter.ai/api/v1"}, "daily_limit": {"200"}, "apps_user": {"ana"}},
+		{"action": {"save"}, "provider": {"custom"}, "llm_base_url": {"https://openai.azure.com.malo.example/v1"}, "daily_limit": {"200"}, "apps_user": {"ana"}},
 	} {
 		if resp := post(bad); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("formulario no válido aceptado %v: %d", bad, resp.StatusCode)
 		}
+	}
+	// Un formulario rechazado no deja al asistente sin su token.
+	if _, _, ok := h.g.tokens.check(m["APPS_TOKEN"], "hola", time.Now()); !ok {
+		t.Fatal("un formulario con un error revoca el token del asistente")
 	}
 	// Borrar: fichero fuera y token revocado.
 	post(url.Values{"action": {"clear"}})

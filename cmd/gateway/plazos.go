@@ -20,7 +20,7 @@ import (
 type plazos struct {
 	cuerpo      time.Duration // leer el cuerpo en el puerto normal
 	respuesta   time.Duration // responder en el puerto normal
-	grande      time.Duration // las dos cosas en las apps con max_upload_mb
+	grande      time.Duration // las dos cosas en las apps con más de 32 MB de max_upload_mb
 	sitioCuerpo time.Duration // leer el cuerpo en el puerto propio de una app
 	sitio       time.Duration // responder en él y en su MCP (la IA tarda minutos)
 	escritura   time.Duration // cada escritura de un flujo
@@ -166,12 +166,18 @@ func esFlujo(resp *http.Response) bool {
 	return mt == "text/event-stream" || resp.StatusCode == http.StatusSwitchingProtocols
 }
 
-// appNoResponde contesta cuando la app falla (502) o pasa del tope (504).
+// appNoResponde contesta cuando la app falla (502), pasa del tope (504) o lo que
+// se le manda pasa del límite (413).
 func (g *gateway) appNoResponde(name string) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(context.Cause(r.Context()), errPlazo) {
 			g.log.Error("la app tarda demasiado", "app", name)
 			http.Error(w, "la app tarda demasiado", http.StatusGatewayTimeout)
+			return
+		}
+		var grande *http.MaxBytesError
+		if errors.As(err, &grande) {
+			demasiadoGrande(w, grande.Limit)
 			return
 		}
 		g.log.Error("app no responde", "app", name, "err", err)

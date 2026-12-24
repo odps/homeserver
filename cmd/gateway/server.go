@@ -8,12 +8,16 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -36,8 +40,9 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 type appSpec struct {
 	Name string `json:"name"`
 	Port int    `json:"port"`
-	// MaxUploadMB amplía el límite de cuerpo (32 MB por defecto) y da plazos
-	// largos a la app, para subir y descargar ficheros grandes con datos móviles.
+	// MaxUploadMB es lo que admite la app en una subida. Si pasa de 32, tiene
+	// además plazos largos, para subir y descargar ficheros grandes con datos
+	// móviles. Las rutas que suben ficheros están en uploads (limiteCuerpo).
 	MaxUploadMB int    `json:"max_upload_mb"`
 	Title       string `json:"title"`
 	// Site: la app se sirve entera en su propio puerto (site.go).
@@ -58,7 +63,73 @@ func (a appSpec) healthPath() string {
 	return "/health"
 }
 
-const defaultUploadMB = 32
+const (
+	largeUploadMB = 32 // más que esto: plazos largos
+	bodyMargin    = 6  // MB para lo que acompaña al fichero (portada de 5 MB, datos)
+	formLimit     = 1 << 20
+)
+
+// uploadRoute es una ruta que admite más que un formulario.
+type uploadRoute struct {
+	method, path string // path, como en path.Match; con «/» al final, por prefijo
+	mb           int    // 0: max_upload_mb de la app
+}
+
+// uploads son las rutas de cada app que reciben más de 1 MB: al resto no le
+// hace falta y así nadie puede hacer que una app lea 40 MB. Los topes van un
+// poco por encima de los de la app, para que el error lo dé ella con su página.
+var uploads = map[string][]uploadRoute{
+	"libros": {
+		{"POST", "/api/books", 0},
+		{"PUT", "/api/books/*/cover", 6}, // imágenes de 5 MB
+	},
+	"entreno": {
+		{"POST", "/importar", 6}, // un fichero de 5 MB
+		{"POST", "/fotos", 20},   // fotos de 15 MB
+	},
+	"papeles": {{"POST", "/doc/*/archivo", 0}}, // ficheros de 15 MB
+	"agenda":  {{"PUT", "/dav/", 4}},           // un contacto con foto, hasta 2 MB
+}
+
+// limiteCuerpo es lo máximo que admite una app en una ruta (sin el prefijo de la
+// app), en bytes. De una app con max_upload_mb y sin rutas en uploads (Dossier,
+// de otro repositorio) no se sabe cuáles suben ficheros: vale para todas.
+func limiteCuerpo(a appSpec, method, p string) int64 {
+	own := int64(a.MaxUploadMB+bodyMargin) << 20
+	routes, listed := uploads[a.Name]
+	if !listed && a.MaxUploadMB > 0 {
+		return own
+	}
+	if p == "/mcp" {
+		return 4 << 20
+	}
+	for _, u := range routes {
+		ok, _ := path.Match(u.path, p)
+		if u.method != method || !ok && !(strings.HasSuffix(u.path, "/") && strings.HasPrefix(p, u.path)) {
+			continue
+		}
+		if u.mb == 0 {
+			return own
+		}
+		return int64(u.mb) << 20
+	}
+	return formLimit
+}
+
+// limitarCuerpo pone el límite. Si el cliente ya dice que se pasa, contesta 413
+// sin molestar a la app; si no lo dice, se corta al pasarse (appNoResponde).
+func limitarCuerpo(w http.ResponseWriter, r *http.Request, limit int64) bool {
+	if r.ContentLength > limit {
+		demasiadoGrande(w, limit)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	return true
+}
+
+func demasiadoGrande(w http.ResponseWriter, limit int64) {
+	http.Error(w, fmt.Sprintf("Es demasiado grande: aquí se admiten %d MB como máximo.", limit>>20), http.StatusRequestEntityTooLarge)
+}
 
 func loadApps(path string) (map[string]appSpec, error) {
 	b, err := os.ReadFile(path)
@@ -87,9 +158,9 @@ type gateway struct {
 	sessions     *sessionStore // panel (administrador)
 	appSessions  *sessionStore // cuentas de las apps
 	users        *userStore
-	ipLimit      *limiter // fallos por IP
-	globalLimit  *limiter // fallos en total, contra ataques repartidos entre IP
-	userLimit    *limiter // fallos por cuenta de app
+	panelLogins  *loginLimits
+	appLogins    *loginLimits
+	passChanges  *backoff // contraseña actual al cambiarla, por sesión
 	tokens       *tokenStore
 	apps         map[string]appSpec
 	audit        *auditLog
@@ -98,6 +169,7 @@ type gateway struct {
 	svDir        string
 	slowPhone    cached[phoneStatus]
 	alerts       *alerter         // avisos por Telegram; nil en los tests que no los usan
+	assistantMu  sync.Mutex       // cambios de claves.env y del token del asistente
 	appKey       *appKey          // clave para las apps (proxykey.go); nil: no se manda
 	parada       context.Context  // se cierra al parar (servir.go); nil en los tests que no paran
 	plazos       *plazos          // sustituibles en los tests; nil: plazosNormales
@@ -264,8 +336,16 @@ func (g *gateway) csrf(next http.Handler) http.Handler {
 }
 
 func (g *gateway) render(w http.ResponseWriter, name string, data any) {
+	g.renderStatus(w, http.StatusOK, name, data)
+}
+
+// renderStatus es para todas las páginas de la pasarela. Ninguna se guarda: el
+// panel y la cuenta enseñan sesiones, direcciones y claves recién creadas.
+func (g *gateway) renderStatus(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Security-Policy", gatewayCSP)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	if err := templates.ExecuteTemplate(w, name, data); err != nil {
 		g.log.Error("plantilla", "nombre", name, "err", err)
 	}
@@ -284,22 +364,25 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 	ip, now := clientIP(r), g.clock()
 	next := safeNext(r.FormValue("next"))
 	fail := func(status int, msg string) {
-		w.WriteHeader(status)
-		g.render(w, "login.html", map[string]any{"Next": next, "Error": msg, "NoTOTP": g.totp == nil})
+		g.renderStatus(w, status, "login.html", map[string]any{"Next": next, "Error": msg, "NoTOTP": g.totp == nil})
 	}
 	if g.totp == nil {
 		fail(http.StatusServiceUnavailable, "Falta configurar el segundo factor (gateway totp).")
 		return
 	}
-	if !g.ipLimit.allowed(ip, now) || !g.globalLimit.allowed("*", now) {
-		g.audit.add("login_bloqueado", ip, nil)
-		fail(http.StatusTooManyRequests, "Demasiados intentos. Prueba dentro de un rato.")
+	try, wait, tell := g.panelLogins.reserve("", ip, g.sessions.knownIP("", ip, now), now)
+	if try == nil {
+		if tell {
+			g.audit.add("login_bloqueado", ip, nil)
+		}
+		fail(http.StatusTooManyRequests, tooMany(w, wait))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	okPass, err := checkPassword(ctx, g.passwordHash, r.FormValue("password"))
 	if err != nil {
+		try.undo()
 		fail(http.StatusServiceUnavailable, "Servidor ocupado, inténtalo de nuevo.")
 		return
 	}
@@ -310,8 +393,6 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 		okCode, how = true, "recuperación"
 	}
 	if !okPass || !okCode {
-		g.ipLimit.fail(ip, now)
-		g.globalLimit.fail("*", now)
 		reason := "contraseña"
 		if okPass {
 			reason = "código"
@@ -320,6 +401,7 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, "Contraseña o código incorrectos.")
 		return
 	}
+	try.good()
 	cookie, _, err := g.sessions.create("", ip, r.UserAgent(), now)
 	if err != nil {
 		fail(http.StatusInternalServerError, "No se pudo crear la sesión.")
@@ -335,6 +417,13 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// tooMany es el mensaje para quien tiene que esperar antes de probar otra vez.
+func tooMany(w http.ResponseWriter, wait time.Duration) string {
+	min := int(math.Ceil(wait.Minutes()))
+	w.Header().Set("Retry-After", strconv.Itoa(min*60))
+	return fmt.Sprintf("Demasiados intentos. Prueba dentro de %d %s.", min, plural(min, "minuto", "minutos"))
 }
 
 func (g *gateway) logout(w http.ResponseWriter, r *http.Request) {
@@ -393,14 +482,13 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	limitMB := defaultUploadMB
-	if a.MaxUploadMB > limitMB {
-		limitMB = a.MaxUploadMB
+	prefix := "/" + name
+	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, strings.TrimPrefix(r.URL.Path, prefix))) {
+		return
+	}
+	if a.MaxUploadMB > largeUploadMB {
 		plazoDe(r).ampliar(g.limites().grande)
 	}
-	// Margen para lo que acompaña al fichero en una subida (portada, datos).
-	r.Body = http.MaxBytesReader(w, r.Body, int64(limitMB+10)<<20)
-	prefix := "/" + name
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {

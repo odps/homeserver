@@ -227,29 +227,40 @@ func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, msg string) {
 		d := g.loginData(r, app, next)
 		d["Username"], d["Error"] = username, msg
-		w.WriteHeader(status)
-		g.render(w, "app-login.html", d)
+		g.renderStatus(w, status, "app-login.html", d)
 	}
-	if !g.ipLimit.allowed(ip, now) || !g.globalLimit.allowed("*", now) || !g.userLimit.allowed(username, now) {
-		g.audit.add("app_login_bloqueado", ip, map[string]string{"app": app, "usuario": username})
-		fail(http.StatusTooManyRequests, "Demasiados intentos. Prueba dentro de un rato.")
+	// Lo que no puede ser un usuario cuenta junto, para no guardar claves
+	// arbitrarias; y en la auditoría solo salen cuentas que existen: a veces
+	// alguien escribe la contraseña en la casilla del usuario.
+	account, who := username, "(desconocido)"
+	if !validUsername.MatchString(account) {
+		account = "?"
+	}
+	if _, ok := g.users.get(username); ok {
+		who = username
+	}
+	try, wait, tell := g.appLogins.reserve(account, ip, g.appSessions.knownIP(account, ip, now), now)
+	if try == nil {
+		if tell {
+			g.audit.add("app_login_bloqueado", ip, map[string]string{"app": app, "usuario": who})
+		}
+		fail(http.StatusTooManyRequests, tooMany(w, wait))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	u, ok, err := g.users.check(ctx, username, r.FormValue("password"))
 	if err != nil {
+		try.undo()
 		fail(http.StatusServiceUnavailable, "Servidor ocupado, inténtalo de nuevo.")
 		return
 	}
 	if !ok || !u.allows(app) {
-		g.ipLimit.fail(ip, now)
-		g.globalLimit.fail("*", now)
-		g.userLimit.fail(username, now)
-		g.audit.add("app_login_fallido", ip, map[string]string{"app": app, "usuario": username})
+		g.audit.add("app_login_fallido", ip, map[string]string{"app": app, "usuario": who})
 		fail(http.StatusUnauthorized, "Usuario o contraseña incorrectos.")
 		return
 	}
+	try.good()
 	cookie, _, err := g.appSessions.create(username, ip, r.UserAgent(), now)
 	if err != nil {
 		fail(http.StatusInternalServerError, "No se pudo crear la sesión.")
@@ -289,8 +300,7 @@ func (g *gateway) renderAccount(w http.ResponseWriter, r *http.Request, status i
 			mine = append(mine, s)
 		}
 	}
-	w.WriteHeader(status)
-	g.render(w, "app-account.html", map[string]any{
+	g.renderStatus(w, status, "app-account.html", map[string]any{
 		"App": app, "Title": g.appTitle(app), "Username": sess.User, "Name": u.Name, "CSRF": sess.CSRF,
 		"SessionID": sess.ID, "Sessions": mine, "Msg": msg, "Error": errMsg, "MinLen": minAppPassword,
 	})
@@ -338,17 +348,24 @@ func (g *gateway) accountPost(w http.ResponseWriter, r *http.Request) {
 	ip, now := clientIP(r), g.clock()
 	switch r.FormValue("action") {
 	case "password":
-		if !g.userLimit.allowed(sess.User, now) {
-			g.renderAccount(w, r, http.StatusTooManyRequests, "", "Demasiados intentos. Prueba dentro de un rato.")
+		// Por sesión: quien se haya hecho con una no frena a las demás.
+		if wait := g.passChanges.reserve(sess.ID, now); wait > 0 {
+			g.renderAccount(w, r, http.StatusTooManyRequests, "", tooMany(w, wait))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		if _, ok, err := g.users.check(ctx, sess.User, r.FormValue("current")); err != nil || !ok {
-			g.userLimit.fail(sess.User, now)
+		_, ok, err := g.users.check(ctx, sess.User, r.FormValue("current"))
+		if err != nil {
+			g.passChanges.release(sess.ID)
+			g.renderAccount(w, r, http.StatusServiceUnavailable, "", "Servidor ocupado, inténtalo de nuevo.")
+			return
+		}
+		if !ok {
 			g.renderAccount(w, r, http.StatusUnauthorized, "", "La contraseña actual no es correcta.")
 			return
 		}
+		g.passChanges.forget(sess.ID)
 		if r.FormValue("new") != r.FormValue("repeat") {
 			g.renderAccount(w, r, http.StatusBadRequest, "", "Las contraseñas nuevas no coinciden.")
 			return
@@ -357,14 +374,11 @@ func (g *gateway) accountPost(w http.ResponseWriter, r *http.Request) {
 			g.renderAccount(w, r, http.StatusBadRequest, "", err.Error())
 			return
 		}
+		g.appSessions.revokeOthers(sess.User, sess.ID, now)
 		g.audit.add("app_contraseña", ip, map[string]string{"usuario": sess.User})
-		g.renderAccount(w, r, http.StatusOK, "Contraseña cambiada.", "")
+		g.renderAccount(w, r, http.StatusOK, "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos.", "")
 	case "logout-others":
-		for _, s := range g.appSessions.list(now) {
-			if s.User == sess.User && s.ID != sess.ID {
-				g.appSessions.revoke(s.ID, now)
-			}
-		}
+		g.appSessions.revokeOthers(sess.User, sess.ID, now)
 		g.audit.add("app_sesiones_cerradas", ip, map[string]string{"usuario": sess.User})
 		g.renderAccount(w, r, http.StatusOK, "Se han cerrado las sesiones de los demás dispositivos.", "")
 	default:

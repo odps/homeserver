@@ -32,7 +32,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -53,6 +52,7 @@ func main() {
 	recovery := &recoveryStore{path: filepath.Join(state, "gateway-recovery.json")}
 
 	args := os.Args[1:]
+	audit := &auditLog{path: filepath.Join(state, "audit.jsonl"), log: slog.New(slog.DiscardHandler)}
 	var err error
 	switch {
 	case len(args) == 0:
@@ -62,11 +62,13 @@ func main() {
 	case args[0] == "totp":
 		err = setupTOTP(envFile, recovery)
 	case len(args) >= 3 && len(args) <= 6 && args[0] == "token" && args[1] == "new":
-		err = newToken(tokens, args[2:])
+		err = newToken(tokens, audit, args[2:])
 	case len(args) == 2 && args[0] == "token" && args[1] == "list":
 		err = listTokens(tokens)
 	case len(args) == 3 && args[0] == "token" && args[1] == "revoke":
-		err = tokens.revoke(args[2])
+		if err = tokens.revoke(args[2]); err == nil {
+			audit.add("token_revocado", "", map[string]string{"token": args[2], "origen": "consola"})
+		}
 	default:
 		err = errors.New("uso: gateway [passwd | totp | token new <nombre> [apps] [días] [usuario] | token list | token revoke <nombre>]")
 	}
@@ -99,9 +101,14 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	if err != nil {
 		return err
 	}
-	appSessions, err := newSessionStore(filepath.Join(state, "gateway-app-sessions.json"), 0, appSessionIdle)
+	appSessions, err := newSessionStore(filepath.Join(state, "gateway-app-sessions.json"), appSessionTTL, appSessionIdle)
 	if err != nil {
 		return err
+	}
+	if closed, err := sessions.keepCred(hash, time.Now()); err != nil {
+		return err
+	} else if closed > 0 {
+		log.Info("la contraseña del panel ha cambiado: sesiones cerradas", "número", closed)
 	}
 	apps, err := loadApps(env("APPS_FILE", filepath.Join(srv, "current", "apps.json")))
 	if err != nil {
@@ -116,9 +123,9 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		sessions:     sessions,
 		appSessions:  appSessions,
 		users:        &userStore{path: filepath.Join(state, "gateway-users.json")},
-		ipLimit:      newLimiter(5, 15*time.Minute),
-		globalLimit:  newLimiter(30, 15*time.Minute),
-		userLimit:    newLimiter(10, 15*time.Minute),
+		panelLogins:  newLoginLimits(20, 30),
+		appLogins:    newLoginLimits(20, 100),
+		passChanges:  newBackoff(),
 		tokens:       tokens,
 		apps:         apps,
 		audit:        &auditLog{path: filepath.Join(state, "audit.jsonl"), log: log},
@@ -184,24 +191,26 @@ func setupTOTP(envFile string, recovery *recoveryStore) error {
 	return nil
 }
 
-func newToken(tokens *tokenStore, args []string) error {
-	name, apps, days, user := args[0], []string{"*"}, 90, ""
+func newToken(tokens *tokenStore, audit *auditLog, args []string) error {
+	name, apps, days, user := args[0], []string{"*"}, "90", ""
 	if len(args) > 1 {
 		apps = strings.Split(args[1], ",")
 	}
 	if len(args) > 2 {
-		var err error
-		if days, err = strconv.Atoi(args[2]); err != nil || days < 0 {
-			return errors.New("días no válidos")
-		}
+		days = args[2]
+	}
+	ttl, err := tokenTTL(days)
+	if err != nil {
+		return err
 	}
 	if len(args) > 3 {
 		user = args[3]
 	}
-	tok, err := tokens.create(name, user, apps, time.Duration(days)*24*time.Hour)
+	tok, err := tokens.create(name, user, apps, ttl)
 	if err != nil {
 		return err
 	}
+	audit.add("token_creado", "", map[string]string{"token": name, "apps": strings.Join(apps, ","), "dias": days, "origen": "consola"})
 	fmt.Printf("Token %q creado para %s. Guárdalo ahora, no se vuelve a mostrar:\n%s\n", name, strings.Join(apps, ","), tok)
 	return nil
 }
@@ -235,7 +244,7 @@ func passwd(envFile string) error {
 	if err := setEnv(envFile, "GATEWAY_PASSWORD_HASH", hashPassword(p1)); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "Guardada. Reinicia la pasarela: sv restart gateway")
+	fmt.Fprintln(os.Stderr, "Guardada. Reinicia la pasarela (cierra las sesiones del panel): sv restart gateway")
 	return nil
 }
 

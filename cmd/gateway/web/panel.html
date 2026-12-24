@@ -342,7 +342,7 @@
             <select name="user"><option value="">Nadie (servicio)</option>{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}</select>
           </label>
           <label class="field"><span class="field-label">Caducidad</span>
-            <select name="days"><option value="30">30 días</option><option value="90" selected>90 días</option><option value="365">1 año</option><option value="0">Sin caducidad</option></select>
+            <select name="days" required><option value="30">30 días</option><option value="90" selected>90 días</option><option value="365">1 año</option><option value="0">Sin caducidad</option></select>
           </label>
         </div>
         <div class="form-actions"><button class="primary">Crear</button></div>
@@ -397,12 +397,15 @@
         <span class="hint">El bot te lo dice si le escribes.</span></label>
     </fieldset>
     <fieldset class="group"><legend>Modelo de IA</legend>
+      {{with $a.Removed}}<p class="callout">El asistente usa <strong>{{.}}</strong>, que ya no se ofrece por privacidad. Sigue igual hasta que elijas otro proveedor y pongas su clave.</p>{{end}}
       <div class="row">
         <label class="field"><span class="field-label">Proveedor</span>
           <select name="provider">
-            {{range $a.Providers}}<option value="{{.}}"{{if eq . $a.Values.LLM_PROVIDER}} selected{{end}}>{{if eq . "groq"}}Groq (gratis, recomendado){{else if eq . "gemini"}}Google Gemini (capa gratuita usa tus datos){{else if eq . "openrouter"}}OpenRouter{{else}}Otro compatible con OpenAI{{end}}</option>{{end}}
+            {{if $a.Removed}}<option value="revisar" selected>{{$a.Removed}} (retirado)</option>{{end}}
+            <option value="custom"{{if and (not $a.Removed) (eq $a.Values.LLM_PROVIDER "custom")}} selected{{end}}>Azure OpenAI</option>
+            <option value="openai"{{if eq $a.Values.LLM_PROVIDER "openai"}} selected{{end}}>OpenAI</option>
           </select></label>
-        <label class="field"><span class="field-label">Dirección</span><input name="llm_base_url" type="url" value="{{if eq $a.Values.LLM_PROVIDER "custom"}}{{$a.Values.LLM_BASE_URL}}{{end}}" placeholder="https://…/v1"><span class="hint">Solo para «Otro». La base de la API, sin ?api-version. Azure: https://RECURSO.openai.azure.com/openai/v1 y, en Modelo, el nombre de la implementación.</span></label>
+        <label class="field"><span class="field-label">Dirección</span><input name="llm_base_url" type="url" value="{{if eq $a.Values.LLM_PROVIDER "custom"}}{{$a.Values.LLM_BASE_URL}}{{end}}" placeholder="https://RECURSO.openai.azure.com/openai/v1"><span class="hint">Solo para Azure. La base de la API, sin ?api-version: https://RECURSO.openai.azure.com/openai/v1. En Modelo, el nombre de la implementación.</span></label>
       </div>
       <label class="field"><span class="field-label">Modelo</span>
         <input name="llm_model" value="{{$a.Values.LLM_MODEL}}" list="asistente-modelos" placeholder="automático">
@@ -410,7 +413,7 @@
         <span class="hint">Vacío: el asistente elige uno adecuado.</span></label>
       <div class="row">
         <label class="field"><span class="field-label">Clave del proveedor{{with $a.Masked.LLM_API_KEY}} <span class="saved">guardada {{.}}</span>{{end}}</span>
-          <input name="llm_key" type="password" autocomplete="new-password" placeholder="{{if $a.Masked.LLM_API_KEY}}Déjala vacía para no cambiarla{{else}}gsk_…{{end}}"></label>
+          <input name="llm_key" type="password" autocomplete="new-password" placeholder="{{if $a.Masked.LLM_API_KEY}}Déjala vacía para no cambiarla{{end}}"></label>
         <label class="field"><span class="field-label">Límite de peticiones al día</span><input name="daily_limit" type="number" min="10" max="5000" value="{{$a.Values.DAILY_LIMIT}}"></label>
       </div>
     </fieldset>
@@ -425,7 +428,8 @@
         <select name="apps_user"><option value="">Nadie (sin acceso a las apps)</option>
           {{range .Users}}{{if not .Disabled}}<option value="{{.Username}}"{{if eq .Username $a.Values.APPS_USER}} selected{{end}}>{{.Name}} ({{.Username}})</option>{{end}}{{end}}
         </select>
-        <span class="hint">Se crea un token «asistente» en nombre de esa cuenta, solo para sus apps; lo puedes revocar en Seguridad.</span></label>
+        <span class="hint">Se crea un token «asistente» en nombre de esa cuenta, solo para sus apps; lo puedes revocar en Seguridad.{{with $a.TokenExpires}} Caduca el {{.Local.Format "02/01/2006"}} y se renueva solo antes.{{end}}</span></label>
+      <label class="switch"><input type="checkbox" name="allow_delete" value="1"{{if eq (index $a.Values "TALIA_BORRAR") "1"}} checked{{end}}><span>Permitir que Talia borre por chat<span class="hint">Riesgo: un correo o una web que lea podría engañarla para que borre algo tuyo. Apagado, se borra desde cada app.</span></span></label>
     </fieldset>
     <div class="form-actions"><button class="primary">Guardar</button></div>
   </form>
@@ -450,7 +454,7 @@
   <li class="status-row"><span class="dot {{if and $c.Enabled $v.Bot}}ok{{else}}warn{{end}}" aria-hidden="true"></span>
     <span class="grow">{{if not $v.Bot}}Falta configurar el bot y tu ID de Telegram en la sección <a href="#asistente">Asistente</a>.{{else if $c.Enabled}}<strong>Activados</strong>{{else}}<strong>Desactivados</strong>{{end}}</span>
     {{if $v.Bot}}<form method="post" action="/panel/avisos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="test"><button class="ghost small">Enviar prueba</button></form>{{end}}</li>
-  {{range $v.Recent}}<li><span class="dot {{if .Error}}bad{{else}}ok{{end}}" aria-hidden="true"></span><span class="grow small">{{.Text}}{{with .Error}}<br><span class="muted">No se pudo enviar: {{.}}</span>{{end}}</span><span class="muted small nowrap">{{date .Time}}</span></li>{{end}}
+  {{range $v.Recent}}<li><span class="dot {{if .Error}}bad{{else}}ok{{end}}" aria-hidden="true"></span><span class="grow small">{{.What}}{{with .Error}}<br><span class="muted">No se pudo enviar: {{.}}</span>{{end}}</span><span class="muted small nowrap">{{date .Time}}</span></li>{{end}}
 </ul>
 <details class="disclosure">
   <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Configurar</summary>

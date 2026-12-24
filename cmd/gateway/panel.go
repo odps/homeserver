@@ -136,7 +136,6 @@ func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
 	}
 	d := g.base(r)
 	fill(g, r, d)
-	w.Header().Set("Cache-Control", "no-store")
 	g.render(w, "sec-"+name, d)
 }
 
@@ -203,28 +202,31 @@ func (g *gateway) createToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	days, _ := strconv.Atoi(r.FormValue("days"))
+	ttl, err := tokenTTL(r.FormValue("days"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	for _, a := range apps {
 		if _, ok := g.apps[a]; !ok && a != "*" {
 			http.Error(w, "app desconocida", http.StatusBadRequest)
 			return
 		}
 	}
-	tok, err := g.tokens.create(name, user, apps, time.Duration(days)*24*time.Hour)
+	tok, err := g.tokens.create(name, user, apps, ttl)
 	ip := clientIP(r)
 	if err != nil {
 		g.audit.add("token_fallido", ip, map[string]string{"token": name, "error": err.Error()})
 		g.back(w, r, "error", "security")
 		return
 	}
-	g.audit.add("token_creado", ip, map[string]string{"token": name, "apps": strings.Join(apps, ","), "dias": strconv.Itoa(days)})
+	g.audit.add("token_creado", ip, map[string]string{"token": name, "apps": strings.Join(apps, ","), "dias": strconv.Itoa(int(ttl / tokenDay))})
 	// Sin redirección: el token solo existe en esta respuesta.
 	d := g.base(r)
 	for _, fill := range sections {
 		fill(g, r, d)
 	}
 	d.NewToken, d.Flash = tok, "Token «"+name+"» creado. Cópialo ahora: no se vuelve a mostrar."
-	w.Header().Set("Cache-Control", "no-store")
 	g.render(w, "panel.html", d)
 }
 
@@ -234,6 +236,9 @@ func (g *gateway) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if err := g.tokens.revoke(name); err != nil {
 		g.back(w, r, "error", "security")
 		return
+	}
+	if name == assistantToken {
+		g.tokens.revoke(prevToken(name)) // puede no existir
 	}
 	g.audit.add("token_revocado", ip, map[string]string{"token": name})
 	g.back(w, r, "revocado", "security")
@@ -315,6 +320,5 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 	}
 	d.NewSecret, d.SecretFor = secret, username
 	d.Flash = "Contraseña temporal de «" + username + "». Pásasela por un canal seguro; la puede cambiar en la app (Mi cuenta)."
-	w.Header().Set("Cache-Control", "no-store")
 	g.render(w, "panel.html", d)
 }

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"homeserver/platform/seal"
 )
 
 // Avisos por Telegram, sin IA: comprobaciones programadas que mandan un
@@ -25,7 +27,9 @@ import (
 // las que importan, otra al terminar; no se repiten mientras duran.
 //
 // Configuración: ~/srv/state/avisos.json. Lo que ya se ha avisado:
-// ~/srv/state/avisos-estado.json.
+// ~/srv/state/avisos-estado.json. Los avisos llevan datos personales (agenda,
+// cartera, candidaturas): del historial solo se guarda la hora, el tipo y si
+// llegó, y el texto de lo que falta por enviar va cifrado (alertsPending).
 
 type alertsConfig struct {
 	Enabled   bool   `json:"enabled"`
@@ -106,11 +110,48 @@ func defaultAlerts() alertsConfig {
 }
 
 type sentAlert struct {
+	ID     string    `json:"id,omitempty"` // une un pendiente con su línea del historial
 	Time   time.Time `json:"time"`
 	Kind   string    `json:"kind"`
-	Text   string    `json:"text"`
+	Text   string    `json:"-"` // nunca al disco en claro
 	Error  string    `json:"error,omitempty"`
 	Silent bool      `json:"silent,omitempty"`
+}
+
+// What dice de qué era el aviso, para el historial del panel.
+func (a sentAlert) What() string {
+	switch {
+	case strings.HasPrefix(a.Kind, "bateria"), a.Kind == "desenchufado":
+		return "Batería"
+	case strings.HasPrefix(a.Kind, "temp_"):
+		return "Temperatura"
+	case strings.HasPrefix(a.Kind, "copia"):
+		return "Copias de seguridad"
+	}
+	if t := map[string]string{"despliegue": "Despliegue", "red": "Red", "disco": "Espacio libre", "app": "App caída o recuperada",
+		"noticias": "Noticias", "agenda": "Agenda", "cartera": "Cartera", "capitulos": "Capítulos nuevos"}[a.Kind]; t != "" {
+		return t
+	}
+	for _, n := range noticeApps {
+		if n.Name == a.Kind {
+			return n.Title
+		}
+	}
+	return a.Kind
+}
+
+// pendingAlert es un aviso por enviar, con su texto.
+type pendingAlert struct {
+	sentAlert
+	Text string `json:"text"`
+}
+
+// alertsPending es lo que hay que recordar con su texto entre rondas y
+// reinicios: las apps ya lo dan por entregado y no lo repiten. Al disco va
+// cifrado (alertsState.Sealed).
+type alertsPending struct {
+	Chapters []string       `json:"chapters,omitempty"` // capítulos para el resumen diario
+	Outbox   []pendingAlert `json:"outbox,omitempty"`   // avisos que no se pudieron enviar
 }
 
 type alertsState struct {
@@ -120,11 +161,11 @@ type alertsState struct {
 	DeploysAt time.Time            `json:"deploys_at"` // último evento de despliegue visto
 	NetAt     time.Time            `json:"net_at"`
 	Chapters  map[string]float32   `json:"chapters"` // serie → último capítulo avisado
-	Pending   []string             `json:"pending"`  // capítulos para el resumen diario
 	DailySent string               `json:"daily_sent"`
 	NewsSent  string               `json:"news_sent"` // día del último digest de noticias enviado
 	Log       []sentAlert          `json:"log"`       // últimos avisos, para el panel
-	Outbox    []sentAlert          `json:"outbox"`    // avisos que no se pudieron enviar
+	Sealed    []byte               `json:"sealed,omitempty"`
+	pend      alertsPending        // Sealed, descifrado
 }
 
 type alerter struct {
@@ -136,12 +177,15 @@ type alerter struct {
 	http        *http.Client
 	chaptersAt  time.Time
 	phone       func(context.Context) phoneStatus // nil: el del móvil (sustituible en los tests)
+	keyDir      string                            // donde está la clave que cifra lo pendiente
+	box         *seal.Box
 }
 
 func newAlerter(srvDir string) *alerter {
 	return &alerter{
 		configPath:  filepath.Join(srvDir, "state", "avisos.json"),
 		statePath:   filepath.Join(srvDir, "state", "avisos-estado.json"),
+		keyDir:      filepath.Join(srvDir, "env"),
 		keysPath:    filepath.Join(srvDir, "data", assistantApp, "claves.env"),
 		telegramAPI: "https://api.telegram.org",
 		http:        &http.Client{Timeout: 20 * time.Second},
@@ -160,10 +204,75 @@ func (a *alerter) saveConfig(c alertsConfig) error {
 	return writeJSONFile(a.configPath, c)
 }
 
-func (a *alerter) state() alertsState {
+// alertsSeal liga el cifrado de lo pendiente a su uso.
+const alertsSeal = "gateway/avisos"
+
+// loadBox abre la clave la primera vez que hace falta. Con a.mu tomado.
+func (a *alerter) loadBox() (*seal.Box, error) {
+	if a.box == nil {
+		box, err := seal.Load(a.keyDir)
+		if err != nil {
+			return nil, err
+		}
+		a.box = box
+	}
+	return a.box, nil
+}
+
+// state lee el estado. Un error es que lo pendiente no se puede descifrar: el
+// resto vale. Con a.mu tomado.
+func (a *alerter) state() (alertsState, error) {
+	s := a.readState()
+	if len(s.Sealed) == 0 {
+		return s, nil
+	}
+	box, err := a.loadBox()
+	if err == nil {
+		err = box.OpenJSON(alertsSeal, s.Sealed, &s.pend)
+	}
+	return s, err
+}
+
+// saveState guarda el estado con lo pendiente cifrado. Si no se puede cifrar,
+// se guarda sin ello: mejor perder un aviso que dejarlo escrito en claro.
+func (a *alerter) saveState(s alertsState) error {
+	s.Sealed = nil
+	var errSeal error
+	if len(s.pend.Chapters)+len(s.pend.Outbox) > 0 {
+		var box *seal.Box
+		if box, errSeal = a.loadBox(); errSeal == nil {
+			s.Sealed, errSeal = box.SealJSON(alertsSeal, s.pend)
+		}
+	}
+	return errors.Join(errSeal, writeJSONFile(a.statePath, s))
+}
+
+// cleanState reescribe al arrancar el fichero de una versión anterior, que
+// guardaba los textos en claro: los del historial se van y los pendientes se
+// cifran.
+func (a *alerter) cleanState() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, err := os.Stat(a.statePath); err != nil {
+		return nil // aún no hay nada
+	}
+	s, err := a.state()
+	return errors.Join(err, a.saveState(s))
+}
+
+// readState lee el fichero sin descifrar lo pendiente.
+func (a *alerter) readState() alertsState {
 	var s alertsState
 	if b, err := os.ReadFile(a.statePath); err == nil {
 		json.Unmarshal(b, &s)
+		// Fichero de una versión anterior: lo pendiente, en claro.
+		var old struct {
+			Pending []string       `json:"pending"`
+			Outbox  []pendingAlert `json:"outbox"`
+		}
+		if json.Unmarshal(b, &old) == nil {
+			s.pend = alertsPending{Chapters: old.Pending, Outbox: old.Outbox}
+		}
 	}
 	if s.Active == nil {
 		s.Active = map[string]bool{}
@@ -202,9 +311,13 @@ func (g *gateway) runAlerts(ctx context.Context, cada time.Duration) {
 	if g.alerts == nil {
 		return
 	}
+	if err := g.alerts.cleanState(); err != nil {
+		g.log.Warn("estado de los avisos", "err", err)
+	}
 	tick := time.NewTicker(cada)
 	defer tick.Stop()
 	for {
+		g.renewAssistantToken(g.clock())
 		select {
 		case <-ctx.Done():
 			return
@@ -229,9 +342,14 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 	if c.User == "" {
 		c.User = readEnvFile(a.keysPath)["APPS_USER"] // por defecto, la cuenta del asistente
 	}
-	s := a.state()
+	s, err := a.state()
+	if err != nil {
+		g.log.Warn("avisos pendientes perdidos", "err", err)
+	}
 	var out []sentAlert
-	add := func(kind, text string) { out = append(out, sentAlert{Time: now, Kind: kind, Text: text}) }
+	add := func(kind, text string) {
+		out = append(out, sentAlert{ID: randomToken(6), Time: now, Kind: kind, Text: text})
+	}
 	if !s.Init {
 		// La primera vez solo se marca por dónde van los eventos: nada de
 		// avisar de lo que pasó antes.
@@ -261,45 +379,47 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 			a.chaptersAt = now
 			g.alertChapters(ctx, c, &s, add)
 		}
-		if c.Chapters.On && c.Chapters.Daily && len(s.Pending) > 0 {
+		if c.Chapters.On && c.Chapters.Daily && len(s.pend.Chapters) > 0 {
 			day := now.In(madrid).Format("2006-01-02")
 			if s.DailySent != day && now.In(madrid).Format("15:04") >= c.Chapters.DailyAt {
-				add("capitulos", "Capítulos nuevos de hoy:\n"+strings.Join(s.Pending, "\n"))
-				s.Pending, s.DailySent = nil, day
+				add("capitulos", "Capítulos nuevos de hoy:\n"+strings.Join(s.pend.Chapters, "\n"))
+				s.pend.Chapters, s.DailySent = nil, day
 			}
 		}
 	}
 	// Los que fallaron (sin red, Telegram caído) se reintentan durante 2 horas.
-	var retry []sentAlert
-	for _, al := range s.Outbox {
+	var retry []pendingAlert
+	for _, p := range s.pend.Outbox {
+		al := p.sentAlert
+		al.Text = p.Text
 		if now.Sub(al.Time) > 2*time.Hour {
 			continue
 		}
 		if err := a.send(ctx, al.Text, quiet(c, now), headings(al)...); err != nil {
-			retry = append(retry, al)
+			retry = append(retry, p)
 			continue
 		}
 		for i := range s.Log {
-			if s.Log[i].Time.Equal(al.Time) && s.Log[i].Text == al.Text {
+			if s.Log[i].ID == al.ID && s.Log[i].Time.Equal(al.Time) && s.Log[i].Kind == al.Kind {
 				s.Log[i].Error = ""
 			}
 		}
 	}
-	s.Outbox = retry
+	s.pend.Outbox = retry
 	silent := quiet(c, now)
 	for _, al := range out {
 		al.Silent = silent
 		if err := a.send(ctx, al.Text, silent, headings(al)...); err != nil {
 			al.Error = err.Error()
 			g.log.Warn("aviso", "tipo", al.Kind, "err", err)
-			s.Outbox = append(s.Outbox, al)
+			s.pend.Outbox = append(s.pend.Outbox, pendingAlert{al, al.Text})
 		}
 		s.Log = append(s.Log, al)
 	}
 	if len(s.Log) > 30 {
 		s.Log = s.Log[len(s.Log)-30:]
 	}
-	if err := writeJSONFile(a.statePath, s); err != nil {
+	if err := a.saveState(s); err != nil {
 		g.log.Warn("estado de los avisos", "err", err)
 	}
 }
@@ -491,7 +611,7 @@ func (g *gateway) alertCartera(ctx context.Context, c alertsConfig, add func(kin
 	}, add)
 }
 
-// noticeApp es una app cuyos avisos (GET /api/avisos) se reenvían tal cual,
+// noticeApp es una app cuyos avisos (/api/avisos) se reenvían tal cual,
 // con el enlace a ella, y se encienden o apagan en Avisos. OwnLink: la app ya
 // pone su enlace en el texto (Dossier, que va en su propio puerto).
 type noticeApp struct {
@@ -529,14 +649,15 @@ func linkTo(c alertsConfig, name string) func(appNotice) string {
 	}
 }
 
-// appNotice es un aviso que una app tiene preparado en GET /api/avisos.
+// appNotice es un aviso que una app tiene preparado en /api/avisos.
 type appNotice struct {
 	Kind string `json:"tipo"`
 	Text string `json:"texto"`
 }
 
 // alertApp recoge los avisos pendientes de una app para la cuenta elegida
-// (la app los da por entregados al devolverlos); text pone el texto final.
+// (la app los da por entregados al devolverlos, y por eso se piden por POST: un
+// GET no debe cambiar nada); text pone el texto final.
 func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, text func(appNotice) string, add func(kind, text string)) {
 	app, ok := g.apps[name]
 	if !ok || c.User == "" {
@@ -548,7 +669,11 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/avisos", app.Port), nil)
+	method := http.MethodPost
+	if app.Kind == "node" {
+		method = http.MethodGet // Dossier, de otro repositorio, lo sirve por GET
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/api/avisos", app.Port), nil)
 	setAuthHeaders(req, c.User, u.Name, u.Role)
 	g.signApp(req.Header)
 	resp, err := http.DefaultClient.Do(req)
@@ -556,6 +681,11 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusMethodNotAllowed {
+		// La app es de la versión anterior (un despliegue a medias, o una vuelta
+		// atrás): no ha entregado nada, así que se le pide en la ronda siguiente.
+		return
+	}
 	var list []appNotice
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&list) != nil {
 		return
@@ -643,7 +773,7 @@ func (g *gateway) alertChapters(ctx context.Context, c alertsConfig, s *alertsSt
 			line += fmt.Sprintf(" (%d sin leer)", sr.Unread)
 		}
 		if c.Chapters.Daily {
-			s.Pending = append(s.Pending, "• "+line)
+			s.pend.Chapters = append(s.pend.Chapters, "• "+line)
 			continue
 		}
 		text := "Nuevo " + line
@@ -764,7 +894,7 @@ func (a *alerter) send(ctx context.Context, text string, silent bool, entities .
 
 // recentAlerts devuelve los últimos avisos, el más reciente primero.
 func (a *alerter) recentAlerts(n int) []sentAlert {
-	s := a.state()
+	s := a.readState()
 	out := append([]sentAlert(nil), s.Log...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
 	if len(out) > n {

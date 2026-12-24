@@ -25,13 +25,32 @@ import (
 const (
 	assistantApp   = "asistente"
 	assistantToken = "asistente" // nombre del token de la pasarela que usa
+	// El token caduca y se renueva solo cuando le queda un mes: tiempo de sobra
+	// aunque la pasarela esté unos días parada.
+	assistantTokenTTL    = 90 * tokenDay
+	assistantTokenMargin = 30 * tokenDay
+	openAIBase           = "https://api.openai.com/v1"
+	reviewProvider       = "revisar" // opción del formulario: dejar el proveedor como está
 )
 
-// Proveedores de modelos con API compatible con la de OpenAI.
-var assistantProviders = map[string]string{
-	"groq":       "https://api.groq.com/openai/v1",
-	"gemini":     "https://generativelanguage.googleapis.com/v1beta/openai",
-	"openrouter": "https://openrouter.ai/api/v1",
+// Proveedores retirados: la capa gratuita usa los datos para entrenar, o
+// reenvía a terceros que no se eligen. Quien tenga uno configurado sigue con él,
+// con un aviso, hasta que elija otro.
+var removedProviders = map[string]string{"groq": "Groq", "gemini": "Google Gemini", "openrouter": "OpenRouter"}
+
+// allowedAIHost dice si una dirección escrita a mano es de Azure OpenAI o de
+// OpenAI, los únicos a los que se mandan datos.
+func allowedAIHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "api.openai.com" {
+		return true
+	}
+	for _, suffix := range []string{".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -109,7 +128,10 @@ type assistantView struct {
 	Status    *assistantStatus
 	Stale     bool // el estado no se actualiza (asistente parado)
 	Pending   bool // hay claves nuevas que el asistente aún no ha aplicado
-	Providers []string
+	// Removed: proveedor configurado que ya no se admite; vacío si es de los de
+	// ahora.
+	Removed      string
+	TokenExpires *time.Time
 }
 
 func mask(v string) string {
@@ -129,12 +151,16 @@ func (g *gateway) assistantView() assistantView {
 	if st, err := os.Stat(g.assistantPath("claves.env")); err == nil {
 		saved = st.ModTime()
 	}
-	v := assistantView{Installed: installed, Masked: map[string]string{}, Values: map[string]string{}, Providers: []string{"groq", "gemini", "openrouter", "custom"}}
+	v := assistantView{Installed: installed, Masked: map[string]string{}, Values: map[string]string{}}
 	for _, k := range []string{"TELEGRAM_TOKEN", "LLM_API_KEY", "BRAVE_API_KEY", "APPS_TOKEN"} {
 		v.Masked[k] = mask(m[k])
 	}
-	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT"} {
+	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT", allowDeleteKey} {
 		v.Values[k] = m[k]
+	}
+	v.Removed = removedProvider(m)
+	if t, err := g.tokens.list(); err == nil && m["APPS_TOKEN"] != "" {
+		v.TokenExpires = t[assistantToken].Expires
 	}
 	if v.Values["DAILY_LIMIT"] == "" {
 		v.Values["DAILY_LIMIT"] = "200"
@@ -153,13 +179,36 @@ func (g *gateway) assistantView() assistantView {
 	return v
 }
 
+// allowDeleteKey es el permiso para que el modelo borre cosas de las apps: solo
+// con «1» (lo lee el asistente).
+const allowDeleteKey = "TALIA_BORRAR"
+
+// removedProvider es el nombre del proveedor configurado si ya no se admite.
+func removedProvider(m map[string]string) string {
+	if name := removedProviders[m["LLM_PROVIDER"]]; name != "" {
+		return name
+	}
+	if u, err := url.Parse(m["LLM_BASE_URL"]); err == nil && u.Host != "" && !allowedAIHost(u.Hostname()) {
+		return u.Hostname()
+	}
+	return ""
+}
+
+// revokeAssistantTokens anula el token del asistente y el de antes de renovarlo.
+func (g *gateway) revokeAssistantTokens() {
+	g.tokens.revoke(assistantToken) // pueden no existir
+	g.tokens.revoke(prevToken(assistantToken))
+}
+
 // assistantAction guarda o borra la configuración del asistente.
 func (g *gateway) assistantAction(w http.ResponseWriter, r *http.Request) {
+	g.assistantMu.Lock()
+	defer g.assistantMu.Unlock()
 	ip := clientIP(r)
 	path := g.assistantPath("claves.env")
 	if r.FormValue("action") == "clear" {
 		os.Remove(path)
-		g.tokens.revoke(assistantToken)
+		g.revokeAssistantTokens()
 		g.audit.add("asistente_borrado", ip, nil)
 		g.back(w, r, "asistente", "asistente")
 		return
@@ -221,19 +270,31 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 	} else {
 		return nil, errors.New("el ID de Telegram son solo números")
 	}
-	provider := f.Get("provider")
-	base, ok := assistantProviders[provider]
-	if provider == "custom" {
+	provider, base := f.Get("provider"), ""
+	switch provider {
+	case reviewProvider:
+		// Solo se ofrece con uno retirado: guardar otra cosa no lo cambia.
+		if removedProvider(m) == "" {
+			return nil, errors.New("elige un proveedor")
+		}
+		provider, base = m["LLM_PROVIDER"], m["LLM_BASE_URL"]
+	case "openai":
+		base = openAIBase
+	case "custom":
 		base = strings.TrimRight(strings.TrimSpace(f.Get("llm_base_url")), "/")
-		if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.Host == "" {
+		u, err := url.Parse(base)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
 			return nil, errors.New("la dirección del proveedor debe ser https://…")
+		}
+		if !allowedAIHost(u.Hostname()) {
+			return nil, errors.New("solo se admiten Azure OpenAI (https://RECURSO.openai.azure.com/openai/v1) y OpenAI")
 		}
 		// Se pega a menudo la URL completa de una petición (p. ej. la de Azure,
 		// …/openai/responses?api-version=…); el asistente añade él las rutas.
-		if u, _ := url.Parse(base); u.RawQuery != "" || strings.HasSuffix(u.Path, "/responses") || strings.HasSuffix(u.Path, "/chat/completions") {
+		if u.RawQuery != "" || strings.HasSuffix(u.Path, "/responses") || strings.HasSuffix(u.Path, "/chat/completions") {
 			return nil, errors.New("pon solo la base de la API, sin ?api-version ni /responses (en Azure: https://RECURSO.openai.azure.com/openai/v1)")
 		}
-	} else if !ok {
+	default:
 		return nil, errors.New("proveedor no válido")
 	}
 	set("LLM_PROVIDER", provider)
@@ -248,12 +309,19 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 		return nil, errors.New("el límite diario debe estar entre 10 y 5000")
 	}
 	set("DAILY_LIMIT", strconv.Itoa(limit))
+	if f.Get("allow_delete") == "1" {
+		set(allowDeleteKey, "1")
+	} else {
+		set(allowDeleteKey, "")
+	}
 	return changed, nil
 }
 
 // syncAssistantToken rehace el token del asistente si las apps de su cuenta
 // han cambiado (p. ej. al darle una app nueva en «Usuarios»).
 func (g *gateway) syncAssistantToken() {
+	g.assistantMu.Lock()
+	defer g.assistantMu.Unlock()
 	path := g.assistantPath("claves.env")
 	m := readEnvFile(path)
 	user := m["APPS_USER"]
@@ -281,16 +349,41 @@ func (g *gateway) syncAssistantToken() {
 	}
 }
 
+// renewAssistantToken cambia el token del asistente por otro antes de que
+// caduque. El asistente relee claves.env cada pocos segundos, y mientras tanto
+// el de antes sigue valiendo.
+func (g *gateway) renewAssistantToken(now time.Time) {
+	g.assistantMu.Lock()
+	defer g.assistantMu.Unlock()
+	path := g.assistantPath("claves.env")
+	m := readEnvFile(path)
+	if m["APPS_TOKEN"] == "" {
+		return
+	}
+	if u, ok := g.users.get(m["APPS_USER"]); !ok || u.Disabled {
+		return // sin cuenta no hay permiso que renovar
+	}
+	renewed, err := g.tokens.renew(assistantToken, m["APPS_TOKEN"], assistantTokenTTL, assistantTokenMargin, now, func(tok string) error {
+		m["APPS_TOKEN"] = tok
+		return writeEnvFile(path, m)
+	})
+	if err != nil {
+		g.log.Warn("renovar el token del asistente", "err", err)
+	} else if renewed {
+		g.audit.add("token_renovado", "", map[string]string{"token": assistantToken})
+	}
+}
+
 // assistantAppsToken crea (o cambia) el token con el que el asistente usa las
 // apps en nombre de la cuenta elegida: solo las apps que esa cuenta tiene.
 func (g *gateway) assistantAppsToken(m map[string]string, user string, changed *[]string) error {
 	if user == m["APPS_USER"] && (user == "" || m["APPS_TOKEN"] != "") {
 		return nil
 	}
-	g.tokens.revoke(assistantToken) // puede no existir
-	m["APPS_TOKEN"], m["APPS_USER"], m["APPS"] = "", "", ""
-	*changed = append(*changed, "APPS_USER")
 	if user == "" {
+		g.revokeAssistantTokens()
+		m["APPS_TOKEN"], m["APPS_USER"], m["APPS"] = "", "", ""
+		*changed = append(*changed, "APPS_USER")
 		return nil
 	}
 	u, ok := g.users.get(user)
@@ -306,10 +399,14 @@ func (g *gateway) assistantAppsToken(m map[string]string, user string, changed *
 	if len(apps) == 0 {
 		return errors.New("esa cuenta no tiene ninguna app")
 	}
-	tok, err := g.tokens.create(assistantToken, user, apps, 0)
+	// El de ahora se quita cuando ya se sabe que habrá otro: un formulario con un
+	// error no deja al asistente sin acceso.
+	g.revokeAssistantTokens()
+	tok, err := g.tokens.create(assistantToken, user, apps, assistantTokenTTL)
 	if err != nil {
 		return err
 	}
 	m["APPS_TOKEN"], m["APPS_USER"], m["APPS"] = tok, user, strings.Join(apps, ",")
+	*changed = append(*changed, "APPS_USER")
 	return nil
 }

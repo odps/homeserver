@@ -10,8 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,42 +73,207 @@ func checkPassword(ctx context.Context, encoded, password string) (bool, error) 
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-// limiter cuenta intentos fallidos por clave (IP, o "*" para el total) en una
+// Frenos de los intentos de contraseña. Un intento se apunta antes de calcular
+// argon2 y se borra si resulta bueno: así, muchas peticiones a la vez no pasan
+// todas el control antes de que se cuente la primera.
+
+// maxKeys acota la memoria de cada freno: si alguien prueba desde miles de
+// direcciones, se olvidan las más antiguas (y queda el límite del total).
+const maxKeys = 2048
+
+// limiter cuenta intentos por clave (una red, o "*" para el total) en una
 // ventana deslizante.
 type limiter struct {
 	mu     sync.Mutex
 	max    int
 	window time.Duration
-	fails  map[string][]time.Time
+	tries  map[string][]time.Time
 }
 
 func newLimiter(max int, window time.Duration) *limiter {
-	return &limiter{max: max, window: window, fails: map[string][]time.Time{}}
+	return &limiter{max: max, window: window, tries: map[string][]time.Time{}}
 }
 
-func (l *limiter) allowed(key string, now time.Time) bool {
+// reserve apunta un intento, o dice que no cabe.
+func (l *limiter) reserve(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.recent(key, now)) < l.max
+	recent := slices.DeleteFunc(l.tries[key], func(t time.Time) bool { return now.Sub(t) >= l.window })
+	if len(recent) >= l.max {
+		l.tries[key] = recent
+		return false
+	}
+	if len(recent) == 0 {
+		delete(l.tries, key)
+		makeRoom(l.tries, func(ts []time.Time) time.Time { return ts[len(ts)-1] })
+	}
+	l.tries[key] = append(recent, now)
+	return true
 }
 
-func (l *limiter) fail(key string, now time.Time) {
+// release borra un intento reservado que no era un fallo.
+func (l *limiter) release(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.fails[key] = append(l.recent(key, now), now)
+	if n := len(l.tries[key]); n > 1 {
+		l.tries[key] = l.tries[key][:n-1]
+	} else {
+		delete(l.tries, key)
+	}
 }
 
-func (l *limiter) recent(key string, now time.Time) []time.Time {
-	var out []time.Time
-	for _, t := range l.fails[key] {
-		if now.Sub(t) < l.window {
-			out = append(out, t)
+// makeRoom deja sitio para una clave más quitando la usada hace más tiempo.
+func makeRoom[T any](m map[string]T, last func(T) time.Time) {
+	if len(m) < maxKeys {
+		return
+	}
+	var oldest string
+	var at time.Time
+	for k, v := range m {
+		if t := last(v); oldest == "" || t.Before(at) {
+			oldest, at = k, t
 		}
 	}
-	if len(out) == 0 {
-		delete(l.fails, key)
+	delete(m, oldest)
+}
+
+// backoff hace esperar cada vez más a quien falla con una clave (una cuenta
+// desde una red). Al dueño, desde otra red, no le afecta.
+type backoff struct {
+	mu sync.Mutex
+	m  map[string]backoffEntry
+}
+
+type backoffEntry struct {
+	n    int
+	last time.Time // último intento aceptado
+}
+
+const (
+	backoffFree   = 5 // intentos sin espera
+	backoffMax    = 15 * time.Minute
+	backoffForget = time.Hour // sin intentos, se empieza de cero
+)
+
+func newBackoff() *backoff { return &backoff{m: map[string]backoffEntry{}} }
+
+// backoffDelay: 5 intentos seguidos, y luego 1, 2, 4, 8 y 15 minutos.
+func backoffDelay(n int) time.Duration {
+	if n < backoffFree {
+		return 0
 	}
-	return out
+	return min(time.Minute<<min(n-backoffFree, 10), backoffMax)
+}
+
+// reserve apunta un intento, o dice cuánto falta para el siguiente.
+func (b *backoff) reserve(key string, now time.Time) (wait time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.m[key]
+	if ok && now.Sub(e.last) > backoffForget {
+		e = backoffEntry{}
+	}
+	if wait = e.last.Add(backoffDelay(e.n)).Sub(now); e.n > 0 && wait > 0 {
+		return wait
+	}
+	if !ok {
+		makeRoom(b.m, func(e backoffEntry) time.Time { return e.last })
+	}
+	b.m[key] = backoffEntry{n: e.n + 1, last: now}
+	return 0
+}
+
+// release borra un intento reservado que no ha llegado a comprobarse.
+func (b *backoff) release(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if e, ok := b.m[key]; ok && e.n > 1 {
+		e.n--
+		b.m[key] = e
+	} else {
+		delete(b.m, key)
+	}
+}
+
+// forget olvida los fallos: la contraseña era buena.
+func (b *backoff) forget(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.m, key)
+}
+
+// loginLimits son los frenos de un login. El del panel y el de las apps van
+// aparte: atacar uno no cierra el otro.
+type loginLimits struct {
+	pair  *backoff // cuenta y red
+	ip    *limiter // una red probando muchas cuentas
+	total *limiter // ataques repartidos entre redes
+	told  *limiter // para no apuntar cada bloqueo en la auditoría
+}
+
+const loginWindow = 15 * time.Minute
+
+func newLoginLimits(perIP, total int) *loginLimits {
+	return &loginLimits{pair: newBackoff(), ip: newLimiter(perIP, loginWindow), total: newLimiter(total, loginWindow), told: newLimiter(1, loginWindow)}
+}
+
+// attempt es un intento reservado: acaba con good (era correcto) o undo (no se
+// ha llegado a comprobar). Si no se llama a ninguno, cuenta como fallo.
+type attempt struct {
+	l        *loginLimits
+	pair, ip string
+	total    bool // cuenta en el límite del total
+}
+
+// reserve apunta un intento. Si no cabe devuelve cuánto esperar y si conviene
+// anotarlo (una vez por bloqueo y ventana). known: la cuenta tiene una sesión
+// abierta en esa red; el límite del total, que otros pueden llenar, no la frena.
+func (l *loginLimits) reserve(account, ip string, known bool, now time.Time) (a *attempt, wait time.Duration, tell bool) {
+	a = &attempt{l: l, pair: account + "|" + ipKey(ip), ip: ipKey(ip)}
+	if wait = l.pair.reserve(a.pair, now); wait > 0 {
+		return nil, wait, l.told.reserve(a.pair, now)
+	}
+	if !l.ip.reserve(a.ip, now) {
+		l.pair.release(a.pair)
+		return nil, loginWindow, l.told.reserve("red|"+a.ip, now)
+	}
+	if a.total = l.total.reserve("*", now); !a.total && !known {
+		l.pair.release(a.pair)
+		l.ip.release(a.ip)
+		return nil, loginWindow, l.told.reserve("total", now)
+	}
+	return a, 0, false
+}
+
+func (a *attempt) good() {
+	a.l.pair.forget(a.pair)
+	a.releaseShared()
+}
+
+func (a *attempt) undo() {
+	a.l.pair.release(a.pair)
+	a.releaseShared()
+}
+
+func (a *attempt) releaseShared() {
+	a.l.ip.release(a.ip)
+	if a.total {
+		a.l.total.release("*")
+	}
+}
+
+// ipKey es la red de una dirección para los frenos: en IPv6, el /64 entero, que
+// es lo que tiene cualquier conexión de casa y daría direcciones sin fin.
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "?"
+	}
+	if a = a.Unmap().WithZone(""); a.Is4() {
+		return a.String()
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }
 
 // tokens son credenciales para el agente y los clientes MCP. En disco solo se
@@ -162,13 +330,32 @@ func (s *tokenStore) list() (map[string]tokenEntry, error) {
 	return s.load()
 }
 
+const (
+	maxTokenDays = 3650
+	tokenDay     = 24 * time.Hour
+)
+
+// tokenTTL lee los días de caducidad: 0 es «sin caducidad» a propósito. Lo que
+// no se entiende es un error, nunca un token que no caduca.
+func tokenTTL(days string) (time.Duration, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(days))
+	if err != nil || n < 0 || n > maxTokenDays {
+		return 0, fmt.Errorf("caducidad no válida: un número de días entre 0 (sin caducidad) y %d", maxTokenDays)
+	}
+	return time.Duration(n) * tokenDay, nil
+}
+
 // create genera un token nuevo y devuelve su valor, que no se vuelve a mostrar.
+// ttl 0: sin caducidad.
 func (s *tokenStore) create(name, user string, apps []string, ttl time.Duration) (string, error) {
 	if !validTokenName(name) {
 		return "", errors.New("nombre de token no válido (letras, números, - y _)")
 	}
 	if len(apps) == 0 {
 		return "", errors.New("indica al menos una app (o * para todas)")
+	}
+	if ttl < 0 {
+		return "", errors.New("caducidad no válida")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,6 +374,53 @@ func (s *tokenStore) create(name, user string, apps []string, ttl time.Duration)
 	}
 	m[name] = e
 	return tok, s.save(m)
+}
+
+// prevToken es el nombre con el que sigue valiendo un rato un token renovado.
+func prevToken(name string) string { return name + "-anterior" }
+
+// renewGrace es lo que sigue valiendo el token viejo tras renovarlo.
+const renewGrace = 24 * time.Hour
+
+// renew cambia el token name por uno nuevo con los mismos permisos cuando a
+// current (el que usa el programa) le queda menos de margin o no caduca. deliver
+// guarda el nuevo donde lo lee el programa; el viejo sigue valiendo renewGrace,
+// así que no hay corte. Si deliver falla, todo queda como estaba. Un token que
+// no está (revocado) no se rehace.
+func (s *tokenStore) renew(name, current string, ttl, margin time.Duration, now time.Time, deliver func(string) error) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	// Con el nombre de antes: la pasarela se paró entre guardar el token nuevo
+	// y entregarlo.
+	e, ok := m[name]
+	pending := false
+	if h := hashToken(current); !ok || e.Hash != h {
+		if e, ok = m[prevToken(name)]; !ok || e.Hash != h {
+			return false, nil
+		}
+		pending = true
+	}
+	if !pending && e.Expires != nil && e.Expires.Sub(now) > margin {
+		return false, nil
+	}
+	next := maps.Clone(m)
+	tok, exp, end := "hs_"+randomToken(32), now.UTC().Add(ttl), now.UTC().Add(renewGrace)
+	next[name] = tokenEntry{Hash: hashToken(tok), User: e.User, Created: now.UTC(), Apps: e.Apps, Expires: &exp}
+	if e.Expires == nil || e.Expires.After(end) {
+		e.Expires = &end
+	}
+	next[prevToken(name)] = e
+	if err := s.save(next); err != nil {
+		return false, err
+	}
+	if err := deliver(tok); err != nil {
+		return false, errors.Join(err, s.save(m))
+	}
+	return true, nil
 }
 
 func (s *tokenStore) revoke(name string) error {

@@ -170,8 +170,8 @@ func TestAlerts(t *testing.T) {
 		t.Fatalf("con los avisos apagados: %+v", got)
 	}
 
-	// El panel enseña los últimos avisos.
-	if r := g.alerts.recentAlerts(3); len(r) != 3 || !strings.Contains(r[0].Text, "procesador") {
+	// El panel enseña de qué eran los últimos avisos, sin su texto.
+	if r := g.alerts.recentAlerts(3); len(r) != 3 || r[0].What() != "Temperatura" || r[0].Text != "" {
 		t.Fatalf("últimos avisos: %+v", r)
 	}
 }
@@ -403,7 +403,7 @@ func TestAgendaAlert(t *testing.T) {
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
 	agenda := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/avisos" || r.Header.Get("X-Auth-User") != "ana" {
+		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
 		}
@@ -454,7 +454,7 @@ func TestCarteraAlert(t *testing.T) {
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
 	cartera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/avisos" || r.Header.Get("X-Auth-User") != "ana" {
+		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
 		}
@@ -528,7 +528,7 @@ func TestNoticeAppsAlert(t *testing.T) {
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/avisos" || r.Header.Get("X-Auth-User") != "ana" {
+		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
 		}
@@ -594,14 +594,14 @@ func TestNoticeAppOwnLink(t *testing.T) {
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/avisos" || r.Header.Get("X-Auth-User") != "ana" {
+		if r.URL.Path != "/api/avisos" || r.Method != "GET" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Write([]byte(`[{"tipo":"draft.ready","texto":"A draft is ready\nhttps://srv.example:8443/applications/1"}]`))
 	}))
 	defer srv.Close()
-	g.apps = map[string]appSpec{"dossier": {Name: "dossier", Port: portOf(t, srv)}}
+	g.apps = map[string]appSpec{"dossier": {Name: "dossier", Kind: "node", Port: portOf(t, srv)}}
 	g.users.create("ana", "Ana", []string{"dossier"}, "usuario")
 	c := defaultAlerts()
 	c.User, c.PublicURL, c.QuietFrom, c.QuietTo = "ana", "https://srv.example", "", ""

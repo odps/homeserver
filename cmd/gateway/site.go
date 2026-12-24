@@ -86,8 +86,9 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	limitMB := max(defaultUploadMB, a.MaxUploadMB)
-	r.Body = http.MaxBytesReader(w, r.Body, int64(limitMB+10)<<20)
+	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, r.URL.Path)) {
+		return
+	}
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
 	rp := &httputil.ReverseProxy{
 		// Next.js envía las páginas por partes (streaming): sin búfer.

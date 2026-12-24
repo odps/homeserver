@@ -15,11 +15,12 @@ import (
 
 // Las sesiones viven en el servidor: la cookie solo lleva un identificador
 // aleatorio y en disco se guarda su hash. Así se pueden listar y cerrar.
-// Panel: 30 días como máximo y 7 sin uso. Apps: sin máximo y 90 días sin uso
-// (instaladas como app no vuelven a pedir la contraseña mientras se usen).
+// Panel: 30 días como máximo desde que se abrió y 7 sin uso. Apps: 90 días como
+// máximo, se usen o no: una cookie robada no vale para siempre.
 const (
 	sessionTTL     = 30 * 24 * time.Hour
 	sessionIdle    = 7 * 24 * time.Hour
+	appSessionTTL  = 90 * 24 * time.Hour
 	appSessionIdle = 90 * 24 * time.Hour
 )
 
@@ -31,12 +32,16 @@ type session struct {
 	IP       string    `json:"ip"`
 	Agent    string    `json:"agent"`
 	CSRF     string    `json:"csrf"`
+	// Cred: huella de la contraseña del panel con la que se abrió (keepCred).
+	// Vacía en las de las apps, que se cierran al cambiarla (revokeOthers).
+	Cred string `json:"cred,omitempty"`
 }
 
 type sessionStore struct {
 	path      string
-	ttl       time.Duration // máximo absoluto; 0 = sin máximo
+	ttl       time.Duration // máximo absoluto, desde que se abrió
 	idle      time.Duration
+	cred      string // la que llevan las sesiones nuevas (keepCred)
 	mu        sync.Mutex
 	byHash    map[string]*session
 	lastFlush time.Time
@@ -51,7 +56,50 @@ func newSessionStore(path string, ttl, idle time.Duration) (*sessionStore, error
 	if err != nil {
 		return nil, err
 	}
-	return s, json.Unmarshal(b, &s.byHash)
+	if err := json.Unmarshal(b, &s.byHash); err != nil {
+		return s, err
+	}
+	// Una sesión sin fecha de creación empieza a contar ahora, en vez de darse
+	// por caducada; se guarda ya, o cada arranque volvería a empezar.
+	now, changed := time.Now(), false
+	for h, sess := range s.byHash {
+		if sess == nil {
+			delete(s.byHash, h)
+			changed = true
+		} else if sess.Created.IsZero() {
+			sess.Created, changed = now, true
+		}
+	}
+	if changed {
+		return s, s.flushLocked(now)
+	}
+	return s, nil
+}
+
+// keepCred cierra las sesiones abiertas con otra contraseña: la del panel se
+// cambia por consola con la pasarela en marcha («gateway passwd» y reiniciar),
+// así que se comprueba al arrancar. Las de antes de guardar la huella se dan
+// por buenas y se quedan con la actual.
+func (s *sessionStore) keepCred(passwordHash string, now time.Time) (closed int, err error) {
+	sum := sha256.Sum256([]byte("cred:" + passwordHash))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cred = hex.EncodeToString(sum[:8])
+	changed := false
+	for h, sess := range s.byHash {
+		switch sess.Cred {
+		case s.cred:
+		case "":
+			sess.Cred, changed = s.cred, true
+		default:
+			delete(s.byHash, h)
+			closed++
+		}
+	}
+	if changed || closed > 0 {
+		err = s.flushLocked(now)
+	}
+	return closed, err
 }
 
 func randomToken(n int) string {
@@ -68,7 +116,7 @@ func hashSession(cookie string) string {
 // create devuelve el valor de la cookie de una sesión nueva.
 func (s *sessionStore) create(user, ip, agent string, now time.Time) (string, *session, error) {
 	cookie := randomToken(32)
-	sess := &session{ID: randomToken(6), User: user, Created: now, LastSeen: now, IP: ip, Agent: truncate(agent, 160), CSRF: randomToken(24)}
+	sess := &session{ID: randomToken(6), User: user, Created: now, LastSeen: now, IP: ip, Agent: truncate(agent, 160), CSRF: randomToken(24), Cred: s.cred}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.byHash[hashSession(cookie)] = sess
@@ -112,16 +160,34 @@ func (s *sessionStore) list(now time.Time) []session {
 }
 
 func (s *sessionStore) expired(sess *session, now time.Time) bool {
-	return (s.ttl > 0 && now.Sub(sess.Created) > s.ttl) || now.Sub(sess.LastSeen) > s.idle
+	return now.Sub(sess.Created) > s.ttl || now.Sub(sess.LastSeen) > s.idle
+}
+
+// knownIP dice si la cuenta tiene una sesión abierta usada por última vez desde
+// esa red.
+func (s *sessionStore) knownIP(user, ip string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.byHash {
+		if sess.User == user && !s.expired(sess, now) && ipKey(sess.IP) == ipKey(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // revokeUser cierra todas las sesiones de una cuenta de app.
 func (s *sessionStore) revokeUser(user string, now time.Time) int {
+	return s.revokeOthers(user, "", now)
+}
+
+// revokeOthers cierra las sesiones de una cuenta menos la del ID keep.
+func (s *sessionStore) revokeOthers(user, keep string, now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for h, sess := range s.byHash {
-		if sess.User == user {
+		if sess.User == user && (keep == "" || sess.ID != keep) {
 			delete(s.byHash, h)
 			n++
 		}
