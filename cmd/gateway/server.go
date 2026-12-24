@@ -15,12 +15,13 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const cookieName = "__Host-hs_session"
 
 // Rutas propias de la pasarela; ninguna app puede llamarse así.
-var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true}
+var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true}
 
 //go:embed web
 var webFS embed.FS
@@ -44,6 +45,9 @@ type appSpec struct {
 	// Kind "node": una app de otro repositorio (Dossier), con su propia
 	// comprobación de salud en /api/health.
 	Kind string `json:"kind,omitempty"`
+	// Hidden: no se ofrece (ni tarjeta en el panel ni casilla al crear una
+	// cuenta), pero se sigue vigilando y quien la tenga puede abrirla.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // healthPath es dónde responde la app si está bien.
@@ -95,6 +99,8 @@ type gateway struct {
 	slowPhone    cached[phoneStatus]
 	alerts       *alerter         // avisos por Telegram; nil en los tests que no los usan
 	appKey       *appKey          // clave para las apps (proxykey.go); nil: no se manda
+	parada       context.Context  // se cierra al parar (servir.go); nil en los tests que no paran
+	plazos       *plazos          // sustituibles en los tests; nil: plazosNormales
 	now          func() time.Time // sustituible en los tests
 }
 
@@ -103,19 +109,6 @@ func (g *gateway) clock() time.Time {
 		return g.now()
 	}
 	return time.Now()
-}
-
-func (g *gateway) listen(addr string) error {
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           g.handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		// Sin ReadTimeout/WriteTimeout globales: cada petición recibe sus plazos
-		// en deadlines(), y las apps con ficheros grandes los amplían.
-		IdleTimeout:    120 * time.Second,
-		MaxHeaderBytes: 32 << 10,
-	}
-	return srv.ListenAndServe()
 }
 
 func (g *gateway) handler() http.Handler {
@@ -136,9 +129,20 @@ func (g *gateway) handler() http.Handler {
 	mux.Handle("POST /panel/asistente", g.session(g.csrf(http.HandlerFunc(g.assistantAction))))
 	mux.Handle("POST /panel/avisos", g.session(g.csrf(http.HandlerFunc(g.alertsAction))))
 	mux.Handle("POST /panel/copias", g.session(g.csrf(http.HandlerFunc(g.backupAction))))
+	mux.Handle("GET "+rutaPaginaFlujo, g.session(http.HandlerFunc(g.paginaFlujo)))
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
-	return deadlines(securityHeaders(limitInflight(128, sameOrigin(mux))))
+	normal := limitInflight(128, sameOrigin(mux))
+	flujo := sameOrigin(g.session(g.flujoPrueba()))
+	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.cuerpo, p.respuesta },
+		securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// El flujo de prueba dura media hora: no gasta uno de los 128 huecos.
+			if r.Method == http.MethodGet && r.URL.Path == rutaFlujo {
+				flujo.ServeHTTP(w, r)
+				return
+			}
+			normal.ServeHTTP(w, r)
+		})))
 }
 
 func cacheStatic(next http.Handler) http.Handler {
@@ -163,18 +167,6 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		next.ServeHTTP(w, r)
-	})
-}
-
-// deadlines pone a cada petición 60 s para leer el cuerpo y 120 s para
-// responder. proxy los amplía para las apps con max_upload_mb.
-func deadlines(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rc := http.NewResponseController(w)
-		now := time.Now()
-		rc.SetReadDeadline(now.Add(60 * time.Second))
-		rc.SetWriteDeadline(now.Add(120 * time.Second))
 		next.ServeHTTP(w, r)
 	})
 }
@@ -354,12 +346,35 @@ func (g *gateway) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// safeNext solo admite rutas locales, para no redirigir a otro dominio.
+// safeNext solo admite rutas locales, para no redirigir a otro dominio. Los
+// navegadores quitan los tabuladores y saltos de línea de una dirección y leen
+// «\» como «/»: «/<tab>/sitio» acabaría siendo «//sitio», otro dominio.
 func safeNext(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, `\`) {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") ||
+		strings.Contains(next, `\`) || strings.ContainsFunc(next, unicode.IsControl) {
 		return "/"
 	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	// Un «..» (también escrito %2e%2e) saldría de la app que comprueban appNext
+	// y nextFor. Un navegador nunca manda uno: los resuelve antes.
+	for seg := range strings.SplitSeq(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "/"
+		}
+	}
 	return next
+}
+
+// rutaDe es la ruta de un next ya validado, sin %xx ni la consulta.
+func rutaDe(next string) string {
+	u, err := url.Parse(next)
+	if err != nil {
+		return "/"
+	}
+	return u.Path
 }
 
 func (g *gateway) addSlash(w http.ResponseWriter, r *http.Request) {
@@ -381,9 +396,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	limitMB := defaultUploadMB
 	if a.MaxUploadMB > limitMB {
 		limitMB = a.MaxUploadMB
-		rc := http.NewResponseController(w)
-		rc.SetReadDeadline(time.Now().Add(30 * time.Minute))
-		rc.SetWriteDeadline(time.Now().Add(30 * time.Minute))
+		plazoDe(r).ampliar(g.limites().grande)
 	}
 	// Margen para lo que acompaña al fichero en una subida (portada, datos).
 	r.Body = http.MaxBytesReader(w, r.Body, int64(limitMB+10)<<20)
@@ -406,6 +419,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			removeCookie(pr.Out, appCookie)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if esFlujo(resp) {
+				plazoDe(r).abrirFlujo()
+			}
 			// Las redirecciones absolutas de la app («/x») se corrigen al prefijo.
 			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
 				resp.Header.Set("Location", prefix+loc)
@@ -415,12 +431,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			g.log.Error("app no responde", "app", name, "err", err)
-			http.Error(w, "la app no responde", http.StatusBadGateway)
-		},
+		ErrorHandler: g.appNoResponde(name),
 	}
-	rp.ServeHTTP(w, r)
+	rp.ServeHTTP(&escritor{w, plazoDe(r)}, r)
 }
 
 func removeCookie(r *http.Request, name string) {

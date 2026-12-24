@@ -69,13 +69,11 @@ func (g *gateway) siteHandler(app string) http.Handler {
 	mux.Handle(siteBase+"/", http.NotFoundHandler())
 	mux.Handle("/", withApp(g.appAuth(http.HandlerFunc(g.siteProxy)).ServeHTTP))
 	h := securityHeaders(limitInflight(64, sameOrigin(mux)))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Las respuestas de la IA de la app tardan minutos: plazos largos.
-		rc := http.NewResponseController(w)
-		rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
-		rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteKey{}, true)))
-	})
+	// Las respuestas de la IA de la app tardan minutos: plazos largos.
+	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.sitioCuerpo, p.sitio },
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteKey{}, true)))
+		}))
 }
 
 // siteProxy reenvía la petición entera a la app, con el host público (sus
@@ -109,6 +107,9 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			removeCookie(pr.Out, appCookie)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if esFlujo(resp) {
+				plazoDe(r).abrirFlujo()
+			}
 			// Una redirección absoluta a la propia app (http://127.0.0.1:…, o el
 			// host público con http) pasa a ruta local.
 			if loc, err := url.Parse(resp.Header.Get("Location")); err == nil && loc.IsAbs() {
@@ -133,34 +134,9 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			g.log.Error("app no responde", "app", name, "err", err)
-			http.Error(w, "la app no responde", http.StatusBadGateway)
-		},
+		ErrorHandler: g.appNoResponde(name),
 	}
-	rp.ServeHTTP(w, r)
-}
-
-// listenSites arranca el puerto propio de cada app que lo tiene.
-func (g *gateway) listenSites() {
-	for name, a := range g.apps {
-		if a.Site == nil || a.Site.Listen == "" {
-			continue
-		}
-		srv := &http.Server{
-			Addr:              a.Site.Listen,
-			Handler:           g.siteHandler(name),
-			ReadHeaderTimeout: 10 * time.Second,
-			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    32 << 10,
-		}
-		go func() {
-			g.log.Info("escuchando", "app", name, "addr", a.Site.Listen)
-			if err := srv.ListenAndServe(); err != nil {
-				g.log.Error("puerto propio de la app", "app", name, "err", err)
-			}
-		}()
-	}
+	rp.ServeHTTP(&escritor{w, plazoDe(r)}, r)
 }
 
 // siteMCP atiende /<app>/mcp del puerto normal para una app con su propio
@@ -173,9 +149,7 @@ func (g *gateway) siteMCP(w http.ResponseWriter, r *http.Request, a appSpec) boo
 	}
 	g.appAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Una herramienta puede tardar (una búsqueda de empleo): plazos de la app.
-		rc := http.NewResponseController(w)
-		rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
-		rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
+		plazoDe(r).ampliar(g.limites().sitio)
 		r.URL.Path, r.URL.RawPath = a.Site.MCP, ""
 		g.siteProxy(w, r)
 	})).ServeHTTP(w, r)

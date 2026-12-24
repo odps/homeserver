@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prueba de conexión larga · homeserver</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/flujo-prueba.js" defer></script>
+</head>
+<body>
+<header class="account-bar"><a class="button ghost small" href="/">Panel</a></header>
+<main class="account" id="prueba" data-ruta="{{.Ruta}}" data-latido="{{.Latido}}">
+  <section class="panel">
+    <h1>Prueba de conexión larga</h1>
+    <p>Mantiene abierta una conexión durante {{.Minutos}} minutos y recibe un número cada {{.Latido}} segundos. No envía ningún dato.</p>
+    <ol>
+      <li>Quita la wifi: la prueba es con datos móviles.</li>
+      <li>Pulsa «Empezar» y deja esta página a la vista, con la pantalla encendida, hasta que acabe.</li>
+      <li>Copia el resultado.</li>
+    </ol>
+    <div class="form-actions"><button class="primary" id="empezar">Empezar</button><button class="ghost" data-copiar hidden>Copiar resultado</button></div>
+    <p class="mono small" id="resultado" role="status">Sin empezar.</p>
+    <noscript><p class="alert">Esta página necesita JavaScript. Con curl: mira cmd/gateway/flujo_prueba.go.</p></noscript>
+    <p class="muted small">Como mucho {{.Max}} pruebas a la vez. Si se corta, sigue sola por donde iba.</p>
+  </section>
+</main>
+</body>
+</html>

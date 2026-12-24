@@ -1,0 +1,178 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+func atiende(t *testing.T, h http.HandlerFunc) *httptest.Server {
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func puertoLibre(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+// arranca pone en marcha los dos puertos como en producción. parar manda la
+// señal; fin da cuánto tardó en terminar desde entonces.
+func arranca(t *testing.T, h *harness, espera time.Duration) (principal, sitio string, parar func(), fin func() time.Duration) {
+	t.Helper()
+	principal, sitio = puertoLibre(t), puertoLibre(t)
+	h.g.apps["dossier"] = appSpec{Name: "dossier", Port: h.g.apps["hola"].Port, Site: &siteSpec{Listen: sitio, PublicPort: 8443}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	errc := make(chan error, 1)
+	go func() { errc <- h.g.servir(ctx, principal, espera) }()
+	for _, addr := range []string{principal, sitio} {
+		for i := 0; ; i++ {
+			conn, err := net.Dial("tcp", addr)
+			if err == nil {
+				conn.Close()
+				break
+			}
+			if i == 100 {
+				t.Fatalf("%s no escucha: %v", addr, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	var desde time.Time
+	return principal, sitio, func() { desde = time.Now(); cancel() }, func() time.Duration {
+		select {
+		case err := <-errc:
+			if err != nil {
+				t.Fatalf("servir: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("no para")
+		}
+		return time.Since(desde)
+	}
+}
+
+type respuesta struct {
+	status int
+	body   string
+	err    error
+}
+
+func pideEnSegundoPlano(url, tok string) <-chan respuesta {
+	c := make(chan respuesta, 1)
+	go func() {
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			c <- respuesta{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		c <- respuesta{resp.StatusCode, string(b), err}
+	}()
+	return c
+}
+
+// SEG-07 (R2): al parar se deja acabar lo que está a medias, en los dos
+// puertos, sin aceptar nada nuevo.
+func TestParadaOrdenada(t *testing.T) {
+	h := newHarness(t)
+	dentro, soltar := make(chan struct{}, 2), make(chan struct{})
+	suelta := sync.OnceFunc(func() { close(soltar) })
+	defer suelta()
+	app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+		dentro <- struct{}{}
+		<-soltar
+		io.WriteString(w, "acabada")
+	})
+	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, app)}
+	tok, _ := h.g.tokens.create("agente", "", []string{"hola", "dossier"}, 0)
+	principal, sitio, parar, fin := arranca(t, h, 10*time.Second)
+	a := pideEnSegundoPlano("http://"+principal+"/hola/x", tok)
+	b := pideEnSegundoPlano("http://"+sitio+"/x", tok)
+	<-dentro
+	<-dentro
+	parar()
+	for _, addr := range []string{principal, sitio} {
+		for i := 0; ; i++ {
+			conn, err := net.DialTimeout("tcp", addr, time.Second)
+			if err != nil {
+				break
+			}
+			conn.Close()
+			if i == 100 {
+				t.Fatalf("%s sigue aceptando conexiones", addr)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	suelta()
+	for nombre, c := range map[string]<-chan respuesta{"puerto normal": a, "puerto propio": b} {
+		if r := <-c; r.err != nil || r.status != 200 || r.body != "acabada" {
+			t.Errorf("%s: petición cortada al parar: %+v", nombre, r)
+		}
+	}
+	fin()
+}
+
+// Lo que no acaba se corta al vencer la espera; un flujo, en el momento.
+func TestParadaNoEsperaDeMas(t *testing.T) {
+	t.Run("petición eterna", func(t *testing.T) {
+		h := newHarness(t)
+		dentro := make(chan struct{}, 1)
+		app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+			dentro <- struct{}{}
+			<-r.Context().Done()
+		})
+		h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, app)}
+		tok, _ := h.g.tokens.create("agente", "", []string{"hola"}, 0)
+		principal, _, parar, fin := arranca(t, h, 300*time.Millisecond)
+		c := pideEnSegundoPlano("http://"+principal+"/hola/x", tok)
+		<-dentro
+		parar()
+		if d := fin(); d < 300*time.Millisecond || d > 5*time.Second {
+			t.Fatalf("tardó %v en parar", d)
+		}
+		<-c
+	})
+	t.Run("flujo de una app", func(t *testing.T) {
+		h := newHarness(t)
+		dentro := make(chan struct{}, 1)
+		app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: 1\n\n")
+			w.(http.Flusher).Flush()
+			dentro <- struct{}{}
+			<-r.Context().Done()
+		})
+		h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, app)}
+		tok, _ := h.g.tokens.create("agente", "", []string{"hola"}, 0)
+		principal, _, parar, fin := arranca(t, h, 10*time.Second)
+		req, _ := http.NewRequest("GET", "http://"+principal+"/hola/x", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req) // vuelve cuando la pasarela ya reenvía el flujo
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		<-dentro
+		parar()
+		if d := fin(); d > 5*time.Second {
+			t.Fatalf("un flujo abierto retuvo la parada %v", d)
+		}
+	})
+}

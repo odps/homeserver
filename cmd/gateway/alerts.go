@@ -208,7 +208,9 @@ func (g *gateway) runAlerts(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			g.checkAlerts(ctx, g.clock())
+			// Una ronda empezada acaba aunque la pasarela se esté parando: con
+			// el contexto cancelado, todas las apps parecerían caídas.
+			g.checkAlerts(context.WithoutCancel(ctx), g.clock())
 		}
 	}
 }

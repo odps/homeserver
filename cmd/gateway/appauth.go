@@ -180,7 +180,7 @@ func (g *gateway) loginData(r *http.Request, app, next string) map[string]any {
 func nextFor(r *http.Request, app, next string) string {
 	if isSite(r) {
 		next = safeNext(next)
-		if next == siteBase || strings.HasPrefix(next, siteBase+"/") {
+		if p := rutaDe(next); p == siteBase || strings.HasPrefix(p, siteBase+"/") {
 			return "/"
 		}
 		return next
@@ -191,7 +191,8 @@ func nextFor(r *http.Request, app, next string) string {
 // appNext solo admite rutas dentro de la misma app.
 func appNext(app, next string) string {
 	next = safeNext(next)
-	if next != "/"+app && !strings.HasPrefix(next, "/"+app+"/") || strings.HasPrefix(next, "/"+app+"/_") {
+	p := rutaDe(next)
+	if p != "/"+app && !strings.HasPrefix(p, "/"+app+"/") || strings.HasPrefix(p, "/"+app+"/_") {
 		return "/" + app + "/"
 	}
 	return next

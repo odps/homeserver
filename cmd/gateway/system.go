@@ -26,6 +26,7 @@ type appStatus struct {
 	OK      bool
 	Version string
 	Error   string
+	Hidden  bool // vigilada, pero sin tarjeta en el panel
 }
 
 func (g *gateway) appStatuses(ctx context.Context) []appStatus {
@@ -41,7 +42,7 @@ func (g *gateway) appStatuses(ctx context.Context) []appStatus {
 		go func() {
 			defer wg.Done()
 			a := g.apps[n]
-			st := appStatus{Name: n, Port: a.Port}
+			st := appStatus{Name: n, Port: a.Port, Hidden: a.Hidden}
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d%s", a.Port, a.healthPath()), nil)

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type panelData struct {
 	Audit     []auditEvent
 	Recovery  int
 	AppNames  []string
+	Offered   []string // AppNames sin las ocultas: las que se ofrecen a una cuenta nueva
 	Users     []userView
 	AppSess   []session // sesiones abiertas de las cuentas de apps
 	NewSecret string    // contraseña temporal recién creada (se muestra una vez)
@@ -97,6 +99,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 	},
 	"users": func(g *gateway, r *http.Request, d *panelData) {
 		d.AppNames = g.appNames()
+		d.Offered = slices.DeleteFunc(g.appNames(), func(n string) bool { return g.apps[n].Hidden })
 		d.Users, _ = g.users.list()
 		d.AppSess = g.appSessions.list(g.clock())
 	},

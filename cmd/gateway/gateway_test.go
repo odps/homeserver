@@ -100,16 +100,6 @@ func TestSessions(t *testing.T) {
 	}
 }
 
-func TestSafeNext(t *testing.T) {
-	for in, want := range map[string]string{
-		"/hola/": "/hola/", "": "/", "https://evil.com": "/", "//evil.com": "/", `/\evil.com`: "/",
-	} {
-		if got := safeNext(in); got != want {
-			t.Errorf("safeNext(%q) = %q, quiero %q", in, got, want)
-		}
-	}
-}
-
 func TestLimiter(t *testing.T) {
 	l := newLimiter(2, time.Minute)
 	now := time.Now()

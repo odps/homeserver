@@ -146,8 +146,9 @@
 <header class="sec-head">
   <div><h2 id="h-apps">Apps</h2><p class="sec-desc">Las apps desplegadas y los servicios de runit que las mantienen en marcha.</p></div>
 </header>
+{{$hidden := false}}
 <div class="grid apps">
-  {{range .Apps}}
+  {{range .Apps}}{{if .Hidden}}{{$hidden = true}}{{else}}
   <article class="card app{{if not .OK}} is-bad{{end}}">
     <div class="app-head">
       <span class="avatar" aria-hidden="true">{{printf "%.1s" .Name}}</span>
@@ -163,10 +164,25 @@
       </form>
     </div>
   </article>
-  {{else}}
+  {{end}}{{else}}
   <div class="empty"><p class="empty-title">No hay apps desplegadas</p><p>Aparecerán aquí en cuanto el updater instale la primera.</p></div>
   {{end}}
 </div>
+{{if $hidden}}
+<h3 class="sub">Apps ocultas</h3>
+<ul class="list">
+  {{range .Apps}}{{if .Hidden}}
+  <li>
+    <span class="dot {{if .OK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+    <span class="grow">{{.Name}} <span class="muted small">{{if .OK}}funcionando{{with .Version}} · {{.}}{{end}}{{else}}caída: {{.Error}}{{end}}</span></span>
+    <form method="post" action="/panel/restart" data-confirm="¿Reiniciar {{.Name}}?">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
+      <button class="ghost small">Reiniciar</button>
+    </form>
+  </li>
+  {{end}}{{end}}
+</ul>
+{{end}}
 <h3 class="sub">Servicios</h3>
 <ul class="list">
   {{range .Services}}
@@ -607,7 +623,7 @@
       <label class="field"><span class="field-label">Nombre visible</span><input name="name" maxlength="60" placeholder="María"></label>
     </div>
     <fieldset class="group"><legend>Apps</legend>
-      <div class="checks">{{range .AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{.}}" checked> {{.}}</label>{{end}}</div>
+      <div class="checks">{{range .Offered}}<label class="check"><input type="checkbox" name="apps" value="{{.}}" checked> {{.}}</label>{{end}}</div>
     </fieldset>
     <label class="field"><span class="field-label">Rol en las apps</span>
       <select name="role"><option value="usuario">Usuario</option><option value="admin">Admin (gestiona el contenido de todos)</option></select>

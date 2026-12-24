@@ -29,10 +29,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -128,9 +130,12 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	}
 	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")
 	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(apps), "totp", totp != nil)
-	go g.runAlerts(context.Background())
-	g.listenSites()
-	return g.listen(addr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Con la primera señal se para en orden; una segunda la mata ya.
+	context.AfterFunc(ctx, stop)
+	go g.runAlerts(ctx)
+	return g.servir(ctx, addr, esperaParada)
 }
 
 // setupTOTP crea un secreto nuevo, enseña el QR, pide un código para comprobar

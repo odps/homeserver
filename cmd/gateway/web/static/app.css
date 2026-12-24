@@ -322,6 +322,7 @@ button, .button {
   box-shadow: var(--shadow-sm); text-decoration: none; white-space: nowrap;
   transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease), transform .1s var(--ease);
 }
+button[hidden] { display: none; }
 button:hover, .button:hover { background: var(--surface-2); text-decoration: none; }
 button:active, .button:active { transform: translateY(1px); }
 button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }

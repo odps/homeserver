@@ -231,3 +231,15 @@ func TestNodeServiceEnvFrom(t *testing.T) {
 		t.Fatal("acepta un env_from fuera de data/")
 	}
 }
+
+// Los servicios se reinician con más margen del que tarda la pasarela en
+// pararse; las demás órdenes van como siempre.
+func TestSvArgs(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"restart": "-w 35 restart d", "force-restart": "force-restart d", "up": "up d",
+	} {
+		if got := strings.Join(svArgs(cmd, "d"), " "); got != want {
+			t.Errorf("sv %s: %q, quiero %q", cmd, got, want)
+		}
+	}
+}

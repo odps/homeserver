@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"mime"
+	"net/http"
+	"time"
+)
+
+// Plazos de las peticiones. Son tres cosas distintas:
+//
+//   - Leer el cuerpo: plazo de lectura de la conexión, y solo si hay cuerpo. En
+//     una petición sin él, net/http deja una lectura pendiente para saber si el
+//     cliente se va: un plazo ahí la hace fallar a mitad de la respuesta, cancela
+//     la petición y deja la conexión inservible para las siguientes.
+//   - Responder: un tope por contexto, que corta limpio (504) y no toca la
+//     conexión. El plazo de escritura va detrás, para el cliente que no lee.
+//   - Los flujos (SSE, WebSocket) no tienen tope: solo un plazo por escritura.
+type plazos struct {
+	cuerpo      time.Duration // leer el cuerpo en el puerto normal
+	respuesta   time.Duration // responder en el puerto normal
+	grande      time.Duration // las dos cosas en las apps con max_upload_mb
+	sitioCuerpo time.Duration // leer el cuerpo en el puerto propio de una app
+	sitio       time.Duration // responder en él y en su MCP (la IA tarda minutos)
+	escritura   time.Duration // cada escritura de un flujo
+	latido      time.Duration // entre eventos del flujo de prueba (flujo_prueba.go)
+	flujo       time.Duration // lo que dura el flujo de prueba
+}
+
+var plazosNormales = plazos{
+	cuerpo:      time.Minute,
+	respuesta:   2 * time.Minute,
+	grande:      30 * time.Minute,
+	sitioCuerpo: 10 * time.Minute,
+	sitio:       10 * time.Minute,
+	escritura:   time.Minute,
+	latido:      10 * time.Second,
+	flujo:       35 * time.Minute,
+}
+
+// margenEscritura deja sitio para enviar el 504 cuando vence el tope.
+const margenEscritura = 10 * time.Second
+
+func (g *gateway) limites() plazos {
+	if g.plazos != nil {
+		return *g.plazos
+	}
+	return plazosNormales
+}
+
+var (
+	errPlazo  = errors.New("la petición ha pasado de su plazo")
+	errParada = errors.New("la pasarela se está parando")
+)
+
+type plazoKey struct{}
+
+// plazo son los plazos de una petición en curso. Solo lo usa la goroutine que
+// la atiende.
+type plazo struct {
+	rc        *http.ResponseController
+	conCuerpo bool
+	tope      *time.Timer
+	cancelar  context.CancelCauseFunc
+	escritura time.Duration
+	parada    context.Context // se cierra al parar la pasarela; puede ser nil
+	flujo     bool
+	soltar    func() bool // deja de vigilar la parada
+}
+
+// conPlazos pone a cada petición sus plazos; elige dice cuáles son.
+func (g *gateway) conPlazos(elige func(plazos) (cuerpo, respuesta time.Duration), next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l := g.limites()
+		cuerpo, respuesta := elige(l)
+		ctx, cancelar := context.WithCancelCause(r.Context())
+		defer cancelar(nil)
+		p := &plazo{
+			rc:        http.NewResponseController(w),
+			conCuerpo: r.Body != nil && r.Body != http.NoBody,
+			tope:      time.AfterFunc(respuesta, func() { cancelar(errPlazo) }),
+			cancelar:  cancelar,
+			escritura: l.escritura,
+			parada:    g.parada,
+		}
+		defer p.terminar()
+		p.conexion(cuerpo, respuesta)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, plazoKey{}, p)))
+	})
+}
+
+// plazoDe devuelve los plazos de la petición; nil si no pasó por conPlazos.
+func plazoDe(r *http.Request) *plazo {
+	p, _ := r.Context().Value(plazoKey{}).(*plazo)
+	return p
+}
+
+// conexion fija los plazos de la conexión. El de lectura lo quita net/http al
+// llegar al final del cuerpo (lo comprueba TestRespuestaLentaYConexionReutilizada).
+func (p *plazo) conexion(cuerpo, respuesta time.Duration) {
+	now := time.Now()
+	if p.conCuerpo {
+		p.rc.SetReadDeadline(now.Add(cuerpo))
+	}
+	p.rc.SetWriteDeadline(now.Add(respuesta + margenEscritura))
+}
+
+// ampliar da más tiempo a la petición, desde ahora. Hay que llamarla antes de
+// leer el cuerpo.
+func (p *plazo) ampliar(d time.Duration) {
+	if p == nil || !p.tope.Stop() {
+		return
+	}
+	p.tope.Reset(d)
+	p.conexion(d, d)
+}
+
+// abrirFlujo quita el tope: la respuesta dura lo que quieran la app y el
+// cliente. Al parar la pasarela se corta en el momento, para no agotar la
+// espera de los demás; el cliente vuelve a conectar solo.
+func (p *plazo) abrirFlujo() {
+	if p == nil || p.flujo {
+		return
+	}
+	p.flujo = true
+	p.tope.Stop()
+	p.rc.SetWriteDeadline(time.Now().Add(p.escritura))
+	if p.parada != nil {
+		p.soltar = context.AfterFunc(p.parada, func() { p.cancelar(errParada) })
+	}
+}
+
+func (p *plazo) terminar() {
+	p.tope.Stop()
+	if p.soltar != nil {
+		p.soltar()
+	}
+	if p.flujo {
+		// Para el final de la respuesta, que net/http escribe después.
+		p.rc.SetWriteDeadline(time.Now().Add(p.escritura))
+	}
+}
+
+// escritor renueva en los flujos el plazo de escritura cada vez que se escribe:
+// un flujo puede pasar mucho tiempo callado, pero un cliente que no lee no
+// retiene la conexión para siempre.
+type escritor struct {
+	http.ResponseWriter
+	p *plazo
+}
+
+func (e *escritor) Write(b []byte) (int, error) {
+	if e.p != nil && e.p.flujo {
+		e.p.rc.SetWriteDeadline(time.Now().Add(e.p.escritura))
+	}
+	return e.ResponseWriter.Write(b)
+}
+
+func (e *escritor) Unwrap() http.ResponseWriter { return e.ResponseWriter }
+
+// esFlujo reconoce las respuestas sin final previsto: los eventos (SSE) y los
+// cambios de protocolo (WebSocket).
+func esFlujo(resp *http.Response) bool {
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	return mt == "text/event-stream" || resp.StatusCode == http.StatusSwitchingProtocols
+}
+
+// appNoResponde contesta cuando la app falla (502) o pasa del tope (504).
+func (g *gateway) appNoResponde(name string) func(http.ResponseWriter, *http.Request, error) {
+	return func(w http.ResponseWriter, r *http.Request, err error) {
+		if errors.Is(context.Cause(r.Context()), errPlazo) {
+			g.log.Error("la app tarda demasiado", "app", name)
+			http.Error(w, "la app tarda demasiado", http.StatusGatewayTimeout)
+			return
+		}
+		g.log.Error("app no responde", "app", name, "err", err)
+		http.Error(w, "la app no responde", http.StatusBadGateway)
+	}
+}

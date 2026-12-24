@@ -371,6 +371,15 @@ func getHealth(ctx context.Context, url string) (healthResp, error) {
 	return h, nil
 }
 
+// svArgs son los argumentos de sv. La pasarela espera hasta 25 s a lo que esté a
+// medias antes de pararse, y sv deja de mirar a los 7 s y lo daría por error.
+func svArgs(cmd, dir string) []string {
+	if cmd == "restart" {
+		return []string{"-w", "35", cmd, dir}
+	}
+	return []string{cmd, dir}
+}
+
 // sv envía una orden a un servicio runit. Si el servicio es nuevo, runsvdir
 // tarda unos segundos en verlo, así que espera a que su supervisor exista.
 func (u *updater) sv(ctx context.Context, cmd, name string) error {
@@ -381,7 +390,7 @@ func (u *updater) sv(ctx context.Context, cmd, name string) error {
 		}
 		time.Sleep(time.Second)
 	}
-	out, err := exec.CommandContext(ctx, "sv", cmd, dir).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "sv", svArgs(cmd, dir)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("sv %s %s: %v: %s", cmd, name, err, out)
 	}
