@@ -212,3 +212,41 @@ func TestHealthHidesError(t *testing.T) {
 		t.Fatalf("registrado %d veces: %s", n, buf.String())
 	}
 }
+
+// Lo mismo con el montaje de run: que los dos envoltorios estén puestos. Sin el
+// de las tools, este test no falla, se cae entero.
+func TestHandlerRecovers(t *testing.T) {
+	pool, err := Connect(context.Background(), "postgres://rol_x@127.0.0.1:1/base_x?sslmode=disable", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	log := slog.New(slog.DiscardHandler)
+	env := &Env{DB: pool, Mux: http.NewServeMux(), MCP: mcp.NewServer(&mcp.Implementation{Name: "x", Version: "test"}, nil), Log: log}
+	env.Mux.HandleFunc("GET /rompe", func(http.ResponseWriter, *http.Request) { panic("SECRETO") })
+	mcp.AddTool(env.MCP, &mcp.Tool{Name: "rompe"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		panic("SECRETO")
+	})
+	srv := httptest.NewServer(env.handler("x", testKey, proxyRequired))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/rompe")
+	if err != nil {
+		t.Fatalf("ruta con pánico: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("ruta con pánico: %d", resp.StatusCode)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "rompe", Arguments: map[string]any{}}); err == nil || strings.Contains(err.Error(), "SECRETO") {
+		t.Fatalf("tool con pánico: %v", err)
+	}
+}

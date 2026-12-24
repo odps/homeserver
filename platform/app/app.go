@@ -102,14 +102,7 @@ func run(a App, log *slog.Logger) error {
 	if err := a.Setup(env); err != nil {
 		return err
 	}
-	env.MCP.AddReceivingMiddleware(recoverMCP(log)) // tras Setup: por fuera de todo
-	env.Mux.HandleFunc("GET /health", health(a.Name, pool, log))
-	env.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return env.MCP },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-	))
-
-	srv := newServer(addr, guard(key, mode, recoverPanics(log, env.Mux)))
+	srv := newServer(addr, env.handler(a.Name, key, mode))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("escuchando", "addr", addr, "version", version.Version)
@@ -122,6 +115,18 @@ func run(a App, log *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// handler añade a lo que registró Setup lo común a todas las apps: /health, /mcp,
+// la clave de la pasarela y la red para los pánicos.
+func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
+	e.MCP.AddReceivingMiddleware(recoverMCP(e.Log)) // tras Setup: por fuera de todo
+	e.Mux.HandleFunc("GET /health", health(name, e.DB, e.Log))
+	e.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return e.MCP },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
+	))
+	return guard(key, mode, recoverPanics(e.Log, e.Mux))
 }
 
 // Connect abre un pool pequeño con search_path apuntando al schema de la app.
