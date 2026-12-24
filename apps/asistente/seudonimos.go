@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,12 +22,13 @@ import (
 // «EMAIL_3»…) en lo que escribe la persona y en lo que devuelven las
 // herramientas. El valor queda en la tabla pseudonyms, cifrado. Al llamar a
 // una herramienta y al contestar por Telegram se pone de vuelta el dato real;
-// en el historial se guardan las etiquetas.
+// en el historial se guardan las etiquetas. A lo que sale del servidor (buscar
+// en internet, abrir una página) no se le pone nunca el dato: salida.go.
 //
 // Los nombres de personas no se tocan (decisión del 02-11-2026): sin ellos el
 // asistente escribe mucho peor. Tampoco se detectan direcciones dentro de un
 // texto libre (un correo que diga «en la calle Mayor 3»): solo en los campos
-// de las herramientas que lo son.
+// de las herramientas que lo son y, una vez vistas ahí, en cualquier texto.
 
 const sealPseudonym = "asistente/pseudonyms"
 
@@ -40,17 +44,6 @@ var piiFields = map[string]string{
 	"linkedin": "ENLACE", "website": "ENLACE", "github_url": "ENLACE", "portfolio_url": "ENLACE",
 }
 
-var (
-	reEmail = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	reMaps  = regexp.MustCompile(`https?://(?:www\.)?(?:google\.[a-z.]+/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl)[^\s"<>»]*`)
-	reIBAN  = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b`)
-	reCard  = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
-	reDNI   = regexp.MustCompile(`\b(?:\d{8}|[XYZ]\d{7})-?[A-HJ-NP-TV-Z]\b`)
-	rePlate = regexp.MustCompile(`\b\d{4}[ -]?[BCDFGHJKLMNPRSTVWXYZ]{3}\b`)
-	rePhone = regexp.MustCompile(`(?:(?:\+|00)\d{1,3}[ .-]?)?\(?\d(?:[ .()-]?\d){7,13}`)
-	reLabel = regexp.MustCompile(`«((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE)_\d+)(?::[^»\n]*)?»|\b((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE)_\d+)\b`)
-)
-
 // pseudonyms cambia datos por etiquetas y al revés, para una conversación.
 // Sin base de datos (resúmenes internos), las etiquetas viven en memoria.
 type pseudonyms struct {
@@ -59,6 +52,12 @@ type pseudonyms struct {
 	memory  bool
 	byLabel map[string]string // etiqueta → valor
 	byValue map[string]string // tipo + valor normalizado → etiqueta
+
+	// Los datos con etiqueta, para taparlos también donde no se reconocen por
+	// su forma: la herramienta que recibe una dirección la suele repetir en un
+	// texto («nota guardada: …») o en un error.
+	loaded bool
+	known  []knownValue // de más largo a más corto
 }
 
 func newPseudonyms(st store, chat int64, memory bool) *pseudonyms {
@@ -74,8 +73,10 @@ func normalize(kind, value string) string {
 			}
 			return -1
 		}, strings.ToUpper(value))
-	case "EMAIL", "DNI", "MATRICULA":
-		return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(value))
+	case "EMAIL": // «a-b@…» y «ab@…» son de personas distintas
+		return strings.ToUpper(strings.TrimSpace(value))
+	case "DNI", "MATRICULA":
+		return strings.ToUpper(strings.NewReplacer(" ", "", "-", "", ".", "").Replace(value))
 	}
 	return strings.TrimSpace(value)
 }
@@ -113,7 +114,41 @@ func (p *pseudonyms) label(ctx context.Context, kind, value string) (string, err
 		}
 	}
 	p.byValue[key], p.byLabel[l] = l, value
+	p.remember(kind, value)
 	return l, nil
+}
+
+func (p *pseudonyms) remember(kind, value string) {
+	if k := (knownValue{kind, value}); k.recognizable() && !slices.Contains(p.known, k) {
+		p.known = append(p.known, k)
+		sortKnown(p.known)
+	}
+}
+
+// load trae los datos que ya tienen etiqueta en este chat (duran un mes).
+// Si la base falla no hay nada que traer: label tampoco podrá guardar y
+// tag tapa el dato sin número.
+func (p *pseudonyms) load(ctx context.Context) {
+	if p.loaded || p.memory {
+		return
+	}
+	p.loaded = true
+	rows, err := p.st.db.Query(ctx, `SELECT kind, sealed FROM pseudonyms WHERE chat_id = $1`, p.chat)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k knownValue
+		var sealed []byte
+		if rows.Scan(&k.kind, &sealed) != nil {
+			return
+		}
+		if k.value, err = p.st.box.OpenString(sealPseudonym, sealed); err == nil && k.recognizable() {
+			p.known = append(p.known, k)
+		}
+	}
+	sortKnown(p.known)
 }
 
 // value devuelve el dato de una etiqueta.
@@ -159,36 +194,46 @@ func cityHint(addr string) string {
 	if len(parts) < 2 {
 		return ""
 	}
-	last := strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsDigit(r) || r == '»' || r == ':' {
-			return -1
-		}
-		return r
-	}, parts[len(parts)-1]))
-	if last == "" || len([]rune(last)) > 30 {
+	// Solo un nombre, con su código postal como mucho: lo que lleve otra cosa
+	// puede ser el piso, la calle o un teléfono.
+	last := strings.TrimSpace(rePostcode.ReplaceAllString(strings.TrimSpace(parts[len(parts)-1]), ""))
+	if !rePlace.MatchString(last) || reStreet.MatchString(last) {
 		return ""
 	}
 	return last
 }
 
-// hideText cambia por etiquetas lo que se reconoce en un texto libre.
+var (
+	rePostcode = regexp.MustCompile(`^\d{5}\b|\b\d{5}$`)
+	rePlace    = regexp.MustCompile(`^\p{L}[\p{L} .'’·/()-]{0,29}$`)
+	reStreet   = regexp.MustCompile(`(?i)^(?:calle|c|cl|carrer|avda?|avenida|avinguda|av|plaza|plaça|pza|paseo|passeig|camino|camí|carretera|ctra|ronda|travesía|urbanización|urb|piso|puerta|escalera|esc|bajo)(?:[^\p{L}]|$)`)
+)
+
+// hideText cambia por etiquetas lo que se reconoce en un texto libre: los
+// datos que ya tienen una y los que se conocen por su forma.
 func (p *pseudonyms) hideText(ctx context.Context, s string) string {
-	repl := func(re *regexp.Regexp, kind string, ok func(string) bool) {
-		s = re.ReplaceAllStringFunc(s, func(m string) string {
-			if ok != nil && !ok(m) {
-				return m
-			}
-			return p.tag(ctx, kind, m)
+	p.load(ctx)
+	s = replaceKnown(s, slices.Clone(p.known), func(k knownValue) string { return p.tag(ctx, k.kind, k.value) })
+	tag := func(kind string) func(string) string {
+		return func(m string) string { return p.tag(ctx, kind, m) }
+	}
+	match := func(re *regexp.Regexp, kind string, ok func(string) bool) {
+		s = outsideTags(s, func(s string) string {
+			return re.ReplaceAllStringFunc(s, func(m string) string {
+				if ok != nil && !ok(m) {
+					return m
+				}
+				return p.tag(ctx, kind, m)
+			})
 		})
 	}
-	repl(reMaps, "ENLACE", nil)
-	repl(reEmail, "EMAIL", nil)
-	repl(reIBAN, "IBAN", validIBAN)
-	repl(reCard, "TARJETA", luhn)
-	repl(reDNI, "DNI", validDNI)
-	repl(rePlate, "MATRICULA", nil)
-	repl(rePhone, "TEL", phoneLike)
-	return s
+	match(reMaps, "ENLACE", nil)
+	match(reEmail, "EMAIL", nil)
+	s = outsideTags(s, func(s string) string { return replaceIBAN(s, tag("IBAN")) })
+	s = outsideTags(s, func(s string) string { return replaceDigits(s, luhn, cardAt, tag("TARJETA")) })
+	match(reDNI, "DNI", validDNI)
+	match(rePlate, "MATRICULA", nil)
+	return outsideTags(s, func(s string) string { return replaceDigits(s, phoneLike, phoneAt, tag("TEL")) })
 }
 
 func digits(s string) string {
@@ -233,7 +278,7 @@ func luhn(m string) bool {
 }
 
 func validIBAN(m string) bool {
-	s := strings.ReplaceAll(m, " ", "")
+	s := strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(m))
 	if len(s) < 15 || len(s) > 34 {
 		return false
 	}
@@ -250,38 +295,81 @@ func validIBAN(m string) bool {
 }
 
 func validDNI(m string) bool {
-	s := strings.ReplaceAll(m, "-", "")
+	s := strings.ToUpper(strings.NewReplacer("-", "", ".", "", " ", "").Replace(m))
+	if strings.Contains(m, " ") && !strings.HasSuffix(m, s[len(s)-1:]) {
+		return false // «12345678 a las…»
+	}
 	num := strings.NewReplacer("X", "0", "Y", "1", "Z", "2").Replace(s[:len(s)-1])
 	n, ok := new(big.Int).SetString(num, 10)
 	return ok && "TRWAGMYFPDXBNJZSQVHLCKE"[new(big.Int).Mod(n, big.NewInt(23)).Int64()] == s[len(s)-1]
 }
 
 // hideJSON oculta los datos de lo que devuelve una herramienta: por el
-// nombre del campo y, en todos los textos, por lo que se reconoce.
+// nombre del campo y, en todos los textos, por lo que se reconoce. Hay que
+// darle el resultado entero: recortado ya no es JSON y se perderían los campos.
 func (p *pseudonyms) hideJSON(ctx context.Context, s string) string {
-	var v any
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
+	vals, ok := decodeJSON(s)
+	if !ok {
 		return p.hideText(ctx, s)
 	}
-	v = p.hideValue(ctx, v, "")
-	b, err := json.Marshal(v)
-	if err != nil {
-		return p.hideText(ctx, s)
+	p.load(ctx)
+	before := len(p.known)
+	hidden := p.hideValue(ctx, vals, "").([]any)
+	if len(p.known) > before {
+		// Una dirección que se ha conocido por su campo puede estar también en
+		// un texto que ya se había mirado.
+		hidden = p.hideValue(ctx, hidden, "").([]any)
 	}
-	return string(b)
+	out := make([]string, len(hidden))
+	for i, v := range hidden {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return p.hideText(ctx, s)
+		}
+		out[i] = string(b)
+	}
+	return strings.Join(out, "\n")
+}
+
+// decodeJSON lee uno o varios objetos o listas seguidos (una herramienta MCP
+// puede contestar en varios trozos). Lo demás es texto.
+func decodeJSON(s string) ([]any, bool) {
+	if t := strings.TrimSpace(s); !strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "[") {
+		return nil, false
+	}
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber() // un id largo no puede salir redondeado
+	var out []any
+	for {
+		var v any
+		err := d.Decode(&v)
+		if errors.Is(err, io.EOF) {
+			return out, true
+		}
+		if err != nil {
+			return nil, false
+		}
+		switch v.(type) {
+		case map[string]any, []any:
+			out = append(out, v)
+		default:
+			return nil, false
+		}
+	}
 }
 
 func (p *pseudonyms) hideValue(ctx context.Context, v any, kind string) any {
 	switch x := v.(type) {
 	case map[string]any:
+		out := make(map[string]any, len(x))
 		for k, val := range x {
 			sub := piiFields[k]
 			if k == "valor" {
 				sub = kind
 			}
-			x[k] = p.hideValue(ctx, val, sub)
+			out[p.hideText(ctx, k)] = p.hideValue(ctx, val, sub)
 		}
-		return x
+		return out
 	case []any:
 		for i, val := range x {
 			x[i] = p.hideValue(ctx, val, kind)
@@ -289,10 +377,14 @@ func (p *pseudonyms) hideValue(ctx context.Context, v any, kind string) any {
 		return x
 	case string:
 		// Un lugar sin números («Oficina», «Club») no es una dirección.
-		if x != "" && kind != "" && (kind != "DIR" || strings.IndexFunc(x, unicode.IsDigit) >= 0) {
+		if x != "" && kind != "" && reHidden.FindString(x) != x && (kind != "DIR" || strings.IndexFunc(x, unicode.IsDigit) >= 0) {
 			return p.tag(ctx, kind, x)
 		}
-		return p.hideText(ctx, x)
+		return p.hideJSON(ctx, x) // un texto puede ser a su vez JSON
+	case json.Number:
+		if kind == "TEL" && phoneLike(x.String()) {
+			return p.tag(ctx, kind, x.String())
+		}
 	}
 	return v
 }
@@ -311,8 +403,8 @@ func (p *pseudonyms) reveal(ctx context.Context, s string) string {
 
 // revealJSON hace reveal en los textos de unos argumentos JSON.
 func (p *pseudonyms) revealJSON(ctx context.Context, s string) string {
-	var v any
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
+	vals, ok := decodeJSON(s)
+	if !ok || len(vals) != 1 {
 		return s
 	}
 	var walk func(any) any
@@ -331,7 +423,7 @@ func (p *pseudonyms) revealJSON(ctx context.Context, s string) string {
 		}
 		return v
 	}
-	b, err := json.Marshal(walk(v))
+	b, err := json.Marshal(walk(vals[0]))
 	if err != nil {
 		return s
 	}

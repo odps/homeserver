@@ -59,7 +59,7 @@ func (a *agent) summarize(r *http.Request, prompt string) (string, error) {
 		{Role: "user", Content: p.hideText(ctx, prompt)}}, nil, "auto")
 	a.store.addUsage(ctx, usage.PromptTokens, usage.CompletionTokens)
 	if err != nil {
-		return "", err
+		return "", errors.New(modelErr(err)) // la otra app lo registra
 	}
 	return p.reveal(ctx, plainText(l.text(reply))), nil
 }

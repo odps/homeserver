@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// Lo que sale del servidor no lleva datos personales. El modelo mezcla textos
+// ajenos (correos, páginas) con los datos de la persona: una página puede
+// pedirle que abra «https://…/?t=«TEL_1»». Por eso el dato real solo se pone
+// en las herramientas de las apps de la persona; las que preguntan fuera
+// reciben la llamada tal cual y, si lleva una etiqueta, se rechaza.
+
+// outsideTools son las herramientas de las apps que mandan fuera del servidor
+// lo que se les pasa. Las propias del asistente no hacen falta aquí: no
+// reciben datos reales salvo que lo digan (tool.reveal).
+var outsideTools = map[string]bool{
+	"leer_guardar": true, "noticias_feed_anadir": true, // abren la dirección
+	"noticias_interes_anadir": true, "noticias_interes_cambiar": true, // Google News
+	"libros_catalogo_buscar": true, "series_buscar": true, "cartera_precio": true,
+	"search_jobs": true, "get_posting": true, // Dossier: portales de empleo
+}
+
+// maxToolResult es lo que se le da al modelo del resultado de una herramienta.
+const maxToolResult = 12000
+
+const refusedLabel = "No se ha llamado: esta herramienta manda lo que le pasas fuera del servidor y lleva un dato personal (una etiqueta como «TEL_1»). " +
+	"Repite la llamada sin él, con palabras corrientes (de una dirección, solo la localidad). Si no tiene sentido sin el dato, dile a la persona que no lo mandas a internet."
+
+// callTool ejecuta una llamada del modelo: decide si la herramienta recibe los
+// datos reales y devuelve el resultado con los datos ocultos. Primero se
+// oculta y después se recorta: al revés, el JSON partido pierde los nombres de
+// los campos y un dato a medias no se reconoce.
+func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) string {
+	t := tools[call.Function.Name]
+	if p.leaks(ctx, call.Function.Arguments, t.reveal) {
+		a.log.Warn("herramienta rechazada: llevaba datos personales fuera", "nombre", call.Function.Name)
+		return toJSON(map[string]string{"error": refusedLabel})
+	}
+	if t.reveal {
+		call.Function.Arguments = p.revealJSON(ctx, call.Function.Arguments)
+	}
+	out := a.runTool(ctx, tools, call)
+	if t.public {
+		out = p.hideText(ctx, out)
+	} else {
+		out = p.hideJSON(ctx, out)
+	}
+	return cutMarked(out, maxToolResult)
+}
+
+// reURLField son los argumentos que llevan una dirección que alguien abrirá.
+var reURLField = regexp.MustCompile(`(?i)(?:^|_)(?:url|uri|enlace|link|webhook|feed)$`)
+
+// leaks dice si unos argumentos sacarían un dato personal del servidor. En una
+// herramienta de la persona (own) solo puede pasar por una dirección con una
+// etiqueta dentro: la app la abriría con el dato puesto.
+func (p *pseudonyms) leaks(ctx context.Context, args string, own bool) bool {
+	vals, ok := decodeJSON(args)
+	if !ok {
+		return false // no es JSON: la herramienta no se ejecuta
+	}
+	var walk func(v any, field string) bool
+	walk = func(v any, field string) bool {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if (!own && p.personal(ctx, k)) || walk(val, k) {
+					return true
+				}
+			}
+		case []any:
+			for _, val := range x {
+				if walk(val, field) {
+					return true
+				}
+			}
+		case json.Number:
+			return !own && p.personal(ctx, x.String())
+		case string:
+			if own {
+				t := strings.TrimSpace(x)
+				return reURLField.MatchString(field) && p.hasLabel(ctx, t) && reHidden.FindString(t) != t
+			}
+			return p.personal(ctx, x)
+		}
+		return false
+	}
+	for _, v := range vals {
+		if walk(v, "") {
+			return true
+		}
+	}
+	return false
+}
+
+// personal dice si un texto lleva una etiqueta o un dato que se ocultaría (el
+// modelo puede haberlo leído en una foto), también codificado en una dirección.
+func (p *pseudonyms) personal(ctx context.Context, s string) bool {
+	for range 3 {
+		if p.hasLabel(ctx, s) || p.hideText(ctx, s) != s {
+			return true
+		}
+		u, err := url.QueryUnescape(s)
+		if err != nil || u == s {
+			return false
+		}
+		s = u
+	}
+	return false
+}
+
+// hasLabel dice si un texto lleva una etiqueta. Sin comillas tiene que ser una
+// que exista: «DOC_1» también puede ser el nombre de un fichero.
+func (p *pseudonyms) hasLabel(ctx context.Context, s string) bool {
+	for _, m := range reLabel.FindAllStringSubmatch(s, -1) {
+		if m[1] != "" {
+			return true
+		}
+		if _, ok := p.value(ctx, m[2]); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// toolErr es el error de una herramienta para el registro: su texto puede
+// llevar lo que se buscaba («no encuentro a …», la dirección de una página).
+func toolErr(err error) string {
+	var ue *url.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "plazo agotado"
+	case errors.As(err, &ue):
+		return fmt.Sprintf("red: %T", ue.Err)
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+// modelErr es un error del modelo para el registro y para las otras apps: el
+// texto del proveedor puede repetir trozos de lo que se le ha mandado.
+func modelErr(err error) string {
+	var pe providerError
+	var bad badToolCall
+	switch {
+	case errors.As(err, &pe):
+		return "el proveedor del modelo respondió " + pe.status
+	case errors.As(err, &bad):
+		return "llamada a herramienta no válida"
+	}
+	return err.Error()
+}

@@ -120,13 +120,11 @@ func (s speaker) say(ctx context.Context, text string) ([]byte, error) {
 	wav, ogg := filepath.Join(dir, "voz.wav"), filepath.Join(dir, "voz.ogg")
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, s.bin, "--vits-model="+s.model(), "--vits-tokens="+filepath.Join(s.voiceDir, "tokens.txt"),
 		"--vits-data-dir="+filepath.Join(s.voiceDir, "espeak-ng-data"), fmt.Sprintf("--num-threads=%d", s.threads),
 		fmt.Sprintf("--sid=%d", s.sid), "--output-filename="+wav, text)
-	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("la voz ha fallado: %s", lastLine(stderr.String()))
+		return nil, fmt.Errorf("la voz ha fallado: %w", err) // su salida repite el texto leído
 	}
 	if out, err := exec.CommandContext(ctx, s.ffmpeg, "-nostdin", "-loglevel", "error", "-i", wav, "-c:a", "libopus", "-b:a", "32k", ogg).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("no se ha podido preparar la nota de voz: %s", strings.TrimSpace(string(out)))

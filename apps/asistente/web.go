@@ -164,7 +164,7 @@ func (w *webClient) read(ctx context.Context, rawURL string) (string, string, er
 		return "", "", err
 	}
 	if strings.HasPrefix(ct, "text/plain") || strings.Contains(ct, "json") {
-		return "", truncateRunes(string(b), 15000), nil
+		return "", cutMarked(string(b), 15000), nil
 	}
 	if !strings.Contains(ct, "html") && ct != "" {
 		return "", "", fmt.Errorf("no es una página de texto (%s)", ct)
@@ -181,13 +181,5 @@ func (w *webClient) read(ctx context.Context, rawURL string) (string, string, er
 	page = html.UnescapeString(reTag.ReplaceAllString(page, " "))
 	page = reSpace.ReplaceAllString(page, " ")
 	page = reLines.ReplaceAllString(page, "\n\n")
-	return title, truncateRunes(strings.TrimSpace(page), 15000), nil
-}
-
-func truncateRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "…(recortado)"
+	return title, cutMarked(strings.TrimSpace(page), 15000), nil
 }

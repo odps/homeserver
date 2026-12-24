@@ -15,7 +15,20 @@ type tool struct {
 	def toolDef
 	app string // app de la que viene; vacía: propia del asistente
 	run func(ctx context.Context, args json.RawMessage) (string, error)
+
+	// reveal: recibe los datos reales en vez de las etiquetas. Solo para lo que
+	// se queda en el servidor; sin ponerlo, no los recibe (salida.go).
+	reveal bool
+	// public: lo que devuelve no es de la persona, y sus campos no se ocultan
+	// por el nombre (el «numero» de una parada no es el de un documento).
+	public bool
 }
+
+// own marca una herramienta que trabaja en el servidor con datos de la persona.
+func (t tool) own() tool { t.reveal = true; return t }
+
+// open marca una herramienta que devuelve datos públicos.
+func (t tool) open() tool { t.public = true; return t }
 
 func newTool(name, description string, params map[string]any, run func(context.Context, json.RawMessage) (string, error)) tool {
 	var t tool
@@ -79,12 +92,9 @@ func (a *agent) baseTools() []tool {
 					return "", fmt.Errorf("falta el texto de la nota")
 				}
 				t := strings.TrimSpace(in.Texto)
-				if len(t) > 4000 {
-					t = t[:4000]
-				}
-				n, err := a.store.addNote(ctx, t)
+				n, err := a.store.addNote(ctx, cutClean(t, 4000))
 				return toJSON(map[string]any{"guardada": n}), err
-			}),
+			}).own(),
 		newTool("notas_buscar", "Busca en las notas guardadas. Sin texto devuelve las más recientes.",
 			object(nil, map[string]map[string]any{"texto": str("Palabras a buscar (opcional).")}),
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -92,7 +102,7 @@ func (a *agent) baseTools() []tool {
 				json.Unmarshal(raw, &in)
 				ns, err := a.store.notes(ctx, strings.TrimSpace(in.Texto), 20)
 				return toJSON(map[string]any{"notas": ns}), err
-			}),
+			}).own(),
 		newTool("notas_borrar", "Borra una nota por su id (búscala antes para saber el id).",
 			object([]string{"id"}, map[string]map[string]any{"id": integer("Id de la nota.")}),
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -104,7 +114,7 @@ func (a *agent) baseTools() []tool {
 					return "", err
 				}
 				return `{"borrada":true}`, nil
-			}),
+			}).own(),
 		newTool("web_leer", "Lee el texto de una página web (para resumirla o sacar datos). Úsala con enlaces de una búsqueda o que dé la persona.",
 			object([]string{"url"}, map[string]map[string]any{"url": str("Dirección completa, con https://.")}),
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -119,7 +129,8 @@ func (a *agent) baseTools() []tool {
 }
 
 // runTool ejecuta una herramienta con un plazo y devuelve el resultado como
-// texto para el modelo (también los errores: así puede corregirse).
+// texto (también los errores: así puede corregirse). Es el resultado entero y
+// con los datos reales: al modelo se lo pasa callTool.
 func (a *agent) runTool(ctx context.Context, tools map[string]tool, call toolCall) string {
 	t, ok := tools[call.Function.Name]
 	if !ok {
@@ -136,11 +147,8 @@ func (a *agent) runTool(ctx context.Context, tools map[string]tool, call toolCal
 	defer cancel()
 	out, err := t.run(ctx, args)
 	if err != nil {
-		a.log.Warn("herramienta", "nombre", call.Function.Name, "err", err)
+		a.log.Warn("herramienta", "nombre", call.Function.Name, "err", toolErr(err))
 		return toJSON(map[string]string{"error": err.Error()})
-	}
-	if len(out) > 12000 {
-		out = out[:12000] + "…(recortado)"
 	}
 	return out
 }

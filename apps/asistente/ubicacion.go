@@ -186,7 +186,7 @@ func (a *agent) geoTools() []tool {
 					return "", err
 				}
 				return toJSON(map[string]any{"ruta": geo.RouteLink(l.Lat, l.Lon, strings.TrimSpace(in.Destino))}), nil
-			}),
+			}).own(), // el enlace se escribe aquí: no se pregunta a nadie
 		newTool("tiempo", "Previsión del tiempo (Open-Meteo) de hoy y los próximos días: cielo, mínima y máxima, probabilidad de lluvia y a qué horas, viento. Sin lugar, donde está la persona.",
 			object(nil, map[string]map[string]any{
 				"lugar": str("Ciudad o pueblo (opcional; sin él, la ubicación compartida)."),

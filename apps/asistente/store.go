@@ -53,10 +53,7 @@ func (s store) history(ctx context.Context, chat int64, limit int) ([]turn, erro
 func (s store) addTurns(ctx context.Context, chat int64, turns ...turn) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		for _, t := range turns {
-			c := t.Content
-			if len(c) > 20000 {
-				c = c[:20000]
-			}
+			c := cutClean(t.Content, 20000)
 			if _, err := tx.Exec(ctx, `INSERT INTO messages (chat_id, role, sealed) VALUES ($1, $2, $3)`, chat, t.Role, s.box.SealString(sealTurn, c)); err != nil {
 				return err
 			}

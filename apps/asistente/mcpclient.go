@@ -98,7 +98,7 @@ func (m *appTools) tools(ctx context.Context, apps []string, token string) ([]to
 				continue
 			}
 			nt := newTool(t.Name, t.Description, schemaFor(t.InputSchema), m.caller(app, t.Name, token))
-			nt.app = app
+			nt.app, nt.reveal = app, !outsideTools[t.Name]
 			out = append(out, nt)
 		}
 	}

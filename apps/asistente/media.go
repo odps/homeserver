@@ -88,17 +88,18 @@ func splitButtons(reply string) (string, []string) {
 	var opts []string
 	for _, o := range strings.Split(reply[m[2]:m[3]], "|") {
 		if o = strings.TrimSpace(o); o != "" && len(opts) < 4 {
-			if r := []rune(o); len(r) > 40 {
-				o = string(r[:40])
+			if o = strings.TrimSpace(cutClean(o, 40)); o != "" {
+				opts = append(opts, o)
 			}
-			opts = append(opts, o)
 		}
 	}
 	return strings.TrimSpace(reply[:m[0]]), opts
 }
 
-// sendButtons manda el texto con botones bajo el último trozo.
-func (t telegram) sendButtons(ctx context.Context, chat int64, text string, opts []string) error {
+// sendButtons manda el texto con botones bajo el último trozo. data es lo que
+// vuelve al pulsar cada uno: la opción con sus etiquetas, porque el dato real
+// recortado ya no se reconocería para ocultárselo al modelo.
+func (t telegram) sendButtons(ctx context.Context, chat int64, text string, opts, data []string) error {
 	if len(opts) == 0 {
 		return t.send(ctx, chat, text)
 	}
@@ -109,12 +110,15 @@ func (t telegram) sendButtons(ctx context.Context, chat int64, text string, opts
 		}
 	}
 	var row []map[string]string
-	for _, o := range opts {
-		data := o
-		for len(data) > 60 { // callback_data: 64 bytes como mucho
-			data = string([]rune(data)[:len([]rune(data))-1])
+	for i, o := range opts {
+		d := data[i]
+		if len(d) > 60 {
+			d = reLabel.ReplaceAllString(d, "«$1$2»") // sin la pista
 		}
-		row = append(row, map[string]string{"text": o, "callback_data": "b:" + data})
+		for n := 60; len(d) > 60; n-- { // callback_data: 64 bytes como mucho
+			d = cutClean(d, n)
+		}
+		row = append(row, map[string]string{"text": o, "callback_data": "b:" + d})
 	}
 	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": parts[len(parts)-1],
 		"link_preview_options": map[string]bool{"is_disabled": true},
@@ -132,7 +136,7 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 	tg.call(ctx, "editMessageReplyMarkup", map[string]any{"chat_id": chat, "message_id": cb.Message.MessageID,
 		"reply_markup": map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil)
 	choice := strings.TrimPrefix(cb.Data, "b:")
-	tg.send(ctx, chat, "👉 "+choice)
+	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).reveal(ctx, choice))
 	a.respond(ctx, tg, c, chat, choice, nil)
 }
 
@@ -145,9 +149,9 @@ func imagePart(mime string, data []byte) map[string]any {
 		"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), "detail": "auto"}}
 }
 
-func pdfPart(name string, data []byte) map[string]any {
+func pdfPart(data []byte) map[string]any {
 	return map[string]any{"type": "file", "file": map[string]string{
-		"filename": name, "file_data": "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)}}
+		"filename": "documento.pdf", "file_data": "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)}}
 }
 
 // bestPhoto elige el tamaño más grande que no pase de 1600 px (suficiente
@@ -165,14 +169,14 @@ func bestPhoto(sizes []tgPhotoSize) tgPhotoSize {
 // gotFile atiende una foto o un documento.
 func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage) {
 	chat := m.Chat.ID
-	var id, mime, name, label string
+	var id, mime, label string
 	switch {
 	case len(m.Photo) > 0:
 		id, mime, label = bestPhoto(m.Photo).FileID, "image/jpeg", "[foto]"
 	case m.Document != nil && strings.HasPrefix(m.Document.MimeType, "image/"):
-		id, mime, name, label = m.Document.FileID, m.Document.MimeType, m.Document.FileName, "[imagen: "+m.Document.FileName+"]"
+		id, mime, label = m.Document.FileID, m.Document.MimeType, "[imagen: "+m.Document.FileName+"]"
 	case m.Document != nil && m.Document.MimeType == "application/pdf":
-		id, mime, name, label = m.Document.FileID, "application/pdf", m.Document.FileName, "[PDF: "+m.Document.FileName+"]"
+		id, mime, label = m.Document.FileID, "application/pdf", "[PDF: "+m.Document.FileName+"]"
 	default:
 		tg.send(ctx, chat, "De los documentos solo sé leer imágenes y PDF.")
 		return
@@ -184,7 +188,7 @@ func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage
 	}
 	part := imagePart(mime, data)
 	if mime == "application/pdf" {
-		part = pdfPart(orText(name, "documento.pdf"), data)
+		part = pdfPart(data)
 	}
 	text := strings.TrimSpace(m.Caption)
 	if text == "" {

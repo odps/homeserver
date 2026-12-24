@@ -42,7 +42,7 @@ func (a *agent) transitTools() []tool {
 					return "", errors.New("falta la parada (número o nombre)")
 				}
 				return transitArrivals(ctx, transit.Bus, in.Parada, in.Linea)
-			}),
+			}).open(),
 		newTool("metro_llegadas", "Próximos trenes y tranvías de Metrovalencia (FGV) en una estación de València: línea, hacia dónde y a qué hora sale (y los minutos que faltan). La estación, por su nombre («Xàtiva», «Colón», «Benimaclet»).",
 			object([]string{"estacion"}, map[string]map[string]any{
 				"estacion": str("Nombre de la estación."),
@@ -54,7 +54,7 @@ func (a *agent) transitTools() []tool {
 					return "", errors.New("falta la estación")
 				}
 				return transitArrivals(ctx, transit.Metro, in.Estacion, in.Linea)
-			}),
+			}).open(),
 		newTool("paradas_cerca", "Paradas de autobús de la EMT y estaciones de Metrovalencia (metro y tranvía) cerca de donde está ahora la persona en València: nombre, número, líneas y distancia en metros. Usa la ubicación que compartió en Telegram. Para ver cuándo pasan, después bus_llegadas (con el número) o metro_llegadas.",
 			object(nil, map[string]map[string]any{
 				"radio_m": integer("Radio en metros (100 a 2000; por defecto 500)."),
@@ -71,7 +71,7 @@ func (a *agent) transitTools() []tool {
 					return "", errNoLocation
 				}
 				return nearStops(ctx, l, in.RadioM, in.Linea)
-			}),
+			}).open(),
 	}
 }
 
