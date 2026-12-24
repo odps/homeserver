@@ -1,130 +1,192 @@
-// copias comprueba y descifra en el PC una copia de seguridad del homeserver
-// (backups/copias/*.tar.gz.age). Necesita la clave privada que dio el panel
-// al crear la clave de las copias (AGE-SECRET-KEY-1…), guardada en un fichero.
+// copias comprueba, ensaya y descifra en el PC las copias de seguridad del
+// homeserver (backups/copias/*.tar.gz.age; el formato, en cmd/copias/formato).
 //
-//	go run ./cmd/copias -clave clave.txt copia.tar.gz.age            comprueba y lista
-//	go run ./cmd/copias -clave clave.txt -extraer dir copia.tar.gz.age  la descifra en dir
+//	copias verificar copia…            los hashes cuadran, no falta ningún libro y,
+//	                                   si hay clave a mano, se abre la cabecera
+//	copias ensayo copia                la restaura entera en un PostgreSQL 18
+//	                                   desechable y compara todo; no deja nada en claro
+//	copias copia                       la lee entera y lista lo que lleva
+//	copias -extraer dir copia          la descifra en dir, libros incluidos
+//	copias -extraer dir x.dump.age     descifra un volcado de los que se hacen
+//	                                   antes de desplegar (backups/*.dump.age)
+//
+// La clave privada se da con -clave: el fichero con la clave de age
+// (AGE-SECRET-KEY-1…), el que crea «release claves» (pide la frase de paso) o una
+// clave SSH ed25519. Sin -clave, se usa %USERPROFILE%\.homeserver\copias.age.
+//
+// Se lanza con «go run ./cmd/copias …».
 package main
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"filippo.io/age"
+
+	"homeserver/cmd/copias/formato"
 )
 
+const uso = `uso:
+  copias verificar [-clave fichero] copia.tar.gz.age…
+  copias ensayo    [-clave fichero] [-ram 4g] copia.tar.gz.age
+  copias           [-clave fichero] [-extraer dir] copia.tar.gz.age
+`
+
 func main() {
-	keyFile := flag.String("clave", "", "fichero con la clave privada (AGE-SECRET-KEY-1…)")
-	outDir := flag.String("extraer", "", "directorio donde descifrar la copia (vacío: solo comprobar)")
-	flag.Parse()
-	if *keyFile == "" || flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "uso: copias -clave clave.txt [-extraer dir] copia.tar.gz.age")
+	// Con Ctrl-C se recoge igual: el ensayo tiene que quitar su contenedor.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := cli(ctx, os.Args[1:], os.Stdout, fraseTerminal)
+	if errors.Is(err, errUso) {
+		fmt.Fprint(os.Stderr, uso)
 		os.Exit(2)
 	}
-	n, size, err := run(*keyFile, flag.Arg(0), *outDir, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Copia correcta: %d ficheros, %.1f MB sin comprimir.\n", n, float64(size)/(1<<20))
 }
 
-func run(keyFile, archive, outDir string, log io.Writer) (int, int64, error) {
-	b, err := os.ReadFile(keyFile)
-	if err != nil {
-		return 0, 0, err
+var errUso = errors.New("uso")
+
+func cli(ctx context.Context, args []string, out io.Writer, frase pedirFrase) error {
+	orden := ""
+	if len(args) > 0 && (args[0] == "verificar" || args[0] == "ensayo") {
+		orden, args = args[0], args[1:]
 	}
-	ids, err := age.ParseIdentities(bytes.NewReader(b))
-	if err != nil {
-		return 0, 0, fmt.Errorf("la clave no es válida: %w", err)
+	fs := flag.NewFlagSet("copias", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	clave := fs.String("clave", "", "")
+	extraer := fs.String("extraer", "", "")
+	objetos := fs.String("objetos", "", "") // por defecto, objetos/ junto a la copia
+	ram := fs.String("ram", "4g", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() == 0 || fs.NArg() > 1 && orden != "verificar" || *extraer != "" && orden != "" {
+		return errUso
 	}
-	f, err := os.Open(archive)
+	dirObjetos := func(copia string) string {
+		if *objetos != "" {
+			return *objetos
+		}
+		return filepath.Join(filepath.Dir(copia), formato.DirObjetos)
+	}
+
+	if orden == "verificar" {
+		// Aquí la clave es optativa, y no se pregunta nada: lo lanza la tarea
+		// programada.
+		var ids []age.Identity
+		if *clave != "" {
+			var err error
+			if ids, err = leerIdentidades(*clave, frase); err != nil {
+				return err
+			}
+		}
+		var errs []error
+		for _, copia := range fs.Args() {
+			r, err := verificar(ctx, copia, dirObjetos(copia), ids)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(copia), err))
+				continue
+			}
+			fmt.Fprintf(out, "%s: %s\n", filepath.Base(copia), r)
+		}
+		return errors.Join(errs...)
+	}
+
+	copia := fs.Arg(0)
+	ruta := *clave
+	if ruta == "" {
+		var err error
+		if ruta, err = clavePorDefecto(); err != nil {
+			return err
+		}
+	}
+	ids, err := leerIdentidades(ruta, frase)
 	if err != nil {
-		return 0, 0, err
+		return err
+	}
+	if orden == "" && strings.HasSuffix(copia, sufijoVolcado) {
+		return leerVolcado(ctx, copia, *extraer, ids, out)
+	}
+	if orden == "ensayo" {
+		return ensayar(ctx, copia, dirObjetos(copia), ids, *ram, out)
+	}
+	return leerEntera(ctx, copia, dirObjetos(copia), *extraer, ids, out)
+}
+
+// leerEntera lee la copia de principio a fin, la compara con su manifiesto y, si
+// dir no está vacío, la deja allí descifrada.
+func leerEntera(ctx context.Context, copia, objetos, dir string, ids []age.Identity, out io.Writer) error {
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	c, err := leerCopia(ctx, copia, ids, dir)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, nombre := range c.nombres() {
+		total += c.ficheros[nombre].Tamano
+		if strings.Count(nombre, "/") <= 1 {
+			fmt.Fprintf(out, "  %s (%d bytes)\n", nombre, c.ficheros[nombre].Tamano)
+		}
+	}
+	if err := c.comprobar(); err != nil {
+		return err
+	}
+	libros, err := leerLibros(ctx, c, objetos, ids, dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Copia correcta: %d ficheros, %.1f MB sin comprimir", len(c.ficheros), float64(total)/(1<<20))
+	if c.manifiesto != nil {
+		fmt.Fprintf(out, ", y %d libros", libros)
+	}
+	fmt.Fprintln(out, ".")
+	if len(c.sinEscribir) > 0 {
+		fmt.Fprintf(out, "AVISO: sin extraer, porque este sistema no admite su nombre: %s.\n", strings.Join(c.sinEscribir, ", "))
+	}
+	if dir != "" {
+		fmt.Fprintf(out, "Está descifrada en %s: bórrala en cuanto acabes, que lleva todas las claves.\n", dir)
+	}
+	return nil
+}
+
+// sufijoVolcado es el de los volcados que hace el updater antes de desplegar: solo
+// la base de datos, sin tar.
+const sufijoVolcado = ".dump.age"
+
+func leerVolcado(ctx context.Context, ruta, dir string, ids []age.Identity, out io.Writer) error {
+	f, err := os.Open(ruta)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
-	dec, err := age.Decrypt(f, ids...)
+	dec, err := age.Decrypt(ctxReader{ctx, f}, ids...)
 	if err != nil {
-		return 0, 0, fmt.Errorf("no se puede descifrar (¿otra clave?): %w", err)
+		return fmt.Errorf("no se puede descifrar (¿otra clave?): %w", err)
 	}
-	gz, err := gzip.NewReader(dec)
+	cabecera := &limited{buf: &bytes.Buffer{}, n: 5}
+	suma, err := copiarA(dir, formato.NombreDump, dec, cabecera)
 	if err != nil {
-		return 0, 0, err
+		return fmt.Errorf("volcado dañado: %w", err)
 	}
-	tr := tar.NewReader(gz)
-	var n int
-	var total int64
-	dumpOK := false
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return n, total, fmt.Errorf("copia dañada: %w", err)
-		}
-		n++
-		total += h.Size
-		var w io.Writer = io.Discard
-		var out *os.File
-		if outDir != "" {
-			dst, err := safeJoin(outDir, h.Name)
-			if err != nil {
-				return n, total, err
-			}
-			os.MkdirAll(filepath.Dir(dst), 0o700)
-			if out, err = os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err != nil {
-				return n, total, err
-			}
-			w = out
-		}
-		head := &bytes.Buffer{}
-		_, err = io.Copy(io.MultiWriter(w, &limited{head, 5}), tr)
-		if out != nil {
-			out.Close()
-		}
-		if err != nil {
-			return n, total, fmt.Errorf("copia dañada en %s: %w", h.Name, err)
-		}
-		if h.Name == "homeserver.dump" {
-			dumpOK = head.String() == "PGDMP" // cabecera de pg_dump --format=custom
-		}
-		if h.Name == "LEEME.txt" || strings.Count(h.Name, "/") <= 1 {
-			fmt.Fprintf(log, "  %s (%d bytes)\n", h.Name, h.Size)
-		}
+	if cabecera.buf.String() != "PGDMP" {
+		return errors.New("no es un pg_dump")
 	}
-	if !dumpOK {
-		return n, total, errors.New("falta la base de datos (homeserver.dump) o no es un pg_dump")
+	fmt.Fprintf(out, "Volcado correcto: %.1f MB.\n", float64(suma.Tamano)/(1<<20))
+	if dir != "" {
+		fmt.Fprintf(out, "Está descifrado en %s: bórralo en cuanto acabes.\n", dir)
 	}
-	return n, total, nil
-}
-
-// safeJoin impide que un nombre del tar escriba fuera del directorio.
-func safeJoin(dir, name string) (string, error) {
-	p := filepath.Join(dir, filepath.FromSlash(name))
-	if rel, err := filepath.Rel(dir, p); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(name) {
-		return "", fmt.Errorf("nombre no permitido en la copia: %s", name)
-	}
-	return p, nil
-}
-
-// limited guarda solo los primeros n bytes.
-type limited struct {
-	buf *bytes.Buffer
-	n   int
-}
-
-func (l *limited) Write(p []byte) (int, error) {
-	if rest := l.n - l.buf.Len(); rest > 0 {
-		l.buf.Write(p[:min(rest, len(p))])
-	}
-	return len(p), nil
+	return nil
 }

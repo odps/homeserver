@@ -370,6 +370,8 @@ func (g *gateway) deploys() deployStatus {
 		d.Bad = strings.Fields(string(b))
 	}
 	dumps, _ := filepath.Glob(filepath.Join(g.srvDir, "backups", "*.dump"))
+	cifrados, _ := filepath.Glob(filepath.Join(g.srvDir, "backups", "*.dump.age"))
+	dumps = append(dumps, cifrados...)
 	sort.Sort(sort.Reverse(sort.StringSlice(dumps)))
 	for _, p := range dumps {
 		if st, err := os.Stat(p); err == nil {

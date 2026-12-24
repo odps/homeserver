@@ -366,7 +366,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		// A la que está caída no se le piden avisos: los guarda ella, y cada una
 		// tendría la ronda esperando hasta 20 s.
 		down := g.alertApps(ctx, c, &s, now, add)
-		g.alertBackups(c, &s, now, add)
+		g.alertCopias(c, &s, now, add)
 		if !down["noticias"] {
 			g.alertNews(ctx, c, &s, now, add)
 		}
@@ -565,27 +565,6 @@ func (s *alertsState) cond(key string, on, enter, leave bool, start, end string,
 			add(key, end)
 		}
 	}
-}
-
-// alertBackups avisa si falla la copia nocturna o si el PC lleva días sin
-// recogerlas.
-func (g *gateway) alertBackups(c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) {
-	b := g.backupView()
-	on := b.Config.Recipient != ""
-	s.cond("copia_fallida", on && c.Backups.Failed, b.Status.Error != "", b.Status.Error == "",
-		"Ha fallado la copia de seguridad: "+truncateRunes(b.Status.Error, 300), "Las copias de seguridad vuelven a funcionar.", add)
-	ref := b.PickedUp
-	if ref.IsZero() && len(b.Files) > 0 {
-		ref = b.Files[len(b.Files)-1].Time // la más antigua sin recoger
-	}
-	late := !ref.IsZero() && now.Sub(ref) > time.Duration(c.Backups.PCDays)*24*time.Hour
-	last := "nunca"
-	if !b.PickedUp.IsZero() {
-		last = "el " + b.PickedUp.In(madrid).Format("02/01 a las 15:04")
-	}
-	s.cond("copias_pc", on && c.Backups.PCDays > 0, late, !late,
-		fmt.Sprintf("El PC lleva más de %d %s sin recoger las copias de seguridad (última vez: %s). Enciéndelo con Tailscale activo.", c.Backups.PCDays, plural(c.Backups.PCDays, "día", "días"), last),
-		"El PC ha vuelto a recoger las copias de seguridad.", add)
 }
 
 // alertNews manda una vez al día, a su hora, los titulares del digest de

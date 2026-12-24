@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"filippo.io/age"
 )
 
 func TestBackupsPanel(t *testing.T) {
@@ -125,5 +127,166 @@ func TestBackupAlerts(t *testing.T) {
 	g.checkAlerts(ctx, now)
 	if got := bot.take(); len(got) != 1 || !strings.Contains(got[0].Text, "ha vuelto a recoger") {
 		t.Fatalf("al recogerlas: %+v", got)
+	}
+}
+
+// Mientras no haya una copia a salvo, el panel lo dice lo primero.
+func TestBackupProblem(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, madrid)
+	key := backupConfig{Recipient: "age1x"}
+	file := []fileInfo{{Name: "x"}}
+	for _, c := range []struct {
+		v      backupView
+		quiere string
+	}{
+		{backupView{}, "falta la clave"},
+		{backupView{Config: backupConfig{Recipients: []string{"age1x"}}}, "Todavía no hay ninguna"},
+		{backupView{Config: key, Files: file}, "Ninguna copia ha salido del móvil"},
+		{backupView{Config: key, Files: file, PickedUp: now, Collected: now.Add(-4 * 24 * time.Hour)}, "es del 20/12/2026"},
+		{backupView{Config: key, Files: file, PickedUp: now, Collected: now.Add(-2 * 24 * time.Hour)}, ""},
+	} {
+		got := c.v.problem(now)
+		if (got == "") != (c.quiere == "") || !strings.Contains(got, c.quiere) {
+			t.Errorf("%q; tendría que decir %q", got, c.quiere)
+		}
+	}
+}
+
+// La marca del PC lleva qué copia es: si las de cada noche dejan de hacerse, que
+// el PC siga pasando no lo tapa.
+func TestBackupMark(t *testing.T) {
+	h := newHarness(t)
+	g := h.g
+	c := h.client()
+	h.login(t, c)
+	writeJSONFile(g.backupPath("state", "copias.json"), backupConfig{Recipient: "age1x"})
+	dir := g.backupPath("backups", "copias")
+	os.MkdirAll(dir, 0o700)
+	mark := filepath.Join(dir, ".recogida")
+	frag := func() string {
+		r, err := c.Get(h.gw.URL + "/panel/frag/copias")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body(t, r)
+	}
+	old := time.Now().In(madrid).Add(-5 * 24 * time.Hour).Truncate(time.Minute)
+	os.WriteFile(mark, []byte("homeserver-"+old.Format("20060102-1504")+".tar.gz.age\n"), 0o600)
+	if v := g.backupView(); !v.Collected.Equal(old) || time.Since(v.PickedUp) > time.Hour {
+		t.Fatalf("%+v", v)
+	}
+	if got := frag(); !strings.Contains(got, `class="alert"`) || !strings.Contains(got, "La última copia que está a salvo") {
+		t.Fatalf("el panel no avisa: %s", got)
+	}
+	// El script de antes la dejaba vacía: vale la hora de la marca.
+	os.WriteFile(mark, nil, 0o600)
+	if v := g.backupView(); v.Problem != "" || !v.Collected.Equal(v.PickedUp) {
+		t.Fatalf("%+v", v)
+	}
+	if strings.Contains(frag(), `class="alert"`) {
+		t.Fatal("el panel avisa sin motivo")
+	}
+}
+
+func TestBackupKeys(t *testing.T) {
+	h := newHarness(t)
+	c := h.client()
+	h.login(t, c)
+	s := h.g.sessions.list(time.Now())[0]
+	post := func(action, key string) int {
+		t.Helper()
+		form := url.Values{"csrf": {s.CSRF}, "action": {action}, "key": {key}}
+		req, _ := http.NewRequest("POST", h.gw.URL+"/panel/copias", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", h.gw.URL)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	newKey := func() *age.X25519Identity { id, _ := age.GenerateX25519Identity(); return id }
+	a, b := newKey(), newKey()
+	asked := h.g.backupPath("state", "copia-ahora")
+
+	if post("add_key", a.String()) != http.StatusBadRequest || post("add_key", "age1mal") != http.StatusBadRequest || len(h.g.backupConfig().Keys()) != 0 {
+		t.Fatal("se admite una clave que no es pública o no es una clave")
+	}
+	if code := post("add_key", " "+a.Recipient().String()+"\n"); code != http.StatusSeeOther {
+		t.Fatalf("añadir: %d", code)
+	}
+	// La primera va en el campo de siempre, que es el que entiende la versión anterior.
+	if cfg := h.g.backupConfig(); cfg.Recipient != a.Recipient().String() || len(cfg.Recipients) != 0 {
+		t.Fatalf("%+v", cfg)
+	}
+	if _, err := os.Stat(asked); err != nil {
+		t.Fatal("al poner la clave no se pide la primera copia")
+	}
+	post("add_key", b.Recipient().String())
+	post("add_key", b.Recipient().String())
+	if cfg := h.g.backupConfig(); len(cfg.Keys()) != 2 || cfg.Recipients[0] != b.Recipient().String() {
+		t.Fatalf("%+v", cfg)
+	}
+	if post("remove_key", "age1otra") != http.StatusBadRequest || post("remove_key", a.Recipient().String()) != http.StatusSeeOther {
+		t.Fatal("quitar una clave")
+	}
+	if cfg := h.g.backupConfig(); cfg.Recipient != b.Recipient().String() || len(cfg.Recipients) != 0 {
+		t.Fatalf("%+v", cfg)
+	}
+	if post("remove_key", b.Recipient().String()) != http.StatusBadRequest {
+		t.Fatal("se puede quitar la única clave")
+	}
+}
+
+// Que nadie haya configurado las copias también se avisa, una vez por semana.
+func TestBackupAlertNone(t *testing.T) {
+	h := newHarness(t)
+	s := alertsState{Active: map[string]bool{}, Since: map[string]time.Time{}}
+	c := defaultAlerts()
+	var got []string
+	add := func(kind, text string) { got = append(got, text) }
+	day := func(n int) time.Time { return time.Now().Add(time.Duration(n) * 24 * time.Hour) }
+	count := func(from, to int) int {
+		got = nil
+		for d := from; d < to; d++ {
+			h.g.alertCopias(c, &s, day(d), add)
+		}
+		return len(got)
+	}
+	if n := count(0, 1); n != 0 {
+		t.Fatalf("recién instalado ya avisa: %q", got)
+	}
+	if n := count(1, 16); n != 3 || !strings.Contains(got[0], "No hay copias de seguridad") { // los días 1, 8 y 15
+		t.Fatalf("%d avisos en 15 días: %q", n, got)
+	}
+	// Con clave y sin ninguna copia, igual.
+	writeJSONFile(h.g.backupPath("state", "copias.json"), backupConfig{Recipient: "age1x"})
+	if n := count(16, 30); n != 2 || !strings.Contains(got[0], "Todavía no hay ninguna") {
+		t.Fatalf("%d avisos: %q", n, got)
+	}
+	// Si fallan, lo dice el otro aviso, y no los dos.
+	writeJSONFile(h.g.backupPath("state", "copias-estado.json"), backupStatus{Error: "sin espacio"})
+	if n := count(30, 45); n != 1 || !strings.Contains(got[0], "Ha fallado") {
+		t.Fatalf("%d avisos: %q", n, got)
+	}
+	// Apagado en los ajustes.
+	writeJSONFile(h.g.backupPath("state", "copias-estado.json"), backupStatus{})
+	c.Backups.Failed = false
+	if n := count(45, 60); n != 0 {
+		t.Fatalf("avisa apagado: %q", got)
+	}
+}
+
+// Los volcados de antes de desplegar salen en el panel también cuando van cifrados.
+func TestDumpsCifrados(t *testing.T) {
+	g := newHarness(t).g
+	os.MkdirAll(g.backupPath("backups"), 0o700)
+	for _, f := range []string{"20261223-1_v1.dump", "20261224-1_v2.dump.age", "20261225-1_v3.dump.age.tmp"} {
+		os.WriteFile(g.backupPath("backups", f), nil, 0o600)
+	}
+	got := g.deploys().Backups
+	if len(got) != 2 || got[0].Name != "20261224-1_v2.dump.age" || got[1].Name != "20261223-1_v1.dump" {
+		t.Fatalf("%+v", got)
 	}
 }

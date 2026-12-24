@@ -88,7 +88,7 @@
 <div class="hero">
   <div>
     <p class="eyebrow">Panel de control</p>
-    <h1>{{if or $down $b.Status.Error $deployBad}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
+    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
   </div>
   <p class="hero-meta"><span class="live" aria-hidden="true"></span>Actualizado {{date $p.Updated}}</p>
 </div>
@@ -121,17 +121,17 @@
     <meter min="0" max="100" low="70" high="90" optimum="20" value="{{$p.DiskUsedPct}}" aria-label="Disco ocupado"></meter>
     {{end}}
   </a>
-  <a class="stat" href="#copias" data-state="{{if not $b.Config.Recipient}}warn{{else if $b.Status.Error}}bad{{else if $b.Status.LastOK.IsZero}}warn{{else}}ok{{end}}">
+  <a class="stat" href="#copias" data-state="{{if or $b.Problem $b.Status.Error}}bad{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Última copia</span>
-    {{if not $b.Config.Recipient}}
+    {{if not $b.Config.Keys}}
     <span class="stat-value is-empty">—</span>
-    <span class="stat-sub">falta crear la clave</span>
+    <span class="stat-sub">no hay copias: falta la clave</span>
     {{else if $b.Status.LastOK.IsZero}}
     <span class="stat-value is-empty">—</span>
     <span class="stat-sub">{{if $b.Status.Error}}falló: {{$b.Status.Error}}{{else}}todavía ninguna{{end}}</span>
     {{else}}
     <span class="stat-value"><small class="pre">hace</small>{{since $b.Status.LastOK}}</span>
-    <span class="stat-sub">{{if $b.Status.Error}}la última falló{{else}}{{date $b.Status.LastOK}}{{end}}{{if $b.Asked}} · pedida otra{{end}}</span>
+    <span class="stat-sub">{{if $b.Status.Error}}la última falló{{else if $b.Problem}}el PC no la tiene{{else}}{{date $b.Status.LastOK}}{{end}}{{if $b.Asked}} · pedida otra{{end}}</span>
     {{end}}
   </a>
   <a class="stat" href="#deploys" data-state="{{if not $d.Events}}off{{else if $deployBad}}bad{{else}}ok{{end}}">
@@ -534,25 +534,33 @@
 {{define "sec-copias"}}
 {{$b := .Backups}}
 <header class="sec-head">
-  <div><h2 id="h-copias">Copias de seguridad</h2><p class="sec-desc">Cada noche el móvil guarda una copia completa cifrada (base de datos, libros, configuración y estado) y el PC la recoge por Tailscale cuando está encendido. Solo tu clave privada puede abrirlas; en el móvil está únicamente la pública.</p></div>
+  <div><h2 id="h-copias">Copias de seguridad</h2><p class="sec-desc">Cada noche el móvil guarda una copia completa cifrada (base de datos, libros, configuración y estado) y el PC la recoge y la comprueba por Tailscale cuando está encendido. Solo tu clave privada puede abrirlas; en el móvil está únicamente la pública.</p></div>
 </header>
-{{if not $b.Config.Recipient}}
+{{with $b.Problem}}<p class="alert"><strong>{{.}}</strong></p>{{end}}
+{{if not $b.Config.Keys}}
 <div class="empty setup">
-  <p class="empty-title">Aún no hay clave: sin ella no se hacen copias.</p>
-  <p>Se genera aquí y la privada se muestra una sola vez para que la guardes.</p>
+  <p class="empty-title">Pega la clave pública de las copias</p>
+  <p>La crea <code>release claves</code> en el PC y empieza por <code>age1</code>. La primera copia se hace en cuanto la guardes.</p>
+  <form method="post" action="/panel/copias" class="form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_key">
+    <label class="field"><span class="field-label">Clave pública</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1…"></label>
+    <div class="form-actions"><button class="primary">Guardar y hacer la primera copia</button></div>
+  </form>
+  <p>¿No la tienes? Se puede crear una aquí: la privada se muestra una sola vez para que la guardes.</p>
   <form method="post" action="/panel/copias">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="generate">
-    <button class="primary">Crear la clave de las copias</button>
+    <button class="ghost">Crear la clave aquí</button>
   </form>
 </div>
 {{else}}
 <ul class="list">
   <li class="status-row"><span class="dot {{if $b.Status.Error}}bad{{else if $b.Status.LastOK.IsZero}}warn{{else}}ok{{end}}" aria-hidden="true"></span>
     <span class="grow">{{if $b.Status.LastOK.IsZero}}Todavía no se ha hecho ninguna copia{{else}}Última copia: <strong>{{date $b.Status.LastOK}}</strong> · {{$b.Status.Took}}{{end}}{{if $b.Asked}} · <em>copia pedida, en camino</em>{{end}}
-    {{with $b.Status.Error}}<br><span class="small error-text">Falló la última vez ({{date $b.Status.LastTry}}): {{.}}</span>{{end}}</span>
+    {{with $b.Status.Error}}<br><span class="small error-text">Falló la última vez ({{date $b.Status.LastTry}}): {{.}}</span>{{end}}
+    {{range $b.Status.Warnings}}<br><span class="small error-text">{{.}}</span>{{end}}</span>
     <form method="post" action="/panel/copias"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="now"><button class="ghost small">Hacer copia ahora</button></form></li>
-  <li><span class="dot {{if $b.PickedUp.IsZero}}warn{{else}}ok{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{if $b.PickedUp.IsZero}}El PC aún no ha recogido ninguna copia{{else}}El PC las recogió por última vez {{date $b.PickedUp}}{{end}}</span></li>
+  <li><span class="dot {{if $b.Problem}}bad{{else}}ok{{end}}" aria-hidden="true"></span>
+    <span class="grow">{{if $b.PickedUp.IsZero}}El PC aún no ha recogido ninguna copia{{else}}El PC las recogió por última vez {{date $b.PickedUp}}; la última que tiene es del {{date $b.Collected}}{{end}}</span></li>
 </ul>
 {{with $b.Files}}
 <h3 class="sub">En el móvil</h3>
@@ -567,8 +575,18 @@
     <label class="field"><span class="field-label">Copias semanales que guardar</span><input name="keep_weekly" type="number" min="0" max="52" value="{{$b.Config.KeepWeekly}}"></label></div>
     <div class="form-actions"><button class="primary">Guardar</button></div>
   </form>
+  <h3 class="sub">Claves que pueden abrirlas</h3>
+  <ul class="list compact">{{$varias := gt (len $b.Config.Keys) 1}}{{range $b.Config.Keys}}<li><span class="grow mono small break">{{.}}</span>
+    {{if $varias}}<form method="post" action="/panel/copias" data-confirm="Las copias nuevas ya no se podrán abrir con esa clave; las de antes, sí. ¿Quitarla?">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="key" value="{{.}}">
+      <button class="danger-ghost small">Quitar</button></form>{{end}}</li>{{end}}</ul>
+  <form method="post" action="/panel/copias" class="form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_key">
+    <label class="field"><span class="field-label">Añadir otra clave pública</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1…"><span class="hint">Cualquiera de las privadas abre las copias. Al guardarla se hace una copia nueva.</span></label>
+    <div class="form-actions"><button class="primary">Añadir</button></div>
+  </form>
   <div class="danger-zone">
-    <div><p class="danger-title">Clave de cifrado</p><p class="hint">Pública: <span class="mono break">{{$b.Config.Recipient}}</span></p></div>
+    <div><p class="danger-title">Crear otra clave aquí</p><p class="hint">Sustituye a la primera de la lista.</p></div>
     <form method="post" action="/panel/copias" data-confirm="Las copias nuevas usarán la clave nueva; para abrir las anteriores seguirás necesitando la clave antigua. ¿Seguir?">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="generate">
       <button class="danger-ghost small">Cambiar la clave</button>
