@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image/jpeg"
 	"io"
 	"io/fs"
@@ -84,7 +85,8 @@ func TestWebRender(t *testing.T) {
 		{"inicio-sin-resultados", "inicio.html", homeData("zzz"), []string{"No hay nada con «zzz»"}},
 		{"inicio-vacio", "inicio.html", empty, []string{"Aún no hay documentos", "Añadir el primero"}},
 		{"doc", "doc.html", withFlash(full(1, files), "Archivo guardado."), []string{"12345678Z", "Policía Nacional", "1 mar 2021", "Vigente", "60, 30 y 7 días antes",
-			"/papeles/archivo/11/mini", "/papeles/archivo/13", ">PDF<", `accept="image/*,application/pdf"`, `enctype="multipart/form-data"`, "Borrar el documento…", "Renovar", "required"}},
+			"/papeles/archivo/11/mini", "/papeles/archivo/13", ">PDF<", `accept="image/*,application/pdf"`, `enctype="multipart/form-data"`, "Borrar el documento…", "Renovar",
+			`name="archivo" accept="image/*,application/pdf" multiple>`, `name="archivo" accept="image/*" capture="environment">`}},
 		{"doc-renovar-periodo", "doc.html", full(5, nil), []string{"Caduca pronto", "Faltan", ">72<", "cada año", "15 ene 2028", "450,50 €", "Sin archivos"}},
 		{"doc-caducado", "doc.html", full(3, files[2:]), []string{"Caducado", "Hace", "Caducó el 1 de octubre de 2026"}},
 		{"doc-sin-caducidad", "doc.html", full(7, nil), []string{"Sin caducidad", "Sin avisos", "649 €"}},
@@ -213,10 +215,17 @@ func (e *webEnv) post(path, user string, form url.Values) (int, string, string) 
 
 func (e *webEnv) upload(path, user, name string, content []byte) (int, string, string) {
 	e.t.Helper()
+	return e.uploadAll(path, user, upload{name, content})
+}
+
+func (e *webEnv) uploadAll(path, user string, files ...upload) (int, string, string) {
+	e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	fw, _ := mw.CreateFormFile("archivo", name)
-	fw.Write(content)
+	for _, f := range files {
+		fw, _ := mw.CreateFormFile("archivo", f.name)
+		fw.Write(f.raw)
+	}
 	mw.Close()
 	return e.do("POST", path, user, &buf, mw.FormDataContentType())
 }
@@ -414,6 +423,65 @@ func TestWebFlows(t *testing.T) {
 			t.Errorf("GET %s: %d", p, code)
 		}
 	}
+}
+
+// Varios archivos a la vez, y dos campos (elegir y cámara) de los que uno puede
+// ir vacío.
+func TestUploadSeveral(t *testing.T) {
+	e := newWebEnv(t)
+	ctx := t.Context()
+	_, loc, _ := e.post("/doc/0", "ana", url.Values{"tipo": {"dni"}, "titulo": {"DNI de Ana"}})
+	m := reDocLoc.FindStringSubmatch(loc)
+	if m == nil {
+		t.Fatalf("crear: %q", loc)
+	}
+	to, id := "/doc/"+m[1]+"/archivo", mustID(t, m[1])
+	photo, pdf, empty := testJPEG(t, 90, 60), []byte(testPDF), upload{}
+	has := func(want int) {
+		t.Helper()
+		if d, err := e.svc.store.doc(ctx, "ana", id); err != nil || d.Files != want {
+			t.Fatalf("hay %d archivos, quería %d (%v)", d.Files, want, err)
+		}
+	}
+
+	if code, loc, _ := e.uploadAll(to, "ana", upload{"delante.jpg", photo}, upload{"detras.jpg", photo}, empty); code != http.StatusSeeOther || loc != "/doc/"+m[1]+"?ok=archivos#archivos" {
+		t.Fatalf("dos: %d %q", code, loc)
+	}
+	has(2)
+	if code, loc, _ := e.uploadAll(to, "ana", empty, upload{"camara.jpg", photo}); code != http.StatusSeeOther || loc != "/doc/"+m[1]+"?ok=archivo#archivos" {
+		t.Fatalf("solo la cámara: %d %q", code, loc)
+	}
+	has(3)
+	if code, _, body := e.uploadAll(to, "ana", empty, empty); code != 200 || !strings.Contains(body, "Elige un archivo.") {
+		t.Fatalf("ninguno: %d", code)
+	}
+
+	// Uno malo no se lleva por delante a los demás, y se dice cuál es.
+	code, _, body := e.uploadAll(to, "ana", upload{"uno.pdf", pdf}, upload{"nota.txt", []byte("texto")}, upload{"dos.pdf", pdf})
+	if code != 200 || !strings.Contains(body, "Guardados 2 de 3. No se ha podido con «nota.txt»: Solo se admiten PDF") {
+		t.Fatalf("con uno malo: %d\n%s", code, body)
+	}
+	has(5)
+
+	// El tope de todos juntos: no se guarda ninguno.
+	big := append([]byte("%PDF-"), make([]byte, 11<<20)...)
+	if code, _, body := e.uploadAll(to, "ana", upload{"a.pdf", big}, upload{"b.pdf", big}); code != 200 || !strings.Contains(body, "Entre todos pasan de 20 MB") {
+		t.Fatalf("demasiado grandes: %d", code)
+	}
+	has(5)
+
+	// Nadie más, y como mucho 10 por documento.
+	if code, _, _ := e.uploadAll(to, "luis", upload{"x.pdf", pdf}, upload{"y.pdf", pdf}); code != http.StatusNotFound {
+		t.Fatalf("luis sube: %d", code)
+	}
+	six := make([]upload, 6)
+	for i := range six {
+		six[i] = upload{fmt.Sprintf("n%d.pdf", i), pdf}
+	}
+	if code, _, body := e.uploadAll(to, "ana", six...); code != 200 || !strings.Contains(body, "Guardados 5 de 6. No se ha podido con «n5.pdf»: Este documento ya tiene 10 archivos") {
+		t.Fatalf("más de 10: %d", code)
+	}
+	has(10)
 }
 
 func mustID(t *testing.T, s string) int64 {

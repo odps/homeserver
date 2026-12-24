@@ -159,7 +159,7 @@ func (w *web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /doc/{id}", w.user(w.saveDoc))
 	mux.HandleFunc("POST /doc/{id}/borrar", w.user(w.deleteDoc))
 	mux.HandleFunc("POST /doc/{id}/renovar", w.user(w.renewDoc))
-	mux.HandleFunc("POST /doc/{id}/archivo", w.user(w.uploadFile))
+	mux.HandleFunc("POST /doc/{id}/archivo", w.user(w.uploadFiles))
 	mux.HandleFunc("GET /archivo/{id}", w.user(w.serveFile(false)))
 	mux.HandleFunc("GET /archivo/{id}/mini", w.user(w.serveFile(true)))
 	mux.HandleFunc("POST /archivo/{id}/borrar", w.user(w.deleteFile))
@@ -199,7 +199,7 @@ func (w *web) fail(rw http.ResponseWriter, op string, err error) {
 
 var flashes = map[string]string{
 	"guardado": "Guardado.", "borrado": "Documento borrado.", "renovado": "Renovado: la caducidad ya es la nueva.",
-	"archivo": "Archivo guardado.", "archivo-borrado": "Archivo borrado.",
+	"archivo": "Archivo guardado.", "archivos": "Archivos guardados.", "archivo-borrado": "Archivo borrado.",
 	"agenda":       "Vencimientos al día en la Agenda.",
 	"agenda-no":    "No usas la Agenda: pide que te la asignen en Usuarios para recibir los avisos.",
 	"agenda-error": "La Agenda no responde ahora; se intentará otra vez con el próximo cambio.",
@@ -642,30 +642,42 @@ func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 // ---- Archivos ----
 
-// readUpload lee el archivo subido en memoria, con límite. Nada pasa por el
-// disco en claro.
-func readUpload(r *http.Request) (string, []byte, error) {
-	readErr := func(err error) error {
-		var mb *http.MaxBytesError
-		if errors.As(err, &mb) {
-			return errTooBig
-		}
-		return fileErr("No se ha podido leer el archivo. Prueba otra vez.")
-	}
+// upload es un archivo recién subido.
+type upload struct {
+	name string
+	raw  []byte
+}
+
+// readUploads lee en memoria, con límites, los archivos del formulario: uno o
+// varios, y de más de un campo «archivo» (el de elegir y el de la cámara, por
+// ejemplo), que si están vacíos no cuentan. Nada pasa por el disco en claro. Se
+// leen todos antes de guardar ninguno: una subida cortada no deja nada.
+func readUploads(r *http.Request) ([]upload, error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return "", nil, fileErr("Elige un archivo.")
+		return nil, errNoFile
+	}
+	var list []upload
+	readErr := func(err error) error {
+		var mb *http.MaxBytesError
+		switch {
+		case !errors.As(err, &mb):
+			return fileErr("No se ha podido leer el archivo. Prueba otra vez.")
+		case len(list) == 0:
+			return errTooBig
+		}
+		return errTooBigAll
 	}
 	for n := 0; ; n++ {
 		part, err := mr.NextPart()
 		if err == io.EOF {
-			return "", nil, fileErr("Elige un archivo.")
+			break
 		}
 		if err != nil {
-			return "", nil, readErr(err)
+			return nil, readErr(err)
 		}
-		if n >= 4 {
-			return "", nil, fileErr("El formulario no es válido.")
+		if n >= maxDocFiles+4 {
+			return nil, fileErr("Como mucho 10 archivos a la vez.")
 		}
 		if part.FormName() != "archivo" {
 			part.Close()
@@ -673,32 +685,44 @@ func readUpload(r *http.Request) (string, []byte, error) {
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxFile+1))
 		if err != nil {
-			return "", nil, readErr(err)
+			return nil, readErr(err)
 		}
 		if len(b) > maxFile {
-			return "", nil, errTooBig
+			return nil, errTooBig
 		}
 		name := part.FileName()
 		part.Close()
-		if len(b) == 0 && name == "" {
-			return "", nil, fileErr("Elige un archivo.")
+		if len(b) > 0 || name != "" {
+			list = append(list, upload{name, b})
 		}
-		return name, b, nil
 	}
+	if len(list) == 0 {
+		return nil, errNoFile
+	}
+	return list, nil
 }
 
-func (w *web) uploadFile(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+// uploadFiles guarda lo subido. Si alguno no vale, guarda los demás y dice
+// cuáles faltan y por qué.
+func (w *web) uploadFiles(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
 		notFound(rw)
 		return
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, maxFile+1<<20)
-	name, raw, err := readUpload(r)
-	if err == nil {
-		_, err = w.svc.addFile(r.Context(), who.User, id, name, raw)
-	}
+	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+1<<20)
+	list, err := readUploads(r)
 	var fe fileErr
+	var failed []string
+	for i := 0; err == nil && i < len(list); i++ {
+		u := list[i]
+		list[i].raw = nil // ya guardado, no hace falta en memoria
+		_, err = w.svc.addFile(r.Context(), who.User, id, u.name, u.raw)
+		if errors.As(err, &fe) && len(list) > 1 {
+			failed = append(failed, "«"+oneLine(u.name)+"»: "+fe.Error())
+			err = nil
+		}
+	}
 	switch {
 	case errors.Is(err, errNotFound):
 		notFound(rw)
@@ -706,6 +730,11 @@ func (w *web) uploadFile(rw http.ResponseWriter, r *http.Request, who app.Identi
 		w.renderDoc(rw, r, who, id, fe.Error())
 	case err != nil:
 		w.fail(rw, "subir", err)
+	case len(failed) > 0:
+		w.renderDoc(rw, r, who, id, fmt.Sprintf("Guardados %d de %d. No se ha podido con %s",
+			len(list)-len(failed), len(list), strings.Join(failed, " ")))
+	case len(list) > 1:
+		http.Redirect(rw, r, fmt.Sprintf("/doc/%d?ok=archivos#archivos", id), http.StatusSeeOther)
 	default:
 		http.Redirect(rw, r, fmt.Sprintf("/doc/%d?ok=archivo#archivos", id), http.StatusSeeOther)
 	}

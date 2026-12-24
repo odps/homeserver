@@ -83,8 +83,9 @@
   {{end}}
   {{if lt (len .Files) 10}}
   <form class="upload" method="post" action="{{.Base}}/doc/{{$d.ID}}/archivo" enctype="multipart/form-data">
-    <label class="field">Añadir un archivo <input type="file" name="archivo" accept="image/*,application/pdf" required></label>
-    <p class="help">PDF, JPEG, PNG o WebP, hasta 15 MB (las fotos, hasta 24 megapíxeles). Las fotos se guardan sin los datos ocultos (lugar, móvil, hora).</p>
+    <label class="field">Añadir archivos <input type="file" name="archivo" accept="image/*,application/pdf" multiple></label>
+    <label class="field">O hacer una foto <input type="file" name="archivo" accept="image/*" capture="environment"></label>
+    <p class="help">PDF, JPEG, PNG o WebP, hasta 15 MB cada uno y 20 MB entre todos (las fotos, hasta 24 megapíxeles). Las fotos se guardan sin los datos ocultos (lugar, móvil, hora).</p>
     <p class="actions"><button class="btn primary">Subir</button></p>
   </form>
   {{else}}

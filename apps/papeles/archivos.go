@@ -29,6 +29,7 @@ import (
 
 const (
 	maxFile     = 15 << 20 // por archivo
+	maxUpload   = 20 << 20 // entre todos los de una subida (max_upload_mb en apps.json)
 	maxDocFiles = 10       // por documento
 	maxFileName = 120
 )
@@ -44,7 +45,9 @@ type fileErr string
 func (e fileErr) Error() string { return string(e) }
 
 var (
+	errNoFile    = fileErr("Elige un archivo.")
 	errTooBig    = fileErr("El archivo pasa de 15 MB.")
+	errTooBigAll = fileErr("Entre todos pasan de 20 MB: súbelos en varias veces.")
 	errFileType  = fileErr("Solo se admiten PDF y fotos en JPEG, PNG o WebP.")
 	errHEIC      = fileErr("Las fotos HEIC (las del iPhone) no se admiten: cámbialas a JPEG en Ajustes > Cámara > Formatos > «Más compatible», o sube una captura.")
 	errEmptyFile = fileErr("El archivo está vacío.")
