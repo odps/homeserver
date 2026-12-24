@@ -4,7 +4,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 - **Go**: un proceso por app, binarios estáticos (`CGO_ENABLED=0`).
 - **PostgreSQL**: una sola base de datos, con un schema y un rol por app.
-- **Despliegue pull**: cada push a `main` pasa los tests y publica una Release. El updater del servidor la descarga, verifica el checksum, hace un `pg_dump`, cambia de versión y comprueba `/health`; si falla, vuelve a la versión anterior.
+- **Despliegue pull**: cada push a `main` pasa los tests y deja una Release en borrador, que no se despliega hasta que una persona la publica (`gh release edit <tag> --draft=false --latest`; el comando exacto sale en el resumen del CI). El updater del servidor descarga la última publicada, verifica el checksum, hace un `pg_dump`, cambia de versión y comprueba `/health`; si falla, vuelve a la versión anterior.
 
 ## Estructura
 
@@ -27,7 +27,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 1. Copiar `apps/hola` a `apps/<nombre>` (minúsculas, números y `_`).
 2. Añadirla a `deploy/apps.json` con un puerto libre (8101, 8102…).
-3. Push a `main`. El updater crea su rol, su schema y su servicio runit.
+3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 
 Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. Con `max_upload_mb` en `apps.json`, la pasarela admite subidas más grandes y da plazos largos a esa app.
 

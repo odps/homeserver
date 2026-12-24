@@ -37,7 +37,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      # Los binarios del móvil: que un cambio que no compila para Android se vea
+      # aquí (también en las pull requests) y no al hacer la release.
+      - run: bash deploy/build.sh --comprobar android/arm64
       - run: go test -race ./...
+      - run: bash .github/scripts/podar-releases_test.sh
       # Falla si el código usa una dependencia con una vulnerabilidad conocida.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
@@ -59,13 +63,26 @@ jobs:
         # Empieza por fecha y hora para que se ordene solo; el updater lo usa.
         run: echo "tag=v$(date -u +%Y%m%d.%H%M%S)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - run: bash deploy/build.sh "${{ steps.tag.outputs.tag }}"
-      - name: Publicar release
+      # En borrador: el updater del móvil consulta /releases/latest, que nunca
+      # devuelve borradores, así que no se despliega nada hasta que una persona
+      # lo publica. El tag de git se crea entonces, sobre el commit de --target.
+      - name: Crear release en borrador
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" \
-            --notes "$(git log -1 --format='%s%n%n%b')"
-          # Conserva las 10 releases más recientes.
-          gh release list --limit 100 --json tagName --jq '.[10:][].tagName' |
-            xargs -r -n1 gh release delete --yes --cleanup-tag
+          # Si falla una subida, gh deja el borrador a medias: se borra para que
+          # nadie lo publique incompleto.
+          gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "$(git log -1 --format='%s%n%n%b')" ||
+            { gh release delete "$TAG" --yes || true; exit 1; }
+          {
+            echo "Borrador \`$TAG\` listo. Para desplegarlo en el móvil:"
+            echo '```'
+            echo "gh release edit $TAG --draft=false --latest --repo $GITHUB_REPOSITORY"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Podar releases viejas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/podar-releases.sh
