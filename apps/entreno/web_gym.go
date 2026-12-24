@@ -112,7 +112,7 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 
 func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	d := pageData{Name: who.Name, Tab: "gimnasio", Script: true, Gym: &gymView{}}
+	d := pageData{Name: who.Name, User: who.User, Tab: "gimnasio", Script: true, Gym: &gymView{}}
 	if r.URL.Query().Get("error") == "serie" {
 		d.Error = "Revisa la serie: los números no son válidos."
 	}

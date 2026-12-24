@@ -70,6 +70,7 @@ type pageData struct {
 	Tab      string // inicio, gimnasio, rutinas, ejercicios, cuerpo, comida, apuntar, importar
 	Title    string // título de la página si no basta con la pestaña (Cardio)
 	Script   bool   // carga gimnasio.js (con su CSP)
+	User     string // solo en el modo gimnasio: de quién es la cola sin conexión
 	Flash    string
 	Error    string
 	Today    string // AAAA-MM-DD

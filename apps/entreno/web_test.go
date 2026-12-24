@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -150,7 +151,7 @@ func TestWebRender(t *testing.T) {
 		{"detectar-vacio", "detectar.html", pageData{Tab: "rutinas"}},
 		{"rutina-nueva", "rutina.html", pageData{Tab: "rutinas", Form: &newForm, Groups: groups}},
 		{"rutina-editar", "rutina.html", pageData{Tab: "rutinas", Form: &editForm, Groups: groups, Error: "Ponle un nombre a la rutina."}},
-		{"gimnasio", "gimnasio.html", pageData{Tab: "gimnasio", Script: true, Gym: gym}},
+		{"gimnasio", "gimnasio.html", pageData{Tab: "gimnasio", User: "olga", Script: true, Gym: gym}},
 		{"gimnasio-elegida", "gimnasio.html", pageData{Tab: "gimnasio", Script: true, Error: "Revisa la serie: los números no son válidos.",
 			Gym: &gymView{RoutineID: 6, Name: "Pierna", Chosen: true, Others: gym.Others[:1], Items: gym.Items[2:]}}},
 		{"gimnasio-vacio", "gimnasio.html", pageData{Tab: "gimnasio", Script: true, Gym: &gymView{Empty: true}}},
@@ -190,7 +191,7 @@ func TestWebRender(t *testing.T) {
 		"detectar-vacio":     {"No encuentro rutinas"},
 		"rutina-nueva":       {"Nueva rutina", `action="/entreno/rutina/0"`, `name="filas" value="3"`, `value="1"`, "domingo", "Guardar y añadir filas"},
 		"rutina-editar":      {`name="filas" value="6"`, `value="bench_press" selected`, `value="u7" selected`, `name="quitar_2"`, "Sí, borrar la rutina", `name="dia" value="1" checked`, `name="dia" value="4" checked`, "Ponle un nombre"},
-		"gimnasio":           {"Hoy toca", "La última vez", "mar 27 oct: 2×8 · 60 kg · RIR 2", "<strong>3×6 · 55 kg · RIR 2</strong>", `advice stalled`, "Estancado.", "2 min 30 s", "6 reps · 55 kg · RIR 2", `name="reps" value="6"`, `name="seg" value="30"`, `data-api="/entreno/api/serie"`, `id="ex-bench_press"`, `data-rest="150"`, "+15 s", "Saltar", "Sesión libre", `aria-current="true"`},
+		"gimnasio":           {"Hoy toca", "La última vez", "mar 27 oct: 2×8 · 60 kg · RIR 2", "<strong>3×6 · 55 kg · RIR 2</strong>", `advice stalled`, "Estancado.", "2 min 30 s", "6 reps · 55 kg · RIR 2", `name="reps" value="6"`, `name="seg" value="30"`, `data-api="/entreno/api/serie" data-user="olga"`, `id="ex-bench_press"`, `data-rest="150"`, "+15 s", "Saltar", "Sesión libre", `aria-current="true"`},
 		"gimnasio-elegida":   {"Rutina", "2026-10-27: 2×20 m · 22 kg", "25 m · 22 kg", "Revisa la serie"},
 		"gimnasio-vacio":     {"Aún no tienes rutinas", "/rutinas/detectar", "/apuntar"},
 	}
@@ -789,5 +790,17 @@ func TestWebGym(t *testing.T) {
 	}
 	if sets := todaySets("bench_press"); len(sets) != 2 {
 		t.Fatalf("se han colado series: %+v", sets)
+	}
+}
+
+// Las series que quedan pendientes sin conexión son de cada cuenta: no se apuntan
+// en la de quien entre después en el mismo móvil (testdata/cola_prueba.mjs).
+func TestQueuePerAccount(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/cola_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

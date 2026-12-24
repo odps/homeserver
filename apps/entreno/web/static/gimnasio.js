@@ -8,7 +8,9 @@
   var raiz = document.querySelector(".gym[data-api]");
   if (!raiz || !window.fetch || !window.JSON) return;
   var API = raiz.getAttribute("data-api");
-  var COLA = "entreno-cola";
+  // La cola es de cada cuenta: en un móvil compartido, lo que dejó pendiente una
+  // persona no se apunta en el entreno de la que entra después.
+  var COLA = "entreno-cola:" + (raiz.getAttribute("data-user") || "");
   var MAX_COLA = 200;
 
   function $(id) { return document.getElementById(id); }
@@ -16,6 +18,13 @@
   // ---- Cola sin conexión (localStorage; en memoria si no se puede) ----
 
   var enMemoria = [];
+
+  // La cola de antes no decía de quién era: se queda con ella quien abre primero.
+  try {
+    var vieja = JSON.parse(localStorage.getItem("entreno-cola") || "[]");
+    if (Array.isArray(vieja) && vieja.length) localStorage.setItem(COLA, JSON.stringify(vieja.concat(leerCola())));
+    localStorage.removeItem("entreno-cola");
+  } catch (e) { /* sin almacenamiento */ }
 
   function leerCola() {
     try {

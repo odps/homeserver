@@ -31,7 +31,7 @@
 </nav>
 {{end}}
 
-<div class="gym" data-api="{{.Base}}/api/serie">
+<div class="gym" data-api="{{.Base}}/api/serie" data-user="{{.User}}">
   {{range $g.Items}}{{$it := .}}
   <article class="ex gym-ex{{if .Stalled}} stalled{{end}}" id="ex-{{.Key}}" data-key="{{.Key}}" data-rest="{{.RestSec}}" data-name="{{.Name}}">
     <header class="ex-head">
