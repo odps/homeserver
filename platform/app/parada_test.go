@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -9,6 +11,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // runit mata a los 7 s: entre todo hay que acabar antes, con algo de margen.
@@ -96,6 +100,55 @@ func TestDrain(t *testing.T) {
 	}
 	if a := <-got; a.err == nil {
 		t.Fatalf("la cortada parece completa: %+v", a)
+	}
+}
+
+// run sale a tiempo aunque una tarea de fondo tenga una conexión en uso: no espera
+// a que la devuelva (closePool, y no pool.Close).
+func TestRunDoesNotWaitForJobs(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("sin TEST_DATABASE_URL")
+	}
+	t.Setenv("DATABASE_URL", dsn)
+	t.Setenv("HS_PROXY_KEY_FILE", "")
+	t.Setenv(envDev, "1")
+	old := proxyKey
+	defer func() { proxyKey = old }()
+
+	ctx := context.Background()
+	admin, err := Connect(ctx, dsn, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := fmt.Sprintf("test_parada_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+
+	var job *pgxpool.Conn
+	fin := errors.New("fin")
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- run(App{Name: schema, Setup: func(e *Env) (err error) {
+			if job, err = e.DB.Acquire(ctx); err != nil {
+				return err
+			}
+			return fin
+		}}, slog.New(slog.DiscardHandler))
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, fin) {
+			t.Fatal(err)
+		}
+		t.Logf("ha salido en %v", time.Since(start))
+		job.Release()
+	case <-time.After(10 * time.Second):
+		t.Fatal("run espera a la conexión de la tarea")
 	}
 }
 
