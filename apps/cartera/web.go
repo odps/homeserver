@@ -245,7 +245,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", csp)
 	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Referrer-Policy", "no-referrer")
+	rw.Header().Set("Referrer-Policy", "same-origin")
 	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
 		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}

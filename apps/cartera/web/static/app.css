@@ -6,8 +6,8 @@
    JavaScript. */
 
 :root {
-  --paper: #f3f2ee; --card: #fbfaf7; --ink: #14161a; --ink-2: #43474e; --muted: #686c73;
-  --rule: #d6d5cf; --rule-soft: #e6e4de; --accent: #2b5c86; --accent-ink: #fff; --accent-soft: #dce7f1;
+  --paper: #f3f2ee; --card: #fbfaf7; --ink: #14161a; --ink-2: #43474e; --muted: #62656c;
+  --field: #87898d; --rule: #d6d5cf; --rule-soft: #e6e4de; --accent: #2b5c86; --accent-ink: #fff; --accent-soft: #dce7f1;
   --up: #1d7a46; --up-soft: #e0f0e6; --down: #b42318; --down-soft: #fbe6e3; --warn: #9a5a07; --warn-soft: #f8ead3;
   --danger: #b42318; --danger-soft: #fbe6e3;
   --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
@@ -19,7 +19,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #0f1113; --card: #181b1e; --ink: #eef0f2; --ink-2: #c4c8ce; --muted: #959aa1;
-    --rule: #30343a; --rule-soft: #22262a; --accent: #8cc0ec; --accent-ink: #08131d; --accent-soft: #15232f;
+    --field: #656970; --rule: #30343a; --rule-soft: #22262a; --accent: #8cc0ec; --accent-ink: #08131d; --accent-soft: #15232f;
     --up: #6fd49a; --up-soft: #13261b; --down: #ff8a7a; --down-soft: #331a16; --warn: #f2b45c; --warn-soft: #33250f;
     --danger: #ff8a7a; --danger-soft: #331a16;
   }
@@ -100,16 +100,20 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: var(--gutter)
 .panel > .field:first-child, .panel > form > .field:first-child { margin-top: 0; }
 .field > input, .field > select, .field > textarea { flex: 1 1 100%; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); column-gap: .8rem; }
-input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea {
-  font: 400 1rem/1.3 var(--sans); width: 100%; min-width: 0; min-height: var(--tap); padding: .6rem .8rem; border-radius: 10px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); transition: border-color .2s, box-shadow .2s;
+/* :where no suma peso: si no, esta regla ganaría al foco y a los tamaños propios de cada campo */
+input:where(:not([type=checkbox], [type=radio], [type=hidden])), select, textarea {
+  font: 400 1rem/1.3 var(--sans); width: 100%; min-width: 0; min-height: var(--tap); padding: .6rem .8rem; border-radius: 10px; border: 1px solid var(--field); background: var(--paper); color: var(--ink); transition: border-color .2s, box-shadow .2s;
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
-::placeholder { color: var(--muted); opacity: .8; }
+::placeholder { color: var(--muted); opacity: 1; }
 .panel .help { margin: .9rem 0 0; }
 .choice { border: 0; margin: 1.1rem 0 0; padding: 0; display: grid; gap: .5rem; }
 .choice label, .check-line { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; font-size: .92rem; min-height: var(--tap); }
 .check-line { margin-top: .8rem; }
+/* Sin nota al lado, la casilla no se separa de su texto aunque este ocupe dos líneas */
+.choice label:has(> [type=checkbox]):not(:has(.help)), .check-line:not(:has(.help)) { flex-wrap: nowrap; }
+.choice input, .check-line input { flex: none; }
 .fold > summary { cursor: pointer; font-weight: 650; min-height: var(--tap); display: flex; align-items: center; color: var(--accent); }
 .fold[open] > summary { margin-bottom: .6rem; }
 .panel.fold { padding-block: .6rem; }
@@ -213,17 +217,20 @@ input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accen
 
 .foot { padding-top: 3rem; padding-bottom: calc(2.5rem + var(--tabbar)); color: var(--muted); font-size: .8rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; }
 .foot p { margin: 0; }
-.ver { font-family: var(--mono); opacity: .8; }
+.ver { font-family: var(--mono); }
 
 /* Móvil: pestañas abajo, al alcance del pulgar */
 @media (max-width: 47.99rem) {
   :root { --tabbar: calc(3.9rem + env(safe-area-inset-bottom)); }
   html { scroll-padding-top: 4.5rem; }
+  /* Cada pestaña ocupa lo que pide su nombre: a partes iguales no caben los más
+     largos en un móvil de 360 px. */
+  .tabs a { flex: 1 1 auto; }
   /* backdrop-filter haría de la barra el contenedor de las pestañas fijas */
   .bar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); }
   .bar-in { padding-block: .35rem; }
-  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 0 0 env(safe-area-inset-bottom); border-radius: 0; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--rule); }
-  .tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.9rem; padding: .3rem 0; border-radius: 0; font-size: .64rem; letter-spacing: 0; color: var(--muted); min-width: 0; }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 0; padding: 0 0 env(safe-area-inset-bottom); border-radius: 0; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--rule); }
+  .tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.9rem; padding: .3rem 0; border-radius: 0; font-size: .7rem; letter-spacing: 0; color: var(--muted); min-width: 0; }
   .tabs span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .tabs svg { display: block; }
   .tabs a[aria-current] { background: none; box-shadow: none; color: var(--accent); font-weight: 700; }
@@ -242,3 +249,24 @@ input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accen
   .row-link, .row-body { padding-inline: .8rem; }
   .stats { grid-template-columns: 1fr; }
 }
+
+/* cuenta:inicio — menú de cuenta de la barra, sin JavaScript e idéntico en las
+   12 apps (lo comprueba apps/agenda/familia_web_test.go). La fase 2 lo sacará a
+   la hoja común: hasta entonces, un cambio va en las 12. */
+.bar-in > .brand { margin-right: auto; }
+.cuenta { position: relative; flex: none; margin-right: -.6rem; }
+.cuenta > summary { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--ink-2); cursor: pointer; list-style: none; }
+.cuenta > summary::-webkit-details-marker { display: none; }
+.cuenta > summary:hover, .cuenta[open] > summary { background: var(--rule-soft); color: var(--ink); }
+.cuenta > summary svg { width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* Tocar fuera lo cierra: es una capa invisible del propio summary. Dentro de un
+   backdrop-filter no pasaría de la barra, así que se quita mientras está abierto. */
+.bar:has(.cuenta[open]) { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); }
+.cuenta[open] > summary::before { content: ""; position: fixed; inset: 0; cursor: default; }
+.cuenta-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1; width: max-content; min-width: 12rem; max-width: min(18rem, 100vw - 2rem); padding: .35rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 12px 32px -12px rgb(0 0 0 / .45); }
+.cuenta-quien { margin: 0 0 .3rem; padding: .5rem .8rem .6rem; border-bottom: 1px solid var(--rule-soft); color: var(--muted); font: 500 .85rem/1.35 var(--sans); overflow-wrap: anywhere; }
+.cuenta-menu form { margin: 0; }
+.cuenta-menu a, .cuenta-menu button { display: flex; align-items: center; width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .8rem; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 550 .95rem/1.2 var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
+.cuenta-menu a:hover, .cuenta-menu button:hover { background: var(--rule-soft); }
+@media print { .cuenta { display: none; } }
+/* cuenta:fin */

@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f3f2ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>{{with .Title}}{{.}} · {{end}}Gastos</title>
 <link rel="stylesheet" href="{{.Base}}/static/app.css">
 <link rel="icon" href="{{.Base}}/static/icon.svg" type="image/svg+xml">
@@ -22,6 +22,16 @@
       <a href="{{.Base}}/suscripciones"{{if eq .Tab "suscripciones"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11a7.5 7.5 0 0 1 13-4.5l2 2"/><path d="M19.5 4v4.5H15"/><path d="M19.5 13a7.5 7.5 0 0 1-13 4.5l-2-2"/><path d="M4.5 20v-4.5H9"/></svg><span>Suscripciones</span></a>
       <a href="{{.Base}}/categorias"{{if eq .Tab "categorias"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3-8.7 8.7z"/><circle cx="8.3" cy="8.3" r="1.6"/></svg><span>Categorías</span></a>
     </nav>
+    {{/* cuenta:inicio — idéntico en las 12 apps (ver el bloque de app.css). _cuenta y _logout son de la pasarela. */}}
+    <details class="cuenta">
+      <summary aria-label="Cuenta{{with .Name}} de {{.}}{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="9.8" r="3.1"/><path d="M5.9 18.8c1.1-2.7 3.4-4.1 6.1-4.1s5 1.4 6.1 4.1"/></svg></summary>
+      <div class="cuenta-menu">
+        {{with .Name}}<p class="cuenta-quien">{{.}}</p>{{end}}
+        <a href="{{.Base}}/_cuenta">Mi cuenta</a>
+        <form method="post" action="{{.Base}}/_logout"><button type="submit">Salir</button></form>
+      </div>
+    </details>
+    {{/* cuenta:fin */}}
   </div>
 </header>
 <main id="contenido">

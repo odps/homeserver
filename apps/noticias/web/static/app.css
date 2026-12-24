@@ -3,9 +3,9 @@
    un solo color de acento y casi ningún adorno. Sin JavaScript. */
 
 :root {
-  --paper: #f4f1ea; --card: #fbf9f4; --ink: #15130f; --ink-2: #4a463f; --muted: #8a8478;
-  --rule: #dcd6ca; --rule-soft: #e9e4da; --accent: #c2410c; --accent-ink: #fff; --accent-soft: #f6e3d6;
-  --ok: #2e7d4f; --warn: #b45309;
+  --paper: #f4f1ea; --card: #fbf9f4; --ink: #15130f; --ink-2: #4a463f; --muted: #6a655c;
+  --field: #8e887c; --rule: #dcd6ca; --rule-soft: #e9e4da; --accent: #b53c0b; --accent-ink: #fff; --accent-soft: #f6e3d6;
+  --ok: #2d7b4e; --warn: #a34a08;
   --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
@@ -15,7 +15,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #11100f; --card: #191816; --ink: #f1ece3; --ink-2: #c9c2b6; --muted: #8f897e;
-    --rule: #2c2a26; --rule-soft: #222120; --accent: #fb7a3c; --accent-ink: #1a0d05; --accent-soft: #2e1a10;
+    --field: #6a665d; --rule: #2c2a26; --rule-soft: #222120; --accent: #fb7a3c; --accent-ink: #1a0d05; --accent-soft: #2e1a10;
     --ok: #6fcf97; --warn: #f0b35a;
   }
 }
@@ -31,7 +31,7 @@ a { color: inherit; }
 
 /* Barra superior */
 .bar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--paper) 86%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--rule-soft); }
-.bar-in { max-width: var(--w); margin: 0 auto; padding: .8rem var(--gutter); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.bar-in { max-width: var(--w); margin: 0 auto; padding: .7rem var(--gutter); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; font: 700 1.15rem/1 var(--serif); text-decoration: none; letter-spacing: -.01em; }
 .mark { width: .8rem; height: .8rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .tabs { display: flex; gap: .2rem; background: var(--rule-soft); padding: .22rem; border-radius: 999px; }
@@ -113,14 +113,14 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: var(--gutter)
 .panel-head p { margin: 0; color: var(--muted); font-size: .9rem; max-width: 44rem; }
 .panel .label { margin-top: 1.6rem; }
 .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); gap: .6rem; }
-.chip { position: relative; display: grid; gap: .2rem; padding: .85rem 1rem .85rem 2.6rem; border: 1px solid var(--rule); border-radius: 12px; cursor: pointer; background: var(--paper); transition: border-color .2s, background .2s, transform .2s var(--ease); }
+.chip { position: relative; display: grid; align-content: start; gap: .2rem; padding: .85rem 1rem .85rem 2.6rem; border: 1px solid var(--rule); border-radius: 12px; cursor: pointer; background: var(--paper); transition: border-color .2s, background .2s, transform .2s var(--ease); }
 .chip:hover { border-color: var(--ink-2); transform: translateY(-1px); }
 .chip input { position: absolute; opacity: 0; pointer-events: none; }
-.chip::before { content: ""; position: absolute; left: 1rem; top: 1.02rem; width: 1rem; height: 1rem; border-radius: 50%; border: 1.5px solid var(--rule); background: var(--card); transition: all .2s var(--ease); }
+.chip::before { content: ""; position: absolute; left: 1rem; top: 1.02rem; width: 1rem; height: 1rem; border-radius: 50%; border: 1.5px solid var(--field); background: var(--card); transition: all .2s var(--ease); }
 .chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .chip:has(input:checked)::before { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--card); }
 .chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.chip.fixed { cursor: default; opacity: .75; }
+.chip.fixed { cursor: default; background: none; }
 .chip.fixed::before { background: var(--ink-2); border-color: var(--ink-2); box-shadow: inset 0 0 0 3px var(--card); }
 .chip-name { font-weight: 600; font-size: .95rem; }
 .chip-hint { font-size: .76rem; color: var(--muted); line-height: 1.35; }
@@ -128,8 +128,9 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: var(--gutter)
 .field { display: grid; gap: .35rem; font-size: .82rem; font-weight: 600; color: var(--ink-2); margin-top: 1.2rem; }
 .help { font-weight: 400; color: var(--muted); }
 input[type=text], input[type=url], input[type=time], input[type=number], input:not([type]) {
-  font: 400 .95rem/1.3 var(--sans); width: 100%; padding: .7rem .85rem; border-radius: 10px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); transition: border-color .2s, box-shadow .2s;
+  font: 400 .95rem/1.3 var(--sans); width: 100%; padding: .7rem .85rem; border-radius: 10px; border: 1px solid var(--field); background: var(--paper); color: var(--ink); transition: border-color .2s, box-shadow .2s;
 }
+::placeholder { color: var(--muted); opacity: 1; }
 input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0 1rem; }
 .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0 1rem; }
@@ -145,7 +146,7 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
 
 /* Interruptores */
 .switch { display: grid; grid-template-columns: 2.6rem 1fr auto; align-items: center; gap: .8rem; padding: .7rem 0; border-bottom: 1px solid var(--rule-soft); cursor: pointer; }
-.switch input { appearance: none; -webkit-appearance: none; margin: 0; width: 2.4rem; height: 1.4rem; border-radius: 999px; background: var(--rule); position: relative; cursor: pointer; transition: background .2s var(--ease); }
+.switch input { appearance: none; -webkit-appearance: none; margin: 0; width: 2.4rem; height: 1.4rem; border-radius: 999px; background: var(--field); position: relative; cursor: pointer; transition: background .2s var(--ease); }
 .switch input::after { content: ""; position: absolute; top: .17rem; left: .17rem; width: 1.06rem; height: 1.06rem; border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .25); transition: transform .25s var(--ease); }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(1rem); }
@@ -181,7 +182,7 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
 .ver { font-family: var(--mono); }
 
 @media (max-width: 40rem) {
-  .bar-in { padding-block: .6rem; }
+  .bar-in { padding-block: .22rem; }
   .tabs a { padding: .36rem .65rem; }
   .toc { top: 3.2rem; }
   .story, .ranked li { grid-template-columns: 2rem 1fr; }
@@ -193,9 +194,35 @@ input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px 
   .chip-hint { font-size: .7rem; }
 }
 
+/* Marca, pestañas y cuenta en una fila, también en los móviles más estrechos */
+@media (max-width: 26rem) { .bar-in { gap: .5rem; } }
+@media (max-width: 24rem) { .mark { display: none; } .tabs a { padding-inline: .5rem; } }
+@media (max-width: 21.5rem) { .tabs a { padding-inline: .35rem; font-size: .8rem; } }
+
 /* Resumen del día por bloques */
 .brief-block + .brief-block { margin-top: 1.1rem; padding-top: 1.1rem; border-top: 1px solid var(--rule-soft); }
 .brief-block h3 { margin: 0 0 .45rem; font: 650 .8rem/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
 .brief-block ul { margin: 0; padding-left: 1.1rem; }
 .brief-block li { font: 400 clamp(1.02rem, 2vw, 1.18rem)/1.5 var(--serif); color: var(--ink); text-wrap: pretty; }
 .brief-block li + li { margin-top: .4rem; }
+
+/* cuenta:inicio — menú de cuenta de la barra, sin JavaScript e idéntico en las
+   12 apps (lo comprueba apps/agenda/familia_web_test.go). La fase 2 lo sacará a
+   la hoja común: hasta entonces, un cambio va en las 12. */
+.bar-in > .brand { margin-right: auto; }
+.cuenta { position: relative; flex: none; margin-right: -.6rem; }
+.cuenta > summary { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--ink-2); cursor: pointer; list-style: none; }
+.cuenta > summary::-webkit-details-marker { display: none; }
+.cuenta > summary:hover, .cuenta[open] > summary { background: var(--rule-soft); color: var(--ink); }
+.cuenta > summary svg { width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* Tocar fuera lo cierra: es una capa invisible del propio summary. Dentro de un
+   backdrop-filter no pasaría de la barra, así que se quita mientras está abierto. */
+.bar:has(.cuenta[open]) { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); }
+.cuenta[open] > summary::before { content: ""; position: fixed; inset: 0; cursor: default; }
+.cuenta-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1; width: max-content; min-width: 12rem; max-width: min(18rem, 100vw - 2rem); padding: .35rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 12px 32px -12px rgb(0 0 0 / .45); }
+.cuenta-quien { margin: 0 0 .3rem; padding: .5rem .8rem .6rem; border-bottom: 1px solid var(--rule-soft); color: var(--muted); font: 500 .85rem/1.35 var(--sans); overflow-wrap: anywhere; }
+.cuenta-menu form { margin: 0; }
+.cuenta-menu a, .cuenta-menu button { display: flex; align-items: center; width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .8rem; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 550 .95rem/1.2 var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
+.cuenta-menu a:hover, .cuenta-menu button:hover { background: var(--rule-soft); }
+@media print { .cuenta { display: none; } }
+/* cuenta:fin */

@@ -23,6 +23,16 @@
       <a href="{{.Base}}/correo"{{if eq .Tab "correo"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7 8.2 6 8.2-6"/></svg><span>Correo</span></a>
       <a href="{{.Base}}/ajustes"{{if eq .Tab "ajustes"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg><span>Ajustes</span></a>
     </nav>
+    {{/* cuenta:inicio — idéntico en las 12 apps (ver el bloque de app.css). _cuenta y _logout son de la pasarela. */}}
+    <details class="cuenta">
+      <summary aria-label="Cuenta{{with .Name}} de {{.}}{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="9.8" r="3.1"/><path d="M5.9 18.8c1.1-2.7 3.4-4.1 6.1-4.1s5 1.4 6.1 4.1"/></svg></summary>
+      <div class="cuenta-menu">
+        {{with .Name}}<p class="cuenta-quien">{{.}}</p>{{end}}
+        <a href="{{.Base}}/_cuenta">Mi cuenta</a>
+        <form method="post" action="{{.Base}}/_logout"><button type="submit">Salir</button></form>
+      </div>
+    </details>
+    {{/* cuenta:fin */}}
   </div>
 </header>
 <main id="contenido">
