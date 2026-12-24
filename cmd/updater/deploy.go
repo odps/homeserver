@@ -32,6 +32,9 @@ type manifest struct {
 type appSpec struct {
 	Name string `json:"name"`
 	Port int    `json:"port"`
+	// Hidden: no sale en los lanzadores, pero se despliega y se comprueba como
+	// las demás. Lo usa la pasarela; el updater solo exige que sea un booleano.
+	Hidden bool `json:"hidden,omitempty"`
 	// Kind: "" (Go, de este repo) o "node" (una app de Node.js de otro repo,
 	// Dossier: ver vendor.go y nodeService).
 	Kind   string      `json:"kind,omitempty"`

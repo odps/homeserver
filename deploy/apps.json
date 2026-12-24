@@ -1,6 +1,6 @@
 {
   "apps": [
-    { "name": "hola", "port": 8101, "title": "Hola" },
+    { "name": "hola", "port": 8101, "title": "Hola", "hidden": true },
     { "name": "libros", "port": 8102, "max_upload_mb": 250, "title": "Libros" },
     { "name": "asistente", "port": 8103, "title": "Asistente" },
     { "name": "noticias", "port": 8104, "title": "Noticias" },

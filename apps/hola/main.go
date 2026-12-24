@@ -1,5 +1,7 @@
 // hola es la app de prueba de la plataforma: una tabla, una página y dos tools
-// MCP. Sirve para comprobar el ciclo push → CI → despliegue → vuelta atrás.
+// MCP. Sirve para comprobar el ciclo push → CI → despliegue → vuelta atrás. No
+// sale en los lanzadores («hidden» en deploy/apps.json); los saludos los ven
+// todas las cuentas que tengan la app.
 package main
 
 import (
@@ -7,8 +9,10 @@ import (
 	"embed"
 	"errors"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -46,34 +50,83 @@ type listarOut struct {
 
 func setup(env *app.Env) error {
 	s := store{env.DB}
+	addWeb(env.Mux, s, env.Log)
+	addTools(env.MCP, s)
+	return nil
+}
 
-	env.Mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+// user exige la identidad que pone la pasarela: ninguna ruta responde sin ella.
+func user(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !app.User(r).IsUser() {
+			http.Error(w, "entra desde la pasarela", http.StatusUnauthorized)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// identity exige que el token de la tool actúe en nombre de una persona.
+func identity(req *mcp.CallToolRequest) (app.Identity, error) {
+	if req.Extra != nil {
+		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
+			return who, nil
+		}
+	}
+	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+}
+
+func addWeb(mux *http.ServeMux, s store, log *slog.Logger) {
+	mux.HandleFunc("GET /{$}", user(func(w http.ResponseWriter, r *http.Request) {
 		saludos, err := s.list(r.Context(), 50)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			log.Error("listar", "err", err)
+			http.Error(w, "error interno", http.StatusInternalServerError)
 			return
 		}
 		page.Execute(w, map[string]any{"Version": version.Version, "Saludos": saludos})
-	})
-	env.Mux.HandleFunc("POST /saludos", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.add(r.Context(), strings.TrimSpace(r.FormValue("texto"))); err != nil {
+	}))
+	mux.HandleFunc("POST /saludos", user(func(w http.ResponseWriter, r *http.Request) {
+		texto, err := validTexto(r.FormValue("texto"))
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if _, err := s.add(r.Context(), texto); err != nil {
+			log.Error("guardar", "err", err)
+			http.Error(w, "error interno", http.StatusInternalServerError)
+			return
+		}
 		http.Redirect(w, r, "./", http.StatusSeeOther)
-	})
+	}))
+}
 
-	mcp.AddTool(env.MCP, &mcp.Tool{Name: "hola_saludar", Description: "Guarda un saludo nuevo"},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in saludarIn) (*mcp.CallToolResult, Saludo, error) {
-			texto := strings.TrimSpace(in.Texto)
-			if texto == "" || len([]rune(texto)) > 500 {
-				return nil, Saludo{}, errors.New("el texto debe tener entre 1 y 500 caracteres")
+func validTexto(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || utf8.RuneCountInString(s) > 500 {
+		return "", errors.New("el texto debe tener entre 1 y 500 caracteres")
+	}
+	return s, nil
+}
+
+func addTools(server *mcp.Server, s store) {
+	mcp.AddTool(server, &mcp.Tool{Name: "hola_saludar", Description: "Guarda un saludo nuevo"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in saludarIn) (*mcp.CallToolResult, Saludo, error) {
+			if _, err := identity(req); err != nil {
+				return nil, Saludo{}, err
+			}
+			texto, err := validTexto(in.Texto)
+			if err != nil {
+				return nil, Saludo{}, err
 			}
 			sal, err := s.add(ctx, texto)
 			return nil, sal, err
 		})
-	mcp.AddTool(env.MCP, &mcp.Tool{Name: "hola_listar", Description: "Lista los saludos más recientes"},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in listarIn) (*mcp.CallToolResult, listarOut, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "hola_listar", Description: "Lista los saludos más recientes"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in listarIn) (*mcp.CallToolResult, listarOut, error) {
+			if _, err := identity(req); err != nil {
+				return nil, listarOut{}, err
+			}
 			if in.Limite <= 0 || in.Limite > 200 {
 				in.Limite = 20
 			}
@@ -83,5 +136,4 @@ func setup(env *app.Env) error {
 			}
 			return nil, listarOut{Saludos: saludos}, err
 		})
-	return nil
 }

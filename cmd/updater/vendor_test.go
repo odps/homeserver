@@ -120,6 +120,7 @@ func TestManifestValidation(t *testing.T) {
 		"repo raro":          `{"apps":[{"name":"x","port":8200,"kind":"node","main":"x/s.mjs","vendor":{"repo":"../x","tag":"t","asset":"a.tgz","sha256":"` + sha + `","dir":"x"}}]}`,
 		"main fuera":         `{"apps":[{"name":"x","port":8200,"kind":"node","main":"../../bin/sh","vendor":{"repo":"o/x","tag":"t","asset":"a.tgz","sha256":"` + sha + `","dir":"x"}}]}`,
 		"variable con shell": `{"apps":[{"name":"x","port":8200,"kind":"node","main":"x/s.mjs","env":{"A":"$(rm -rf /)"},"vendor":{"repo":"o/x","tag":"t","asset":"a.tgz","sha256":"` + sha + `","dir":"x"}}]}`,
+		"hidden no booleano": `{"apps":[{"name":"x","port":8200,"hidden":"sí"}]}`,
 		"extensión rara":     `{"apps":[{"name":"x","port":8200,"extensions":["citext; DROP"]}]}`,
 	} {
 		os.MkdirAll(filepath.Join(dir, "releases", "t"), 0o755)
@@ -151,6 +152,10 @@ func TestRepoManifest(t *testing.T) {
 	}
 	var node int
 	for _, a := range m.Apps {
+		// hola es la app de prueba: se despliega, pero no se enseña.
+		if a.Hidden != (a.Name == "hola") {
+			t.Errorf("%s: hidden %v", a.Name, a.Hidden)
+		}
 		if a.Kind == kindNode {
 			node++
 		}
