@@ -1,40 +1,53 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // matcher reconoce el ejercicio de un nombre escrito a mano: por los alias
 // del catálogo y los de la persona («Pressa» → prensa), sin tildes ni
 // mayúsculas, con palabras de más («Incline bench press 30°») y con erratas
 // («Front swuat», «Bsrbell row»).
 type matcher struct {
-	alias map[string]string // nombre plegado → clave
+	user    map[string]string // los de la persona: mandan. Nombre plegado → clave
+	catalog map[string]string // los del catálogo, iguales para todos: no se tocan
 }
 
-func newMatcher(user map[string]string) *matcher {
-	m := &matcher{alias: map[string]string{}}
+// catalogAliases son los nombres de los dos catálogos, plegados. No cambian con
+// el programa en marcha: se montan una vez.
+var catalogAliases = sync.OnceValue(func() map[string]string {
+	alias := map[string]string{}
 	// Primero los de wger que no están en el catálogo propio: los del propio
-	// (y luego los de la persona) mandan si coinciden.
+	// mandan si coinciden.
 	loadExternal()
-	for _, e := range ext.extra {
-		m.alias[fold(e.Name)] = e.Key
-		for _, a := range e.Aliases {
-			m.alias[fold(a)] = e.Key
+	for _, l := range [][]exercise{ext.extra, catalog} {
+		for _, e := range l {
+			alias[fold(e.Name)] = e.Key
+			for _, a := range e.Aliases {
+				alias[fold(a)] = e.Key
+			}
 		}
 	}
-	for _, e := range catalog {
-		m.alias[fold(e.Name)] = e.Key
-		for _, a := range e.Aliases {
-			m.alias[fold(a)] = e.Key
-		}
-	}
-	for a, key := range user { // los de la persona mandan
-		m.alias[fold(a)] = key
+	return alias
+})
+
+func newMatcher(user map[string]string) *matcher {
+	m := &matcher{user: make(map[string]string, len(user)), catalog: catalogAliases()}
+	for a, key := range user {
+		m.user[fold(a)] = key
 	}
 	return m
 }
 
-func (m *matcher) exact(name string) (string, bool) {
-	key, ok := m.alias[fold(name)]
+func (m *matcher) exact(name string) (string, bool) { return m.lookup(fold(name)) }
+
+// lookup busca un nombre ya plegado.
+func (m *matcher) lookup(folded string) (string, bool) {
+	if key, ok := m.user[folded]; ok {
+		return key, true
+	}
+	key, ok := m.catalog[folded]
 	return key, ok
 }
 
@@ -48,7 +61,7 @@ func (m *matcher) resolve(name string) (string, bool) {
 	}
 	for n := len(words); n >= 1; n-- {
 		for i := 0; i+n <= len(words); i++ {
-			if key, ok := m.alias[strings.Join(words[i:i+n], " ")]; ok {
+			if key, ok := m.lookup(strings.Join(words[i:i+n], " ")); ok {
 				return key, true
 			}
 		}
@@ -64,11 +77,18 @@ func (m *matcher) resolve(name string) (string, bool) {
 			if len(cand) > 7 {
 				allowed = 2
 			}
-			for a, key := range m.alias {
-				if abs(len(a)-len(cand)) > allowed {
-					continue
-				}
-				if d := levenshtein(a, cand); d <= allowed && (d < bestD || (d == bestD && key < best)) {
+			for i, aliases := range []map[string]string{m.user, m.catalog} {
+				for a, key := range aliases {
+					if abs(len(a)-len(cand)) > allowed {
+						continue
+					}
+					d := levenshtein(a, cand)
+					if d > allowed || d > bestD || (d == bestD && key >= best) {
+						continue
+					}
+					if _, own := m.user[a]; i == 1 && own {
+						continue // la persona llama así a otro
+					}
 					best, bestD = key, d
 				}
 			}

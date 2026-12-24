@@ -227,6 +227,58 @@ func (s store) history(ctx context.Context, owner, key string, limit int) ([]don
 	})
 }
 
+// pastTimes son las veces anteriores que mira la progresión.
+const pastTimes = 6
+
+// pastFor son, para cada ejercicio de una rutina, sus últimas veces antes de
+// hoy (pastTimes como mucho), de la más reciente a la más antigua. Un ejercicio
+// que se hace en dos rutinas (jalón 3x10 el jueves y 3x8 el sábado) progresa con
+// lo de la suya: si en los últimos seis meses hay sesiones que se parecen a esta
+// rutina (overlap de 0,5 o más) y lo tienen, solo cuentan esas.
+//
+// El parecido sale de las huellas de los ejercicios, sin descifrar las sesiones:
+// 2 × los comunes ≥ los de una más los de la otra menos los comunes.
+func (s store) pastFor(ctx context.Context, owner string, keys []string, today time.Time) (map[string][]done, error) {
+	byToken := map[int64]string{}
+	tokens := []int64{}
+	for _, k := range keys {
+		t := s.exToken(k)
+		if _, ok := byToken[t]; !ok {
+			byToken[t] = k
+			tokens = append(tokens, t)
+		}
+	}
+	rows, _ := s.db.Query(ctx, `WITH mine AS (
+			SELECT e.session_id FROM sessions s JOIN entries e ON e.session_id = s.id
+			WHERE s.owner = $1 AND e.owner = $1 AND s.day >= $4 AND s.day < $3
+			GROUP BY e.session_id
+			HAVING 3 * count(DISTINCT e.ex_token) FILTER (WHERE e.ex_token = ANY($2)) >= cardinality($2::bigint[]) + count(DISTINCT e.ex_token)
+		), past AS (
+			SELECT e.ex_token, e.session_id, s.day, s.started_at, e.position, e.sealed, e.session_id IN (SELECT session_id FROM mine) AS own
+			FROM entries e JOIN sessions s ON s.id = e.session_id
+			WHERE e.owner = $1 AND s.owner = $1 AND e.ex_token = ANY($2) AND s.day < $3
+		), ranked AS (
+			SELECT *, row_number() OVER (PARTITION BY ex_token ORDER BY own DESC, started_at DESC, position) AS n,
+				bool_or(own) OVER (PARTITION BY ex_token) AS any_own
+			FROM past
+		)
+		SELECT ex_token, session_id, day, sealed FROM ranked WHERE n <= $5 AND own = any_own ORDER BY ex_token, n`,
+		owner, tokens, today.Format("2006-01-02"), today.AddDate(0, -6, 0).Format("2006-01-02"), pastTimes)
+	out := map[string][]done{}
+	var tok int64
+	var d done
+	var sealed []byte
+	_, err := pgx.ForEachRow(rows, []any{&tok, &d.SessionID, &d.Day, &sealed}, func() error {
+		d.Entry = exerciseLog{}
+		if err := s.box.OpenJSON(sealEntry, sealed, &d.Entry); err != nil {
+			return err
+		}
+		out[byToken[tok]] = append(out[byToken[tok]], d)
+		return nil
+	})
+	return out, err
+}
+
 // exerciseStat resume un ejercicio de la persona.
 type exerciseStat struct {
 	Key   string    `json:"key"`

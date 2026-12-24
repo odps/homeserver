@@ -40,26 +40,25 @@ type planItem struct {
 }
 
 // plan prepara la rutina para hoy: por ejercicio, lo de la última vez, lo
-// propuesto y lo ya hecho hoy.
+// propuesto y lo ya hecho hoy. Son siempre las mismas consultas, y solo se
+// descifra lo que se usa: con el historial creciendo, el inicio no se frena.
 func (s *service) plan(ctx context.Context, owner string, r routine, now time.Time) ([]planItem, error) {
 	custom, err := s.store.customNames(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
 	today := dayOf(now)
-	var todaySession *session
-	if list, err := s.store.sessions(ctx, owner, today, today, 0); err == nil && len(list) > 0 {
-		todaySession = &list[0]
+	list, err := s.store.sessions(ctx, owner, today, today, 1)
+	if err != nil {
+		return nil, err
 	}
-	// Las sesiones de esta rutina: un ejercicio que se hace en dos rutinas
-	// (jalón 3x10 el jueves y 3x8 el sábado) progresa con lo de la suya.
-	mine := map[int64]bool{}
-	if recent, err := s.store.sessions(ctx, owner, today.AddDate(0, -6, 0), today.AddDate(0, 0, -1), 0); err == nil {
-		for _, x := range recent {
-			if overlap(r, x) >= 0.5 {
-				mine[x.ID] = true
-			}
-		}
+	keys := make([]string, len(r.Items))
+	for i, it := range r.Items {
+		keys[i] = it.Key
+	}
+	pasts, err := s.store.pastFor(ctx, owner, keys, today)
+	if err != nil {
+		return nil, err
 	}
 	var out []planItem
 	for _, it := range r.Items {
@@ -68,30 +67,11 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 		if ok {
 			p.Kind = e.Kind
 		}
-		hist, err := s.store.history(ctx, owner, it.Key, 0)
-		if err != nil {
-			return nil, err
-		}
-		// Lo de hoy no cuenta como «última vez»; mejor lo de esta rutina.
-		var past, ofRoutine []done
-		for _, d := range hist {
-			if d.Day.Before(today) {
-				past = append(past, d)
-				if mine[d.SessionID] {
-					ofRoutine = append(ofRoutine, d)
-				}
-			}
-		}
-		if len(ofRoutine) > 0 {
-			past = ofRoutine
-		}
-		if len(past) > 6 {
-			past = past[:6]
-		}
-		if todaySession != nil {
-			for _, x := range todaySession.Exercises {
-				if x.Key == it.Key {
-					p.DoneToday = append(p.DoneToday, x.Sets...)
+		past := pasts[it.Key]
+		for _, x := range list { // la de hoy, si la hay
+			for _, e := range x.Exercises {
+				if e.Key == it.Key {
+					p.DoneToday = append(p.DoneToday, e.Sets...)
 				}
 			}
 		}

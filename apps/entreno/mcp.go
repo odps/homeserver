@@ -99,8 +99,7 @@ type idIn struct {
 	ID int64 `json:"id"`
 }
 
-func (s *service) views(ctx context.Context, owner string, x session) sessionView {
-	custom, _ := s.store.customNames(ctx, owner)
+func viewOf(x session, custom map[string]string) sessionView {
 	v := sessionView{ID: x.ID, Dia: x.Day.Format("2006-01-02"), Notas: x.Notes, Ejercicios: []exerciseView{}}
 	for _, e := range x.Exercises {
 		v.Ejercicios = append(v.Ejercicios, exView(e, custom))
@@ -151,8 +150,9 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			list, err := svc.store.sessions(ctx, who.User, time.Time{}, svc.clock().AddDate(0, 0, 1), n)
 			out := sessionsOut{Sesiones: []sessionView{}}
+			custom, _ := svc.store.customNames(ctx, who.User)
 			for _, x := range list {
-				out.Sesiones = append(out.Sesiones, svc.views(ctx, who.User, x))
+				out.Sesiones = append(out.Sesiones, viewOf(x, custom))
 			}
 			return nil, out, err
 		})

@@ -16,7 +16,7 @@ import (
 func newTestService(t *testing.T) *service {
 	t.Helper()
 	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
+	pool := oneConn(t, dbtest.Migrated(t, migrations), nil)
 	return &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), imports: newImports(), photos: newPhotoFiles(t.TempDir(), box)}
 }
 

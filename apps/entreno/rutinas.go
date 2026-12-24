@@ -177,8 +177,16 @@ func (s store) deleteRoutine(ctx context.Context, owner string, id int64) error 
 // la siguiente a la última que se hizo (rotación).
 func (s *service) todayRoutine(ctx context.Context, owner string, now time.Time) (routine, bool, error) {
 	list, err := s.store.routines(ctx, owner)
-	if err != nil || len(list) == 0 {
+	if err != nil {
 		return routine{}, false, err
+	}
+	return s.pickToday(ctx, owner, list, now)
+}
+
+// pickToday es todayRoutine con las rutinas ya leídas.
+func (s *service) pickToday(ctx context.Context, owner string, list []routine, now time.Time) (routine, bool, error) {
+	if len(list) == 0 {
+		return routine{}, false, nil
 	}
 	wd := int(now.In(madrid).Weekday())
 	for _, r := range list {

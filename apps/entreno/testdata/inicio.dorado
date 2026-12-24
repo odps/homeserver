@@ -1,0 +1,932 @@
+=== 2026-11-02
+ id="contenido">
+
+
+
+<section class="hero compact">
+  <p class="eyebrow">Entreno</p>
+  <h1 class="date">Últimas sesiones</h1>
+  <div class="hero-meta">
+    <a href="/rutinas">Tus rutinas</a>
+    <a href="/ejercicios">Tus ejercicios</a>
+    <a href="/cuerpo">Tu cuerpo</a>
+    <a href="/cardio">Cardio</a>
+    <a href="/nutricion">Comida</a>
+    <a href="/progreso">Ver progreso</a>
+  </div>
+</section>
+
+
+<section class="card hoy">
+  <h2 class="label">Hoy toca</h2>
+  <p class="hoy-title"><a href="/gimnasio">Empuje</a></p>
+  <p class="hoy-text">4 ejercicios · 3 estancados</p>
+  <ul class="hoy-stall"><li>Press de banca con barra</li><li>Elevaciones laterales con mancuernas</li><li>Dead bug</li></ul>
+  <p class="actions tight"><a class="btn primary big" href="/gimnasio">Ir al gimnasio <span aria-hidden="true">→</span></a></p>
+</section>
+
+
+<div class="toolbar">
+  <div class="quick wide three">
+    <a class="btn primary big" href="/apuntar"><span aria-hidden="true">+</span> Apuntar</a>
+    <a class="btn big" href="/cardio"><span aria-hidden="true">+</span> Cardio</a>
+    <a class="btn big" href="/importar">Importar de WhatsApp</a>
+  </div>
+</div>
+
+
+<a class="card body-card" href="/cuerpo">
+  <span class="label">Cuerpo</span>
+  <span class="stats">
+    <span class="stat"><span class="stat-k">Último peso</span><span class="stat-v tnum">78 kg</span><span class="stat-s">lun 2 nov</span></span>
+    <span class="stat"><span class="stat-k">Media 7 días</span><span class="stat-v tnum">78 kg</span></span>
+    <span class="stat"><span class="stat-k">Esta semana</span><span class="stat-v tnum">&#43;0.3 kg</span></span>
+  </span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<a class="card body-card food-card" href="/nutricion">
+  <span class="label">Comida de hoy</span>
+  <span class="food-line"><span class="tnum"><strong>520</strong> / 2.400 kcal</span> <span class="sep" aria-hidden="true">·</span> <span class="tnum"><strong>12</strong> / 150 g proteína</span></span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<ol class="sessions">
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/152"><span class="session-date">mar 3 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×7 · 22.5 kg · RIR 3 &#43; 1×8 · 22.5 kg · RIR 0 &#43; 1×9 · 22.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×7 · 30 kg · RIR 3 &#43; 1×8 · 30 kg · RIR 0 &#43; 1×9 · 30 kg · RIR 1 &#43; 1×10 · 30 kg · RIR 2</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×7 · 37.5 kg · RIR 3 &#43; 1×8 · 37.5 kg · RIR 0 &#43; 1×9 · 37.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×45 s · RIR 3 &#43; 1×45 s · RIR 0 &#43; 1×45 s · RIR 1 &#43; 1×45 s · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 151</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/151"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×6 · 42.5 kg · RIR 2 &#43; 1×7 · 42.5 kg · RIR 3 &#43; 1×8 · 42.5 kg · RIR 0 &#43; 1×9 · 42.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×6 · 20 kg · RIR 2 &#43; 1×7 · 20 kg · RIR 3 &#43; 1×8 · 20 kg · RIR 0</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×6 · 27.5 kg · RIR 2 &#43; 1×7 · 27.5 kg · RIR 3 &#43; 1×8 · 27.5 kg · RIR 0 &#43; 1×9 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 4×6 · 60 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 150</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">lun 2 nov</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 30 min · 6:00 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/153"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×8 · 25 kg · RIR 2 &#43; 1×9 · 25 kg · RIR 3 &#43; 1×10 · 25 kg · RIR 0</span></li>
+    </ul>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/150"><span class="session-date">sáb 31 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 47.5 kg · RIR 1 &#43; 1×6 · 47.5 kg · RIR 2 &#43; 1×7 · 47.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×10 · 25 kg · RIR 1 &#43; 1×6 · 25 kg · RIR 2 &#43; 1×7 · 25 kg · RIR 3 &#43; 1×8 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 149</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/149"><span class="session-date">jue 29 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×9 · 30 kg · RIR 0 &#43; 1×10 · 30 kg · RIR 1 &#43; 1×6 · 30 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 148</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">mié 28 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 31 min · 6:12 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/148"><span class="session-date">mar 27 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×8 · 20 kg · RIR 3 &#43; 1×9 · 20 kg · RIR 0 &#43; 1×10 · 20 kg · RIR 1 &#43; 1×6 · 20 kg · RIR 2</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×8 · 27.5 kg · RIR 3 &#43; 1×9 · 27.5 kg · RIR 0 &#43; 1×10 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×8 · 35 kg · RIR 3 &#43; 1×9 · 35 kg · RIR 0 &#43; 1×10 · 35 kg · RIR 1 &#43; 1×6 · 35 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 147</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/147"><span class="session-date">dom 25 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×7 · 25 kg · RIR 2 &#43; 1×8 · 25 kg · RIR 3 &#43; 1×9 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×7 · 32.5 kg · RIR 2 &#43; 1×8 · 32.5 kg · RIR 3 &#43; 1×9 · 32.5 kg · RIR 0 &#43; 1×10 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1</span></li>
+    </ul>
+    <p class="notes">nota 146</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/146"><span class="session-date">vie 23 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×6 · 37.5 kg · RIR 1 &#43; 1×7 · 37.5 kg · RIR 2 &#43; 1×8 · 37.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×6 · 45 kg · RIR 1 &#43; 1×7 · 45 kg · RIR 2 &#43; 1×8 · 45 kg · RIR 3 &#43; 1×9 · 45 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×6 · 22.5 kg · RIR 1 &#43; 1×7 · 22.5 kg · RIR 2 &#43; 1×8 · 22.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×35 s · RIR 1 &#43; 1×35 s · RIR 2 &#43; 1×35 s · RIR 3 &#43; 1×35 s · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 145</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">vie 23 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 32 min · 6:24 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/145"><span class="session-date">mié 21 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×10 · 35 kg · RIR 0 &#43; 1×6 · 35 kg · RIR 1 &#43; 1×7 · 35 kg · RIR 2</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×10 · 42.5 kg · RIR 0 &#43; 1×6 · 42.5 kg · RIR 1 &#43; 1×7 · 42.5 kg · RIR 2 &#43; 1×8 · 42.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 144</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/144"><span class="session-date">lun 19 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×9 · 32.5 kg · RIR 3 &#43; 1×10 · 32.5 kg · RIR 0 &#43; 1×6 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×9 · 40 kg · RIR 3 &#43; 1×10 · 40 kg · RIR 0 &#43; 1×6 · 40 kg · RIR 1 &#43; 1×7 · 40 kg · RIR 2</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2</span></li>
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 143</p>
+  </li>
+  
+  
+</ol>
+
+
+
+--- Empuje
+{"hoy":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}],"item":{"key":"bench_press","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-10-27: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×6 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":6,"kg":55,"rir":2},"ultima":{"sesion":148,"dia":"2026-10-27T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}],"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-10-27: 1×8 · 20 kg · RIR 3 + 1×9 · 20 kg · RIR 0 + 1×10 · 20 kg · RIR 1 + 1×6 · 20 kg · RIR 2","series":2,"objetivo":"2×8 · 18 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 20 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":18,"rir":2},"ultima":{"sesion":148,"dia":"2026-10-27T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":8,"kg":20,"rir":3},{"reps":9,"kg":20,"rir":0},{"reps":10,"kg":20,"rir":1},{"reps":6,"kg":20,"rir":2}]}}}
+{"hoy":[{"reps":6,"kg":20,"rir":2},{"reps":7,"kg":20,"rir":3},{"reps":8,"kg":20,"rir":0}],"item":{"key":"dead_bug","sets":3,"min":8,"max":12,"rir":2,"rest":90},"plan":{"key":"dead_bug","ejercicio":"Dead bug","tipo":"reps","ultima_vez":"2026-10-27: 1×8 · 27.5 kg · RIR 3 + 1×9 · 27.5 kg · RIR 0 + 1×10 · 27.5 kg · RIR 1","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 3 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":148,"dia":"2026-10-27T00:00:00Z","ejercicio":{"key":"dead_bug","name":"dead_bug","sets":[{"reps":8,"kg":27.5,"rir":3},{"reps":9,"kg":27.5,"rir":0},{"reps":10,"kg":27.5,"rir":1}]}}}
+{"hoy":[{"reps":6,"kg":27.5,"rir":2},{"reps":7,"kg":27.5,"rir":3},{"reps":8,"kg":27.5,"rir":0},{"reps":9,"kg":27.5,"rir":1}],"item":{"key":"u1","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"u1","ejercicio":"Blorpo en polea","tipo":"reps","ultima_vez":"2026-10-27: 1×8 · 35 kg · RIR 3 + 1×9 · 35 kg · RIR 0 + 1×10 · 35 kg · RIR 1 + 1×6 · 35 kg · RIR 2","series":3,"objetivo":"3×8 · 35 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":35,"rir":2},"ultima":{"sesion":148,"dia":"2026-10-27T00:00:00Z","ejercicio":{"key":"u1","name":"u1","sets":[{"reps":8,"kg":35,"rir":3},{"reps":9,"kg":35,"rir":0},{"reps":10,"kg":35,"rir":1},{"reps":6,"kg":35,"rir":2}]}}}
+--- Pierna
+{"hoy":null,"item":{"key":"back_squat","sets":3,"min":5,"max":7,"rir":2,"rest":90},"plan":{"key":"back_squat","ejercicio":"Sentadilla trasera con barra","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 37.5 kg · RIR 1 + 1×7 · 37.5 kg · RIR 2 + 1×8 · 37.5 kg · RIR 3","series":3,"objetivo":"3×6 · 37.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":6,"kg":37.5,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"back_squat","name":"back_squat","sets":[{"reps":6,"kg":37.5,"rir":1},{"reps":7,"kg":37.5,"rir":2},{"reps":8,"kg":37.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"romanian_deadlift","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"romanian_deadlift","ejercicio":"Peso muerto rumano","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 45 kg · RIR 1 + 1×7 · 45 kg · RIR 2 + 1×8 · 45 kg · RIR 3 + 1×9 · 45 kg · RIR 0","series":3,"objetivo":"3×6 · 45 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":6,"kg":45,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"romanian_deadlift","name":"romanian_deadlift","sets":[{"reps":6,"kg":45,"rir":1},{"reps":7,"kg":45,"rir":2},{"reps":8,"kg":45,"rir":3},{"reps":9,"kg":45,"rir":0}]}}}
+{"hoy":null,"item":{"key":"seated_calf_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"seated_calf_raise","ejercicio":"Elevación de gemelos sentado","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 22.5 kg · RIR 1 + 1×7 · 22.5 kg · RIR 2 + 1×8 · 22.5 kg · RIR 3","series":2,"objetivo":"2×8 · 20 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 22.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":20,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"seated_calf_raise","name":"seated_calf_raise","sets":[{"reps":6,"kg":22.5,"rir":1},{"reps":7,"kg":22.5,"rir":2},{"reps":8,"kg":22.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"hollow_hold","sets":3,"min":30,"max":45,"rir":2,"rest":90},"plan":{"key":"hollow_hold","ejercicio":"Hollow hold","tipo":"time","ultima_vez":"2026-10-23: 1×35 s · RIR 1 + 1×35 s · RIR 2 + 1×35 s · RIR 3 + 1×35 s · RIR 0","series":2,"objetivo":"2×30 s · RIR 2","consejo":"Llevas 3 sesiones sin progresar con sin carga y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"seg":30,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"hollow_hold","name":"hollow_hold","sets":[{"seg":35,"rir":1},{"seg":35,"rir":2},{"seg":35,"rir":3},{"seg":35,"rir":0}]}}}
+--- Tirón
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×8 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"face_pull","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"face_pull","ejercicio":"Face pull","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 25 kg · RIR 1 + 1×6 · 25 kg · RIR 2 + 1×7 · 25 kg · RIR 3 + 1×8 · 25 kg · RIR 0","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 25 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"face_pull","name":"face_pull","sets":[{"reps":10,"kg":25,"rir":1},{"reps":6,"kg":25,"rir":2},{"reps":7,"kg":25,"rir":3},{"reps":8,"kg":25,"rir":0}]}}}
+{"hoy":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}],"item":{"key":"bench_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-10-31: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×8 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":55,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"farmer_carry","sets":3,"min":20,"max":40,"rir":2,"rest":90},"plan":{"key":"farmer_carry","ejercicio":"Paseo del granjero","tipo":"distance","ultima_vez":"2026-10-31: 1×20 m · 26 kg · RIR 1 + 1×20 m · 26 kg · RIR 2 + 1×20 m · 26 kg · RIR 3 + 1×20 m · 26 kg · RIR 0","series":2,"objetivo":"2×20 m · 24 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 26 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"m":20,"kg":24,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"farmer_carry","name":"farmer_carry","sets":[{"m":20,"kg":26,"rir":1},{"m":20,"kg":26,"rir":2},{"m":20,"kg":26,"rir":3},{"m":20,"kg":26,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":12,"max":15,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×12 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":12,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+--- Rara
+{"hoy":null,"item":{"key":"leg_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"leg_press","ejercicio":"Prensa de piernas","tipo":"reps","ultima_vez":"2026-04-06: 1×6 · 27.5 kg · RIR 1 + 1×7 · 27.5 kg · RIR 2 + 1×8 · 27.5 kg · RIR 3","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":46,"dia":"2026-04-06T00:00:00Z","ejercicio":{"key":"leg_press","name":"leg_press","sets":[{"reps":6,"kg":27.5,"rir":1},{"reps":7,"kg":27.5,"rir":2},{"reps":8,"kg":27.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"hip_thrust","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"hip_thrust","ejercicio":"Hip thrust con barra","tipo":"reps","series":3,"objetivo":"3×8 · RIR 2","consejo":"Primera vez: elige una carga con la que llegues a 8–10 repeticiones dejando 2 en reserva.","descanso_s":90},"propuesta":{"reps":8,"rir":2},"ultima":null}
+{"hoy":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}],"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-10-27: 1×8 · 20 kg · RIR 3 + 1×9 · 20 kg · RIR 0 + 1×10 · 20 kg · RIR 1 + 1×6 · 20 kg · RIR 2","series":2,"objetivo":"2×8 · 18 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 20 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":18,"rir":2},"ultima":{"sesion":148,"dia":"2026-10-27T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":8,"kg":20,"rir":3},{"reps":9,"kg":20,"rir":0},{"reps":10,"kg":20,"rir":1},{"reps":6,"kg":20,"rir":2}]}}}
+=== 2026-11-03
+ id="contenido">
+
+
+
+<section class="hero compact">
+  <p class="eyebrow">Entreno</p>
+  <h1 class="date">Últimas sesiones</h1>
+  <div class="hero-meta">
+    <a href="/rutinas">Tus rutinas</a>
+    <a href="/ejercicios">Tus ejercicios</a>
+    <a href="/cuerpo">Tu cuerpo</a>
+    <a href="/cardio">Cardio</a>
+    <a href="/nutricion">Comida</a>
+    <a href="/progreso">Ver progreso</a>
+  </div>
+</section>
+
+
+<section class="card hoy">
+  <h2 class="label">Hoy toca</h2>
+  <p class="hoy-title"><a href="/gimnasio">Pierna</a></p>
+  <p class="hoy-text">4 ejercicios · 2 estancados</p>
+  <ul class="hoy-stall"><li>Elevación de gemelos sentado</li><li>Hollow hold</li></ul>
+  <p class="actions tight"><a class="btn primary big" href="/gimnasio">Ir al gimnasio <span aria-hidden="true">→</span></a></p>
+</section>
+
+
+<div class="toolbar">
+  <div class="quick wide three">
+    <a class="btn primary big" href="/apuntar"><span aria-hidden="true">+</span> Apuntar</a>
+    <a class="btn big" href="/cardio"><span aria-hidden="true">+</span> Cardio</a>
+    <a class="btn big" href="/importar">Importar de WhatsApp</a>
+  </div>
+</div>
+
+
+<a class="card body-card" href="/cuerpo">
+  <span class="label">Cuerpo</span>
+  <span class="stats">
+    <span class="stat"><span class="stat-k">Último peso</span><span class="stat-v tnum">78 kg</span><span class="stat-s">lun 2 nov</span></span>
+    <span class="stat"><span class="stat-k">Media 7 días</span><span class="stat-v tnum">78 kg</span></span>
+    <span class="stat"><span class="stat-k">Esta semana</span><span class="stat-v tnum">&#43;0.3 kg</span></span>
+  </span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<a class="card body-card food-card" href="/nutricion">
+  <span class="label">Comida de hoy</span>
+  <span class="food-line"><span class="tnum"><strong>0</strong> / 2.400 kcal</span> <span class="sep" aria-hidden="true">·</span> <span class="tnum"><strong>0</strong> / 150 g proteína</span></span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<ol class="sessions">
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/152"><span class="session-date">mar 3 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×7 · 22.5 kg · RIR 3 &#43; 1×8 · 22.5 kg · RIR 0 &#43; 1×9 · 22.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×7 · 30 kg · RIR 3 &#43; 1×8 · 30 kg · RIR 0 &#43; 1×9 · 30 kg · RIR 1 &#43; 1×10 · 30 kg · RIR 2</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×7 · 37.5 kg · RIR 3 &#43; 1×8 · 37.5 kg · RIR 0 &#43; 1×9 · 37.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×45 s · RIR 3 &#43; 1×45 s · RIR 0 &#43; 1×45 s · RIR 1 &#43; 1×45 s · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 151</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/151"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×6 · 42.5 kg · RIR 2 &#43; 1×7 · 42.5 kg · RIR 3 &#43; 1×8 · 42.5 kg · RIR 0 &#43; 1×9 · 42.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×6 · 20 kg · RIR 2 &#43; 1×7 · 20 kg · RIR 3 &#43; 1×8 · 20 kg · RIR 0</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×6 · 27.5 kg · RIR 2 &#43; 1×7 · 27.5 kg · RIR 3 &#43; 1×8 · 27.5 kg · RIR 0 &#43; 1×9 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 4×6 · 60 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 150</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">lun 2 nov</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 30 min · 6:00 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/153"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×8 · 25 kg · RIR 2 &#43; 1×9 · 25 kg · RIR 3 &#43; 1×10 · 25 kg · RIR 0</span></li>
+    </ul>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/150"><span class="session-date">sáb 31 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 47.5 kg · RIR 1 &#43; 1×6 · 47.5 kg · RIR 2 &#43; 1×7 · 47.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×10 · 25 kg · RIR 1 &#43; 1×6 · 25 kg · RIR 2 &#43; 1×7 · 25 kg · RIR 3 &#43; 1×8 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 149</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/149"><span class="session-date">jue 29 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×9 · 30 kg · RIR 0 &#43; 1×10 · 30 kg · RIR 1 &#43; 1×6 · 30 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 148</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">mié 28 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 31 min · 6:12 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/148"><span class="session-date">mar 27 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×8 · 20 kg · RIR 3 &#43; 1×9 · 20 kg · RIR 0 &#43; 1×10 · 20 kg · RIR 1 &#43; 1×6 · 20 kg · RIR 2</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×8 · 27.5 kg · RIR 3 &#43; 1×9 · 27.5 kg · RIR 0 &#43; 1×10 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×8 · 35 kg · RIR 3 &#43; 1×9 · 35 kg · RIR 0 &#43; 1×10 · 35 kg · RIR 1 &#43; 1×6 · 35 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 147</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/147"><span class="session-date">dom 25 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×7 · 25 kg · RIR 2 &#43; 1×8 · 25 kg · RIR 3 &#43; 1×9 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×7 · 32.5 kg · RIR 2 &#43; 1×8 · 32.5 kg · RIR 3 &#43; 1×9 · 32.5 kg · RIR 0 &#43; 1×10 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1</span></li>
+    </ul>
+    <p class="notes">nota 146</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/146"><span class="session-date">vie 23 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×6 · 37.5 kg · RIR 1 &#43; 1×7 · 37.5 kg · RIR 2 &#43; 1×8 · 37.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×6 · 45 kg · RIR 1 &#43; 1×7 · 45 kg · RIR 2 &#43; 1×8 · 45 kg · RIR 3 &#43; 1×9 · 45 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×6 · 22.5 kg · RIR 1 &#43; 1×7 · 22.5 kg · RIR 2 &#43; 1×8 · 22.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×35 s · RIR 1 &#43; 1×35 s · RIR 2 &#43; 1×35 s · RIR 3 &#43; 1×35 s · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 145</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">vie 23 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 32 min · 6:24 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/145"><span class="session-date">mié 21 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×10 · 35 kg · RIR 0 &#43; 1×6 · 35 kg · RIR 1 &#43; 1×7 · 35 kg · RIR 2</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×10 · 42.5 kg · RIR 0 &#43; 1×6 · 42.5 kg · RIR 1 &#43; 1×7 · 42.5 kg · RIR 2 &#43; 1×8 · 42.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 144</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/144"><span class="session-date">lun 19 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×9 · 32.5 kg · RIR 3 &#43; 1×10 · 32.5 kg · RIR 0 &#43; 1×6 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×9 · 40 kg · RIR 3 &#43; 1×10 · 40 kg · RIR 0 &#43; 1×6 · 40 kg · RIR 1 &#43; 1×7 · 40 kg · RIR 2</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2</span></li>
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 143</p>
+  </li>
+  
+  
+</ol>
+
+
+
+--- Empuje
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-11-02: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×6 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":6,"kg":55,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"dead_bug","sets":3,"min":8,"max":12,"rir":2,"rest":90},"plan":{"key":"dead_bug","ejercicio":"Dead bug","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 20 kg · RIR 2 + 1×7 · 20 kg · RIR 3 + 1×8 · 20 kg · RIR 0","series":2,"objetivo":"2×8 · 17.5 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 20 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":17.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"dead_bug","name":"dead_bug","sets":[{"reps":6,"kg":20,"rir":2},{"reps":7,"kg":20,"rir":3},{"reps":8,"kg":20,"rir":0}]}}}
+{"hoy":null,"item":{"key":"u1","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"u1","ejercicio":"Blorpo en polea","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 27.5 kg · RIR 2 + 1×7 · 27.5 kg · RIR 3 + 1×8 · 27.5 kg · RIR 0 + 1×9 · 27.5 kg · RIR 1","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 3 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"u1","name":"u1","sets":[{"reps":6,"kg":27.5,"rir":2},{"reps":7,"kg":27.5,"rir":3},{"reps":8,"kg":27.5,"rir":0},{"reps":9,"kg":27.5,"rir":1}]}}}
+--- Pierna
+{"hoy":[{"reps":7,"kg":22.5,"rir":3},{"reps":8,"kg":22.5,"rir":0},{"reps":9,"kg":22.5,"rir":1}],"item":{"key":"back_squat","sets":3,"min":5,"max":7,"rir":2,"rest":90},"plan":{"key":"back_squat","ejercicio":"Sentadilla trasera con barra","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 37.5 kg · RIR 1 + 1×7 · 37.5 kg · RIR 2 + 1×8 · 37.5 kg · RIR 3","series":3,"objetivo":"3×6 · 37.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":6,"kg":37.5,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"back_squat","name":"back_squat","sets":[{"reps":6,"kg":37.5,"rir":1},{"reps":7,"kg":37.5,"rir":2},{"reps":8,"kg":37.5,"rir":3}]}}}
+{"hoy":[{"reps":7,"kg":30,"rir":3},{"reps":8,"kg":30,"rir":0},{"reps":9,"kg":30,"rir":1},{"reps":10,"kg":30,"rir":2}],"item":{"key":"romanian_deadlift","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"romanian_deadlift","ejercicio":"Peso muerto rumano","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 45 kg · RIR 1 + 1×7 · 45 kg · RIR 2 + 1×8 · 45 kg · RIR 3 + 1×9 · 45 kg · RIR 0","series":3,"objetivo":"3×6 · 45 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":6,"kg":45,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"romanian_deadlift","name":"romanian_deadlift","sets":[{"reps":6,"kg":45,"rir":1},{"reps":7,"kg":45,"rir":2},{"reps":8,"kg":45,"rir":3},{"reps":9,"kg":45,"rir":0}]}}}
+{"hoy":[{"reps":7,"kg":37.5,"rir":3},{"reps":8,"kg":37.5,"rir":0},{"reps":9,"kg":37.5,"rir":1}],"item":{"key":"seated_calf_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"seated_calf_raise","ejercicio":"Elevación de gemelos sentado","tipo":"reps","ultima_vez":"2026-10-23: 1×6 · 22.5 kg · RIR 1 + 1×7 · 22.5 kg · RIR 2 + 1×8 · 22.5 kg · RIR 3","series":2,"objetivo":"2×8 · 20 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 22.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":20,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"seated_calf_raise","name":"seated_calf_raise","sets":[{"reps":6,"kg":22.5,"rir":1},{"reps":7,"kg":22.5,"rir":2},{"reps":8,"kg":22.5,"rir":3}]}}}
+{"hoy":[{"seg":45,"rir":3},{"seg":45,"rir":0},{"seg":45,"rir":1},{"seg":45,"rir":2}],"item":{"key":"hollow_hold","sets":3,"min":30,"max":45,"rir":2,"rest":90},"plan":{"key":"hollow_hold","ejercicio":"Hollow hold","tipo":"time","ultima_vez":"2026-10-23: 1×35 s · RIR 1 + 1×35 s · RIR 2 + 1×35 s · RIR 3 + 1×35 s · RIR 0","series":2,"objetivo":"2×30 s · RIR 2","consejo":"Llevas 3 sesiones sin progresar con sin carga y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"seg":30,"rir":2},"ultima":{"sesion":146,"dia":"2026-10-23T00:00:00Z","ejercicio":{"key":"hollow_hold","name":"hollow_hold","sets":[{"seg":35,"rir":1},{"seg":35,"rir":2},{"seg":35,"rir":3},{"seg":35,"rir":0}]}}}
+--- Tirón
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×8 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"face_pull","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"face_pull","ejercicio":"Face pull","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 25 kg · RIR 1 + 1×6 · 25 kg · RIR 2 + 1×7 · 25 kg · RIR 3 + 1×8 · 25 kg · RIR 0","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 25 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"face_pull","name":"face_pull","sets":[{"reps":10,"kg":25,"rir":1},{"reps":6,"kg":25,"rir":2},{"reps":7,"kg":25,"rir":3},{"reps":8,"kg":25,"rir":0}]}}}
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-10-31: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×8 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":55,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"farmer_carry","sets":3,"min":20,"max":40,"rir":2,"rest":90},"plan":{"key":"farmer_carry","ejercicio":"Paseo del granjero","tipo":"distance","ultima_vez":"2026-10-31: 1×20 m · 26 kg · RIR 1 + 1×20 m · 26 kg · RIR 2 + 1×20 m · 26 kg · RIR 3 + 1×20 m · 26 kg · RIR 0","series":2,"objetivo":"2×20 m · 24 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 26 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"m":20,"kg":24,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"farmer_carry","name":"farmer_carry","sets":[{"m":20,"kg":26,"rir":1},{"m":20,"kg":26,"rir":2},{"m":20,"kg":26,"rir":3},{"m":20,"kg":26,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":12,"max":15,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×12 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":12,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+--- Rara
+{"hoy":null,"item":{"key":"leg_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"leg_press","ejercicio":"Prensa de piernas","tipo":"reps","ultima_vez":"2026-04-06: 1×6 · 27.5 kg · RIR 1 + 1×7 · 27.5 kg · RIR 2 + 1×8 · 27.5 kg · RIR 3","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":46,"dia":"2026-04-06T00:00:00Z","ejercicio":{"key":"leg_press","name":"leg_press","sets":[{"reps":6,"kg":27.5,"rir":1},{"reps":7,"kg":27.5,"rir":2},{"reps":8,"kg":27.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"hip_thrust","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"hip_thrust","ejercicio":"Hip thrust con barra","tipo":"reps","series":3,"objetivo":"3×8 · RIR 2","consejo":"Primera vez: elige una carga con la que llegues a 8–10 repeticiones dejando 2 en reserva.","descanso_s":90},"propuesta":{"reps":8,"rir":2},"ultima":null}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}
+=== 2026-11-04
+ id="contenido">
+
+
+
+<section class="hero compact">
+  <p class="eyebrow">Entreno</p>
+  <h1 class="date">Últimas sesiones</h1>
+  <div class="hero-meta">
+    <a href="/rutinas">Tus rutinas</a>
+    <a href="/ejercicios">Tus ejercicios</a>
+    <a href="/cuerpo">Tu cuerpo</a>
+    <a href="/cardio">Cardio</a>
+    <a href="/nutricion">Comida</a>
+    <a href="/progreso">Ver progreso</a>
+  </div>
+</section>
+
+
+<section class="card hoy">
+  <h2 class="label">Hoy toca</h2>
+  <p class="hoy-title"><a href="/gimnasio">Tirón</a></p>
+  <p class="hoy-text">5 ejercicios · 3 estancados</p>
+  <ul class="hoy-stall"><li>Face pull</li><li>Press de banca con barra</li><li>Paseo del granjero</li></ul>
+  <p class="actions tight"><a class="btn primary big" href="/gimnasio">Ir al gimnasio <span aria-hidden="true">→</span></a></p>
+</section>
+
+
+<div class="toolbar">
+  <div class="quick wide three">
+    <a class="btn primary big" href="/apuntar"><span aria-hidden="true">+</span> Apuntar</a>
+    <a class="btn big" href="/cardio"><span aria-hidden="true">+</span> Cardio</a>
+    <a class="btn big" href="/importar">Importar de WhatsApp</a>
+  </div>
+</div>
+
+
+<a class="card body-card" href="/cuerpo">
+  <span class="label">Cuerpo</span>
+  <span class="stats">
+    <span class="stat"><span class="stat-k">Último peso</span><span class="stat-v tnum">78 kg</span><span class="stat-s">lun 2 nov</span></span>
+    <span class="stat"><span class="stat-k">Media 7 días</span><span class="stat-v tnum">78 kg</span></span>
+    <span class="stat"><span class="stat-k">Esta semana</span><span class="stat-v tnum">&#43;0.3 kg</span></span>
+  </span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<a class="card body-card food-card" href="/nutricion">
+  <span class="label">Comida de hoy</span>
+  <span class="food-line"><span class="tnum"><strong>0</strong> / 2.400 kcal</span> <span class="sep" aria-hidden="true">·</span> <span class="tnum"><strong>0</strong> / 150 g proteína</span></span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<ol class="sessions">
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/152"><span class="session-date">mar 3 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×7 · 22.5 kg · RIR 3 &#43; 1×8 · 22.5 kg · RIR 0 &#43; 1×9 · 22.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×7 · 30 kg · RIR 3 &#43; 1×8 · 30 kg · RIR 0 &#43; 1×9 · 30 kg · RIR 1 &#43; 1×10 · 30 kg · RIR 2</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×7 · 37.5 kg · RIR 3 &#43; 1×8 · 37.5 kg · RIR 0 &#43; 1×9 · 37.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×45 s · RIR 3 &#43; 1×45 s · RIR 0 &#43; 1×45 s · RIR 1 &#43; 1×45 s · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 151</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/151"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×6 · 42.5 kg · RIR 2 &#43; 1×7 · 42.5 kg · RIR 3 &#43; 1×8 · 42.5 kg · RIR 0 &#43; 1×9 · 42.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×6 · 20 kg · RIR 2 &#43; 1×7 · 20 kg · RIR 3 &#43; 1×8 · 20 kg · RIR 0</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×6 · 27.5 kg · RIR 2 &#43; 1×7 · 27.5 kg · RIR 3 &#43; 1×8 · 27.5 kg · RIR 0 &#43; 1×9 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 4×6 · 60 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 150</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">lun 2 nov</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 30 min · 6:00 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/153"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×8 · 25 kg · RIR 2 &#43; 1×9 · 25 kg · RIR 3 &#43; 1×10 · 25 kg · RIR 0</span></li>
+    </ul>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/150"><span class="session-date">sáb 31 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 47.5 kg · RIR 1 &#43; 1×6 · 47.5 kg · RIR 2 &#43; 1×7 · 47.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×10 · 25 kg · RIR 1 &#43; 1×6 · 25 kg · RIR 2 &#43; 1×7 · 25 kg · RIR 3 &#43; 1×8 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 149</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/149"><span class="session-date">jue 29 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×9 · 30 kg · RIR 0 &#43; 1×10 · 30 kg · RIR 1 &#43; 1×6 · 30 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 148</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">mié 28 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 31 min · 6:12 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/148"><span class="session-date">mar 27 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×8 · 20 kg · RIR 3 &#43; 1×9 · 20 kg · RIR 0 &#43; 1×10 · 20 kg · RIR 1 &#43; 1×6 · 20 kg · RIR 2</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×8 · 27.5 kg · RIR 3 &#43; 1×9 · 27.5 kg · RIR 0 &#43; 1×10 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×8 · 35 kg · RIR 3 &#43; 1×9 · 35 kg · RIR 0 &#43; 1×10 · 35 kg · RIR 1 &#43; 1×6 · 35 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 147</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/147"><span class="session-date">dom 25 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×7 · 25 kg · RIR 2 &#43; 1×8 · 25 kg · RIR 3 &#43; 1×9 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×7 · 32.5 kg · RIR 2 &#43; 1×8 · 32.5 kg · RIR 3 &#43; 1×9 · 32.5 kg · RIR 0 &#43; 1×10 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1</span></li>
+    </ul>
+    <p class="notes">nota 146</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/146"><span class="session-date">vie 23 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×6 · 37.5 kg · RIR 1 &#43; 1×7 · 37.5 kg · RIR 2 &#43; 1×8 · 37.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×6 · 45 kg · RIR 1 &#43; 1×7 · 45 kg · RIR 2 &#43; 1×8 · 45 kg · RIR 3 &#43; 1×9 · 45 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×6 · 22.5 kg · RIR 1 &#43; 1×7 · 22.5 kg · RIR 2 &#43; 1×8 · 22.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×35 s · RIR 1 &#43; 1×35 s · RIR 2 &#43; 1×35 s · RIR 3 &#43; 1×35 s · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 145</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">vie 23 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 32 min · 6:24 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/145"><span class="session-date">mié 21 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×10 · 35 kg · RIR 0 &#43; 1×6 · 35 kg · RIR 1 &#43; 1×7 · 35 kg · RIR 2</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×10 · 42.5 kg · RIR 0 &#43; 1×6 · 42.5 kg · RIR 1 &#43; 1×7 · 42.5 kg · RIR 2 &#43; 1×8 · 42.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 144</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/144"><span class="session-date">lun 19 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×9 · 32.5 kg · RIR 3 &#43; 1×10 · 32.5 kg · RIR 0 &#43; 1×6 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×9 · 40 kg · RIR 3 &#43; 1×10 · 40 kg · RIR 0 &#43; 1×6 · 40 kg · RIR 1 &#43; 1×7 · 40 kg · RIR 2</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2</span></li>
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 143</p>
+  </li>
+  
+  
+</ol>
+
+
+
+--- Empuje
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-11-02: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×6 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":6,"kg":55,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"dead_bug","sets":3,"min":8,"max":12,"rir":2,"rest":90},"plan":{"key":"dead_bug","ejercicio":"Dead bug","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 20 kg · RIR 2 + 1×7 · 20 kg · RIR 3 + 1×8 · 20 kg · RIR 0","series":2,"objetivo":"2×8 · 17.5 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 20 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":17.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"dead_bug","name":"dead_bug","sets":[{"reps":6,"kg":20,"rir":2},{"reps":7,"kg":20,"rir":3},{"reps":8,"kg":20,"rir":0}]}}}
+{"hoy":null,"item":{"key":"u1","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"u1","ejercicio":"Blorpo en polea","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 27.5 kg · RIR 2 + 1×7 · 27.5 kg · RIR 3 + 1×8 · 27.5 kg · RIR 0 + 1×9 · 27.5 kg · RIR 1","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 3 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"u1","name":"u1","sets":[{"reps":6,"kg":27.5,"rir":2},{"reps":7,"kg":27.5,"rir":3},{"reps":8,"kg":27.5,"rir":0},{"reps":9,"kg":27.5,"rir":1}]}}}
+--- Pierna
+{"hoy":null,"item":{"key":"back_squat","sets":3,"min":5,"max":7,"rir":2,"rest":90},"plan":{"key":"back_squat","ejercicio":"Sentadilla trasera con barra","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 22.5 kg · RIR 3 + 1×8 · 22.5 kg · RIR 0 + 1×9 · 22.5 kg · RIR 1","series":2,"objetivo":"2×5 · 20 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 22.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":5,"kg":20,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"back_squat","name":"back_squat","sets":[{"reps":7,"kg":22.5,"rir":3},{"reps":8,"kg":22.5,"rir":0},{"reps":9,"kg":22.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"romanian_deadlift","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"romanian_deadlift","ejercicio":"Peso muerto rumano","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 30 kg · RIR 3 + 1×8 · 30 kg · RIR 0 + 1×9 · 30 kg · RIR 1 + 1×10 · 30 kg · RIR 2","series":3,"objetivo":"3×7 · 30 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":7,"kg":30,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"romanian_deadlift","name":"romanian_deadlift","sets":[{"reps":7,"kg":30,"rir":3},{"reps":8,"kg":30,"rir":0},{"reps":9,"kg":30,"rir":1},{"reps":10,"kg":30,"rir":2}]}}}
+{"hoy":null,"item":{"key":"seated_calf_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"seated_calf_raise","ejercicio":"Elevación de gemelos sentado","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 37.5 kg · RIR 3 + 1×8 · 37.5 kg · RIR 0 + 1×9 · 37.5 kg · RIR 1","series":3,"objetivo":"3×8 · 37.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":37.5,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"seated_calf_raise","name":"seated_calf_raise","sets":[{"reps":7,"kg":37.5,"rir":3},{"reps":8,"kg":37.5,"rir":0},{"reps":9,"kg":37.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"hollow_hold","sets":3,"min":30,"max":45,"rir":2,"rest":90},"plan":{"key":"hollow_hold","ejercicio":"Hollow hold","tipo":"time","ultima_vez":"2026-11-03: 1×45 s · RIR 3 + 1×45 s · RIR 0 + 1×45 s · RIR 1 + 1×45 s · RIR 2","series":3,"objetivo":"3×45 s · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"seg":45,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"hollow_hold","name":"hollow_hold","sets":[{"seg":45,"rir":3},{"seg":45,"rir":0},{"seg":45,"rir":1},{"seg":45,"rir":2}]}}}
+--- Tirón
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×8 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"face_pull","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"face_pull","ejercicio":"Face pull","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 25 kg · RIR 1 + 1×6 · 25 kg · RIR 2 + 1×7 · 25 kg · RIR 3 + 1×8 · 25 kg · RIR 0","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 25 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"face_pull","name":"face_pull","sets":[{"reps":10,"kg":25,"rir":1},{"reps":6,"kg":25,"rir":2},{"reps":7,"kg":25,"rir":3},{"reps":8,"kg":25,"rir":0}]}}}
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-10-31: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×8 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":55,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"farmer_carry","sets":3,"min":20,"max":40,"rir":2,"rest":90},"plan":{"key":"farmer_carry","ejercicio":"Paseo del granjero","tipo":"distance","ultima_vez":"2026-10-31: 1×20 m · 26 kg · RIR 1 + 1×20 m · 26 kg · RIR 2 + 1×20 m · 26 kg · RIR 3 + 1×20 m · 26 kg · RIR 0","series":2,"objetivo":"2×20 m · 24 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 26 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"m":20,"kg":24,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"farmer_carry","name":"farmer_carry","sets":[{"m":20,"kg":26,"rir":1},{"m":20,"kg":26,"rir":2},{"m":20,"kg":26,"rir":3},{"m":20,"kg":26,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":12,"max":15,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×12 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":12,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+--- Rara
+{"hoy":null,"item":{"key":"leg_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"leg_press","ejercicio":"Prensa de piernas","tipo":"reps","ultima_vez":"2026-04-06: 1×6 · 27.5 kg · RIR 1 + 1×7 · 27.5 kg · RIR 2 + 1×8 · 27.5 kg · RIR 3","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":46,"dia":"2026-04-06T00:00:00Z","ejercicio":{"key":"leg_press","name":"leg_press","sets":[{"reps":6,"kg":27.5,"rir":1},{"reps":7,"kg":27.5,"rir":2},{"reps":8,"kg":27.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"hip_thrust","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"hip_thrust","ejercicio":"Hip thrust con barra","tipo":"reps","series":3,"objetivo":"3×8 · RIR 2","consejo":"Primera vez: elige una carga con la que llegues a 8–10 repeticiones dejando 2 en reserva.","descanso_s":90},"propuesta":{"reps":8,"rir":2},"ultima":null}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}
+=== 2026-11-05
+ id="contenido">
+
+
+
+<section class="hero compact">
+  <p class="eyebrow">Entreno</p>
+  <h1 class="date">Últimas sesiones</h1>
+  <div class="hero-meta">
+    <a href="/rutinas">Tus rutinas</a>
+    <a href="/ejercicios">Tus ejercicios</a>
+    <a href="/cuerpo">Tu cuerpo</a>
+    <a href="/cardio">Cardio</a>
+    <a href="/nutricion">Comida</a>
+    <a href="/progreso">Ver progreso</a>
+  </div>
+</section>
+
+
+<section class="card hoy">
+  <h2 class="label">Hoy toca</h2>
+  <p class="hoy-title"><a href="/gimnasio">Tirón</a></p>
+  <p class="hoy-text">5 ejercicios · 3 estancados</p>
+  <ul class="hoy-stall"><li>Face pull</li><li>Press de banca con barra</li><li>Paseo del granjero</li></ul>
+  <p class="actions tight"><a class="btn primary big" href="/gimnasio">Ir al gimnasio <span aria-hidden="true">→</span></a></p>
+</section>
+
+
+<div class="toolbar">
+  <div class="quick wide three">
+    <a class="btn primary big" href="/apuntar"><span aria-hidden="true">+</span> Apuntar</a>
+    <a class="btn big" href="/cardio"><span aria-hidden="true">+</span> Cardio</a>
+    <a class="btn big" href="/importar">Importar de WhatsApp</a>
+  </div>
+</div>
+
+
+<a class="card body-card" href="/cuerpo">
+  <span class="label">Cuerpo</span>
+  <span class="stats">
+    <span class="stat"><span class="stat-k">Último peso</span><span class="stat-v tnum">78 kg</span><span class="stat-s">lun 2 nov</span></span>
+    <span class="stat"><span class="stat-k">Media 7 días</span><span class="stat-v tnum">78 kg</span></span>
+    <span class="stat"><span class="stat-k">Esta semana</span><span class="stat-v tnum">&#43;0.3 kg</span></span>
+  </span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<a class="card body-card food-card" href="/nutricion">
+  <span class="label">Comida de hoy</span>
+  <span class="food-line"><span class="tnum"><strong>0</strong> / 2.400 kcal</span> <span class="sep" aria-hidden="true">·</span> <span class="tnum"><strong>0</strong> / 150 g proteína</span></span>
+  <span class="arrow" aria-hidden="true">→</span>
+</a>
+
+
+
+<ol class="sessions">
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/152"><span class="session-date">mar 3 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×7 · 22.5 kg · RIR 3 &#43; 1×8 · 22.5 kg · RIR 0 &#43; 1×9 · 22.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×7 · 30 kg · RIR 3 &#43; 1×8 · 30 kg · RIR 0 &#43; 1×9 · 30 kg · RIR 1 &#43; 1×10 · 30 kg · RIR 2</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×7 · 37.5 kg · RIR 3 &#43; 1×8 · 37.5 kg · RIR 0 &#43; 1×9 · 37.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×45 s · RIR 3 &#43; 1×45 s · RIR 0 &#43; 1×45 s · RIR 1 &#43; 1×45 s · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 151</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/151"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×6 · 42.5 kg · RIR 2 &#43; 1×7 · 42.5 kg · RIR 3 &#43; 1×8 · 42.5 kg · RIR 0 &#43; 1×9 · 42.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×6 · 20 kg · RIR 2 &#43; 1×7 · 20 kg · RIR 3 &#43; 1×8 · 20 kg · RIR 0</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×6 · 27.5 kg · RIR 2 &#43; 1×7 · 27.5 kg · RIR 3 &#43; 1×8 · 27.5 kg · RIR 0 &#43; 1×9 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 4×6 · 60 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 150</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">lun 2 nov</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 30 min · 6:00 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/153"><span class="session-date">lun 2 nov</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×8 · 25 kg · RIR 2 &#43; 1×9 · 25 kg · RIR 3 &#43; 1×10 · 25 kg · RIR 0</span></li>
+    </ul>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/150"><span class="session-date">sáb 31 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 47.5 kg · RIR 1 &#43; 1×6 · 47.5 kg · RIR 2 &#43; 1×7 · 47.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×10 · 25 kg · RIR 1 &#43; 1×6 · 25 kg · RIR 2 &#43; 1×7 · 25 kg · RIR 3 &#43; 1×8 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 149</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/149"><span class="session-date">jue 29 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×9 · 30 kg · RIR 0 &#43; 1×10 · 30 kg · RIR 1 &#43; 1×6 · 30 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 148</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">mié 28 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 31 min · 6:12 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/148"><span class="session-date">mar 27 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×8 · 20 kg · RIR 3 &#43; 1×9 · 20 kg · RIR 0 &#43; 1×10 · 20 kg · RIR 1 &#43; 1×6 · 20 kg · RIR 2</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×8 · 27.5 kg · RIR 3 &#43; 1×9 · 27.5 kg · RIR 0 &#43; 1×10 · 27.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×8 · 35 kg · RIR 3 &#43; 1×9 · 35 kg · RIR 0 &#43; 1×10 · 35 kg · RIR 1 &#43; 1×6 · 35 kg · RIR 2</span></li>
+    </ul>
+    <p class="notes">nota 147</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/147"><span class="session-date">dom 25 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×7 · 25 kg · RIR 2 &#43; 1×8 · 25 kg · RIR 3 &#43; 1×9 · 25 kg · RIR 0</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×7 · 32.5 kg · RIR 2 &#43; 1×8 · 32.5 kg · RIR 3 &#43; 1×9 · 32.5 kg · RIR 0 &#43; 1×10 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 2 &#43; 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1</span></li>
+    </ul>
+    <p class="notes">nota 146</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/146"><span class="session-date">vie 23 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Sentadilla trasera con barra</span> <span class="ex-sum">— 1×6 · 37.5 kg · RIR 1 &#43; 1×7 · 37.5 kg · RIR 2 &#43; 1×8 · 37.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Peso muerto rumano</span> <span class="ex-sum">— 1×6 · 45 kg · RIR 1 &#43; 1×7 · 45 kg · RIR 2 &#43; 1×8 · 45 kg · RIR 3 &#43; 1×9 · 45 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevación de gemelos sentado</span> <span class="ex-sum">— 1×6 · 22.5 kg · RIR 1 &#43; 1×7 · 22.5 kg · RIR 2 &#43; 1×8 · 22.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Hollow hold</span> <span class="ex-sum">— 1×35 s · RIR 1 &#43; 1×35 s · RIR 2 &#43; 1×35 s · RIR 3 &#43; 1×35 s · RIR 0</span></li>
+    </ul>
+    <p class="notes">nota 145</p>
+  </li>
+  
+  
+  
+  <li class="session cardio-card">
+    <a class="session-head" href="/cardio"><span class="session-date">vie 23 oct</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
+    <p class="cardio-line">Correr — 5 km en 32 min · 6:24 min/km</p>
+    
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/145"><span class="session-date">mié 21 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Elevaciones laterales con mancuernas</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+      <li><span class="ex-name">Dead bug</span> <span class="ex-sum">— 1×10 · 35 kg · RIR 0 &#43; 1×6 · 35 kg · RIR 1 &#43; 1×7 · 35 kg · RIR 2</span></li>
+      <li><span class="ex-name">Blorpo en polea</span> <span class="ex-sum">— 1×10 · 42.5 kg · RIR 0 &#43; 1×6 · 42.5 kg · RIR 1 &#43; 1×7 · 42.5 kg · RIR 2 &#43; 1×8 · 42.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 144</p>
+  </li>
+  
+  
+  
+  <li class="session">
+    <a class="session-head" href="/sesion/144"><span class="session-date">lun 19 oct</span><span class="arrow" aria-hidden="true">→</span></a>
+    <ul class="exlist">
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×9 · 32.5 kg · RIR 3 &#43; 1×10 · 32.5 kg · RIR 0 &#43; 1×6 · 32.5 kg · RIR 1</span></li>
+      <li><span class="ex-name">Face pull</span> <span class="ex-sum">— 1×9 · 40 kg · RIR 3 &#43; 1×10 · 40 kg · RIR 0 &#43; 1×6 · 40 kg · RIR 1 &#43; 1×7 · 40 kg · RIR 2</span></li>
+      <li><span class="ex-name">Press de banca con barra</span> <span class="ex-sum">— 3×6 · 60 kg · RIR 0</span></li>
+      <li><span class="ex-name">Paseo del granjero</span> <span class="ex-sum">— 1×20 m · 26 kg · RIR 3 &#43; 1×20 m · 26 kg · RIR 0 &#43; 1×20 m · 26 kg · RIR 1 &#43; 1×20 m · 26 kg · RIR 2</span></li>
+      <li><span class="ex-name">Jalón al pecho</span> <span class="ex-sum">— 1×10 · 27.5 kg · RIR 0 &#43; 1×6 · 27.5 kg · RIR 1 &#43; 1×7 · 27.5 kg · RIR 2 &#43; 1×8 · 27.5 kg · RIR 3</span></li>
+    </ul>
+    <p class="notes">nota 143</p>
+  </li>
+  
+  
+</ol>
+
+
+
+--- Empuje
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-11-02: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×6 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":6,"kg":55,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"dead_bug","sets":3,"min":8,"max":12,"rir":2,"rest":90},"plan":{"key":"dead_bug","ejercicio":"Dead bug","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 20 kg · RIR 2 + 1×7 · 20 kg · RIR 3 + 1×8 · 20 kg · RIR 0","series":2,"objetivo":"2×8 · 17.5 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 20 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":17.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"dead_bug","name":"dead_bug","sets":[{"reps":6,"kg":20,"rir":2},{"reps":7,"kg":20,"rir":3},{"reps":8,"kg":20,"rir":0}]}}}
+{"hoy":null,"item":{"key":"u1","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"u1","ejercicio":"Blorpo en polea","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 27.5 kg · RIR 2 + 1×7 · 27.5 kg · RIR 3 + 1×8 · 27.5 kg · RIR 0 + 1×9 · 27.5 kg · RIR 1","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 3 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"u1","name":"u1","sets":[{"reps":6,"kg":27.5,"rir":2},{"reps":7,"kg":27.5,"rir":3},{"reps":8,"kg":27.5,"rir":0},{"reps":9,"kg":27.5,"rir":1}]}}}
+--- Pierna
+{"hoy":null,"item":{"key":"back_squat","sets":3,"min":5,"max":7,"rir":2,"rest":90},"plan":{"key":"back_squat","ejercicio":"Sentadilla trasera con barra","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 22.5 kg · RIR 3 + 1×8 · 22.5 kg · RIR 0 + 1×9 · 22.5 kg · RIR 1","series":2,"objetivo":"2×5 · 20 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 22.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":5,"kg":20,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"back_squat","name":"back_squat","sets":[{"reps":7,"kg":22.5,"rir":3},{"reps":8,"kg":22.5,"rir":0},{"reps":9,"kg":22.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"romanian_deadlift","sets":3,"min":6,"max":8,"rir":2,"rest":90},"plan":{"key":"romanian_deadlift","ejercicio":"Peso muerto rumano","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 30 kg · RIR 3 + 1×8 · 30 kg · RIR 0 + 1×9 · 30 kg · RIR 1 + 1×10 · 30 kg · RIR 2","series":3,"objetivo":"3×7 · 30 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":7,"kg":30,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"romanian_deadlift","name":"romanian_deadlift","sets":[{"reps":7,"kg":30,"rir":3},{"reps":8,"kg":30,"rir":0},{"reps":9,"kg":30,"rir":1},{"reps":10,"kg":30,"rir":2}]}}}
+{"hoy":null,"item":{"key":"seated_calf_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"seated_calf_raise","ejercicio":"Elevación de gemelos sentado","tipo":"reps","ultima_vez":"2026-11-03: 1×7 · 37.5 kg · RIR 3 + 1×8 · 37.5 kg · RIR 0 + 1×9 · 37.5 kg · RIR 1","series":3,"objetivo":"3×8 · 37.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":37.5,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"seated_calf_raise","name":"seated_calf_raise","sets":[{"reps":7,"kg":37.5,"rir":3},{"reps":8,"kg":37.5,"rir":0},{"reps":9,"kg":37.5,"rir":1}]}}}
+{"hoy":null,"item":{"key":"hollow_hold","sets":3,"min":30,"max":45,"rir":2,"rest":90},"plan":{"key":"hollow_hold","ejercicio":"Hollow hold","tipo":"time","ultima_vez":"2026-11-03: 1×45 s · RIR 3 + 1×45 s · RIR 0 + 1×45 s · RIR 1 + 1×45 s · RIR 2","series":3,"objetivo":"3×45 s · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"seg":45,"rir":2},"ultima":{"sesion":152,"dia":"2026-11-03T00:00:00Z","ejercicio":{"key":"hollow_hold","name":"hollow_hold","sets":[{"seg":45,"rir":3},{"seg":45,"rir":0},{"seg":45,"rir":1},{"seg":45,"rir":2}]}}}
+--- Tirón
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×8 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"face_pull","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"face_pull","ejercicio":"Face pull","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 25 kg · RIR 1 + 1×6 · 25 kg · RIR 2 + 1×7 · 25 kg · RIR 3 + 1×8 · 25 kg · RIR 0","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 25 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"face_pull","name":"face_pull","sets":[{"reps":10,"kg":25,"rir":1},{"reps":6,"kg":25,"rir":2},{"reps":7,"kg":25,"rir":3},{"reps":8,"kg":25,"rir":0}]}}}
+{"hoy":null,"item":{"key":"bench_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"bench_press","ejercicio":"Press de banca con barra","tipo":"reps","ultima_vez":"2026-10-31: 3×6 · 60 kg · RIR 0","series":2,"objetivo":"2×8 · 55 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 60 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":55,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"bench_press","name":"bench_press","sets":[{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0},{"reps":6,"kg":60,"rir":0}]}}}
+{"hoy":null,"item":{"key":"farmer_carry","sets":3,"min":20,"max":40,"rir":2,"rest":90},"plan":{"key":"farmer_carry","ejercicio":"Paseo del granjero","tipo":"distance","ultima_vez":"2026-10-31: 1×20 m · 26 kg · RIR 1 + 1×20 m · 26 kg · RIR 2 + 1×20 m · 26 kg · RIR 3 + 1×20 m · 26 kg · RIR 0","series":2,"objetivo":"2×20 m · 24 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 26 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"m":20,"kg":24,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"farmer_carry","name":"farmer_carry","sets":[{"m":20,"kg":26,"rir":1},{"m":20,"kg":26,"rir":2},{"m":20,"kg":26,"rir":3},{"m":20,"kg":26,"rir":0}]}}}
+{"hoy":null,"item":{"key":"lat_pulldown","sets":3,"min":12,"max":15,"rir":2,"rest":90},"plan":{"key":"lat_pulldown","ejercicio":"Jalón al pecho","tipo":"reps","ultima_vez":"2026-10-31: 1×10 · 47.5 kg · RIR 1 + 1×6 · 47.5 kg · RIR 2 + 1×7 · 47.5 kg · RIR 3","series":3,"objetivo":"3×12 · 47.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":12,"kg":47.5,"rir":2},"ultima":{"sesion":150,"dia":"2026-10-31T00:00:00Z","ejercicio":{"key":"lat_pulldown","name":"lat_pulldown","sets":[{"reps":10,"kg":47.5,"rir":1},{"reps":6,"kg":47.5,"rir":2},{"reps":7,"kg":47.5,"rir":3}]}}}
+--- Rara
+{"hoy":null,"item":{"key":"leg_press","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"leg_press","ejercicio":"Prensa de piernas","tipo":"reps","ultima_vez":"2026-04-06: 1×6 · 27.5 kg · RIR 1 + 1×7 · 27.5 kg · RIR 2 + 1×8 · 27.5 kg · RIR 3","series":2,"objetivo":"2×8 · 25 kg · RIR 2","consejo":"Llevas 6 sesiones sin progresar con 27.5 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.","estancado":true,"descanso_s":90},"propuesta":{"reps":8,"kg":25,"rir":2},"ultima":{"sesion":46,"dia":"2026-04-06T00:00:00Z","ejercicio":{"key":"leg_press","name":"leg_press","sets":[{"reps":6,"kg":27.5,"rir":1},{"reps":7,"kg":27.5,"rir":2},{"reps":8,"kg":27.5,"rir":3}]}}}
+{"hoy":null,"item":{"key":"hip_thrust","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"hip_thrust","ejercicio":"Hip thrust con barra","tipo":"reps","series":3,"objetivo":"3×8 · RIR 2","consejo":"Primera vez: elige una carga con la que llegues a 8–10 repeticiones dejando 2 en reserva.","descanso_s":90},"propuesta":{"reps":8,"rir":2},"ultima":null}
+{"hoy":null,"item":{"key":"lateral_raise","sets":3,"min":8,"max":10,"rir":2,"rest":90},"plan":{"key":"lateral_raise","ejercicio":"Elevaciones laterales con mancuernas","tipo":"reps","ultima_vez":"2026-11-02: 1×6 · 42.5 kg · RIR 2 + 1×7 · 42.5 kg · RIR 3 + 1×8 · 42.5 kg · RIR 0 + 1×9 · 42.5 kg · RIR 1","series":3,"objetivo":"3×8 · 42.5 kg · RIR 2","consejo":"La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.","descanso_s":90},"propuesta":{"reps":8,"kg":42.5,"rir":2},"ultima":{"sesion":151,"dia":"2026-11-02T00:00:00Z","ejercicio":{"key":"lateral_raise","name":"lateral_raise","sets":[{"reps":6,"kg":42.5,"rir":2},{"reps":7,"kg":42.5,"rir":3},{"reps":8,"kg":42.5,"rir":0},{"reps":9,"kg":42.5,"rir":1}]}}}

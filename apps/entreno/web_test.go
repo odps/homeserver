@@ -306,7 +306,7 @@ type webEnv struct {
 
 func newWebEnv(t *testing.T) *webEnv {
 	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
+	pool := oneConn(t, dbtest.Migrated(t, migrations), nil)
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
 	svc := &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), imports: newImports(), now: func() time.Time { return now },
 		photos: newPhotoFiles(t.TempDir(), box)}

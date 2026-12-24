@@ -143,7 +143,7 @@ func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		d.Gym.Chosen = true
 	} else {
 		var ok bool
-		if cur, ok, err = w.svc.todayRoutine(ctx, who.User, w.now()); err != nil {
+		if cur, ok, err = w.svc.pickToday(ctx, who.User, list, w.now()); err != nil {
 			w.fail(rw, "gimnasio", err)
 			return
 		} else if !ok {
