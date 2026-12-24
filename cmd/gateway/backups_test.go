@@ -117,12 +117,26 @@ func TestBackupAlerts(t *testing.T) {
 	for _, m := range bot.take() {
 		all += m.Text + "\n"
 	}
-	if !strings.Contains(all, "vuelven a funcionar") || !strings.Contains(all, "El PC lleva más de 3 días sin recoger las copias de seguridad (última vez: nunca)") {
-		t.Fatalf("copias sin recoger: %s", all)
+	if !strings.Contains(all, "vuelven a funcionar") {
+		t.Fatalf("copias recuperadas: %s", all)
 	}
-	// El PC las recoge (deja la marca).
+	g.checkAlerts(ctx, t0.Add(4*24*time.Hour+time.Minute))
+	if got := bot.take(); len(got) != 1 || !strings.Contains(got[0].Text, "instalar-tarea.ps1") {
+		t.Fatalf("copias sin recoger: %+v", got)
+	}
+	// El PC las recoge (deja la marca), lo deja cuatro días y vuelve.
 	os.WriteFile(filepath.Join(dir, ".recogida"), nil, 0o600)
 	now := t0.Add(4*24*time.Hour + time.Minute)
+	os.Chtimes(filepath.Join(dir, ".recogida"), now, now)
+	g.checkAlerts(ctx, now)
+	if got := bot.take(); len(got) != 0 {
+		t.Fatalf("recién recogidas: %+v", got)
+	}
+	g.checkAlerts(ctx, now.Add(4*24*time.Hour))
+	if got := bot.take(); len(got) != 1 || !strings.Contains(got[0].Text, "El PC lleva más de 3 días sin recoger las copias de seguridad (última vez: el ") {
+		t.Fatalf("copias sin recoger otra vez: %+v", got)
+	}
+	now = now.Add(4*24*time.Hour + time.Minute)
 	os.Chtimes(filepath.Join(dir, ".recogida"), now, now)
 	g.checkAlerts(ctx, now)
 	if got := bot.take(); len(got) != 1 || !strings.Contains(got[0].Text, "ha vuelto a recoger") {
@@ -144,6 +158,7 @@ func TestBackupProblem(t *testing.T) {
 		{backupView{Config: key, Files: file}, "Ninguna copia ha salido del móvil"},
 		{backupView{Config: key, Files: file, PickedUp: now, Collected: now.Add(-4 * 24 * time.Hour)}, "es del 20/12/2026"},
 		{backupView{Config: key, Files: file, PickedUp: now, Collected: now.Add(-2 * 24 * time.Hour)}, ""},
+		{backupView{Config: key, Files: file, PickedUp: now, Collected: now.Add(40 * 24 * time.Hour)}, "una fecha que aún no ha llegado"},
 	} {
 		got := c.v.problem(now)
 		if (got == "") != (c.quiere == "") || !strings.Contains(got, c.quiere) {
@@ -265,9 +280,9 @@ func TestBackupAlertNone(t *testing.T) {
 	if n := count(16, 30); n != 2 || !strings.Contains(got[0], "Todavía no hay ninguna") {
 		t.Fatalf("%d avisos: %q", n, got)
 	}
-	// Si fallan, lo dice el otro aviso, y no los dos.
+	// Si fallan todas, lo dice el otro aviso el primer día y este sigue cada semana.
 	writeJSONFile(h.g.backupPath("state", "copias-estado.json"), backupStatus{Error: "sin espacio"})
-	if n := count(30, 45); n != 1 || !strings.Contains(got[0], "Ha fallado") {
+	if n := count(30, 45); n != 3 || !strings.Contains(got[0], "Ha fallado") || !strings.Contains(got[2], "El último intento falló: sin espacio") {
 		t.Fatalf("%d avisos: %q", n, got)
 	}
 	// Apagado en los ajustes.
@@ -275,6 +290,49 @@ func TestBackupAlertNone(t *testing.T) {
 	c.Backups.Failed = false
 	if n := count(45, 60); n != 0 {
 		t.Fatalf("avisa apagado: %q", got)
+	}
+}
+
+// Con la clave puesta y sin la tarea del PC no sale ninguna copia del móvil: se avisa
+// cada semana, y diciendo lo que falta. Lo mismo si el PC dejó de tenerlas al día.
+func TestBackupAlertNeverCollected(t *testing.T) {
+	h := newHarness(t)
+	s := alertsState{Active: map[string]bool{}, Since: map[string]time.Time{}}
+	c := defaultAlerts()
+	var got []string
+	add := func(kind, text string) { got = append(got, text) }
+	t0 := time.Now()
+	count := func(from, to int) int {
+		got = nil
+		for d := from; d < to; d++ {
+			h.g.alertCopias(c, &s, t0.Add(time.Duration(d)*24*time.Hour), add)
+		}
+		return len(got)
+	}
+	writeJSONFile(h.g.backupPath("state", "copias.json"), backupConfig{Recipient: "age1x"})
+	dir := h.g.backupPath("backups", "copias")
+	os.MkdirAll(dir, 0o700)
+	copyFile := filepath.Join(dir, "homeserver-20261101-0400.tar.gz.age")
+	os.WriteFile(copyFile, nil, 0o600)
+	os.Chtimes(copyFile, t0, t0)
+	if n := count(0, 4); n != 0 {
+		t.Fatalf("sin dar tiempo a que las recoja: %q", got)
+	}
+	if n := count(4, 26); n != 3 || strings.Contains(strings.Join(got, ""), "Enciéndelo") { // los días 5, 12 y 19
+		t.Fatalf("%d avisos en 3 semanas: %q", n, got)
+	}
+	for _, m := range got {
+		if !strings.Contains(m, "instalar-tarea.ps1") {
+			t.Fatalf("no dice lo que falta: %q", m)
+		}
+	}
+	// Recogida una vez y nunca más.
+	mark := filepath.Join(dir, ".recogida")
+	os.WriteFile(mark, nil, 0o600)
+	picked := t0.Add(26 * 24 * time.Hour)
+	os.Chtimes(mark, picked, picked)
+	if n := count(26, 48); n != 3 || !strings.Contains(got[0], "Enciéndelo") || !strings.Contains(got[1], "está a salvo en el PC") || got[2] != got[1] {
+		t.Fatalf("%d avisos: %q", n, got)
 	}
 }
 

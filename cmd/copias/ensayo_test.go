@@ -52,6 +52,10 @@ func volcadoDePrueba(t *testing.T) (dump, roles, recuento string) {
 		t.Fatal(err)
 	}
 	defer pg.quitar()
+	// Lo descifrado no puede acabar en el intercambio, que está en el disco.
+	if b, err := pg.docker(ctx, nil, "sh", "-c", "cat /sys/fs/cgroup/memory.swap.max || echo 0"); err != nil || strings.TrimSpace(string(b)) != "0" {
+		t.Errorf("el contenedor puede usar intercambio: %q %v", b, err)
+	}
 	box, _ := seal.New([]byte(claveNotas))
 	sql := func(base, s string) {
 		if _, err := pg.psqlEn(ctx, base, strings.NewReader(s)); err != nil {
@@ -167,6 +171,14 @@ Command was: INSERT INTO x VALUES ('secreto');`)
 	for _, util := range []string{`table "notas"`, `constraint "notas_pkey"`, "invalid input syntax"} {
 		if !strings.Contains(got, util) {
 			t.Errorf("no dice %q: %s", util, got)
+		}
+	}
+}
+
+func TestTopeMemoria(t *testing.T) {
+	for ram, want := range map[string]string{"4g": "5120m", "300m": "1324m", "0g": "", "4": "", "9999999g": "", "4G": ""} {
+		if got, err := topeMemoria(ram); got != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q %v", ram, got, err)
 		}
 	}
 }

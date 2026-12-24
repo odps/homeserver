@@ -14,7 +14,9 @@
 // (AGE-SECRET-KEY-1…), el que crea «release claves» (pide la frase de paso) o una
 // clave SSH ed25519. Sin -clave, se usa %USERPROFILE%\.homeserver\copias.age.
 //
-// Se lanza con «go run ./cmd/copias …».
+// Se lanza con «go run ./cmd/copias …» o, si va a pedir la frase de paso, con la
+// copia que deja «release instalar» junto a las claves (copias.exe): lo que haya en la
+// carpeta del repositorio puede no haberlo mirado nadie.
 package main
 
 import (

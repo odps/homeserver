@@ -146,13 +146,19 @@ function Conservar([string[]]$nombres) {
 	return $keep
 }
 
+function Fecha([string]$copia) { return [datetime]::ParseExact($copia.Substring(11, 13), "yyyyMMdd-HHmm", [Globalization.CultureInfo]::InvariantCulture) }
+
+# Una con fecha de pasado mañana se hizo con el reloj del móvil adelantado. Se guarda,
+# pero no cuenta como la última: taparía que las de después no llegan.
+function ConFechaBuena([string]$copia) { return (Fecha $copia) -le (Get-Date).AddDays(1) }
+
 function Recordatorios {
-	$ultima = (Locales) | Select-Object -First 1
+	$ultima = (Locales) | Where-Object { ConFechaBuena $_.Name } | Select-Object -First 1
 	if (-not $ultima) {
 		Recordar "ninguna" 1 "Aún no hay ninguna copia en este PC. Mira en el panel, en «Copias», si está puesta la clave y si las copias salen bien."
 		return
 	}
-	$fecha = [datetime]::ParseExact($ultima.Name.Substring(11, 13), "yyyyMMdd-HHmm", [Globalization.CultureInfo]::InvariantCulture)
+	$fecha = Fecha $ultima.Name
 	if ($fecha -lt (Get-Date).AddDays(-3)) {
 		Recordar "vieja" 1 "La última copia es del $($fecha.ToString('dd/MM/yyyy')). Mira si el móvil está encendido y con Tailscale, y si el panel dice que las copias fallan."
 	}
@@ -160,7 +166,12 @@ function Recordatorios {
 	try { $hecho = [datetime](Get-Content -LiteralPath (Join-Path $Destino "ensayo.json") -Raw -Encoding UTF8 | ConvertFrom-Json).fecha } catch { }
 	if (-not $hecho -or $hecho.ToLocalTime() -lt (Get-Date).AddDays(-31)) {
 		$cuando = if ($hecho) { "El último ensayo de restauración es del $($hecho.ToLocalTime().ToString('dd/MM/yyyy'))" } else { "Nunca se ha ensayado la restauración de las copias" }
-		Recordar "ensayo" 7 "$cuando. En la carpeta del homeserver, con Docker abierto: go run ./cmd/copias ensayo `"$($ultima.FullName)`""
+		$herramienta = Join-Path $env:USERPROFILE ".homeserver\copias.exe"
+		$orden = if (Test-Path -LiteralPath $herramienta) { "& `"$herramienta`"" } else { "en la carpeta del homeserver, go run ./cmd/copias" }
+		Recordar "ensayo" 7 "$cuando. Con Docker abierto: $orden ensayo `"$($ultima.FullName)`""
+	}
+	if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE ".homeserver\claves-publicas.json")) {
+		Recordar "claves" 90 "Mira que sigan estando y al día tus dos copias de la carpeta de las claves (.homeserver) fuera del PC. Sin ellas, si se rompe el disco no se abren las copias de seguridad."
 	}
 }
 
@@ -297,8 +308,9 @@ if ($podar) {
 # La marca, solo si la última del móvil está aquí, comprobada y con sus libros. Que
 # falle una de antes no la quita: lo que cuenta es poder volver a lo de anoche. Sin
 # copias en el móvil no hay nada que marcar.
-if ($copias.Count -gt 0) {
-	$ultima = $copias[-1]
+$fechadas = @($copias | Where-Object { ConFechaBuena $_ })
+if ($fechadas.Count -gt 0) {
+	$ultima = $fechadas[-1]
 	$buena = Test-Path -LiteralPath (Join-Path $Destino $ultima)
 	if ($buena) {
 		try {

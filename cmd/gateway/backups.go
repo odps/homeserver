@@ -88,6 +88,9 @@ func (v backupView) problem(now time.Time) string {
 		return "Todavía no hay ninguna copia de seguridad. Si el móvil se pierde o se rompe, se pierde todo."
 	case v.PickedUp.IsZero():
 		return "Ninguna copia ha salido del móvil: si se pierde o se rompe, se pierden con él. Instala en el PC la tarea que las recoge (deploy/pc/instalar-tarea.ps1)."
+	case v.Collected.Sub(now) > 24*time.Hour:
+		// Hecha con el reloj del móvil adelantado: no dice de cuándo es de verdad.
+		return "La última copia que ha recogido el PC tiene una fecha que aún no ha llegado, " + v.Collected.In(madrid).Format("02/01/2006") + ": no se sabe de cuándo es. Mira la hora del móvil y haz otra."
 	case now.Sub(v.Collected) > staleBackup:
 		return "La última copia que está a salvo en el PC es del " + v.Collected.In(madrid).Format("02/01/2006") + ". Enciéndelo con Tailscale activo y mira si las copias de cada noche fallan."
 	}
@@ -241,45 +244,46 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 	g.back(w, r, "copias", "copias")
 }
 
-// sinCopias es cada cuánto se repite el aviso de que no hay copias, y margenCopias
-// lo que se espera antes del primero, para dar tiempo a configurarlas.
 const (
-	sinCopias    = 7 * 24 * time.Hour
+	// margenCopias es lo que se espera antes del primer aviso de que no hay copias,
+	// para dar tiempo a configurarlas.
 	margenCopias = 24 * time.Hour
 	claveSin     = "copias_ninguna"
 )
 
-// alertCopias avisa si falla la copia nocturna, si el PC lleva días sin
-// recogerlas y, una vez por semana, mientras no haya ninguna: que nadie las haya
-// configurado no es un fallo, y sin este aviso no se entera nadie.
+// alertCopias avisa si falla la copia nocturna o si el PC deja de recogerlas y,
+// además, una vez por semana mientras no haya una copia a salvo, sea por lo que sea:
+// los otros dos avisan una vez y se callan, y quien no lo arregle ese día creería
+// que está protegido.
 func (g *gateway) alertCopias(c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) {
 	b := g.backupView()
+	b.Problem = b.problem(now)
 	on := len(b.Config.Keys()) > 0
-	s.cond("copia_fallida", on && c.Backups.Failed, b.Status.Error != "", b.Status.Error == "",
+	failed, never := b.Status.Error != "", b.PickedUp.IsZero()
+	s.cond("copia_fallida", on && c.Backups.Failed, failed, !failed,
 		"Ha fallado la copia de seguridad: "+truncateRunes(b.Status.Error, 300), "Las copias de seguridad vuelven a funcionar.", add)
 
-	// Con un error ya avisa lo de arriba.
-	none := !on || len(b.Files) == 0 && b.PickedUp.IsZero() && b.Status.Error == ""
-	switch last, seen := s.Since[claveSin]; {
-	case !c.Backups.Failed || !none:
-		delete(s.Since, claveSin)
-	case !seen:
-		s.Since[claveSin] = now.Add(margenCopias - sinCopias)
-	case now.Sub(last) >= sinCopias:
-		s.Since[claveSin] = now
-		add(claveSin, b.Problem+" Se arregla en el panel, en «Copias».")
+	pcDays := time.Duration(c.Backups.PCDays) * 24 * time.Hour
+	warn, first, text := c.Backups.Failed, margenCopias, b.Problem
+	switch {
+	case !on || len(b.Files) == 0 && never:
+		text += " Se arregla en el panel, en «Copias»."
+	case never:
+		// Las hay y no ha salido ninguna: falta la tarea del PC. Se le da el mismo
+		// plazo que a un PC apagado, contado desde la más antigua.
+		warn = pcDays > 0 && now.Sub(b.Files[len(b.Files)-1].Time) > pcDays
+		first = 0
+	default:
+		warn, first = warn || pcDays > 0, semana // de lo que la ha dejado vieja ya se ha avisado
 	}
+	if on && failed {
+		first = semana // acaba de avisar el de arriba
+		text += " El último intento falló: " + truncateRunes(b.Status.Error, 200)
+	}
+	s.weekly(claveSin, warn && b.Problem != "", first, now, text, add)
 
-	ref := b.PickedUp
-	if ref.IsZero() && len(b.Files) > 0 {
-		ref = b.Files[len(b.Files)-1].Time // la más antigua sin recoger
-	}
-	late := !ref.IsZero() && now.Sub(ref) > time.Duration(c.Backups.PCDays)*24*time.Hour
-	last := "nunca"
-	if !b.PickedUp.IsZero() {
-		last = "el " + b.PickedUp.In(madrid).Format("02/01 a las 15:04")
-	}
-	s.cond("copias_pc", on && c.Backups.PCDays > 0, late, !late,
-		fmt.Sprintf("El PC lleva más de %d %s sin recoger las copias de seguridad (última vez: %s). Enciéndelo con Tailscale activo.", c.Backups.PCDays, plural(c.Backups.PCDays, "día", "días"), last),
+	late := now.Sub(b.PickedUp) > pcDays
+	s.cond("copias_pc", on && !never && pcDays > 0, late, !late,
+		fmt.Sprintf("El PC lleva más de %d %s sin recoger las copias de seguridad (última vez: el %s). Enciéndelo con Tailscale activo.", c.Backups.PCDays, plural(c.Backups.PCDays, "día", "días"), b.PickedUp.In(madrid).Format("02/01 a las 15:04")),
 		"El PC ha vuelto a recoger las copias de seguridad.", add)
 }

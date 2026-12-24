@@ -221,6 +221,21 @@ func TestRecogerDanadas(t *testing.T) {
 	}
 }
 
+// Una copia hecha con el reloj del móvil adelantado se guarda, pero no hace de última:
+// ni en la marca ni para saber si las de ahora llegan.
+func TestRecogerFechaFutura(t *testing.T) {
+	p := nuevoPC(t)
+	hoy := time.Now().Truncate(time.Minute)
+	futura := p.copia(hoy.AddDate(0, 0, 40), "a")
+	if log := p.recoger(true, p.movil); !p.tiene(futura) || p.marca() != "" || !strings.Contains(log, "Aún no hay ninguna copia") {
+		t.Fatalf("marca %q\n%s", p.marca(), log)
+	}
+	vieja := p.copia(hoy.AddDate(0, 0, -5), "a")
+	if log := p.recoger(true, p.movil); p.marca() != vieja || !strings.Contains(log, "La última copia es del "+hoy.AddDate(0, 0, -5).Format("02/01/2006")) {
+		t.Fatalf("marca %q\n%s", p.marca(), log)
+	}
+}
+
 // En el PC quedan 14 y la última de cada mes, y los libros que necesiten.
 func TestRecogerPoda(t *testing.T) {
 	p := nuevoPC(t)

@@ -27,7 +27,8 @@ const maxEnsayo = 2 * time.Hour
 
 // postgres es un PostgreSQL desechable en Docker, para datos de verdad:
 //   - sin red: ni puerto publicado ni salida; se le habla por docker exec;
-//   - con los datos en memoria (tmpfs): no se escribe nada en el disco;
+//   - con los datos en memoria (tmpfs), y sin que Docker los pueda pasar a su fichero
+//     de intercambio: no se escribe nada en el disco;
 //   - sin registro de Docker, que guardaría en disco lo que dijeran los errores.
 type postgres struct {
 	nombre  string
@@ -35,8 +36,9 @@ type postgres struct {
 }
 
 func arrancarPostgres(ctx context.Context, ram string) (*postgres, error) {
-	if !regexp.MustCompile(`^[1-9][0-9]*[mg]$`).MatchString(ram) {
-		return nil, errors.New("-ram es lo que puede ocupar la base de datos en memoria: 2g, 800m…")
+	tope, err := topeMemoria(ram)
+	if err != nil {
+		return nil, err
 	}
 	id := make([]byte, 6)
 	rand.Read(id)
@@ -44,6 +46,8 @@ func arrancarPostgres(ctx context.Context, ram string) (*postgres, error) {
 	out, err := exec.CommandContext(ctx, "docker", "run", "--detach", "--rm", "--name", p.nombre,
 		"--network", "none", "--log-driver", "none", "--shm-size", "256m",
 		"--tmpfs", "/var/lib/postgresql:rw,size="+ram,
+		// Iguales, no puede usar intercambio: lo que no quepa falla.
+		"--memory", tope, "--memory-swap", tope,
 		"--env", "POSTGRES_HOST_AUTH_METHOD=trust",
 		imagenPostgres,
 		"timeout", strconv.Itoa(int(maxEnsayo.Seconds())), "docker-entrypoint.sh", "postgres",
@@ -66,6 +70,20 @@ func arrancarPostgres(ctx context.Context, ram string) (*postgres, error) {
 	}
 	p.version, _, _ = strings.Cut(primeraLinea(out), " ")
 	return p, nil
+}
+
+// topeMemoria es lo que puede ocupar el contenedor entero: la base de datos (ram) y
+// 1 GB para que trabaje PostgreSQL.
+func topeMemoria(ram string) (string, error) {
+	p := regexp.MustCompile(`^([1-9][0-9]{0,5})([mg])$`).FindStringSubmatch(ram)
+	if p == nil {
+		return "", errors.New("-ram es lo que puede ocupar la base de datos en memoria: 2g, 800m…")
+	}
+	mb, _ := strconv.Atoi(p[1])
+	if p[2] == "g" {
+		mb *= 1024
+	}
+	return strconv.Itoa(mb+1024) + "m", nil
 }
 
 // quitar borra el contenedor, y con él los datos. Sin ctx: también tras Ctrl-C.
