@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A mano, para tener otro borrador sin cambiar nada: gh workflow run ci.yml
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -74,7 +76,7 @@ jobs:
 
   # Lo que solo cambia la documentación no crea un borrador.
   cambios:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read

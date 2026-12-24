@@ -7,12 +7,17 @@
 # ese falló CI, o GitHub lo canceló porque llegó otro, sus cambios siguen sin
 # borrador aunque este solo toque el README. Ante la duda, se compila.
 #
+# Si lo ha lanzado una persona a mano (gh workflow run ci.yml), quiere un borrador: se
+# compila siempre.
+#
 # Es documentación docs/ y cualquier .md, menos los de una carpeta web/, que se
 # incrusta entera en su binario.
 set -euo pipefail
 
 compilar=true
-if ! base=$(gh run list --workflow ci.yml --branch main --event push --status success \
+if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+	echo "Pedido a mano: se compila"
+elif ! base=$(gh run list --workflow ci.yml --branch main --event push --status success \
 	--limit 1 --json headSha --jq '.[0].headSha // empty' | tr -d '\r'); then
 	echo "::warning::GitHub no dice cuál fue la última ejecución buena: se compila"
 elif [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then

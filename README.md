@@ -64,7 +64,7 @@ CI (`.github/workflows/ci.yml`), en cada push a `main`:
 2. si desde la última ejecución buena ha cambiado algo más que documentación (`docs/` y los `.md`), compila el paquete en un job sin permiso para escribir;
 3. y otro job crea el borrador con tres ficheros: `homeserver_android_arm64.tar.gz`, `checksums.txt` y `release.json`, que dice el commit y los hashes de los ficheros, de cada binario y de cada migración.
 
-En el PC, `go run ./cmd/release aprobar` comprueba el borrador, vuelve a compilar los binarios y mira que sean los mismos, enseña lo que cambia, lo firma y lo publica. Mientras no haya claves en `platform/firma/claves.go`, lo publica sin firma y el updater solo comprueba `checksums.txt`; cuando las haya, no instala nada que no lleve la firma.
+En el PC, `go run ./cmd/release aprobar` comprueba el borrador, vuelve a compilar los binarios y mira que sean los mismos, enseña lo que cambia, lo firma y lo publica. Mientras no haya claves en `platform/firma/claves.go`, lo publica sin firma y el updater solo comprueba `checksums.txt`; cuando las haya, no instala nada que no lleve la firma, y la frase de paso solo se escribe en la copia de la herramienta que se guarda con las claves (`release instalar`), no con `go run`. Para tener otro borrador sin cambiar nada, `gh workflow run ci.yml`.
 
 ### Compilación
 
@@ -82,6 +82,8 @@ Tailscale se compila desde `tools/tailscale`, donde `go.mod` y `go.sum` fijan la
 Android no tiene `/etc/resolv.conf`, así que en el móvil las apps, la pasarela y el updater preguntan a los servidores de `$PREFIX/etc/resolv.conf` (el de Termux). Si ese fichero no existe o no tiene ninguno, a los de la variable `HS_DNS` (direcciones IP separadas por comas, con puerto si no es el 53: `HS_DNS=192.168.1.1,127.0.0.1:5353`), y sin ella, a los de Google. Se pone en el fichero de `~/srv/env` de cada servicio. Son consultas sin cifrar, y el fichero de Termux también puede apuntar a Google: para no usarlo, hay que mirar los dos sitios.
 
 ### Reinicio y vuelta atrás
+
+Antes de tocar nada, el updater ejecuta el de la versión nueva con `comprobar` (`cmd/updater/comprobar.go`): si en el móvil no funciona, esa versión no se instala, porque después no quedaría quien volviera atrás. Y en cada vuelta deja una señal en `~/srv/state/updater-vivo.json`; si se queda vieja, avisan el panel y Telegram.
 
 El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios cuyo binario haya cambiado; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
 

@@ -18,7 +18,7 @@ done
 echo "${BASE:-}"
 GH
 chmod +x "$tmp/bin/gh"
-export PATH="$tmp/bin:$PATH" GITHUB_OUTPUT="$tmp/salida"
+export PATH="$tmp/bin:$PATH" GITHUB_OUTPUT="$tmp/salida" GITHUB_EVENT_NAME=push
 
 cd "$tmp/repo"
 git init -q -b main
@@ -62,6 +62,7 @@ BASE=$sha
 commit deploy/apps.json README.md
 caso "código y documentación juntos" true
 BASE=$sha caso "el mismo commit otra vez" false
+GITHUB_EVENT_NAME=workflow_dispatch BASE=$sha caso "el mismo commit, pedido a mano" true
 BASE="" caso "la primera ejecución" true
 BASE=0123456789012345678901234567890123456789 caso "un commit que no está" true
 g checkout -q -b otra "$caso_doc" && commit README.md
