@@ -8,11 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -241,6 +245,60 @@ func msg(from int64, text string) *tgMessage {
 	m := &tgMessage{From: tgUser{ID: from}, Text: text}
 	m.Chat.ID, m.Chat.Type = from, "private"
 	return m
+}
+
+// En un despliegue la pasarela arranca después que las apps: hasta que contesta
+// no se atiende, para no responder sin las herramientas de las apps.
+func TestWaitsForGateway(t *testing.T) {
+	a, _, c := newTestAgent(t)
+	var tries atomic.Int32
+	gw, _ := url.Parse(a.apps.gateway)
+	proxy := httputil.NewSingleHostReverseProxy(gw)
+	late := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tries.Add(1) <= 3 {
+			panic(http.ErrAbortHandler) // corta la conexión, como si no escuchara nadie
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer late.Close()
+	a.apps.gateway = late.URL
+	first := make(chan int, 1)
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getMe") {
+			w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"mibot"}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			n := 0
+			a.mu.Lock()
+			for _, tl := range a.tools {
+				if tl.app == "libros" {
+					n++
+				}
+			}
+			a.mu.Unlock()
+			select {
+			case first <- n:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusUnauthorized) // no vuelve a preguntar
+	}))
+	defer tg.Close()
+	a.telegramAt = tg.URL
+	os.WriteFile(a.keysPath, []byte("TELEGRAM_TOKEN=TOKEN\nTELEGRAM_USER_ID=42\nAPPS_TOKEN=hs_token\nAPPS=libros\nLLM_PROVIDER=groq\nLLM_API_KEY=gsk_prueba\nLLM_BASE_URL="+c.BaseURL+"\n"), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { a.run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case n := <-first:
+		if n == 0 {
+			t.Fatal("atiende sin las herramientas de las apps")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no llega a atender")
+	}
 }
 
 func TestAgentConversation(t *testing.T) {

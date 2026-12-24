@@ -43,8 +43,8 @@ type agent struct {
 	tools     []tool
 	toolsAt   time.Time
 	problems  []string
-	strangers map[int64]time.Time  // a quién se le dijo ya que el bot es privado
-	found     map[int64]foundLinks // enlaces que ha dado web_buscar en cada chat
+	strangers map[int64]time.Time     // a quién se le dijo ya que el bot es privado
+	found     map[foundKey]foundLinks // enlaces que han dado web_buscar y las apps en cada chat
 }
 
 const (
@@ -56,7 +56,7 @@ func newAgent(s store, log *slog.Logger, keysPath, statusPath, gateway string) *
 	a := &agent{store: s, log: log, keysPath: keysPath, statusPath: statusPath, web: newWebClient(false), geo: geo.New(),
 		voice: newTranscriber(filepath.Dir(keysPath)), speak: newSpeaker(filepath.Dir(keysPath)),
 		apps: &appTools{gateway: gateway, log: log}, telegramAt: "https://api.telegram.org",
-		httpClient: &http.Client{Timeout: 90 * time.Second}, strangers: map[int64]time.Time{}, found: map[int64]foundLinks{}}
+		httpClient: &http.Client{Timeout: 90 * time.Second}, strangers: map[int64]time.Time{}, found: map[foundKey]foundLinks{}}
 	cleanTemp(a.voice.tmp, log)
 	a.config.Store(&config{})
 	return a
@@ -91,6 +91,9 @@ func (a *agent) run(ctx context.Context) {
 			a.config.Store(&c)
 			a.log.Info("configuración cargada", "telegram", c.TelegramToken != "", "proveedor", c.Provider, "apps", strings.Join(c.Apps, ","))
 			pollCancel()
+			if c.AppsToken != "" {
+				a.waitGateway(ctx)
+			}
 			a.refresh(ctx, true)
 			if c.TelegramToken != "" {
 				pollCancel = a.startPoll(ctx, c)
@@ -104,6 +107,38 @@ func (a *agent) run(ctx context.Context) {
 		case <-statusTick.C:
 			a.refresh(ctx, false)
 			a.writeStatus(ctx)
+		}
+	}
+}
+
+// Lo que se espera a la pasarela antes de atender. En un despliegue arranca la
+// última, unos segundos después que las apps.
+const (
+	gatewayWait  = 45 * time.Second
+	gatewayRetry = 500 * time.Millisecond
+)
+
+// waitGateway espera a que la pasarela conteste algo. Las herramientas de las
+// apps se leen a través de ella: sin esperarla, los primeros mensajes tras un
+// despliegue se contestarían sin agenda, papeles ni lo demás.
+func (a *agent) waitGateway(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, gatewayWait)
+	defer cancel()
+	client := &http.Client{Timeout: 3 * time.Second}
+	for {
+		req, err := http.NewRequestWithContext(ctx, "GET", a.apps.gateway+"/healthz", nil)
+		if err != nil {
+			return
+		}
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			a.log.Warn("la pasarela no responde: sin las herramientas de las apps por ahora")
+			return
+		case <-time.After(gatewayRetry):
 		}
 	}
 }
@@ -182,7 +217,7 @@ func (a *agent) writeStatus(ctx context.Context) {
 	sort.Strings(names)
 	s := map[string]any{"updated_at": time.Now().UTC(), "bot": a.bot, "model": a.model, "models": a.models, "tools": names,
 		"problems": a.problems, "today": u.Requests, "limit": c.DailyLimit,
-		"tokens_today": u.tokens(), "tokens_limit": c.tokenLimit(), "allow_delete": c.AllowDelete, "last_chat": a.store.lastChat(ctx)}
+		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": a.store.lastChat(ctx)}
 	a.mu.Unlock()
 	b, _ := json.MarshalIndent(s, "", "  ")
 	tmp := a.statusPath + ".tmp"
@@ -322,8 +357,12 @@ func (a *agent) handle(ctx context.Context, tg telegram, c config, m *tgMessage)
 	case "/uso":
 		u, _ := a.store.usageToday(ctx)
 		month, _ := a.store.usageMonth(ctx)
-		tg.send(ctx, chat, fmt.Sprintf("Hoy: %d de %d peticiones al modelo y %s de %s tokens (%s de entrada y %s de salida).\nEste mes: %s tokens.",
-			u.Requests, c.DailyLimit, thousands(u.tokens()), thousands(int64(c.tokenLimit())), thousands(u.PromptTokens), thousands(u.CompletionTokens), thousands(month)))
+		tokens := thousands(u.tokens())
+		if c.DailyTokens > 0 {
+			tokens += " de " + thousands(int64(c.DailyTokens))
+		}
+		tg.send(ctx, chat, fmt.Sprintf("Hoy: %d de %d peticiones al modelo y %s tokens (%s de entrada y %s de salida).\nEste mes: %s tokens.",
+			u.Requests, c.DailyLimit, tokens, thousands(u.PromptTokens), thousands(u.CompletionTokens), thousands(month)))
 		return
 	}
 	a.respond(ctx, tg, c, chat, text, nil)
@@ -360,8 +399,9 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 	if label != buttonLabel { // el texto de un botón lo escribió el modelo
 		st.wrote(hidden)
 	}
-	// Una foto o un PDF también son contenido de terceros.
-	st.tainted = len(parts) > 0
+	// Una foto o un PDF también son contenido de terceros. Un botón puede ser de
+	// una conversación que ya no está en el historial.
+	st.tainted = len(parts) > 0 || label == buttonLabel
 	reply, used, err := a.answer(ctx, c, chat, hidden, p, parts, st)
 	close(done)
 	var opts, data []string
@@ -375,7 +415,9 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 			saved += "\n(Opciones: " + strings.Join(opts, " | ") + ")"
 		}
 		// Lo que haya leído en una foto o un PDF viene en claro en la respuesta.
-		saved = p.hideText(ctx, saved) + toolsMark(used)
+		// La marca va siempre entera: dice si la conversación ha leído algo de
+		// fuera (readOutside), y addTurns recorta por el final.
+		saved = cutClean(p.hideText(ctx, saved), maxTurn-2000) + toolsMark(used)
 		user := hidden
 		if label != "" {
 			// El nombre de un fichero: «DNI_12345678Z.pdf».
@@ -455,8 +497,8 @@ func (a *agent) overBudget(ctx context.Context, c config) error {
 		return err
 	case u.Requests >= c.DailyLimit:
 		return said(fmt.Sprintf("he llegado al límite de %d peticiones de hoy (se puede cambiar en el panel); mañana sigo", c.DailyLimit))
-	case u.tokens() >= int64(c.tokenLimit()):
-		return said(fmt.Sprintf("he llegado al límite de %s tokens de hoy, que está para no pasarse del presupuesto; mañana sigo", thousands(int64(c.tokenLimit()))))
+	case c.DailyTokens > 0 && u.tokens() >= int64(c.DailyTokens):
+		return said(fmt.Sprintf("he llegado al límite de %s tokens de hoy (se puede cambiar en el panel); mañana sigo", thousands(int64(c.DailyTokens))))
 	}
 	return nil
 }
@@ -564,6 +606,7 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 			st.wrote(h.Content)
 		}
 	}
+	st.tainted = st.tainted || readOutside(hist)
 	a.foundBefore(chat, st)
 	var recent []string
 	for i := len(hist) - 1; i >= 0 && len(recent) < 4; i-- {
@@ -649,8 +692,8 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 			}
 			out := a.callTool(ctx, byName, call, p)
 			st.done(byName[call.Function.Name], call.Function.Name, out)
-			if call.Function.Name == "web_buscar" {
-				a.rememberFound(chat, out)
+			if web := call.Function.Name == "web_buscar"; web || byName[call.Function.Name].traits&gives != 0 {
+				a.rememberFound(foundKey{chat, web}, out)
 			}
 			msgs = append(msgs, chatMessage{Role: "tool", ToolCallID: call.ID, Content: out})
 		}

