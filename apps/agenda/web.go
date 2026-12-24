@@ -113,6 +113,7 @@ type formView struct {
 	Alarm      string   // minutos de antelación, "" sin aviso o alarmNone
 	Others     []string // los demás avisos, en palabras: se conservan
 	Calendar   string   // slug
+	Proposed   string   // en uno nuevo, el comienzo y el fin que propone el formulario
 	Done       bool
 	Maps       string
 	Route      string
@@ -330,6 +331,7 @@ func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity
 		if p, err := w.svc.store.prefs(r.Context(), who.User); err == nil && p.DefaultMin > 0 {
 			f.Alarm = strconv.Itoa(p.DefaultMin)
 		}
+		f.Proposed = f.Date + " " + f.Start + "/" + f.EndDate + " " + f.End
 	}
 	w.formPage(rw, r, who, f, "")
 }
@@ -500,7 +502,32 @@ func onlyChanges(cur entry, f formView, in eventInput) eventInput {
 	return in
 }
 
+// endFollowsStart mueve el fin con el comienzo si solo se ha tocado el
+// comienzo: quien pone las 18:00 y deja el fin propuesto (las 11:00) quiere una
+// hora, no un evento que acaba antes de empezar.
+func endFollowsStart(r *http.Request) {
+	const layout = "2006-01-02 15:04"
+	from, to, _ := strings.Cut(r.FormValue("propuesto"), "/")
+	was, err1 := time.ParseInLocation(layout, from, madrid)
+	wasEnd, err2 := time.ParseInLocation(layout, to, madrid)
+	hour := r.FormValue("hora")
+	if hour == "" { // sin hora de comienzo, solo acompaña el día
+		hour = was.Format("15:04")
+	}
+	start, err3 := time.ParseInLocation(layout, r.FormValue("fecha")+" "+hour, madrid)
+	if err1 != nil || err2 != nil || err3 != nil || r.FormValue("fecha_fin")+" "+r.FormValue("hora_fin") != to {
+		return
+	}
+	end := start.Add(wasEnd.Sub(was))
+	if r.FormValue("todo_el_dia") != "" {
+		end = start
+	}
+	r.Form.Set("fecha_fin", end.Format("2006-01-02"))
+	r.Form.Set("hora_fin", end.Format("15:04"))
+}
+
 func (w *web) createEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	endFollowsStart(r)
 	f, in, err := readForm(r)
 	if err != nil {
 		w.formPage(rw, r, who, f, w.explain("crear un evento", err))
@@ -554,7 +581,11 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) deleteEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	e, err := w.svc.remove(r.Context(), who.User, pathID(r))
-	if err != nil && !notFound(err) {
+	if notFound(err) {
+		http.NotFound(rw, r)
+		return
+	}
+	if err != nil {
 		w.fail(rw, "borrar un evento", err)
 		return
 	}

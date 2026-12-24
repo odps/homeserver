@@ -27,6 +27,7 @@
         <input type="date" name="fecha_fin" value="{{$f.EndDate}}"></label>
       <label class="field">Hora de fin
         <input type="time" name="hora_fin" value="{{$f.End}}"></label>
+      {{with $f.Proposed}}<input type="hidden" name="propuesto" value="{{.}}">{{end}}
     </div>
     <label class="switch"><input type="checkbox" name="todo_el_dia" value="1"{{if $f.AllDay}} checked{{end}}><span class="switch-name">Todo el día</span><span class="meta">Sin horas; puede ocupar varios días</span></label>
     {{end}}

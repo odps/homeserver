@@ -629,3 +629,58 @@ func TestUnescapedText(t *testing.T) {
 		t.Fatalf("%q %q", text(m, "SUMMARY"), text(m, "DESCRIPTION"))
 	}
 }
+
+// Al crear, quien cambia solo el comienzo no tiene que acordarse del fin: antes
+// salía «el evento acaba antes de empezar».
+func TestNewEventEndFollowsStart(t *testing.T) {
+	p := newPhoneAndWeb(t, "2026-12-24 09:00")
+	for i, c := range []struct {
+		changes map[string]string
+		from    string
+		to      string
+	}{
+		{map[string]string{"fecha": "2026-12-24", "hora": "18:00"}, "2026-12-24 18:00", "2026-12-24 19:00"},
+		{map[string]string{"fecha": "2027-01-10"}, "2027-01-10 10:00", "2027-01-10 11:00"},
+		{map[string]string{"fecha": "2027-01-10", "hora": "23:30"}, "2027-01-10 23:30", "2027-01-11 00:30"},
+		{map[string]string{"fecha": "2027-01-10", "todo_el_dia": "1"}, "2027-01-10 00:00", "2027-01-11 00:00"},
+		// Un fin puesto a mano se respeta.
+		{map[string]string{"fecha": "2027-01-10", "fecha_fin": "2027-01-12", "hora_fin": "20:00"}, "2027-01-10 10:00", "2027-01-12 20:00"},
+	} {
+		title := "Prueba " + itoa(i)
+		c.changes["titulo"] = title
+		p.save("/evento/nuevo?fecha=2026-12-24", "/evento", c.changes)
+		found := false
+		list, err := p.svc.agenda(context.Background(), "ana", at("2026-12-20 00:00"), at("2027-02-01 00:00"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range list {
+			if e.Title == title {
+				found = true
+				if f, u := e.Start.In(madrid).Format("2006-01-02 15:04"), e.End.In(madrid).Format("2006-01-02 15:04"); f != c.from || u != c.to {
+					t.Errorf("%v: %s a %s, quiero %s a %s", c.changes, f, u, c.from, c.to)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%v: no se ha creado", c.changes)
+		}
+	}
+}
+
+// Borrar lo de otra persona, o lo que ya no está, no dice «borrado».
+func TestDeleteMissingEntry(t *testing.T) {
+	p := newPhoneAndWeb(t, "2026-12-24 09:00")
+	id := p.putEvent("BEGIN:VEVENT", "UID:m", "DTSTAMP:20261101T000000Z", "SUMMARY:De ana", "DTSTART:20261225T100000Z", "DTEND:20261225T110000Z", "END:VEVENT")
+	r := httptest.NewRequest("POST", "/evento/"+itoa(int(id))+"/borrar", nil)
+	r.Header.Set("X-Auth-User", "eva")
+	r.Header.Set("X-Auth-Role", "usuario")
+	rec := httptest.NewRecorder()
+	p.mux.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("eva borra lo de ana: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if !strings.Contains(p.getEvent(), "De ana") {
+		t.Fatal("el evento ya no está")
+	}
+}
