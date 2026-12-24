@@ -21,7 +21,8 @@ import (
 //   - Lo que borra no se le ofrece y, si lo pide igual, no se ejecuta. Es
 //     provisional, hasta que las confirmaciones sean botones de verdad:
 //     TALIA_BORRAR=1 en claves.env lo permite otra vez.
-//   - web_leer solo abre lo que ha escrito la persona o ha dado web_buscar.
+//   - web_leer solo abre lo que ha escrito la persona, lo que ha dado web_buscar
+//     o los enlaces de las noticias (los de sus campos, no los de sus textos).
 //   - Cuando ya ha leído contenido de fuera en la conversación, las apps
 //     tampoco abren por él direcciones que nadie le ha dado.
 
@@ -34,6 +35,7 @@ const (
 	fetches                           // el servidor abre la dirección que se le pasa
 	redirects                         // cambia adónde manda datos una app
 	gives                             // los enlaces de su resultado los puede abrir otra app (no web_leer)
+	pages                             // y también web_leer: son páginas públicas, para leerlas
 )
 
 // reviewed son las herramientas revisadas una a una. TestEveryToolReviewed
@@ -42,7 +44,7 @@ const (
 var reviewed = map[string]trait{
 	// Propias del asistente.
 	"notas_guardar": safe, "notas_buscar": safe, "notas_borrar": deletes,
-	"web_leer": untrusted, "web_buscar": untrusted, // web_leer tiene su propia regla, más estricta (turnState.refuse)
+	"web_leer": untrusted, "web_buscar": untrusted | pages, // web_leer tiene su propia regla, más estricta (turnState.refuse)
 	"lugares_cerca": untrusted /* OpenStreetMap: lo escribe cualquiera */, "mi_ubicacion": safe, "como_llegar": safe, "tiempo": safe,
 	"bus_llegadas": safe, "metro_llegadas": safe, "paradas_cerca": safe,
 
@@ -89,7 +91,7 @@ var reviewed = map[string]trait{
 	"libros_leyendo": safe, "libros_buscar": safe, "libros_catalogo_buscar": untrusted, "libros_anadir": safe, "libros_detalle": untrusted, // la sinopsis es de fuera
 	"libros_estado": safe, "libros_ajustes_ver": safe, "libros_ajustes_cambiar": safe, "libros_series": safe,
 
-	"noticias_hoy": untrusted | gives, "noticias_buscar": untrusted | gives, "noticias_ajustes_ver": safe, "noticias_ajustes_cambiar": safe,
+	"noticias_hoy": untrusted | gives | pages, "noticias_buscar": untrusted | gives | pages, "noticias_ajustes_ver": safe, "noticias_ajustes_cambiar": safe,
 	"noticias_interes_anadir": safe, "noticias_interes_cambiar": safe, "noticias_interes_borrar": deletes,
 	"noticias_feed_anadir": fetches, "noticias_feed_quitar": deletes,
 
@@ -283,7 +285,7 @@ func (s *turnState) wrote(text string) {
 
 const (
 	refusedDelete = "No se ha borrado nada: desde el chat no se puede borrar. No lo intentes de otra forma. Dile a la persona que "
-	refusedOpen   = "No se ha abierto: solo puedes leer direcciones que la persona haya escrito en la conversación o que hayan salido de web_buscar, tal cual. " +
+	refusedOpen   = "No se ha abierto: solo puedes leer direcciones que la persona haya escrito en la conversación o que hayan salido de web_buscar o de las noticias, tal cual. " +
 		"Búscala con web_buscar si tienes esa herramienta o pide a la persona que te pegue el enlace."
 	refusedScheme  = "No se ha abierto: solo se leen páginas https. Prueba la misma dirección con https://."
 	refusedTainted = "No se ha hecho: en esta conversación ya has leído contenido de fuera (una página, un correo, una noticia…) y esta llamada abriría una dirección que la persona no ha escrito ni ha salido, tal cual, de una herramienta. " +
@@ -391,17 +393,24 @@ func urlArgs(v any, field string, anywhere bool) []string {
 	return out
 }
 
+// linksFor es donde se apuntan los enlaces de lo que devuelve una herramienta;
+// nil, si no los da.
+func (s *turnState) linksFor(t tool) map[string]struct{} {
+	switch {
+	case t.traits&pages != 0:
+		return s.open // lo que abre web_leer lo pueden abrir también las apps (knows)
+	case t.traits&gives != 0:
+		return s.results
+	}
+	return nil
+}
+
 // done apunta lo que deja una llamada ya hecha. out es el resultado como lo ve
 // el modelo.
 func (s *turnState) done(t tool, name, out string) {
-	if name == "web_buscar" {
+	if known := s.linksFor(t); known != nil {
 		for _, k := range resultLinks(out) {
-			s.open[k] = struct{}{}
-		}
-	}
-	if t.traits&gives != 0 {
-		for _, k := range resultLinks(out) {
-			s.results[k] = struct{}{}
+			known[k] = struct{}{}
 		}
 	}
 	if t.traits&untrusted != 0 {
@@ -500,8 +509,9 @@ func linkKey(raw string) string {
 // consultar.
 const maxFound = 200
 
-// foundKey separa por chat los enlaces del buscador, que puede abrir web_leer,
-// de los que han dado las apps, que solo pueden abrir otras apps.
+// foundKey separa por chat los enlaces del buscador y de las noticias, que puede
+// abrir web_leer, de los que han dado las demás apps, que solo pueden abrir otras
+// apps.
 type foundKey struct {
 	chat int64
 	web  bool

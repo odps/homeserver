@@ -117,7 +117,7 @@ func (a *agent) baseTools() []tool {
 				}
 				return `{"borrada":true}`, nil
 			}).own(),
-		newTool("web_leer", "Lee el texto de una página web (para resumirla o sacar datos). Solo abre enlaces https que haya escrito la persona o que hayan salido de web_buscar, tal cual.",
+		newTool("web_leer", "Lee el texto de una página web (para resumirla o sacar datos). Solo abre enlaces https que haya escrito la persona o que hayan salido de web_buscar o de las noticias, tal cual.",
 			object([]string{"url"}, map[string]map[string]any{"url": str("Dirección completa, con https://.")}),
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				var in struct{ URL string }
