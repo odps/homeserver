@@ -37,7 +37,8 @@ func prueba(frases []string, lineas ...string) (*consola, *bytes.Buffer) {
 }
 
 func almacenPrueba(t *testing.T) *almacen {
-	return &almacen{dir: filepath.Join(t.TempDir(), ".homeserver"), proteger: func(string) error { return nil }, factor: 1}
+	return &almacen{dir: filepath.Join(t.TempDir(), ".homeserver"), proteger: func(string) error { return nil },
+		otroDisco: func(_, _ string) bool { return true }, factor: 1}
 }
 
 func conClaves(t *testing.T) (*almacen, clavesPublicas) {
@@ -236,5 +237,50 @@ func TestFraseBuena(t *testing.T) {
 		if fraseBuena(p) == nil {
 			t.Errorf("%q se da por buena", p)
 		}
+	}
+}
+
+// La copia guardada con las claves es la única en la que se escribe la frase.
+func TestInstalar(t *testing.T) {
+	falla := false
+	construye := func(dir string, _ []string, name string, args ...string) ([]byte, error) {
+		if dir != "raiz" || name != "go" || args[0] != "build" {
+			t.Fatalf("%s: %s %q", dir, name, args)
+		}
+		if falla {
+			return nil, errors.New("no compila")
+		}
+		return nil, os.WriteFile(args[3], []byte(args[4]), 0o700)
+	}
+	c, out := prueba(nil)
+	if err := almacenPrueba(t).instalar(c, construye, "raiz"); err == nil {
+		t.Fatal("instala sin claves")
+	}
+	a, _ := conClaves(t)
+	otra := filepath.Join(t.TempDir(), "release")
+	os.WriteFile(otra, []byte("x"), 0o700)
+	if err := a.soloLaGuardada(otra, nil); err != nil {
+		t.Fatalf("sin copia guardada vale cualquiera: %v", err)
+	}
+	if err := a.instalar(c, construye, "raiz"); err != nil || !strings.Contains(out.String(), a.herramienta("release")) {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, h := range herramientas {
+		if b, _ := os.ReadFile(a.herramienta(h)); string(b) != "./cmd/"+h {
+			t.Errorf("%s: %q", h, b)
+		}
+	}
+	if err := a.soloLaGuardada(otra, []string{"aprobar", "v1"}); err == nil || !strings.Contains(err.Error(), a.herramienta("release")+`" aprobar v1`) {
+		t.Fatalf("pide la frase fuera de la copia guardada: %v", err)
+	}
+	if err := a.soloLaGuardada(a.herramienta("release"), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Si la nueva no compila, se queda la de antes.
+	if falla = true; a.instalar(c, construye, "raiz") == nil {
+		t.Fatal("no dice que ha fallado")
+	}
+	if err := a.soloLaGuardada(a.herramienta("release"), nil); err != nil {
+		t.Fatal(err)
 	}
 }

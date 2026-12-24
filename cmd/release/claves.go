@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -49,6 +50,8 @@ type almacen struct {
 	dir string
 	// proteger deja la carpeta, y lo que se cree dentro, solo para esta cuenta.
 	proteger func(dir string) error
+	// otroDisco dice si dos carpetas están en discos distintos.
+	otroDisco func(a, b string) bool
 	// factor es el coste de scrypt (2^factor); los tests lo bajan.
 	factor int
 }
@@ -58,7 +61,7 @@ func almacenPropio() (*almacen, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &almacen{dir: filepath.Join(home, ".homeserver"), proteger: soloEstaCuenta, factor: 18}, nil
+	return &almacen{dir: filepath.Join(home, ".homeserver"), proteger: soloEstaCuenta, otroDisco: otraUnidad, factor: 18}, nil
 }
 
 func (a *almacen) path(name string) string { return filepath.Join(a.dir, name) }
@@ -379,6 +382,48 @@ QUÉ HACER AHORA
 `)
 	}
 	c.printf("Las claves públicas quedan también en %s.\n", a.path(ficheroPublicas))
+}
+
+// otraUnidad compara las letras de unidad. Donde no las hay no se puede saber.
+func otraUnidad(a, b string) bool {
+	return runtime.GOOS != "windows" || !strings.EqualFold(filepath.VolumeName(a), filepath.VolumeName(b))
+}
+
+// exigeOtraCopia no deja seguir sin enseñar una copia buena de la carpeta fuera de
+// este disco. Se pide al empezar a exigir firma: desde ahí, si se pierden las claves
+// no se puede desplegar nada, y estando solo aquí se perderían con el disco.
+func (a *almacen) exigeOtraCopia(c *consola, pub clavesPublicas, pass string) error {
+	if err := a.cuadran(pub, pass); err != nil {
+		return err
+	}
+	c.printf(`
+Desde esta versión el móvil exigirá tu firma: sin estas claves no se podrá desplegar
+nada más. Conecta una de las copias que has hecho de %s fuera del PC.
+`, a.dir)
+	dir, err := c.linea(`¿En qué carpeta está? (por ejemplo, E:\claves): `)
+	if err != nil {
+		return err
+	}
+	if dir = strings.Trim(dir, `"' `); dir == "" {
+		return errors.New("sin una copia de las claves fuera del PC no se activa la firma")
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return err
+	}
+	if !a.otroDisco(dir, a.dir) {
+		return fmt.Errorf("%s está en el mismo disco que las claves: si se estropea, se pierden las dos", dir)
+	}
+	for _, f := range []string{ficheroActual, ficheroSiguiente, ficheroCopias, ficheroPublicas} {
+		mia, err := os.ReadFile(a.path(f))
+		if err != nil {
+			return err
+		}
+		if otra, err := os.ReadFile(filepath.Join(dir, f)); err != nil || !bytes.Equal(mia, otra) {
+			return fmt.Errorf("en %s no está %s, o no es el mismo: vuelve a copiar la carpeta entera", dir, f)
+		}
+	}
+	c.printf("La copia es buena.\n")
+	return nil
 }
 
 func (a *almacen) publicas() (clavesPublicas, error) {

@@ -295,10 +295,30 @@ func TestAprobar(t *testing.T) {
 	if out, err = w.aprueba(a, opcionesAprobar{}, []string{"no es esta la frase"}, "sí"); err == nil || w.publicada(t2, nil) == nil {
 		t.Fatalf("publicada con otra frase:\n%s", out)
 	}
-	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, "no"); err == nil || w.publicada(t2, nil) == nil {
+	// Empieza a exigirse la firma: hay que enseñar una copia de las claves, y buena.
+	fuera := filepath.Join(t.TempDir(), "claves")
+	for _, donde := range []string{"", fuera, a.dir} {
+		if donde == a.dir {
+			a.otroDisco = func(_, _ string) bool { return false }
+		}
+		if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, donde, "sí"); err == nil || w.publicada(t2, nil) == nil {
+			t.Fatalf("publicada sin una copia de las claves en otro disco (%q):\n%s", donde, out)
+		}
+	}
+	a.otroDisco = func(_, _ string) bool { return true }
+	if err := os.CopyFS(fuera, os.DirFS(a.dir)); err != nil {
+		t.Fatal(err)
+	}
+	buena, _ := os.ReadFile(filepath.Join(fuera, ficheroCopias))
+	os.WriteFile(filepath.Join(fuera, ficheroCopias), buena[:len(buena)-1], 0o600)
+	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, fuera, "sí"); err == nil || !strings.Contains(err.Error(), ficheroCopias) || w.publicada(t2, nil) == nil {
+		t.Fatalf("publicada con una copia estropeada: %v\n%s", err, out)
+	}
+	os.WriteFile(filepath.Join(fuera, ficheroCopias), buena, 0o600)
+	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, fuera, "no"); err == nil || w.publicada(t2, nil) == nil {
 		t.Fatalf("publicada con un no:\n%s", out)
 	}
-	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, "sí"); err != nil {
+	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, `"`+fuera+`"`, "sí"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := w.publicada(t2, firma.ParseKeys(pub.Actual, "")); err != nil {
@@ -347,6 +367,50 @@ func TestAprobar(t *testing.T) {
 	t5 := w.ci(nil)
 	if out, err = w.aprueba(a, opcionesAprobar{}, []string{frase}, "sí"); err == nil || !strings.Contains(err.Error(), "no podrías aprobar") || w.publicada(t5, nil) == nil {
 		t.Fatalf("ha publicado una versión con claves ajenas: %v\n%s", err, out)
+	}
+}
+
+// Quien lee release.json en el móvil es la versión publicada: un campo o un formato que
+// no conoce la dejaría sin poder instalar nada más.
+func TestComprobarFormato(t *testing.T) {
+	actual, err := os.ReadFile(filepath.Join(raizRepo, rutaFormato))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := firma.Manifest{Format: firma.Format, Tag: "v20260101.000000-abcdef0", Commit: "abcdef0" + strings.Repeat("0", 33), Created: time.Now(),
+		Artifacts:  []firma.Artifact{{Name: "a", SHA256: strings.Repeat("a", 64), Size: 1}},
+		Units:      map[string]string{"nombre_cualquiera": strings.Repeat("a", 64)},
+		Migrations: map[string][]firma.Migration{"hola": {{File: "001.sql", Class: "expand", SHA256: strings.Repeat("a", 64)}}},
+	}
+	b, err := m.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sin := func(s string) string {
+		if !bytes.Contains(actual, []byte(s)) {
+			t.Fatalf("%s ya no dice %q", rutaFormato, s)
+		}
+		return strings.Replace(string(actual), s, "", 1)
+	}
+	for name, c := range map[string]struct{ publicada, quiere string }{
+		"la misma":                {string(actual), ""},
+		"no conoce un campo":      {sin("`json:\"min_from\"`"), "«min_from»"},
+		"ni uno de las de dentro": {sin("`json:\"class\"`"), "«class»"},
+		"otro formato":            {strings.Replace(string(actual), "Format = 1", "Format = 7", 1), "solo entiende el 7"},
+		"no se entiende":          {"package firma\n", "no entiendo"},
+	} {
+		r := &revision{antes: "x", m: &m, bytes: b, acepta: []firma.PublicKey{{}}, run: func(_ string, _ []string, _ string, args ...string) ([]byte, error) {
+			if slices.Contains(args, "ls-tree") {
+				return []byte(rutaFormato), nil
+			}
+			return []byte(c.publicada), nil
+		}}
+		if err := r.comprobarFormato(); (err == nil) != (c.quiere == "") || err != nil && !strings.Contains(err.Error(), c.quiere) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if r.acepta = nil; r.comprobarFormato() != nil {
+			t.Errorf("%s: sin claves el móvil no lo lee", name)
+		}
 	}
 }
 

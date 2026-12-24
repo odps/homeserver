@@ -27,6 +27,9 @@ const uso = `Uso, desde la carpeta del repositorio:
   go run ./cmd/release ensayo-claves       comprueba que las claves y la frase funcionan
   go run ./cmd/release claves              crea las claves (una sola vez)
   go run ./cmd/release claves -rotar       cambia la clave de firma por la siguiente
+  go run ./cmd/release instalar            guarda con las claves una copia de esta
+                                           herramienta: cuando la hay, lo que pide la
+                                           frase se hace con ella y no con «go run»
 
   go run ./cmd/release manifiesto -tag T -commit C -dir dist
                                            escribe release.json (lo usa CI)
@@ -57,6 +60,7 @@ func run(args []string, c *consola) error {
 	if len(args) == 0 {
 		return errUso
 	}
+	todo := args
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -82,15 +86,36 @@ func run(args []string, c *consola) error {
 			return err
 		}
 		if *rotar {
+			if err := conLaGuardada(a, todo); err != nil {
+				return err
+			}
 			return a.rotar(c)
 		}
-		return a.crear(c)
+		if err := a.crear(c); err != nil {
+			return err
+		}
+		if err := instalar(a, c); err != nil {
+			c.printf("\nLas claves están bien, pero falta guardar con ellas una copia de esta herramienta: %v\nRepítelo: go run ./cmd/release instalar\n", err)
+		}
+		return nil
+	case "instalar":
+		if pos, err := parse(fs, args); err != nil || len(pos) > 0 {
+			return usoMal(err)
+		}
+		a, err := almacenPropio()
+		if err != nil {
+			return err
+		}
+		return instalar(a, c)
 	case "ensayo-claves":
 		if pos, err := parse(fs, args); err != nil || len(pos) > 0 {
 			return usoMal(err)
 		}
 		a, err := almacenPropio()
 		if err != nil {
+			return err
+		}
+		if err := conLaGuardada(a, todo); err != nil {
 			return err
 		}
 		return a.ensayo(c)
@@ -107,6 +132,11 @@ func run(args []string, c *consola) error {
 		if err != nil {
 			return err
 		}
+		if !o.soloComprobar {
+			if err := conLaGuardada(a, todo); err != nil {
+				return err
+			}
+		}
 		return aprobar(c, ejecutar, a, o)
 	case "verificar":
 		repo := fs.String("repo", "", "")
@@ -117,6 +147,22 @@ func run(args []string, c *consola) error {
 		return verificar(c, ejecutar, *repo, pos[0])
 	}
 	return fmt.Errorf("%w: no existe «%s»", errUso, cmd)
+}
+
+func conLaGuardada(a *almacen, args []string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return a.soloLaGuardada(self, args)
+}
+
+func instalar(a *almacen, c *consola) error {
+	raiz, err := ejecutar("", nil, "git", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("hay que ejecutarlo dentro de la carpeta del repositorio: %w", err)
+	}
+	return a.instalar(c, ejecutar, strings.TrimSpace(string(raiz)))
 }
 
 func opcionesDeAprobar(o *opcionesAprobar) *flag.FlagSet {

@@ -46,6 +46,7 @@ type revision struct {
 	acepta    []firma.PublicKey
 	aceptara  []firma.PublicKey
 	noCuadran []string
+	propia    bool // cambia esta herramienta o la de las copias
 }
 
 const (
@@ -81,6 +82,9 @@ func aprobar(c *consola, run ejecutor, a *almacen, o opcionesAprobar) error {
 		return err
 	}
 	if err := r.comprobarClaves(); err != nil {
+		return err
+	}
+	if err := r.comprobarFormato(); err != nil {
 		return err
 	}
 	c.printf("[3/4] Compilando ese código en este PC para comparar (la primera vez tarda varios minutos)…\n")
@@ -230,7 +234,7 @@ func (r *revision) descargar() error {
 	}
 	b, err := leerTope(filepath.Join(r.ficheros, firma.ManifestName), firma.MaxManifest)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("el borrador no tiene %s: o es de antes de que hubiera firmas, o CI no terminó. Sube otro commit para que haga uno nuevo", firma.ManifestName)
+		return fmt.Errorf("el borrador no tiene %s: o es de antes de que hubiera firmas, o CI no terminó. Para que haga uno nuevo: gh workflow run ci.yml", firma.ManifestName)
 	}
 	if err != nil {
 		return err
@@ -356,6 +360,85 @@ func (r *revision) comprobarClaves() (err error) {
 		return fmt.Errorf("esta versión deja %s sin claves: el móvil dejaría de exigir tu firma. No se publica", rutaClaves)
 	}
 	return nil
+}
+
+var (
+	reFormato = regexp.MustCompile(`(?m)^\s*Format\s*=\s*([0-9]+)\s*$`)
+	reCampo   = regexp.MustCompile("`json:\"([a-z0-9_]+)")
+)
+
+const rutaFormato = "platform/firma/firma.go"
+
+// comprobarFormato mira que la versión publicada, que es la que va a leer release.json
+// en el móvil, entienda este: rechaza el formato y los campos que no conoce, y lo haría
+// también con todas las que vinieran detrás. Sin claves no lo lee.
+func (r *revision) comprobarFormato() error {
+	if r.antes == "" || len(r.acepta) == 0 {
+		return nil
+	}
+	src, err := r.fichero(r.antes, rutaFormato)
+	if err != nil {
+		return err
+	}
+	conoce := map[string]bool{}
+	for _, p := range reCampo.FindAllStringSubmatch(src, -1) {
+		conoce[p[1]] = true
+	}
+	formato := reFormato.FindStringSubmatch(src)
+	if formato == nil || len(conoce) == 0 {
+		return fmt.Errorf("no entiendo %s en la versión publicada, así que no sé si el móvil leería este %s", rutaFormato, firma.ManifestName)
+	}
+	if formato[1] != fmt.Sprint(r.m.Format) {
+		return fmt.Errorf("%s es del formato %d y la versión que hay en el móvil solo entiende el %s: hay que desplegar antes un updater que lo entienda", firma.ManifestName, r.m.Format, formato[1])
+	}
+	campos, err := camposDe(r.bytes)
+	if err != nil {
+		return err
+	}
+	for _, c := range campos {
+		if !conoce[c] {
+			return fmt.Errorf("%s lleva el campo «%s», que la versión que hay en el móvil no conoce: la rechazaría, y a las siguientes también. Hay que desplegar antes un updater que lo entienda", firma.ManifestName, limpio(c))
+		}
+	}
+	return nil
+}
+
+// camposDe son los nombres de los campos de release.json. Los de units y migrations
+// son nombres de programas y de apps, no campos.
+func camposDe(b []byte) ([]string, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	campos := map[string]bool{}
+	listas := map[string]json.RawMessage{"artifacts": m["artifacts"], "vendor": m["vendor"]}
+	if len(m["migrations"]) > 0 {
+		var apps map[string]json.RawMessage
+		if err := json.Unmarshal(m["migrations"], &apps); err != nil {
+			return nil, err
+		}
+		for app, l := range apps {
+			listas["migrations/"+app] = l
+		}
+	}
+	for c := range m {
+		campos[c] = true
+	}
+	for _, l := range listas {
+		if len(l) == 0 {
+			continue
+		}
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(l, &items); err != nil {
+			return nil, err
+		}
+		for _, it := range items {
+			for c := range it {
+				campos[c] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(campos)), nil
 }
 
 var reClaves = regexp.MustCompile(`(?m)^\s*claveActual\s*=\s*"([^"]*)"\s*\n\s*claveSiguiente\s*=\s*"([^"]*)"\s*$`)
@@ -494,6 +577,9 @@ func (r *revision) resumenCambios() error {
 			if strings.HasPrefix(path, p) {
 				maquinaria = append(maquinaria, limpio(path))
 			}
+		}
+		for _, p := range []string{"cmd/release/", "cmd/copias/", "platform/firma/"} {
+			r.propia = r.propia || strings.HasPrefix(path, p) && path != rutaClaves
 		}
 		p := reMigracion.FindStringSubmatch(path)
 		if p == nil {
@@ -658,6 +744,11 @@ func (r *revision) publicar(a *almacen, o opcionesAprobar) error {
 	if _, err := firma.Verify(r.bytes, sig, exige); err != nil {
 		return err
 	}
+	if len(r.acepta) == 0 {
+		if err := a.exigeOtraCopia(c, pub, pass); err != nil {
+			return err
+		}
+	}
 	if err := r.confirmar(); err != nil {
 		return err
 	}
@@ -687,6 +778,9 @@ func (r *revision) sacar(a *almacen, o opcionesAprobar, como string) error {
 		return fmt.Errorf("no se ha podido publicar; se puede repetir la orden: %w", err)
 	}
 	r.c.printf("\nPublicada %s, %s. El resultado se ve en el panel, en Despliegues; si algo falla, el móvil vuelve solo a la anterior.\n", r.tag, como)
+	if _, err := os.Stat(a.herramienta("release")); err == nil && r.propia {
+		r.c.printf("\nEsta versión cambia también la herramienta de aprobar o la de las copias. Si has mirado esos cambios, guarda la nueva: git pull, y go run ./cmd/release instalar\n")
+	}
 	if len(r.noCuadran) > 0 {
 		como += "; no cuadraba: " + o.motivo
 	}
