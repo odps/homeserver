@@ -192,7 +192,9 @@ func (c *ree) fetch(ctx context.Context, from, to time.Time) (map[time.Time][]ho
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, err // se ha cancelado desde fuera: no es culpa de la fuente
+			// ctx.Err() y no err: el de net/http lleva la URL, con lo que se
+			// pedía, y acabaría en el log.
+			return nil, ctx.Err() // se ha cancelado desde fuera: no es culpa de la fuente
 		}
 		c.fail("no responde")
 		return nil, errSourceWait

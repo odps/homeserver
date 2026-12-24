@@ -215,7 +215,7 @@ func TestWebFlows(t *testing.T) {
 			t.Errorf("bob: POST %s = %d", p.path, code)
 		}
 	}
-	if code, _, body := e.do("GET", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body := e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos: %s", body)
 	}
 
@@ -224,13 +224,13 @@ func TestWebFlows(t *testing.T) {
 	e.f.set(func(f *fakeREE) { f.published["2026-11-10"] = true })
 	e.c.set(at("2026-11-09", 20, 40))
 	e.svc.round(ctx)
-	code, _, body = e.do("GET", "/api/avisos", "ana", nil)
+	code, _, body = e.do("POST", "/api/avisos", "ana", nil)
 	var got []notice
 	json.Unmarshal([]byte(body), &got)
 	if code != 200 || len(got) != 1 || got[0].Kind != "casa" || !strings.Contains(got[0].Text, "muy barata") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("GET", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 	if _, body = e.get("/", "ana"); !strings.Contains(body, "Mañana · martes, 10 de noviembre") || !strings.Contains(body, "de 12 a 15 h") {

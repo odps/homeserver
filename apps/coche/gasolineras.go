@@ -251,7 +251,9 @@ func (f *fuelSource) getJSON(ctx context.Context, path string, v any) error {
 	resp, err := f.http.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return err // se ha cancelado desde fuera: no es culpa del Ministerio
+			// ctx.Err() y no err: el de net/http lleva la URL, con lo que se
+			// pedía, y acabaría en el log.
+			return ctx.Err() // se ha cancelado desde fuera: no es culpa del Ministerio
 		}
 		f.fail("no responde")
 		return errSourceWait

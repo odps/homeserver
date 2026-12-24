@@ -223,12 +223,12 @@ func TestWebFlows(t *testing.T) {
 
 	// Avisos para la pasarela: una sola vez.
 	e.svc.store.addNotice(ctx, "ana", "🔧 Furgo de prueba: ITV — vence mañana", e.svc.clock())
-	code, body = e.get("/api/avisos", "ana")
+	code, _, body = e.post("/api/avisos", "ana", nil)
 	var ns []notice
 	if code != 200 || json.Unmarshal([]byte(body), &ns) != nil || len(ns) != 2 || ns[0].Kind != "coche" || ns[0].Text != "🔧 Furgo de prueba: Aceite y filtro — venció el 1 oct" {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, body = e.get("/api/avisos", "ana"); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 

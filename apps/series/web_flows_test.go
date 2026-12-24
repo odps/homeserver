@@ -211,7 +211,7 @@ func TestWebFlows(t *testing.T) {
 			t.Errorf("bob: POST %s = %d", p.path, code)
 		}
 	}
-	if code, _, body, _ := e.do("GET", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body, _ := e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos: %s", body)
 	}
 
@@ -220,13 +220,13 @@ func TestWebFlows(t *testing.T) {
 	if n, err := e.svc.checkNotices(context.Background()); err != nil || n != 1 {
 		t.Fatalf("avisos: %d %v", n, err)
 	}
-	code, _, body, _ = e.do("GET", "/api/avisos", "ana", nil)
+	code, _, body, _ = e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "series" || !strings.Contains(list[0].Text, "2x02 de «Serie de Ejemplo»") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body, _ = e.do("GET", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body, _ = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 	call := func(gateway bool, user string) *httptest.ResponseRecorder {

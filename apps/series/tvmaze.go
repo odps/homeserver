@@ -49,6 +49,11 @@ const (
 	maxImage  = 2 << 20
 	posterQ   = 82
 	posterMax = 400 // lado largo del cartel guardado, en píxeles
+
+	// Un PNG de pocos KB puede ocupar cientos de MB descomprimido: se miran
+	// las dimensiones antes de abrirlo.
+	maxPixels = 24_000_000
+	maxSide   = 6000
 )
 
 var (
@@ -205,7 +210,9 @@ func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]by
 	resp, err := t.http.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, "", err // se ha cancelado desde fuera: no es culpa de TVmaze
+			// ctx.Err() y no err: el de net/http lleva la URL, con lo que se
+			// pedía, y acabaría en el log.
+			return nil, "", ctx.Err() // se ha cancelado desde fuera: no es culpa de TVmaze
 		}
 		t.fail("no responde", false)
 		return nil, "", errSourceWait
@@ -502,20 +509,34 @@ func (t *tvmaze) poster(ctx context.Context, raw string) ([]byte, error) {
 	if !strings.HasPrefix(ctype, "image/jpeg") && !strings.HasPrefix(ctype, "image/png") {
 		return nil, errSourceBad
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 6000 || cfg.Height > 6000 {
-		return nil, errSourceBad
-	}
-	img, _, err := image.Decode(bytes.NewReader(b))
+	img, err := decodePoster(b)
 	if err != nil {
-		return nil, errSourceBad
+		return nil, err
 	}
-	img = shrink(img, posterMax)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: posterQ}); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// decoding deja abrir una sola imagen a la vez en todo el proceso: dos
+// grandes juntas podrían dejar sin memoria al móvil.
+var decoding sync.Mutex
+
+// decodePoster abre un cartel y lo reduce, si sus dimensiones son razonables.
+func decodePoster(b []byte) (image.Image, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {
+		return nil, errSourceBad
+	}
+	decoding.Lock()
+	defer decoding.Unlock()
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, errSourceBad
+	}
+	return shrink(img, posterMax), nil
 }
 
 // shrink reduce la imagen a como mucho side píxeles de lado largo (por

@@ -26,7 +26,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, inputError("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 // ---- Salidas ----
@@ -154,11 +154,36 @@ func listName(l, def string) (string, error) {
 	case "todo", "todos":
 		return listAll, nil
 	}
-	return "", errors.New("la lista es pendientes, favoritos, archivo o todos")
+	return "", inputError("la lista es pendientes, favoritos, archivo o todos")
+}
+
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	if errors.Is(err, errNotFound) {
+		return inputError("ese artículo no existe")
+	}
+	if isInput(err) {
+		return err
+	}
+	s.log.Error("leer mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en Leer después; prueba otra vez")
 }
 
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace en «Leer después» para leerlo más tarde. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace en «Leer después» para leerlo más tarde. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in saveIn) (*mcp.CallToolResult, saveOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -176,7 +201,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_lista", Description: "Los artículos guardados en «Leer después» de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_lista", Description: "Los artículos guardados en «Leer después» de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -189,14 +214,14 @@ func addTools(server *mcp.Server, svc *service) {
 			return listResult(ctx, svc, who.User, list, filter{List: list, Tag: in.Etiqueta, Limit: limitOf(in.Limite)}, true)
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Leer después» por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Leer después» por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, listOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, listOut{}, err
 			}
 			if strings.TrimSpace(in.Texto) == "" {
-				return nil, listOut{}, errors.New("di qué buscar")
+				return nil, listOut{}, inputError("di qué buscar")
 			}
 			list, err := listName(in.Lista, listAll)
 			if err != nil {
@@ -205,7 +230,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return listResult(ctx, svc, who.User, list, filter{List: list, Query: in.Texto, Limit: limitOf(in.Limite)}, true)
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_articulo", Description: "El texto limpio de un artículo guardado (recortado a 20.000 letras), con su título, sitio, autor, fecha y dirección: para resumirlo o responder preguntas sobre él. No lo marca como leído"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_articulo", Description: "El texto limpio de un artículo guardado (recortado a 20.000 letras), con su título, sitio, autor, fecha y dirección: para resumirlo o responder preguntas sobre él. No lo marca como leído"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in articleIn) (*mcp.CallToolResult, articleOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -213,7 +238,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			a, err := svc.store.get(ctx, who.User, in.ID)
 			if errors.Is(err, errNotFound) {
-				return nil, articleOut{}, errors.New("ese artículo no existe")
+				return nil, articleOut{}, inputError("ese artículo no existe")
 			}
 			if err != nil {
 				return nil, articleOut{}, err
@@ -238,28 +263,28 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_marcar", Description: "Marca un artículo como leído o no leído, lo archiva o lo devuelve a pendientes, lo pone o quita de favoritos, o cambia sus etiquetas"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_marcar", Description: "Marca un artículo como leído o no leído, lo archiva o lo devuelve a pendientes, lo pone o quita de favoritos, o cambia sus etiquetas"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in markIn) (*mcp.CallToolResult, itemOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, itemOut{}, err
 			}
 			if in.Leido == nil && in.Archivado == nil && in.Favorito == nil && in.Etiquetas == nil {
-				return nil, itemOut{}, errors.New("di qué cambiar: leido, archivado, favorito o etiquetas")
+				return nil, itemOut{}, inputError("di qué cambiar: leido, archivado, favorito o etiquetas")
 			}
 			if in.Etiquetas != nil {
 				if _, err := svc.setTags(ctx, who.User, in.ID, *in.Etiquetas); err != nil {
-					return nil, itemOut{}, toolErr(err)
+					return nil, itemOut{}, err
 				}
 			}
 			a, err := svc.mark(ctx, who.User, in.ID, flags{Read: in.Leido, Archived: in.Archivado, Favorite: in.Favorito})
 			if err != nil {
-				return nil, itemOut{}, toolErr(err)
+				return nil, itemOut{}, err
 			}
 			return nil, itemOf(a, false), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "leer_borrar", Description: "Borra un artículo guardado por su id. Pide antes confirmación a la persona (para quitarlo de pendientes sin borrarlo, mejor archivarlo con leer_marcar)"},
+	addTool(server, svc, &mcp.Tool{Name: "leer_borrar", Description: "Borra un artículo guardado por su id. Pide antes confirmación a la persona (para quitarlo de pendientes sin borrarlo, mejor archivarlo con leer_marcar)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, deleteOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -270,17 +295,10 @@ func addTools(server *mcp.Server, svc *service) {
 				err = svc.store.delete(ctx, who.User, in.ID)
 			}
 			if err != nil {
-				return nil, deleteOut{}, toolErr(err)
+				return nil, deleteOut{}, err
 			}
 			return nil, deleteOut{Borrado: itemOf(a, false)}, nil
 		})
-}
-
-func toolErr(err error) error {
-	if errors.Is(err, errNotFound) {
-		return errors.New("ese artículo no existe")
-	}
-	return err
 }
 
 func listResult(ctx context.Context, svc *service, owner, name string, f filter, excerpt bool) (*mcp.CallToolResult, listOut, error) {

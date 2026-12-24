@@ -230,7 +230,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _, _ := e.post("/reglas/nueva", "bob", url.Values{"texto": {"x"}, "categoria": {comida}}); code != 200 {
 		t.Errorf("bob pone una regla en una categoría de ana: %d", code)
 	}
-	if code, _, body := e.do("GET", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body := e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos de ana: %s", body)
 	}
 	if after, _ := e.svc.store.rules(ctx, "ana"); len(after) != len(rules) {
@@ -239,13 +239,13 @@ func TestWebFlows(t *testing.T) {
 
 	// Pasarse del presupuesto avisa (una vez), y la pasarela lo recoge.
 	e.post("/movimiento/nuevo", "ana", url.Values{"fecha": {"2026-11-06"}, "importe": {"320"}, "concepto": {"Supermercado grande"}})
-	code, _, body := e.do("GET", "/api/avisos", "ana", nil)
+	code, _, body := e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "gastos" || !strings.Contains(list[0].Text, "presupuesto de Comida") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("GET", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 

@@ -26,7 +26,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 func r1(v float64) float64 { return math.Round(v*10) / 10 }
@@ -39,7 +39,7 @@ func (s *service) optDay(in string) (time.Time, error) {
 	}
 	d, err := parseDay(in)
 	if err != nil {
-		return d, errors.New("la fecha va como AAAA-MM-DD")
+		return d, bad("la fecha va como AAAA-MM-DD")
 	}
 	return d, nil
 }
@@ -50,7 +50,7 @@ func optDate(in string) (time.Time, error) {
 	}
 	d, err := parseDay(in)
 	if err != nil {
-		return d, errors.New("la fecha va como AAAA-MM-DD")
+		return d, bad("la fecha va como AAAA-MM-DD")
 	}
 	return d, nil
 }
@@ -363,8 +363,31 @@ type expenseIn struct {
 	Nota     string  `json:"nota,omitempty" jsonschema:"concepto (Parking del aeropuerto…)"`
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	switch {
+	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errSourceWait), errors.Is(err, errSourceBad):
+		return err
+	}
+	s.log.Error("coche mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en la app Coche; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_repostaje_apuntar", Description: "Apunta un repostaje (o una carga, en un eléctrico): km del cuentakilómetros, litros y el precio por litro o el total. Si no dice los km o los litros, pregúntalos antes. Devuelve el consumo del tramo si cierra un llenado"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_repostaje_apuntar", Description: "Apunta un repostaje (o una carga, en un eléctrico): km del cuentakilómetros, litros y el precio por litro o el total. Si no dice los km o los litros, pregúntalos antes. Devuelve el consumo del tramo si cierra un llenado"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in refuelIn) (*mcp.CallToolResult, refuelAdded, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -391,7 +414,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, refuelAdded{Apuntado: refuelOutOf(st, r), ConsumoMedio: r1(st.AvgL100), KmHoy: st.EstKm}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_resumen", Description: "Cómo va cada vehículo: km apuntados y estimados de hoy, consumo medio y del último tramo, coste por km (combustible y todo), gasto de este mes, de los últimos 12 meses y por meses, el mantenimiento con lo próximo que toca y los últimos repostajes y gastos. Todo calculado por el programa"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_resumen", Description: "Cómo va cada vehículo: km apuntados y estimados de hoy, consumo medio y del último tramo, coste por km (combustible y todo), gasto de este mes, de los últimos 12 meses y por meses, el mantenimiento con lo próximo que toca y los últimos repostajes y gastos. Todo calculado por el programa"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in vehicleIn) (*mcp.CallToolResult, summaryOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -424,7 +447,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_mantenimiento", Description: "Las tareas de mantenimiento (aceite, ITV, neumáticos, frenos…) con cuándo toca cada una, por km o por fecha, y su estado (vencida, pronto, ok). Con «anadir» crea una: hace falta cada cuánto (km o meses; si no, lo habitual de su tipo) y la última vez o la próxima. Avisa por Telegram cuando toca"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_mantenimiento", Description: "Las tareas de mantenimiento (aceite, ITV, neumáticos, frenos…) con cuándo toca cada una, por km o por fecha, y su estado (vencida, pronto, ok). Con «anadir» crea una: hace falta cada cuánto (km o meses; si no, lo habitual de su tipo) y la última vez o la próxima. Avisa por Telegram cuando toca"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in tasksIn) (*mcp.CallToolResult, tasksOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -493,7 +516,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_mantenimiento_hecho", Description: "Marca una tarea de mantenimiento como hecha (desde ahí cuenta la siguiente) y apunta su coste como gasto. Sin km, toma los estimados de ese día"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_mantenimiento_hecho", Description: "Marca una tarea de mantenimiento como hecha (desde ahí cuenta la siguiente) y apunta su coste como gasto. Sin km, toma los estimados de ese día"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in doneIn) (*mcp.CallToolResult, doneOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -531,7 +554,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, doneOut{Tarea: taskOutOf(st, nt, svc.today()), Gasto: expenseOutOf(e)}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_gasolineras", Description: "Las gasolineras más baratas de un municipio de España para un carburante, con su precio, dirección y horario (precios públicos del Ministerio, que se actualizan varias veces al día). Por defecto, el municipio y el carburante de la persona"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_gasolineras", Description: "Las gasolineras más baratas de un municipio de España para un carburante, con su precio, dirección y horario (precios públicos del Ministerio, que se actualizan varias veces al día). Por defecto, el municipio y el carburante de la persona"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in gasIn) (*mcp.CallToolResult, gasOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -550,7 +573,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if q := strings.TrimSpace(in.Municipio); q != "" {
 				all, err := svc.municipioList(ctx)
 				if err != nil {
-					return nil, gasOut{}, errors.New("el Ministerio no responde ahora; prueba más tarde")
+					return nil, gasOut{}, bad("el Ministerio no responde ahora; prueba más tarde")
 				}
 				found := searchMunicipios(all, q, 20)
 				if len(found) == 0 {
@@ -586,7 +609,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "coche_gasto_apuntar", Description: "Apunta un gasto del vehículo que no sea combustible: seguro, parking, peaje, multa, impuesto de circulación, lavado, taller… (lo de una tarea de mantenimiento, mejor con coche_mantenimiento_hecho)"},
+	addTool(server, svc, &mcp.Tool{Name: "coche_gasto_apuntar", Description: "Apunta un gasto del vehículo que no sea combustible: seguro, parking, peaje, multa, impuesto de circulación, lavado, taller… (lo de una tarea de mantenimiento, mejor con coche_mantenimiento_hecho)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in expenseIn) (*mcp.CallToolResult, expenseOut, error) {
 			who, err := identity(req)
 			if err != nil {

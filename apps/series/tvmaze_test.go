@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/color"
 	"image/jpeg"
+	"image/png"
 	"net/url"
 	"testing"
 	"time"
@@ -171,5 +173,40 @@ func TestConvert(t *testing.T) {
 	}
 	if _, err := convert(tvShow{ID: 3}); err == nil {
 		t.Fatal("sin nombre")
+	}
+}
+
+// TestPosterLimits: una imagen enorme en pocos KB se rechaza por sus
+// dimensiones, sin abrirla, y las demás se abren de una en una.
+func TestPosterLimits(t *testing.T) {
+	mk := func(w, h int) []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.Black, color.White})); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	bomb := mk(6000, 5000)
+	if len(bomb) > 64<<10 {
+		t.Fatalf("la imagen de prueba ocupa %d bytes", len(bomb))
+	}
+	small := mk(60, 90)
+
+	// Con otra abriéndose, la enorme se rechaza ya y la normal espera.
+	decoding.Lock()
+	if _, err := decodePoster(bomb); !errors.Is(err, errSourceBad) {
+		decoding.Unlock()
+		t.Fatalf("acepta 30 megapíxeles: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := decodePoster(small); done <- err }()
+	select {
+	case <-done:
+		t.Error("se abren dos a la vez")
+	case <-time.After(100 * time.Millisecond):
+	}
+	decoding.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

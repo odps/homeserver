@@ -23,21 +23,10 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 func r3(v float64) float64 { return math.Round(v*1000) / 1000 }
-
-// toolError pasa los errores de lo escrito tal cual y esconde los internos.
-func toolError(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull):
-		return err
-	}
-	return errors.New("algo ha fallado en la app Casa; prueba otra vez")
-}
 
 // ---- Luz ----
 
@@ -293,15 +282,38 @@ type usageListOut struct {
 	Contadores []meterOut `json:"contadores"`
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	switch {
+	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull):
+		return err
+	}
+	s.log.Error("casa mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en la app Casa; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_luz", Description: "Precio de la luz (PVPC de Red Eléctrica, €/kWh sin impuestos) por horas de hoy y de mañana (mañana se publica hacia las 20:30): mínimo, máximo, media, la hora en curso, las 3 horas más baratas y más caras, el bloque más barato de 2 y de 3 horas (para la lavadora o el lavavajillas) y, hoy, el mejor bloque desde ahora. Calculado por el programa"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_luz", Description: "Precio de la luz (PVPC de Red Eléctrica, €/kWh sin impuestos) por horas de hoy y de mañana (mañana se publica hacia las 20:30): mínimo, máximo, media, la hora en curso, las 3 horas más baratas y más caras, el bloque más barato de 2 y de 3 horas (para la lavadora o el lavavajillas) y, hoy, el mejor bloque desde ahora. Calculado por el programa"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in luzIn) (*mcp.CallToolResult, luzOut, error) {
 			if _, err := identity(req); err != nil {
 				return nil, luzOut{}, err
 			}
 			today, tomorrow, err := svc.luz(ctx)
 			if err != nil {
-				return nil, luzOut{}, toolError(err)
+				return nil, luzOut{}, err
 			}
 			out := luzOut{Unidad: "€/kWh, PVPC (tarifa regulada 2.0TD) sin impuestos; horas de Madrid"}
 			dia := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(in.Dia, "ñ", "n")))
@@ -320,7 +332,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_mantenimiento", Description: "Las tareas de mantenimiento de la casa (caldera, filtros, revisión del gas…): cada cuánto, la última vez, la próxima y si está atrasada, toca hoy, pronto o al día. También las sugerencias que aún no ha añadido"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_mantenimiento", Description: "Las tareas de mantenimiento de la casa (caldera, filtros, revisión del gas…): cada cuánto, la última vez, la próxima y si está atrasada, toca hoy, pronto o al día. También las sugerencias que aún no ha añadido"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, tasksOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -328,7 +340,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			list, err := svc.store.tasks(ctx, who.User)
 			if err != nil {
-				return nil, tasksOut{}, toolError(err)
+				return nil, tasksOut{}, err
 			}
 			today := dayOf(svc.clock())
 			out := tasksOut{Tareas: []taskOut{}}
@@ -352,7 +364,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_mantenimiento_hecho", Description: "Da por hecha una tarea de mantenimiento (hoy o el día que diga): la próxima se calcula sola"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_mantenimiento_hecho", Description: "Da por hecha una tarea de mantenimiento (hoy o el día que diga): la próxima se calcula sola"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in doneIn) (*mcp.CallToolResult, taskResult, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -360,14 +372,14 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			list, err := svc.store.tasks(ctx, who.User)
 			if err != nil {
-				return nil, taskResult{}, toolError(err)
+				return nil, taskResult{}, err
 			}
 			t, err := findTask(list, in.Tarea)
 			if errors.Is(err, errNotFound) {
-				return nil, taskResult{}, errors.New("no tiene ninguna tarea así: mira casa_mantenimiento")
+				return nil, taskResult{}, bad("no tiene ninguna tarea así: mira casa_mantenimiento")
 			}
 			if err != nil {
-				return nil, taskResult{}, toolError(err)
+				return nil, taskResult{}, err
 			}
 			day, err := optDayArg(in.Fecha, "la fecha")
 			if err != nil {
@@ -375,12 +387,12 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			t, err = svc.markDone(ctx, who.User, t.ID, day)
 			if err != nil {
-				return nil, taskResult{}, toolError(err)
+				return nil, taskResult{}, err
 			}
 			return nil, taskResult{Tarea: taskOutOf(t, dayOf(svc.clock()))}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_mantenimiento_crear", Description: "Crea una tarea de mantenimiento de la casa: una sugerencia (por su clave) o una propia con su nombre y cada cuánto"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_mantenimiento_crear", Description: "Crea una tarea de mantenimiento de la casa: una sugerencia (por su clave) o una propia con su nombre y cada cuánto"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in newTaskIn) (*mcp.CallToolResult, taskResult, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -390,7 +402,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if k := strings.TrimSpace(in.Sugerencia); k != "" {
 				t, existed, err := svc.addTemplate(ctx, who.User, strings.ToLower(k))
 				if err != nil {
-					return nil, taskResult{}, toolError(err)
+					return nil, taskResult{}, err
 				}
 				if !existed && (in.Ultima != "" || in.Proxima != "") {
 					ti := taskInput{Name: t.Name, Every: t.Every, Unit: t.Unit, Note: t.Note, Template: t.Template}
@@ -401,7 +413,7 @@ func addTools(server *mcp.Server, svc *service) {
 						return nil, taskResult{}, err
 					}
 					if t, err = svc.updateTask(ctx, who.User, t.ID, ti); err != nil {
-						return nil, taskResult{}, toolError(err)
+						return nil, taskResult{}, err
 					}
 				}
 				return nil, taskResult{Tarea: taskOutOf(t, today), Ya: existed}, nil
@@ -421,12 +433,12 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			t, err := svc.addTask(ctx, who.User, ti)
 			if err != nil {
-				return nil, taskResult{}, toolError(err)
+				return nil, taskResult{}, err
 			}
 			return nil, taskResult{Tarea: taskOutOf(t, today)}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_lectura_apuntar", Description: "Apunta la lectura de un contador de casa (luz, agua o gas): lo que marca el contador, no el consumo. Devuelve lo gastado desde la lectura anterior"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_lectura_apuntar", Description: "Apunta la lectura de un contador de casa (luz, agua o gas): lo que marca el contador, no el consumo. Devuelve lo gastado desde la lectura anterior"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in readingIn) (*mcp.CallToolResult, addReadingOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -438,11 +450,11 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			x, replaced, err := svc.addReading(ctx, who.User, readingInput{Meter: strings.ToLower(strings.TrimSpace(in.Contador)), Day: day, Value: in.Valor, Note: in.Nota})
 			if err != nil {
-				return nil, addReadingOut{}, toolError(err)
+				return nil, addReadingOut{}, err
 			}
 			views, _, err := svc.meterViews(ctx, who.User)
 			if err != nil {
-				return nil, addReadingOut{}, toolError(err)
+				return nil, addReadingOut{}, err
 			}
 			out := addReadingOut{Apuntada: readingOut{Fecha: isoDay(x.Day), Valor: x.Value}, Sustituye: replaced}
 			for _, m := range views {
@@ -460,7 +472,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "casa_consumos", Description: "Consumos de los contadores de casa (luz, agua, gas) según las lecturas apuntadas: última lectura, lo gastado entre lecturas y por día, y la media diaria del último año"},
+	addTool(server, svc, &mcp.Tool{Name: "casa_consumos", Description: "Consumos de los contadores de casa (luz, agua, gas) según las lecturas apuntadas: última lectura, lo gastado entre lecturas y por día, y la media diaria del último año"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in usageIn) (*mcp.CallToolResult, usageListOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -472,7 +484,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			views, _, err := svc.meterViews(ctx, who.User)
 			if err != nil {
-				return nil, usageListOut{}, toolError(err)
+				return nil, usageListOut{}, err
 			}
 			out := usageListOut{Contadores: []meterOut{}}
 			for _, m := range views {

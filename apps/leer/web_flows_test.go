@@ -238,15 +238,15 @@ func TestNoticesAndToday(t *testing.T) {
 	e := newWebEnv(t)
 	ctx := context.Background()
 	e.svc.store.addNotice(ctx, "ana", "📚 Tienes 2 artículos pendientes en Leer después.", e.svc.clock())
-	code, body := e.get("/api/avisos", "ana")
+	code, _, body := e.post("/api/avisos", "ana", nil)
 	var got []notice
 	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got) != 1 || got[0].Kind != "leer" {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, body := e.get("/api/avisos", "ana"); strings.TrimSpace(body) != "[]" {
+	if _, _, body := e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("se entregan dos veces: %s", body)
 	}
-	if code, _ := e.get("/api/avisos", ""); code != http.StatusUnauthorized {
+	if code, _, _ := e.post("/api/avisos", "", nil); code != http.StatusUnauthorized {
 		t.Fatalf("avisos sin identidad: %d", code)
 	}
 

@@ -237,7 +237,7 @@ func (w *web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gasolineras", w.user(w.gasPrefsPost))
 	mux.HandleFunc("POST /gasolineras/buscar", w.user(w.gasSearchPost))
 	mux.HandleFunc("POST /gasolineras/municipio", w.user(w.gasMunicipioPost))
-	mux.HandleFunc("GET /api/avisos", w.user(w.notices))
+	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
 	mux.HandleFunc("POST /interno/hoy", w.internalToday)
 }
 
@@ -1405,8 +1405,9 @@ func (w *web) gasMunicipioPost(rw http.ResponseWriter, r *http.Request, who app.
 
 // ---- Para la pasarela y la Agenda ----
 
-// notices entrega a la pasarela los avisos pendientes y los da por
-// entregados.
+// notices es POST /api/avisos: entrega a la pasarela los avisos pendientes y
+// los da por entregados. No es un GET porque pedirlo los gasta: un enlace o
+// una imagen de otra página no deben poder hacerlo.
 func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.clock())
 	if err != nil {

@@ -19,7 +19,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 type addIn struct {
@@ -92,13 +92,16 @@ type finishOut struct {
 func pick(ctx context.Context, svc *service, owner string, in pickIn, wantDone *bool) ([]item, error) {
 	if in.ID > 0 {
 		it, err := svc.store.item(ctx, owner, in.ID)
+		if errors.Is(err, errNotFound) {
+			return nil, bad("esa cosa no está en la lista")
+		}
 		if err != nil {
-			return nil, errors.New("esa cosa no está en la lista")
+			return nil, err
 		}
 		return []item{it}, nil
 	}
 	if strings.TrimSpace(in.Nombre) == "" {
-		return nil, errors.New("di el id o el nombre")
+		return nil, bad("di el id o el nombre")
 	}
 	list, err := svc.findByName(ctx, owner, in.Nombre, wantDone)
 	switch {
@@ -107,15 +110,38 @@ func pick(ctx context.Context, svc *service, owner string, in pickIn, wantDone *
 		for _, it := range list {
 			names = append(names, it.Name)
 		}
-		return nil, errors.New("hay varias que encajan: " + strings.Join(names, ", ") + ". Usa el id (de compra_lista)")
+		return nil, bad("hay varias que encajan: " + strings.Join(names, ", ") + ". Usa el id (de compra_lista)")
 	case errors.Is(err, errNotFound):
-		return nil, errors.New("no está en la lista")
+		return nil, bad("no está en la lista")
 	}
 	return list, err
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	switch {
+	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errNothing):
+		return err
+	}
+	s.log.Error("compra mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en la lista de la compra; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "compra_anadir", Description: "Añade cosas a la lista de la compra de la persona. Pasa el texto tal cual lo dice («leche, 2 kg de patatas, huevos y pan»): el programa separa las cosas, saca las cantidades y les pone su sección. Lo que ya está sin tachar no se repite (se junta la cantidad si se puede)"},
+	addTool(server, svc, &mcp.Tool{Name: "compra_anadir", Description: "Añade cosas a la lista de la compra de la persona. Pasa el texto tal cual lo dice («leche, 2 kg de patatas, huevos y pan»): el programa separa las cosas, saca las cantidades y les pone su sección. Lo que ya está sin tachar no se repite (se junta la cantidad si se puede)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, addOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -139,7 +165,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "compra_lista", Description: "La lista de la compra de la persona, por secciones del súper en su orden, con lo tachado al final de cada sección"},
+	addTool(server, svc, &mcp.Tool{Name: "compra_lista", Description: "La lista de la compra de la persona, por secciones del súper en su orden, con lo tachado al final de cada sección"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -174,7 +200,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "compra_tachar", Description: "Tacha una cosa de la lista (ya está en el carro), por id o por nombre. Con destachar: true la vuelve a dejar pendiente. Para quitar lo tachado de la lista, compra_terminar"},
+	addTool(server, svc, &mcp.Tool{Name: "compra_tachar", Description: "Tacha una cosa de la lista (ya está en el carro), por id o por nombre. Con destachar: true la vuelve a dejar pendiente. Para quitar lo tachado de la lista, compra_terminar"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in markIn2) (*mcp.CallToolResult, changedOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -204,7 +230,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "compra_quitar", Description: "Quita una cosa de la lista sin comprarla (no pasa al historial), por id o por nombre"},
+	addTool(server, svc, &mcp.Tool{Name: "compra_quitar", Description: "Quita una cosa de la lista sin comprarla (no pasa al historial), por id o por nombre"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in pickIn) (*mcp.CallToolResult, changedOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -224,7 +250,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "compra_terminar", Description: "Termina la compra: lo tachado sale de la lista y pasa al historial (para las sugerencias). Lo no tachado se queda"},
+	addTool(server, svc, &mcp.Tool{Name: "compra_terminar", Description: "Termina la compra: lo tachado sale de la lista y pasa al historial (para las sugerencias). Lo no tachado se queda"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, finishOut, error) {
 			who, err := identity(req)
 			if err != nil {

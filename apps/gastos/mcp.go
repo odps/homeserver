@@ -22,19 +22,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
-
-// toolError pasa a la IA los errores de lo escrito tal cual y esconde los
-// demás.
-func toolError(err error) error {
-	if err == nil || isInput(err) {
-		return err
-	}
-	if errors.Is(err, errNotFound) {
-		return errors.New("no existe")
-	}
-	return errors.New("algo ha fallado en Gastos; prueba otra vez")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 // toolMonth lee «AAAA-MM» (vacío: el mes de hoy).
@@ -236,8 +224,30 @@ type delOut struct {
 	Descripcion string `json:"descripcion"`
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	if isInput(err) || errors.Is(err, errNotFound) {
+		return err
+	}
+	s.log.Error("gastos mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en Gastos; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_apuntar", Description: "Apunta un gasto o un ingreso de la persona: importe en euros, concepto y, si los dice, fecha, categoría, cuenta o nota. La categoría, si no la dice, la eligen sus reglas por el concepto. Devuelve lo apuntado y cómo va el presupuesto de esa categoría este mes. Solo anota: no mueve dinero"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_apuntar", Description: "Apunta un gasto o un ingreso de la persona: importe en euros, concepto y, si los dice, fecha, categoría, cuenta o nota. La categoría, si no la dice, la eligen sus reglas por el concepto. Devuelve lo apuntado y cómo va el presupuesto de esa categoría este mes. Solo anota: no mueve dinero"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, addOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -247,12 +257,12 @@ func addTools(server *mcp.Server, svc *service) {
 			day := today
 			if strings.TrimSpace(in.Fecha) != "" {
 				if day, err = parseDay(in.Fecha); err != nil {
-					return nil, addOut{}, errors.New("la fecha va como AAAA-MM-DD")
+					return nil, addOut{}, bad("la fecha va como AAAA-MM-DD")
 				}
 			}
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, addOut{}, toolError(err)
+				return nil, addOut{}, err
 			}
 			mi := movInput{Kind: in.Tipo, Day: day, Amount: in.Importe, Concept: in.Concepto, Account: in.Cuenta, Note: in.Nota, Origin: originAssistant}
 			if strings.TrimSpace(in.Categoria) != "" {
@@ -267,13 +277,13 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			m, err := svc.addMovement(ctx, who.User, mi)
 			if err != nil {
-				return nil, addOut{}, toolError(err)
+				return nil, addOut{}, err
 			}
 			out := addOut{Apuntado: movOutOf(c, m)}
 			if m.Kind == kindExpense {
 				sum, _, err := svc.monthSummary(ctx, who.User, m.Day)
 				if err != nil {
-					return nil, out, toolError(err)
+					return nil, out, err
 				}
 				for _, cs := range sum.ByCat {
 					if cs.ID == m.CatID && cs.Budget > 0 && monthOf(m.Day).Equal(monthOf(today)) {
@@ -285,7 +295,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_lista", Description: "Los gastos e ingresos apuntados de un mes (por defecto, este), del más reciente al más antiguo, con su id, fecha, importe, concepto y categoría; se pueden filtrar por categoría o por un texto del concepto. También da lo que suman"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_lista", Description: "Los gastos e ingresos apuntados de un mes (por defecto, este), del más reciente al más antiguo, con su id, fecha, importe, concepto y categoría; se pueden filtrar por categoría o por un texto del concepto. También da lo que suman"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -297,7 +307,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, listOut{}, toolError(err)
+				return nil, listOut{}, err
 			}
 			only := int64(-1)
 			if strings.TrimSpace(in.Categoria) != "" {
@@ -309,7 +319,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			movs, err := svc.store.movements(ctx, who.User, month, month.AddDate(0, 1, 0))
 			if err != nil {
-				return nil, listOut{}, toolError(err)
+				return nil, listOut{}, err
 			}
 			limit := in.Limite
 			if limit <= 0 {
@@ -339,7 +349,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_resumen", Description: "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; lo gastado por categoría con su presupuesto y lo del mes anterior; la variación frente al mes anterior; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_resumen", Description: "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; lo gastado por categoría con su presupuesto y lo del mes anterior; la variación frente al mes anterior; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in monthIn) (*mcp.CallToolResult, summaryOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -351,11 +361,11 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			sum, _, err := svc.monthSummary(ctx, who.User, month)
 			if err != nil {
-				return nil, summaryOut{}, toolError(err)
+				return nil, summaryOut{}, err
 			}
 			subs, err := svc.store.subscriptions(ctx, who.User)
 			if err != nil {
-				return nil, summaryOut{}, toolError(err)
+				return nil, summaryOut{}, err
 			}
 			mo, _ := subsCost(subs)
 			out := summaryOut{Mes: isoMonth(month), Gastos: sum.Expenses, Ingresos: sum.Income, Balance: sum.Balance,
@@ -381,7 +391,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_presupuesto", Description: "Cómo va el presupuesto mensual de un mes (por defecto, este): por categoría, lo presupuestado, lo gastado, lo que queda y si se ha pasado, y los días que quedan del mes. Con «categoria» y «presupuesto» cambia el presupuesto al mes de esa categoría (0 lo quita), solo si la persona lo pide"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_presupuesto", Description: "Cómo va el presupuesto mensual de un mes (por defecto, este): por categoría, lo presupuestado, lo gastado, lo que queda y si se ha pasado, y los días que quedan del mes. Con «categoria» y «presupuesto» cambia el presupuesto al mes de esa categoría (0 lo quita), solo si la persona lo pide"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in budgetIn) (*mcp.CallToolResult, budgetOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -396,10 +406,10 @@ func addTools(server *mcp.Server, svc *service) {
 			if in.Presupuesto != nil {
 				c, err := svc.loadCats(ctx, who.User)
 				if err != nil {
-					return nil, out, toolError(err)
+					return nil, out, err
 				}
 				if strings.TrimSpace(in.Categoria) == "" {
-					return nil, out, errors.New("di de qué categoría es el presupuesto")
+					return nil, out, bad("di de qué categoría es el presupuesto")
 				}
 				x, err := toolCat(c, in.Categoria)
 				if err != nil {
@@ -410,7 +420,7 @@ func addTools(server *mcp.Server, svc *service) {
 					v = 0
 				}
 				if err := svc.setBudgets(ctx, who.User, map[int64]float64{x.ID: v}); err != nil {
-					return nil, out, toolError(err)
+					return nil, out, err
 				}
 				out.Cambiado = x.Name + ": " + euros(round2(v)) + " al mes"
 				if v == 0 {
@@ -419,7 +429,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			sum, _, err := svc.monthSummary(ctx, who.User, month)
 			if err != nil {
-				return nil, out, toolError(err)
+				return nil, out, err
 			}
 			out.Presupuesto, out.Gastado, out.Quedan, out.GastosTotal = sum.Budget, sum.BudgetSpent, round2(sum.Budget-sum.BudgetSpent), sum.Expenses
 			out.SinPresupues = sum.Budget == 0
@@ -435,7 +445,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_suscripciones", Description: "Las suscripciones y cargos que se repiten (Netflix, gimnasio, seguros…): importe, periodicidad, próximo cobro, si hay alguno sin registrar, y lo que cuestan en total al mes y al año. Con «nueva» añade una; con «registrar_cobro» (su id) apunta el cobro como gasto y pasa al siguiente"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_suscripciones", Description: "Las suscripciones y cargos que se repiten (Netflix, gimnasio, seguros…): importe, periodicidad, próximo cobro, si hay alguno sin registrar, y lo que cuestan en total al mes y al año. Con «nueva» añade una; con «registrar_cobro» (su id) apunta el cobro como gasto y pasa al siguiente"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in subsIn) (*mcp.CallToolResult, subsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -443,7 +453,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, subsOut{}, toolError(err)
+				return nil, subsOut{}, err
 			}
 			today := svc.today()
 			out := subsOut{Suscripciones: []subOut{}}
@@ -453,10 +463,10 @@ func addTools(server *mcp.Server, svc *service) {
 					si.Notice = max(*n.Aviso, -1)
 				}
 				if strings.TrimSpace(n.Proximo) == "" {
-					return nil, out, errors.New("falta la fecha del próximo cobro: pregúntasela")
+					return nil, out, bad("falta la fecha del próximo cobro: pregúntasela")
 				}
 				if si.Next, err = parseDay(n.Proximo); err != nil {
-					return nil, out, errors.New("proximo_cobro va como AAAA-MM-DD")
+					return nil, out, bad("proximo_cobro va como AAAA-MM-DD")
 				}
 				if strings.TrimSpace(n.Categoria) != "" {
 					x, err := toolCat(c, n.Categoria)
@@ -467,7 +477,7 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				x, err := svc.addSub(ctx, who.User, si)
 				if err != nil {
-					return nil, out, toolError(err)
+					return nil, out, err
 				}
 				o := subOutOf(c, x, today)
 				out.Creada = &o
@@ -475,16 +485,16 @@ func addTools(server *mcp.Server, svc *service) {
 			if in.RegistrarCobro != 0 {
 				m, _, err := svc.chargeSub(ctx, who.User, in.RegistrarCobro)
 				if errors.Is(err, errNotFound) {
-					return nil, out, errors.New("no hay ninguna suscripción con ese id: míralo en la lista")
+					return nil, out, bad("no hay ninguna suscripción con ese id: míralo en la lista")
 				} else if err != nil {
-					return nil, out, toolError(err)
+					return nil, out, err
 				}
 				o := movOutOf(c, m)
 				out.Registrado = &o
 			}
 			list, err := svc.store.subscriptions(ctx, who.User)
 			if err != nil {
-				return nil, out, toolError(err)
+				return nil, out, err
 			}
 			for _, x := range list {
 				out.Suscripciones = append(out.Suscripciones, subOutOf(c, x, today))
@@ -494,7 +504,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "gastos_borrar", Description: "Borra un movimiento (por su id, de gastos_lista) o una suscripción (que=suscripcion, id de gastos_suscripciones). No se puede deshacer: antes de llamarla, di qué es (concepto, importe y fecha) y espera a que la persona lo confirme de forma explícita"},
+	addTool(server, svc, &mcp.Tool{Name: "gastos_borrar", Description: "Borra un movimiento (por su id, de gastos_lista) o una suscripción (que=suscripcion, id de gastos_suscripciones). No se puede deshacer: antes de llamarla, di qué es (concepto, importe y fecha) y espera a que la persona lo confirme de forma explícita"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in delIn) (*mcp.CallToolResult, delOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -507,9 +517,9 @@ func addTools(server *mcp.Server, svc *service) {
 					err = svc.store.deleteMovement(ctx, who.User, in.ID)
 				}
 				if errors.Is(err, errNotFound) {
-					return nil, delOut{}, errors.New("no existe ese movimiento: búscalo con gastos_lista")
+					return nil, delOut{}, bad("no existe ese movimiento: búscalo con gastos_lista")
 				} else if err != nil {
-					return nil, delOut{}, toolError(err)
+					return nil, delOut{}, err
 				}
 				return nil, delOut{Borrado: true, Que: "movimiento", Descripcion: m.Kind + " de " + euros(m.Amount) + " · " + m.Concept + " · " + isoDay(m.Day)}, nil
 			case "suscripcion", "suscripción":
@@ -518,12 +528,12 @@ func addTools(server *mcp.Server, svc *service) {
 					err = svc.store.deleteSub(ctx, who.User, in.ID)
 				}
 				if errors.Is(err, errNotFound) {
-					return nil, delOut{}, errors.New("no existe esa suscripción: búscala con gastos_suscripciones")
+					return nil, delOut{}, bad("no existe esa suscripción: búscala con gastos_suscripciones")
 				} else if err != nil {
-					return nil, delOut{}, toolError(err)
+					return nil, delOut{}, err
 				}
 				return nil, delOut{Borrado: true, Que: "suscripcion", Descripcion: x.Name + " · " + euros(x.Amount) + " " + strings.ToLower(periodLabel(x.Period))}, nil
 			}
-			return nil, delOut{}, errors.New("«que» es movimiento o suscripcion")
+			return nil, delOut{}, bad("«que» es movimiento o suscripcion")
 		})
 }

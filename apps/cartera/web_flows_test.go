@@ -179,7 +179,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _, _ = e.post("/operacion/nueva", "bob", url.Values{"tipo": {"compra"}, "activo": {btc}, "fecha": {"2026-10-01"}, "cantidad": {"1"}, "precio": {"1"}}); code != 200 {
 		t.Errorf("bob apunta en un activo de ana: %d", code)
 	}
-	if code, _, body = e.do("GET", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body = e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos de ana: %s", body)
 	}
 	if ops, _ := e.svc.store.ops(ctx, "ana"); len(ops) != 1 {
@@ -206,13 +206,13 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// La pasarela recoge los avisos (una vez); la Agenda, las líneas de hoy.
-	code, _, body = e.do("GET", "/api/avisos", "ana", nil)
+	code, _, body = e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "cartera" || !strings.Contains(list[0].Text, "BTC ha superado 65.000 €") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("GET", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 	call := func(gateway bool) *httptest.ResponseRecorder {

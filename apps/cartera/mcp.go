@@ -23,7 +23,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 func r2(v float64) float64 { return math.Round(v*100) / 100 }
@@ -48,7 +48,7 @@ func rq(v float64) float64 { return math.Round(v*1e8) / 1e8 }
 func findAsset(v *view, s string) (asset, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return asset{}, errors.New("di qué activo (su símbolo, nombre o id)")
+		return asset{}, bad("di qué activo (su símbolo, nombre o id)")
 	}
 	if id, err := strconv.ParseInt(s, 10, 64); err == nil {
 		if a, ok := v.asset(id); ok {
@@ -88,10 +88,10 @@ func findAsset(v *view, s string) (asset, error) {
 	for _, a := range list {
 		names = append(names, a.Symbol+" ("+strconv.FormatInt(a.ID, 10)+", "+sourceName(a.Source)+")")
 	}
-	return asset{}, errors.New("hay varios que encajan: " + strings.Join(names, ", ") + ". Usa el id")
+	return asset{}, bad("hay varios que encajan: " + strings.Join(names, ", ") + ". Usa el id")
 }
 
-var errNotInPortfolio = errors.New("ese activo no está en la cartera: búscalo con cartera_precio y usa su «ref» para añadirlo")
+var errNotInPortfolio = bad("ese activo no está en la cartera: búscalo con cartera_precio y usa su «ref» para añadirlo")
 
 // ---- Salidas ----
 
@@ -345,8 +345,31 @@ type okOut struct {
 	Borrada alertOut `json:"borrada"`
 }
 
+// addTool registra una tool. Todos sus errores pasan por toolError, así que
+// ninguna puede devolver a la IA uno interno por descuido.
+func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			err = svc.toolError(t.Name, err)
+		}
+		return res, out, err
+	})
+}
+
+// toolError deja pasar tal cual los errores escritos para la persona. Los
+// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
+func (s *service) toolError(tool string, err error) error {
+	switch {
+	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errSourceWait), errors.Is(err, errSourceBad), errors.Is(err, errNoMatch):
+		return err
+	}
+	s.log.Error("cartera mcp", "tool", tool, "err", err)
+	return errors.New("algo ha fallado en la app Cartera; prueba otra vez")
+}
+
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_resumen", Description: "La cartera de inversión de la persona: valor en euros, lo invertido, ganancia no realizada, realizada (FIFO), dividendos y recompensas, variación de hoy y de 7 días, cada posición (cantidad, precio, valor, ganancia, plataformas) y el reparto por tipo, plataforma y moneda. Todo calculado por el programa"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_resumen", Description: "La cartera de inversión de la persona: valor en euros, lo invertido, ganancia no realizada, realizada (FIFO), dividendos y recompensas, variación de hoy y de 7 días, cada posición (cantidad, precio, valor, ganancia, plataformas) y el reparto por tipo, plataforma y moneda. Todo calculado por el programa"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, summaryOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -378,7 +401,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_activo", Description: "Detalle de un activo de la cartera: posición, precio medio, ganancias, plataformas, cierres diarios recientes, sus operaciones y sus alertas"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_activo", Description: "Detalle de un activo de la cartera: posición, precio medio, ganancias, plataformas, cierres diarios recientes, sus operaciones y sus alertas"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in assetIn) (*mcp.CallToolResult, assetOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -432,7 +455,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_operaciones", Description: "Las operaciones apuntadas (compras, ventas, dividendos, recompensas, traspasos, comisiones), de la más reciente a la más antigua"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_operaciones", Description: "Las operaciones apuntadas (compras, ventas, dividendos, recompensas, traspasos, comisiones), de la más reciente a la más antigua"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in opsIn) (*mcp.CallToolResult, opsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -455,7 +478,7 @@ func addTools(server *mcp.Server, svc *service) {
 			var from time.Time
 			if in.Desde != "" {
 				if from, err = parseDay(in.Desde); err != nil {
-					return nil, opsOut{}, errors.New("desde va como AAAA-MM-DD")
+					return nil, opsOut{}, bad("desde va como AAAA-MM-DD")
 				}
 			}
 			limit := in.Limite
@@ -477,18 +500,18 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_apuntar", Description: "Apunta una operación en la cartera: compra, venta, dividendo, recompensa (staking), traspaso entre plataformas o comisión. Hace falta la fecha y, según el tipo, la cantidad y el precio (o el importe): si la persona no los dice, pregúntalos antes. En una recompensa sin precio, el programa pone su valor de mercado de ese día. No opera en ningún sitio: solo lo anota"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_apuntar", Description: "Apunta una operación en la cartera: compra, venta, dividendo, recompensa (staking), traspaso entre plataformas o comisión. Hace falta la fecha y, según el tipo, la cantidad y el precio (o el importe): si la persona no los dice, pregúntalos antes. En una recompensa sin precio, el programa pone su valor de mercado de ese día. No opera en ningún sitio: solo lo anota"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in addOpIn) (*mcp.CallToolResult, addOpOut, error) {
 			who, err := identity(req)
 			if err != nil {
 				return nil, addOpOut{}, err
 			}
 			if strings.TrimSpace(in.Fecha) == "" {
-				return nil, addOpOut{}, errors.New("falta la fecha: pregúntasela")
+				return nil, addOpOut{}, bad("falta la fecha: pregúntasela")
 			}
 			day, err := parseDay(in.Fecha)
 			if err != nil {
-				return nil, addOpOut{}, errors.New("la fecha va como AAAA-MM-DD")
+				return nil, addOpOut{}, bad("la fecha va como AAAA-MM-DD")
 			}
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
@@ -525,7 +548,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_precio", Description: "Cotización actual de cualquier activo por símbolo, nombre o ISIN, aunque no esté en la cartera (cripto en Kraken o CoinGecko; acciones, ETF y fondos en Yahoo Finance). Devuelve su «ref» para añadirlo con cartera_apuntar o cartera_seguimiento"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_precio", Description: "Cotización actual de cualquier activo por símbolo, nombre o ISIN, aunque no esté en la cartera (cripto en Kraken o CoinGecko; acciones, ETF y fondos en Yahoo Finance). Devuelve su «ref» para añadirlo con cartera_apuntar o cartera_seguimiento"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in lookupIn) (*mcp.CallToolResult, lookupOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -535,7 +558,7 @@ func addTools(server *mcp.Server, svc *service) {
 			out := lookupOut{Resultados: []pricedOut{}}
 			if len(list) == 0 {
 				if err != nil && !errors.Is(err, errNoMatch) {
-					return nil, out, errors.New("las fuentes de precios no responden ahora; prueba más tarde")
+					return nil, out, bad("las fuentes de precios no responden ahora; prueba más tarde")
 				}
 				out.Nota = "no se ha encontrado"
 				return nil, out, nil
@@ -563,7 +586,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_seguimiento", Description: "Los activos que la persona sigue (los tenga o no) con su precio y su variación de hoy y de 30 días. Con «anadir» pone uno en seguimiento (con su «ref» de cartera_precio si aún no está en la cartera); con «quitar», lo deja de seguir"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_seguimiento", Description: "Los activos que la persona sigue (los tenga o no) con su precio y su variación de hoy y de 30 días. Con «anadir» pone uno en seguimiento (con su «ref» de cartera_precio si aún no está en la cartera); con «quitar», lo deja de seguir"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in watchIn) (*mcp.CallToolResult, watchOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -591,7 +614,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if s := strings.TrimSpace(in.Quitar); s != "" {
 				a, err := findAsset(v, s)
 				if errors.Is(err, errNotFound) {
-					return nil, watchOut{}, errors.New("no lo sigue")
+					return nil, watchOut{}, bad("no lo sigue")
 				} else if err != nil {
 					return nil, watchOut{}, err
 				}
@@ -625,7 +648,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_alertas", Description: "Las alertas de precio y de la cartera que tiene la persona (avisan por Telegram)"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_alertas", Description: "Las alertas de precio y de la cartera que tiene la persona (avisan por Telegram)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, alertsListOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -642,7 +665,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, alertsListOut{Alertas: alertsOut(v, list)}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_alerta_crear", Description: "Crea una alerta que avisa por Telegram: precio de un activo por encima o por debajo de un valor, variación del día de ± X % o más, caída de X % desde el máximo de N días, o valor total de la cartera por encima o por debajo (sin activo). Una vez (por defecto) o cada vez que vuelva a cruzar"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_alerta_crear", Description: "Crea una alerta que avisa por Telegram: precio de un activo por encima o por debajo de un valor, variación del día de ± X % o más, caída de X % desde el máximo de N días, o valor total de la cartera por encima o por debajo (sin activo). Una vez (por defecto) o cada vez que vuelva a cruzar"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in alertIn) (*mcp.CallToolResult, alertOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -672,7 +695,7 @@ func addTools(server *mcp.Server, svc *service) {
 			return nil, alertsOut(v, []alert{a})[0], nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "cartera_alerta_borrar", Description: "Borra una alerta por su id (de cartera_alertas). Pide antes confirmación a la persona"},
+	addTool(server, svc, &mcp.Tool{Name: "cartera_alerta_borrar", Description: "Borra una alerta por su id (de cartera_alertas). Pide antes confirmación a la persona"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in alertDelIn) (*mcp.CallToolResult, okOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -695,6 +718,6 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				return nil, okOut{Borrada: alertsOut(v, []alert{a})[0]}, nil
 			}
-			return nil, okOut{}, errors.New("esa alerta no existe")
+			return nil, okOut{}, bad("esa alerta no existe")
 		})
 }

@@ -23,6 +23,19 @@ func (s *service) clock() time.Time {
 	return time.Now()
 }
 
+// inputError es un error de lo que ha pedido la persona: se le puede enseñar
+// tal cual. Los demás errores no salen de la app.
+type inputError struct{ msg string }
+
+func (e inputError) Error() string { return e.msg }
+
+func bad(msg string) error { return inputError{msg} }
+
+func isInput(err error) bool {
+	var ie inputError
+	return errors.As(err, &ie)
+}
+
 var errNothing = errors.New("no he entendido nada que añadir")
 
 // addText interpreta el texto («leche, 2 kg de patatas y pan») y lo añade.

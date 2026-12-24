@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -33,18 +32,18 @@ func validAlertKind(k string, portfolio bool) bool {
 // checkAlert valida una alerta nueva.
 func checkAlert(a *alert) error {
 	if a.Kind == alertDrop && a.AssetID == 0 {
-		return errors.New("la caída desde el máximo solo vale para un activo")
+		return bad("la caída desde el máximo solo vale para un activo")
 	}
 	if !validAlertKind(a.Kind, a.AssetID == 0) {
-		return errors.New("tipo de alerta no válido")
+		return bad("tipo de alerta no válido")
 	}
 	if a.Threshold <= 0 || math.IsInf(a.Threshold, 0) {
-		return errors.New("pon un umbral mayor que cero")
+		return bad("pon un umbral mayor que cero")
 	}
 	switch a.Kind {
 	case alertDay, alertDrop:
 		if a.Threshold >= 100 && a.Kind == alertDrop || a.Threshold > 1000 {
-			return errors.New("ese porcentaje no tiene sentido")
+			return bad("ese porcentaje no tiene sentido")
 		}
 	}
 	if a.Kind == alertDrop {
@@ -52,7 +51,7 @@ func checkAlert(a *alert) error {
 			a.Days = 30
 		}
 		if a.Days < 2 || a.Days > maxDropDay {
-			return errors.New("los días van de 2 a 3650")
+			return bad("los días van de 2 a 3650")
 		}
 	} else {
 		a.Days = 0
