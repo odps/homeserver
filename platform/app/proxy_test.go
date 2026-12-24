@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -68,29 +69,59 @@ func TestGuard(t *testing.T) {
 	if s := through(t, "", proxyBroken, "", ""); s.internal {
 		t.Error("rota: interna aceptada")
 	}
-	// Sin HS_PROXY_KEY_FILE (script anterior a la clave): como antes.
-	if s := through(t, "", proxyLegacy, "/hola", ""); s.id.User != "ana" {
-		t.Errorf("antiguo: %+v", s)
+	// Desarrollo (HS_DEV=1 sin clave): se cree lo que llegue.
+	if s := through(t, "", proxyDev, "/hola", ""); s.id.User != "ana" {
+		t.Errorf("desarrollo: %+v", s)
 	}
-	if s := through(t, "", proxyLegacy, "", ""); !s.internal {
-		t.Error("antiguo: interna rechazada")
+	if s := through(t, "", proxyDev, "", ""); !s.internal {
+		t.Error("desarrollo: interna rechazada")
+	}
+	// Un modo sin poner (el valor cero) con la clave vacía no abre nada.
+	var zero proxyMode
+	if s := through(t, "", zero, "/hola", ""); s.id.User != "" || s.internal {
+		t.Errorf("valor cero: %+v", s)
 	}
 }
 
 func TestLoadProxyKey(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	t.Setenv(proxykey.EnvFile, "")
-	if key, mode := loadProxyKey(log); key != "" || mode != proxyLegacy {
-		t.Fatalf("sin variable: %v", mode)
+	// Sin la variable no se arranca, y solo HS_DEV=1 exacto lo permite.
+	for _, dev := range []string{"", "0", "true"} {
+		t.Setenv(envDev, dev)
+		if key, mode, err := loadProxyKey(log); !errors.Is(err, errNoProxyKey) || key != "" || mode == proxyDev {
+			t.Fatalf("sin variable y HS_DEV=%q: %v %v", dev, mode, err)
+		}
 	}
+	t.Setenv(envDev, "1")
+	if key, mode, err := loadProxyKey(log); key != "" || mode != proxyDev || err != nil {
+		t.Fatalf("desarrollo: %v %v", mode, err)
+	}
+	// HS_DEV no debilita nada si la variable está: ni con la clave ni sin ella.
 	path := filepath.Join(t.TempDir(), proxykey.File)
 	t.Setenv(proxykey.EnvFile, path)
-	if key, mode := loadProxyKey(log); key != "" || mode != proxyBroken {
+	if key, mode, err := loadProxyKey(log); key != "" || mode != proxyBroken || err != nil {
 		t.Fatalf("sin fichero: %v", mode)
 	}
 	os.WriteFile(path, []byte(testKey+"\n"), 0o600)
-	if key, mode := loadProxyKey(log); key != testKey || mode != proxyRequired {
+	if key, mode, err := loadProxyKey(log); key != testKey || mode != proxyRequired || err != nil {
 		t.Fatalf("con fichero: %v", mode)
+	}
+}
+
+// Sin la clave, run falla antes de conectar con la base (la dirección de aquí
+// no vale) y antes de escuchar: el updater ve /health caído y vuelve atrás.
+func TestRunNeedsProxyKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "esto no es una dirección")
+	t.Setenv(proxykey.EnvFile, "")
+	t.Setenv(envDev, "")
+	a := App{Name: "x", Setup: func(*Env) error { t.Error("Setup sin clave"); return nil }}
+	if err := run(a, slog.New(slog.DiscardHandler)); !errors.Is(err, errNoProxyKey) {
+		t.Fatalf("arranca sin clave: %v", err)
+	}
+	t.Setenv(envDev, "1")
+	if err := run(a, slog.New(slog.DiscardHandler)); err == nil || errors.Is(err, errNoProxyKey) {
+		t.Fatalf("HS_DEV=1 debe pasar de la clave: %v", err)
 	}
 }
 

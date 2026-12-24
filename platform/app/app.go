@@ -8,7 +8,9 @@
 //	              127.0.0.1:8080): solo local, se accede por la pasarela
 //	DATA_DIR      carpeta para los ficheros de la app (la crea el updater)
 //	HS_PROXY_KEY_FILE  fichero con la clave de la pasarela (~/srv/env/proxy.key,
-//	              lo pone el updater): sin ella no se cree X-Auth-User (proxy.go)
+//	              lo pone el updater). Sin la variable la app no arranca (proxy.go)
+//	HS_DEV        "1" solo para desarrollo: arranca sin HS_PROXY_KEY_FILE y cree
+//	              X-Auth-User venga de quien venga
 package app
 
 import (
@@ -21,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -74,7 +77,11 @@ func run(a App, log *slog.Logger) error {
 		addr = "127.0.0.1:8080"
 	}
 
-	key, mode := loadProxyKey(log)
+	// Antes de tocar la base de datos: si falta la clave no se migra nada.
+	key, mode, err := loadProxyKey(log)
+	if err != nil {
+		return err
+	}
 	proxyKey = key
 
 	pool, err := Connect(ctx, dsn, a.Name)
@@ -95,13 +102,14 @@ func run(a App, log *slog.Logger) error {
 	if err := a.Setup(env); err != nil {
 		return err
 	}
-	env.Mux.HandleFunc("GET /health", health(a.Name, pool))
+	env.MCP.AddReceivingMiddleware(recoverMCP(log)) // tras Setup: por fuera de todo
+	env.Mux.HandleFunc("GET /health", health(a.Name, pool, log))
 	env.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return env.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	))
 
-	srv := &http.Server{Addr: addr, Handler: guard(key, mode, env.Mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := newServer(addr, guard(key, mode, recoverPanics(log, env.Mux)))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("escuchando", "addr", addr, "version", version.Version)
@@ -128,13 +136,23 @@ func Connect(ctx context.Context, dsn, schema string) (*pgxpool.Pool, error) {
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
-func health(name string, pool *pgxpool.Pool) http.HandlerFunc {
+// health responde sin identidad, así que no dice por qué falla la base (el
+// error de pgx lleva el usuario, la base y la dirección): eso va al log, una vez
+// por caída, porque la pasarela pregunta cada poco.
+func health(name string, pool *pgxpool.Pool, log *slog.Logger) http.HandlerFunc {
+	var down atomic.Bool
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		status, dbState := http.StatusOK, "ok"
 		if err := pool.Ping(ctx); err != nil {
-			status, dbState = http.StatusServiceUnavailable, err.Error()
+			status, dbState = http.StatusServiceUnavailable, "no responde"
+			// Si es el cliente el que se ha ido, no dice nada de la base.
+			if r.Context().Err() == nil && !down.Swap(true) {
+				log.Error("la base de datos no responde", "err", err)
+			}
+		} else if down.Swap(false) {
+			log.Info("la base de datos vuelve a responder")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

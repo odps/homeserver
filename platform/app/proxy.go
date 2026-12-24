@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,15 +24,25 @@ var identityHeaders = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role"}
 type proxyMode int
 
 const (
-	// proxyLegacy: sin HS_PROXY_KEY_FILE (un script de arranque anterior a la
-	// clave, o una prueba local). Se confía en las cabeceras como antes.
-	proxyLegacy proxyMode = iota
 	// proxyRequired: hay clave; solo se cree la identidad con ella.
-	proxyRequired
+	proxyRequired proxyMode = iota
 	// proxyBroken: HS_PROXY_KEY_FILE apunta a un fichero que no se puede
 	// leer. Se rechaza toda identidad (falla cerrado) hasta que se arregle.
 	proxyBroken
+	// proxyDev: sin HS_PROXY_KEY_FILE y con HS_DEV=1. Se confía en las
+	// cabeceras vengan de quien vengan: solo para desarrollo.
+	proxyDev
 )
+
+// envDev permite arrancar sin clave. Con HS_PROXY_KEY_FILE no cambia nada.
+const envDev = "HS_DEV"
+
+// errNoProxyKey para el arranque, en vez de arrancar rechazando a todos: así
+// /health no responde y el updater vuelve solo a la versión anterior. Si la app
+// arrancase, /health daría 200, la versión se quedaría puesta y nadie podría
+// entrar.
+var errNoProxyKey = errors.New("falta " + proxykey.EnvFile + ": sin la clave de la pasarela no se puede comprobar quién llama. " +
+	"En el servidor la pone el updater al reescribir el script de arranque (reinícialo); en desarrollo, " + envDev + "=1")
 
 // proxyKey es la clave cargada al arrancar, para firmar las llamadas a otras
 // apps (SignInternal). Se fija antes de Setup y no cambia.
@@ -40,19 +51,22 @@ var proxyKey string
 type untrustedKey struct{}
 
 // loadProxyKey lee la clave según HS_PROXY_KEY_FILE. Nunca la registra.
-func loadProxyKey(log *slog.Logger) (string, proxyMode) {
+func loadProxyKey(log *slog.Logger) (string, proxyMode, error) {
 	path := os.Getenv(proxykey.EnvFile)
 	if path == "" {
-		log.Warn("ATENCIÓN: sin " + proxykey.EnvFile + "; la app cree X-Auth-User sin comprobar que viene de la pasarela. Lo arregla el updater al reescribir el script de arranque")
-		return "", proxyLegacy
+		if os.Getenv(envDev) != "1" {
+			return "", proxyBroken, errNoProxyKey
+		}
+		log.Warn("ATENCIÓN: " + envDev + "=1; la app cree X-Auth-User sin comprobar que viene de la pasarela. Solo para desarrollo")
+		return "", proxyDev, nil
 	}
 	key, err := proxykey.Load(path)
 	if err != nil {
 		log.Error("ATENCIÓN: no se puede leer la clave de la pasarela; se rechazan todas las identidades y las llamadas internas hasta reiniciar con la clave", "err", err)
-		return "", proxyBroken
+		return "", proxyBroken, nil
 	}
 	log.Info("clave de la pasarela cargada")
-	return key, proxyRequired
+	return key, proxyRequired, nil
 }
 
 // guard comprueba la clave de la pasarela antes de que ningún handler (web o
@@ -61,7 +75,7 @@ func guard(key string, mode proxyMode, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := r.Header.Get(proxykey.Header)
 		r.Header.Del(proxykey.Header)
-		if mode == proxyLegacy || mode == proxyRequired && proxykey.Equal(got, key) {
+		if mode == proxyDev || mode == proxyRequired && proxykey.Equal(got, key) {
 			next.ServeHTTP(w, r)
 			return
 		}

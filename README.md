@@ -10,7 +10,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 | Ruta | Contenido |
 | --- | --- |
-| `platform/app` | Arranque común: configuración, base de datos, migraciones, `/health`, `/mcp`, parada ordenada |
+| `platform/app` | Arranque común: configuración, clave de la pasarela, base de datos, migraciones, `/health`, `/mcp`, límites del servidor HTTP, recuperación de pánicos y parada ordenada |
 | `platform/db` | Migraciones SQL por schema |
 | `platform/dbtest` | Schema temporal por test |
 | `apps/<app>` | Cada app: `main.go`, `migrations/NNN_*.sql` |
@@ -37,7 +37,7 @@ Las migraciones deben ser compatibles con la versión anterior (añadir columnas
 
 ## Acceso público
 
-Tailscale Funnel publica `https://xperia-web.tail36c376.ts.net` y envía todo a la pasarela (`127.0.0.1:8100`), que pide login antes de llegar al panel (`/`) o a las apps (`/hola/`, …). Son dos ámbitos separados, cada uno con su cookie y sus sesiones. El tráfico no pasa por Cloudflare, que en España se bloquea durante los partidos. En el móvil, Tailscale corre en modo userspace como un nodo aparte (`xperia-web`, servicio `tailscale_web`) compilado con `GOOS=android`, porque la app de Android no hace Funnel.
+Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía todo a la pasarela (`127.0.0.1:8100`), que pide login antes de llegar al panel (`/`) o a las apps (`/hola/`, …). Son dos ámbitos separados, cada uno con su cookie y sus sesiones. El tráfico no pasa por Cloudflare, que en España se bloquea durante los partidos. En el móvil, Tailscale corre en modo userspace como un nodo aparte (servicio `tailscale_web`) compilado con `GOOS=android`, porque la app de Android no hace Funnel.
 
 - **Panel (administrador):** contraseña (`gateway passwd`, argon2id) y código TOTP (`gateway totp`, con 8 códigos de recuperación de un solo uso).
   - Las sesiones viven en el servidor (30 días como máximo, 7 sin uso) y se pueden cerrar desde el panel.
@@ -51,6 +51,8 @@ Tailscale Funnel publica `https://xperia-web.tail36c376.ts.net` y envía todo a 
   - El manifiesto y los iconos de cada app son públicos, porque el navegador los pide sin cookies al instalarla.
 - **Agente y clientes MCP:** `Authorization: Bearer <token>`. Cada token vale para unas apps concretas, caduca y puede actuar en nombre de un usuario (`gateway token new <nombre> [apps] [días] [usuario]` o desde el panel). Los tokens no abren el panel.
 - **Identidad hacia las apps:** reciben `X-Auth-User`, `X-Auth-Name` (codificado como URL) y `X-Auth-Role`, nunca el token ni las cookies. La pasarela borra esas cabeceras si las manda el cliente, y en Go se leen con `app.User(r)`.
+  - Las rutas y tools con datos exigen una persona (`IsUser()`). `/health` no pide identidad y solo da la versión y si la base responde.
+  - La pasarela demuestra que es ella con una clave (`~/srv/env/proxy.key`, que crea el updater) que cada app lee de `HS_PROXY_KEY_FILE`. Sin esa variable la app no arranca: `/health` no responde y el updater vuelve a la versión anterior.
 - **Protecciones de las peticiones:**
   - Las que no son GET deben venir del mismo origen (`Origin`/`Sec-Fetch-Site`), y los formularios del panel llevan token CSRF.
   - CSP estricta en la pasarela, y otra básica (sin iframes) para las apps que no pongan la suya.
@@ -77,6 +79,14 @@ go vet ./...
 TEST_DATABASE_URL=postgres://... go test ./...   # sin la variable, los tests de base de datos se saltan
 deploy/build.sh v0-local
 ```
+
+Para arrancar una app en local, sin pasarela ni updater:
+
+```bash
+HS_DEV=1 DATABASE_URL=postgres://... ADDR=127.0.0.1:8101 go run ./apps/hola
+```
+
+`HS_DEV=1` permite arrancar sin `HS_PROXY_KEY_FILE` y hace que la app crea las cabeceras `X-Auth-*` vengan de quien vengan (por ejemplo, `curl -H 'X-Auth-User: ana'`). Es solo para desarrollo: no debe estar nunca en el servidor. Si `HS_PROXY_KEY_FILE` está puesta, no cambia nada. Los tests no la necesitan.
 
 ## En el servidor (Termux)
 
