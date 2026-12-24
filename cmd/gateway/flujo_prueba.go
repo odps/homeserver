@@ -135,7 +135,7 @@ func (g *gateway) flujoPrueba() http.Handler {
 
 func (g *gateway) paginaFlujo(w http.ResponseWriter, r *http.Request) {
 	l := g.limites()
-	g.render(w, "flujo-prueba.html", map[string]any{
+	g.render(w, r, "flujo-prueba.html", map[string]any{
 		"Ruta": rutaFlujo, "Latido": int(l.latido.Seconds()), "Minutos": int(l.flujo.Minutes()), "Max": maxFlujos,
 	})
 }

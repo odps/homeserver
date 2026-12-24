@@ -98,7 +98,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 		}
 		d.NewBackupKey = id.String()
 		d.Flash = "Clave de las copias creada. Guarda la clave privada ahora en tu gestor de contraseñas: no se vuelve a mostrar y sin ella no se pueden abrir las copias."
-		g.render(w, "panel.html", d)
+		g.render(w, r, "panel.html", d)
 		return
 	case "save":
 		hour, err1 := strconv.Atoi(r.FormValue("hour"))

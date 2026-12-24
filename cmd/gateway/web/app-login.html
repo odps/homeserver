@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="{{.Icon}}" type="image/svg+xml">
 {{with .Manifest}}<link rel="manifest" href="{{.}}">
-{{end}}<link rel="stylesheet" href="{{.Static}}/app.css">
+{{end}}<link rel="stylesheet" href="{{static .Static "app.css"}}">
 </head>
 <body class="login">
 <main class="login-card">

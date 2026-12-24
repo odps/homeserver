@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -36,33 +34,18 @@ var validUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,31}$`)
 const minAppPassword = 10
 
 type userStore struct {
-	path string
-	mu   sync.Mutex
+	path  string
+	mu    sync.Mutex // cambios
+	leido leido[appUser]
 }
 
+// load lee del disco una copia propia, para cambiarla y guardarla.
 func (s *userStore) load() (map[string]appUser, error) {
-	m := map[string]appUser{}
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return m, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return m, json.Unmarshal(b, &m)
+	m, _, err := leerJSON[appUser](s.path)
+	return m, err
 }
 
-func (s *userStore) save(m map[string]appUser) error {
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
-}
+func (s *userStore) save(m map[string]appUser) error { return s.leido.guardar(s.path, m) }
 
 type userView struct {
 	Username string
@@ -84,10 +67,9 @@ func (s *userStore) list() ([]userView, error) {
 	return out, nil
 }
 
+// get la usa cada petición: no espera a los cambios en curso.
 func (s *userStore) get(username string) (appUser, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, err := s.leido.get(s.path)
 	if err != nil {
 		return appUser{}, false
 	}

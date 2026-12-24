@@ -116,7 +116,7 @@ func (g *gateway) appNames() []string {
 
 func (g *gateway) base(r *http.Request) *panelData {
 	s := sessionFrom(r)
-	return &panelData{Version: version.Version, CSRF: s.CSRF, SessionID: s.ID, Flash: flashText(r.URL.Query().Get("ok"))}
+	return &panelData{Version: version.Version, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Flash: flashText(r.URL.Query().Get("ok"))}
 }
 
 func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +124,7 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 	for _, fill := range sections {
 		fill(g, r, d)
 	}
-	g.render(w, "panel.html", d)
+	g.render(w, r, "panel.html", d)
 }
 
 func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +136,7 @@ func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
 	}
 	d := g.base(r)
 	fill(g, r, d)
-	g.render(w, "sec-"+name, d)
+	g.render(w, r, "sec-"+name, d)
 }
 
 var flashes = map[string]string{
@@ -169,6 +169,7 @@ func (g *gateway) restart(w http.ResponseWriter, r *http.Request) {
 		g.back(w, r, "error", "apps")
 		return
 	}
+	g.estados.olvidar()
 	g.audit.add("reinicio", ip, map[string]string{"servicio": name})
 	g.back(w, r, "reiniciado", "apps")
 }
@@ -227,7 +228,7 @@ func (g *gateway) createToken(w http.ResponseWriter, r *http.Request) {
 		fill(g, r, d)
 	}
 	d.NewToken, d.Flash = tok, "Token «"+name+"» creado. Cópialo ahora: no se vuelve a mostrar."
-	g.render(w, "panel.html", d)
+	g.render(w, r, "panel.html", d)
 }
 
 func (g *gateway) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -317,5 +318,5 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 	}
 	d.NewSecret, d.SecretFor = secret, username
 	d.Flash = "Contraseña temporal de «" + username + "». Pásasela por un canal seguro; la puede cambiar en la app (Mi cuenta)."
-	g.render(w, "panel.html", d)
+	g.render(w, r, "panel.html", d)
 }

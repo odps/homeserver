@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +31,71 @@ type appStatus struct {
 	Hidden  bool // vigilada, pero sin tarjeta en el panel
 }
 
+// ttlEstados es lo que vale en el panel la última comprobación: cada sección se
+// refresca por su lado, y con varias pestañas eran varias rondas a la vez.
+const ttlEstados = 10 * time.Second
+
+// estadosApps guarda la última comprobación de las apps y une las que coinciden.
+type estadosApps struct {
+	mu    sync.Mutex
+	list  []appStatus
+	when  time.Time
+	curso *comprobacion
+}
+
+type comprobacion struct {
+	hecha chan struct{}
+	list  []appStatus // cuando hecha se cierra
+}
+
+// appStatuses dice cómo está cada app, con lo que se sepa de los últimos
+// ttlEstados.
 func (g *gateway) appStatuses(ctx context.Context) []appStatus {
+	return g.appStatusesSince(ctx, ttlEstados)
+}
+
+// appStatusesSince admite una respuesta de hace menos de ttl (0: preguntar
+// ahora). Si ya se está preguntando, espera a esa ronda.
+func (g *gateway) appStatusesSince(ctx context.Context, ttl time.Duration) []appStatus {
+	e := &g.estados
+	e.mu.Lock()
+	if e.list != nil && time.Since(e.when) < ttl {
+		defer e.mu.Unlock()
+		return slices.Clone(e.list)
+	}
+	c := e.curso
+	if c == nil {
+		c = &comprobacion{hecha: make(chan struct{})}
+		e.curso = c
+		go func() {
+			// Aparte de la petición que la pide: si el cliente se va, la ronda
+			// sirve a los demás y no da todas las apps por caídas.
+			c.list = g.checkApps(context.WithoutCancel(ctx))
+			e.mu.Lock()
+			if e.curso == c { // si no, olvidar la dejó anticuada
+				e.list, e.when, e.curso = c.list, time.Now(), nil
+			}
+			e.mu.Unlock()
+			close(c.hecha)
+		}()
+	}
+	e.mu.Unlock()
+	select {
+	case <-c.hecha:
+		return slices.Clone(c.list)
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// olvidar hace que se vuelva a preguntar, tras un cambio hecho desde el panel.
+func (e *estadosApps) olvidar() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.list, e.curso = nil, nil
+}
+
+func (g *gateway) checkApps(ctx context.Context) []appStatus {
 	names := make([]string, 0, len(g.apps))
 	for n := range g.apps {
 		names = append(names, n)
@@ -38,9 +104,7 @@ func (g *gateway) appStatuses(ctx context.Context) []appStatus {
 	out := make([]appStatus, len(names))
 	var wg sync.WaitGroup
 	for i, n := range names {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			a := g.apps[n]
 			st := appStatus{Name: n, Port: a.Port, Hidden: a.Hidden}
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -52,7 +116,7 @@ func (g *gateway) appStatuses(ctx context.Context) []appStatus {
 				st.Error = "no responde"
 			} else {
 				var h struct{ Version, DB string }
-				json.NewDecoder(resp.Body).Decode(&h)
+				json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&h)
 				resp.Body.Close()
 				st.Version, st.OK = h.Version, resp.StatusCode == http.StatusOK
 				if !st.OK {
@@ -60,7 +124,7 @@ func (g *gateway) appStatuses(ctx context.Context) []appStatus {
 				}
 			}
 			out[i] = st
-		}()
+		})
 	}
 	wg.Wait()
 	return out

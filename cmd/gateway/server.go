@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"io/fs"
 	"log/slog"
 	"math"
 	"net"
@@ -31,11 +31,12 @@ var reserved = map[string]bool{"static": true, "login": true, "logout": true, "p
 var webFS embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
-	"since": func(t time.Time) string { return humanDuration(time.Since(t)) },
-	"date":  func(t time.Time) string { return t.Local().Format("02/01 15:04") },
-	"short": func(s string) string { return truncate(s, 60) },
-	"join":  strings.Join,
-	"miles": miles,
+	"since":  func(t time.Time) string { return humanDuration(time.Since(t)) },
+	"date":   func(t time.Time) string { return t.Local().Format("02/01 15:04") },
+	"short":  func(s string) string { return truncate(s, 60) },
+	"join":   strings.Join,
+	"miles":  miles,
+	"static": urlEstatico,
 }).ParseFS(webFS, "web/*.html"))
 
 // miles escribe un número con puntos: 1.234.567.
@@ -178,6 +179,7 @@ type gateway struct {
 	srvDir       string
 	svDir        string
 	slowPhone    cached[phoneStatus]
+	estados      estadosApps      // salud de las apps (system.go)
 	alerts       *alerter         // avisos por Telegram; nil en los tests que no los usan
 	assistantMu  sync.Mutex       // cambios de claves.env y del token del asistente
 	appKey       *appKey          // clave para las apps (proxykey.go); nil: no se manda
@@ -194,10 +196,9 @@ func (g *gateway) clock() time.Time {
 }
 
 func (g *gateway) handler() http.Handler {
-	static, _ := fs.Sub(webFS, "web/static")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
+	mux.Handle("GET /static/", servirEstaticos("/static/"))
 	mux.HandleFunc("GET /login", g.loginPage)
 	mux.HandleFunc("POST /login", g.login)
 	mux.Handle("POST /logout", g.session(http.HandlerFunc(g.logout)))
@@ -225,13 +226,6 @@ func (g *gateway) handler() http.Handler {
 			}
 			normal.ServeHTTP(w, r)
 		})))
-}
-
-func cacheStatic(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		next.ServeHTTP(w, r)
-	})
 }
 
 // gatewayCSP es estricta: la pasarela no carga nada de fuera ni scripts en línea.
@@ -337,7 +331,7 @@ func (g *gateway) denied(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		if s := sessionFrom(r); s == nil || r.FormValue("csrf") != s.CSRF {
+		if !sessionFrom(r).csrfOK(r.FormValue("csrf")) {
 			http.Error(w, "formulario caducado, recarga la página", http.StatusForbidden)
 			return
 		}
@@ -345,20 +339,27 @@ func (g *gateway) csrf(next http.Handler) http.Handler {
 	})
 }
 
-func (g *gateway) render(w http.ResponseWriter, name string, data any) {
-	g.renderStatus(w, http.StatusOK, name, data)
+func (g *gateway) render(w http.ResponseWriter, r *http.Request, name string, data any) {
+	g.renderStatus(w, r, http.StatusOK, name, data)
 }
 
 // renderStatus es para todas las páginas de la pasarela. Ninguna se guarda: el
 // panel y la cuenta enseñan sesiones, direcciones y claves recién creadas.
-func (g *gateway) renderStatus(w http.ResponseWriter, status int, name string, data any) {
+func (g *gateway) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	w.Header().Set("Content-Security-Policy", gatewayCSP)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	if err := templates.ExecuteTemplate(w, name, data); err != nil {
+	var page bytes.Buffer
+	if err := templates.ExecuteTemplate(&page, name, data); err != nil {
 		g.log.Error("plantilla", "nombre", name, "err", err)
+		http.Error(w, "no se ha podido preparar la página", http.StatusInternalServerError)
+		return
 	}
+	comprimir(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(page.Len()))
+		w.WriteHeader(status)
+		w.Write(page.Bytes())
+	})).ServeHTTP(w, r)
 }
 
 func (g *gateway) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +367,7 @@ func (g *gateway) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
 	}
-	g.render(w, "login.html", map[string]any{"Next": safeNext(r.URL.Query().Get("next")), "NoTOTP": g.totp == nil})
+	g.render(w, r, "login.html", map[string]any{"Next": safeNext(r.URL.Query().Get("next")), "NoTOTP": g.totp == nil})
 }
 
 func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
@@ -374,7 +375,7 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 	ip, now := clientIP(r), g.clock()
 	next := safeNext(r.FormValue("next"))
 	fail := func(status int, msg string) {
-		g.renderStatus(w, status, "login.html", map[string]any{"Next": next, "Error": msg, "NoTOTP": g.totp == nil})
+		g.renderStatus(w, r, status, "login.html", map[string]any{"Next": next, "Error": msg, "NoTOTP": g.totp == nil})
 	}
 	if g.totp == nil {
 		fail(http.StatusServiceUnavailable, "Falta configurar el segundo factor (gateway totp).")
@@ -530,8 +531,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: g.appNoResponde(name),
+		BufferPool:   trozosProxy,
 	}
-	rp.ServeHTTP(&escritor{w, plazoDe(r)}, r)
+	comprimir(rp).ServeHTTP(&escritor{w, plazoDe(r)}, r)
 }
 
 func removeCookie(r *http.Request, name string) {

@@ -48,11 +48,23 @@ func appendJSONL(t *testing.T, path string, v any) {
 	json.NewEncoder(f).Encode(v)
 }
 
-func portOf(t *testing.T, srv *httptest.Server) int {
+func portOf(t testing.TB, srv *httptest.Server) int {
 	u, _ := url.Parse(srv.URL)
 	_, port, _ := net.SplitHostPort(u.Host)
 	p, _ := strconv.Atoi(port)
 	return p
+}
+
+// sana añade a una app falsa la comprobación de salud: a las caídas no se les
+// piden avisos.
+func sana(app http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" || r.URL.Path == "/api/health" {
+			w.Write([]byte(`{"version":"x","db":"ok"}`))
+			return
+		}
+		app(w, r)
+	}
 }
 
 func TestAlerts(t *testing.T) {
@@ -328,7 +340,7 @@ func TestNewsAlert(t *testing.T) {
 	g.alerts.telegramAPI = tg.URL
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
-	news := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	news := httptest.NewServer(sana(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/digest/texto" || r.Header.Get("X-Auth-User") != "ana" || r.URL.Query().Get("por_seccion") != "3" {
 			http.NotFound(w, r)
 			return
@@ -402,7 +414,7 @@ func TestAgendaAlert(t *testing.T) {
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
-	agenda := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	agenda := httptest.NewServer(sana(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
@@ -453,7 +465,7 @@ func TestCarteraAlert(t *testing.T) {
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
-	cartera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cartera := httptest.NewServer(sana(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
@@ -527,7 +539,7 @@ func TestNoticeAppsAlert(t *testing.T) {
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
 	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(sana(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/avisos" || r.Method != "POST" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return
@@ -593,7 +605,7 @@ func TestNoticeAppOwnLink(t *testing.T) {
 	g.alerts.telegramAPI = tg.URL
 	writeEnvFile(g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "TELEGRAM_USER_ID": "42"})
 	g.alerts.phone = func(context.Context) phoneStatus { return phoneStatus{} }
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(sana(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/avisos" || r.Method != "GET" || r.Header.Get("X-Auth-User") != "ana" {
 			http.NotFound(w, r)
 			return

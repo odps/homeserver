@@ -45,7 +45,7 @@ func TestSiteApp(t *testing.T) {
 	}
 	resp, _ = c.Get(site.URL + "/_hs/_login?next=%2Fapplications")
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{`action="/_hs/_login"`, `href="/_hs/static/app.css"`, `value="/applications"`, "Dossier"} {
+	for _, want := range []string{`action="/_hs/_login"`, `href="/_hs/static/app.css?v=`, `value="/applications"`, "Dossier"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("login: falta %q", want)
 		}

@@ -7,12 +7,10 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -283,8 +281,9 @@ func ipKey(ip string) string {
 // guarda su SHA-256. Cada token vale para unas apps concretas ("*" = todas) y
 // puede caducar. No dan acceso al panel.
 type tokenStore struct {
-	path string
-	mu   sync.Mutex
+	path  string
+	mu    sync.Mutex // cambios
+	leido leido[tokenEntry]
 }
 
 type tokenEntry struct {
@@ -303,29 +302,13 @@ func (e tokenEntry) allows(app string, now time.Time) bool {
 	return slices.Contains(e.Apps, "*") || slices.Contains(e.Apps, app)
 }
 
+// load lee del disco una copia propia, para cambiarla y guardarla.
 func (s *tokenStore) load() (map[string]tokenEntry, error) {
-	m := map[string]tokenEntry{}
-	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return m, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return m, json.Unmarshal(b, &m)
+	m, _, err := leerJSON[tokenEntry](s.path)
+	return m, err
 }
 
-func (s *tokenStore) save(m map[string]tokenEntry) error {
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
-}
+func (s *tokenStore) save(m map[string]tokenEntry) error { return s.leido.guardar(s.path, m) }
 
 func (s *tokenStore) list() (map[string]tokenEntry, error) {
 	s.mu.Lock()
@@ -448,9 +431,7 @@ func (s *tokenStore) revoke(name string) error {
 
 // check devuelve el nombre y los datos del token si es válido para la app.
 func (s *tokenStore) check(tok, app string, now time.Time) (string, tokenEntry, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, err := s.leido.get(s.path)
 	if err != nil {
 		return "", tokenEntry{}, false
 	}
@@ -462,15 +443,29 @@ func (s *tokenStore) check(tok, app string, now time.Time) (string, tokenEntry, 
 			}
 			// Registra el último uso como mucho una vez por hora.
 			if e.LastUsed == nil || now.Sub(*e.LastUsed) > time.Hour {
-				t := now.UTC()
-				e.LastUsed = &t
-				m[name] = e
-				s.save(m)
+				s.touch(name, e.Hash, now)
 			}
 			return name, e, true
 		}
 	}
 	return "", tokenEntry{}, false
+}
+
+// touch apunta el uso sobre lo que haya ahora en el disco, para no deshacer un
+// cambio hecho entretanto por consola (una revocación).
+func (s *tokenStore) touch(name, hash string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return
+	}
+	if e, ok := m[name]; ok && e.Hash == hash && (e.LastUsed == nil || now.Sub(*e.LastUsed) > time.Hour) {
+		t := now.UTC()
+		e.LastUsed = &t
+		m[name] = e
+		s.save(m)
+	}
 }
 
 func validTokenName(n string) bool {

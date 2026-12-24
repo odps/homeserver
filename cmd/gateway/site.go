@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -53,7 +52,6 @@ func siteURL(r *http.Request, s *siteSpec) string {
 
 // siteHandler atiende el puerto propio de la app.
 func (g *gateway) siteHandler(app string) http.Handler {
-	static, _ := fs.Sub(webFS, "web/static")
 	withApp := func(h http.HandlerFunc) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("app", app)
@@ -62,7 +60,7 @@ func (g *gateway) siteHandler(app string) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+siteBase+"/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	mux.Handle("GET "+siteBase+"/static/", cacheStatic(http.StripPrefix(siteBase+"/static/", http.FileServerFS(static))))
+	mux.Handle("GET "+siteBase+"/static/", servirEstaticos(siteBase+"/static/"))
 	mux.Handle("GET "+siteBase+"/_login", withApp(g.appLoginPage))
 	mux.Handle("POST "+siteBase+"/_login", withApp(g.appLogin))
 	mux.Handle("POST "+siteBase+"/_logout", withApp(g.appLogout))
@@ -136,8 +134,10 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: g.appNoResponde(name),
+		BufferPool:   trozosProxy,
 	}
-	rp.ServeHTTP(&escritor{w, plazoDe(r)}, r)
+	// Dossier ya comprime casi todo: eso pasa tal cual.
+	comprimir(rp).ServeHTTP(&escritor{w, plazoDe(r)}, r)
 }
 
 // siteMCP atiende /<app>/mcp del puerto normal para una app con su propio

@@ -211,7 +211,7 @@ func (g *gateway) appLoginPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.render(w, "app-login.html", g.loginData(r, app, nextFor(r, app, r.URL.Query().Get("next"))))
+	g.render(w, r, "app-login.html", g.loginData(r, app, nextFor(r, app, r.URL.Query().Get("next"))))
 }
 
 func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +227,7 @@ func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, msg string) {
 		d := g.loginData(r, app, next)
 		d["Username"], d["Error"] = username, msg
-		g.renderStatus(w, status, "app-login.html", d)
+		g.renderStatus(w, r, status, "app-login.html", d)
 	}
 	// Lo que no puede ser un usuario cuenta junto, para no guardar claves
 	// arbitrarias; y en la auditoría solo salen cuentas que existen: a veces
@@ -300,8 +300,8 @@ func (g *gateway) renderAccount(w http.ResponseWriter, r *http.Request, status i
 			mine = append(mine, s)
 		}
 	}
-	g.renderStatus(w, status, "app-account.html", map[string]any{
-		"App": app, "Title": g.appTitle(app), "Username": sess.User, "Name": u.Name, "CSRF": sess.CSRF,
+	g.renderStatus(w, r, status, "app-account.html", map[string]any{
+		"App": app, "Title": g.appTitle(app), "Username": sess.User, "Name": u.Name, "CSRF": taparCSRF(sess.CSRF),
 		"SessionID": sess.ID, "Sessions": mine, "Msg": msg, "Error": errMsg, "MinLen": minAppPassword,
 	})
 }
@@ -341,7 +341,7 @@ func (g *gateway) accountName(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) accountPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	sess := sessionFrom(r)
-	if sess == nil || r.FormValue("csrf") != sess.CSRF {
+	if !sess.csrfOK(r.FormValue("csrf")) {
 		http.Error(w, "formulario caducado, recarga la página", http.StatusForbidden)
 		return
 	}

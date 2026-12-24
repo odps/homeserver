@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -150,6 +151,31 @@ func randomToken(n int) string {
 func hashSession(cookie string) string {
 	sum := sha256.Sum256([]byte("session:" + cookie))
 	return hex.EncodeToString(sum[:])
+}
+
+// taparCSRF escribe el token de los formularios distinto en cada página: una
+// máscara al azar y el token cambiado con ella. Así, aunque la página vaya
+// comprimida, su tamaño no dice nada del token (BREACH, comprimir.go).
+func taparCSRF(token string) string {
+	b := []byte(token)
+	mask := make([]byte, len(b))
+	rand.Read(mask)
+	subtle.XORBytes(b, b, mask)
+	return base64.RawURLEncoding.EncodeToString(append(mask, b...))
+}
+
+// csrfOK dice si got es el token de la sesión, tapado o tal cual (el de una
+// página abierta antes de actualizar la pasarela).
+func (s *session) csrfOK(got string) bool {
+	if s == nil || s.CSRF == "" {
+		return false
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(got); err == nil && len(b) == 2*len(s.CSRF) {
+		n := len(s.CSRF)
+		subtle.XORBytes(b[n:], b[n:], b[:n])
+		return subtle.ConstantTimeCompare(b[n:], []byte(s.CSRF)) == 1
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.CSRF)) == 1
 }
 
 // create devuelve el valor de la cookie de una sesión nueva.

@@ -361,13 +361,21 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 	g.alertEvents(c, &s, add)
 	if c.Enabled {
 		g.alertPhone(ctx, c, &s, add)
-		g.alertApps(ctx, c, &s, now, add)
+		// A la que está caída no se le piden avisos: los guarda ella, y cada una
+		// tendría la ronda esperando hasta 20 s.
+		down := g.alertApps(ctx, c, &s, now, add)
 		g.alertBackups(c, &s, now, add)
-		g.alertNews(ctx, c, &s, now, add)
-		g.alertAgenda(ctx, c, add)
-		g.alertCartera(ctx, c, add)
+		if !down["noticias"] {
+			g.alertNews(ctx, c, &s, now, add)
+		}
+		if !down["agenda"] {
+			g.alertAgenda(ctx, c, add)
+		}
+		if !down["cartera"] {
+			g.alertCartera(ctx, c, add)
+		}
 		for _, a := range noticeApps {
-			if c.appOn(a.Name) {
+			if c.appOn(a.Name) && !down[a.Name] {
 				text := linkTo(c, a.Name)
 				if a.OwnLink {
 					text = func(n appNotice) string { return n.Text }
@@ -375,7 +383,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 				g.alertApp(ctx, c, a.Name, text, add)
 			}
 		}
-		if now.Sub(a.chaptersAt) >= 10*time.Minute {
+		if !down["libros"] && now.Sub(a.chaptersAt) >= 10*time.Minute {
 			a.chaptersAt = now
 			g.alertChapters(ctx, c, &s, add)
 		}
@@ -700,9 +708,13 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 }
 
 // alertApps avisa de una app que lleva un rato sin responder, y cuando vuelve.
-func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) {
-	for _, st := range g.appStatuses(ctx) {
+// Devuelve las que ahora no funcionan. Pregunta siempre, sin la caché del panel:
+// una app que acaba de volver no pierde esta ronda.
+func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) (down map[string]bool) {
+	down = map[string]bool{}
+	for _, st := range g.appStatusesSince(ctx, 0) {
 		key := "app:" + st.Name
+		down[st.Name] = !st.OK
 		if st.OK || !c.Apps.On {
 			if s.Active[key] && c.Apps.On {
 				add("app", fmt.Sprintf("La app %s vuelve a funcionar.", st.Name))
@@ -721,6 +733,7 @@ func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState,
 			add("app", fmt.Sprintf("La app %s lleva %s sin funcionar: %s.", st.Name, humanDuration(now.Sub(since)), st.Error))
 		}
 	}
+	return down
 }
 
 // alertChapters pregunta a libros por las series que sigue la cuenta elegida.

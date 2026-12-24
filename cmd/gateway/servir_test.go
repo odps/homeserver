@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func atiende(t *testing.T, h http.HandlerFunc) *httptest.Server {
+func atiende(t testing.TB, h http.HandlerFunc) *httptest.Server {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv

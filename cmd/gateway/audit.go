@@ -1,8 +1,9 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"os"
 	"sync"
@@ -51,26 +52,54 @@ func (a *auditLog) recent(n int) []auditEvent {
 	return tailJSONL[auditEvent](a.path, n)
 }
 
-// tailJSONL lee las últimas n líneas válidas de un JSONL (ficheros pequeños).
+const (
+	bloqueJSONL = 32 << 10 // lo que se lee de cada vez
+	maxLinea    = 1 << 20  // una línea más larga no es de estos ficheros
+)
+
+// tailJSONL devuelve las últimas n líneas válidas de un JSONL, de la más nueva a
+// la más antigua. Lee por bloques desde el final: los ficheros crecen (los de
+// despliegues y red no rotan) y solo interesa la cola.
 func tailJSONL[T any](path string, n int) []T {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	var all []T
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	pos, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil
+	}
+	var out []T
+	add := func(line []byte) {
 		var v T
-		if json.Unmarshal(sc.Bytes(), &v) == nil {
-			all = append(all, v)
+		if len(line) > 0 && json.Unmarshal(line, &v) == nil {
+			out = append(out, v)
 		}
 	}
-	if len(all) > n {
-		all = all[len(all)-n:]
+	var buf []byte // lo leído que aún no se ha partido en líneas
+	for pos > 0 && len(out) < n {
+		if len(buf) > maxLinea {
+			return out
+		}
+		size := min(pos, bloqueJSONL)
+		pos -= size
+		block := make([]byte, size, int(size)+len(buf))
+		if _, err := f.ReadAt(block, pos); err != nil {
+			return out
+		}
+		buf = append(block, buf...)
+		for len(out) < n {
+			i := bytes.LastIndexByte(buf, '\n')
+			if i < 0 {
+				break
+			}
+			add(buf[i+1:])
+			buf = buf[:i]
+		}
 	}
-	for i, j := 0, len(all)-1; i < j; i, j = i+1, j-1 {
-		all[i], all[j] = all[j], all[i]
+	if pos == 0 && len(out) < n {
+		add(buf)
 	}
-	return all
+	return out
 }
