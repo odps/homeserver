@@ -52,13 +52,13 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 
 - **Panel (administrador):** contraseña (`gateway passwd`, argon2id) y código TOTP (`gateway totp`, con 8 códigos de recuperación de un solo uso).
   - Las sesiones viven en el servidor (30 días como máximo, 7 sin uso) y se pueden cerrar desde el panel.
-  - Límites de intentos fallidos: 5 por IP y 30 en total cada 15 minutos, y como mucho 2 cálculos argon2 a la vez.
+  - Límites de intentos fallidos: 5 seguidos por cuenta y red, y luego esperas de 1 a 15 minutos; 20 por red y 30 en total cada 15 minutos; y como mucho 2 cálculos argon2 a la vez.
 - **Apps (usuarios):** cuentas propias, con usuario y contraseña y sin 2FA, que se gestionan en la sección «Usuarios» del panel.
   - Cada cuenta tiene sus apps permitidas y un rol: `usuario`, o `admin`, que gestiona el contenido compartido de todos.
   - Se entra por `/<app>/_login`, dentro de la ruta de la app, para que una app instalada no salga de su ventana. Cada persona cambia su contraseña y cierra sus otros dispositivos en `/<app>/_cuenta`.
-  - La sesión dura mientras se use: 90 días sin uso, con la cookie renovada al navegar.
+  - La sesión dura 90 días como máximo, se use o no; después hay que volver a entrar.
   - Una sesión de app no abre el panel ni las apps que esa cuenta no tenga permitidas.
-  - Límites de intentos: los mismos que el panel, más 10 fallos por cuenta cada 15 minutos.
+  - Límites de intentos: como los del panel, contados aparte y con 100 en total.
   - El manifiesto y los iconos de cada app son públicos, porque el navegador los pide sin cookies al instalarla.
 - **Agente y clientes MCP:** `Authorization: Bearer <token>`. Cada token vale para unas apps concretas, caduca y puede actuar en nombre de un usuario (`gateway token new <nombre> [apps] [días] [usuario]` o desde el panel). Los tokens no abren el panel.
 - **Identidad hacia las apps:** reciben `X-Auth-User`, `X-Auth-Name` (codificado como URL) y `X-Auth-Role`, nunca el token ni las cookies. La pasarela borra esas cabeceras si las manda el cliente, y en Go se leen con `app.User(r)`.

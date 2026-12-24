@@ -7,7 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -47,6 +50,38 @@ type sessionStore struct {
 	lastFlush time.Time
 }
 
+// errNotSaved: las sesiones están bien en memoria, pero no se han podido
+// escribir (el almacenamiento lleno, por ejemplo). No es motivo para no arrancar:
+// se vuelve a intentar con el uso.
+var errNotSaved = errors.New("no se han podido guardar las sesiones")
+
+// openSessions abre las del panel y las de las apps y cierra las del panel de
+// otra contraseña. Solo falla si un fichero no se puede leer.
+func openSessions(state, passwordHash string, log *slog.Logger) (panel, apps *sessionStore, err error) {
+	open := func(name string, ttl, idle time.Duration) (*sessionStore, error) {
+		s, err := newSessionStore(filepath.Join(state, name), ttl, idle)
+		if errors.Is(err, errNotSaved) {
+			log.Error("sesiones", "fichero", name, "err", err)
+			err = nil
+		}
+		return s, err
+	}
+	if panel, err = open("gateway-sessions.json", sessionTTL, sessionIdle); err != nil {
+		return nil, nil, err
+	}
+	if apps, err = open("gateway-app-sessions.json", appSessionTTL, appSessionIdle); err != nil {
+		return nil, nil, err
+	}
+	closed, err := panel.keepCred(passwordHash, time.Now())
+	if err != nil {
+		log.Error("sesiones", "fichero", "gateway-sessions.json", "err", err)
+	}
+	if closed > 0 {
+		log.Info("la contraseña del panel ha cambiado: sesiones cerradas", "número", closed)
+	}
+	return panel, apps, nil
+}
+
 func newSessionStore(path string, ttl, idle time.Duration) (*sessionStore, error) {
 	s := &sessionStore{path: path, ttl: ttl, idle: idle, byHash: map[string]*session{}}
 	b, err := os.ReadFile(path)
@@ -71,7 +106,9 @@ func newSessionStore(path string, ttl, idle time.Duration) (*sessionStore, error
 		}
 	}
 	if changed {
-		return s, s.flushLocked(now)
+		if err := s.flushLocked(now); err != nil {
+			return s, fmt.Errorf("%w: %w", errNotSaved, err)
+		}
 	}
 	return s, nil
 }
@@ -97,7 +134,9 @@ func (s *sessionStore) keepCred(passwordHash string, now time.Time) (closed int,
 		}
 	}
 	if changed || closed > 0 {
-		err = s.flushLocked(now)
+		if err = s.flushLocked(now); err != nil {
+			err = fmt.Errorf("%w: %w", errNotSaved, err)
+		}
 	}
 	return closed, err
 }

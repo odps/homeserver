@@ -379,7 +379,7 @@
 <ul class="list">
   <li class="status-row"><span class="dot {{if or $a.Stale .Problems}}warn{{else}}ok{{end}}" aria-hidden="true"></span>
     <span class="grow"><strong>{{if .Bot}}@{{.Bot}}{{else}}Bot sin conectar{{end}}</strong>{{with .Model}} <span class="chip mono">{{.}}</span>{{end}}<br>
-    <span class="muted small">{{if $a.Stale}}Sin noticias del asistente desde {{date .UpdatedAt}}: ¿está parado?{{else}}Hoy {{.Today}} de {{.Limit}} peticiones al modelo{{if not .LastChat.IsZero}} · último mensaje {{date .LastChat}}{{end}}{{end}}</span></span></li>
+    <span class="muted small">{{if $a.Stale}}Sin noticias del asistente desde {{date .UpdatedAt}}: ¿está parado?{{else}}Hoy {{.Today}} de {{.Limit}} peticiones al modelo y {{miles .Tokens}}{{if .TokensMax}} de {{miles .TokensMax}}{{end}} tokens{{if not .LastChat.IsZero}} · último mensaje {{date .LastChat}}{{end}}{{end}}</span></span></li>
   {{range .Problems}}<li><span class="dot warn" aria-hidden="true"></span><span class="grow small">{{.}}</span></li>{{end}}
   {{with .Tools}}<li><span class="grow small"><span class="muted">Herramientas:</span> <span class="chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</span></span></li>{{end}}
 </ul>
@@ -408,14 +408,16 @@
         <label class="field"><span class="field-label">Dirección</span><input name="llm_base_url" type="url" value="{{if eq $a.Values.LLM_PROVIDER "custom"}}{{$a.Values.LLM_BASE_URL}}{{end}}" placeholder="https://RECURSO.openai.azure.com/openai/v1"><span class="hint">Solo para Azure. La base de la API, sin ?api-version: https://RECURSO.openai.azure.com/openai/v1. En Modelo, el nombre de la implementación.</span></label>
       </div>
       <label class="field"><span class="field-label">Modelo</span>
-        <input name="llm_model" value="{{$a.Values.LLM_MODEL}}" list="asistente-modelos" placeholder="automático">
+        <input name="llm_model" value="{{$a.Values.LLM_MODEL}}" list="asistente-modelos" placeholder="gpt-5.4-mini">
         {{with $a.Status}}<datalist id="asistente-modelos">{{range .Models}}<option value="{{.}}">{{end}}</datalist>{{end}}
-        <span class="hint">Vacío: el asistente elige uno adecuado.</span></label>
+        <span class="hint">En OpenAI, el nombre del modelo; en Azure, el de la implementación. Sin él, el asistente no contesta.</span></label>
       <div class="row">
         <label class="field"><span class="field-label">Clave del proveedor{{with $a.Masked.LLM_API_KEY}} <span class="saved">guardada {{.}}</span>{{end}}</span>
           <input name="llm_key" type="password" autocomplete="new-password" placeholder="{{if $a.Masked.LLM_API_KEY}}Déjala vacía para no cambiarla{{end}}"></label>
         <label class="field"><span class="field-label">Límite de peticiones al día</span><input name="daily_limit" type="number" min="10" max="5000" value="{{$a.Values.DAILY_LIMIT}}"></label>
       </div>
+      <label class="field"><span class="field-label">Límite de tokens al día</span><input name="daily_tokens" type="number" min="100000" max="100000000" value="{{$a.Values.DAILY_TOKENS}}" placeholder="sin límite">
+        <span class="hint">Opcional. Al llegar, el asistente y los resúmenes con IA de las demás apps paran hasta mañana. Vacío: solo se cuentan.</span></label>
     </fieldset>
     <fieldset class="group"><legend>Búsqueda web</legend>
       <label class="field"><span class="field-label">Clave de Brave Search{{with $a.Masked.BRAVE_API_KEY}} <span class="saved">guardada {{.}}</span>{{end}}</span>

@@ -566,7 +566,7 @@ func TestAssistantConfig(t *testing.T) {
 	path := h.g.assistantPath("claves.env")
 	tgToken := "123456789:" + strings.Repeat("A", 35)
 	valid := url.Values{"action": {"save"}, "telegram_token": {tgToken}, "telegram_user": {"987654321"}, "provider": {"custom"}, "llm_base_url": {"https://r.openai.azure.com/openai/v1/"},
-		"llm_key": {"gsk_clave-de-prueba-123"}, "daily_limit": {"200"}, "apps_user": {"ana"}}
+		"llm_key": {"gsk_clave-de-prueba-123"}, "llm_model": {"mi-modelo"}, "daily_limit": {"200"}, "apps_user": {"ana"}}
 	if resp := post(valid); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("guardar: %d %s", resp.StatusCode, body(t, resp))
 	}
@@ -589,10 +589,10 @@ func TestAssistantConfig(t *testing.T) {
 	}
 	// El panel muestra el estado que publica el asistente.
 	os.WriteFile(h.g.assistantPath("estado.json"), []byte(`{"updated_at":"`+time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)+`","bot":"mibot","model":"openai/gpt-oss-120b",
-		"models":["openai/gpt-oss-120b"],"tools":["libros_leyendo","notas_guardar"],"problems":["Falta algo"],"today":3,"limit":200}`), 0o600)
+		"models":["openai/gpt-oss-120b"],"tools":["libros_leyendo","notas_guardar"],"problems":["Falta algo"],"today":3,"limit":200,"tokens_today":1234567,"tokens_limit":0}`), 0o600)
 	// Los secretos no se muestran en el panel; un formulario sin ellos no los borra.
 	page := body(t, func() *http.Response { r, _ := c.Get(h.gw.URL + "/panel/frag/asistente"); return r }())
-	for _, want := range []string{"@mibot", "openai/gpt-oss-120b", "Hoy 3 de 200", "Falta algo", "libros_leyendo"} {
+	for _, want := range []string{"@mibot", "openai/gpt-oss-120b", "Hoy 3 de 200 peticiones al modelo y 1.234.567 tokens", "Falta algo", "libros_leyendo"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("el panel no muestra %q", want)
 		}
@@ -600,7 +600,7 @@ func TestAssistantConfig(t *testing.T) {
 	if strings.Contains(page, tgToken) || strings.Contains(page, "gsk_clave") || strings.Contains(page, m["APPS_TOKEN"]) || !strings.Contains(page, "…AAAA") {
 		t.Fatal("el panel muestra un secreto o no lo enmascara")
 	}
-	keep := url.Values{"action": {"save"}, "telegram_user": {"987654321"}, "provider": {"openai"}, "daily_limit": {"50"}, "apps_user": {"ana"}}
+	keep := url.Values{"action": {"save"}, "telegram_user": {"987654321"}, "provider": {"openai"}, "llm_model": {"gpt-5.4-mini"}, "daily_limit": {"50"}, "apps_user": {"ana"}}
 	post(keep)
 	m2 := readEnvFile(path)
 	if m2["TELEGRAM_TOKEN"] != tgToken || m2["LLM_API_KEY"] != "gsk_clave-de-prueba-123" || m2["APPS_TOKEN"] != m["APPS_TOKEN"] || !strings.Contains(m2["LLM_BASE_URL"], "api.openai.com") {

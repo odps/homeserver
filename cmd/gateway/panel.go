@@ -237,9 +237,6 @@ func (g *gateway) revokeToken(w http.ResponseWriter, r *http.Request) {
 		g.back(w, r, "error", "security")
 		return
 	}
-	if name == assistantToken {
-		g.tokens.revoke(prevToken(name)) // puede no existir
-	}
 	g.audit.add("token_revocado", ip, map[string]string{"token": name})
 	g.back(w, r, "revocado", "security")
 }

@@ -31,6 +31,9 @@ const (
 	assistantTokenMargin = 30 * tokenDay
 	openAIBase           = "https://api.openai.com/v1"
 	reviewProvider       = "revisar" // opción del formulario: dejar el proveedor como está
+	// Por debajo no cabe ni un mensaje con herramientas.
+	minDailyTokens = 100_000
+	maxDailyTokens = 100_000_000
 )
 
 // Proveedores retirados: la capa gratuita usa los datos para entrenar, o
@@ -118,6 +121,8 @@ type assistantStatus struct {
 	Problems  []string  `json:"problems"` // configuración incompleta o errores
 	Today     int       `json:"today"`    // peticiones al modelo hoy
 	Limit     int       `json:"limit"`
+	Tokens    int64     `json:"tokens_today"` // de entrada y salida
+	TokensMax int64     `json:"tokens_limit"` // 0: sin tope
 	LastChat  time.Time `json:"last_chat"`
 }
 
@@ -155,7 +160,7 @@ func (g *gateway) assistantView() assistantView {
 	for _, k := range []string{"TELEGRAM_TOKEN", "LLM_API_KEY", "BRAVE_API_KEY", "APPS_TOKEN"} {
 		v.Masked[k] = mask(m[k])
 	}
-	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT", allowDeleteKey} {
+	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT", "DAILY_TOKENS", allowDeleteKey} {
 		v.Values[k] = m[k]
 	}
 	v.Removed = removedProvider(m)
@@ -196,8 +201,7 @@ func removedProvider(m map[string]string) string {
 
 // revokeAssistantTokens anula el token del asistente y el de antes de renovarlo.
 func (g *gateway) revokeAssistantTokens() {
-	g.tokens.revoke(assistantToken) // pueden no existir
-	g.tokens.revoke(prevToken(assistantToken))
+	g.tokens.revoke(assistantToken) // puede no existir
 }
 
 // assistantAction guarda o borra la configuración del asistente.
@@ -299,16 +303,27 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 	}
 	set("LLM_PROVIDER", provider)
 	set("LLM_BASE_URL", base)
-	if model := strings.TrimSpace(f.Get("llm_model")); model == "" || reModel.MatchString(model) {
-		set("LLM_MODEL", model)
-	} else {
+	switch model := strings.TrimSpace(f.Get("llm_model")); {
+	case model != "" && !reModel.MatchString(model):
 		return nil, errors.New("nombre de modelo no válido")
+	case model == "" && removedProvider(m) == "" && m["LLM_API_KEY"] != "":
+		// El asistente solo sabe elegir en los proveedores retirados: aquí, sin
+		// modelo no contestaría.
+		return nil, errors.New("falta el modelo: en OpenAI, su nombre (p. ej. gpt-5.4-mini); en Azure, el de la implementación")
+	default:
+		set("LLM_MODEL", model)
 	}
 	limit, err := strconv.Atoi(f.Get("daily_limit"))
 	if err != nil || limit < 10 || limit > 5000 {
 		return nil, errors.New("el límite diario debe estar entre 10 y 5000")
 	}
 	set("DAILY_LIMIT", strconv.Itoa(limit))
+	// Vacío: los tokens se cuentan, pero no cortan.
+	tokens := strings.TrimSpace(f.Get("daily_tokens"))
+	if n, err := strconv.Atoi(tokens); tokens != "" && (err != nil || n < minDailyTokens || n > maxDailyTokens) {
+		return nil, fmt.Errorf("el límite de tokens al día debe estar entre %d y %d, o vacío para no tener", minDailyTokens, maxDailyTokens)
+	}
+	set("DAILY_TOKENS", tokens)
 	if f.Get("allow_delete") == "1" {
 		set(allowDeleteKey, "1")
 	} else {

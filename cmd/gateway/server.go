@@ -35,7 +35,17 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"date":  func(t time.Time) string { return t.Local().Format("02/01 15:04") },
 	"short": func(s string) string { return truncate(s, 60) },
 	"join":  strings.Join,
+	"miles": miles,
 }).ParseFS(webFS, "web/*.html"))
+
+// miles escribe un número con puntos: 1.234.567.
+func miles(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
+}
 
 type appSpec struct {
 	Name string `json:"name"`

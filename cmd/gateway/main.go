@@ -97,18 +97,9 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		log.Warn("sin GATEWAY_TOTP_SECRET: nadie podrá entrar hasta ejecutar «gateway totp»")
 	}
 	state := filepath.Join(srv, "state")
-	sessions, err := newSessionStore(filepath.Join(state, "gateway-sessions.json"), sessionTTL, sessionIdle)
+	sessions, appSessions, err := openSessions(state, hash, log)
 	if err != nil {
 		return err
-	}
-	appSessions, err := newSessionStore(filepath.Join(state, "gateway-app-sessions.json"), appSessionTTL, appSessionIdle)
-	if err != nil {
-		return err
-	}
-	if closed, err := sessions.keepCred(hash, time.Now()); err != nil {
-		return err
-	} else if closed > 0 {
-		log.Info("la contraseña del panel ha cambiado: sesiones cerradas", "número", closed)
 	}
 	apps, err := loadApps(env("APPS_FILE", filepath.Join(srv, "current", "apps.json")))
 	if err != nil {

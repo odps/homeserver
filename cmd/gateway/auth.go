@@ -147,6 +147,7 @@ type backoff struct {
 type backoffEntry struct {
 	n    int
 	last time.Time // último intento aceptado
+	prev time.Time // el de antes, por si el último no se llega a comprobar
 }
 
 const (
@@ -179,16 +180,18 @@ func (b *backoff) reserve(key string, now time.Time) (wait time.Duration) {
 	if !ok {
 		makeRoom(b.m, func(e backoffEntry) time.Time { return e.last })
 	}
-	b.m[key] = backoffEntry{n: e.n + 1, last: now}
+	b.m[key] = backoffEntry{n: e.n + 1, last: now, prev: e.last}
 	return 0
 }
 
-// release borra un intento reservado que no ha llegado a comprobarse.
+// release borra un intento reservado que no ha llegado a comprobarse. La espera
+// ya cumplida no vuelve a empezar.
 func (b *backoff) release(key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if e, ok := b.m[key]; ok && e.n > 1 {
 		e.n--
+		e.last = e.prev
 		b.m[key] = e
 	} else {
 		delete(b.m, key)
@@ -423,6 +426,8 @@ func (s *tokenStore) renew(name, current string, ttl, margin time.Duration, now 
 	return true, nil
 }
 
+// revoke quita un token. Con el del asistente se va también el de antes de
+// renovarlo, que si no seguiría valiendo hasta renewGrace.
 func (s *tokenStore) revoke(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -430,10 +435,14 @@ func (s *tokenStore) revoke(name string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := m[name]; !ok {
+	before := len(m)
+	delete(m, name)
+	if name == assistantToken {
+		delete(m, prevToken(name))
+	}
+	if len(m) == before {
 		return fmt.Errorf("no existe el token %q", name)
 	}
-	delete(m, name)
 	return s.save(m)
 }
 

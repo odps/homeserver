@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -53,6 +54,42 @@ func TestSesionSinFechaDeCreacion(t *testing.T) {
 	again, _ := newSessionStore(path, appSessionTTL, appSessionIdle)
 	if got := again.byHash[hashSession("galleta")].Created; got.IsZero() || !got.Equal(first) {
 		t.Fatalf("cada arranque vuelve a empezar la cuenta: %v y %v", first, got)
+	}
+}
+
+// Con el almacenamiento lleno la pasarela arranca igual: sin ella no se podría
+// entrar ni a hacer sitio. Un fichero estropeado sí la para.
+func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
+	dir := t.TempDir()
+	guardada := func(user string) []byte {
+		b, _ := json.Marshal(map[string]any{hashSession("galleta"): map[string]any{"id": "x", "user": user, "last_seen": time.Now()}})
+		return b
+	}
+	for name, user := range map[string]string{"gateway-sessions.json": "", "gateway-app-sessions.json": "ana"} {
+		os.WriteFile(filepath.Join(dir, name), guardada(user), 0o600)
+		os.Mkdir(filepath.Join(dir, name+".tmp"), 0o700) // no se puede escribir
+	}
+	log := slog.New(slog.DiscardHandler)
+	panel, apps, err := openSessions(dir, "hash-1", log)
+	if err != nil {
+		t.Fatalf("no arranca: %v", err)
+	}
+	now := time.Now()
+	for name, s := range map[string]*sessionStore{"panel": panel, "apps": apps} {
+		if _, ok := s.get("galleta", "", now); !ok {
+			t.Errorf("%s: pierde las sesiones", name)
+		}
+	}
+	// Al haber sitio se guardan solas con el uso.
+	os.Remove(filepath.Join(dir, "gateway-sessions.json.tmp"))
+	panel.get("galleta", "", now.Add(2*time.Minute))
+	if b, _ := os.ReadFile(filepath.Join(dir, "gateway-sessions.json")); !strings.Contains(string(b), `"cred":"`) {
+		t.Error("no se vuelve a intentar guardar")
+	}
+
+	os.WriteFile(filepath.Join(dir, "gateway-app-sessions.json"), []byte("{roto"), 0o600)
+	if _, _, err := openSessions(dir, "hash-1", log); err == nil {
+		t.Error("arranca con un fichero de sesiones que no se entiende")
 	}
 }
 
@@ -232,6 +269,29 @@ func TestEsperaCreciente(t *testing.T) {
 	}
 	if b.forget("a"); b.reserve("a", now) != 0 {
 		t.Fatal("tras acertar sigue la espera")
+	}
+}
+
+// Quien ha cumplido la espera y se encuentra el servidor ocupado puede probar
+// otra vez en el momento.
+func TestSinComprobarNoRepiteLaEspera(t *testing.T) {
+	l, now := newLoginLimits(20, 100), time.Now()
+	for range backoffFree {
+		l.reserve("ana", "192.0.2.1", false, now)
+	}
+	now = now.Add(61 * time.Second)
+	try, wait, _ := l.reserve("ana", "192.0.2.1", false, now)
+	if try == nil {
+		t.Fatalf("cumplida la espera no deja probar: %v", wait)
+	}
+	try.undo()
+	now = now.Add(time.Second)
+	if try, wait, _ = l.reserve("ana", "192.0.2.1", false, now); try == nil {
+		t.Fatalf("hay que esperar otra vez: %v", wait)
+	}
+	// Este sí falla: cuenta como el sexto.
+	if _, wait, _ = l.reserve("ana", "192.0.2.1", false, now); wait != 2*time.Minute {
+		t.Fatalf("espera tras fallar: %v", wait)
 	}
 }
 
@@ -567,6 +627,30 @@ func TestTokenDelAsistenteSeRenueva(t *testing.T) {
 	}
 }
 
+// Quitar el token del asistente, también desde la consola, quita el de antes de
+// renovarlo.
+func TestRevocarTokenRenovado(t *testing.T) {
+	s := &tokenStore{path: filepath.Join(t.TempDir(), "t.json")}
+	now := time.Now()
+	viejo, _ := s.create(assistantToken, "ana", []string{"hola"}, 0)
+	otro, _ := s.create("otro", "ana", []string{"hola"}, 0)
+	if ok, err := s.renew(assistantToken, viejo, 90*dia, 30*dia, now, func(string) error { return nil }); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if err := s.revoke(assistantToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := s.check(viejo, "hola", now); ok {
+		t.Fatal("el token anterior sigue valiendo tras revocarlo")
+	}
+	if _, _, ok := s.check(otro, "hola", now); !ok {
+		t.Fatal("revoca otro token")
+	}
+	if s.revoke(assistantToken) == nil || s.revoke("nadie") == nil {
+		t.Fatal("no avisa de que no existe")
+	}
+}
+
 // Si no se puede entregar el token nuevo, el de siempre sigue como estaba.
 func TestRenovarSinPoderEntregar(t *testing.T) {
 	s := &tokenStore{path: filepath.Join(t.TempDir(), "t.json")}
@@ -633,12 +717,36 @@ func TestAjustesDelAsistente(t *testing.T) {
 		t.Fatalf("la casilla de borrar no se guarda: %v", m)
 	}
 
+	// Con los de ahora hace falta el modelo: el asistente no sabe elegirlo.
+	if st := guardar(url.Values{"provider": {"openai"}}); st != http.StatusBadRequest {
+		t.Fatalf("OpenAI sin modelo: %d", st)
+	}
 	// Al elegir uno de los de ahora se va el aviso; desmarcar quita el permiso.
-	if st := guardar(url.Values{"provider": {"openai"}}); st != http.StatusSeeOther {
+	if st := guardar(url.Values{"provider": {"openai"}, "llm_model": {"gpt-5.4-mini"}}); st != http.StatusSeeOther {
 		t.Fatalf("OpenAI: %d", st)
 	}
 	if m = readEnvFile(path); m["LLM_BASE_URL"] != openAIBase || m["TALIA_BORRAR"] != "" || strings.Contains(pagina(), "ya no se ofrece") {
 		t.Fatalf("tras cambiar de proveedor: %v", m)
+	}
+
+	// El tope de tokens: opcional, se guarda, se enseña y se quita.
+	con := func(tokens string) url.Values {
+		return url.Values{"provider": {"openai"}, "llm_model": {"gpt-5.4-mini"}, "daily_tokens": {tokens}}
+	}
+	for _, malo := range []string{"0", "-1", "99999", "100000001", "1e6", "muchos"} {
+		if st := guardar(con(malo)); st != http.StatusBadRequest {
+			t.Errorf("tope %q: %d", malo, st)
+		}
+	}
+	if st := guardar(con("2000000")); st != http.StatusSeeOther || readEnvFile(path)["DAILY_TOKENS"] != "2000000" || !strings.Contains(pagina(), `value="2000000"`) {
+		t.Fatalf("poner un tope de tokens: %d %v", st, readEnvFile(path))
+	}
+	os.WriteFile(h.g.assistantPath("estado.json"), []byte(`{"updated_at":"`+time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)+`","tokens_today":45000,"tokens_limit":2000000}`), 0o600)
+	if p := pagina(); !strings.Contains(p, "45.000 de 2.000.000 tokens") {
+		t.Fatalf("el panel no enseña el tope: %s", p)
+	}
+	if st := guardar(con("")); st != http.StatusSeeOther || readEnvFile(path)["DAILY_TOKENS"] != "" {
+		t.Fatalf("quitar el tope de tokens: %d", st)
 	}
 }
 
