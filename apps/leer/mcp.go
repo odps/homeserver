@@ -292,7 +292,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			a, err := svc.store.get(ctx, who.User, in.ID)
 			if err == nil {
-				err = svc.store.delete(ctx, who.User, in.ID)
+				err = svc.delete(ctx, who.User, in.ID)
 			}
 			if err != nil {
 				return nil, deleteOut{}, err

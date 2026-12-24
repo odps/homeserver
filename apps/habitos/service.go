@@ -24,6 +24,10 @@ type service struct {
 
 	mu        sync.Mutex
 	lastPurge time.Time
+	kickOnce  sync.Once
+	kickC     chan struct{}
+
+	next time.Time // cuándo toca el siguiente aviso (solo la tarea periódica)
 }
 
 func (s *service) clock() time.Time {
@@ -186,6 +190,7 @@ func (s *service) createHabit(ctx context.Context, owner string, in habitInput) 
 	case errors.Is(err, errFull):
 		return h, bad("Has llegado al máximo de hábitos (" + strconv.Itoa(maxHabits) + "). Borra alguno archivado.")
 	}
+	s.kick()
 	return h, err
 }
 
@@ -203,7 +208,20 @@ func (s *service) editHabit(ctx context.Context, owner string, id int64, in habi
 	if errors.Is(err, errDuplicate) {
 		return h, bad("Ya tienes un hábito que se llama así.")
 	}
+	s.kick()
 	return h, err
+}
+
+func (s *service) setArchived(ctx context.Context, owner string, id int64, on bool) error {
+	err := s.store.setArchived(ctx, owner, id, on)
+	s.kick()
+	return err
+}
+
+func (s *service) saveSettings(ctx context.Context, owner string, d settingsData) error {
+	err := s.store.saveSettings(ctx, owner, d)
+	s.kick()
+	return err
 }
 
 // findHabit busca un hábito por su nombre (sin tildes ni mayúsculas): el
@@ -422,33 +440,72 @@ func inWindow(hhmm string, minute int) bool {
 	return err == nil && minute >= t && minute < t+remindWindow
 }
 
-// run comprueba cada minuto si hay que avisar.
+// kick avisa a la tarea de que puede haber cambiado la hora de algún aviso.
+func (s *service) kick() {
+	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	select {
+	case s.kickC <- struct{}{}:
+	default:
+	}
+}
+
+// run avisa a la hora de cada recordatorio.
 func (s *service) run(ctx context.Context) {
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
+	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
 	for {
-		rctx, cancel := context.WithTimeout(ctx, 50*time.Second)
-		if n, err := s.remind(rctx); err != nil {
-			s.log.Warn("habitos: avisos", "err", err)
-		} else if n > 0 {
-			s.log.Info("habitos: avisos", "avisos", n)
+		if !s.clock().Before(s.next) {
+			rctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+			if n, err := s.remind(rctx); err != nil {
+				s.log.Warn("habitos: avisos", "err", err)
+			} else if n > 0 {
+				s.log.Info("habitos: avisos", "avisos", n)
+			}
+			cancel()
 		}
-		cancel()
+		// Como mucho 15 minutos, por si el móvil se suspende o cambia de hora
+		// mientras tanto. Si al despertar no toca nada, no se lee la base de datos.
+		wait := time.NewTimer(min(max(s.next.Sub(s.clock()), time.Second), 15*time.Minute))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
+		case <-s.kickC:
+			wait.Stop()
+			s.next = time.Time{}
 		}
 	}
 }
 
+// remindAt es la próxima vez que serán las hhmm en Madrid, después de now.
+func remindAt(hhmm string, now time.Time) (time.Time, bool) {
+	m, err := parseHour(hhmm)
+	if err != nil {
+		return time.Time{}, false
+	}
+	d := dayOf(now)
+	at := time.Date(d.Year(), d.Month(), d.Day(), 0, m, 0, 0, madrid)
+	if !at.After(now) {
+		at = time.Date(d.Year(), d.Month(), d.Day()+1, 0, m, 0, 0, madrid)
+	}
+	return at, true
+}
+
 // remind prepara los avisos que tocan ahora: el recordatorio de cada hábito
 // que no está hecho (una vez al día) y, a quien lo tenga encendido, el de
-// escribir el diario. Devuelve cuántos ha preparado.
+// escribir el diario. Devuelve cuántos ha preparado y deja en next cuándo toca
+// el siguiente: lo que ya ha llegado a su hora queda visto en esta pasada.
 func (s *service) remind(ctx context.Context) (int, error) {
 	now := s.clock()
 	today, minute := dayOf(now), minuteOf(now)
 	sent := 0
+	s.next = now.Add(time.Minute) // por si algo falla
+	next, _ := remindAt("00:00", now)
+	sooner := func(hhmm string) {
+		if at, ok := remindAt(hhmm, now); ok && at.Before(next) {
+			next = at
+		}
+	}
 
 	s.mu.Lock()
 	purge := now.Sub(s.lastPurge) >= time.Hour
@@ -468,6 +525,7 @@ func (s *service) remind(ctx context.Context) (int, error) {
 	}
 	loaded := map[string]map[int64]marks{}
 	for _, h := range all {
+		sooner(h.Remind)
 		if h.Remind == "" || !inWindow(h.Remind, minute) || h.RemindedOn.Equal(today) {
 			continue
 		}
@@ -502,6 +560,9 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		return sent, err
 	}
 	for _, p := range prefs {
+		if p.Nudge {
+			sooner(p.nudgeTime())
+		}
 		if !p.Nudge || !inWindow(p.nudgeTime(), minute) || p.NudgedOn.Equal(today) {
 			continue
 		}
@@ -524,6 +585,7 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		}
 		sent++
 	}
+	s.next = next
 	return sent, nil
 }
 

@@ -247,17 +247,17 @@ func (s store) list(ctx context.Context, owner string, f filter) ([]article, int
 		args = append(args, []int64{s.tagToken(t)})
 		where += fmt.Sprintf(` AND tokens @> $%d`, len(args))
 	}
-	var total int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM articles WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
 	limit := f.Limit
 	if limit <= 0 || limit > maxArticles {
 		limit = maxArticles
 	}
-	args = append(args, limit)
-	rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles WHERE `+where+fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, len(args)), args...)
+	rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles WHERE `+where+fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, limit), args...)
 	list, err := s.scan(rows)
+	if err != nil || len(list) < limit {
+		return list, len(list), err // caben todos: ya están contados
+	}
+	var total int
+	err = s.db.QueryRow(ctx, `SELECT count(*) FROM articles WHERE `+where, args...).Scan(&total)
 	return list, total, err
 }
 
@@ -365,6 +365,18 @@ func (s store) toRetry(ctx context.Context, now time.Time, limit int) ([]retryIt
 		}
 		return it, s.box.OpenJSON(sealMeta, sealed, &it.meta)
 	})
+}
+
+// nextRetry es cuándo habrá algo que volver a descargar (toRetry); cero, nada.
+func (s store) nextRetry(ctx context.Context) (time.Time, error) {
+	var at *time.Time
+	err := s.db.QueryRow(ctx, `SELECT min(CASE state WHEN 'error' THEN fetched_at + interval '1 hour' * attempts * attempts
+			ELSE created_at + interval '10 minutes' END)
+		FROM articles WHERE (state = 'error' AND attempts < $1) OR state = 'cola'`, maxAttempts).Scan(&at)
+	if err != nil || at == nil {
+		return time.Time{}, err
+	}
+	return *at, nil
 }
 
 // ---- Ajustes ----

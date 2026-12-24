@@ -183,11 +183,7 @@ type web struct{ svc *service }
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.todayPage))
 	mux.HandleFunc("POST /marcar", w.user(w.markPost))
 	mux.HandleFunc("GET /habitos", w.user(w.habitsPage))
@@ -645,7 +641,7 @@ func (w *web) archivePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	on := r.PostForm.Get("on") == "1"
-	err := w.svc.store.setArchived(r.Context(), who.User, id, on)
+	err := w.svc.setArchived(r.Context(), who.User, id, on)
 	switch {
 	case errors.Is(err, errNotFound):
 		notFound(rw)
@@ -907,7 +903,7 @@ func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		}
 		d.NudgeTime = hourText(m)
 	}
-	if err := w.svc.store.saveSettings(r.Context(), who.User, d); err != nil {
+	if err := w.svc.saveSettings(r.Context(), who.User, d); err != nil {
 		w.fail(rw, "ajustes", err)
 		return
 	}

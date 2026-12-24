@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -19,14 +20,15 @@ type service struct {
 	now   func() time.Time
 
 	mu       sync.Mutex
-	pricesAt time.Time // última pasada de precios
+	pricesAt time.Time // próxima pasada de precios
 	dueAt    time.Time // última revisión de vencimientos
 	kickOnce sync.Once
 	kickC    chan struct{}
 }
 
-// Cada cuánto se piden los precios de un municipio, cada cuánto se mira si
-// hay que pedirlos y cada cuánto se revisan los vencimientos.
+// Cada cuánto se piden los precios de un municipio, cuánto se espera para
+// volver a mirarlos si algo ha fallado y cada cuánto se revisan los
+// vencimientos.
 const (
 	priceEvery      = 6 * time.Hour
 	priceCheck      = 10 * time.Minute
@@ -786,7 +788,11 @@ func (s *service) setPrefs(ctx context.Context, owner, product string, summary b
 		return bad("Ese carburante no está en la lista.")
 	}
 	set.Product, set.Summary = product, summary
-	return s.store.saveSettings(ctx, owner, set)
+	if err := s.store.saveSettings(ctx, owner, set); err != nil {
+		return err
+	}
+	s.kick() // sus gasolineras, si es la primera vez
+	return nil
 }
 
 // gasView es lo que se enseña de las gasolineras.
@@ -865,7 +871,11 @@ func (s *service) savePrices(ctx context.Context, id int, p priceList) (bool, er
 
 // ---- Tarea periódica ----
 
+// kick mira ya los precios.
 func (s *service) kick() {
+	s.mu.Lock()
+	s.pricesAt = time.Time{}
+	s.mu.Unlock()
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
 	select {
 	case s.kickC <- struct{}{}:
@@ -877,22 +887,39 @@ func (s *service) kick() {
 // vencimientos.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		s.round(rctx)
 		cancel()
+		now := s.clock()
+		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
 		case <-s.kickC:
-			s.mu.Lock()
-			s.pricesAt = time.Time{} // mirar los precios ya
-			s.mu.Unlock()
+			wait.Stop()
 		}
 	}
+}
+
+// nextRound es cuándo toca la siguiente pasada: los precios, los vencimientos
+// o el cambio de día.
+func (s *service) nextRound(now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := dayOf(now)
+	if !today.Equal(dayOf(s.dueAt)) {
+		return now
+	}
+	next := time.Date(today.Year(), today.Month(), today.Day()+1, 0, 0, 0, 0, madrid)
+	for _, t := range []time.Time{s.pricesAt, s.dueAt.Add(dueEvery)} {
+		if t.Before(next) {
+			next = t
+		}
+	}
+	return next
 }
 
 // round es una pasada. Casi siempre no toca nada y ni se lee la base de
@@ -900,11 +927,13 @@ func (s *service) run(ctx context.Context) {
 func (s *service) round(ctx context.Context) {
 	now := s.clock()
 	s.mu.Lock()
-	prices := now.Sub(s.pricesAt) >= priceCheck
+	prices := !now.Before(s.pricesAt)
 	due := now.Sub(s.dueAt) >= dueEvery || !dayOf(now).Equal(dayOf(s.dueAt))
 	if prices {
-		s.pricesAt = now
+		// Antes de mirar: un kick de mientras tanto lo vuelve a poner a cero.
+		s.pricesAt = now.Add(priceCheck)
 	}
+	planned := s.pricesAt
 	if due {
 		s.dueAt = now
 	}
@@ -917,8 +946,16 @@ func (s *service) round(ctx context.Context) {
 		s.log.Warn("coche: cuentas", "err", err)
 		return
 	}
-	if prices && len(owners) > 0 {
-		s.refreshPrices(ctx, owners)
+	if prices {
+		next := now.Add(priceEvery) // sin nadie, hasta que haya alguien (kick)
+		if len(owners) > 0 {
+			next = s.refreshPrices(ctx, owners)
+		}
+		s.mu.Lock()
+		if s.pricesAt.Equal(planned) {
+			s.pricesAt = next
+		}
+		s.mu.Unlock()
 	}
 	if due {
 		for _, o := range owners {
@@ -933,15 +970,23 @@ func (s *service) round(ctx context.Context) {
 
 // refreshPrices pide, de cada municipio elegido (una sola vez aunque lo
 // tengan varios), los precios que tengan más de priceEvery; de paso, la
-// lista de municipios una vez al mes, y borra los que ya no usa nadie.
-func (s *service) refreshPrices(ctx context.Context, owners []string) {
+// lista de municipios una vez al mes, y borra los que ya no usa nadie. Devuelve
+// cuándo volver a mirar: cuando caduque el primero o, si algo ha fallado, pronto.
+func (s *service) refreshPrices(ctx context.Context, owners []string) time.Time {
 	now := s.clock()
+	soon, next := now.Add(priceCheck), now.Add(priceEvery)
+	sooner := func(t time.Time) {
+		if t.Before(next) {
+			next = t
+		}
+	}
 	seen := map[int]bool{}
 	var ids []int
 	for _, o := range owners {
 		set, err := s.store.settings(ctx, o)
 		if err != nil {
 			s.log.Warn("coche: preferencias", "err", err)
+			sooner(soon)
 			continue
 		}
 		if id := set.Municipio.ID; !seen[id] {
@@ -952,30 +997,47 @@ func (s *service) refreshPrices(ctx context.Context, owners []string) {
 	fetched, err := s.store.pricesFetched(ctx, ids)
 	if err != nil {
 		s.log.Warn("coche: precios", "err", err)
-		return
+		return soon
 	}
 	for _, id := range ids {
 		if now.Sub(fetched[id]) < priceEvery {
+			sooner(fetched[id].Add(priceEvery))
 			continue
 		}
 		if !s.fuel.ready() {
+			sooner(soon)
 			break // en espera tras un error: sin insistir
 		}
 		p, err := s.fuel.stations(ctx, id)
 		if err != nil {
+			sooner(soon)
 			continue // el estado de la fuente ya lo dice, sin el municipio
 		}
-		if _, err := s.savePrices(ctx, id, p); err != nil {
+		saved, err := s.savePrices(ctx, id, p)
+		if err != nil {
 			s.log.Warn("coche: guardar precios", "err", err)
+		}
+		if !saved {
+			sooner(soon)
 		}
 	}
 	if err := s.store.prunePrices(ctx, ids, now.Add(-24*time.Hour)); err != nil {
 		s.log.Warn("coche: borrar precios viejos", "err", err)
 	}
 	at, err := s.store.municipiosAt(ctx)
-	if err == nil && now.Sub(at) >= municipiosEvery && s.fuel.ready() {
-		if err := s.syncMunicipios(ctx); err != nil && !errors.Is(err, errSourceWait) {
-			s.log.Warn("coche: municipios", "err", err)
+	if err != nil {
+		return soon
+	}
+	if now.Sub(at) >= municipiosEvery {
+		if !s.fuel.ready() {
+			return soon
+		}
+		if err := s.syncMunicipios(ctx); err != nil {
+			if !errors.Is(err, errSourceWait) {
+				s.log.Warn("coche: municipios", "err", err)
+			}
+			return soon
 		}
 	}
+	return next
 }

@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -21,10 +23,18 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	sem   chan struct{} // descargas a la vez: el móvil no da para más
+	kickC chan struct{} // despierta a la tarea de fondo
+
+	// Etiquetas de cada persona, ya contadas: salen en todas las listas y
+	// contarlas es descifrar todos sus artículos.
+	mu      sync.Mutex
+	tags    map[string][]tagCount
+	tagsGen int // cambia al tirar lo guardado
 }
 
 func newService(st store, f *fetcher, log *slog.Logger, now func() time.Time) *service {
-	return &service{store: st, fetch: f, log: log, now: now, sem: make(chan struct{}, 3)}
+	return &service{store: st, fetch: f, log: log, now: now, sem: make(chan struct{}, 3), kickC: make(chan struct{}, 1),
+		tags: map[string][]tagCount{}}
 }
 
 func (s *service) clock() time.Time { return s.now() }
@@ -102,6 +112,7 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 		return article{}, false, err
 	}
 	a, existed, err := s.store.add(ctx, owner, meta{URL: u, Tags: tags, Origin: origin}, s.clock())
+	s.forgetTags(owner)
 	if err != nil {
 		return article{}, false, err
 	}
@@ -111,7 +122,9 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 	}
 	if merged, changed := mergeTags(a.Tags, tags); changed {
 		a.Tags = merged
-		if err := s.store.setMeta(ctx, owner, a); err != nil {
+		err := s.store.setMeta(ctx, owner, a)
+		s.forgetTags(owner)
+		if err != nil {
 			return a, true, err
 		}
 	}
@@ -132,6 +145,13 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 // es cuando lo pide la persona (al guardar o con «Reintentar»): entonces
 // vuelve a contar los intentos automáticos desde cero.
 func (s *service) download(ctx context.Context, owner string, a *article, manual bool) {
+	failed := true
+	defer func() {
+		// Habrá que reintentarlo. Las de la tarea ya las cuenta ella (round).
+		if manual && failed {
+			s.kick()
+		}
+	}()
 	select {
 	case s.sem <- struct{}{}:
 		defer func() { <-s.sem }()
@@ -174,7 +194,9 @@ func (s *service) download(ctx context.Context, owner string, a *article, manual
 	a.Fetched = now
 	if err := s.store.saveFetch(context.WithoutCancel(ctx), owner, *a, blocks, now); err != nil && !errors.Is(err, errNotFound) {
 		s.log.Error("guardar descarga", "err", err)
+		return // se ha quedado a medias
 	}
+	failed = a.State != stateOK
 }
 
 // retry vuelve a descargar un artículo porque lo pide la persona.
@@ -210,7 +232,24 @@ func (s *service) setTags(ctx context.Context, owner string, id int64, tags []st
 		return a, err
 	}
 	a.Tags = tags
-	return a, s.store.setMeta(ctx, owner, a)
+	err = s.store.setMeta(ctx, owner, a)
+	s.forgetTags(owner)
+	return a, err
+}
+
+// delete borra un artículo.
+func (s *service) delete(ctx context.Context, owner string, id int64) error {
+	err := s.store.delete(ctx, owner, id)
+	s.forgetTags(owner)
+	return err
+}
+
+// setPrefs guarda los ajustes; si se ha encendido el aviso semanal, puede que
+// toque hoy.
+func (s *service) setPrefs(ctx context.Context, owner string, p prefs) error {
+	err := s.store.setPrefs(ctx, owner, p)
+	s.kick()
+	return err
 }
 
 // tagCount es una etiqueta con cuántos artículos la llevan.
@@ -220,7 +259,36 @@ type tagCount struct {
 }
 
 // allTags son las etiquetas de una persona, las más usadas primero.
+// El resultado se guarda: no se debe modificar.
 func (s *service) allTags(ctx context.Context, owner string) ([]tagCount, error) {
+	s.mu.Lock()
+	known, ok := s.tags[owner]
+	gen := s.tagsGen
+	s.mu.Unlock()
+	if ok {
+		return known, nil
+	}
+	out, err := s.countTags(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if gen == s.tagsGen { // si no, algo ha cambiado mientras se leía
+		s.tags[owner] = out
+	}
+	s.mu.Unlock()
+	return out, nil
+}
+
+// forgetTags tira las etiquetas contadas de una persona, después de cambiarlas.
+func (s *service) forgetTags(owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tags, owner)
+	s.tagsGen++
+}
+
+func (s *service) countTags(ctx context.Context, owner string) ([]tagCount, error) {
 	list, _, err := s.store.list(ctx, owner, filter{List: listAll})
 	if err != nil {
 		return nil, err
@@ -295,49 +363,95 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 
 // ---- Tarea de fondo ----
 
+const roundGap = 10 * time.Minute
+
+func (s *service) kick() {
+	select {
+	case s.kickC <- struct{}{}:
+	default:
+	}
+}
+
 // run reintenta las descargas que fallaron por algo pasajero y manda el
 // aviso semanal a quien lo tenga puesto.
 func (s *service) run(ctx context.Context) {
-	tick := time.NewTicker(10 * time.Minute)
-	defer tick.Stop()
+	next := s.clock().Add(roundGap) // recién arrancada, sin prisa
 	for {
+		wait := time.NewTimer(app.Nap(next.Sub(s.clock())))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
+			if s.clock().Before(next) {
+				continue
+			}
+		case <-s.kickC:
+			wait.Stop()
 		}
 		rctx, cancel := context.WithTimeout(ctx, 9*time.Minute)
-		s.round(rctx)
+		next = s.round(rctx)
 		cancel()
 	}
 }
 
-func (s *service) round(ctx context.Context) {
+// round hace una pasada y devuelve cuándo toca la siguiente: el próximo
+// reintento o el aviso semanal.
+func (s *service) round(ctx context.Context) time.Time {
+	soon := s.clock().Add(roundGap) // si algo falla
 	items, err := s.store.toRetry(ctx, s.clock(), 20)
 	if err != nil {
 		s.log.Warn("reintentos", "err", err)
 	}
 	for _, it := range items {
 		if ctx.Err() != nil {
-			return
+			return soon
 		}
 		a := it.article
 		s.download(ctx, it.Owner, &a, false)
 	}
-	s.weekly(ctx)
+	if !s.weekly(ctx) || err != nil {
+		return soon
+	}
+	next := nextWeekly(s.clock())
+	at, err := s.store.nextRetry(ctx)
+	if err != nil {
+		s.log.Warn("reintentos", "err", err)
+		return soon
+	}
+	if at.IsZero() || !at.Before(next) {
+		return next
+	}
+	if at.Before(soon) {
+		at = soon // no más a menudo, ni aunque haya uno que no se deje guardar
+	}
+	return at
+}
+
+// weeklyHour es desde qué hora del domingo se manda el aviso semanal.
+const weeklyHour = 10
+
+// nextWeekly es el próximo domingo a las 10:00, después de now.
+func nextWeekly(now time.Time) time.Time {
+	at := time.Date(now.Year(), now.Month(), now.Day()+(7-int(now.Weekday()))%7, weeklyHour, 0, 0, 0, now.Location())
+	if !at.After(now) {
+		at = at.AddDate(0, 0, 7)
+	}
+	return at
 }
 
 // weekly manda los domingos desde las 10:00 «tienes N pendientes» a quien
-// tenga puesto el aviso (por defecto, apagado) y tenga algo sin leer.
-func (s *service) weekly(ctx context.Context) {
+// tenga puesto el aviso (por defecto, apagado) y tenga algo sin leer. Devuelve
+// false si no se ha podido mirar.
+func (s *service) weekly(ctx context.Context) bool {
 	now := s.clock()
-	if now.Weekday() != time.Sunday || now.Hour() < 10 {
-		return
+	if now.Weekday() != time.Sunday || now.Hour() < weeklyHour {
+		return true
 	}
 	owners, err := s.store.weeklyOwners(ctx, now)
 	if err != nil {
 		s.log.Warn("aviso semanal", "err", err)
-		return
+		return false
 	}
 	for _, o := range owners {
 		c, err := s.store.counts(ctx, o)
@@ -352,4 +466,5 @@ func (s *service) weekly(ctx context.Context) {
 			s.log.Warn("aviso semanal", "err", err)
 		}
 	}
+	return true
 }

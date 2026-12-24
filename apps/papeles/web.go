@@ -151,11 +151,7 @@ type web struct {
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.home))
 	mux.HandleFunc("GET /doc/nuevo", w.user(w.newDoc))
 	mux.HandleFunc("GET /doc/{id}", w.user(w.docPage))

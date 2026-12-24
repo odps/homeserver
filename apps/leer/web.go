@@ -110,11 +110,7 @@ type web struct{ svc *service }
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.listPage(listPending)))
 	mux.HandleFunc("GET /favoritos", w.user(w.listPage(listFavorite)))
 	mux.HandleFunc("GET /archivo", w.user(w.listPage(listArchive)))
@@ -570,7 +566,7 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	a, err := w.svc.store.get(r.Context(), who.User, id)
 	if err == nil {
-		err = w.svc.store.delete(r.Context(), who.User, id)
+		err = w.svc.delete(r.Context(), who.User, id)
 	}
 	switch {
 	case errors.Is(err, errNotFound):
@@ -604,7 +600,7 @@ func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		badRequest(rw)
 		return
 	}
-	if err := w.svc.store.setPrefs(r.Context(), who.User, p); err != nil {
+	if err := w.svc.setPrefs(r.Context(), who.User, p); err != nil {
 		w.fail(rw, "ajustes", err)
 		return
 	}
@@ -624,7 +620,7 @@ func (w *web) sizePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	p, err := w.svc.store.prefs(r.Context(), who.User)
 	if err == nil {
 		p.Size = size
-		err = w.svc.store.setPrefs(r.Context(), who.User, p)
+		err = w.svc.setPrefs(r.Context(), who.User, p)
 	}
 	if err != nil {
 		w.fail(rw, "tamano", err)

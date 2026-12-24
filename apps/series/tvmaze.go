@@ -137,6 +137,13 @@ func (t *tvmaze) ready() bool {
 	return !t.now().Before(t.until)
 }
 
+// waitUntil es hasta cuándo no se le pide nada.
+func (t *tvmaze) waitUntil() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.until
+}
+
 func (t *tvmaze) ok() {
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 type service struct {
@@ -20,7 +22,7 @@ type service struct {
 	mu       sync.Mutex
 	cache    map[int64]cachedShow // series ya descifradas, por id
 	dailyOn  time.Time            // día de la última puesta al día
-	noticeAt time.Time            // última revisión de avisos
+	noticeAt time.Time            // próxima revisión de avisos
 	kickOnce sync.Once
 	kickC    chan struct{}
 }
@@ -291,6 +293,7 @@ func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, 
 			fd.Notified = append(fd.Notified, e.ID)
 		}
 	}
+	defer s.kick()
 	f, existed, err := s.store.addFollow(ctx, owner, id, fd)
 	if err != nil || !existed || state == "" || f.State == state {
 		return f, existed, err
@@ -334,6 +337,7 @@ func (s *service) markWatched(ctx context.Context, owner string, id int64, mode 
 	}
 	now := s.clock()
 	n := 0
+	defer s.kick()
 	f, err = s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
 		w := setOf(f.Watched)
 		var ok bool
@@ -361,6 +365,7 @@ func (s *service) setMeta(ctx context.Context, owner string, id int64, state str
 	if rating < 0 || rating > 5 {
 		return follow{}, bad("La valoración va de 1 a 5.")
 	}
+	defer s.kick()
 	return s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
 		f.State, f.Rating, f.Note = state, rating, clip(note, 300)
 		return true, nil
@@ -539,14 +544,20 @@ func premiereNote(e episode) string {
 // ---- Tarea de fondo ----
 
 const (
-	refreshHour  = 6 // la puesta al día diaria, desde las 6:00
-	noticeHour   = 9 // los avisos de capítulos, desde las 9:00 (o a su hora)
-	noticeEvery  = 5 * time.Minute
+	refreshHour  = 6                  // la puesta al día diaria, desde las 6:00
+	noticeHour   = 9                  // los avisos de capítulos, desde las 9:00 (o a su hora)
+	noticeDelay  = 5 * time.Minute    // tras cambiar algo de una serie, o si algo falla
 	recheckAfter = 6 * 24 * time.Hour // aunque TVmaze no diga que ha cambiado
 	keepNotified = 200
 )
 
+// kick adelanta la revisión de los avisos: ha cambiado lo que alguien sigue.
 func (s *service) kick() {
+	s.mu.Lock()
+	if at := s.clock().Add(noticeDelay); at.Before(s.noticeAt) {
+		s.noticeAt = at
+	}
+	s.mu.Unlock()
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
 	select {
 	case s.kickC <- struct{}{}:
@@ -554,23 +565,49 @@ func (s *service) kick() {
 	}
 }
 
-// run pone al día las series una vez al día y revisa los avisos cada pocos
-// minutos.
+// run pone al día las series una vez al día y prepara los avisos a la hora de
+// cada capítulo.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 		s.round(rctx)
 		cancel()
+		now := s.clock()
+		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
 		case <-s.kickC:
+			wait.Stop()
 		}
 	}
+}
+
+// madridHour es una hora en punto de un día en Madrid.
+func madridHour(day time.Time, h int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, madrid)
+}
+
+// nextRound es cuándo toca la siguiente pasada: la puesta al día o los avisos.
+func (s *service) nextRound(now time.Time) time.Time {
+	until := s.tv.waitUntil()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := dayOf(now)
+	next := madridHour(today.AddDate(0, 0, 1), refreshHour)
+	if !today.Equal(s.dailyOn) {
+		next = madridHour(today, refreshHour)
+		if until.After(next) {
+			next = until
+		}
+	}
+	if s.noticeAt.Before(next) {
+		next = s.noticeAt
+	}
+	return next
 }
 
 // round es una pasada: la puesta al día (si toca) y los avisos.
@@ -578,10 +615,6 @@ func (s *service) round(ctx context.Context) {
 	now := s.clock()
 	s.mu.Lock()
 	daily := !dayOf(now).Equal(s.dailyOn) && now.In(madrid).Hour() >= refreshHour
-	notices := now.Sub(s.noticeAt) >= noticeEvery
-	if notices {
-		s.noticeAt = now
-	}
 	s.mu.Unlock()
 	if daily && s.tv.ready() {
 		err := s.refresh(ctx)
@@ -593,7 +626,13 @@ func (s *service) round(ctx context.Context) {
 		if err != nil && !errors.Is(err, errSourceWait) {
 			s.log.Warn("series: puesta al día", "err", err)
 		}
+		s.mu.Lock()
+		s.noticeAt = time.Time{} // puede haber fechas nuevas
+		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	notices := !now.Before(s.noticeAt)
+	s.mu.Unlock()
 	if notices {
 		if n, err := s.checkNotices(ctx); err != nil {
 			s.log.Warn("series: avisos", "err", err)
@@ -669,13 +708,31 @@ func (s *service) refresh(ctx context.Context) error {
 // temporada.
 func (s *service) checkNotices(ctx context.Context) (int, error) {
 	now := s.clock()
-	local := now.In(madrid)
-	if local.Hour() < noticeHour {
+	today := dayOf(now)
+	s.mu.Lock()
+	planned := now.Add(noticeDelay) // por si algo falla
+	s.noticeAt = planned
+	s.mu.Unlock()
+	next := madridHour(today.AddDate(0, 0, 1), noticeHour)
+	done := func() {
+		s.mu.Lock()
+		if s.noticeAt.Equal(planned) { // si no, ha habido un cambio mientras tanto
+			s.noticeAt = next
+		}
+		s.mu.Unlock()
+	}
+	if nine := madridHour(today, noticeHour); now.Before(nine) {
+		next = nine
+		done()
 		return 0, nil
 	}
 	all, err := s.store.allFollows(ctx)
-	if err != nil || len(all) == 0 {
+	if err != nil {
 		return 0, err
+	}
+	if len(all) == 0 {
+		done()
+		return 0, nil
 	}
 	ids := make([]int64, 0, len(all))
 	for _, f := range all {
@@ -690,6 +747,9 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 		d := data[f.ShowID]
 		if d == nil {
 			continue
+		}
+		if at := f.nextNotice(d, now); !at.IsZero() && at.Before(next) {
+			next = at
 		}
 		// Casi siempre no hay nada: se mira sin bloquear la fila.
 		probe := f
@@ -715,7 +775,29 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 			sent++
 		}
 	}
+	done()
 	return sent, nil
+}
+
+// nextNotice es cuándo se avisará del siguiente capítulo de hoy; cero, ninguno.
+// Lo de otros días y las vueltas anunciadas salen en la revisión de las 9:00 o
+// tras la puesta al día.
+func (f follow) nextNotice(d *showData, now time.Time) time.Time {
+	var next time.Time
+	if f.State == stateAbandoned {
+		return next
+	}
+	today := dayOf(now)
+	notified, watched := setOf(f.Notified), setOf(f.Watched)
+	for _, e := range d.Episodes {
+		if !e.day().Equal(today) || notified[e.ID] || watched[e.ID] {
+			continue
+		}
+		if at := noticeDue(e); at.After(now) && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
 }
 
 // dueNotices son los avisos que tocan ahora de una serie seguida (y los

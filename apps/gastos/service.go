@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -20,8 +21,11 @@ type service struct {
 
 	known sync.Map // cuentas ya dadas de alta en esta ejecución
 
-	mu      sync.Mutex
-	dailyOn time.Time // día de la última pasada diaria
+	mu       sync.Mutex
+	dailyOn  time.Time // día de la última pasada diaria
+	noticeAt time.Time // cuándo toca mirar los cobros que llegan
+	wakeOnce sync.Once
+	wakeC    chan struct{}
 }
 
 func (s *service) clock() time.Time {
@@ -468,6 +472,7 @@ func (s *service) addSub(ctx context.Context, owner string, in subInput) (subscr
 	if x.ID, err = s.store.addSub(ctx, owner, x); errors.Is(err, errFull) {
 		return x, bad("Has llegado al máximo de suscripciones.")
 	}
+	s.subsChanged()
 	return x, err
 }
 
@@ -491,7 +496,9 @@ func (s *service) updateSub(ctx context.Context, owner string, id int64, in subI
 			x.Anchor = old.Anchor // el día de cobro de siempre, aunque este mes sea más corto
 		}
 	}
-	return x, s.store.updateSub(ctx, owner, x)
+	err = s.store.updateSub(ctx, owner, x)
+	s.subsChanged()
+	return x, err
 }
 
 // chargeSub registra un cobro: apunta el gasto (con la fecha del cobro, o la
@@ -521,6 +528,7 @@ func (s *service) chargeSub(ctx context.Context, owner string, id int64) (moveme
 		return m, x, err
 	}
 	s.checkBudgets(ctx, owner)
+	s.subsChanged()
 	return m, x, nil
 }
 
@@ -819,34 +827,89 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 
 // ---- Tarea periódica ----
 
-// run comprueba cada 10 minutos los cobros que llegan y, una vez al día,
-// los presupuestos y lo que hay que borrar.
+// noticeHour es desde qué hora se avisa de los cobros (no de madrugada) y
+// noticeDelay, lo que se tarda en mirar los de una suscripción recién apuntada
+// o cambiada (y en volver a mirar si algo falla).
+const (
+	noticeHour  = 9
+	noticeDelay = 10 * time.Minute
+)
+
+// subsChanged adelanta la próxima revisión de los cobros. Si no cambia nada,
+// basta una al día: lo que toca avisar solo depende de la fecha.
+func (s *service) subsChanged() {
+	s.mu.Lock()
+	if at := s.clock().Add(noticeDelay); at.Before(s.noticeAt) {
+		s.noticeAt = at
+	}
+	s.mu.Unlock()
+	s.wakeOnce.Do(func() { s.wakeC = make(chan struct{}, 1) })
+	select {
+	case s.wakeC <- struct{}{}:
+	default:
+	}
+}
+
+// run comprueba una vez al día los cobros que llegan, los presupuestos y lo que
+// hay que borrar.
 func (s *service) run(ctx context.Context) {
-	tick := time.NewTicker(10 * time.Minute)
-	defer tick.Stop()
+	s.wakeOnce.Do(func() { s.wakeC = make(chan struct{}, 1) })
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		s.round(rctx)
 		cancel()
+		now := s.clock()
+		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-tick.C:
+		case <-wait.C:
+		case <-s.wakeC:
+			wait.Stop()
 		}
 	}
 }
 
-// noticeHour es desde qué hora se avisa de los cobros (no de madrugada).
-const noticeHour = 9
+// madridHour es una hora en punto de un día en Madrid.
+func madridHour(day time.Time, h int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, madrid)
+}
+
+// nextRound es cuándo toca la siguiente pasada: los cobros o el cambio de día.
+func (s *service) nextRound(now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	today := dayOf(now)
+	if !today.Equal(s.dailyOn) {
+		return now
+	}
+	next, at := madridHour(today.AddDate(0, 0, 1), 0), s.noticeAt
+	if nine := madridHour(today, noticeHour); at.Before(nine) {
+		at = nine
+	}
+	if at.Before(next) {
+		next = at
+	}
+	return next
+}
 
 func (s *service) round(ctx context.Context) {
 	now := s.clock()
+	today := dayOf(now)
 	s.mu.Lock()
-	daily := !dayOf(now).Equal(s.dailyOn)
+	daily := !today.Equal(s.dailyOn)
 	if daily {
-		s.dailyOn = dayOf(now)
+		s.dailyOn = today
+	}
+	notices := now.In(madrid).Hour() >= noticeHour && !now.Before(s.noticeAt)
+	if notices {
+		s.noticeAt = madridHour(today.AddDate(0, 0, 1), noticeHour)
 	}
 	s.mu.Unlock()
+	if !daily && !notices {
+		return
+	}
 	if daily {
 		if n, err := s.store.purge(ctx, now); err != nil {
 			s.log.Warn("gastos: borrar lo antiguo", "err", err)
@@ -857,17 +920,19 @@ func (s *service) round(ctx context.Context) {
 	owners, err := s.store.owners(ctx)
 	if err != nil {
 		s.log.Warn("gastos: cuentas", "err", err)
+		s.subsChanged() // otra vez, dentro de un rato
 		return
 	}
 	for _, owner := range owners {
 		if daily {
 			s.checkBudgets(ctx, owner)
 		}
-		if now.In(madrid).Hour() < noticeHour {
+		if !notices {
 			continue
 		}
 		if _, err := s.subNotices(ctx, owner); err != nil {
 			s.log.Warn("gastos: avisos de cobros", "err", err)
+			s.subsChanged()
 		}
 	}
 }
