@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -15,9 +15,10 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/firma"
 )
 
 const keepReleases, keepBackups = 3, 5
@@ -82,7 +83,13 @@ type updater struct {
 	etag string
 	last *release
 
+	// inicio es la release activa cuando arrancó este proceso: si ya es otra
+	// («updater volver»), tiene que seguir el updater de esa.
+	inicio string
+
 	// Sustituibles en los tests.
+	claves  []firma.PublicKey // vacía: no se exige firma
+	libre   func(path string) (int64, error)
 	exec    func(ctx context.Context, name string, args ...string) ([]byte, error)
 	running func(pid string) (name string, binary io.ReadCloser, err error)
 	waits   waits
@@ -92,7 +99,11 @@ func newUpdater(cfg config, log *slog.Logger) *updater {
 	for _, d := range []string{"releases", "env", "backups", "state", "data"} {
 		os.MkdirAll(filepath.Join(cfg.SrvDir, d), 0o700)
 	}
-	return &updater{cfg: cfg, log: log, http: &http.Client{Timeout: 5 * time.Minute}, exec: runCommand, running: runningBinary, waits: defaultWaits}
+	// El cliente no tiene plazo: lo pone cada petición, que un paquete tarda.
+	u := &updater{cfg: cfg, log: log, http: &http.Client{}, claves: firma.PublicKeys(), libre: discoLibre,
+		exec: runCommand, running: runningBinary, waits: defaultWaits}
+	u.inicio = u.currentTag()
+	return u
 }
 
 func assetName() string { return "homeserver_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz" }
@@ -109,26 +120,36 @@ func (u *updater) currentTag() string {
 	return filepath.Base(target)
 }
 
-// tick despliega la última release si es nueva. Devuelve true cuando el
-// binario del updater ha cambiado y conviene reiniciarlo.
+// tick despliega la última release si toca. Devuelve true cuando el updater de
+// la versión activa ya no es este y conviene que siga él.
 func (u *updater) tick(ctx context.Context) (bool, error) {
+	suelta, ok, err := cierra(u.path("state", "updater.cerrojo"))
+	if err != nil || !ok {
+		return false, err // ocupado: alguien está volviendo a otra versión a mano
+	}
+	defer suelta()
+	if err := u.retoma(ctx); err != nil {
+		return false, err
+	}
+	if u.currentTag() != u.inicio && u.updaterChanged() {
+		return true, nil
+	}
+
 	r, err := u.latest(ctx)
-	if err != nil || r == nil || r.Tag == u.currentTag() || u.isBad(r.Tag) {
+	if err != nil || r == nil || r.Tag == u.currentTag() || u.isBad(r.Tag) || !u.toca(r) {
 		return false, err
 	}
 	prev := u.currentTag()
 	u.log.Info("nueva versión", "tag", r.Tag, "actual", prev)
-	if err := u.deploy(ctx, r); err != nil {
-		// Los fallos de red se reintentan sin dejar rastro; las versiones
-		// descartadas quedan en el historial.
-		if u.isBad(r.Tag) {
-			u.event("descartada", r.Tag, prev, err.Error())
-		}
+	err = u.deploy(ctx, r)
+	if n := (*noArranca)(nil); err != nil && !errors.As(err, &n) && ctx.Err() == nil {
+		u.aplaza(r, prev, err)
+	}
+	u.prune()
+	if err != nil {
 		return false, err
 	}
 	u.log.Info("versión desplegada", "tag", r.Tag)
-	u.event("desplegada", r.Tag, prev, "")
-	u.prune()
 	return u.updaterChanged(), nil
 }
 
@@ -155,10 +176,11 @@ func (u *updater) event(kind, tag, prev, detail string) {
 }
 
 func (u *updater) deploy(ctx context.Context, r *release) error {
-	if !filepath.IsLocal(r.Tag) || strings.ContainsAny(r.Tag, `/\`) {
-		return fmt.Errorf("tag no válido: %q", r.Tag)
+	// Es el nombre de su carpeta en releases/, que se borra y se vuelve a crear.
+	if !validPart.MatchString(r.Tag) || strings.HasSuffix(r.Tag, ".tmp") {
+		return rechaza("tag", "tag no válido: %q", r.Tag)
 	}
-	if err := u.fetch(ctx, r, u.path("releases", r.Tag)); err != nil {
+	if err := u.fetch(ctx, r); err != nil {
 		return err
 	}
 	m, err := u.manifest(r.Tag)
@@ -168,42 +190,176 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 	if err := u.ensureVendors(ctx, m, r.Tag); err != nil {
 		return err
 	}
-	if _, err := u.ensureApps(ctx, m); err != nil {
+	// Los scripts de arranque no se tocan hasta cambiar de versión: si algo falla
+	// antes, los de la actual siguen siendo los suyos.
+	if _, err := u.provisionApps(ctx, m); err != nil {
 		return err
 	}
+	// Lo último, para que los reintentos de lo de antes no llenen backups/ de copias
+	// iguales y echen las buenas.
 	prev := u.currentTag()
 	if prev != "" {
 		if err := u.backup(ctx, prev); err != nil {
 			return fmt.Errorf("copia de seguridad: %w", err)
 		}
 	}
+	return u.cambia(ctx, cambio{De: prev, A: r.Tag})
+}
+
+// cambio es pasar de una versión instalada a otra.
+type cambio struct {
+	De string `json:"de"`
+	A  string `json:"a"`
+	// Mano: lo ha pedido una persona con «updater volver», y por qué.
+	Mano   bool   `json:"mano,omitempty"`
+	Motivo string `json:"motivo,omitempty"`
+	// Veces que se ha intentado: más de una, si el updater murió a mitad.
+	Veces int `json:"veces,omitempty"`
+}
+
+// cambia pone en marcha la versión c.A y comprueba que responde; si no, vuelve a
+// c.De y la comprueba igual. Todo cambio de versión pasa por aquí, y aquí queda en
+// el historial. El error es *noArranca salvo que no se haya llegado a tocar nada.
+func (u *updater) cambia(ctx context.Context, c cambio) error {
+	m, err := u.manifest(c.A)
+	if err != nil {
+		return err
+	}
+	c.Veces++
+	// Sin poder apuntarlo no se empieza: tampoco se podría descartar si falla, y se
+	// probaría una y otra vez.
+	if err := u.anota(func(s *estado) { s.EnCurso = &c }); err != nil {
+		return fmt.Errorf("no se puede guardar el estado: %w", err)
+	}
 	// Desde aquí se termina siempre, aunque llegue TERM a mitad: o la versión
 	// nueva queda comprobada o se vuelve a la anterior.
 	ctx = context.WithoutCancel(ctx)
-	if err := u.switchTo(r.Tag); err != nil {
+	if err := u.switchTo(c.A); err != nil {
+		u.anota(func(s *estado) { s.EnCurso = nil })
 		return err
 	}
-	err = u.restartAndCheck(ctx, m, r.Tag)
-	if err == nil {
-		return nil
+	var dem manifest
+	if c.De != "" {
+		if dem, err = u.manifest(c.De); err != nil {
+			u.log.Error("manifiesto de la versión anterior", "err", err)
+		}
 	}
-
-	u.markBad(r.Tag)
-	if prev == "" {
-		return err
+	if err := u.arranca(ctx, dem, m, c.A); err != nil {
+		return u.deshace(ctx, c, m, err)
 	}
-	u.log.Error("la versión nueva falla; vuelvo a la anterior", "tag", r.Tag, "anterior", prev, "err", err)
-	if rerr := u.rollback(ctx, m, prev); rerr != nil {
-		// Lo primero del texto, lo más grave: el aviso de Telegram lo recorta.
-		return fmt.Errorf("ATENCIÓN: tras volver a %s algo sigue sin responder: %w\nMotivo de la vuelta atrás: %w", prev, rerr, err)
-	}
-	u.log.Info("la versión anterior responde", "tag", prev)
-	return fmt.Errorf("%s descartada, sigue %s y responde: %w", r.Tag, prev, err)
+	u.hecho(c)
+	return nil
 }
 
-// rollback vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
+// arranca pone en marcha la versión tag, a la que ya apunta current y cuyo
+// manifiesto es m, viniendo de la de manifiesto de, y comprueba que responde.
+func (u *updater) arranca(ctx context.Context, de, m manifest, tag string) error {
+	// Las apps que esta versión no trae se paran: sin su binario, runit las
+	// reiniciaría sin fin. Con el fichero down tampoco vuelven tras un reinicio del
+	// móvil; writeService lo quita cuando la app vuelve a estar.
+	for _, a := range de.Apps {
+		if slices.ContainsFunc(m.Apps, func(b appSpec) bool { return b.Name == a.Name }) {
+			continue
+		}
+		if err := os.WriteFile(u.downPath(a.Name), []byte(downMark), 0o644); err != nil {
+			u.log.Error("desactivar una app que ya no está", "app", a.Name, "err", err)
+		}
+		if err := u.sv(ctx, "down", a.Name); err != nil {
+			u.log.Error("parar una app que ya no está", "err", err)
+		}
+	}
+	// El puerto o las variables de una app pueden ser otros. Si alguno no se puede
+	// escribir, lo dirá la comprobación.
+	for _, a := range m.Apps {
+		if _, err := u.writeService(a); err != nil {
+			u.log.Error("script de arranque", "app", a.Name, "err", err)
+		}
+	}
+	return u.restartAndCheck(ctx, m, tag)
+}
+
+// hecho apunta que c ha ido bien.
+func (u *updater) hecho(c cambio) {
+	var retiradas []string
+	if c.Mano && firma.CompareTags(c.A, c.De) <= 0 {
+		// Se ha vuelto atrás: ni la que se deja ni las posteriores que haya aquí se
+		// vuelven a instalar solas. Va también a state/bad porque el updater de la
+		// versión a la que se vuelve puede ser anterior a todo esto.
+		retiradas = append(retiradas, c.De)
+		for _, t := range u.instaladas() {
+			if t != c.A && firma.CompareTags(t, c.De) > 0 {
+				retiradas = append(retiradas, t)
+			}
+		}
+		u.descarta(retiradas...)
+	}
+	u.readmite(c.A)
+	bad := u.descartados()
+	u.anota(func(s *estado) {
+		s.EnCurso, s.Anterior = nil, c.De
+		// De lo demás ya solo importa por qué se descartó.
+		maps.DeleteFunc(s.Fallos, func(t string, _ *fallo) bool { return !slices.Contains(bad, t) })
+		for _, t := range retiradas {
+			f := s.de(t)
+			f.Motivo, f.Hasta = "se volvió a mano a "+c.A+": "+c.Motivo, time.Time{}
+			if s.Suelo == "" || firma.CompareTags(t, s.Suelo) > 0 {
+				s.Suelo = t
+			}
+		}
+	})
+	detail := ""
+	if c.Mano {
+		detail = "Cambio a mano desde " + c.De + ": " + c.Motivo
+	}
+	u.event("desplegada", c.A, c.De, detail)
+}
+
+// deshace vuelve a c.De porque c.A, cuyo manifiesto es m, no ha arrancado bien, y
+// lo apunta.
+func (u *updater) deshace(ctx context.Context, c cambio, m manifest, motivo error) error {
+	var plan string
+	if !c.Mano {
+		plan = u.suspende(c.A, motivo)
+	}
+	err := motivo
+	if c.De != "" {
+		u.log.Error("la versión nueva falla; vuelvo a la anterior", "tag", c.A, "anterior", c.De, "err", motivo)
+		if rerr := u.regresa(ctx, m, c.De); rerr != nil {
+			// Lo primero del texto, lo más grave: el aviso de Telegram lo recorta.
+			err = fmt.Errorf("ATENCIÓN: tras volver a %s algo sigue sin responder: %w\nMotivo de la vuelta atrás%s: %w", c.De, rerr, plan, motivo)
+		} else {
+			u.log.Info("la versión anterior responde", "tag", c.De)
+			err = fmt.Errorf("%s descartada%s, sigue %s y responde: %w", c.A, plan, c.De, motivo)
+		}
+	}
+	// Si ni siquiera se ha podido cambiar el enlace, sigue a medias: la próxima
+	// vuelta lo intenta otra vez.
+	if c.De == "" || u.currentTag() == c.De {
+		u.anota(func(s *estado) { s.EnCurso = nil })
+	}
+	u.event("descartada", c.A, c.De, err.Error())
+	return &noArranca{err}
+}
+
+// suspende descarta una versión que no ha respondido y dice hasta cuándo.
+func (u *updater) suspende(tag string, motivo error) (plan string) {
+	u.descarta(tag)
+	plan = " (se probará otra vez en 1 h)"
+	u.anota(func(s *estado) {
+		f := s.de(tag)
+		f.Arranques++
+		f.Motivo, f.Hasta = motivo.Error(), time.Now().Add(descarteTemporal)
+		if f.Arranques >= arranquesMaximos {
+			f.Hasta = time.Time{}
+			plan = fmt.Sprintf(" (no se probará más: ha fallado %d veces)", f.Arranques)
+		}
+	})
+	return plan
+}
+
+// regresa vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
 // comprueba que responde.
-func (u *updater) rollback(ctx context.Context, m manifest, prev string) error {
+func (u *updater) regresa(ctx context.Context, m manifest, prev string) error {
 	if err := u.switchTo(prev); err != nil {
 		return err
 	}
@@ -213,27 +369,39 @@ func (u *updater) rollback(ctx context.Context, m manifest, prev string) error {
 		// marcha pase a los binarios de prev.
 		pm = m
 	}
-	// Las apps que solo existen en la versión descartada se paran: sin su
-	// binario, runit las reiniciaría sin fin.
-	for _, a := range m.Apps {
-		if !slices.ContainsFunc(pm.Apps, func(p appSpec) bool { return p.Name == a.Name }) {
-			if err := u.sv(ctx, "down", a.Name); err != nil {
-				u.log.Error("parar una app de la versión descartada", "err", err)
-			}
-		}
+	return errors.Join(err, u.arranca(ctx, m, pm, prev))
+}
+
+// retoma termina un cambio de versión que se quedó a medias porque el updater
+// murió (Android mata procesos, el móvil se apaga). Si vuelve a morir a mitad, a la
+// segunda se da por mala la versión en vez de repetirlo sin fin.
+func (u *updater) retoma(ctx context.Context) error {
+	c := u.estado().EnCurso
+	if c == nil {
+		return nil
 	}
-	// La versión fallida pudo cambiar el puerto o las variables de una app: sus
-	// scripts vuelven a ser los de prev.
-	for _, a := range pm.Apps {
-		if _, err := u.writeService(a); err != nil {
-			u.log.Error("script de la versión anterior", "app", a.Name, "err", err)
-		}
+	actual := u.currentTag()
+	u.log.Warn("un cambio de versión se quedó a medias", "de", c.De, "a", c.A, "activa", actual)
+	if actual == c.A && (c.Veces < arranquesMaximos || c.De == "") {
+		return u.cambia(ctx, *c)
 	}
-	return errors.Join(err, u.restartAndCheck(ctx, pm, prev))
+	m, err := u.manifest(c.A)
+	if err != nil {
+		u.log.Error("manifiesto de la versión a medias", "err", err)
+	}
+	if c.De == "" {
+		return u.anota(func(s *estado) { s.EnCurso = nil })
+	}
+	return u.deshace(context.WithoutCancel(ctx), *c, m, errors.New("el cambio de versión se interrumpió"))
 }
 
 // reconcile deja la versión actual aprovisionada y en marcha.
 func (u *updater) reconcile(ctx context.Context) error {
+	suelta, err := u.bloquea(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer suelta()
 	// Antes que nada: si el updater murió a mitad de un reinicio, dejó la
 	// pasarela parada y nadie más la va a arrancar.
 	if u.enabled(gatewayService) {
@@ -354,39 +522,50 @@ func (u *updater) switchTo(tag string) error {
 	return os.Rename(tmp, u.path("current"))
 }
 
+// backup guarda la base antes de cambiar de versión, cifrada si hay a quién
+// (encryptDump), y deja las últimas keepBackups.
 func (u *updater) backup(ctx context.Context, tag string) error {
+	// Lo que dejó un updater que murió a mitad no es una copia.
+	restos, _ := filepath.Glob(u.path("backups", "*.dump*.tmp"))
+	for _, f := range restos {
+		os.Remove(f)
+	}
 	file := u.path("backups", time.Now().Format("20060102-150405")+"_"+tag+".dump")
-	out, err := u.exec(ctx, "pg_dump", "--format=custom", "--file="+file, "--dbname="+u.cfg.AdminDSN)
+	tmp := file + ".tmp"
+	out, err := u.exec(ctx, "pg_dump", "--format=custom", "--file="+tmp, "--dbname="+u.cfg.AdminDSN)
 	if err != nil {
-		os.Remove(file)
+		os.Remove(tmp)
 		return fmt.Errorf("%v: %s", err, out)
+	}
+	os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, file); err != nil {
+		return err
+	}
+	defer u.pruneBackups()
+	// También las que se hicieron en claro antes de configurar la clave.
+	enClaro, _ := filepath.Glob(u.path("backups", "*.dump"))
+	for _, f := range enClaro {
+		if _, err := u.encryptDump(f); err != nil {
+			if f != file {
+				u.log.Error("cifrar una copia anterior", "err", err)
+				continue
+			}
+			os.Remove(f)
+			return fmt.Errorf("cifrar: %w", err)
+		}
 	}
 	return nil
 }
 
-func (u *updater) isBad(tag string) bool {
-	f, err := os.Open(u.path("state", "bad"))
-	if err != nil {
-		return false
+func (u *updater) pruneBackups() {
+	dumps, _ := filepath.Glob(u.path("backups", "*.dump"))
+	cifradas, _ := filepath.Glob(u.path("backups", "*.dump.*"))
+	dumps = append(dumps, cifradas...)
+	slices.Sort(dumps) // el nombre empieza por la fecha y la hora
+	for len(dumps) > keepBackups {
+		os.Remove(dumps[0])
+		dumps = dumps[1:]
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if sc.Text() == tag {
-			return true
-		}
-	}
-	return false
-}
-
-func (u *updater) markBad(tag string) {
-	f, err := os.OpenFile(u.path("state", "bad"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		u.log.Error("guardar tag fallido", "err", err)
-		return
-	}
-	defer f.Close()
-	fmt.Fprintln(f, tag)
 }
 
 // updaterChanged indica si el updater de la versión activa no es el binario
@@ -401,27 +580,51 @@ func (u *updater) updaterChanged() bool {
 	return self != next
 }
 
-// prune borra releases y copias antiguas, sin tocar nunca la activa.
-func (u *updater) prune() {
-	cur := u.currentTag()
+// instaladas son las releases que hay en el móvil, de la más nueva a la más vieja.
+func (u *updater) instaladas() []string {
 	entries, _ := os.ReadDir(u.path("releases"))
 	var tags []string
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != cur && !strings.HasSuffix(e.Name(), ".tmp") {
+		if e.IsDir() && !strings.HasSuffix(e.Name(), ".tmp") {
 			tags = append(tags, e.Name())
 		}
 	}
-	sort.Strings(tags) // los tags empiezan por fecha y hora
-	for len(tags) > keepReleases-1 {
-		os.RemoveAll(u.path("releases", tags[0]))
-		tags = tags[1:]
+	slices.Sort(tags) // los tags empiezan por fecha y hora
+	slices.Reverse(tags)
+	return tags
+}
+
+// prune deja la release activa, la anterior y las más nuevas hasta keepReleases,
+// antes las que funcionaron que las descartadas. La activa y la anterior no se
+// borran nunca.
+func (u *updater) prune() {
+	restos, _ := filepath.Glob(u.path("releases", "*.tmp"))
+	for _, d := range restos {
+		os.RemoveAll(d)
+	}
+	cur := u.currentTag()
+	if cur == "" {
+		return
+	}
+	keep := []string{cur}
+	if a := u.estado().Anterior; a != "" && a != cur {
+		keep = append(keep, a)
+	}
+	bad := u.descartados()
+	var buenas, malas []string
+	for _, t := range u.instaladas() {
+		switch {
+		case slices.Contains(keep, t):
+		case slices.Contains(bad, t):
+			malas = append(malas, t)
+		default:
+			buenas = append(buenas, t)
+		}
+	}
+	for i, t := range append(buenas, malas...) {
+		if i >= keepReleases-len(keep) {
+			os.RemoveAll(u.path("releases", t))
+		}
 	}
 	u.pruneVendors()
-
-	dumps, _ := filepath.Glob(u.path("backups", "*.dump"))
-	slices.Sort(dumps)
-	for len(dumps) > keepBackups {
-		os.Remove(dumps[0])
-		dumps = dumps[1:]
-	}
 }

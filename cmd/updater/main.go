@@ -1,8 +1,12 @@
 // updater mantiene el servidor al día: consulta la última Release de GitHub,
-// la descarga, verifica su checksum, aprovisiona las apps nuevas (rol, schema y
-// servicio runit), hace una copia de la base de datos, cambia de versión,
-// reinicia y comprueba la pasarela, cada app y los demás servicios (restart.go).
-// Si algo falla, vuelve a la versión anterior y la comprueba igual.
+// comprueba que lleva la firma de quien aprueba los despliegues (platform/firma),
+// la descarga, aprovisiona las apps nuevas (rol, schema y servicio runit), hace una
+// copia de la base de datos, cambia de versión, reinicia y comprueba la pasarela,
+// cada app y los demás servicios (restart.go). Si algo falla, vuelve a la versión
+// anterior y la comprueba igual.
+//
+//	updater                         el servicio
+//	updater volver [tag [motivo]]   vuelve a mano a una versión instalada (volver.go)
 //
 // Configuración por variables de entorno:
 //
@@ -21,15 +25,18 @@
 //	env/<app>.env     DATABASE_URL de cada app (permisos 600)
 //	env/proxy.key     clave entre la pasarela y las apps (600, platform/proxykey)
 //	data/<app>/       ficheros de cada app (DATA_DIR)
-//	backups/          pg_dump antes de cada cambio de versión
+//	releases/<tag>/verificada.json  cómo se comprobó al instalarla
+//	backups/          pg_dump antes de cada cambio de versión, cifrado si hay clave
 //	backups/copias/   copias completas cifradas para sacar del móvil (offsite.go)
-//	state/bad         tags que fallaron y no se reintentan
+//	state/bad         tags que no se instalan; estado.go dice hasta cuándo
+//	state/updater.json  lo que recuerda el updater (estado.go)
 //	state/deploys.jsonl  historial de despliegues que lee el panel (y .1, el anterior)
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -83,8 +90,21 @@ func env(key, def string) string {
 	return def
 }
 
+func logger() *slog.Logger { return slog.New(slog.NewTextHandler(os.Stderr, nil)) }
+
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if len(os.Args) > 1 {
+		if os.Args[1] != "volver" {
+			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]]]")
+			os.Exit(2)
+		}
+		if err := volverCmd(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "updater volver:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	log := logger()
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Error("configuración", "err", err)
@@ -95,6 +115,7 @@ func main() {
 
 	u := newUpdater(cfg, log)
 	log.Info("arrancado", "version", version.Version, "repo", cfg.Repo, "actual", u.currentTag())
+	u.avisaFirmas()
 
 	// Al arrancar, deja la versión actual en marcha: apps aprovisionadas,
 	// servicios creados y arrancados.
@@ -108,7 +129,7 @@ func main() {
 			log.Error("actualización", "err", err)
 		}
 		if restart {
-			log.Info("hay un updater nuevo; salgo para que runit lo arranque")
+			log.Info("la versión activa trae otro updater; salgo para que runit lo arranque")
 			return
 		}
 		u.maybeOffsite(ctx, time.Now())

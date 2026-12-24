@@ -63,7 +63,7 @@ func (f *runitFalso) exec(ctx context.Context, name string, args ...string) ([]b
 		return nil, err // como exec.CommandContext
 	}
 	if name == "pg_dump" {
-		return nil, nil
+		return nil, os.WriteFile(strings.TrimPrefix(args[1], "--file="), []byte("PGDMP"), 0o600)
 	}
 	if name != "sv" {
 		f.t.Errorf("orden inesperada: %s", name)
@@ -251,6 +251,7 @@ func servidorFalso(t *testing.T) (*updater, *runitFalso, manifest) {
 	bAddr, bPort := dirLibre(t)
 	u := newUpdater(config{SrvDir: filepath.Join(dir, "srv"), SvDir: filepath.Join(dir, "sv"), Prefix: "/pfx", GatewayAddr: pasarela},
 		slog.New(slog.DiscardHandler))
+	u.claves = nil // lo que lleve este binario no cuenta: cada test pone las suyas
 	u.waits = waits{app: time.Second, node: time.Second, gateway: time.Second,
 		service: time.Second, steady: 5 * time.Second, poll: 10 * time.Millisecond}
 	body := fmt.Sprintf(`{"apps":[{"name":"aa","port":%d},{"name":"bb","port":%d,"site":{"listen":%q}}],

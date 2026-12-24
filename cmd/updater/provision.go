@@ -25,23 +25,11 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 // escrito. Es idempotente. Devuelve las apps cuyo script de arranque cambió,
 // que hay que reiniciar para que lo apliquen.
 func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string, err error) {
-	// La clave de la pasarela va antes que los scripts, que la usan.
-	keyNew, err := u.ensureProxyKey()
+	keyNew, err := u.provisionApps(ctx, m)
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range m.Apps {
-		if err := u.provision(ctx, a.Name); err != nil {
-			return nil, fmt.Errorf("aprovisionar %s: %w", a.Name, err)
-		}
-		if err := u.prepareDB(ctx, a); err != nil {
-			return nil, fmt.Errorf("base de datos de %s: %w", a.Name, err)
-		}
-		// Ficheros de la app (libros, imágenes…): fuera de las releases para
-		// que sobrevivan a los despliegues.
-		if err := os.MkdirAll(u.path("data", a.Name), 0o700); err != nil {
-			return nil, err
-		}
 		c, err := u.writeService(a)
 		if err != nil {
 			return nil, fmt.Errorf("servicio %s: %w", a.Name, err)
@@ -51,6 +39,30 @@ func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string,
 		}
 	}
 	return changed, nil
+}
+
+// provisionApps crea lo que necesitan las apps sin tocar lo que está en marcha:
+// la clave de la pasarela (dice si es nueva), roles, schemas y carpetas.
+func (u *updater) provisionApps(ctx context.Context, m manifest) (keyNew bool, err error) {
+	// La clave de la pasarela va antes que los scripts, que la usan.
+	keyNew, err = u.ensureProxyKey()
+	if err != nil {
+		return false, err
+	}
+	for _, a := range m.Apps {
+		if err := u.provision(ctx, a.Name); err != nil {
+			return keyNew, fmt.Errorf("aprovisionar %s: %w", a.Name, err)
+		}
+		if err := u.prepareDB(ctx, a); err != nil {
+			return keyNew, fmt.Errorf("base de datos de %s: %w", a.Name, err)
+		}
+		// Ficheros de la app (libros, imágenes…): fuera de las releases para
+		// que sobrevivan a los despliegues.
+		if err := os.MkdirAll(u.path("data", a.Name), 0o700); err != nil {
+			return keyNew, err
+		}
+	}
+	return keyNew, nil
 }
 
 // proxyKeyPath es la clave compartida entre la pasarela y las apps
@@ -145,10 +157,21 @@ func (u *updater) prepareDB(ctx context.Context, a appSpec) error {
 	return nil
 }
 
+// downMark es lo que lleva el fichero down de runit cuando lo pone el updater.
+const downMark = "homeserver-updater\n"
+
+func (u *updater) downPath(service string) string {
+	return filepath.Join(u.cfg.SvDir, service, "down")
+}
+
 // writeService escribe el servicio runit de la app. Se reescribe en cada
 // despliegue por si cambia el puerto; devuelve si el script cambió.
 func (u *updater) writeService(a appSpec) (bool, error) {
 	dir := filepath.Join(u.cfg.SvDir, a.Name)
+	// El que puso una persona con sv-disable está vacío y se respeta.
+	if b, err := os.ReadFile(u.downPath(a.Name)); err == nil && string(b) == downMark {
+		os.Remove(u.downPath(a.Name))
+	}
 	sh := filepath.Join(u.cfg.Prefix, "bin", "sh")
 	if a.Kind == kindNode {
 		return u.writeRun(dir, sh, u.nodeService(a, sh))

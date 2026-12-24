@@ -29,9 +29,9 @@ const gatewayService = "gateway"
 // (cmd/gateway/site.go).
 const siteHealth = "/_hs/healthz"
 
-// waits son los plazos de las comprobaciones; los tests los acortan. Los
-// descartes son para siempre (state/bad), así que van holgados: solo se agotan
-// cuando algo falla de verdad.
+// waits son los plazos de las comprobaciones; los tests los acortan. Van holgados:
+// agotar uno es un corte, y a la segunda la versión se descarta para siempre
+// (estado.go).
 type waits struct {
 	app     time.Duration // /health de una app de Go
 	node    time.Duration // el de una de Node: migraciones, temas y Next.js

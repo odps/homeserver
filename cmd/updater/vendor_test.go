@@ -183,14 +183,14 @@ func TestExtractSymlinks(t *testing.T) {
 		return buf.Bytes()
 	}
 	dir := filepath.Join(t.TempDir(), "x")
-	if err := extract(bytes.NewReader(mk("../../node_modules/pg")), dir); err != nil {
+	if err := extract(bytes.NewReader(mk("../../node_modules/pg")), dir, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "d", ".next", "node_modules", "pg-1", "index.js")); err != nil || string(b) != "ok" {
 		t.Fatalf("enlace: %q %v", b, err)
 	}
 	for _, bad := range []string{"../../../../etc", "/etc", "../../../../x"} {
-		if err := extract(bytes.NewReader(mk(bad)), filepath.Join(t.TempDir(), "y")); err == nil {
+		if err := extract(bytes.NewReader(mk(bad)), filepath.Join(t.TempDir(), "y"), 1<<20); err == nil {
 			t.Errorf("acepta el enlace %q", bad)
 		}
 	}

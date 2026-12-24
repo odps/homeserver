@@ -2,10 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,31 +79,19 @@ func (u *updater) fetchVendor(ctx context.Context, v *vendorSpec, dest string) e
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dest), "download-*")
+	tmp, err := u.descarga(ctx, url, filepath.Dir(dest), 0, v.SHA256)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	h := sha256.New()
-	if err := u.get(ctx, url, io.MultiWriter(tmp, h)); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != v.SHA256 {
-		return fmt.Errorf("checksum de %s: %s, esperaba %s", v.Asset, got, v.SHA256)
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 	staging := dest + ".tmp"
-	os.RemoveAll(staging)
-	if err := extract(tmp, staging); err != nil {
-		os.RemoveAll(staging)
+	if err := u.extrae(tmp, staging); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(staging, v.Dir)); err != nil {
 		os.RemoveAll(staging)
-		return fmt.Errorf("el paquete no trae la carpeta %s", v.Dir)
+		return rechaza("paquete", "el paquete no trae la carpeta %s", v.Dir)
 	}
 	os.RemoveAll(dest)
 	return os.Rename(staging, dest)
@@ -120,8 +107,11 @@ func (u *updater) pruneVendors() {
 			continue
 		}
 		m, err := u.manifest(e.Name())
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return // no se sabe qué usa: no se borra nada
 		}
 		for _, a := range m.Apps {
 			if a.Vendor != nil {

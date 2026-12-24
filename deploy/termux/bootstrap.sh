@@ -7,6 +7,12 @@
 # Deja: PostgreSQL 18 como servicio runit con la base "homeserver", el servicio
 # homeserver-updater y el arranque de runit en ~/.termux/boot.
 set -eu
+
+# Claves públicas con las que se firman las releases, separadas por un espacio: las
+# mismas que lleva el updater en platform/firma/claves.go (un test lo comprueba). Con
+# alguna, no se instala una versión sin su firma. Vacío: todavía no se exige.
+claves=""
+
 repo=${1:?uso: bootstrap.sh <owner/repo>}
 srv=$HOME/srv
 pgdata=$PREFIX/var/lib/postgresql
@@ -70,17 +76,54 @@ if [ ! -f "$srv/env/updater.env" ]; then
 	umask 022
 fi
 
+# firmada <carpeta>: su release.json lleva la firma de alguna de las claves y dice
+# que el paquete es pkg.tar.gz. Lo mismo que hace el updater (platform/firma).
+firmada() {
+	{ printf 'homeserver-release-v1\n' && cat "$1/release.json"; } > "$1/mensaje" || return 1
+	vale=
+	for clave in $claves; do
+		# Una clave ed25519 en PEM es este principio, siempre igual, y la clave.
+		printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$clave" > "$1/clave.pem"
+		if openssl pkeyutl -verify -pubin -inkey "$1/clave.pem" -rawin -in "$1/mensaje" \
+			-sigfile "$1/release.json.sig" > /dev/null 2>&1; then
+			vale=si
+		fi
+	done
+	[ -n "$vale" ] || { echo "La firma de la release no es válida." >&2; return 1; }
+	# Cada objeto de release.json, en una línea: el del paquete lleva su nombre y su
+	# SHA-256 juntos.
+	sum=$(sha256sum "$1/pkg.tar.gz" | cut -d ' ' -f 1)
+	tr -d ' \n\t' < "$1/release.json" | tr '{}' '\n\n' | grep -F "\"name\":\"$paquete\"" | grep -qF "\"sha256\":\"$sum\"" ||
+		{ echo "El paquete descargado no es el de la release firmada." >&2; return 1; }
+}
+
 # Primera versión: la descarga a mano; desde ahí la gestiona el updater.
 if [ ! -e "$srv/current" ]; then
+	paquete=homeserver_android_arm64.tar.gz
+	url=https://github.com/$repo/releases/latest/download
 	tmp=$(mktemp -d)
-	curl -fsSL -o "$tmp/pkg.tar.gz" "https://github.com/$repo/releases/latest/download/homeserver_android_arm64.tar.gz"
-	curl -fsSL -o "$tmp/checksums.txt" "https://github.com/$repo/releases/latest/download/checksums.txt"
-	(cd "$tmp" && grep homeserver_android_arm64.tar.gz checksums.txt | sed 's/homeserver_android_arm64.tar.gz/pkg.tar.gz/' | sha256sum -c -)
+	trap 'rm -rf "$tmp"' EXIT
+	curl -fsSL -o "$tmp/pkg.tar.gz" "$url/$paquete"
+	if [ -n "$claves" ]; then
+		pkg install -y openssl-tool
+		for f in release.json release.json.sig; do
+			curl -fsSL -o "$tmp/$f" "$url/$f" || { echo "La última release no está firmada (falta $f)." >&2; exit 1; }
+		done
+		firmada "$tmp" || exit 1
+		por=firma
+	else
+		echo "AVISO: no se comprueba ninguna firma; solo checksums.txt"
+		curl -fsSL -o "$tmp/checksums.txt" "$url/checksums.txt"
+		(cd "$tmp" && grep "$paquete" checksums.txt | sed "s/$paquete/pkg.tar.gz/" | sha256sum -c -)
+		por=checksums
+	fi
 	mkdir "$tmp/x" && tar -xzf "$tmp/pkg.tar.gz" -C "$tmp/x"
 	tag=$(cat "$tmp/x/VERSION")
+	# Lo que lee «updater volver» para decir cómo se comprobó (cmd/updater/github.go).
+	printf '{"por":"%s","sha256":"%s"}' "$por" "$(sha256sum "$tmp/pkg.tar.gz" | cut -d ' ' -f 1)" > "$tmp/x/verificada.json"
+	rm -rf "$srv/releases/$tag"
 	mv "$tmp/x" "$srv/releases/$tag"
 	ln -s "releases/$tag" "$srv/current"
-	rm -rf "$tmp"
 fi
 
 # service <nombre> <órdenes>: crea un servicio runit con su log y lo activa.
@@ -112,6 +155,7 @@ service gateway "set -a; . $srv/env/gateway.env; set +a
 exec $srv/current/bin/gateway"
 
 echo "== Arranque"
+mkdir -p "$HOME/.termux/boot"
 cat > "$HOME/.termux/boot/20-services" <<EOF
 #!$PREFIX/bin/sh
 # Arranca runit (PostgreSQL, updater y apps) tras el arranque del móvil.

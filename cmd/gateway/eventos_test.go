@@ -63,6 +63,12 @@ func TestTodosLosEventosDesdeElUltimo(t *testing.T) {
 	if strings.Contains(got, "vieja") || strings.Count(got, "Se reinició la wifi") != 1 || !strings.Contains(got, "Se reinició la wifi 2 veces") {
 		t.Fatalf("avisos:\n%s", got)
 	}
+	// Una versión rechazada sin instalarla no se cuenta como si no hubiera arrancado.
+	appendJSONL(t, g.deploysPath(), map[string]any{"time": t0.Add(5 * time.Minute), "event": "descartada", "tag": "v3b", "prev": "v3",
+		"detail": sinInstalar + " la release no está firmada"})
+	if got := ronda(6); !strings.Contains(got, "La versión v3b no se ha instalado; sigue v3.\nla release no está firmada") || strings.Contains(got, "arrancó") {
+		t.Fatalf("aviso de una versión rechazada:\n%s", got)
+	}
 	reinicio()
 	if got := ronda(6); got != "" {
 		t.Fatalf("tras el reinicio se repiten:\n%s", got)

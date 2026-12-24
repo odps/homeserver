@@ -450,6 +450,10 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 // Solo se llega a ver si la pasarela se para en medio.
 const errSinEnviar = "la pasarela se paró antes de enviarlo"
 
+// sinInstalar es como empieza el detalle de una versión que el updater ha rechazado
+// sin llegar a ponerla en marcha (aplaza, en cmd/updater/estado.go).
+const sinInstalar = "No se ha llegado a instalar:"
+
 // alertEvents lee los eventos nuevos del updater y de netwatch: todos los que
 // haya desde el último leído, por orden.
 func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, text string)) {
@@ -466,6 +470,8 @@ func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, tex
 			continue
 		}
 		switch {
+		case e.Event == "descartada" && c.Deploys.Failed && strings.HasPrefix(e.Detail, sinInstalar):
+			add("despliegue", fmt.Sprintf("La versión %s no se ha instalado; sigue %s.\n%s", e.Tag, orDash(e.Prev), truncateRunes(strings.TrimSpace(strings.TrimPrefix(e.Detail, sinInstalar)), 300)))
 		case e.Event == "descartada" && c.Deploys.Failed:
 			add("despliegue", fmt.Sprintf("Despliegue fallido: la versión %s no arrancó bien y se ha vuelto a %s.\n%s", e.Tag, orDash(e.Prev), truncateRunes(e.Detail, 300)))
 		case e.Event == "desplegada" && c.Deploys.OK:
