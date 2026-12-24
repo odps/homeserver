@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"time"
 )
 
 // sincronizar es (*os.File).Sync; los tests ponen el suyo.
@@ -43,4 +45,25 @@ func guardarFichero(path string, b []byte) error {
 		d.Close()
 	}
 	return nil
+}
+
+// reTemporal son los nombres que pone guardarFichero.
+var reTemporal = regexp.MustCompile(`\.\d+\.tmp$`)
+
+// limpiarTemporales borra lo que dejó a medias un guardarFichero si mataron el
+// proceso o se fue la luz: es una copia entera del fichero (cuentas, claves), y
+// seguiría ahí después de cambiarlas. Los recientes no se tocan: pueden ser de la
+// consola, que está escribiendo.
+func limpiarTemporales(now time.Time, dirs ...string) {
+	for _, d := range dirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !reTemporal.MatchString(e.Name()) {
+				continue
+			}
+			if i, err := e.Info(); err == nil && now.Sub(i.ModTime()) > 10*time.Minute {
+				os.Remove(filepath.Join(d, e.Name()))
+			}
+		}
+	}
 }

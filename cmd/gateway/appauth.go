@@ -19,6 +19,9 @@ import (
 
 const appCookie = "__Host-hs_app"
 
+// salidaCookie dice a Libros que en este navegador se ha pulsado «Salir» (appLogout).
+const salidaCookie = "hs_salida"
+
 // Cabeceras que la pasarela fija para las apps. Las que mande el cliente se
 // borran siempre: las apps solo escuchan en 127.0.0.1 y confían en ellas si
 // llevan la clave de la pasarela (proxykey.go), que se pone al reenviar.
@@ -306,6 +309,10 @@ func (g *gateway) appLogout(w http.ResponseWriter, r *http.Request) {
 		g.appSessions.revokeCookie(c.Value, g.clock())
 	}
 	http.SetCookie(w, &http.Cookie{Name: appCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	// Para Libros, que guarda en el navegador la biblioteca de la persona: al
+	// abrirse ve que se ha salido y la borra (app.js). No lleva ningún dato y la
+	// lee JavaScript, por eso no es HttpOnly.
+	http.SetCookie(w, &http.Cookie{Name: salidaCookie, Value: "1", Path: "/", MaxAge: int((365 * 24 * time.Hour).Seconds()), Secure: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, appBase(r, app)+"/_login", http.StatusSeeOther)
 }
 

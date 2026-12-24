@@ -196,6 +196,39 @@ func TestCuerpoQueNoLlega(t *testing.T) {
 	}
 }
 
+// Las rutas que suben ficheros tienen más tiempo aunque la app no sea de ficheros
+// grandes, y si aun así no llega se dice qué ha pasado.
+func TestPlazoDeSubida(t *testing.T) {
+	h := newHarness(t)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, err := io.ReadAll(r.Body); err == nil {
+			fmt.Fprintf(w, "leídos %d", len(b))
+		}
+	}))
+	defer app.Close()
+	h.g.plazos = &plazos{cuerpo: cuerpoCorto, respuesta: respuestaTope, subida: 5 * time.Second, escritura: time.Second}
+	h.g.apps["papeles"] = appSpec{Name: "papeles", Port: portOf(t, app), MaxUploadMB: 20}
+	tok, _ := h.g.tokens.create("t", "", []string{"papeles"}, 0)
+	for ruta, quiero := range map[string]string{"/doc/7/archivo": "leídos 2", "/doc/7": "504 Gateway Timeout"} {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(h.gw.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		fmt.Fprintf(conn, "POST /papeles%s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: 2\r\nConnection: close\r\n\r\na", ruta, tok)
+		// Se lee desde ya: escribir cuando el servidor ha cerrado puede perder la respuesta.
+		llega := make(chan []byte, 1)
+		go func() { b, _ := io.ReadAll(conn); llega <- b }()
+		time.Sleep(entreMedias)
+		fmt.Fprint(conn, "b")
+		b := <-llega
+		if !strings.Contains(string(b), quiero) || strings.Contains(quiero, "504") != strings.Contains(string(b), "La subida ha tardado demasiado") {
+			t.Errorf("%s: %q, quiero %q", ruta, b, quiero)
+		}
+	}
+}
+
 // Una conexión que cambia de protocolo (WebSocket) no se corta con el tope.
 func TestCambioDeProtocoloSinTope(t *testing.T) {
 	eco := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

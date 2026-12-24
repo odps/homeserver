@@ -90,6 +90,40 @@ func TestEstadoEnElDiscoAntesDeSustituir(t *testing.T) {
 	}
 }
 
+// Lo que quedó a medias al morir el proceso se borra al arrancar; lo reciente y lo
+// que no es de guardarFichero, no.
+func TestTemporalesViejosFuera(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claves.env")
+	var viejo string
+	sincroniza(t, func(f *os.File) error {
+		if viejo == "" {
+			viejo = f.Name()
+		}
+		return nil
+	})
+	if err := guardarFichero(path, []byte("A=1")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, age := range map[string]time.Duration{
+		viejo: time.Hour, path + ".77.tmp": time.Minute, path: time.Hour, filepath.Join(dir, "descarga.tmp"): time.Hour,
+	} {
+		if err := os.WriteFile(name, []byte("A=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(name, now.Add(-age), now.Add(-age))
+	}
+	limpiarTemporales(now, dir, filepath.Join(dir, "no-existe"))
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	for i := range left {
+		left[i] = filepath.Base(left[i])
+	}
+	if got := strings.Join(left, " "); got != "claves.env claves.env.77.tmp descarga.tmp" {
+		t.Fatalf("quedan: %s", got)
+	}
+}
+
 // Nadie escribe un fichero de estado por su cuenta.
 func TestSoloUnaFormaDeGuardar(t *testing.T) {
 	files, _ := filepath.Glob("*.go")

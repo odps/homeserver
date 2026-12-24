@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,17 +116,22 @@ func limiteCuerpo(a appSpec, method, p string) int64 {
 	if p == "/mcp" {
 		return 4 << 20
 	}
-	for _, u := range routes {
-		ok, _ := path.Match(u.path, p)
-		if u.method != method || !ok && !(strings.HasSuffix(u.path, "/") && strings.HasPrefix(p, u.path)) {
-			continue
-		}
-		if u.mb == 0 {
-			return own
-		}
-		return int64(u.mb) << 20
+	i := rutaDeSubida(routes, method, p)
+	if i < 0 {
+		return formLimit
 	}
-	return formLimit
+	if routes[i].mb == 0 {
+		return own
+	}
+	return int64(routes[i].mb) << 20
+}
+
+// rutaDeSubida es la posición en routes de la que corresponde; -1, ninguna.
+func rutaDeSubida(routes []uploadRoute, method, p string) int {
+	return slices.IndexFunc(routes, func(u uploadRoute) bool {
+		ok, _ := path.Match(u.path, p)
+		return u.method == method && (ok || strings.HasSuffix(u.path, "/") && strings.HasPrefix(p, u.path))
+	})
 }
 
 // limitarCuerpo pone el límite. Si el cliente ya dice que se pasa, contesta 413
@@ -495,11 +501,14 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := "/" + name
-	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, strings.TrimPrefix(r.URL.Path, prefix))) {
+	ruta := strings.TrimPrefix(r.URL.Path, prefix)
+	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, ruta)) {
 		return
 	}
 	if a.MaxUploadMB > largeUploadMB {
 		plazoDe(r).ampliar(g.limites().grande)
+	} else if rutaDeSubida(uploads[name], r.Method, ruta) >= 0 {
+		plazoDe(r).ampliar(g.limites().subida)
 	}
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
 	rp := &httputil.ReverseProxy{

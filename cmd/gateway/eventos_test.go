@@ -84,22 +84,32 @@ func TestTodosLosEventosDesdeElUltimo(t *testing.T) {
 		t.Fatalf("corte de varias rondas:\n%s", got)
 	}
 
+	// Un corte que nunca se dio por recuperado (el móvil se reinició a la mitad) no
+	// suma sus reinicios al siguiente.
+	red(13*time.Minute+10*time.Second, "wifi_reiniciada", 0)
+	red(13*time.Minute+20*time.Second, "wifi_reiniciada", 0)
+	red(23*time.Minute, "wifi_reiniciada", 0)
+	red(24*time.Minute, "recuperada", 300)
+	if got := ronda(25); !strings.Contains(got, "sin red 5 min") || !strings.Contains(got, "Se reinició la wifi 1 vez.") {
+		t.Fatalf("corte tras otro sin acabar:\n%s", got)
+	}
+
 	// Lo que se rota sin haberlo leído todavía, tampoco se pierde.
-	deploy(14*time.Minute, "desplegada", "v4")
+	deploy(26*time.Minute, "desplegada", "v4")
 	os.Rename(g.deploysPath(), g.deploysPath()+".1")
-	deploy(15*time.Minute, "desplegada", "v5")
-	if got := ronda(16); !strings.Contains(got, "v4") || !strings.Contains(got, "v5") || strings.Contains(got, "v3") {
+	deploy(27*time.Minute, "desplegada", "v5")
+	if got := ronda(28); !strings.Contains(got, "v4") || !strings.Contains(got, "v5") || strings.Contains(got, "v3") {
 		t.Fatalf("tras rotar:\n%s", got)
 	}
 	// Con los avisos apagados no se guardan para cuando se enciendan.
 	c.Enabled = false
 	g.alerts.saveConfig(c)
-	deploy(17*time.Minute, "descartada", "v6")
-	deploy(18*time.Minute, "descartada", "v7")
-	ronda(19)
+	deploy(29*time.Minute, "descartada", "v6")
+	deploy(30*time.Minute, "descartada", "v7")
+	ronda(31)
 	c.Enabled = true
 	g.alerts.saveConfig(c)
-	if got := ronda(20); got != "" {
+	if got := ronda(32); got != "" {
 		t.Fatalf("al encenderlos salen los viejos:\n%s", got)
 	}
 }

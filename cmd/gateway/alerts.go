@@ -482,10 +482,11 @@ func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, tex
 		}
 		red = append(red, e)
 	}
-	restarts, leido := 0, s.NetAt
+	var restarts []time.Time
+	leido := s.NetAt
 	for _, e := range slices.Backward(red) {
 		if e.Event == "wifi_reiniciada" {
-			restarts++
+			restarts = append(restarts, e.Time)
 		}
 		if !e.Time.After(leido) {
 			continue
@@ -494,9 +495,17 @@ func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, tex
 		if e.Event != "recuperada" {
 			continue
 		}
-		n := restarts
-		restarts = 0
+		// Solo los de este corte: si el móvil se reinicia sin red, netwatch olvida
+		// el corte y sus reinicios se quedan sin «recuperada».
 		secs, _ := e.Detail["corte_s"].(float64)
+		inicio := e.Time.Add(-time.Duration(secs)*time.Second - 2*time.Second) // corte_s va redondeado
+		n := 0
+		for _, t := range restarts {
+			if !t.Before(inicio) {
+				n++
+			}
+		}
+		restarts = nil
 		if !c.Enabled || !c.Network.On || secs < float64(c.Network.MinMinutes*60) {
 			continue
 		}

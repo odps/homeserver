@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,8 +123,15 @@ func TestPaginaDeCuenta(t *testing.T) {
 	}
 	req, _ := http.NewRequest("POST", h.gw.URL+"/hola/_logout", nil)
 	req.Header.Set("Origin", h.gw.URL)
-	if resp, _ := c.Do(req); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/hola/_login" {
+	resp, _ = c.Do(req)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/hola/_login" {
 		t.Fatalf("salir: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// Libros lo lee en el navegador (app.js) para borrar la copia de quien sale.
+	if !slices.ContainsFunc(resp.Cookies(), func(c *http.Cookie) bool {
+		return c.Name == salidaCookie && c.Path == "/" && !c.HttpOnly && c.MaxAge > 0
+	}) {
+		t.Errorf("salir no lo deja dicho: %v", resp.Cookies())
 	}
 	if n := len(h.g.appSessions.list(time.Now())); n != 0 {
 		t.Fatalf("tras salir quedan %d sesiones", n)

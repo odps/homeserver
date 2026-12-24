@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
+	"os"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,6 +23,7 @@ import (
 type plazos struct {
 	cuerpo      time.Duration // leer el cuerpo en el puerto normal
 	respuesta   time.Duration // responder en el puerto normal
+	subida      time.Duration // las dos cosas en las rutas que suben ficheros (uploads)
 	grande      time.Duration // las dos cosas en las apps con más de 32 MB de max_upload_mb
 	sitioCuerpo time.Duration // leer el cuerpo en el puerto propio de una app
 	sitio       time.Duration // responder en él y en su MCP (la IA tarda minutos)
@@ -31,6 +35,7 @@ type plazos struct {
 var plazosNormales = plazos{
 	cuerpo:      time.Minute,
 	respuesta:   2 * time.Minute,
+	subida:      10 * time.Minute, // 20 MB a 300 kbit/s: datos móviles con mala cobertura
 	grande:      30 * time.Minute,
 	sitioCuerpo: 10 * time.Minute,
 	sitio:       10 * time.Minute,
@@ -57,7 +62,7 @@ var (
 type plazoKey struct{}
 
 // plazo son los plazos de una petición en curso. Solo lo usa la goroutine que
-// la atiende.
+// la atiende, salvo lento: el cuerpo lo lee el transporte, en otra.
 type plazo struct {
 	rc        *http.ResponseController
 	conCuerpo bool
@@ -66,6 +71,7 @@ type plazo struct {
 	escritura time.Duration
 	parada    context.Context // se cierra al parar la pasarela; puede ser nil
 	flujo     bool
+	lento     atomic.Bool // venció el plazo de leer el cuerpo
 	soltar    func() bool // deja de vigilar la parada
 }
 
@@ -86,6 +92,9 @@ func (g *gateway) conPlazos(elige func(plazos) (cuerpo, respuesta time.Duration)
 		}
 		defer p.terminar()
 		p.conexion(cuerpo, respuesta)
+		if p.conCuerpo {
+			r.Body = &cuerpoConPlazo{r.Body, p}
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, plazoKey{}, p)))
 	})
 }
@@ -106,14 +115,30 @@ func (p *plazo) conexion(cuerpo, respuesta time.Duration) {
 	p.rc.SetWriteDeadline(now.Add(respuesta + margenEscritura))
 }
 
+// cuerpoConPlazo apunta si el cuerpo no ha llegado a tiempo, para poder decirlo:
+// al que reenvía solo le queda un «context canceled».
+type cuerpoConPlazo struct {
+	io.ReadCloser
+	p *plazo
+}
+
+func (c *cuerpoConPlazo) Read(b []byte) (int, error) {
+	n, err := c.ReadCloser.Read(b)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.p.lento.Store(true)
+	}
+	return n, err
+}
+
 // ampliar da más tiempo a la petición, desde ahora. Hay que llamarla antes de
 // leer el cuerpo.
 func (p *plazo) ampliar(d time.Duration) {
 	if p == nil || !p.tope.Stop() {
 		return
 	}
-	p.tope.Reset(d)
-	p.conexion(d, d)
+	// El tope, algo después: si lo que falta es el cuerpo, que se diga eso.
+	p.tope.Reset(d + margenEscritura)
+	p.conexion(d, d+margenEscritura)
 }
 
 // abrirFlujo quita el tope: la respuesta dura lo que quieran la app y el
@@ -167,9 +192,15 @@ func esFlujo(resp *http.Response) bool {
 }
 
 // appNoResponde contesta cuando la app falla (502), pasa del tope (504) o lo que
-// se le manda pasa del límite (413).
+// se le manda pasa del límite (413) o no llega a tiempo (504; no 408, que algunos
+// navegadores repiten solos).
 func (g *gateway) appNoResponde(name string) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, r *http.Request, err error) {
+		if p := plazoDe(r); p != nil && p.lento.Load() {
+			g.log.Warn("subida demasiado lenta", "app", name)
+			http.Error(w, "La subida ha tardado demasiado y no se ha guardado. Prueba con una conexión mejor o con menos archivos a la vez.", http.StatusGatewayTimeout)
+			return
+		}
 		if errors.Is(context.Cause(r.Context()), errPlazo) {
 			g.log.Error("la app tarda demasiado", "app", name)
 			http.Error(w, "la app tarda demasiado", http.StatusGatewayTimeout)
