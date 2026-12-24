@@ -38,7 +38,7 @@ func setup(env *app.Env, box *seal.Box) error {
 	if assistant == "" {
 		assistant = "http://127.0.0.1:8103"
 	}
-	svc := &service{store: store{env.DB, box}, fetch: newFetcher(false), log: env.Log, summarizer: assistantSummarizer(assistant),
+	svc := &service{store: newStore(env.DB, box), fetch: newFetcher(false), log: env.Log, summarizer: assistantSummarizer(assistant),
 		redditPause: 8 * time.Second}
 	go svc.run(context.Background())
 	(&web{svc: svc}).routes(env.Mux)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +25,7 @@ type fetcher struct {
 	http      *http.Client
 	userAgent string
 	allowHTTP bool // solo en los tests: servidores locales por HTTP
+	clock     func() time.Time
 }
 
 func newFetcher(allowPrivate bool) *fetcher {
@@ -38,7 +41,7 @@ func newFetcher(allowPrivate bool) *fetcher {
 			return nil
 		}
 	}
-	f := &fetcher{userAgent: "homeserver-noticias/1.0 (lector RSS personal)", allowHTTP: allowPrivate}
+	f := &fetcher{userAgent: "homeserver-noticias/1.0 (lector RSS personal)", allowHTTP: allowPrivate, clock: time.Now}
 	f.http = &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
@@ -121,29 +124,115 @@ type atomEntry struct {
 	Updated   string `xml:"updated"`
 }
 
-func (f *fetcher) fetch(ctx context.Context, feedURL string) (parsedFeed, error) {
+// Cuánto se espera para volver a un feed.
+const (
+	// maxFresh: hasta cuándo se cree a un Cache-Control. Más no: hay servidores
+	// que ponen días a todos sus ficheros, también al feed.
+	maxFresh = time.Hour
+	// maxRetry: lo mismo con Retry-After.
+	maxRetry = 6 * time.Hour
+	// busyRetry: tras un 429 que no dice cuánto. Algo menos que lo que hay entre
+	// recogidas: la siguiente lo vuelve a intentar.
+	busyRetry = 25 * time.Minute
+)
+
+// reading es lo que contesta el servidor de un feed.
+type reading struct {
+	parsedFeed
+	Unchanged      bool // no ha cambiado desde la lectura de ETag y Modified
+	ETag, Modified string
+	// Wait es lo que hay que esperar para volver, vaya bien (Cache-Control) o
+	// mal (Retry-After).
+	Wait time.Duration
+}
+
+// fetch descarga y lee un feed entero.
+func (f *fetcher) fetch(ctx context.Context, feedURL string) (reading, error) {
+	return f.fetchIfChanged(ctx, feedURL, "", "")
+}
+
+// fetchIfChanged lo descarga solo si ha cambiado desde la lectura que dio ese
+// etag y esa fecha (vacíos: entero).
+func (f *fetcher) fetchIfChanged(ctx context.Context, feedURL, etag, modified string) (reading, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", feedURL, nil)
 	if err != nil {
-		return parsedFeed{}, err
+		return reading{}, err
 	}
 	req.Header.Set("User-Agent", f.userAgent)
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if modified != "" {
+		req.Header.Set("If-Modified-Since", modified)
+	}
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return parsedFeed{}, err
+		return reading{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return parsedFeed{}, userErrorf("respondió con un error (%d)", resp.StatusCode)
+	now := f.clock()
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotModified && etag+modified != "":
+		return reading{Unchanged: true, Wait: freshFor(resp.Header)}, nil
+	default:
+		return reading{Wait: retryAfter(resp, now)}, userErrorf("respondió con un error (%d)", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return parsedFeed{}, err
+		return reading{}, err
 	}
-	if t := strings.TrimSpace(string(data)); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
-		return parseJSONFeed(feedURL, data, time.Now())
+	r := reading{ETag: resp.Header.Get("ETag"), Modified: resp.Header.Get("Last-Modified"), Wait: freshFor(resp.Header)}
+	if t := bytes.TrimSpace(data); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+		r.parsedFeed, err = parseJSONFeed(feedURL, data, now)
+	} else {
+		r.parsedFeed, err = parseFeed(data, now)
 	}
-	return parseFeed(data, time.Now())
+	if err != nil {
+		return reading{}, err
+	}
+	return r, nil
+}
+
+// freshFor es cuánto dice el servidor que vale lo que ha contestado (max-age,
+// menos lo que ya llevaba en una caché intermedia).
+func freshFor(h http.Header) time.Duration {
+	age := 0
+	for _, d := range strings.Split(strings.Join(h.Values("Cache-Control"), ","), ",") {
+		k, v, _ := strings.Cut(strings.ToLower(strings.TrimSpace(d)), "=")
+		switch k {
+		case "no-cache", "no-store":
+			return 0
+		case "max-age":
+			age, _ = strconv.Atoi(strings.Trim(v, `"`))
+		}
+	}
+	old, _ := strconv.Atoi(h.Get("Age"))
+	return seconds(age-old, maxFresh)
+}
+
+// retryAfter es cuánto pide esperar un servidor que no quiere más peticiones.
+func retryAfter(resp *http.Response, now time.Time) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable {
+		return 0
+	}
+	v := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if n, err := strconv.Atoi(v); err == nil {
+		return seconds(n, maxRetry)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return min(max(t.Sub(now), 0), maxRetry)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return busyRetry
+	}
+	return 0
+}
+
+// seconds pasa n segundos a una duración entre 0 y limit (sin desbordar).
+func seconds(n int, limit time.Duration) time.Duration {
+	return time.Duration(min(max(n, 0), int(limit/time.Second))) * time.Second
 }
 
 // parseJSONFeed entiende las dos fuentes de redes que no dan RSS: los enlaces
@@ -191,7 +280,7 @@ func parseJSONFeed(feedURL string, data []byte, now time.Time) (parsedFeed, erro
 }
 
 func newDecoder(data []byte) *xml.Decoder {
-	d := xml.NewDecoder(strings.NewReader(string(data)))
+	d := xml.NewDecoder(bytes.NewReader(data))
 	d.Strict = false
 	// Sin AutoClose: en HTML <link> no tiene contenido y en RSS es el enlace.
 	d.Entity = xml.HTMLEntity

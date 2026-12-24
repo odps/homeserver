@@ -10,13 +10,29 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"homeserver/platform/app"
 )
 
-// Tareas programadas: leer los feeds cada 30 minutos y preparar el digest de
-// cada cuenta a su hora (con el resumen del asistente, si lo quiere).
+// Tareas programadas: leer los feeds cada 30 minutos (de noche, solo si hace
+// falta para el digest de alguien) y preparar el digest de cada cuenta a su
+// hora (con el resumen del asistente, si lo quiere).
+
+const (
+	collectEvery = 30 * time.Minute
+	// nightFrom y nightTo: entre estas horas de Madrid no se lee nada.
+	nightFrom, nightTo = "00:30", "05:30"
+	// nightLead: de noche se vuelve a leer desde este rato antes de la hora de
+	// cada digest. Caben dos recogidas, por si en una falla algún feed.
+	nightLead = time.Hour
+	// staleAfter: con lo leído hace más de esto no se prepara un digest.
+	staleAfter = collectEvery + 15*time.Minute
+	// fullEvery: cada cuánto se descarga un feed entero aunque el servidor diga
+	// que no ha cambiado, por si alguno contesta eso siempre.
+	fullEvery = 24 * time.Hour
+)
 
 type service struct {
 	store       store
@@ -26,19 +42,31 @@ type service struct {
 	redditPause time.Duration                                            // entre subforos
 	mu          sync.Mutex                                               // una recogida a la vez
 	bg          sync.WaitGroup                                           // recogidas lanzadas tras un cambio
+	last        atomic.Int64                                             // cuándo acabó la última recogida completa (Unix)
 }
 
-// collectSoon recoge en segundo plano tras cambiar los intereses o feeds.
+func (s *service) now() time.Time { return s.fetch.clock() }
+
+// which es qué feeds lee una recogida.
+type which int
+
+const (
+	readAll which = iota // todos (menos los que han pedido esperar)
+	readDue              // los que, por su Cache-Control, pueden haber cambiado
+	readNew              // los que aún no se han leído nunca
+)
+
+// collectSoon lee en segundo plano los feeds que trae un cambio de intereses.
 func (s *service) collectSoon(ctx context.Context) {
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
-		s.collect(context.WithoutCancel(ctx))
+		s.collect(context.WithoutCancel(ctx), readNew)
 	}()
 }
 
-// collect lee todos los feeds (de 4 en 4) y guarda lo nuevo.
-func (s *service) collect(ctx context.Context) {
+// collect lee los feeds (de 4 en 4) y guarda lo nuevo.
+func (s *service) collect(ctx context.Context, w which) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	urls, err := s.store.feedURLs(ctx)
@@ -64,21 +92,28 @@ func (s *service) collect(ctx context.Context) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			s.collectOne(ctx, u)
+			s.collectOne(ctx, u, w)
 		}()
 	}
 	wg.Wait()
-	for i, u := range reddit {
-		if i > 0 {
+	asked := false
+	for _, u := range reddit {
+		if asked {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(s.redditPause):
 			}
 		}
-		s.collectOne(ctx, u)
+		asked = s.collectOne(ctx, u, w)
 	}
-	if err := s.store.prune(ctx); err != nil {
+	if ctx.Err() != nil {
+		return
+	}
+	if w != readNew {
+		s.last.Store(s.now().Unix())
+	}
+	if err := s.store.prune(ctx, s.now()); err != nil {
 		s.log.Warn("limpiar noticias", "err", err)
 	}
 	if err := s.store.dropOtherFeeds(ctx, urls); err != nil {
@@ -102,15 +137,66 @@ func feedLabel(u string) string {
 	return "elegido por alguien"
 }
 
-func (s *service) collectOne(ctx context.Context, u string) {
+// collectOne lee un feed si le toca y dice si ha preguntado al servidor.
+func (s *service) collectOne(ctx context.Context, u string, w which) bool {
+	st, now := s.store.feedState(ctx, u), s.now()
+	// En una red hace falta la lista: si no está en memoria (la app acaba de
+	// arrancar), se pide entera aunque no haya cambiado.
+	noList := ranked(u) && st.topAt.IsZero()
+	switch {
+	case ctx.Err() != nil, w == readNew && !st.ok.IsZero(), st.Error != "" && now.Before(st.Next):
+		return false
+	case w == readDue && st.Error == "" && !noList && now.Add(5*time.Minute).Before(st.Next): // margen: las recogidas no son puntuales
+		s.unchanged(ctx, u, now)
+		return false
+	}
+	etag, modified := st.ETag, st.Modified
+	if noList || now.Sub(st.Full) >= fullEvery {
+		etag, modified = "", ""
+	}
 	fctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	f, err := s.fetch.fetch(fctx, u)
-	s.store.feedChecked(ctx, u, f.Title, err)
-	if err != nil {
-		s.log.Warn("leer feed", "feed", feedLabel(u), "motivo", feedProblem(err))
+	f, err := s.fetch.fetchIfChanged(fctx, u, etag, modified)
+	if err != nil && ctx.Err() != nil {
+		return true // se ha ido quien lo pidió: del feed no dice nada
+	}
+	now = s.now()
+	d := st.feedData
+	d.Title, d.Error, d.Next = f.Title, "", time.Time{}
+	if f.Wait > 0 {
+		d.Next = now.Add(f.Wait)
+	}
+	switch {
+	case err != nil:
+		d.Error = feedProblem(err)
+		s.log.Warn("leer feed", "feed", feedLabel(u), "motivo", d.Error)
+	case f.Unchanged:
+		s.unchanged(ctx, u, now)
+	default:
+		// El ETag solo vale si lo que lo acompañaba está guardado.
+		if err := s.store.saveItems(ctx, u, s.label(u, f, now), now); err != nil {
+			s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
+		} else {
+			d.ETag, d.Modified, d.Full = f.ETag, f.Modified, now
+		}
+	}
+	s.store.feedChecked(ctx, u, d, now)
+	return true
+}
+
+// unchanged apunta que un feed sigue igual: en una red, su lista vale ahora.
+func (s *service) unchanged(ctx context.Context, u string, now time.Time) {
+	if !ranked(u) {
 		return
 	}
+	if err := s.store.sameTop(ctx, u, now); err != nil {
+		s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
+	}
+}
+
+// label pone a las noticias de un feed el medio que falte y, en las redes, el
+// puesto como fecha.
+func (s *service) label(u string, f reading, now time.Time) []feedItem {
 	source := f.Title
 	if g, ok := generalByURL(u); ok {
 		source, _, _ = strings.Cut(g.Name, " · ") // «El País · Internacional» cuenta como El País
@@ -118,7 +204,6 @@ func (s *service) collectOne(ctx context.Context, u string) {
 	if strings.HasPrefix(u, redditRoot+"/r/") {
 		source = "r/" + strings.SplitN(strings.TrimPrefix(u, redditRoot+"/r/"), "/", 2)[0]
 	}
-	now := time.Now()
 	for i := range f.Items {
 		if f.Items[i].Source == "" {
 			f.Items[i].Source = source
@@ -127,9 +212,7 @@ func (s *service) collectOne(ctx context.Context, u string) {
 			f.Items[i].Published = now.Add(-time.Duration(i) * time.Second)
 		}
 	}
-	if _, err := s.store.saveItems(ctx, u, f.Items); err != nil {
-		s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
-	}
+	return f.Items
 }
 
 // prepare hace (o rehace) el digest de hoy de una cuenta.
@@ -168,39 +251,85 @@ func (s *service) today(ctx context.Context, user string, now time.Time) (digest
 // run recoge al arrancar y cada 30 minutos; cada 5 minutos mira a quién le
 // toca su digest.
 func (s *service) run(ctx context.Context) {
-	s.collect(ctx)
-	collectTick := time.NewTicker(30 * time.Minute)
+	s.scheduled(ctx)
+	collectTick := time.NewTicker(collectEvery)
 	digestTick := time.NewTicker(5 * time.Minute)
 	defer collectTick.Stop()
 	defer digestTick.Stop()
 	for {
-		s.dueDigests(ctx, time.Now())
+		s.dueDigests(ctx, s.now())
 		select {
 		case <-ctx.Done():
 			return
 		case <-collectTick.C:
-			s.collect(ctx)
+			s.scheduled(ctx)
 		case <-digestTick.C:
 		}
 	}
 }
 
-func (s *service) dueDigests(ctx context.Context, now time.Time) {
-	users, err := s.store.users(ctx)
-	if err != nil {
+// scheduled es la recogida que toca cada media hora. De noche solo se hace si
+// se acerca la hora del digest de alguien, y la última antes de un digest mira
+// todos los feeds.
+func (s *service) scheduled(ctx context.Context) {
+	hm := s.now().In(madrid).Format("15:04")
+	hours, empty, err := s.store.digestHours(ctx)
+	if err != nil { // sin saber las horas, mejor leer de más
+		s.log.Warn("horas de los digest", "err", err)
+	}
+	if hm >= nightFrom && hm < nightTo && err == nil && !empty && !soon(hours, hm, nightLead) {
 		return
 	}
-	local := now.In(madrid)
-	day := local.Format("2006-01-02")
-	for _, u := range users {
-		p, err := s.store.prefs(ctx, u)
-		if err != nil || local.Format("15:04") < p.DigestAt {
+	w := readDue
+	if soon(hours, hm, collectEvery) {
+		w = readAll
+	}
+	s.collect(ctx, w)
+}
+
+// soon dice si alguna de las horas (07:00) llega en ese plazo desde now.
+func soon(hours []string, now string, within time.Duration) bool {
+	from, err := time.Parse("15:04", now)
+	if err != nil {
+		return false
+	}
+	for _, h := range hours {
+		t, err := time.Parse("15:04", h)
+		if err != nil {
 			continue
 		}
-		if d, err := s.store.digest(ctx, u, day); err == nil && d.Created.In(madrid).Format("15:04") >= p.DigestAt {
-			continue // ya está el de hoy (preparado a su hora o después)
+		if t.Before(from) { // ya es la de mañana
+			t = t.Add(24 * time.Hour)
 		}
-		if _, err := s.prepare(ctx, u, now); err != nil {
+		if t.Sub(from) <= within {
+			return true
+		}
+	}
+	return false
+}
+
+// dueDigests prepara los digest a los que les ha llegado la hora. Si lo leído
+// es viejo (la app acaba de arrancar, o se ha pasado la noche sin leer) lee
+// antes los feeds.
+func (s *service) dueDigests(ctx context.Context, now time.Time) {
+	local := now.In(madrid)
+	day, hm := local.Format("2006-01-02"), local.Format("15:04")
+	times, err := s.store.digestTimes(ctx, day)
+	if err != nil {
+		s.log.Warn("horas de los digest", "err", err)
+		return
+	}
+	fresh := false // ya se ha leído para esta tanda, haya ido bien o no
+	for _, t := range times {
+		// Si el de hoy se preparó a su hora o después, ya está.
+		if hm < t.At || t.Created != nil && t.Created.In(madrid).Format("15:04") >= t.At {
+			continue
+		}
+		if !fresh && now.Sub(time.Unix(s.last.Load(), 0)) > staleAfter {
+			fresh = true
+			s.collect(ctx, readAll)
+		}
+		if _, err := s.prepare(ctx, t.User, now); err != nil {
 			s.log.Warn("preparar digest", "err", err)
 		} else {
 			s.log.Info("digest preparado", "dia", day)

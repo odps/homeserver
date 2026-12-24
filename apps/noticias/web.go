@@ -94,11 +94,7 @@ type web struct {
 
 func (w *web) routes(mux *http.ServeMux) {
 	static, _ := fs.Sub(webFS, "web/static")
-	files := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(rw, r)
-	})))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.home))
 	mux.HandleFunc("GET /dia/{dia}", w.user(w.day))
 	mux.HandleFunc("GET /dias", w.user(w.daysPage))
@@ -319,7 +315,7 @@ func (w *web) deleteFeed(rw http.ResponseWriter, r *http.Request, who app.Identi
 func (w *web) rebuild(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
-	w.svc.collect(ctx)
+	w.svc.collect(ctx, readAll)
 	if _, err := w.svc.prepare(ctx, who.User, time.Now()); err != nil {
 		http.Error(rw, w.msg("rehacer", err), http.StatusInternalServerError)
 		return

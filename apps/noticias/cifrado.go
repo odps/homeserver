@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -45,10 +46,20 @@ func feedKey(box *seal.Box, url string) int64 { return box.Token("feed-url", url
 
 const sealFeedState = "noticias/feeds"
 
-// feedData es lo cifrado del estado de un feed.
+// feedData es lo cifrado del estado de un feed. Una versión anterior de la app
+// no conoce los campos de después de Error: los ignora y, al escribir, los
+// quita, y entonces la siguiente lectura es completa.
 type feedData struct {
 	Title string `json:"title,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ETag y Modified son lo que dio el servidor con la última lectura completa
+	// (Full), para que la próxima vez conteste solo si ha cambiado.
+	ETag     string    `json:"etag,omitempty"`
+	Modified string    `json:"modified,omitempty"`
+	Full     time.Time `json:"full,omitzero"`
+	// Next es hasta cuándo no hay que volver: si la lectura fue bien, porque el
+	// feed no habrá cambiado; si falló, porque el servidor lo ha pedido.
+	Next time.Time `json:"next,omitzero"`
 }
 
 // sealFeedKeys pasa items y feeds de la URL a su huella (paso 005).

@@ -27,7 +27,7 @@ func TestAISummaryOffForNewAccounts(t *testing.T) {
 		calls.Add(1)
 		return "Resumen.", nil
 	}
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 
 	// Una cuenta sin fila y la misma recién dada de alta: sin IA.
 	if p, err := st.prefs(ctx, "nueva"); err != nil || p.AISummary {
@@ -87,11 +87,11 @@ func TestLogsWithoutPersonalData(t *testing.T) {
 	if err := h.svc.store.savePrefs(ctx, "ana", p); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 	h.svc.dueDigests(ctx, time.Now())
 	// Con el servidor de noticias caído, el error de net/http lleva la URL.
 	h.news.Close()
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 
 	out := buf.String()
 	for _, want := range []string{"leer feed", "feed=búsqueda", "feed=subforo", "feed=\"elegido por alguien\"", "feed=a ", "digest preparado", "resumen del día"} {

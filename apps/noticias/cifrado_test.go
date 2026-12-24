@@ -68,7 +68,7 @@ func TestSealExistingData(t *testing.T) {
 	if err := db.MigrateSteps(ctx, pool, schema, migrations, "migrations", steps(box)); err != nil {
 		t.Fatal(err)
 	}
-	st := store{pool, box}
+	st := newStore(pool, box)
 	topics, err := st.topics(ctx, "ana")
 	if err != nil || len(topics) != 3 || topics[0].Name != "Salud mental" || topics[0].Query != "ansiedad terapia" ||
 		len(topics[0].Feeds) != 1 || topics[0].Feeds[0].URL != "https://mi.blog/privado.xml" || topics[2].Name != "golang" {
@@ -107,12 +107,12 @@ func TestSealExistingData(t *testing.T) {
 	if err != nil || states["https://mi.blog/privado.xml"].Title != "Mi blog privado" || !strings.Contains(states[q].Error, "timeout") {
 		t.Fatalf("estado de los feeds: %+v %v", states, err)
 	}
-	st.feedChecked(ctx, "https://mi.blog/privado.xml", "", nil)
+	st.feedChecked(ctx, "https://mi.blog/privado.xml", feedData{ETag: `"canario-etag"`}, time.Now())
 	if states, _ := st.feedStates(ctx, []string{"https://mi.blog/privado.xml"}); states["https://mi.blog/privado.xml"].Title != "Mi blog privado" {
 		t.Fatalf("pierde el título: %+v", states)
 	}
 	noPlain(t, pool, "items", "ansiedad", "viejo.es")
-	noPlain(t, pool, "feeds", "ansiedad", "mi.blog", "Mi blog")
+	noPlain(t, pool, "feeds", "ansiedad", "mi.blog", "Mi blog", "canario-etag")
 	// Lo de feeds que ya no lee nadie se borra.
 	if err := st.dropOtherFeeds(ctx, urls); err != nil {
 		t.Fatal(err)

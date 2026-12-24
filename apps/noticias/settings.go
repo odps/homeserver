@@ -88,13 +88,16 @@ func (s *service) addFeed(ctx context.Context, user string, topicID int64, raw s
 	if err != nil {
 		return "", userErrorf("no se ha podido leer el feed: %s", feedProblem(err))
 	}
-	s.store.feedChecked(ctx, u, f.Title, nil)
+	// Sin ETag: esto va fuera de la recogida y, si coincide con una, puede borrar
+	// estas noticias por no ser aún de nadie. La siguiente lo lee entero.
+	now := s.now()
+	s.store.feedChecked(ctx, u, feedData{Title: f.Title}, now)
 	for i := range f.Items {
 		if f.Items[i].Source == "" {
 			f.Items[i].Source = f.Title
 		}
 	}
-	s.store.saveItems(ctx, u, f.Items)
+	s.store.saveItems(ctx, u, f.Items, now)
 	return f.Title, s.store.addOwnFeed(ctx, user, topicID, u)
 }
 

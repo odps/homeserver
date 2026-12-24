@@ -137,7 +137,7 @@ func newHarness(t *testing.T) *harness {
 	if _, err := pool.Exec(context.Background(), `INSERT INTO prefs (username) VALUES ('ana')`); err != nil {
 		t.Fatal(err)
 	}
-	svc := &service{store: store{pool, box}, fetch: newFetcher(true), log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := &service{store: newStore(pool, box), fetch: newFetcher(true), log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		summarizer: func(ctx context.Context, prompt string) (string, error) {
 			if !strings.Contains(prompt, "vivienda") {
 				return "", fmt.Errorf("prompt sin noticias: %s", prompt)
@@ -198,7 +198,7 @@ func TestDigestFlow(t *testing.T) {
 		t.Fatalf("feed que no existe: %d", resp.StatusCode)
 	}
 
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 	_, body := h.do(t, "GET", "/", nil)
 	for _, want := range []string{"Buenos días, Ana", "Hoy destaca el plan de vivienda.", "Lo más importante", "Sánchez anuncia", "3 medios",
 		"Lluvias torrenciales", "Programación", "Sale Go 1.27 con mejoras", "Blog Go", "Novedades de mi hobby", `href="https://a.es/vivienda"`} {
@@ -253,7 +253,7 @@ func TestDueDigests(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.svc.store.ensureUser(ctx, "ana")
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 	// A las 06:00 de Madrid aún no toca (por defecto a las 07:00); a las 07:05, sí.
 	day := time.Now().In(madrid)
 	early := time.Date(day.Year(), day.Month(), day.Day(), 6, 0, 0, 0, madrid)
@@ -297,7 +297,7 @@ func TestSectionsOrder(t *testing.T) {
 	h.svc.redditPause = 0
 	h.do(t, "POST", "/temas", url.Values{"name": {"Programación"}, "query": {"golang"}})
 	h.do(t, "POST", "/ajustes", url.Values{"part": {"secciones"}, "world": {"1"}, "preset_tecnologia": {"1"}, "preset_hackernews": {"1"}, "reddit": {"golang"}})
-	h.svc.collect(ctx)
+	h.svc.collect(ctx, readAll)
 	d, err := h.svc.prepare(ctx, "ana", time.Now())
 	if err != nil {
 		t.Fatal(err)

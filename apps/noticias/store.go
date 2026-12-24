@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,11 @@ import (
 type store struct {
 	db  *pgxpool.Pool
 	box *seal.Box
+	mem *memory
+}
+
+func newStore(db *pgxpool.Pool, box *seal.Box) store {
+	return store{db: db, box: box, mem: &memory{feeds: map[int64]*feedMem{}}}
 }
 
 var (
@@ -36,46 +42,45 @@ type item struct {
 	Published time.Time `json:"publicada"`
 }
 
-// saveItems guarda las noticias nuevas de un feed y devuelve cuántas eran
-// nuevas. En los feeds por orden de la red (ranked) la fecha es la posición
-// en la última lectura: se actualiza también en las que ya estaban.
-func (s store) saveItems(ctx context.Context, feed string, items []feedItem) (int, error) {
-	n := 0
-	conflict := "DO NOTHING"
-	if ranked(feed) {
-		conflict = "DO UPDATE SET published = excluded.published, title = excluded.title, summary = excluded.summary"
+// maxLink es lo que admite el índice de PostgreSQL para un enlace (2704 bytes
+// menos lo que ocupa el resto de la entrada).
+const maxLink = 2600
+
+// saveItems guarda las noticias nuevas de un feed. Las que prune borraría al
+// acabar ni entran: los feeds lentos traen decenas de hace meses, que se
+// insertaban y se borraban en cada recogida.
+func (s store) saveItems(ctx context.Context, feed string, items []feedItem, now time.Time) error {
+	fresh := make([]feedItem, 0, len(items))
+	for _, it := range items {
+		// Van todas en una consulta: una imposible de guardar no puede dejar
+		// fuera a las demás.
+		if it.Published.Before(now.Add(-keepItems)) || len(it.Link) > maxLink || strings.ContainsRune(it.Source+it.Link+it.Title+it.Summary, 0) {
+			continue
+		}
+		fresh = append(fresh, it)
 	}
 	key := feedKey(s.box, feed)
-	for _, it := range items {
-		tag, err := s.db.Exec(ctx, `INSERT INTO items (feed_key, source, link, title, summary, published)
-			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (feed_key, link) `+conflict, key, it.Source, it.Link, it.Title, it.Summary, it.Published)
-		if err != nil {
-			return n, err
-		}
-		n += int(tag.RowsAffected())
+	if ranked(feed) {
+		return s.saveTop(ctx, key, fresh, now)
 	}
-	return n, nil
+	return s.insertNew(ctx, key, fresh)
 }
 
-func (s store) feedChecked(ctx context.Context, url, title string, err error) {
-	msg := ""
-	if err != nil {
-		msg = feedProblem(err)
+// insertNew añade de una vez las noticias que no estaban. Las que ya están ni
+// se intentan (NOT EXISTS): cada intento gastaba un número de la secuencia, que
+// también se escribe.
+func (s store) insertNew(ctx context.Context, key int64, items []feedItem) error {
+	if len(items) == 0 {
+		return nil
 	}
-	key := feedKey(s.box, url)
-	if title == "" { // se conserva el último título conocido
-		var old []byte
-		if s.db.QueryRow(ctx, `SELECT sealed FROM feeds WHERE key = $1`, key).Scan(&old) == nil {
-			var prev feedData
-			if s.box.OpenJSON(sealFeedState, old, &prev) == nil {
-				title = prev.Title
-			}
-		}
-	}
-	sealed, _ := s.box.SealJSON(sealFeedState, feedData{Title: title, Error: msg})
-	s.db.Exec(ctx, `INSERT INTO feeds (key, sealed, checked_at, ok_at) VALUES ($1, $2, now(), CASE WHEN $3 THEN now() END)
-		ON CONFLICT (key) DO UPDATE SET sealed = excluded.sealed, checked_at = now(), ok_at = coalesce(excluded.ok_at, feeds.ok_at)`,
-		key, sealed, msg == "")
+	c := columns(items)
+	_, err := s.db.Exec(ctx, `INSERT INTO items (feed_key, source, link, title, summary, published)
+		SELECT $1, l.source, l.link, l.title, l.summary, l.published
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[]) WITH ORDINALITY AS l(source, link, title, summary, published, n)
+		WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.feed_key = $1 AND i.link = l.link)
+		ORDER BY l.n ON CONFLICT (feed_key, link) DO NOTHING`,
+		key, c.sources, c.links, c.titles, c.summaries, c.published)
+	return err
 }
 
 type feedState struct {
@@ -112,6 +117,12 @@ func (s store) feedStates(ctx context.Context, urls []string) (map[string]feedSt
 			return nil, err
 		}
 		f.Title, f.Error = d.Title, d.Error
+		if m, _ := s.mem.get(k); m.loaded { // más reciente que lo guardado
+			f.Title, f.Error = m.Title, m.Error
+			if !m.ok.IsZero() {
+				f.OKAt = &m.ok
+			}
+		}
 		out[byKey[k]] = f
 	}
 	return out, rows.Err()
@@ -124,18 +135,21 @@ func (s store) dropOtherFeeds(ctx context.Context, urls []string) error {
 	for _, u := range urls {
 		keys = append(keys, feedKey(s.box, u))
 	}
-	if _, err := s.db.Exec(ctx, `DELETE FROM items WHERE feed_key <> ALL($1)`, keys); err != nil {
+	// Las dos cosas a la vez: si quedase el estado de un feed sin sus noticias,
+	// su ETag haría que el servidor contestase «no ha cambiado» y no volverían.
+	if _, err := s.db.Exec(ctx, `WITH gone AS (DELETE FROM feeds WHERE key <> ALL($1))
+		DELETE FROM items WHERE feed_key <> ALL($1)`, keys); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM feeds WHERE key <> ALL($1)`, keys)
-	return err
+	s.mem.keep(keys)
+	return nil
 }
 
-func (s store) prune(ctx context.Context) error {
-	if _, err := s.db.Exec(ctx, `DELETE FROM items WHERE published < now() - interval '8 days'`); err != nil {
+func (s store) prune(ctx context.Context, now time.Time) error {
+	if _, err := s.db.Exec(ctx, `DELETE FROM items WHERE published < $1`, now.Add(-keepItems)); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < current_date - 60`)
+	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < $1::date`, now.In(madrid).AddDate(0, 0, -60).Format("2006-01-02"))
 	return err
 }
 
@@ -201,16 +215,30 @@ func (s store) feedURLs(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// itemsSince son las noticias de unos feeds desde un momento, de más a menos
+// reciente. De las listas de las redes manda la última lectura (en memoria), no
+// lo guardado.
 func (s store) itemsSince(ctx context.Context, feeds []string, since time.Time) ([]item, error) {
 	byKey := make(map[int64]string, len(feeds))
 	keys := make([]int64, 0, len(feeds))
+	var top itemColumns
 	for _, u := range feeds {
 		k := feedKey(s.box, u)
+		if _, dup := byKey[k]; !dup {
+			if m, ok := s.mem.get(k); ok {
+				top.add(k, m.top)
+			}
+		}
 		byKey[k] = u
 		keys = append(keys, k)
 	}
-	rows, err := s.db.Query(ctx, `SELECT id, feed_key, source, link, title, summary, published FROM items
-		WHERE feed_key = ANY($1) AND published >= $2 ORDER BY published DESC LIMIT 3000`, keys, since)
+	rows, err := s.db.Query(ctx, `SELECT i.id, i.feed_key, i.source, i.link, coalesce(l.title, i.title), coalesce(l.summary, i.summary),
+			coalesce(l.published, i.published)
+		FROM items i LEFT JOIN unnest($3::bigint[], $4::text[], $5::text[], $6::text[], $7::timestamptz[]) AS l(feed_key, link, title, summary, published)
+			ON l.feed_key = i.feed_key AND l.link = i.link
+		WHERE i.feed_key = ANY($1) AND coalesce(l.published, i.published) >= $2
+		ORDER BY coalesce(l.published, i.published) DESC, i.id LIMIT 3000`,
+		keys, since, top.keys, top.links, top.titles, top.summaries, top.published)
 	if err != nil {
 		return nil, err
 	}
@@ -276,23 +304,6 @@ func (s store) savePrefs(ctx context.Context, user string, p prefs) error {
 func (s store) ensureUser(ctx context.Context, user string) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO prefs (username, ai_summary) VALUES ($1, $2) ON CONFLICT DO NOTHING`, user, defaultPrefs().AISummary)
 	return err
-}
-
-func (s store) users(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT username FROM prefs ORDER BY username`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
 }
 
 type topic struct {
@@ -449,6 +460,28 @@ func (s store) saveDigest(ctx context.Context, user string, d digest) error {
 	_, err = s.db.Exec(ctx, `INSERT INTO digests (username, day, sealed, created_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (username, day) DO UPDATE SET sealed = $3, created_at = $4`, user, d.Day, b, d.Created)
 	return err
+}
+
+// digestTime dice a qué hora quiere su digest una cuenta y cuándo se preparó el
+// de un día (nil: aún no).
+type digestTime struct {
+	User    string
+	At      string
+	Created *time.Time
+}
+
+// digestTimes son las horas de todas las cuentas, sin abrir ningún digest.
+func (s store) digestTimes(ctx context.Context, day string) ([]digestTime, error) {
+	rows, _ := s.db.Query(ctx, `SELECT p.username, p.digest_at, d.created_at
+		FROM prefs p LEFT JOIN digests d ON d.username = p.username AND d.day = $1::date ORDER BY p.username`, day)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[digestTime])
+}
+
+// digestHours son las horas elegidas por alguien; empty dice que aún no se ha
+// leído ningún feed.
+func (s store) digestHours(ctx context.Context) (hours []string, empty bool, err error) {
+	err = s.db.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT digest_at), '{}'), NOT EXISTS (SELECT 1 FROM feeds) FROM prefs`).Scan(&hours, &empty)
+	return hours, empty, err
 }
 
 func (s store) digest(ctx context.Context, user, day string) (digest, error) {
