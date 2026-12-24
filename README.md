@@ -4,7 +4,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 - **Go**: un proceso por app, binarios estáticos (`CGO_ENABLED=0`).
 - **PostgreSQL**: una sola base de datos, con un schema y un rol por app.
-- **Despliegue pull**: cada push a `main` pasa los tests y deja una Release en borrador, que no se despliega hasta que una persona la publica (`gh release edit <tag> --draft=false --latest`; el comando exacto sale en el resumen del CI). El updater del servidor descarga la última publicada, verifica el checksum, hace un `pg_dump`, cambia de versión y comprueba `/health`; si falla, vuelve a la versión anterior.
+- **Despliegue pull**: cada push a `main` pasa los tests y deja una Release en borrador, que no se despliega hasta que una persona la publica (`gh release edit <tag> --draft=false --latest`; el comando exacto sale en el resumen del CI). El updater del servidor descarga la última publicada, verifica el checksum, hace un `pg_dump`, cambia de versión, reinicia y comprueba que todo ha vuelto; si algo falla, vuelve a la versión anterior y la comprueba igual (ver [Reinicio y vuelta atrás](#reinicio-y-vuelta-atrás)).
 
 ## Estructura
 
@@ -19,7 +19,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `cmd/updater` | Updater pull con vuelta atrás |
 | `cmd/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
 | `cmd/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
-| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se reinician tras cada despliegue |
+| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se reinician y comprueban en cada despliegue |
 | `deploy/build.sh` | Compilación para android/arm64, linux/arm64 y linux/amd64 |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
 
@@ -34,6 +34,17 @@ Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json
 Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
 
 Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia el binario, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`.
+
+### Reinicio y vuelta atrás
+
+El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez, y después los demás servicios; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+
+Una versión se da por buena cuando:
+- la pasarela responde en `/healthz` y, en el puerto propio de cada app que lo tiene (`site.listen`), en `/_hs/healthz`;
+- cada app responde en `/health` con la versión nueva (Dossier, en `/api/health` y sin versión);
+- `sv status` da por estables los servicios de `services` que existan en ese servidor (`netwatch`, `tailscale_web`…).
+
+Si no, se vuelve a la anterior, con sus scripts de arranque, y se comprueba igual. El resultado queda en el log del updater y en `~/srv/state/deploys.jsonl`, que es lo que enseña el panel y de donde sale el aviso por Telegram; si la anterior tampoco responde, el texto empieza por «ATENCIÓN». Una versión descartada (`~/srv/state/bad`) no se reintenta: hay que publicar otra.
 
 ## Acceso público
 

@@ -121,6 +121,7 @@ func TestManifestValidation(t *testing.T) {
 		"main fuera":         `{"apps":[{"name":"x","port":8200,"kind":"node","main":"../../bin/sh","vendor":{"repo":"o/x","tag":"t","asset":"a.tgz","sha256":"` + sha + `","dir":"x"}}]}`,
 		"variable con shell": `{"apps":[{"name":"x","port":8200,"kind":"node","main":"x/s.mjs","env":{"A":"$(rm -rf /)"},"vendor":{"repo":"o/x","tag":"t","asset":"a.tgz","sha256":"` + sha + `","dir":"x"}}]}`,
 		"hidden no booleano": `{"apps":[{"name":"x","port":8200,"hidden":"sí"}]}`,
+		"sitio fuera":        `{"apps":[{"name":"x","port":8200,"site":{"listen":"0.0.0.0:8099"}}]}`,
 		"extensión rara":     `{"apps":[{"name":"x","port":8200,"extensions":["citext; DROP"]}]}`,
 	} {
 		os.MkdirAll(filepath.Join(dir, "releases", "t"), 0o755)
@@ -237,11 +238,11 @@ func TestNodeServiceEnvFrom(t *testing.T) {
 	}
 }
 
-// Los servicios se reinician con más margen del que tarda la pasarela en
-// pararse; las demás órdenes van como siempre.
+// La pasarela se para con más margen del que tarda en acabar lo que tiene a
+// medias; las demás órdenes van con el de sv.
 func TestSvArgs(t *testing.T) {
 	for cmd, want := range map[string]string{
-		"restart": "-w 35 restart d", "force-restart": "force-restart d", "up": "up d",
+		"force-stop": "-w 35 force-stop d", "restart": "restart d", "force-restart": "force-restart d", "up": "up d",
 	} {
 		if got := strings.Join(svArgs(cmd, "d"), " "); got != want {
 			t.Errorf("sv %s: %q, quiero %q", cmd, got, want)

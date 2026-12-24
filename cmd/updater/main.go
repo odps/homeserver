@@ -1,7 +1,8 @@
 // updater mantiene el servidor al día: consulta la última Release de GitHub,
 // la descarga, verifica su checksum, aprovisiona las apps nuevas (rol, schema y
-// servicio runit), hace una copia de la base de datos, cambia de versión y
-// comprueba /health de cada app. Si algo falla, vuelve a la versión anterior.
+// servicio runit), hace una copia de la base de datos, cambia de versión,
+// reinicia y comprueba la pasarela, cada app y los demás servicios (restart.go).
+// Si algo falla, vuelve a la versión anterior y la comprueba igual.
 //
 // Configuración por variables de entorno:
 //
@@ -10,6 +11,7 @@
 //	SRV_DIR             directorio base (por defecto ~/srv)
 //	SVDIR               directorio de servicios runit (por defecto $PREFIX/var/service)
 //	INTERVAL            intervalo entre consultas (por defecto 2m)
+//	GATEWAY_ADDR        dirección de la pasarela (por defecto 127.0.0.1:8100)
 //	GITHUB_TOKEN        opcional, para repositorios privados o más cuota
 //
 // Estructura de SRV_DIR:
@@ -22,6 +24,7 @@
 //	backups/          pg_dump antes de cada cambio de versión
 //	backups/copias/   copias completas cifradas para sacar del móvil (offsite.go)
 //	state/bad         tags que fallaron y no se reintentan
+//	state/deploys.jsonl  historial de despliegues que lee el panel
 package main
 
 import (
@@ -46,6 +49,8 @@ type config struct {
 	SvDir    string
 	Prefix   string
 	Interval time.Duration
+	// GatewayAddr es donde escucha la pasarela en este servidor.
+	GatewayAddr string
 }
 
 func loadConfig() (config, error) {
@@ -58,6 +63,8 @@ func loadConfig() (config, error) {
 		SrvDir:   env("SRV_DIR", filepath.Join(home, "srv")),
 		SvDir:    env("SVDIR", filepath.Join(prefix, "var", "service")),
 		Prefix:   prefix,
+
+		GatewayAddr: env("GATEWAY_ADDR", "127.0.0.1:8100"),
 	}
 	var err error
 	if c.Interval, err = time.ParseDuration(env("INTERVAL", "2m")); err != nil {

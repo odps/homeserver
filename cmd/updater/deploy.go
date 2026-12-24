@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -23,9 +23,9 @@ const keepReleases, keepBackups = 3, 5
 
 type manifest struct {
 	Apps []appSpec `json:"apps"`
-	// Services son binarios auxiliares sin base de datos ni /health (netwatch).
-	// Su servicio runit lo crea bootstrap.sh solo donde hace falta; el updater
-	// los reinicia tras cada despliegue si existe.
+	// Services son los demás binarios, sin base de datos: la pasarela, netwatch,
+	// Tailscale. Su servicio runit lo crea bootstrap.sh solo donde hace falta; el
+	// updater los reinicia y comprueba en cada despliegue si existen (restart.go).
 	Services []string `json:"services"`
 }
 
@@ -42,6 +42,11 @@ type appSpec struct {
 	// Extensiones de PostgreSQL que la app necesita y su rol no puede crear
 	// (las crea el updater en public).
 	Extensions []string `json:"extensions,omitempty"`
+	// Site: la pasarela sirve la app entera en un puerto suyo, que se comprueba
+	// como el principal.
+	Site *struct {
+		Listen string `json:"listen"` // 127.0.0.1:8099
+	} `json:"site,omitempty"`
 	// Solo para las de Node: el fichero que se ejecuta (dentro de la
 	// release) y las variables de entorno que llevan, que pueden usar
 	// ${PREFIX}, ${DATA_DIR} y ${PORT}. Las de env/<app>.env mandan sobre ellas.
@@ -74,13 +79,17 @@ type updater struct {
 	http *http.Client
 	etag string
 	last *release
+
+	// Sustituibles en los tests.
+	exec  func(ctx context.Context, name string, args ...string) ([]byte, error)
+	waits waits
 }
 
 func newUpdater(cfg config, log *slog.Logger) *updater {
 	for _, d := range []string{"releases", "env", "backups", "state", "data"} {
 		os.MkdirAll(filepath.Join(cfg.SrvDir, d), 0o700)
 	}
-	return &updater{cfg: cfg, log: log, http: &http.Client{Timeout: 5 * time.Minute}}
+	return &updater{cfg: cfg, log: log, http: &http.Client{Timeout: 5 * time.Minute}, exec: runCommand, waits: defaultWaits}
 }
 
 func assetName() string { return "homeserver_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz" }
@@ -156,6 +165,9 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 			return fmt.Errorf("copia de seguridad: %w", err)
 		}
 	}
+	// Desde aquí se termina siempre, aunque llegue TERM a mitad: o la versión
+	// nueva queda comprobada o se vuelve a la anterior.
+	ctx = context.WithoutCancel(ctx)
 	if err := u.switchTo(r.Tag); err != nil {
 		return err
 	}
@@ -169,26 +181,55 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 		return err
 	}
 	u.log.Error("la versión nueva falla; vuelvo a la anterior", "tag", r.Tag, "anterior", prev, "err", err)
-	if serr := u.switchTo(prev); serr != nil {
-		return errors.Join(err, serr)
+	if rerr := u.rollback(ctx, m, prev); rerr != nil {
+		// Lo primero del texto, lo más grave: el aviso de Telegram lo recorta.
+		return fmt.Errorf("ATENCIÓN: tras volver a %s algo sigue sin responder: %w\nMotivo de la vuelta atrás: %w", prev, rerr, err)
 	}
-	if pm, merr := u.manifest(prev); merr == nil {
-		// Las apps que solo existen en la versión descartada se paran: sin su
-		// binario, runit las reiniciaría sin fin.
-		for _, a := range m.Apps {
-			if !slices.ContainsFunc(pm.Apps, func(p appSpec) bool { return p.Name == a.Name }) {
-				u.sv(ctx, "down", a.Name)
+	u.log.Info("la versión anterior responde", "tag", prev)
+	return fmt.Errorf("%s descartada, sigue %s y responde: %w", r.Tag, prev, err)
+}
+
+// rollback vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
+// comprueba que responde.
+func (u *updater) rollback(ctx context.Context, m manifest, prev string) error {
+	if err := u.switchTo(prev); err != nil {
+		return err
+	}
+	pm, err := u.manifest(prev)
+	if err != nil {
+		// Sin su lista, la de la fallida: lo que importa es que lo que está en
+		// marcha pase a los binarios de prev.
+		pm = m
+	}
+	// Las apps que solo existen en la versión descartada se paran: sin su
+	// binario, runit las reiniciaría sin fin.
+	for _, a := range m.Apps {
+		if !slices.ContainsFunc(pm.Apps, func(p appSpec) bool { return p.Name == a.Name }) {
+			if err := u.sv(ctx, "down", a.Name); err != nil {
+				u.log.Error("parar una app de la versión descartada", "err", err)
 			}
 		}
-		if rerr := u.restartAndCheck(ctx, pm, prev); rerr != nil {
-			return errors.Join(err, fmt.Errorf("la versión anterior tampoco responde: %w", rerr))
+	}
+	// La versión fallida pudo cambiar el puerto o las variables de una app: sus
+	// scripts vuelven a ser los de prev.
+	for _, a := range pm.Apps {
+		if _, err := u.writeService(a); err != nil {
+			u.log.Error("script de la versión anterior", "app", a.Name, "err", err)
 		}
 	}
-	return fmt.Errorf("%s descartada, sigue %s: %w", r.Tag, prev, err)
+	return errors.Join(err, u.restartAndCheck(ctx, pm, prev))
 }
 
 // reconcile deja la versión actual aprovisionada y en marcha.
 func (u *updater) reconcile(ctx context.Context) error {
+	// Antes que nada: si el updater murió a mitad de un reinicio, dejó la
+	// pasarela parada y nadie más la va a arrancar.
+	if u.enabled(gatewayService) {
+		u.waitSupervised(gatewayService)
+		if err := u.sv(ctx, "up", gatewayService); err != nil {
+			u.log.Error("arrancar la pasarela", "err", err)
+		}
+	}
 	tag := u.currentTag()
 	if tag == "" {
 		return nil
@@ -208,21 +249,29 @@ func (u *updater) reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if keyNew {
+		// Clave nueva (la primera vez, o porque se borró): las apps y la pasarela
+		// tienen que leer la misma.
+		return u.restartAndCheck(ctx, m, tag)
+	}
+	for _, a := range m.Apps {
+		u.waitSupervised(a.Name)
+	}
+	var svErrs []error
 	for _, a := range m.Apps {
 		cmd := "up"
-		if keyNew || slices.Contains(changed, a.Name) {
+		if slices.Contains(changed, a.Name) {
 			cmd = "force-restart"
 		}
+		// Un fallo no deja sin arrancar a las siguientes.
 		if err := u.sv(ctx, cmd, a.Name); err != nil {
-			return err
+			svErrs = append(svErrs, err)
 		}
 	}
-	if keyNew {
-		// Clave nueva (la primera vez, o porque se borró): la pasarela tiene
-		// que mandar la misma que acaban de leer las apps.
-		u.restartServices(ctx, m)
+	if err := u.checkAll(ctx, m, tag); err != nil {
+		return errors.Join(err, errors.Join(svErrs...))
 	}
-	return u.checkAll(ctx, m, tag)
+	return nil
 }
 
 func (u *updater) manifest(tag string) (manifest, error) {
@@ -240,6 +289,11 @@ func (u *updater) manifest(tag string) (manifest, error) {
 		}
 		if a.Kind != "" && a.Kind != kindNode || (a.Kind == kindNode) != (a.Vendor != nil) {
 			return m, fmt.Errorf("apps.json de %s: %s: tipo o paquete no válidos", tag, a.Name)
+		}
+		if a.Site != nil {
+			if host, _, err := net.SplitHostPort(a.Site.Listen); err != nil || host != "127.0.0.1" {
+				return m, fmt.Errorf("apps.json de %s: %s: site.listen no válido %q", tag, a.Name, a.Site.Listen)
+			}
 		}
 		if a.Vendor != nil {
 			if err := a.Vendor.valid(); err != nil {
@@ -288,121 +342,9 @@ func (u *updater) switchTo(tag string) error {
 	return os.Rename(tmp, u.path("current"))
 }
 
-func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) error {
-	// force-restart: una app que no se para con TERM en 7 s (Next.js espera a
-	// que se cierren las conexiones abiertas, como el stream de un cliente MCP)
-	// recibe KILL, en vez de dejar la release a medias y descartarla.
-	for _, a := range m.Apps {
-		if err := u.sv(ctx, "force-restart", a.Name); err != nil {
-			return err
-		}
-	}
-	u.restartServices(ctx, m)
-	return u.checkAll(ctx, m, tag)
-}
-
-// restartServices reinicia los servicios auxiliares que existen (la pasarela).
-func (u *updater) restartServices(ctx context.Context, m manifest) {
-	for _, s := range m.Services {
-		if _, err := os.Stat(filepath.Join(u.cfg.SvDir, s)); err != nil {
-			continue
-		}
-		if err := u.sv(ctx, "restart", s); err != nil {
-			u.log.Error("reiniciar servicio auxiliar", "servicio", s, "err", err)
-		}
-	}
-}
-
-func (u *updater) checkAll(ctx context.Context, m manifest, tag string) error {
-	var errs []error
-	for _, a := range m.Apps {
-		if err := u.waitHealthy(ctx, a, tag); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", a.Name, err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// waitHealthy espera hasta 45 s a que /health responda 200 con la versión tag.
-// Las apps de Node (Dossier) tienen su propia comprobación, sin la versión del
-// homeserver, y tardan más en arrancar: migraciones, temas y Next.js.
-func (u *updater) waitHealthy(ctx context.Context, a appSpec, tag string) error {
-	url := fmt.Sprintf("http://127.0.0.1:%d/health", a.Port)
-	wait := 45 * time.Second
-	if a.Kind == kindNode {
-		url = fmt.Sprintf("http://127.0.0.1:%d/api/health", a.Port)
-		wait = 4 * time.Minute
-	}
-	deadline := time.Now().Add(wait)
-	last := errors.New("sin respuesta")
-	for time.Now().Before(deadline) {
-		if h, err := getHealth(ctx, url); err != nil {
-			last = err
-		} else if a.Kind != kindNode && h.Version != tag {
-			last = fmt.Errorf("responde la versión %s", h.Version)
-		} else {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
-	return last
-}
-
-type healthResp struct {
-	Version string `json:"version"`
-	DB      string `json:"db"`
-}
-
-func getHealth(ctx context.Context, url string) (healthResp, error) {
-	var h healthResp
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return h, err
-	}
-	defer resp.Body.Close()
-	json.NewDecoder(resp.Body).Decode(&h)
-	if resp.StatusCode != http.StatusOK {
-		return h, fmt.Errorf("/health %s (db: %s)", resp.Status, h.DB)
-	}
-	return h, nil
-}
-
-// svArgs son los argumentos de sv. La pasarela espera hasta 25 s a lo que esté a
-// medias antes de pararse, y sv deja de mirar a los 7 s y lo daría por error.
-func svArgs(cmd, dir string) []string {
-	if cmd == "restart" {
-		return []string{"-w", "35", cmd, dir}
-	}
-	return []string{cmd, dir}
-}
-
-// sv envía una orden a un servicio runit. Si el servicio es nuevo, runsvdir
-// tarda unos segundos en verlo, así que espera a que su supervisor exista.
-func (u *updater) sv(ctx context.Context, cmd, name string) error {
-	dir := filepath.Join(u.cfg.SvDir, name)
-	for i := 0; i < 15; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "supervise", "ok")); err == nil {
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	out, err := exec.CommandContext(ctx, "sv", svArgs(cmd, dir)...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("sv %s %s: %v: %s", cmd, name, err, out)
-	}
-	return nil
-}
-
 func (u *updater) backup(ctx context.Context, tag string) error {
 	file := u.path("backups", time.Now().Format("20060102-150405")+"_"+tag+".dump")
-	out, err := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file="+file, "--dbname="+u.cfg.AdminDSN).CombinedOutput()
+	out, err := u.exec(ctx, "pg_dump", "--format=custom", "--file="+file, "--dbname="+u.cfg.AdminDSN)
 	if err != nil {
 		os.Remove(file)
 		return fmt.Errorf("%v: %s", err, out)
