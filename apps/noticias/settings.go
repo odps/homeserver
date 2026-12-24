@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +12,7 @@ import (
 
 const maxSubreddits = 10
 
-var errPrefs = errors.New("Revisa los ajustes: la hora como 07:00, de 3 a 30 noticias generales y del mundo, y de 1 a 15 por sección.")
+var errPrefs error = userError("Revisa los ajustes: la hora como 07:00, de 3 a 30 noticias generales y del mundo, y de 1 a 15 por sección.")
 
 // check comprueba los ajustes y deja la hora como 07:00.
 func (p *prefs) check() error {
@@ -24,7 +22,7 @@ func (p *prefs) check() error {
 	}
 	p.DigestAt = t.Format("15:04")
 	if len(p.Reddit) > maxSubreddits {
-		return fmt.Errorf("como mucho %d subforos", maxSubreddits)
+		return userErrorf("como mucho %d subforos", maxSubreddits)
 	}
 	return nil
 }
@@ -47,7 +45,7 @@ func subreddits(list []string) (subs, bad []string) {
 func cleanTopic(name, query string) (string, string, error) {
 	name, query = cleanText(name, 60), cleanText(query, 120)
 	if name == "" {
-		return "", "", errors.New("ponle un nombre al interés")
+		return "", "", userError("ponle un nombre al interés")
 	}
 	return name, query, nil
 }
@@ -88,7 +86,7 @@ func (s *service) addFeed(ctx context.Context, user string, topicID int64, raw s
 	f, err := s.fetch.fetch(fctx, u)
 	cancel()
 	if err != nil {
-		return "", fmt.Errorf("no se ha podido leer el feed: %v", err)
+		return "", userErrorf("no se ha podido leer el feed: %s", feedProblem(err))
 	}
 	s.store.feedChecked(ctx, u, f.Title, nil)
 	for i := range f.Items {

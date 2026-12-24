@@ -132,6 +132,11 @@ func newHarness(t *testing.T) *harness {
 
 	box, _ := seal.Load("")
 	pool := dbtest.MigratedSteps(t, migrations, steps(box))
+	// ana es una cuenta de antes: su fila se creó con el valor por defecto de la
+	// columna, que tenía el resumen de IA encendido.
+	if _, err := pool.Exec(context.Background(), `INSERT INTO prefs (username) VALUES ('ana')`); err != nil {
+		t.Fatal(err)
+	}
 	svc := &service{store: store{pool, box}, fetch: newFetcher(true), log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		summarizer: func(ctx context.Context, prompt string) (string, error) {
 			if !strings.Contains(prompt, "vivienda") {

@@ -86,13 +86,29 @@ func (s *service) collect(ctx context.Context) {
 	}
 }
 
+// feedLabel dice de qué clase es un feed sin decir cuál: las búsquedas, los
+// feeds propios, los subforos y las categorías son los intereses de alguien.
+// Los medios generales se leen para todos y sí se nombran.
+func feedLabel(u string) string {
+	if g, ok := generalByURL(u); ok {
+		return g.Key
+	}
+	switch {
+	case strings.HasPrefix(u, redditRoot+"/"):
+		return "subforo"
+	case strings.HasPrefix(u, googleNewsRoot+"/search"):
+		return "búsqueda"
+	}
+	return "elegido por alguien"
+}
+
 func (s *service) collectOne(ctx context.Context, u string) {
 	fctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	f, err := s.fetch.fetch(fctx, u)
 	s.store.feedChecked(ctx, u, f.Title, err)
 	if err != nil {
-		s.log.Warn("leer feed", "url", u, "err", err)
+		s.log.Warn("leer feed", "feed", feedLabel(u), "motivo", feedProblem(err))
 		return
 	}
 	source := f.Title
@@ -112,7 +128,7 @@ func (s *service) collectOne(ctx context.Context, u string) {
 		}
 	}
 	if _, err := s.store.saveItems(ctx, u, f.Items); err != nil {
-		s.log.Warn("guardar noticias", "url", u, "err", err)
+		s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
 	}
 }
 
@@ -129,7 +145,7 @@ func (s *service) prepare(ctx context.Context, user string, now time.Time) (dige
 			text, err := s.summarizer(sctx, prompt)
 			cancel()
 			if err != nil {
-				s.log.Warn("resumen del día", "usuario", user, "err", err)
+				s.log.Warn("resumen del día", "err", err)
 			} else {
 				d.Blocks = parseBlocks(text)
 			}
@@ -185,9 +201,9 @@ func (s *service) dueDigests(ctx context.Context, now time.Time) {
 			continue // ya está el de hoy (preparado a su hora o después)
 		}
 		if _, err := s.prepare(ctx, u, now); err != nil {
-			s.log.Warn("preparar digest", "usuario", u, "err", err)
+			s.log.Warn("preparar digest", "err", err)
 		} else {
-			s.log.Info("digest preparado", "usuario", u, "dia", day)
+			s.log.Info("digest preparado", "dia", day)
 		}
 	}
 }
@@ -206,11 +222,13 @@ func assistantSummarizer(base string) func(context.Context, string) (string, err
 			return "", fmt.Errorf("el asistente no responde: %w", err)
 		}
 		defer resp.Body.Close()
-		var out struct{ Texto, Error string }
-		json.NewDecoder(resp.Body).Decode(&out)
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("asistente: %s %s", resp.Status, out.Error)
+			// Solo el código: lo que cuente el asistente acaba en el log y
+			// podría repetir parte de lo que se le mandó.
+			return "", fmt.Errorf("asistente: respondió %d", resp.StatusCode)
 		}
+		var out struct{ Texto string }
+		json.NewDecoder(resp.Body).Decode(&out)
 		return strings.TrimSpace(out.Texto), nil
 	}
 }

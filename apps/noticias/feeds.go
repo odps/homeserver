@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
-	"fmt"
 	"html"
 	"io"
 	"net"
@@ -35,7 +33,7 @@ func newFetcher(allowPrivate bool) *fetcher {
 			ip := net.ParseIP(host)
 			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
 				(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-				return fmt.Errorf("dirección no permitida: %s", host)
+				return userError("dirección no permitida")
 			}
 			return nil
 		}
@@ -47,10 +45,10 @@ func newFetcher(allowPrivate bool) *fetcher {
 			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
-				return errors.New("demasiadas redirecciones")
+				return userError("demasiadas redirecciones")
 			}
 			if req.URL.Scheme != "https" && !allowPrivate {
-				return errors.New("redirección a una dirección no segura")
+				return userError("redirección a una dirección no segura")
 			}
 			return nil
 		},
@@ -62,7 +60,7 @@ func newFetcher(allowPrivate bool) *fetcher {
 func validFeedURL(raw string, allowHTTP bool) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) {
-		return "", errors.New("la dirección del feed debe empezar por https://")
+		return "", userError("la dirección del feed debe empezar por https://")
 	}
 	u.Fragment = ""
 	return u.String(), nil
@@ -136,7 +134,7 @@ func (f *fetcher) fetch(ctx context.Context, feedURL string) (parsedFeed, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return parsedFeed{}, fmt.Errorf("respondió %s", resp.Status)
+		return parsedFeed{}, userErrorf("respondió con un error (%d)", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
@@ -189,7 +187,7 @@ func parseJSONFeed(feedURL string, data []byte, now time.Time) (parsedFeed, erro
 		}
 		return out.valid(), nil
 	}
-	return parsedFeed{}, errors.New("formato no reconocido")
+	return parsedFeed{}, userError("formato no reconocido")
 }
 
 func newDecoder(data []byte) *xml.Decoder {
@@ -264,7 +262,7 @@ func parseFeed(data []byte, now time.Time) (parsedFeed, error) {
 		}
 		return out.valid(), nil
 	}
-	return parsedFeed{}, errors.New("no es un feed RSS o Atom (o está vacío)")
+	return parsedFeed{}, userError("no es un feed RSS o Atom (o está vacío)")
 }
 
 // valid deja solo las noticias con título y enlace web. Una entradilla que

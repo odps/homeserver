@@ -121,12 +121,15 @@ func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) htt
 			return
 		}
 		if err := w.svc.store.ensureUser(r.Context(), who.User); err != nil {
-			http.Error(rw, err.Error(), http.StatusInternalServerError)
+			http.Error(rw, w.msg("alta", err), http.StatusInternalServerError)
 			return
 		}
 		h(rw, r, who)
 	}
 }
+
+// msg es lo que se le dice a la persona de un error (los internos, al log).
+func (w *web) msg(op string, err error) string { return publicErr(w.svc.log, op, err).Error() }
 
 func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
 
@@ -136,7 +139,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	rw.Header().Set("Content-Security-Policy", csp)
 	rw.Header().Set("Cache-Control", "no-store")
 	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}
 }
 
@@ -151,7 +154,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	d, err := w.svc.today(ctx, who.User, time.Now())
 	data := pageData{Name: who.Name, Tab: "hoy", Digest: d, Today: true, Flash: flash(r)}
 	if err != nil {
-		data.Error = err.Error()
+		data.Error = w.msg("digest de hoy", err)
 	}
 	w.render(rw, r, "digest.html", data)
 }
@@ -169,7 +172,7 @@ func (w *web) day(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	}
 	data := pageData{Name: who.Name, Tab: "dias", Digest: d}
 	if err != nil {
-		data.Error = err.Error()
+		data.Error = w.msg("digest de un día", err)
 	}
 	w.render(rw, r, "digest.html", data)
 }
@@ -178,7 +181,7 @@ func (w *web) daysPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	days, err := w.svc.store.days(r.Context(), who.User, 60)
 	data := pageData{Name: who.Name, Tab: "dias", Days: days}
 	if err != nil {
-		data.Error = err.Error()
+		data.Error = w.msg("días", err)
 	}
 	w.render(rw, r, "days.html", data)
 }
@@ -194,7 +197,7 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 	states, err3 := w.svc.store.feedStates(ctx, knownFeeds(topics))
 	data := pageData{Name: who.Name, Tab: "ajustes", Prefs: p, Topics: topics, Feeds: states, Flash: flash(r), Error: errMsg}
 	if err := errors.Join(err1, err2, err3); err != nil && errMsg == "" {
-		data.Error = err.Error()
+		data.Error = w.msg("ajustes", err)
 	}
 	for _, g := range generalSources {
 		data.General = append(data.General, generalView{generalSource: g, Enabled: !slices.Contains(p.Disabled, g.Key), State: states[g.URL]})
@@ -226,7 +229,7 @@ func back(rw http.ResponseWriter, r *http.Request, to, ok string) {
 func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	p, err := w.svc.store.prefs(r.Context(), who.User)
 	if err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	// El formulario de ajustes va por partes (secciones, medios, digest):
@@ -266,11 +269,11 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 		}
 	}
 	if err := p.check(); err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	if err := w.svc.store.savePrefs(r.Context(), who.User, p); err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	back(rw, r, "/ajustes", "ajustes")
@@ -278,7 +281,7 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) addTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	if _, err := w.svc.addTopic(r.Context(), who.User, r.FormValue("name"), r.FormValue("query")); err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	back(rw, r, "/ajustes", "tema")
@@ -292,7 +295,7 @@ func (w *web) editTopic(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	if err := w.svc.updateTopic(r.Context(), who.User, id, r.FormValue("name"), r.FormValue("query")); err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	back(rw, r, "/ajustes", "tema")
@@ -301,7 +304,7 @@ func (w *web) editTopic(rw http.ResponseWriter, r *http.Request, who app.Identit
 func (w *web) addFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if _, err := w.svc.addFeed(r.Context(), who.User, id, r.FormValue("url")); err != nil {
-		w.renderSettings(rw, r, who, err.Error())
+		w.renderSettings(rw, r, who, w.msg("ajustes", err))
 		return
 	}
 	back(rw, r, "/ajustes", "feed")
@@ -318,7 +321,7 @@ func (w *web) rebuild(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	defer cancel()
 	w.svc.collect(ctx)
 	if _, err := w.svc.prepare(ctx, who.User, time.Now()); err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		http.Error(rw, w.msg("rehacer", err), http.StatusInternalServerError)
 		return
 	}
 	back(rw, r, "/", "rehecho")
@@ -332,7 +335,7 @@ func (w *web) digestText(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	d, err := w.svc.today(r.Context(), who.User, time.Now())
 	if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		http.Error(rw, w.msg("digest en texto", err), http.StatusInternalServerError)
 		return
 	}
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")

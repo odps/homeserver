@@ -22,8 +22,8 @@ type store struct {
 }
 
 var (
-	errNotFound    = errors.New("no encontrado")
-	errTopicExists = errors.New("ya tienes un interés con ese nombre")
+	errNotFound    error = userError("no encontrado")
+	errTopicExists error = userError("ya tienes un interés con ese nombre")
 )
 
 type item struct {
@@ -60,10 +60,7 @@ func (s store) saveItems(ctx context.Context, feed string, items []feedItem) (in
 func (s store) feedChecked(ctx context.Context, url, title string, err error) {
 	msg := ""
 	if err != nil {
-		msg = err.Error()
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
+		msg = feedProblem(err)
 	}
 	key := feedKey(s.box, url)
 	if title == "" { // se conserva el último título conocido
@@ -245,8 +242,10 @@ type prefs struct {
 	WorldCount int
 }
 
+// defaultPrefs son los de una cuenta nueva. El resumen de IA va apagado: manda
+// los titulares de sus intereses a un modelo, y eso lo activa cada uno.
 func defaultPrefs() prefs {
-	return prefs{DigestAt: "07:00", AISummary: true, TopCount: 10, TopicCount: 5, Disabled: []string{}, Presets: []string{},
+	return prefs{DigestAt: "07:00", TopCount: 10, TopicCount: 5, Disabled: []string{}, Presets: []string{},
 		Reddit: []string{}, World: true, WorldCount: 8}
 }
 
@@ -270,9 +269,12 @@ func (s store) savePrefs(ctx context.Context, user string, p prefs) error {
 	return err
 }
 
-// ensureUser da de alta a quien entra por primera vez (para preparar su digest).
+// ensureUser da de alta a quien entra por primera vez (para preparar su
+// digest). ai_summary va escrito aquí porque el valor por defecto de la columna
+// sigue siendo true: cada cuenta guarda el suyo en su fila desde que se creó,
+// así que las de antes se quedan como estaban y no hace falta migrar nada.
 func (s store) ensureUser(ctx context.Context, user string) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO prefs (username) VALUES ($1) ON CONFLICT DO NOTHING`, user)
+	_, err := s.db.Exec(ctx, `INSERT INTO prefs (username, ai_summary) VALUES ($1, $2) ON CONFLICT DO NOTHING`, user, defaultPrefs().AISummary)
 	return err
 }
 

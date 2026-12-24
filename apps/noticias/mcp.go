@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 			return who, nil
 		}
 	}
-	return app.Identity{}, errors.New("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
+	return app.Identity{}, userError("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
 }
 
 type searchIn struct {
@@ -35,7 +34,7 @@ type newsOut struct {
 }
 
 func addTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_hoy", Description: "El digest de noticias de hoy de esta persona: resumen, lo más importante y sus intereses, con enlaces"},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_hoy", Description: "El digest de noticias de hoy de esta persona: resumen, lo más importante y sus intereses, con enlaces"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, digest, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -47,7 +46,7 @@ func addTools(server *mcp.Server, svc *service) {
 			d, err := svc.today(ctx, who.User, time.Now())
 			return nil, d, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_buscar", Description: "Busca noticias recogidas en los últimos 3 días (medios de España y del mundo, y las categorías, intereses, redes y subforos de esta persona) que contengan todas las palabras"},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_buscar", Description: "Busca noticias recogidas en los últimos 3 días (medios de España y del mundo, y las categorías, intereses, redes y subforos de esta persona) que contengan todas las palabras"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, newsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -55,7 +54,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			want := words(in.Texto)
 			if len(want) == 0 {
-				return nil, newsOut{}, errors.New("faltan las palabras a buscar")
+				return nil, newsOut{}, userError("faltan las palabras a buscar")
 			}
 			feeds := []string{}
 			for _, g := range generalSources {
@@ -254,7 +253,7 @@ func toggle(list, on, off, all []string, what string) ([]string, error) {
 	for i, keys := range [][]string{on, off} {
 		for _, k := range keys {
 			if !slices.Contains(all, k) {
-				return nil, fmt.Errorf("no existe %s «%s»: usa las claves de noticias_ajustes_ver", what, k)
+				return nil, userErrorf("no existe %s «%s»: usa las claves de noticias_ajustes_ver", what, k)
 			}
 			set[k] = i == 0
 		}
@@ -307,7 +306,7 @@ func changePrefs(p prefs, in prefsIn) (prefs, error) {
 	add, bad := subreddits(in.AnadirSubforos)
 	drop, bad2 := subreddits(in.QuitarSubforos)
 	if bad = append(bad, bad2...); len(bad) > 0 {
-		return p, errors.New("estos subforos no tienen un nombre válido: " + strings.Join(bad, ", "))
+		return p, userError("estos subforos no tienen un nombre válido: " + strings.Join(bad, ", "))
 	}
 	reddit := []string{}
 	for _, r := range append(slices.Clone(p.Reddit), add...) {
@@ -322,7 +321,7 @@ func changePrefs(p prefs, in prefsIn) (prefs, error) {
 
 func addSettingsTools(server *mcp.Server, svc *service) {
 	st := svc.store
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_ajustes_ver", Description: "Ajustes del digest de noticias de esta persona: hora, resumen de IA, cuántas noticias, categorías y redes, medios generales, subforos de Reddit y sus intereses con sus feeds propios (con las claves e ids para cambiarlos)"},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_ajustes_ver", Description: "Ajustes del digest de noticias de esta persona: hora, resumen de IA, cuántas noticias, categorías y redes, medios generales, subforos de Reddit y sus intereses con sus feeds propios (con las claves e ids para cambiarlos)"},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, prefsView, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -334,7 +333,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 			v, err := prefsOf(ctx, st, who.User)
 			return nil, v, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_ajustes_cambiar", Description: "Cambia los ajustes del digest de noticias. Las categorías, redes y medios se activan o desactivan por su clave (de noticias_ajustes_ver); los subforos se añaden o quitan." + onlyAsked + " Devuelve los ajustes como quedan."},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_ajustes_cambiar", Description: "Cambia los ajustes del digest de noticias. Las categorías, redes y medios se activan o desactivan por su clave (de noticias_ajustes_ver); los subforos se añaden o quitan." + onlyAsked + " Devuelve los ajustes como quedan."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in prefsIn) (*mcp.CallToolResult, prefsView, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -356,7 +355,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 	// Las de intereses y feeds devuelven los intereses como quedan.
 	done := func(ctx context.Context, user string, err error) (*mcp.CallToolResult, interestsOut, error) {
 		if errors.Is(err, errNotFound) {
-			err = errors.New("no existe ese interés o feed: mira los ids con noticias_ajustes_ver")
+			err = userError("no existe ese interés o feed: mira los ids con noticias_ajustes_ver")
 		}
 		if err != nil {
 			return nil, interestsOut{}, err
@@ -364,7 +363,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 		l, err := interests(ctx, st, user)
 		return nil, interestsOut{Intereses: l}, err
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_interes_anadir", Description: "Añade un interés: una sección del digest con lo que encuentre Google News para su búsqueda y con los feeds propios que se le pongan." + onlyAsked},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_interes_anadir", Description: "Añade un interés: una sección del digest con lo que encuentre Google News para su búsqueda y con los feeds propios que se le pongan." + onlyAsked},
 		func(ctx context.Context, req *mcp.CallToolRequest, in interestIn) (*mcp.CallToolResult, interestsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -376,7 +375,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 			_, err = svc.addTopic(ctx, who.User, in.Nombre, in.Busqueda)
 			return done(ctx, who.User, err)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_interes_cambiar", Description: "Renombra un interés o cambia lo que busca." + onlyAsked},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_interes_cambiar", Description: "Renombra un interés o cambia lo que busca." + onlyAsked},
 		func(ctx context.Context, req *mcp.CallToolRequest, in interestChangeIn) (*mcp.CallToolResult, interestsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -399,7 +398,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 			}
 			return done(ctx, who.User, svc.updateTopic(ctx, who.User, in.ID, name, query))
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_interes_borrar", Description: "Borra un interés y sus feeds propios. Solo si la persona lo ha pedido de forma explícita."},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_interes_borrar", Description: "Borra un interés y sus feeds propios. Solo si la persona lo ha pedido de forma explícita."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in interestIDIn) (*mcp.CallToolResult, interestsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -407,7 +406,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 			}
 			return done(ctx, who.User, st.deleteTopic(ctx, who.User, in.ID))
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_feed_anadir", Description: "Añade un feed RSS o Atom propio a la sección de un interés. Lo lee antes de guardarlo: si no es un feed, da error." + onlyAsked},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_feed_anadir", Description: "Añade un feed RSS o Atom propio a la sección de un interés. Lo lee antes de guardarlo: si no es un feed, da error." + onlyAsked},
 		func(ctx context.Context, req *mcp.CallToolRequest, in feedIn) (*mcp.CallToolResult, interestsOut, error) {
 			who, err := identity(req)
 			if err != nil {
@@ -416,7 +415,7 @@ func addSettingsTools(server *mcp.Server, svc *service) {
 			_, err = svc.addFeed(ctx, who.User, in.InteresID, in.URL)
 			return done(ctx, who.User, err)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "noticias_feed_quitar", Description: "Quita un feed propio de su interés. Solo si la persona lo ha pedido de forma explícita."},
+	addTool(server, svc, &mcp.Tool{Name: "noticias_feed_quitar", Description: "Quita un feed propio de su interés. Solo si la persona lo ha pedido de forma explícita."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in feedIDIn) (*mcp.CallToolResult, interestsOut, error) {
 			who, err := identity(req)
 			if err != nil {
