@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Descarga de páginas. Las direcciones las escribe la persona o se las pasa
@@ -33,7 +35,6 @@ const (
 	maxPage      = 5 << 20
 	maxRedirects = 5
 	maxURL       = 2048
-	userAgent    = "homeserver-leer/1.0 (leer después, uso personal; +https://github.com/odps/homeserver)"
 )
 
 // fetchError es un fallo que se le puede contar a la persona tal cual (sin
@@ -311,7 +312,7 @@ func (f *fetcher) get(ctx context.Context, raw string) (*page, error) {
 	if err != nil {
 		return nil, errBadURL
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
 	req.Header.Set("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
 	resp, err := f.http.Do(req)

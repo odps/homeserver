@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Lectura de feeds RSS 2.0 y Atom. Los feeds los puede añadir cualquier
@@ -23,7 +25,6 @@ import (
 
 type fetcher struct {
 	http      *http.Client
-	userAgent string
 	allowHTTP bool // solo en los tests: servidores locales por HTTP
 	clock     func() time.Time
 }
@@ -41,7 +42,7 @@ func newFetcher(allowPrivate bool) *fetcher {
 			return nil
 		}
 	}
-	f := &fetcher{userAgent: "homeserver-noticias/1.0 (lector RSS personal)", allowHTTP: allowPrivate, clock: time.Now}
+	f := &fetcher{allowHTTP: allowPrivate, clock: time.Now}
 	f.http = &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
@@ -158,7 +159,7 @@ func (f *fetcher) fetchIfChanged(ctx context.Context, feedURL, etag, modified st
 	if err != nil {
 		return reading{}, err
 	}
-	req.Header.Set("User-Agent", f.userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)

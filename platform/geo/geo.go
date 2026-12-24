@@ -21,6 +21,8 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"homeserver/platform/version"
 )
 
 // Client habla con los servicios. Los campos de URL se cambian en los tests.
@@ -31,9 +33,6 @@ type Client struct {
 	Meteo     string // https://api.open-meteo.com
 	Geocoding string // https://geocoding-api.open-meteo.com
 }
-
-// userAgent identifica la app, como pide la política de uso de Nominatim.
-const userAgent = "homeserver-personal/1.0 (asistente de una persona; uso ocasional)"
 
 func New() *Client {
 	return &Client{
@@ -55,7 +54,7 @@ func (c *Client) getJSON(ctx context.Context, method, u string, body io.Reader, 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent) // la política de Nominatim exige uno propio
 	req.Header.Set("Accept-Language", "es")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

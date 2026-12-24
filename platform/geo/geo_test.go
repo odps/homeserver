@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"homeserver/platform/version"
 )
 
 func TestPlacesQuery(t *testing.T) {
@@ -36,7 +38,7 @@ func TestPlacesQuery(t *testing.T) {
 func TestPlacesWeatherAndZone(t *testing.T) {
 	var gotQuery, gotMeteo, gotReverse string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") == "" {
+		if r.Header.Get("User-Agent") != version.UserAgent {
 			t.Error("sin User-Agent")
 		}
 		switch {

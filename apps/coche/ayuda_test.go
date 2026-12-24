@@ -16,6 +16,7 @@ import (
 
 	"homeserver/platform/dbtest"
 	"homeserver/platform/seal"
+	"homeserver/platform/version"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): vehículos,
@@ -97,7 +98,7 @@ func (f *fakeMinisterio) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/PreciosCarburantes")
 	f.calls[path]++
-	if f.fail || r.Header.Get("User-Agent") == "" {
+	if f.fail || r.Header.Get("User-Agent") != version.UserAgent {
 		http.Error(w, "no", http.StatusServiceUnavailable)
 		return
 	}

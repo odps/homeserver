@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Open Food Facts (https://world.openfoodfacts.org, datos ODbL): valores de
@@ -20,10 +22,9 @@ import (
 // texto buscado (sin la cuenta ni nada más).
 
 const (
-	offHost      = "world.openfoodfacts.org"
-	offUserAgent = "homeserver-personal/1.0 (uso personal)"
-	offMaxBody   = 4 << 20
-	offFields    = "code,product_name,product_name_es,brands,nutriments,serving_quantity,quantity"
+	offHost    = "world.openfoodfacts.org"
+	offMaxBody = 4 << 20
+	offFields  = "code,product_name,product_name_es,brands,nutriments,serving_quantity,quantity"
 )
 
 var reBarcode = regexp.MustCompile(`^[0-9]{8,14}$`)
@@ -127,7 +128,7 @@ func (c *offClient) get(ctx context.Context, path string, q url.Values, out any)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", offUserAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {

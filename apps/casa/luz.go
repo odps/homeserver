@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Precio de la luz: el PVPC (la tarifa regulada 2.0TD, término de energía
@@ -33,10 +35,9 @@ const defaultREE = "https://apidatos.ree.es"
 var reeHosts = []string{"apidatos.ree.es"}
 
 const (
-	userAgent = "homeserver-casa/1.0 (precio de la luz para una casa; +https://github.com/odps/homeserver)"
-	reePath   = "/es/datos/mercados/precios-mercados-tiempo-real"
-	reeGeo    = "8741" // sistema peninsular
-	reePVPC   = "1001" // la serie del PVPC en la respuesta
+	reePath = "/es/datos/mercados/precios-mercados-tiempo-real"
+	reeGeo  = "8741" // sistema peninsular
+	reePVPC = "1001" // la serie del PVPC en la respuesta
 )
 
 var (
@@ -187,7 +188,7 @@ func (c *ree) fetch(ctx context.Context, from, to time.Time) (map[time.Time][]ho
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Catálogo de bibliotecas públicas legales: Project Gutenberg (catálogo OPDS),
@@ -80,6 +82,7 @@ type catalog struct {
 	client       *http.Client
 	hosts        []string
 	allowPrivate bool // solo en los tests: servidores locales por HTTP
+	userAgent    string
 
 	mu        sync.Mutex
 	cache     map[string]cacheEntry
@@ -93,10 +96,13 @@ type cacheEntry struct {
 	page catalogPage
 }
 
-const userAgent = "homeserver-libros/1.0 (biblioteca personal; +https://github.com/odps/homeserver)"
+// comicUserAgent es como se presentan las consultas de las series de cómic. Es el
+// de siempre: cambiar algo de esas consultas está pendiente de decidir. Las demás
+// usan version.UserAgent.
+const comicUserAgent = "homeserver-libros/1.0 (biblioteca personal; +https://github.com/odps/homeserver)"
 
 func newCatalog(urls catalogURLs, hosts []string, allowPrivate bool) *catalog {
-	c := &catalog{urls: urls, hosts: hosts, allowPrivate: allowPrivate, cache: map[string]cacheEntry{}, isbns: map[string]isbnEntry{}}
+	c := &catalog{urls: urls, hosts: hosts, allowPrivate: allowPrivate, userAgent: version.UserAgent, cache: map[string]cacheEntry{}, isbns: map[string]isbnEntry{}}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	if !allowPrivate {
 		// Defensa extra: aunque un dominio permitido resolviera a una dirección
@@ -166,7 +172,7 @@ func (c *catalog) get(ctx context.Context, rawURL string) (*http.Response, error
 		return nil, errors.New("sitio no permitido")
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.client.Do(req)
 	if err != nil {
 		var cert *tls.CertificateVerificationError

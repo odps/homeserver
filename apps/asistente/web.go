@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Búsqueda web con la API oficial de Brave Search (hace falta su clave) y
@@ -33,8 +35,6 @@ type searchResult struct {
 	URL     string `json:"url"`
 	Snippet string `json:"extracto"`
 }
-
-const webUserAgent = "Mozilla/5.0 (compatible; homeserver-asistente/1.0)"
 
 func newWebClient(allowPrivate bool) *webClient {
 	w := &webClient{braveURL: "https://api.search.brave.com", allowPrivate: allowPrivate}
@@ -113,7 +113,7 @@ func (w *webClient) get(ctx context.Context, rawURL string, header map[string]st
 		return nil, "", errors.New("dirección no válida: tiene que ser una página con https://")
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
-	req.Header.Set("User-Agent", webUserAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
 	for k, v := range header {
 		req.Header.Set(k, v)

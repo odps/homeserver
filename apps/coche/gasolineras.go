@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"homeserver/platform/seal"
+	"homeserver/platform/version"
 )
 
 // Precios de las gasolineras: el servicio REST público del Ministerio
@@ -34,8 +35,6 @@ const defaultFuelURL = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCar
 
 // fuelHosts son los dominios a los que se puede conectar.
 var fuelHosts = []string{"sedeaplicaciones.minetur.gob.es"}
-
-const userAgent = "homeserver-coche/1.0 (cuaderno personal del coche; +https://github.com/odps/homeserver)"
 
 // Carburantes que se pueden buscar, con su campo en la respuesta.
 var products = []struct{ Key, Label, Field string }{
@@ -246,7 +245,7 @@ func (f *fuelSource) getJSON(ctx context.Context, path string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, 80*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := f.http.Do(req)
 	if err != nil {

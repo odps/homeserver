@@ -23,9 +23,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-)
 
-const userAgent = "homeserver-personal/1.0 (catálogo de ejercicios para uso personal)"
+	"homeserver/platform/version"
+)
 
 type text struct {
 	Name    string   `json:"name"`
@@ -72,7 +72,7 @@ type snapshot struct {
 
 func get(url string, out any) error {
 	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	resp, err := (&http.Client{Timeout: 90 * time.Second}).Do(req)
 	if err != nil {
 		return err

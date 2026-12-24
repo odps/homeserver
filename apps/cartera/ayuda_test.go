@@ -16,6 +16,7 @@ import (
 
 	"homeserver/platform/dbtest"
 	"homeserver/platform/seal"
+	"homeserver/platform/version"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): BTC y ETH en
@@ -88,7 +89,7 @@ func (f *fakeMarket) closes(n int, base, step float64) ([]int64, []float64) {
 func (f *fakeMarket) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.Header.Get("User-Agent") != userAgent {
+	if r.Header.Get("User-Agent") != version.UserAgent {
 		http.Error(w, "sin user-agent propio", 400)
 		return
 	}

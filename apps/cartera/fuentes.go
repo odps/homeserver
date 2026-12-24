@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Fuentes de precios, todas públicas y sin registro: Kraken (cripto en
@@ -57,8 +59,6 @@ var defaultURLs = sourceURLs{
 
 // Dominios a los que se puede conectar (y sus subdominios).
 var marketHosts = []string{"api.kraken.com", "api.coingecko.com", "query1.finance.yahoo.com", "query2.finance.yahoo.com", "api.frankfurter.dev"}
-
-const userAgent = "homeserver-cartera/1.0 (cartera personal; +https://github.com/odps/homeserver)"
 
 // sourceStatus es cómo va cada fuente. El error es genérico: nada de URLs
 // ni de lo que se pedía.
@@ -207,7 +207,7 @@ func (m *market) getJSON(ctx context.Context, source, raw string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := m.http.Do(req)
 	if err != nil {

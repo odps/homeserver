@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/version"
 )
 
 // Imágenes de las fichas: se bajan de wger o de free-exercise-db la primera
@@ -65,7 +66,7 @@ func (c *imageCache) get(raw string) (string, string, error) {
 		return path, ctype, nil
 	}
 	req, _ := http.NewRequest("GET", raw, nil)
-	req.Header.Set("User-Agent", "homeserver-personal/1.0 (fichas de ejercicios)")
+	req.Header.Set("User-Agent", version.UserAgent)
 	resp, err := c.client.Do(req)
 	if err != nil {
 		var ue *url.Error

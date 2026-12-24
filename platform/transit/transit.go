@@ -34,10 +34,9 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
-)
 
-// userAgent identifica la app ante los servicios.
-const userAgent = "homeserver-personal/1.0 (asistente de una persona; uso ocasional)"
+	"homeserver/platform/version"
+)
 
 const (
 	staticTTL   = 24 * time.Hour
@@ -112,7 +111,7 @@ func (c *Client) get(ctx context.Context, u string, limit int64) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept-Language", "es")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

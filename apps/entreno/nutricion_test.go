@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 func TestParseFoodReq(t *testing.T) {
@@ -284,7 +286,7 @@ func TestWeekOfFood(t *testing.T) {
 
 func TestOpenFoodFacts(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") != offUserAgent {
+		if r.Header.Get("User-Agent") != version.UserAgent {
 			t.Errorf("user-agent: %s", r.Header.Get("User-Agent"))
 		}
 		switch {

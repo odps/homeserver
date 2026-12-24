@@ -439,6 +439,7 @@ type seriesService struct {
 
 func newSeriesService(db *pgxpool.Pool, dir string, urls seriesURLs, hosts []string, allowPrivate bool, log *slog.Logger) (*seriesService, error) {
 	c := newCatalog(catalogURLs{}, hosts, allowPrivate)
+	c.userAgent = comicUserAgent
 	covers, err := newCoverCache(filepath.Join(dir, "series-covers"), c)
 	if err != nil {
 		return nil, err

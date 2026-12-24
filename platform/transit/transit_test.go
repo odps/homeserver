@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // Respuestas reales (02-11-2026), recortadas.
@@ -112,7 +114,7 @@ type fake struct {
 func newFake(t *testing.T) (*fake, *Client) {
 	f := &fake{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") != userAgent {
+		if r.Header.Get("User-Agent") != version.UserAgent {
 			t.Errorf("sin User-Agent: %q", r.Header.Get("User-Agent"))
 		}
 		if f.fail.Load() {

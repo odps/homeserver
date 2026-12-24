@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"homeserver/platform/version"
 )
 
 // TVmaze (api.tvmaze.com) es la fuente de las series: pública, sin clave ni
@@ -41,8 +43,6 @@ type tvURLs struct {
 }
 
 var defaultURLs = tvURLs{API: "https://api.tvmaze.com", Images: "https://static.tvmaze.com"}
-
-const userAgent = "homeserver-series/1.0 (seguimiento personal de series; +https://github.com/odps/homeserver)"
 
 const (
 	maxJSON   = 8 << 20
@@ -212,7 +212,7 @@ func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]by
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", accept)
 	resp, err := t.http.Do(req)
 	if err != nil {
