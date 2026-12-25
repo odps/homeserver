@@ -25,8 +25,8 @@
 .hero h1, .date { margin: 0; font: 600 var(--t-title)/1.03 var(--serif); letter-spacing: -.03em; text-wrap: balance; overflow-wrap: anywhere; }
 .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.1rem; margin-top: .85rem; color: var(--muted); font-size: .9rem; }
 .hero-meta a:not(.btn) { display: inline-flex; align-items: center; min-height: var(--tap); margin: -.5rem 0; color: var(--accent); font-weight: 600; }
-.months { display: flex; align-items: center; gap: .5rem; }
-.months h1 { flex: 1; min-width: 0; font-size: clamp(1.75rem, 7vw, 3.2rem); }
+.months, .months div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.months h1 { flex: 1 1 min-content; overflow-wrap: break-word; font-size: clamp(1.75rem, 7vw, 3.2rem); }
 .mnav { flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); border: 1px solid var(--field); border-radius: 50%; background: var(--card); color: var(--ink-2); }
 .mnav svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .mnav.off { background: none; border-color: var(--rule); color: var(--rule); }
@@ -98,6 +98,7 @@ input:is([type=checkbox], [type=radio]):focus { outline: 2px solid var(--accent)
 .group-head .label { margin: 0; }
 .group-head > span { color: var(--muted); font-size: var(--t-small); font-weight: 600; }
 .rows { list-style: none; margin: .6rem 0 0; padding: 0; background: var(--card); border: 1px solid var(--rule-soft); border-radius: 16px; overflow: hidden; }
+.stats + .rows { margin-top: 1.4rem; }
 .rows.plain { border-width: 1px 0 0; border-color: var(--rule); border-radius: 0; background: none; }
 .rows.plain :is(.row-link, .row-body) { padding-inline: .35rem; }
 .row { display: flex; align-items: stretch; }
@@ -126,10 +127,13 @@ input:is([type=checkbox], [type=radio]):focus { outline: 2px solid var(--accent)
 .stat { display: grid; align-content: start; gap: .15rem; min-width: 0; padding: .95rem 1rem; background: var(--card); border: 1px solid var(--rule-soft); border-radius: var(--r); }
 .stat-label { font-size: .78rem; font-weight: 600; color: var(--muted); }
 .stat-value { font-size: var(--t-value); font-weight: 650; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere; }
-/* Con una cifra principal, las demás van a su lado sin caja */
-.stats:has(.main) > .stat { padding: .1rem 0 .1rem .95rem; background: none; border-width: 0 0 0 1px; border-color: var(--rule); border-radius: 0; }
-.stats > .stat.main { grid-column: span 2; padding-left: 0; border: 0; }
-.stat.main .stat-value { font: 600 clamp(2.2rem, 9vw, 3.1rem)/1.08 var(--serif); letter-spacing: -.03em; }
+/* Con una cifra principal, las demás van detrás sin caja: a su lado si caben, y si no,
+   debajo. Un importe no se parte. */
+.stats:has(.main) { display: flex; flex-wrap: wrap; }
+.stats:has(.main) > .stat { flex: 1 1 8.2rem; min-width: auto; padding: .1rem 0 .1rem .95rem; background: none; border-width: 0 0 0 1px; border-color: var(--rule); border-radius: 0; }
+.stats > .stat.main { flex-basis: 100%; padding-left: 0; border: 0; }
+.stats:has(.main) .stat-value { font-size: min(var(--t-value), 9vw); white-space: nowrap; }
+.stats .main .stat-value { font: 600 clamp(min(2.2rem, 11vw), 9vw, 3.1rem)/1.08 var(--serif); letter-spacing: -.03em; }
 .stat-meta { font-size: .8rem; color: var(--muted); }
 .stat-meta:is(.in, .out) { font-weight: 600; color: var(--up); }
 .stat-meta.out { color: var(--down); }
@@ -159,6 +163,7 @@ input:is([type=checkbox], [type=radio]):focus { outline: 2px solid var(--accent)
 .data :is(th, td) { padding: .5rem .4rem; border-top: 1px solid var(--rule-soft); text-align: right; white-space: nowrap; }
 .data thead th { border: 0; color: var(--muted); font-weight: 600; }
 .data :is(th, td):first-child { padding-left: 0; text-align: left; }
+@media (min-width: 48rem) { .stats > .stat.main { flex: 2 1 16.4rem; } }
 
 /* Borrar, en dos pasos, y lo que aún está vacío */
 .dangerzone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; margin: 1.8rem 0; padding: 1rem 1.2rem; border: 1px dashed color-mix(in srgb, var(--danger) 45%, var(--rule)); border-radius: var(--r); scroll-margin-top: 5rem; }

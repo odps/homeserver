@@ -68,8 +68,10 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
 {{- /* El mes que se ve, con el anterior y el siguiente: recibe un ui.Months. */ -}}
 {{define "monthnav"}}<nav class="months" aria-label="Mes">
   <h1>{{.Label}}</h1>
-  <a class="mnav" href="{{.Prev}}" rel="prev" aria-label="Mes anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-  {{if .Next}}<a class="mnav" href="{{.Next}}" rel="next" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>{{else}}<span class="mnav off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></span>{{end}}
+  <div>
+    <a class="mnav" href="{{.Prev}}" rel="prev" aria-label="Mes anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    {{if .Next}}<a class="mnav" href="{{.Next}}" rel="next" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>{{else}}<span class="mnav off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></span>{{end}}
+  </div>
 </nav>{{end}}
 
 {{- /* Las <option> de un <select>: recibe un []ui.Option. */ -}}

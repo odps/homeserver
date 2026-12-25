@@ -261,7 +261,6 @@ code { font: 500 .88rem/1.4 var(--mono); }
 
 /* Móvil */
 @media (max-width: 47.99rem) {
-  .tabs a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .toolbar { padding: .8rem 0; }
   .toolbar .quick { width: 100%; }
   .toolbar .quick .btn { flex: 1 1 0; }
