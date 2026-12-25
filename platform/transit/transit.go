@@ -30,11 +30,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	_ "time/tzdata" // la hora de Madrid, aunque el sistema no tenga zonas
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 
+	"homeserver/platform/hora"
 	"homeserver/platform/version"
 )
 
@@ -92,12 +92,7 @@ func New() *Client {
 	}
 }
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 func (c *Client) now() time.Time {
 	if c.Now != nil {

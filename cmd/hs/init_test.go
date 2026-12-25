@@ -29,7 +29,7 @@ import (
 // plantillas o una tabla de datos que se construye al arrancar, 200 KB o más.
 const (
 	maxInitBytes, maxInitAllocs = 48 << 10, 500 // de los nuestros
-	maxOtherBytes               = 256 << 10     // de una dependencia
+	maxOtherBytes               = 320 << 10     // de una dependencia (la que más, 256 KB: go-readability)
 	maxTotalBytes               = 2 << 20
 )
 

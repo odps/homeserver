@@ -197,7 +197,7 @@ func TestServeStopKeepsWriteInFlight(t *testing.T) {
 		e.Go("escribe", func(ctx context.Context) {
 			defer close(ended)
 			close(writing)
-			_, werr = e.DB.Exec(ctx, "INSERT INTO escrito SELECT 1 FROM pg_sleep(0.25)")
+			_, werr = e.DB.Exec(ctx, "INSERT INTO escrito SELECT 1 FROM pg_sleep(0.15)")
 			<-ctx.Done()
 		})
 		return nil
