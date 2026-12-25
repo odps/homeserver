@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"homeserver/platform/hora"
+	"homeserver/platform/textx"
 )
 
 // Relevancia sin IA: las noticias que cuentan lo mismo se agrupan por las
@@ -28,20 +29,13 @@ var stopwords = sync.OnceValue(func() map[string]bool {
 	return m
 })
 
-var unaccent = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n", "à", "a", "è", "e", "ò", "o", "ç", "c")
-
 // words son las palabras significativas de un texto, sin acentos.
 func words(s string) []string {
 	stop := stopwords()
-	var out []string
-	for _, w := range strings.FieldsFunc(unaccent.Replace(strings.ToLower(s)), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if !stop[w] && (len([]rune(w)) >= 3 || unicode.IsDigit([]rune(w)[0])) {
-			out = append(out, w)
-		}
-	}
-	return out
+	return slices.DeleteFunc(textx.Words(s), func(w string) bool {
+		r := []rune(w)
+		return stop[w] || len(r) < 3 && !unicode.IsDigit(r[0])
+	})
 }
 
 type cluster struct {
@@ -139,7 +133,7 @@ func (s store) buildDigest(ctx context.Context, user string, now time.Time) (dig
 	if err != nil {
 		return digest{}, err
 	}
-	d := digest{Day: now.In(madrid).Format("2006-01-02"), Created: now}
+	d := digest{Day: now.In(madrid).Format(time.DateOnly), Created: now}
 	used := map[string]bool{} // enlaces ya en el digest
 
 	// section junta las noticias de unos feeds. Por cobertura: agrupa y van

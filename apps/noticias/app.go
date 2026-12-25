@@ -7,7 +7,6 @@ package noticias
 
 import (
 	"embed"
-	"time"
 
 	"homeserver/platform/app"
 )
@@ -21,11 +20,9 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: newStore(env.DB, env.Box), fetch: newFetcher(false), log: env.Log, once: env.Once,
-		summarizer:  assistantSummarizer(env.Config("ASSISTANT_URL", "http://127.0.0.1:8103"), env.SignInternal),
-		redditPause: 8 * time.Second}
+	svc := newService(env, newFetcher(), assistantSummarizer(env.Config("ASSISTANT_URL", "http://127.0.0.1:8103"), env.SignInternal))
 	env.Go("feeds y digests", svc.run)
-	(&web{svc: svc}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	addTools(env, svc)
+	_, err := newWeb(env, svc)
+	return err
 }

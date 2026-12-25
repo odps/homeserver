@@ -1,19 +1,24 @@
 package noticias
 
 import (
-	"bytes"
-	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
 // TestWebRender ejecuta cada plantilla con datos inventados, sin base de datos.
-// Con NOTICIAS_PREVIEW_DIR escribe las páginas y lo estático en esa carpeta
-// para verlas en un navegador.
+// Para verlas en un navegador (en /noticias/ver/<caso>):
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/noticias -run TestWebRender -timeout 0
 func TestWebRender(t *testing.T) {
 	now := time.Now()
 	item := func(title, source string, others ...string) digestItem {
@@ -33,7 +38,7 @@ func TestWebRender(t *testing.T) {
 	old.Blocks, old.Summary = nil, "Resumen en un párrafo, como los de antes de los bloques."
 	const feed = "https://blog.example/rss"
 	ok := now.Add(-20 * time.Minute)
-	settings := pageData{Name: "Ana", Tab: "ajustes", Prefs: defaultPrefs(), Reddit: "r/ejemplo",
+	settings := pageData{Page: ui.Page{Tab: "ajustes"}, Prefs: defaultPrefs(), Reddit: "r/ejemplo",
 		Topics: []topic{{ID: 1, Name: "Astronomía", Query: "telescopio", Feeds: []ownFeed{{ID: 2, URL: feed}}}},
 		Feeds:  map[string]feedState{feed: {Title: "Blog de ejemplo", Error: "no contesta"}},
 		Themes: []presetView{{Key: "ciencia", Name: "Ciencia", Hint: "Investigación y espacio", Enabled: true}, {Key: "cine", Name: "Cine", Hint: "Estrenos y series"}},
@@ -48,35 +53,31 @@ func TestWebRender(t *testing.T) {
 		data       pageData
 		want       string
 	}{
-		{"hoy", "digest.html", pageData{Name: "Ana", Tab: "hoy", Today: true, Digest: full}, "3 medios"},
-		{"hoy-vacio", "digest.html", pageData{Name: "Ana", Tab: "hoy", Today: true}, "Aún no hay noticias."},
-		{"hoy-error", "digest.html", pageData{Tab: "hoy", Today: true, Error: "No se ha podido preparar."}, `role="alert"`},
-		{"dia", "digest.html", pageData{Name: "Ana", Tab: "dias", Digest: old}, "como los de antes"},
-		{"dias", "days.html", pageData{Name: "Ana", Tab: "dias", Days: []string{"2026-11-08", "2026-11-07"}}, "/dia/2026-11-08"},
+		{"hoy", "digest.html", pageData{Page: ui.Page{Tab: "hoy"}, Today: true, Digest: full}, "3 medios"},
+		{"hoy-vacio", "digest.html", pageData{Page: ui.Page{Tab: "hoy"}, Today: true}, "Aún no hay noticias."},
+		{"hoy-error", "digest.html", pageData{Page: ui.Page{Tab: "hoy", Error: app.Bad("No se ha podido preparar.")}, Today: true}, `role="alert"`},
+		{"dia", "digest.html", pageData{Page: ui.Page{Tab: "dias"}, Digest: old}, "como los de antes"},
+		{"dias", "days.html", pageData{Page: ui.Page{Tab: "dias"}, Days: []string{"2026-11-08", "2026-11-07"}}, "/dia/2026-11-08"},
 		{"ajustes", "settings.html", settings, "Blog de ejemplo"},
 		{"ajustes-guardado", "settings.html", saved, `role="status"`},
 	}
-	dir, base := os.Getenv("NOTICIAS_PREVIEW_DIR"), "/noticias"
-	if dir != "" {
-		base = "."
-		if err := os.MkdirAll(filepath.Join(dir, "static"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(webFS, "web/static/"+n)
-			if err := os.WriteFile(filepath.Join(dir, "static", n), b, 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
+	w, err := newWeb(env, &service{log: env.Log})
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range cases {
-		t.Run(c.file, func(t *testing.T) {
-			c.data.Version, c.data.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, c.tmpl, c.data); err != nil {
-				t.Fatal(err)
+		w.HandleFunc("GET /ver/"+c.file, func(rw http.ResponseWriter, r *http.Request) {
+			if err := w.Render(rw, r, c.tmpl, &c.data); err != nil {
+				t.Error(err)
 			}
-			out := buf.String()
+		})
+		t.Run(c.file, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/ver/"+c.file, nil)
+			r.Header.Set("X-Forwarded-Prefix", "/noticias")
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			out := rec.Body.String()
 			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("contiene %q", bad)
@@ -90,11 +91,9 @@ func TestWebRender(t *testing.T) {
 					t.Errorf("falta %q", want)
 				}
 			}
-			if dir != "" {
-				if err := os.WriteFile(filepath.Join(dir, c.file+".html"), buf.Bytes(), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
 		})
+	}
+	if os.Getenv("HS_VER") != "" {
+		apptest.See(t, "/noticias", "Ana", env.Mux)
 	}
 }

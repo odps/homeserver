@@ -5,67 +5,52 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/netguard"
 	"homeserver/platform/version"
 )
 
 // Lectura de feeds RSS 2.0 y Atom. Los feeds los puede añadir cualquier
-// cuenta: el cliente solo habla HTTPS (también tras redirecciones) y nunca con
-// direcciones de la red local, del propio móvil o de Tailscale.
+// cuenta: se piden con platform/netguard, que solo habla HTTPS (también tras
+// redirecciones) y nunca con la red local, el propio móvil o Tailscale.
 
 type fetcher struct {
-	http      *http.Client
-	allowHTTP bool // solo en los tests: servidores locales por HTTP
-	clock     func() time.Time
+	opts  netguard.Options
+	http  *http.Client
+	clock func() time.Time
 }
 
-func newFetcher(allowPrivate bool) *fetcher {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	if !allowPrivate {
-		dialer.Control = func(_, address string, _ syscall.RawConn) error {
-			host, _, _ := net.SplitHostPort(address)
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-				(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-				return userError("dirección no permitida")
-			}
-			return nil
-		}
-	}
-	f := &fetcher{allowHTTP: allowPrivate, clock: time.Now}
-	f.http = &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return userError("demasiadas redirecciones")
-			}
-			if req.URL.Scheme != "https" && !allowPrivate {
-				return userError("redirección a una dirección no segura")
-			}
-			return nil
-		},
-	}
-	return f
+// newFetcher crea el lector; local son los servidores de los tests.
+func newFetcher(local ...string) *fetcher {
+	o := netguard.Options{Timeout: 30 * time.Second, MaxBody: 4 << 20, Local: local}
+	return &fetcher{o, netguard.Client(o), time.Now}
 }
 
-// validFeedURL comprueba una URL que escribe una persona.
-func validFeedURL(raw string, allowHTTP bool) (string, error) {
+// feedURL comprueba una dirección que escribe una persona.
+func (f *fetcher) feedURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) {
-		return "", userError("la dirección del feed debe empezar por https://")
+	if err == nil {
+		err = f.opts.Check(u)
+	}
+	switch {
+	case err == nil:
+	case u != nil && u.Scheme == "https" && u.Host != "" && u.User == nil:
+		return "", app.Bad(feedProblem(err))
+	case u != nil && u.User != nil:
+		return "", app.Bad("la dirección del feed no puede llevar usuario ni contraseña")
+	default:
+		return "", app.Bad("la dirección del feed debe empezar por https://")
 	}
 	u.Fragment = ""
 	return u.String(), nil
@@ -179,9 +164,9 @@ func (f *fetcher) fetchIfChanged(ctx context.Context, feedURL, etag, modified st
 	case resp.StatusCode == http.StatusNotModified && etag+modified != "":
 		return reading{Unchanged: true, Wait: freshFor(resp.Header)}, nil
 	default:
-		return reading{Wait: retryAfter(resp, now)}, userErrorf("respondió con un error (%d)", resp.StatusCode)
+		return reading{Wait: retryAfter(resp, now)}, app.Bad(fmt.Sprintf("respondió con un error (%d)", resp.StatusCode))
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return reading{}, err
 	}
@@ -278,7 +263,7 @@ func parseJSONFeed(feedURL string, data []byte, now time.Time) (parsedFeed, erro
 		}
 		return out.valid(), nil
 	}
-	return parsedFeed{}, userError("formato no reconocido")
+	return parsedFeed{}, app.Bad("formato no reconocido")
 }
 
 func newDecoder(data []byte) *xml.Decoder {
@@ -353,7 +338,7 @@ func parseFeed(data []byte, now time.Time) (parsedFeed, error) {
 		}
 		return out.valid(), nil
 	}
-	return parsedFeed{}, userError("no es un feed RSS o Atom (o está vacío)")
+	return parsedFeed{}, app.Bad("no es un feed RSS o Atom (o está vacío)")
 }
 
 // valid deja solo las noticias con título y enlace web. Una entradilla que

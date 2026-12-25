@@ -10,26 +10,11 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"homeserver/platform/apptest"
 	"homeserver/platform/db"
 	"homeserver/platform/dbtest"
 	"homeserver/platform/seal"
 )
-
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
-	t.Helper()
-	var dump string
-	if err := pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range texts {
-		if strings.Contains(dump, s) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
-}
 
 // Lo guardado antes del cifrado (migraciones 001 y 002) se cifra al
 // actualizar y se sigue leyendo.
@@ -111,8 +96,8 @@ func TestSealExistingData(t *testing.T) {
 	if states, _ := st.feedStates(ctx, []string{"https://mi.blog/privado.xml"}); states["https://mi.blog/privado.xml"].Title != "Mi blog privado" {
 		t.Fatalf("pierde el título: %+v", states)
 	}
-	noPlain(t, pool, "items", "ansiedad", "viejo.es")
-	noPlain(t, pool, "feeds", "ansiedad", "mi.blog", "Mi blog", "canario-etag")
+	apptest.NoPlain(t, pool, "items", "ansiedad", "viejo.es")
+	apptest.NoPlain(t, pool, "feeds", "ansiedad", "mi.blog", "Mi blog", "canario-etag")
 	// Lo de feeds que ya no lee nadie se borra.
 	if err := st.dropOtherFeeds(ctx, urls); err != nil {
 		t.Fatal(err)
@@ -122,7 +107,7 @@ func TestSealExistingData(t *testing.T) {
 	if left != 1 {
 		t.Fatalf("quedan %d noticias, quiero 1", left)
 	}
-	noPlain(t, pool, "topics", "Salud", "ansiedad", "olang")
-	noPlain(t, pool, "own_feeds", "mi.blog")
-	noPlain(t, pool, "digests", "Resumen reservado", "terapia", "x.es")
+	apptest.NoPlain(t, pool, "topics", "Salud", "ansiedad", "olang")
+	apptest.NoPlain(t, pool, "own_feeds", "mi.blog")
+	apptest.NoPlain(t, pool, "digests", "Resumen reservado", "terapia", "x.es")
 }

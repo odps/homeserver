@@ -6,17 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io/fs"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor, sin JavaScript: el digest de hoy, los
@@ -25,27 +26,8 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"ago":       ago,
-		"longDay":   longDay,
-		"plus":      func(n int) string { return fmt.Sprintf("y %d más", n) },
-		"join":      strings.Join,
-		"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
-		"inc":       func(n int) int { return n + 1 },
-		"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 type pageData struct {
-	Version string
-	Base    string // /noticias detrás de la pasarela
-	Name    string
-	Tab     string
-	Flash   string
-	Error   string
+	ui.Page
 	Digest  digest
 	Days    []string
 	Today   bool
@@ -69,136 +51,139 @@ type presetView struct {
 	Enabled         bool
 }
 
+// ago es corto: va junto a cada titular.
 func ago(t time.Time) string {
-	d := time.Since(t)
-	switch {
-	case d < time.Hour:
+	if d := time.Since(t); d < time.Hour {
 		return fmt.Sprintf("hace %d min", max(1, int(d.Minutes())))
-	case d < 24*time.Hour:
+	} else if d < 24*time.Hour {
 		return fmt.Sprintf("hace %d h", int(d.Hours()))
 	}
 	return t.In(madrid).Format("02/01")
 }
 
-var weekdays = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
-var months = []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
-
 func longDay(day string) string {
-	t, err := time.Parse("2006-01-02", day)
+	t, err := fmtes.ParseDay(day)
 	if err != nil {
 		return day
 	}
-	return fmt.Sprintf("%s, %d de %s", weekdays[t.Weekday()], t.Day(), months[t.Month()-1])
+	return fmt.Sprintf("%s, %d de %s", fmtes.Weekday(t), t.Day(), fmtes.Month(t))
 }
 
 type web struct {
+	*httpx.Site
 	svc *service
 }
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.home))
-	mux.HandleFunc("GET /dia/{dia}", w.user(w.day))
-	mux.HandleFunc("GET /dias", w.user(w.daysPage))
-	mux.HandleFunc("GET /ajustes", w.user(w.settings))
-	mux.HandleFunc("POST /ajustes", w.user(w.savePrefs))
-	mux.HandleFunc("POST /temas", w.user(w.addTopic))
-	mux.HandleFunc("POST /temas/{id}", w.user(w.editTopic))
-	mux.HandleFunc("POST /temas/{id}/feeds", w.user(w.addFeed))
-	mux.HandleFunc("POST /feeds/{id}/borrar", w.user(w.deleteFeed))
-	mux.HandleFunc("POST /rehacer", w.user(w.rebuild))
-	mux.HandleFunc("GET /api/digest/texto", w.user(w.digestText))
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Noticias",
+		Accent: ui.Accent{Light: "#b53c0b", Dark: "#fb7a3c"},
+		Tabs: []ui.Tab{
+			{Key: "hoy", Label: "Hoy", Path: "/", Icon: `<path d="M4 5h13v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 9h3v9a1.9 1.9 0 0 1-1 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5"/>`},
+			{Key: "dias", Label: "Archivo", Path: "/dias", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},
+			{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>`},
+		},
+		Foot: "Cada titular enlaza al medio que lo publica. Selección automática por cobertura, sin algoritmos de enganche.",
+		Web:  webFS,
+		Funcs: template.FuncMap{
+			"ago":       ago,
+			"longDay":   longDay,
+			"plus":      func(n int) string { return fmt.Sprintf("y %d más", n) },
+			"join":      strings.Join,
+			"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
+			"inc":       func(n int) int { return n + 1 },
+			"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
+		},
+		Flashes: map[string]string{
+			"ajustes": "Ajustes guardados.",
+			"tema":    "Interés guardado.",
+			"feed":    "Feed añadido.",
+			"borrado": "Borrado.",
+			"rehecho": "Digest de hoy preparado de nuevo con lo último.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &web{site, svc}
+	w.Get("/{$}", w.known(w.home))
+	w.Get("/dia/{dia}", w.known(w.day))
+	w.Get("/dias", w.known(w.daysPage))
+	w.Get("/ajustes", w.known(w.settings))
+	w.Post("/ajustes", w.known(w.savePrefs))
+	w.Post("/temas", w.known(w.addTopic))
+	w.Post("/temas/{id}", w.known(w.editTopic))
+	w.Post("/temas/{id}/feeds", w.known(w.addFeed))
+	w.Post("/feeds/{id}/borrar", w.known(w.deleteFeed))
+	w.Post("/rehacer", w.known(w.rebuild))
+	w.Get("/api/digest/texto", w.known(w.digestText))
+	return w, nil
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
+// known da de alta a quien entra por primera vez: sin su fila no se le prepara digest.
+func (w *web) known(h httpx.Handler) httpx.Handler {
+	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 		if err := w.svc.store.ensureUser(r.Context(), who.User); err != nil {
-			http.Error(rw, w.msg("alta", err), http.StatusInternalServerError)
-			return
+			return err
 		}
-		h(rw, r, who)
+		return h(rw, r, who)
 	}
 }
 
-// msg es lo que se le dice a la persona de un error (los internos, al log).
-func (w *web) msg(op string, err error) string { return publicErr(w.svc.log, op, err).Error() }
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
-func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
-	}
-}
-
-func flash(r *http.Request) string {
-	return map[string]string{"ajustes": "Ajustes guardados.", "tema": "Interés guardado.", "feed": "Feed añadido.",
-		"borrado": "Borrado.", "rehecho": "Digest de hoy preparado de nuevo con lo último."}[r.URL.Query().Get("ok")]
-}
-
-func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	d, err := w.svc.today(ctx, who.User, time.Now())
-	data := pageData{Name: who.Name, Tab: "hoy", Digest: d, Today: true, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "hoy"}, Digest: d, Today: true}
 	if err != nil {
-		data.Error = w.msg("digest de hoy", err)
+		if len(d.Sections) == 0 {
+			return err
+		}
+		// Se ha preparado, aunque sea en parte o sin poder guardarlo: se enseña.
+		w.svc.log.Error("digest de hoy", "err", app.Cause(err))
+		data.Error = errPartial
 	}
-	w.render(rw, r, "digest.html", data)
+	return w.Render(rw, r, "digest.html", &data)
 }
 
-func (w *web) day(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+const errPartial = app.Bad("Algo ha fallado. Prueba otra vez.")
+
+func (w *web) day(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	day := r.PathValue("dia")
-	if _, err := time.Parse("2006-01-02", day); err != nil {
-		http.NotFound(rw, r)
-		return
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return app.ErrNotFound
 	}
 	d, err := w.svc.store.digest(r.Context(), who.User, day)
 	if errors.Is(err, errNotFound) {
-		http.NotFound(rw, r)
-		return
+		return app.ErrNotFound
+	} else if err != nil {
+		return err
 	}
-	data := pageData{Name: who.Name, Tab: "dias", Digest: d}
-	if err != nil {
-		data.Error = w.msg("digest de un día", err)
-	}
-	w.render(rw, r, "digest.html", data)
+	return w.Render(rw, r, "digest.html", &pageData{Page: ui.Page{Tab: "dias"}, Digest: d})
 }
 
-func (w *web) daysPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+func (w *web) daysPage(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	days, err := w.svc.store.days(r.Context(), who.User, 60)
-	data := pageData{Name: who.Name, Tab: "dias", Days: days}
 	if err != nil {
-		data.Error = w.msg("días", err)
+		return err
 	}
-	w.render(rw, r, "days.html", data)
+	return w.Render(rw, r, "days.html", &pageData{Page: ui.Page{Tab: "dias"}, Days: days})
 }
 
-func (w *web) settings(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.renderSettings(rw, r, who, "")
+func (w *web) settings(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	return w.renderSettings(rw, r, who, nil)
 }
 
-func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg string) {
+func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Identity, problem error) error {
 	ctx := r.Context()
 	p, err1 := w.svc.store.prefs(ctx, who.User)
 	topics, err2 := w.svc.store.topics(ctx, who.User)
 	states, err3 := w.svc.store.feedStates(ctx, knownFeeds(topics))
-	data := pageData{Name: who.Name, Tab: "ajustes", Prefs: p, Topics: topics, Feeds: states, Flash: flash(r), Error: errMsg}
-	if err := errors.Join(err1, err2, err3); err != nil && errMsg == "" {
-		data.Error = w.msg("ajustes", err)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return err
 	}
+	data := pageData{Page: ui.Page{Tab: "ajustes", Error: problem}, Prefs: p, Topics: topics, Feeds: states}
 	for _, g := range generalSources {
 		data.General = append(data.General, generalView{generalSource: g, Enabled: !slices.Contains(p.Disabled, g.Key), State: states[g.URL]})
 	}
@@ -214,23 +199,24 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 		data.Reddit += "r/" + r + " "
 	}
 	data.Reddit = strings.TrimSpace(data.Reddit)
-	if errMsg != "" {
-		rw.WriteHeader(http.StatusBadRequest)
+	if problem != nil {
+		data.Status = http.StatusBadRequest
 	}
-	w.render(rw, r, "settings.html", data)
+	return w.Render(rw, r, "settings.html", &data)
 }
 
-// back redirige dentro de la app. La pasarela ya antepone /noticias a las
-// redirecciones que empiezan por «/»: aquí no se añade.
-func back(rw http.ResponseWriter, r *http.Request, to, ok string) {
-	http.Redirect(rw, r, to+"?ok="+ok, http.StatusSeeOther)
+// saved vuelve a los ajustes con el aviso, o enseña ahí lo que hay que corregir.
+func (w *web) saved(rw http.ResponseWriter, r *http.Request, who app.Identity, err error, ok string) error {
+	if err != nil {
+		return w.renderSettings(rw, r, who, err)
+	}
+	return httpx.Back(rw, r, "/ajustes", ok)
 }
 
-func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	p, err := w.svc.store.prefs(r.Context(), who.User)
 	if err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
+		return err
 	}
 	// El formulario de ajustes va por partes (secciones, medios, digest):
 	// cada una manda solo sus campos y «part» dice cuál es.
@@ -244,8 +230,7 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 		}
 		subs, bad := subreddits(strings.FieldsFunc(r.FormValue("reddit"), func(c rune) bool { return c == ',' || unicode.IsSpace(c) }))
 		if len(bad) > 0 {
-			w.renderSettings(rw, r, who, "Estos subforos no tienen un nombre válido: "+strings.Join(bad, ", "))
-			return
+			return w.renderSettings(rw, r, who, app.Bad("Estos subforos no tienen un nombre válido: "+strings.Join(bad, ", ")))
 		}
 		p.Reddit = subs[:min(len(subs), maxSubreddits)]
 		p.World = r.FormValue("world") != ""
@@ -264,80 +249,63 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 		p.TopicCount, err3 = strconv.Atoi(r.FormValue("topic_count"))
 		p.AISummary = r.FormValue("ai_summary") != ""
 		if errors.Join(err1, err2, err3) != nil {
-			w.renderSettings(rw, r, who, errPrefs.Error())
-			return
+			return w.renderSettings(rw, r, who, errPrefs)
 		}
 	}
-	if err := p.check(); err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
+	if err = p.check(); err == nil {
+		err = w.svc.store.savePrefs(r.Context(), who.User, p)
 	}
-	if err := w.svc.store.savePrefs(r.Context(), who.User, p); err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
-	}
-	back(rw, r, "/ajustes", "ajustes")
+	return w.saved(rw, r, who, err, "ajustes")
 }
 
-func (w *web) addTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if _, err := w.svc.addTopic(r.Context(), who.User, r.FormValue("name"), r.FormValue("query")); err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
-	}
-	back(rw, r, "/ajustes", "tema")
+func (w *web) addTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	_, err := w.svc.addTopic(r.Context(), who.User, r.FormValue("name"), r.FormValue("query"))
+	return w.saved(rw, r, who, err, "tema")
 }
 
-func (w *web) editTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func (w *web) editTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	id := httpx.ID(r)
 	if r.FormValue("action") == "delete" {
 		w.svc.store.deleteTopic(r.Context(), who.User, id)
-		back(rw, r, "/ajustes", "borrado")
-		return
+		return httpx.Back(rw, r, "/ajustes", "borrado")
 	}
-	if err := w.svc.updateTopic(r.Context(), who.User, id, r.FormValue("name"), r.FormValue("query")); err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
-	}
-	back(rw, r, "/ajustes", "tema")
+	err := w.svc.updateTopic(r.Context(), who.User, id, r.FormValue("name"), r.FormValue("query"))
+	return w.saved(rw, r, who, err, "tema")
 }
 
-func (w *web) addFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if _, err := w.svc.addFeed(r.Context(), who.User, id, r.FormValue("url")); err != nil {
-		w.renderSettings(rw, r, who, w.msg("ajustes", err))
-		return
-	}
-	back(rw, r, "/ajustes", "feed")
+func (w *web) addFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	id := httpx.ID(r)
+	_, err := w.svc.addFeed(r.Context(), who.User, id, r.FormValue("url"))
+	return w.saved(rw, r, who, err, "feed")
 }
 
-func (w *web) deleteFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func (w *web) deleteFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	id := httpx.ID(r)
 	w.svc.store.deleteOwnFeed(r.Context(), who.User, id)
-	back(rw, r, "/ajustes", "borrado")
+	return httpx.Back(rw, r, "/ajustes", "borrado")
 }
 
-func (w *web) rebuild(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+func (w *web) rebuild(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	w.svc.collect(ctx, readAll)
 	if _, err := w.svc.prepare(ctx, who.User, time.Now()); err != nil {
-		http.Error(rw, w.msg("rehacer", err), http.StatusInternalServerError)
-		return
+		return err
 	}
-	back(rw, r, "/", "rehecho")
+	return httpx.Back(rw, r, "/", "rehecho")
 }
 
 // digestText es el digest de hoy en texto (para los avisos de Telegram).
-func (w *web) digestText(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+func (w *web) digestText(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	per, _ := strconv.Atoi(r.URL.Query().Get("por_seccion"))
 	if per <= 0 || per > 20 {
 		per = 5
 	}
 	d, err := w.svc.today(r.Context(), who.User, time.Now())
 	if err != nil {
-		http.Error(rw, w.msg("digest en texto", err), http.StatusInternalServerError)
-		return
+		return err
 	}
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprint(rw, plainDigest(d, per))
+	_, err = io.WriteString(rw, plainDigest(d, per))
+	return err
 }

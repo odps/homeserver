@@ -2,9 +2,12 @@ package noticias
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 // Ajustes de cada persona: las mismas comprobaciones y cambios para la web y
@@ -12,7 +15,7 @@ import (
 
 const maxSubreddits = 10
 
-var errPrefs error = userError("Revisa los ajustes: la hora como 07:00, de 3 a 30 noticias generales y del mundo, y de 1 a 15 por sección.")
+const errPrefs = app.Bad("Revisa los ajustes: la hora como 07:00, de 3 a 30 noticias generales y del mundo, y de 1 a 15 por sección.")
 
 // check comprueba los ajustes y deja la hora como 07:00.
 func (p *prefs) check() error {
@@ -22,7 +25,7 @@ func (p *prefs) check() error {
 	}
 	p.DigestAt = t.Format("15:04")
 	if len(p.Reddit) > maxSubreddits {
-		return userErrorf("como mucho %d subforos", maxSubreddits)
+		return app.Bad(fmt.Sprintf("como mucho %d subforos", maxSubreddits))
 	}
 	return nil
 }
@@ -45,7 +48,7 @@ func subreddits(list []string) (subs, bad []string) {
 func cleanTopic(name, query string) (string, string, error) {
 	name, query = cleanText(name, 60), cleanText(query, 120)
 	if name == "" {
-		return "", "", userError("ponle un nombre al interés")
+		return "", "", app.Bad("ponle un nombre al interés")
 	}
 	return name, query, nil
 }
@@ -78,7 +81,7 @@ func (s *service) updateTopic(ctx context.Context, user string, id int64, name, 
 // addFeed pone un feed propio en un interés. Se lee antes de guardarlo (mejor
 // saber ya que no es un feed) y lo que trae se guarda; devuelve su título.
 func (s *service) addFeed(ctx context.Context, user string, topicID int64, raw string) (string, error) {
-	u, err := validFeedURL(raw, s.fetch.allowHTTP)
+	u, err := s.fetch.feedURL(raw)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +89,7 @@ func (s *service) addFeed(ctx context.Context, user string, topicID int64, raw s
 	f, err := s.fetch.fetch(fctx, u)
 	cancel()
 	if err != nil {
-		return "", userErrorf("no se ha podido leer el feed: %s", feedProblem(err))
+		return "", app.Bad(fmt.Sprintf("no se ha podido leer el feed: %s", feedProblem(err)))
 	}
 	// Sin ETag: esto va fuera de la recogida y, si coincide con una, puede borrar
 	// estas noticias por no ser aún de nadie. La siguiente lo lee entero.

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -27,9 +28,9 @@ func newStore(db *pgxpool.Pool, box *seal.Box) store {
 	return store{db: db, box: box, mem: &memory{feeds: map[int64]*feedMem{}}}
 }
 
-var (
-	errNotFound    error = userError("no encontrado")
-	errTopicExists error = userError("ya tienes un interés con ese nombre")
+const (
+	errNotFound    = app.Bad("no encontrado")
+	errTopicExists = app.Bad("ya tienes un interés con ese nombre")
 )
 
 type item struct {
@@ -149,7 +150,7 @@ func (s store) prune(ctx context.Context, now time.Time) error {
 	if _, err := s.db.Exec(ctx, `DELETE FROM items WHERE published < $1`, now.Add(-keepItems)); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < $1::date`, now.In(madrid).AddDate(0, 0, -60).Format("2006-01-02"))
+	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < $1::date`, now.In(madrid).AddDate(0, 0, -60).Format(time.DateOnly))
 	return err
 }
 
@@ -496,7 +497,7 @@ func (s store) digest(ctx context.Context, user, day string) (digest, error) {
 	if err != nil {
 		return d, err
 	}
-	d.Day = t.Format("2006-01-02")
+	d.Day = t.Format(time.DateOnly)
 	var data digestData
 	if err := s.box.OpenJSON(sealDigest, sealed, &data); err != nil {
 		return d, err
@@ -517,7 +518,7 @@ func (s store) days(ctx context.Context, user string, limit int) ([]string, erro
 		if err := rows.Scan(&t); err != nil {
 			return nil, err
 		}
-		out = append(out, t.Format("2006-01-02"))
+		out = append(out, t.Format(time.DateOnly))
 	}
 	return out, rows.Err()
 }

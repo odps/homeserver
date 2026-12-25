@@ -94,6 +94,7 @@ func newSimulation(t *testing.T, start time.Time) (*harness, *simulation) {
 	presets = []preset{{"hackernews", "Hacker News", "redes", feeds(srv.URL + "/hn"), ""}}
 	redditRoot = srv.URL + "/reddit"
 	h.news = srv
+	h.svc.fetch = newFetcher(srv.Listener.Addr().String())
 	h.svc.fetch.clock = sim.now
 	p, err := h.svc.store.prefs(context.Background(), "ana")
 	if err != nil {
@@ -757,32 +758,5 @@ func TestFeedStateOldVersion(t *testing.T) {
 	}
 	if f := newStore(st.db, st.box).feedState(ctx, u); f.Title != "Medio" || f.ETag != "" || !f.Full.IsZero() || f.ok.IsZero() {
 		t.Fatalf("tras volver a esta: %+v", f)
-	}
-}
-
-func TestStaticETag(t *testing.T) {
-	h := newHarness(t)
-	for _, name := range []string{"/static/app.css", "/static/icon.svg"} {
-		resp, body := h.do(t, "GET", name, nil)
-		etag := resp.Header.Get("ETag")
-		if resp.StatusCode != http.StatusOK || body == "" || !strings.HasPrefix(etag, `"`) || resp.Header.Get("Cache-Control") != "no-cache" {
-			t.Fatalf("%s: %d %q", name, resp.StatusCode, etag)
-		}
-		for tag, want := range map[string]int{etag: http.StatusNotModified, `"otro"`: http.StatusOK} {
-			req, _ := http.NewRequest("GET", h.srv.URL+name, nil)
-			req.Header.Set("If-None-Match", tag)
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != want || (want == http.StatusNotModified) != (len(b) == 0) {
-				t.Errorf("%s con %s: %d y %d bytes", name, tag, resp.StatusCode, len(b))
-			}
-		}
-	}
-	if resp, _ := h.do(t, "GET", "/static/no-existe.css", nil); resp.StatusCode != http.StatusNotFound || resp.Header.Get("ETag") != "" {
-		t.Errorf("fichero que no existe: %d %q", resp.StatusCode, resp.Header.Get("ETag"))
 	}
 }

@@ -1,60 +1,28 @@
 package noticias
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"homeserver/platform/apptest"
 )
-
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("X-Auth-User", u.user)
-	return http.DefaultTransport.RoundTrip(r)
-}
 
 func TestMCPSettingsTools(t *testing.T) {
 	h := newHarness(t)
-	server := mcp.NewServer(&mcp.Implementation{Name: "noticias", Version: "test"}, nil)
-	addTools(server, h.svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-
-	ctx := context.Background()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{"ana"}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
+	ctx := t.Context()
+	sess := apptest.Session(t, h.env.MCP, "ana")
 	call := func(name string, args map[string]any, out any) {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil || res.IsError {
-			t.Fatalf("%s: %v %+v", name, err, res)
-		}
-		b, _ := json.Marshal(res.StructuredContent)
 		reflect.ValueOf(out).Elem().SetZero() // que no quede nada de la respuesta anterior
-		if err := json.Unmarshal(b, out); err != nil {
-			t.Fatalf("%s: %v %s", name, err, b)
+		if msg := apptest.Call(t, sess, name, args, out); msg != "" {
+			t.Fatalf("%s: %s", name, msg)
 		}
 	}
 	fails := func(name string, args map[string]any, want string) {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil || !res.IsError {
-			t.Fatalf("%s %v: debería fallar: %v %+v", name, args, err, res)
-		}
-		if b, _ := json.Marshal(res.Content); !strings.Contains(string(b), want) {
-			t.Fatalf("%s: falta «%s» en el error: %s", name, want, b)
+		if msg := apptest.Call(t, sess, name, args, nil); !strings.Contains(msg, want) {
+			t.Fatalf("%s: falta «%s» en el error: %q", name, want, msg)
 		}
 	}
 	active := func(l []optionView, key string) bool {

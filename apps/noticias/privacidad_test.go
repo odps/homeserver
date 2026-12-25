@@ -1,19 +1,13 @@
 package noticias
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // El resumen de IA va apagado en las cuentas nuevas y encendido en las que ya
@@ -70,9 +64,6 @@ func TestAISummaryOffForNewAccounts(t *testing.T) {
 func TestLogsWithoutPersonalData(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	h.svc.redditPause = 0
-	var buf bytes.Buffer
-	h.svc.log = slog.New(slog.NewTextHandler(&buf, nil))
 	h.svc.summarizer = func(context.Context, string) (string, error) { return "", errors.New("sin modelo") }
 
 	id, err := h.svc.store.addTopic(ctx, "ana", "Asuntotapado", "canarioansiedad")
@@ -93,7 +84,7 @@ func TestLogsWithoutPersonalData(t *testing.T) {
 	h.news.Close()
 	h.svc.collect(ctx, readAll)
 
-	out := buf.String()
+	out := h.logs.String()
 	for _, want := range []string{"leer feed", "feed=búsqueda", "feed=subforo", "feed=\"elegido por alguien\"", "feed=a ", "digest preparado", "resumen del día"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("falta %q en el log:\n%s", want, out)
@@ -123,61 +114,5 @@ func TestFeedProblem(t *testing.T) {
 	}
 	if got := feedProblem(&url.Error{Op: "Get", URL: "https://x/canario", Err: errors.New("dial tcp 10.0.0.1")}); got != "no se ha podido leer" {
 		t.Errorf("otro: %q", got)
-	}
-	_, err := newFetcher(false).fetch(context.Background(), "https://127.0.0.1:1/canario")
-	if got := feedProblem(err); got != "dirección no permitida" {
-		t.Errorf("red local: %q", got)
-	}
-}
-
-// Un fallo de la base de datos no enseña su detalle ni en la web ni por MCP.
-func TestInternalErrorsStayInside(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	var buf bytes.Buffer
-	h.svc.log = slog.New(slog.NewTextHandler(&buf, nil))
-	server := mcp.NewServer(&mcp.Implementation{Name: "noticias", Version: "test"}, nil)
-	addTools(server, h.svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{"ana"}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-
-	// Se rompe una tabla de cada consulta: el error de pgx nombra la relación.
-	for _, table := range []string{"digests", "topics"} {
-		if _, err := h.svc.store.db.Exec(ctx, `ALTER TABLE `+table+` RENAME TO `+table+`_rota`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	leaks := func(where, body string) {
-		t.Helper()
-		for _, bad := range []string{"SQLSTATE", "relation", "ERROR", "42P01"} {
-			if strings.Contains(body, bad) {
-				t.Errorf("%s enseña el error interno (%s): %s", where, bad, body)
-			}
-		}
-		if !strings.Contains(body, string(errInternal)) {
-			t.Errorf("%s no dice que ha fallado: %s", where, body)
-		}
-	}
-	for _, p := range []string{"/", "/dias", "/ajustes", "/api/digest/texto", "/dia/2026-01-02"} {
-		_, body := h.do(t, "GET", p, nil)
-		leaks(p, body)
-	}
-	_, body := h.do(t, "POST", "/temas", url.Values{"name": {"X"}, "query": {"y"}})
-	leaks("POST /temas", body)
-	for _, tool := range []string{"noticias_hoy", "noticias_ajustes_ver"} {
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tool})
-		if err != nil || !res.IsError {
-			t.Fatalf("%s: %v %+v", tool, err, res)
-		}
-		leaks(tool, res.Content[0].(*mcp.TextContent).Text)
-	}
-	if !strings.Contains(buf.String(), "SQLSTATE") {
-		t.Error("el error interno no queda en el log")
 	}
 }

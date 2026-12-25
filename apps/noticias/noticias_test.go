@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 func rss(title string, items ...string) string {
@@ -47,11 +46,28 @@ func TestParseFeeds(t *testing.T) {
 	if _, err := parseFeed([]byte("<html><body>hola</body></html>"), now); err == nil {
 		t.Fatal("una página HTML pasa por feed")
 	}
-	if _, err := validFeedURL("http://x.es/rss", false); err == nil {
-		t.Fatal("acepta un feed por HTTP")
+}
+
+func TestFeedURL(t *testing.T) {
+	f := newFetcher()
+	for raw, want := range map[string]string{
+		"http://x.es/rss":            "debe empezar por https://",
+		"x.es/rss":                   "debe empezar por https://",
+		"https://ana:clave@x.es/rss": "no puede llevar usuario ni contraseña",
+		"https://127.0.0.1/rss":      "dirección no permitida",
+		"https://192.168.1.1/rss":    "dirección no permitida",
+		"https://x.es:8443/rss":      "solo se leen feeds por el puerto normal de la web",
+	} {
+		if _, err := f.feedURL(raw); err == nil || !app.IsBad(err) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", raw, err)
+		}
 	}
-	if _, err := newFetcher(false).fetch(context.Background(), "https://127.0.0.1:1/rss"); err == nil || !strings.Contains(err.Error(), "no permitida") {
-		t.Fatalf("el cliente entra en el propio servidor: %v", err)
+	if u, err := f.feedURL(" https://x.es/rss?a=1#b "); err != nil || u != "https://x.es/rss?a=1" {
+		t.Errorf("una buena: %q %v", u, err)
+	}
+	// Y si un nombre lleva a la red local, se ve al conectar.
+	if _, err := f.fetch(t.Context(), "https://127.0.0.1:1/rss"); feedProblem(err) != "dirección no permitida" {
+		t.Errorf("el cliente entra en el propio servidor: %v", err)
 	}
 }
 
@@ -75,8 +91,10 @@ func TestGroup(t *testing.T) {
 }
 
 type harness struct {
+	env  *app.Env
+	logs *apptest.Log
 	svc  *service
-	srv  *httptest.Server
+	url  string
 	news *httptest.Server
 	bg   *sync.WaitGroup // lo lanzado con once
 }
@@ -132,51 +150,36 @@ func newHarness(t *testing.T) *harness {
 	presets = []preset{{"tecnologia", "Tecnología", "tema", feeds(news.URL + "/tec.xml"), ""}, {"hackernews", "Hacker News", "redes", feeds(news.URL + "/hn.xml"), ""}}
 	t.Cleanup(func() { generalSources, googleNewsRoot, presets, redditRoot = oldGeneral, oldGN, oldPresets, oldReddit })
 
-	box, _ := seal.Load("")
-	pool := dbtest.MigratedSteps(t, migrations, steps(box))
+	env, logs := apptest.NewEnv(t, Spec())
 	// ana es una cuenta de antes: su fila se creó con el valor por defecto de la
 	// columna, que tenía el resumen de IA encendido.
-	if _, err := pool.Exec(context.Background(), `INSERT INTO prefs (username) VALUES ('ana')`); err != nil {
+	if _, err := env.DB.Exec(context.Background(), `INSERT INTO prefs (username) VALUES ('ana')`); err != nil {
 		t.Fatal(err)
 	}
 	var bg sync.WaitGroup
-	svc := &service{store: newStore(pool, box), fetch: newFetcher(true), log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		once: func(_ string, fn func(context.Context)) { bg.Go(func() { fn(context.Background()) }) },
-		summarizer: func(ctx context.Context, prompt string) (string, error) {
-			if !strings.Contains(prompt, "vivienda") {
-				return "", fmt.Errorf("prompt sin noticias: %s", prompt)
-			}
-			return "Hoy destaca el plan de vivienda.", nil
-		}}
+	svc := newService(env, newFetcher(news.Listener.Addr().String()), nil)
+	svc.redditPause = 0
+	svc.once = func(_ string, fn func(context.Context)) { bg.Go(func() { fn(context.Background()) }) }
+	svc.summarizer = func(ctx context.Context, prompt string) (string, error) {
+		if !strings.Contains(prompt, "vivienda") {
+			return "", fmt.Errorf("prompt sin noticias: %s", prompt)
+		}
+		return "Hoy destaca el plan de vivienda.", nil
+	}
 	// Las recogidas en segundo plano acaban antes de deshacer los cambios de arriba.
 	t.Cleanup(bg.Wait)
-	mux2 := http.NewServeMux()
-	(&web{svc: svc}).routes(mux2)
-	srv := httptest.NewServer(mux2)
-	t.Cleanup(srv.Close)
-	return &harness{svc: svc, srv: srv, news: news, bg: &bg}
-}
-
-func (h *harness) do(t *testing.T, method, path string, form url.Values) (*http.Response, string) {
-	t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, h.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	req.Header.Set("X-Auth-User", "ana")
-	req.Header.Set("X-Auth-Name", "Ana")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	return resp, string(b)
+	return &harness{env: env, logs: logs, svc: svc, url: apptest.Serve(t, env), news: news, bg: &bg}
+}
+
+// do hace una petición como Ana. De la respuesta, solo valen el estado y las cabeceras.
+func (h *harness) do(t *testing.T, method, path string, form url.Values, header ...string) (*http.Response, string) {
+	t.Helper()
+	code, head, body := apptest.Do(t, method, h.url+path, "ana", form, append(header, "X-Auth-Name", "Ana")...)
+	return &http.Response{StatusCode: code, Header: head}, body
 }
 
 func TestDigestFlow(t *testing.T) {
@@ -184,8 +187,8 @@ func TestDigestFlow(t *testing.T) {
 	ctx := context.Background()
 
 	// Sin identidad de la pasarela no se entra.
-	if resp, _ := http.Get(h.srv.URL + "/"); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("sin identidad: %d", resp.StatusCode)
+	if code, _, _ := apptest.Do(t, "GET", h.url+"/", "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("sin identidad: %d", code)
 	}
 	// Un interés con búsqueda y un feed propio en él.
 	if resp, body := h.do(t, "POST", "/temas", url.Values{"name": {"Programación"}, "query": {"golang"}}); resp.StatusCode != http.StatusSeeOther {
@@ -276,21 +279,13 @@ func TestDueDigests(t *testing.T) {
 // (la pasarela se lo añade; si no, quedaría /noticias/noticias/…).
 func TestPrefix(t *testing.T) {
 	h := newHarness(t)
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, _ := http.NewRequest("POST", h.srv.URL+"/ajustes", strings.NewReader("part=digest&digest_at=07:00&top_count=10&world_count=8&topic_count=5"))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("X-Auth-User", "ana")
-	req.Header.Set("X-Forwarded-Prefix", "/noticias")
-	resp, err := client.Do(req)
-	if err != nil || resp.Header.Get("Location") != "/ajustes?ok=ajustes" {
-		t.Fatalf("redirección: %v %q", err, resp.Header.Get("Location"))
+	const prefix = "X-Forwarded-Prefix"
+	resp, _ := h.do(t, "POST", "/ajustes", url.Values{"part": {"digest"}, "digest_at": {"07:00"}, "top_count": {"10"}, "world_count": {"8"}, "topic_count": {"5"}}, prefix, "/noticias")
+	if to := resp.Header.Get("Location"); to != "/ajustes?ok=ajustes" {
+		t.Fatalf("redirección: %q", to)
 	}
-	req, _ = http.NewRequest("GET", h.srv.URL+"/ajustes", nil)
-	req.Header.Set("X-Auth-User", "ana")
-	req.Header.Set("X-Forwarded-Prefix", "/noticias")
-	resp, _ = client.Do(req)
-	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), `action="/noticias/ajustes"`) || !strings.Contains(string(b), `href="/noticias/static/app.css"`) {
+	_, body := h.do(t, "GET", "/ajustes", nil, prefix, "/noticias")
+	if !strings.Contains(body, `action="/noticias/ajustes"`) || !strings.Contains(body, `href="/noticias/static/`) {
 		t.Fatal("los enlaces no llevan el prefijo")
 	}
 }
@@ -298,7 +293,6 @@ func TestPrefix(t *testing.T) {
 func TestSectionsOrder(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	h.svc.redditPause = 0
 	h.do(t, "POST", "/temas", url.Values{"name": {"Programación"}, "query": {"golang"}})
 	h.do(t, "POST", "/ajustes", url.Values{"part": {"secciones"}, "world": {"1"}, "preset_tecnologia": {"1"}, "preset_hackernews": {"1"}, "reddit": {"golang"}})
 	h.svc.collect(ctx, readAll)

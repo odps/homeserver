@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 // Tareas programadas: leer los feeds cada 30 minutos (de noche, solo si hace
@@ -43,6 +45,10 @@ type service struct {
 	last        atomic.Int64                                             // cuándo acabó la última recogida completa (Unix)
 }
 
+func newService(env *app.Env, f *fetcher, summarizer func(context.Context, string) (string, error)) *service {
+	return &service{store: newStore(env.DB, env.Box), fetch: f, log: env.Log, once: env.Once, summarizer: summarizer, redditPause: 8 * time.Second}
+}
+
 func (s *service) now() time.Time { return s.fetch.clock() }
 
 // which es qué feeds lee una recogida.
@@ -65,7 +71,7 @@ func (s *service) collect(ctx context.Context, w which) {
 	defer s.mu.Unlock()
 	urls, err := s.store.feedURLs(ctx)
 	if err != nil {
-		s.log.Warn("feeds", "err", err)
+		s.log.Warn("feeds", "err", app.Cause(err))
 		return
 	}
 	// Reddit limita mucho a quien no tiene cuenta: sus subforos van de uno en
@@ -108,10 +114,10 @@ func (s *service) collect(ctx context.Context, w which) {
 		s.last.Store(s.now().Unix())
 	}
 	if err := s.store.prune(ctx, s.now()); err != nil {
-		s.log.Warn("limpiar noticias", "err", err)
+		s.log.Warn("limpiar noticias", "err", app.Cause(err))
 	}
 	if err := s.store.dropOtherFeeds(ctx, urls); err != nil {
-		s.log.Warn("limpiar feeds sin uso", "err", err)
+		s.log.Warn("limpiar feeds sin uso", "err", app.Cause(err))
 	}
 }
 
@@ -169,7 +175,7 @@ func (s *service) collectOne(ctx context.Context, u string, w which) bool {
 	default:
 		// El ETag solo vale si lo que lo acompañaba está guardado.
 		if err := s.store.saveItems(ctx, u, s.label(u, f, now), now); err != nil {
-			s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
+			s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", app.Cause(err))
 		} else {
 			d.ETag, d.Modified, d.Full = f.ETag, f.Modified, now
 		}
@@ -184,7 +190,7 @@ func (s *service) unchanged(ctx context.Context, u string, now time.Time) {
 		return
 	}
 	if err := s.store.sameTop(ctx, u, now); err != nil {
-		s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", err)
+		s.log.Warn("guardar noticias", "feed", feedLabel(u), "err", app.Cause(err))
 	}
 }
 
@@ -222,7 +228,7 @@ func (s *service) prepare(ctx context.Context, user string, now time.Time) (dige
 			text, err := s.summarizer(sctx, prompt)
 			cancel()
 			if err != nil {
-				s.log.Warn("resumen del día", "err", err)
+				s.log.Warn("resumen del día", "err", app.Cause(err))
 			} else {
 				d.Blocks = parseBlocks(text)
 			}
@@ -233,7 +239,7 @@ func (s *service) prepare(ctx context.Context, user string, now time.Time) (dige
 
 // today devuelve el digest de hoy y, si aún no está (o no hay nada), lo prepara.
 func (s *service) today(ctx context.Context, user string, now time.Time) (digest, error) {
-	day := now.In(madrid).Format("2006-01-02")
+	day := now.In(madrid).Format(time.DateOnly)
 	if d, err := s.store.digest(ctx, user, day); err == nil && len(d.Sections) > 0 {
 		return d, nil
 	} else if err != nil && !errors.Is(err, errNotFound) {
@@ -269,7 +275,7 @@ func (s *service) scheduled(ctx context.Context) {
 	hm := s.now().In(madrid).Format("15:04")
 	hours, empty, err := s.store.digestHours(ctx)
 	if err != nil { // sin saber las horas, mejor leer de más
-		s.log.Warn("horas de los digest", "err", err)
+		s.log.Warn("horas de los digest", "err", app.Cause(err))
 	}
 	if hm >= nightFrom && hm < nightTo && err == nil && !empty && !soon(hours, hm, nightLead) {
 		return
@@ -307,10 +313,10 @@ func soon(hours []string, now string, within time.Duration) bool {
 // antes los feeds.
 func (s *service) dueDigests(ctx context.Context, now time.Time) {
 	local := now.In(madrid)
-	day, hm := local.Format("2006-01-02"), local.Format("15:04")
+	day, hm := local.Format(time.DateOnly), local.Format("15:04")
 	times, err := s.store.digestTimes(ctx, day)
 	if err != nil {
-		s.log.Warn("horas de los digest", "err", err)
+		s.log.Warn("horas de los digest", "err", app.Cause(err))
 		return
 	}
 	fresh := false // ya se ha leído para esta tanda, haya ido bien o no
@@ -324,7 +330,7 @@ func (s *service) dueDigests(ctx context.Context, now time.Time) {
 			s.collect(ctx, readAll)
 		}
 		if _, err := s.prepare(ctx, t.User, now); err != nil {
-			s.log.Warn("preparar digest", "err", err)
+			s.log.Warn("preparar digest", "err", app.Cause(err))
 		} else {
 			s.log.Info("digest preparado", "dia", day)
 		}

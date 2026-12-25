@@ -12,7 +12,7 @@ func TestLiveFeeds(t *testing.T) {
 	if os.Getenv("NOTICIAS_LIVE") == "" {
 		t.Skip("solo con NOTICIAS_LIVE=1")
 	}
-	f := newFetcher(false)
+	f := newFetcher()
 	urls := map[string]string{}
 	for _, g := range generalSources {
 		urls[g.URL] = g.Name
