@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Gráficas en SVG hechas en el servidor (como en Cartera): la plantilla solo
@@ -63,7 +65,7 @@ func tickLabel(v, step float64) string {
 	if step < 1 {
 		dec = min(int(math.Ceil(-math.Log10(step))), 3)
 	}
-	return num(v, dec)
+	return fmtes.Num(v, dec)
 }
 
 // buildLine dibuja los puntos (como mucho los últimos 60) con la media.
@@ -126,7 +128,7 @@ func buildLine(points []pt, avg float64, label string, today time.Time) *lineCha
 		case n - 1:
 			anchor = "end"
 		}
-		c.XTicks = append(c.XTicks, chartTick{X: fx2(x(j, points[j].T)), Y: strconv.Itoa(H - 8), Label: shortDate(points[j].T, today), Anchor: anchor})
+		c.XTicks = append(c.XTicks, chartTick{X: fx2(x(j, points[j].T)), Y: strconv.Itoa(H - 8), Label: fmtes.ShortDate(points[j].T, today), Anchor: anchor})
 	}
 	return c
 }
@@ -166,14 +168,14 @@ func buildBars(ms []monthCost, label string) *barChart {
 	hi := math.Ceil(top/step) * step
 	y := func(v float64) float64 { return padT + (hi-v)/hi*float64(H-padT-padB) }
 	for v := 0.0; v <= hi+step/2; v += step {
-		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(padL - 6), Y: fx2(y(v)), Label: num(v, 0), Anchor: "end"})
+		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(padL - 6), Y: fx2(y(v)), Label: fmtes.Num(v, 0), Anchor: "end"})
 	}
 	slot := float64(W-padL-padR) / float64(len(ms))
 	bw := slot * 0.62
 	for i, m := range ms {
 		x := padL + slot*float64(i) + (slot-bw)/2
-		b := bar{X: fx2(x), W: fx2(bw), LabelX: fx2(x + bw/2), LabelY: strconv.Itoa(H - 8), Label: months[m.Month.Month()-1][:3],
-			Title: monthLabel(m.Month) + ": " + euros(m.total()) + " (combustible " + euros(m.Fuel) + ", otros " + euros(m.Other) + ")",
+		b := bar{X: fx2(x), W: fx2(bw), LabelX: fx2(x + bw/2), LabelY: strconv.Itoa(H - 8), Label: fmtes.MonthShort(m.Month),
+			Title: monthLabel(m.Month) + ": " + fmtes.Euros(m.total()) + " (combustible " + fmtes.Euros(m.Fuel) + ", otros " + fmtes.Euros(m.Other) + ")",
 			Now:   i == len(ms)-1}
 		yb := y(0)
 		yf := y(m.Fuel)

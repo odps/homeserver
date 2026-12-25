@@ -1,49 +1,28 @@
 package coche
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 	"homeserver/platform/version"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): vehículos,
 // gasolineras y direcciones inventados. Nunca se llama a la red real.
 
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
 // El viernes 6 de noviembre de 2026 a mediodía.
 func testNow() time.Time { return time.Date(2026, 11, 6, 12, 0, 0, 0, madrid) }
 
-func day(s string) time.Time {
-	d, err := parseDay(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
+var day = apptest.Day
 
 // fakeMinisterio hace del servicio REST del Ministerio con su formato real
 // (comprobado contra el de verdad): claves con tildes y espacios, precios
@@ -139,30 +118,51 @@ func (f *fakeMinisterio) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func newTestService(t *testing.T) (*service, *fakeMinisterio, *clock) {
+func newTestService(t *testing.T) (*service, *fakeMinisterio, *apptest.Clock) {
 	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	fm := newFakeMinisterio(t)
-	f := newFuelSource(fm.URL+"/PreciosCarburantes", true)
-	f.now = c.now
-	return &service{store: store{pool, box}, fuel: f, log: slog.New(slog.DiscardHandler), now: c.now}, fm, c
+	e := newTestApp(t)
+	return e.svc, e.fm, e.c
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+// testApp es la app montada con la base de datos de pruebas y las fuentes falsas.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	fm   *fakeMinisterio
+	c    *apptest.Clock
+	url  string
+}
+
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c := apptest.NewClock(testNow())
+	fm := newFakeMinisterio(t)
+	f := newFuelSource(fm.URL+"/PreciosCarburantes", fm.Listener.Addr().String())
+	f.now = c.Now
+	svc := newService(store{env.DB, env.Box}, f, env.Log, c.Now)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
+	return &testApp{t, env, logs, svc, fm, c, apptest.Serve(t, env)}
+}
+
+func (e *testApp) get(path, user string) (int, string) {
+	e.t.Helper()
+	code, _, body := apptest.Do(e.t, "GET", e.url+path, user, nil)
+	return code, body
+}
+
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
+	e.t.Helper()
+	if form == nil {
+		form = url.Values{}
 	}
+	code, h, body := apptest.Do(e.t, "POST", e.url+path, user, form)
+	return code, h.Get("Location"), body
 }
 
 func near(a, b float64) bool { return a-b < 0.005 && b-a < 0.005 }

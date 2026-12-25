@@ -3,59 +3,25 @@ package coche
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"homeserver/platform/apptest"
 )
 
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if u.user != "" {
-		r.Header.Set("X-Auth-User", u.user)
-	}
-	return http.DefaultTransport.RoundTrip(r)
-}
-
 func TestTools(t *testing.T) {
-	svc, _, _ := newTestService(t)
+	e := newTestApp(t)
+	svc := e.svc
 	ctx := context.Background()
-	server := mcp.NewServer(&mcp.Implementation{Name: "coche", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	connect := func(user string) *mcp.ClientSession {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { sess.Close() })
-		return sess
-	}
 	var raw []string // todo lo que devuelven, para buscar la matrícula
-	// call devuelve el texto del error si la tool falla.
 	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) string {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+		var b json.RawMessage
+		if e := apptest.Call(t, sess, name, args, &b); e != "" {
+			return e
 		}
-		if res.IsError {
-			var b strings.Builder
-			for _, c := range res.Content {
-				if tc, ok := c.(*mcp.TextContent); ok {
-					b.WriteString(tc.Text)
-				}
-			}
-			return "error: " + b.String()
-		}
-		b, _ := json.Marshal(res.StructuredContent)
 		raw = append(raw, string(b))
 		if out != nil {
 			if err := json.Unmarshal(b, out); err != nil {
@@ -64,7 +30,7 @@ func TestTools(t *testing.T) {
 		}
 		return ""
 	}
-	ana, luis, nadie := connect("ana"), connect("luis"), connect("")
+	ana, luis, nadie := apptest.Session(t, e.env.MCP, "ana"), apptest.Session(t, e.env.MCP, "luis"), apptest.Session(t, e.env.MCP, "")
 
 	tools, err := ana.ListTools(ctx, nil)
 	if err != nil {

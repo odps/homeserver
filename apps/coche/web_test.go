@@ -1,16 +1,19 @@
 package coche
 
 import (
-	"bytes"
-	"io/fs"
+	"io"
 	"log/slog"
 	"math"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // richStats es un coche de ejemplo con más de un año de historia (genérico:
@@ -81,15 +84,38 @@ func samplePrices(now time.Time) priceList {
 	}}
 }
 
-// TestWebRender ejecuta cada plantilla con datos de ejemplo (y los casos
-// límite) sin base de datos. Con COCHE_PREVIEW_DIR escribe las páginas y lo
-// estático en esa carpeta para verlas en un navegador.
-func TestWebRender(t *testing.T) {
-	c := &clock{t: testNow()}
-	f := newFuelSource(defaultFuelURL, false)
-	f.now = c.now
-	w := &web{svc: &service{fuel: f, log: slog.New(slog.DiscardHandler), now: c.now}}
-	today := dayOf(c.now())
+// samplePage es una página con datos de ejemplo.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+}
+
+// get la pide como lo haría la pasarela.
+func (p samplePage) get(w *web) string {
+	r := httptest.NewRequest("GET", "/", nil)
+	if p.data.Confirm {
+		r.URL.RawQuery = "borrar=1"
+	}
+	r.Header.Set("X-Auth-User", "ana")
+	r.Header.Set("X-Auth-Name", "Ana")
+	r.Header.Set("X-Forwarded-Prefix", "/coche")
+	rec := httptest.NewRecorder()
+	w.render(rec, r, p.tmpl, p.data)
+	return rec.Body.String()
+}
+
+// samplePages son todas las páginas y sus casos límite, sin base de datos, con lo que
+// tiene que decir cada una y lo que no.
+func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[string][]string) {
+	t.Helper()
+	c := apptest.NewClock(testNow())
+	f := newFuelSource(defaultFuelURL)
+	f.now = c.Now
+	w, err := newWeb(&app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}, &service{fuel: f, log: slog.New(slog.DiscardHandler), now: c.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := fmtes.Day(c.Now())
 	st := richStats(today)
 	if len(st.Segments) < 20 || st.AvgL100 < 5 || st.AvgL100 > 8 {
 		t.Fatalf("coche de ejemplo: %d tramos, %v l/100", len(st.Segments), st.AvgL100)
@@ -97,7 +123,7 @@ func TestWebRender(t *testing.T) {
 	vehicles := []vehicle{st.Vehicle, {ID: 2, vehicleData: vehicleData{Name: "Moto", Model: "Scooter de ejemplo", Fuel: "gasolina"}}}
 
 	page := func(tab, title string) pageData {
-		return pageData{Name: "Ana", Tab: tab, Title: title, VID: 1, Veh: vehViewOf(st, today), Vehicles: w.vehRows(vehicles, 1)}
+		return pageData{Tab: tab, Title: title, VID: 1, Veh: vehViewOf(st, today), Vehicles: w.vehRows(vehicles, 1)}
 	}
 	summary := page("resumen", "")
 	summary.Sum, summary.Tasks, summary.ConsChart = sumOf(st), taskRows(st, today, 4), consChart(st, today)
@@ -105,23 +131,23 @@ func TestWebRender(t *testing.T) {
 	summary.Flash = "Repostaje apuntado."
 
 	fresh := compute(vehicle{ID: 2, Created: testNow(), vehicleData: vehicleData{Name: "Moto", Fuel: "gasolina", StartKm: 1200}}, nil, nil, nil, today)
-	freshPage := pageData{Name: "Ana", Tab: "resumen", VID: 2, Veh: vehViewOf(fresh, today), Vehicles: w.vehRows(vehicles[:1], 0)}
+	freshPage := pageData{Tab: "resumen", VID: 2, Veh: vehViewOf(fresh, today), Vehicles: w.vehRows(vehicles[:1], 0)}
 	freshPage.Vehicles = nil
 	freshPage.Sum, freshPage.CostChart = sumOf(fresh), buildBars(fresh.Months, "x")
 
 	refuels := page("repostajes", "Repostajes")
 	refuels.RForm, refuels.Stations, refuels.Refuels, refuels.Sum = w.newRefuelForm(st), w.stations(st), refuelRows(st, today), sumOf(st)
 	refuelErr := refuels
-	refuelErr.RForm = &refuelForm{Day: isoDay(today), Km: "101200", Liters: "40,5", Unit: "l", KmHint: "101.950"}
-	refuelErr.Error = "Falta el precio por litro o el total pagado."
+	refuelErr.RForm = &refuelForm{Day: fmtes.ISODay(today), Km: "101200", Liters: "40,5", Unit: "l", KmHint: "101.950"}
+	refuelErr.Error = app.Bad("Falta el precio por litro o el total pagado.")
 	refuelEdit := page("repostajes", "Editar repostaje")
-	refuelEdit.RForm, refuelEdit.Stations, refuelEdit.Confirm = &refuelForm{ID: 31, Day: isoDay(today), Km: "101000", Liters: "38,2", Price: "1,579", Total: "60,32", Full: true, Unit: "l"}, w.stations(st), true
+	refuelEdit.RForm, refuelEdit.Stations, refuelEdit.Confirm = &refuelForm{ID: 31, Day: fmtes.ISODay(today), Km: "101000", Liters: "38,2", Price: "1,579", Total: "60,32", Full: true, Unit: "l"}, w.stations(st), true
 
 	tasks := page("mantenimiento", "Mantenimiento")
 	tasks.Tasks, tasks.TForm, tasks.TaskKinds = taskRows(st, today, 0), &taskForm{Kind: "aceite"}, taskKindOptions("aceite")
 	tasksEmpty := page("mantenimiento", "Mantenimiento")
 	tasksEmpty.TForm, tasksEmpty.TaskKinds = &taskForm{Kind: "otro", Name: "Algo"}, taskKindOptions("otro")
-	tasksEmpty.Error = "Di cada cuánto toca (km o meses) o cuándo es la próxima vez."
+	tasksEmpty.Error = app.Bad("Di cada cuánto toca (km o meses) o cuándo es la próxima vez.")
 	taskPage := func(id int64, confirm bool) pageData {
 		ts, _ := st.task(id)
 		d := page("mantenimiento", ts.Name)
@@ -132,28 +158,28 @@ func TestWebRender(t *testing.T) {
 				mine = append(mine, e)
 			}
 		}
-		d.Task, d.TForm, d.DForm, d.TaskKinds, d.Expenses, d.Confirm = &row, taskFormOf(ts.task), &doneForm{Day: isoDay(today), KmHint: num(float64(st.EstKm), 0)},
+		d.Task, d.TForm, d.DForm, d.TaskKinds, d.Expenses, d.Confirm = &row, taskFormOf(ts.task), &doneForm{Day: fmtes.ISODay(today), KmHint: fmtes.Num(float64(st.EstKm), 0)},
 			taskKindOptions(ts.Kind), expenseRows(mine, today), confirm
 		return d
 	}
 
 	expenses := page("gastos", "Gastos")
-	expenses.EForm, expenses.ExpenseKinds, expenses.Expenses, expenses.ByKind, expenses.Sum = &expenseForm{Kind: "parking", Day: isoDay(today)},
+	expenses.EForm, expenses.ExpenseKinds, expenses.Expenses, expenses.ByKind, expenses.Sum = &expenseForm{Kind: "parking", Day: fmtes.ISODay(today)},
 		expenseKindOptions("parking"), expenseRows(st.Expenses, today), byKind(st, today), sumOf(st)
 	expenseEdit := page("gastos", "Editar gasto")
-	expenseEdit.EForm, expenseEdit.ExpenseKinds = &expenseForm{ID: 99, Kind: "mantenimiento", Day: isoDay(today), Amount: "89,9", Km: "95500", Note: "Aceite y filtro", FromTask: true},
+	expenseEdit.EForm, expenseEdit.ExpenseKinds = &expenseForm{ID: 99, Kind: "mantenimiento", Day: fmtes.ISODay(today), Amount: "89,9", Km: "95500", Note: "Aceite y filtro", FromTask: true},
 		expenseKindOptions("mantenimiento")
 
-	vehiclesPage := pageData{Name: "Ana", Tab: "resumen", Title: "Vehículos", VID: 1, Vehicles: w.vehRows(vehicles, 0), VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")}
+	vehiclesPage := pageData{Tab: "resumen", Title: "Vehículos", VID: 1, Vehicles: w.vehRows(vehicles, 0), VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")}
 	vehicleEdit := page("resumen", "Editar Coche de prueba")
 	vehicleEdit.VForm, vehicleEdit.Fuels, vehicleEdit.Confirm = &vehicleForm{ID: 1, Name: "Coche de prueba", Model: "Modelo Ejemplo", Plate: "0000TST", Fuel: "gasolina", StartKm: "84000"},
 		fuelOptions("gasolina"), true
 
 	set := settingsData{Municipio: defaultMunicipio, Summary: true}
-	gv := &gasView{Settings: set, Product: "g95", Prices: samplePrices(c.now())}
+	gv := &gasView{Settings: set, Product: "g95", Prices: samplePrices(c.Now())}
 	gv.Best, gv.Avg = gv.Prices.cheapest("g95", 12)
 	gv.Count = 4
-	gas := pageData{Name: "Ana", Tab: "gasolineras", Title: "Gasolineras", VID: 1, Gas: w.gasPageOf(gv), Products: productOptions("g95"), Flash: "Municipio cambiado."}
+	gas := pageData{Tab: "gasolineras", Title: "Gasolineras", VID: 1, Gas: w.gasPageOf(gv), Products: productOptions("g95"), Flash: "Municipio cambiado."}
 	gasSearch := gas
 	gasSearch.Flash, gasSearch.MQuery, gasSearch.MSearched = "", "valencia", true
 	gasSearch.MResults = []municipio{defaultMunicipio, {ID: 900, Name: "Valencia de Ejemplo", Province: "Provincia de Ejemplo"}}
@@ -161,16 +187,12 @@ func TestWebRender(t *testing.T) {
 	gasNone.Flash, gasNone.MQuery, gasNone.MSearched = "", "zzz", true
 	f.fail("no responde")
 	pending := &gasView{Settings: settingsData{Municipio: municipio{ID: 4354, Name: "Madrid", Province: "Madrid"}}, Product: "glp"}
-	gasPending := pageData{Name: "Ana", Tab: "gasolineras", Title: "Gasolineras", Gas: w.gasPageOf(pending), Products: productOptions("glp")}
+	gasPending := pageData{Tab: "gasolineras", Title: "Gasolineras", Gas: w.gasPageOf(pending), Products: productOptions("glp")}
 
-	type pg struct {
-		file, tmpl string
-		data       pageData
-	}
-	cases := []pg{
+	cases = []samplePage{
 		{"resumen", "resumen.html", summary},
 		{"resumen-nuevo", "resumen.html", freshPage},
-		{"resumen-vacio", "resumen.html", pageData{Name: "Ana", Tab: "resumen", VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")}},
+		{"resumen-vacio", "resumen.html", pageData{Tab: "resumen", VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")}},
 		{"vehiculos", "vehiculos.html", vehiclesPage},
 		{"vehiculo", "vehiculo.html", vehicleEdit},
 		{"repostajes", "repostajes.html", refuels},
@@ -188,7 +210,7 @@ func TestWebRender(t *testing.T) {
 		{"gasolineras-sin-resultados", "gasolineras.html", gasNone},
 		{"gasolineras-pendiente", "gasolineras.html", gasPending},
 	}
-	wants := map[string][]string{
+	wants = map[string][]string{
 		"resumen": {"Coche de prueba", "0000TST", "Modelo Ejemplo", "≈", "Consumo medio", "l/100 km", "€/km", `class="chart"`, `<polyline class="line"`, `class="avg"`,
 			`class="fuel"`, `class="other"`, "Vencida", "Pronto", "ITV", `href="/coche/tarea/2"`, `href="/coche/v/2"`, `aria-current="true">Coche de prueba`,
 			`href="/coche/v/1/repostajes#nuevo"`, `href="/coche/v/1/editar"`, "Repostaje apuntado."},
@@ -212,7 +234,7 @@ func TestWebRender(t *testing.T) {
 		"gasolineras-sin-resultados": {"No ha salido ningún municipio con «zzz»"},
 		"gasolineras-pendiente":      {"Pidiendo los precios", "El Ministerio falla: no responde", "se vuelve a intentar en 5 min", "GLP (autogás) en Madrid"},
 	}
-	nots := map[string][]string{
+	nots = map[string][]string{
 		"resumen":          {"Sin tareas"},
 		"repostajes":       {"Falta el precio"},
 		"resumen-vacio":    {"Consumo medio"},
@@ -221,23 +243,15 @@ func TestWebRender(t *testing.T) {
 		"mantenimiento":    {" open"},
 		"repostajes-error": {"Repostaje apuntado."},
 	}
+	return w, cases, wants, nots
+}
 
-	dir := os.Getenv("COCHE_PREVIEW_DIR")
-	base := "/coche"
-	if dir != "" {
-		base = "."
-		os.MkdirAll(dir, 0o755)
-	}
+func TestWebRender(t *testing.T) {
+	w, cases, wants, nots := samplePages(t)
 	for _, p := range cases {
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
-			}
-			out := buf.String()
-			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf", "%!"} {
+			out := p.get(w)
+			for _, bad := range []string{"Error 500", "ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf", "%!"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
 				}
@@ -248,28 +262,27 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+}
+
+// TestSee enseña la app en un navegador (apptest.See), vacía, y en /ver/<caso>, las
+// páginas de ejemplo.
+func TestSee(t *testing.T) {
+	e := newTestApp(t)
+	w, cases, _, _ := samplePages(t)
+	for _, p := range cases {
+		e.env.Mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, p.get(w)) })
 	}
+	apptest.See(t, "/coche", "Ana", e.env.Mux)
 }

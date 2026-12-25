@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Las cuentas de un vehículo, hechas con código: consumo entre llenados,
@@ -155,9 +157,9 @@ func compute(v vehicle, refuels []refuel, expenses []expense, tasks []task, toda
 	}
 
 	// Gasto de los últimos 12 meses.
-	first := addMonths(time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC), -11)
+	first := fmtes.MonthOf(today).AddDate(0, -11, 0)
 	for i := 0; i < 12; i++ {
-		s.Months = append(s.Months, monthCost{Month: addMonths(first, i)})
+		s.Months = append(s.Months, monthCost{Month: first.AddDate(0, i, 0)})
 	}
 	idx := func(d time.Time) int {
 		return (d.Year()-first.Year())*12 + int(d.Month()) - int(first.Month())
@@ -188,7 +190,7 @@ func compute(v vehicle, refuels []refuel, expenses []expense, tasks []task, toda
 			rs = append(rs, reading{t.LastDay, t.LastKm})
 		}
 	}
-	s.LastKm, s.LastKmDay = v.StartKm, dayOf(v.Created)
+	s.LastKm, s.LastKmDay = v.StartKm, fmtes.Day(v.Created)
 	for _, r := range rs {
 		if r.Km > s.LastKm || (r.Km == s.LastKm && r.Day.After(s.LastKmDay)) {
 			s.LastKm, s.LastKmDay = r.Km, r.Day
@@ -197,7 +199,7 @@ func compute(v vehicle, refuels []refuel, expenses []expense, tasks []task, toda
 	s.KmPerDay = pace(rs, v, s.LastKmDay)
 	s.EstKm = s.LastKm
 	if s.KmPerDay > 0 && today.After(s.LastKmDay) {
-		s.EstKm += int(math.Round(s.KmPerDay * float64(min(daysBetween(s.LastKmDay, today), 365))))
+		s.EstKm += int(math.Round(s.KmPerDay * float64(min(fmtes.DaysBetween(s.LastKmDay, today), 365))))
 	}
 	if driven := s.LastKm - v.StartKm; driven >= 100 && v.StartKm >= 0 {
 		s.AllPerKm = (s.FuelCost + s.OtherCost) / float64(driven)
@@ -230,7 +232,7 @@ func pace(rs []reading, v vehicle, lastDay time.Time) float64 {
 	// Los km iniciales cuentan desde que se añadió el vehículo, si es antes
 	// de todo lo apuntado (si se apuntan repostajes de antes, no se sabe de
 	// cuándo son).
-	if start := (reading{dayOf(v.Created), v.StartKm}); v.StartKm > 0 && (len(all) == 0 || (!start.Day.After(all[0].Day) && start.Km <= all[0].Km)) {
+	if start := (reading{fmtes.Day(v.Created), v.StartKm}); v.StartKm > 0 && (len(all) == 0 || (!start.Day.After(all[0].Day) && start.Km <= all[0].Km)) {
 		all = append([]reading{start}, all...)
 	}
 	if len(all) < 2 {
@@ -238,7 +240,7 @@ func pace(rs []reading, v vehicle, lastDay time.Time) float64 {
 	}
 	rate := func(list []reading) float64 {
 		a, b := list[0], list[len(list)-1]
-		days := daysBetween(a.Day, b.Day)
+		days := fmtes.DaysBetween(a.Day, b.Day)
 		if days < 14 || b.Km <= a.Km {
 			return 0
 		}
@@ -272,7 +274,7 @@ func dueOf(t task, estKm int, perDay float64, today time.Time) taskState {
 	case !t.NextDay.IsZero():
 		st.DueDay = t.NextDay
 	case t.EveryMonths > 0 && !t.LastDay.IsZero():
-		st.DueDay = addMonths(t.LastDay, t.EveryMonths)
+		st.DueDay = fmtes.AddMonths(t.LastDay, t.EveryMonths, 0)
 	}
 	if !st.hasKm() && !st.hasDay() {
 		return st
@@ -296,7 +298,7 @@ func dueOf(t task, estKm int, perDay float64, today time.Time) taskState {
 		}
 	}
 	if st.hasDay() {
-		st.DaysLeft = daysBetween(today, st.DueDay)
+		st.DaysLeft = fmtes.DaysBetween(today, st.DueDay)
 		st.urgency = math.Min(st.urgency, float64(st.DaysLeft))
 		switch {
 		case st.DaysLeft < 0:
@@ -315,11 +317,11 @@ func dueText(t taskState, today time.Time) string {
 	if t.hasDay() {
 		switch {
 		case t.DaysLeft < 0:
-			parts = append(parts, "venció el "+shortDate(t.DueDay, today)+" ("+inDays(t.DaysLeft)+")")
+			parts = append(parts, "venció el "+fmtes.ShortDate(t.DueDay, today)+" ("+fmtes.InDays(t.DaysLeft)+")")
 		case t.DaysLeft <= 1:
-			parts = append(parts, "vence "+inDays(t.DaysLeft))
+			parts = append(parts, "vence "+fmtes.InDays(t.DaysLeft))
 		default:
-			parts = append(parts, "el "+shortDate(t.DueDay, today)+" ("+inDays(t.DaysLeft)+")")
+			parts = append(parts, "el "+fmtes.ShortDate(t.DueDay, today)+" ("+fmtes.InDays(t.DaysLeft)+")")
 		}
 	}
 	if t.hasKm() {
@@ -352,10 +354,10 @@ func everyText(t taskData) string {
 			if y == 1 {
 				parts = append(parts, "1 año")
 			} else {
-				parts = append(parts, num(float64(y), 0)+" años")
+				parts = append(parts, fmtes.Num(float64(y), 0)+" años")
 			}
 		} else {
-			parts = append(parts, num(float64(t.EveryMonths), 0)+" meses")
+			parts = append(parts, fmtes.Num(float64(t.EveryMonths), 0)+" meses")
 		}
 	}
 	if len(parts) == 0 {

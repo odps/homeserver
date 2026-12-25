@@ -5,15 +5,19 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/netguard"
 )
 
 func TestFuelSource(t *testing.T) {
-	c := &clock{t: testNow()}
+	c := apptest.NewClock(testNow())
 	fm := newFakeMinisterio(t)
-	f := newFuelSource(fm.URL+"/PreciosCarburantes", true)
-	f.now = c.now
+	f := newFuelSource(fm.URL+"/PreciosCarburantes", fm.Listener.Addr().String())
+	f.now = c.Now
 	ctx := context.Background()
 
 	ms, err := f.municipios(ctx)
@@ -26,7 +30,7 @@ func TestFuelSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// La de venta restringida no sale; el AdBlue no es un carburante.
-	if len(p.Stations) != 4 || !p.Fetched.Equal(c.now()) || !p.Updated.Equal(time.Date(2026, 11, 6, 11, 30, 0, 0, madrid)) {
+	if len(p.Stations) != 4 || !p.Fetched.Equal(c.Now()) || !p.Updated.Equal(time.Date(2026, 11, 6, 11, 30, 0, 0, madrid)) {
 		t.Fatalf("estaciones: %d %v %v", len(p.Stations), p.Fetched, p.Updated)
 	}
 	s := p.Stations[1]
@@ -54,11 +58,11 @@ func TestFuelSource(t *testing.T) {
 	if _, err := f.stations(ctx, 7214); !errors.Is(err, errSourceWait) || fm.count("/EstacionesTerrestres/FiltroMunicipio/7214") != before+1 {
 		t.Fatal("tras un fallo se vuelve a pedir enseguida")
 	}
-	if st := f.state(); st.Err != "error 503" || st.Until.Sub(c.now()) != 5*time.Minute {
+	if st := f.state(); st.Err != "error 503" || st.Until.Sub(c.Now()) != 5*time.Minute {
 		t.Fatalf("estado: %+v", st)
 	}
 	fm.set(func(f *fakeMinisterio) { f.fail = false })
-	c.add(6 * time.Minute)
+	c.Add(6 * time.Minute)
 	if _, err := f.stations(ctx, 7214); err != nil || f.state().Err != "" {
 		t.Fatalf("pasada la espera vuelve: %v", err)
 	}
@@ -67,27 +71,20 @@ func TestFuelSource(t *testing.T) {
 	}
 }
 
+// En producción, solo por HTTPS al Ministerio, y nunca a la red local.
 func TestAllowedHosts(t *testing.T) {
-	f := newFuelSource(defaultFuelURL, false)
-	for raw, ok := range map[string]bool{
-		"https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/Listados/Municipios/": true,
-		"http://sedeaplicaciones.minetur.gob.es/x": false, "https://evil.example/x": false, "https://sedeaplicaciones.minetur.gob.es.evil.example/": false,
-		"https://otro.minetur.gob.es/": false, "https://127.0.0.1/": false,
+	f := newFuelSource(defaultFuelURL)
+	for raw, want := range map[string]error{
+		"http://sedeaplicaciones.minetur.gob.es/x": netguard.ErrURL, "https://evil.example/x": netguard.ErrHost,
+		"https://sedeaplicaciones.minetur.gob.es.evil.example/": netguard.ErrHost, "https://otro.minetur.gob.es/": netguard.ErrHost,
+		"https://localhost:1/x": netguard.ErrBlocked, "https://192.168.1.10/": netguard.ErrBlocked, "https://100.101.102.103/": netguard.ErrBlocked, "https://[::1]/": netguard.ErrBlocked,
 	} {
-		u, _ := url.Parse(raw)
-		if f.allowed(u) != ok {
-			t.Errorf("%s: %v", raw, !ok)
+		if _, err := f.http.Get(raw); !errors.Is(netguard.Reason(err), want) {
+			t.Errorf("%s: %v", raw, err)
 		}
 	}
-	// Ni a otro sitio ni a la red local, aunque se lo pidan.
-	bad := newFuelSource("https://localhost:1", false)
-	if err := bad.getJSON(context.Background(), "/x", &struct{}{}); err == nil {
-		t.Fatal("se conecta a localhost")
-	}
-	for addr, ok := range map[string]bool{"127.0.0.1:443": false, "192.168.1.10:443": false, "100.101.102.103:443": false, "[::1]:443": false, "104.16.0.1:443": true} {
-		if (dialCheck(addr) == nil) != ok {
-			t.Errorf("dialCheck(%s)", addr)
-		}
+	if u, err := url.Parse(defaultFuelURL); err != nil || !slices.Contains(fuelHosts, u.Host) {
+		t.Errorf("%s no está permitida", defaultFuelURL)
 	}
 }
 
@@ -96,7 +93,7 @@ func TestLive(t *testing.T) {
 	if os.Getenv("COCHE_LIVE") == "" {
 		t.Skip("sin COCHE_LIVE")
 	}
-	f, ctx := newFuelSource(defaultFuelURL, false), context.Background()
+	f, ctx := newFuelSource(defaultFuelURL), context.Background()
 	ms, err := f.municipios(ctx)
 	if err != nil {
 		t.Fatal(err)

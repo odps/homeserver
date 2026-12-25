@@ -4,19 +4,19 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"io"
-	"io/fs"
 	"math"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/textx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
@@ -26,24 +26,11 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 16 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /coche detrás de la pasarela
-	Name    string
-	Tab     string // resumen, repostajes, mantenimiento, gastos, gasolineras
-	Title   string
-	Flash   string
-	Error   string
-	Confirm bool
+	ui.Page // Tab: resumen, repostajes, mantenimiento, gastos, gasolineras
 
 	VID      int64 // el vehículo de la página (0: ninguno)
 	Vehicles []vehRow
@@ -62,31 +49,26 @@ type pageData struct {
 	// Mantenimiento
 	Tasks     []taskRow
 	TForm     *taskForm
-	TaskKinds []option
+	TaskKinds []ui.Option
 	Task      *taskRow
 	DForm     *doneForm
 
 	// Gastos
 	Expenses     []expenseRow
 	EForm        *expenseForm
-	ExpenseKinds []option
+	ExpenseKinds []ui.Option
 	ByKind       []kindTotal
 
 	// Vehículos
 	VForm *vehicleForm
-	Fuels []option
+	Fuels []ui.Option
 
 	// Gasolineras
 	Gas       *gasPage
-	Products  []option
+	Products  []ui.Option
 	MQuery    string
 	MSearched bool
 	MResults  []municipio
-}
-
-type option struct {
-	Key, Label string
-	Selected   bool
 }
 
 type vehRow struct {
@@ -201,81 +183,81 @@ type gasRow struct {
 	Best                        bool
 }
 
-type web struct{ svc *service }
+type web struct {
+	*httpx.Site
+	svc *service
+}
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.summaryPage))
-	mux.HandleFunc("GET /v/{id}", w.user(w.summaryPage))
-	mux.HandleFunc("GET /vehiculos", w.user(w.vehiclesPage))
-	mux.HandleFunc("POST /vehiculos", w.user(w.vehicleNewPost))
-	mux.HandleFunc("GET /v/{id}/editar", w.user(w.vehicleEditPage))
-	mux.HandleFunc("POST /v/{id}/editar", w.user(w.vehicleEditPost))
-	mux.HandleFunc("POST /v/{id}/borrar", w.user(w.vehicleDelete))
+// tabs son las pestañas: las del vehículo que se está viendo o, sin ninguno, las del
+// primero que haya.
+func tabs(vehicleID int64) []ui.Tab {
+	home, base := "/", ""
+	if vehicleID != 0 {
+		base = "/v/" + idStr(vehicleID)
+		home = base
+	}
+	return []ui.Tab{
+		{Key: "resumen", Label: "Resumen", Path: home, Icon: `<path d="M4.5 15.5l1.6-5.2A2 2 0 0 1 8 9h8a2 2 0 0 1 1.9 1.3l1.6 5.2"/><rect x="3.5" y="15.5" width="17" height="4" rx="1.5"/><circle cx="7.5" cy="17.5" r=".6"/><circle cx="16.5" cy="17.5" r=".6"/>`},
+		{Key: "repostajes", Label: "Repostajes", Path: base + "/repostajes", Icon: `<path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h6A1.5 1.5 0 0 1 14 5.5V20"/><path d="M4 20h11"/><path d="M7 8h5"/><path d="M14 10h2a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 0 3 0V8l-2.5-2.5"/>`},
+		{Key: "mantenimiento", Label: "Mantenimiento", Path: base + "/mantenimiento", Icon: `<path d="M14.5 5.5a4 4 0 0 0-5 5L4.5 15.5a2 2 0 0 0 3 3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z"/>`},
+		{Key: "gastos", Label: "Gastos", Path: base + "/gastos", Icon: `<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M3.5 10h17"/><path d="M7 14.5h3"/>`},
+		{Key: "gasolineras", Label: "Gasolineras", Path: "/gasolineras", Icon: `<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>`},
+	}
+}
+
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title: "Coche", Accent: ui.Accent{Light: "#1f6b66", Dark: "#7fd1c6"},
+		Tabs: tabs(0),
+		Foot: "Tu coche, cifrado en tu servidor. Precios de carburantes: Ministerio para la Transición Ecológica (datos públicos).", Web: webFS,
+		Flashes: flashes, ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.summaryPage))
+	w.HandleFunc("GET /v/{id}", w.User(w.summaryPage))
+	w.HandleFunc("GET /vehiculos", w.User(w.vehiclesPage))
+	w.HandleFunc("POST /vehiculos", w.User(w.vehicleNewPost))
+	w.HandleFunc("GET /v/{id}/editar", w.User(w.vehicleEditPage))
+	w.HandleFunc("POST /v/{id}/editar", w.User(w.vehicleEditPost))
+	w.HandleFunc("POST /v/{id}/borrar", w.User(w.vehicleDelete))
 	for _, tab := range []string{"repostajes", "mantenimiento", "gastos"} {
-		mux.HandleFunc("GET /"+tab, w.user(w.firstVehicle(tab)))
+		w.HandleFunc("GET /"+tab, w.User(w.firstVehicle(tab)))
 	}
-	mux.HandleFunc("GET /v/{id}/repostajes", w.user(w.refuelsPage))
-	mux.HandleFunc("POST /v/{id}/repostajes", w.user(w.refuelNewPost))
-	mux.HandleFunc("GET /repostaje/{id}", w.user(w.refuelPage))
-	mux.HandleFunc("POST /repostaje/{id}", w.user(w.refuelPost))
-	mux.HandleFunc("POST /repostaje/{id}/borrar", w.user(w.refuelDelete))
-	mux.HandleFunc("GET /v/{id}/mantenimiento", w.user(w.tasksPage))
-	mux.HandleFunc("POST /v/{id}/mantenimiento", w.user(w.taskNewPost))
-	mux.HandleFunc("GET /tarea/{id}", w.user(w.taskPage))
-	mux.HandleFunc("POST /tarea/{id}", w.user(w.taskPost))
-	mux.HandleFunc("POST /tarea/{id}/hecho", w.user(w.taskDonePost))
-	mux.HandleFunc("POST /tarea/{id}/borrar", w.user(w.taskDelete))
-	mux.HandleFunc("GET /v/{id}/gastos", w.user(w.expensesPage))
-	mux.HandleFunc("POST /v/{id}/gastos", w.user(w.expenseNewPost))
-	mux.HandleFunc("GET /gasto/{id}", w.user(w.expensePage))
-	mux.HandleFunc("POST /gasto/{id}", w.user(w.expensePost))
-	mux.HandleFunc("POST /gasto/{id}/borrar", w.user(w.expenseDelete))
-	mux.HandleFunc("GET /gasolineras", w.user(w.gasPage))
-	mux.HandleFunc("POST /gasolineras", w.user(w.gasPrefsPost))
-	mux.HandleFunc("POST /gasolineras/buscar", w.user(w.gasSearchPost))
-	mux.HandleFunc("POST /gasolineras/municipio", w.user(w.gasMunicipioPost))
-	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
-	mux.HandleFunc("POST /interno/hoy", w.internalToday)
+	w.HandleFunc("GET /v/{id}/repostajes", w.User(w.refuelsPage))
+	w.HandleFunc("POST /v/{id}/repostajes", w.User(w.refuelNewPost))
+	w.HandleFunc("GET /repostaje/{id}", w.User(w.refuelPage))
+	w.HandleFunc("POST /repostaje/{id}", w.User(w.refuelPost))
+	w.HandleFunc("POST /repostaje/{id}/borrar", w.User(w.refuelDelete))
+	w.HandleFunc("GET /v/{id}/mantenimiento", w.User(w.tasksPage))
+	w.HandleFunc("POST /v/{id}/mantenimiento", w.User(w.taskNewPost))
+	w.HandleFunc("GET /tarea/{id}", w.User(w.taskPage))
+	w.HandleFunc("POST /tarea/{id}", w.User(w.taskPost))
+	w.HandleFunc("POST /tarea/{id}/hecho", w.User(w.taskDonePost))
+	w.HandleFunc("POST /tarea/{id}/borrar", w.User(w.taskDelete))
+	w.HandleFunc("GET /v/{id}/gastos", w.User(w.expensesPage))
+	w.HandleFunc("POST /v/{id}/gastos", w.User(w.expenseNewPost))
+	w.HandleFunc("GET /gasto/{id}", w.User(w.expensePage))
+	w.HandleFunc("POST /gasto/{id}", w.User(w.expensePost))
+	w.HandleFunc("POST /gasto/{id}/borrar", w.User(w.expenseDelete))
+	w.HandleFunc("GET /gasolineras", w.User(w.gasPage))
+	w.HandleFunc("POST /gasolineras", w.User(w.gasPrefsPost))
+	w.HandleFunc("POST /gasolineras/buscar", w.User(w.gasSearchPost))
+	w.HandleFunc("POST /gasolineras/municipio", w.User(w.gasMunicipioPost))
+	w.HandleFunc("POST /api/avisos", w.User(w.notices))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	return w, nil
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
-	}
-}
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
+// render pinta una página, o la de error si no se puede.
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	if d.Flash == "" {
-		d.Flash = flashes[r.URL.Query().Get("ok")]
-	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Referrer-Policy", "same-origin")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	d.Tabs = tabs(d.VID)
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
 }
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("coche web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 // form lee un formulario pequeño.
 func form(rw http.ResponseWriter, r *http.Request) bool {
@@ -325,7 +307,7 @@ func (w *web) vehRows(list []vehicle, cur int64) []vehRow {
 func vehViewOf(st *vstats, today time.Time) *vehView {
 	v := st.Vehicle
 	vv := &vehView{ID: v.ID, Name: v.Name, Model: v.Model, Plate: v.Plate, Fuel: fuelLabel(v.Fuel), Unit: v.unit(),
-		EstKm: kmStr(st.EstKm), LastKm: kmStr(st.LastKm), LastKmDay: shortDate(st.LastKmDay, today), Estimated: st.EstKm != st.LastKm,
+		EstKm: kmStr(st.EstKm), LastKm: kmStr(st.LastKm), LastKmDay: fmtes.ShortDate(st.LastKmDay, today), Estimated: st.EstKm != st.LastKm,
 		Refuels: len(st.Refuels), Tasks: len(st.Tasks), Expenses: len(st.Expenses)}
 	if v.StartKm > 0 {
 		vv.StartKm = kmStr(v.StartKm)
@@ -339,24 +321,24 @@ func (w *web) vehicleData(r *http.Request, who app.Identity, st *vstats, tab, ti
 	if err != nil {
 		return pageData{}, err
 	}
-	return pageData{Name: who.Name, Tab: tab, Title: title, VID: st.Vehicle.ID, Veh: vehViewOf(st, w.svc.today()),
-		Vehicles: w.vehRows(list, st.Vehicle.ID), Confirm: r.URL.Query().Get("borrar") == "1"}, nil
+	return pageData{Tab: tab, Title: title, VID: st.Vehicle.ID, Veh: vehViewOf(st, w.svc.today()),
+		Vehicles: w.vehRows(list, st.Vehicle.ID)}, nil
 }
 
 // loadPath carga el vehículo de la ruta. false si ya se ha contestado.
 func (w *web) loadPath(rw http.ResponseWriter, r *http.Request, who app.Identity) (*vstats, bool) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return nil, false
 	}
 	st, err := w.svc.load(r.Context(), who.User, id)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return nil, false
 	case err != nil:
-		w.fail(rw, "vehículo", err)
+		w.Fail(rw, r, "vehículo", err)
 		return nil, false
 	}
 	return st, true
@@ -367,7 +349,7 @@ func (w *web) firstVehicle(tab string) func(http.ResponseWriter, *http.Request, 
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		list, err := w.svc.store.vehicles(r.Context(), who.User)
 		if err != nil {
-			w.fail(rw, "vehículos", err)
+			w.Fail(rw, r, "vehículos", err)
 			return
 		}
 		if len(list) == 0 {
@@ -378,35 +360,35 @@ func (w *web) firstVehicle(tab string) func(http.ResponseWriter, *http.Request, 
 	}
 }
 
-func options[T any](list []T, key func(T) (string, string), sel string) []option {
-	var out []option
+func options[T any](list []T, key func(T) (string, string), sel string) []ui.Option {
+	var out []ui.Option
 	for _, x := range list {
 		k, l := key(x)
-		out = append(out, option{Key: k, Label: l, Selected: k == sel})
+		out = append(out, ui.Option{Key: k, Label: l, Selected: k == sel})
 	}
 	return out
 }
 
-func fuelOptions(sel string) []option {
+func fuelOptions(sel string) []ui.Option {
 	return options(fuels, func(f struct{ Key, Label, Product string }) (string, string) { return f.Key, f.Label }, sel)
 }
 
-func productOptions(sel string) []option {
+func productOptions(sel string) []ui.Option {
 	return options(products, func(p struct{ Key, Label, Field string }) (string, string) { return p.Key, p.Label }, sel)
 }
 
-func expenseKindOptions(sel string) []option {
+func expenseKindOptions(sel string) []ui.Option {
 	return options(expenseKinds, func(k struct{ Key, Label string }) (string, string) { return k.Key, k.Label }, sel)
 }
 
-func taskKindOptions(sel string) []option {
-	var out []option
+func taskKindOptions(sel string) []ui.Option {
+	var out []ui.Option
 	for _, k := range taskKinds {
 		label := k.Label
 		if e := everyText(taskData{EveryKm: k.EveryKm, EveryMonths: k.EveryMonths}); e != "" {
 			label += " (" + e + ")"
 		}
-		out = append(out, option{Key: k.Key, Label: label, Selected: k.Key == sel})
+		out = append(out, ui.Option{Key: k.Key, Label: label, Selected: k.Key == sel})
 	}
 	return out
 }
@@ -416,7 +398,7 @@ func numField(v float64, dec int) string {
 	if v == 0 {
 		return ""
 	}
-	return trimNum(v, dec)
+	return fmtes.Trim(v, dec)
 }
 
 func kmField(v int) string {
@@ -430,18 +412,18 @@ func dayField(d time.Time) string {
 	if d.IsZero() {
 		return ""
 	}
-	return isoDay(d)
+	return fmtes.ISODay(d)
 }
 
 // ---- Resumen ----
 
 func sumOf(st *vstats) *sumView {
 	unit := st.Vehicle.unit()
-	s := &sumView{HasCons: st.AvgL100 > 0, ThisMonth: euros(st.thisMonth()), Year: eurosRound(st.year()), Refuels: len(st.Refuels),
-		Segments: len(st.Segments), Unit: unit, Liters: num(st.Liters, 0) + " " + unit, FuelCost: eurosRound(st.FuelCost), Other: eurosRound(st.OtherCost)}
+	s := &sumView{HasCons: st.AvgL100 > 0, ThisMonth: fmtes.Euros(st.thisMonth()), Year: fmtes.EurosRound(st.year()), Refuels: len(st.Refuels),
+		Segments: len(st.Segments), Unit: unit, Liters: fmtes.Num(st.Liters, 0) + " " + unit, FuelCost: fmtes.EurosRound(st.FuelCost), Other: fmtes.EurosRound(st.OtherCost)}
 	if s.HasCons {
-		s.Avg = num(st.AvgL100, 1)
-		s.Last = num(st.LastL100, 1)
+		s.Avg = fmtes.Num(st.AvgL100, 1)
+		s.Last = fmtes.Num(st.LastL100, 1)
 		s.FuelPerKm = eurPerKm(st.FuelPerKm)
 	}
 	if st.AllPerKm > 0 {
@@ -460,7 +442,7 @@ func taskRowOf(t taskState, today time.Time) taskRow {
 		StatusLabel: statusLabels[t.Status], Note: t.Note}
 	var last []string
 	if !t.LastDay.IsZero() {
-		last = append(last, shortDate(t.LastDay, today))
+		last = append(last, fmtes.ShortDate(t.LastDay, today))
 	}
 	if t.LastKm > 0 {
 		last = append(last, kmStr(t.LastKm))
@@ -484,7 +466,7 @@ func consChart(st *vstats, today time.Time) *lineChart {
 	unit := st.Vehicle.unit()
 	var ps []pt
 	for _, sg := range st.Segments {
-		ps = append(ps, pt{T: sg.To, V: sg.L100, Title: shortDate(sg.To, today) + ": " + num(sg.L100, 1) + " " + unit + "/100 km en " + kmStr(sg.Km)})
+		ps = append(ps, pt{T: sg.To, V: sg.L100, Title: fmtes.ShortDate(sg.To, today) + ": " + fmtes.Num(sg.L100, 1) + " " + unit + "/100 km en " + kmStr(sg.Km)})
 	}
 	return buildLine(ps, st.AvgL100, "Consumo de cada tramo entre llenados, en "+unit+"/100 km, con la media", today)
 }
@@ -511,21 +493,21 @@ func (w *web) summaryPage(rw http.ResponseWriter, r *http.Request, who app.Ident
 	} else {
 		list, err := w.svc.store.vehicles(r.Context(), who.User)
 		if err != nil {
-			w.fail(rw, "resumen", err)
+			w.Fail(rw, r, "resumen", err)
 			return
 		}
 		if len(list) == 0 {
-			w.render(rw, r, "resumen.html", pageData{Name: who.Name, Tab: "resumen", VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")})
+			w.render(rw, r, "resumen.html", pageData{Tab: "resumen", VForm: &vehicleForm{Fuel: "gasolina"}, Fuels: fuelOptions("gasolina")})
 			return
 		}
 		if st, err = w.svc.load(r.Context(), who.User, list[0].ID); err != nil {
-			w.fail(rw, "resumen", err)
+			w.Fail(rw, r, "resumen", err)
 			return
 		}
 	}
 	d, err := w.summaryData(r, who, st)
 	if err != nil {
-		w.fail(rw, "resumen", err)
+		w.Fail(rw, r, "resumen", err)
 		return
 	}
 	w.render(rw, r, "resumen.html", d)
@@ -540,7 +522,7 @@ func readVehicle(r *http.Request) (*vehicleForm, vehicleInput, error) {
 	in := vehicleInput{Name: fm.Name, Model: fm.Model, Plate: fm.Plate, Fuel: fm.Fuel, Note: fm.Note}
 	km, err := parseOptKm(fm.StartKm)
 	if err != nil {
-		return fm, in, bad("Los km iniciales no son un número.")
+		return fm, in, app.Bad("Los km iniciales no son un número.")
 	}
 	in.StartKm = km
 	return fm, in, nil
@@ -554,7 +536,7 @@ func (w *web) vehiclesData(r *http.Request, who app.Identity, fm *vehicleForm, m
 	if fm == nil {
 		fm = &vehicleForm{Fuel: "gasolina"}
 	}
-	d := pageData{Name: who.Name, Tab: "resumen", Title: "Vehículos", Vehicles: w.vehRows(list, 0), VForm: fm, Fuels: fuelOptions(fm.Fuel), Error: msg}
+	d := pageData{Tab: "resumen", Title: "Vehículos", Vehicles: w.vehRows(list, 0), VForm: fm, Fuels: fuelOptions(fm.Fuel), Error: app.Bad(msg)}
 	if len(list) > 0 {
 		d.VID = list[0].ID
 	}
@@ -564,7 +546,7 @@ func (w *web) vehiclesData(r *http.Request, who app.Identity, fm *vehicleForm, m
 func (w *web) vehiclesPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	d, err := w.vehiclesData(r, who, nil, "")
 	if err != nil {
-		w.fail(rw, "vehículos", err)
+		w.Fail(rw, r, "vehículos", err)
 		return
 	}
 	w.render(rw, r, "vehiculos.html", d)
@@ -580,20 +562,20 @@ func (w *web) vehicleNewPost(rw http.ResponseWriter, r *http.Request, who app.Id
 		id, err = w.svc.addVehicle(r.Context(), who.User, in)
 	}
 	switch {
-	case isInput(err) || errors.Is(err, errFull):
+	case app.IsBad(err):
 		msg := err.Error()
 		if errors.Is(err, errFull) {
 			msg = "Has llegado al máximo de vehículos."
 		}
 		d, lerr := w.vehiclesData(r, who, fm, msg)
 		if lerr != nil {
-			w.fail(rw, "vehículo nuevo", lerr)
+			w.Fail(rw, r, "vehículo nuevo", lerr)
 			return
 		}
 		w.render(rw, r, "vehiculos.html", d)
 		return
 	case err != nil:
-		w.fail(rw, "vehículo nuevo", err)
+		w.Fail(rw, r, "vehículo nuevo", err)
 		return
 	}
 	back(rw, r, vpath(id, "")+"?ok=vehiculo")
@@ -602,10 +584,10 @@ func (w *web) vehicleNewPost(rw http.ResponseWriter, r *http.Request, who app.Id
 func (w *web) renderVehicleEdit(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *vehicleForm, msg string) {
 	d, err := w.vehicleData(r, who, st, "resumen", "Editar "+st.Vehicle.Name)
 	if err != nil {
-		w.fail(rw, "editar vehículo", err)
+		w.Fail(rw, r, "editar vehículo", err)
 		return
 	}
-	d.VForm, d.Fuels, d.Error = fm, fuelOptions(fm.Fuel), msg
+	d.VForm, d.Fuels, d.Error = fm, fuelOptions(fm.Fuel), app.Bad(msg)
 	w.render(rw, r, "vehiculo.html", d)
 }
 
@@ -629,14 +611,14 @@ func (w *web) vehicleEditPost(rw http.ResponseWriter, r *http.Request, who app.I
 		err = w.svc.updateVehicle(r.Context(), who.User, st.Vehicle.ID, in)
 	}
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		w.renderVehicleEdit(rw, r, who, st, fm, err.Error())
 		return
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
 	case err != nil:
-		w.fail(rw, "editar vehículo", err)
+		w.Fail(rw, r, "editar vehículo", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "")+"?ok=guardado")
@@ -645,7 +627,7 @@ func (w *web) vehicleEditPost(rw http.ResponseWriter, r *http.Request, who app.I
 func (w *web) vehicleDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if !form(rw, r) {
@@ -657,10 +639,10 @@ func (w *web) vehicleDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 	}
 	err := w.svc.store.deleteVehicle(r.Context(), who.User, id)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "borrar vehículo", err)
+		w.Fail(rw, r, "borrar vehículo", err)
 	default:
 		back(rw, r, "/?ok=borrado")
 	}
@@ -690,10 +672,10 @@ func refuelRows(st *vstats, today time.Time) []refuelRow {
 	var out []refuelRow
 	for i := len(st.Refuels) - 1; i >= 0; i-- {
 		x := st.Refuels[i]
-		row := refuelRow{ID: x.ID, Day: shortDate(x.Day, today), Km: kmStr(x.Km), Liters: num(x.Liters, 2) + " " + unit, Price: perLiter(x.Price, unit),
-			Total: euros(x.Total), Full: x.Full, Station: x.Station, Note: x.Note, Talia: x.Origin == "asistente"}
+		row := refuelRow{ID: x.ID, Day: fmtes.ShortDate(x.Day, today), Km: kmStr(x.Km), Liters: fmtes.Num(x.Liters, 2) + " " + unit, Price: perLiter(x.Price, unit),
+			Total: fmtes.Euros(x.Total), Full: x.Full, Station: x.Station, Note: x.Note, Talia: x.Origin == "asistente"}
 		if c, ok := cons[x.ID]; ok {
-			row.L100 = num(c, 1) + " " + unit + "/100 km"
+			row.L100 = fmtes.Num(c, 1) + " " + unit + "/100 km"
 		}
 		out = append(out, row)
 	}
@@ -701,19 +683,19 @@ func refuelRows(st *vstats, today time.Time) []refuelRow {
 }
 
 func (w *web) newRefuelForm(st *vstats) *refuelForm {
-	return &refuelForm{Day: isoDay(w.svc.today()), Full: true, Unit: st.Vehicle.unit(), KmHint: num(float64(st.EstKm), 0)}
+	return &refuelForm{Day: fmtes.ISODay(w.svc.today()), Full: true, Unit: st.Vehicle.unit(), KmHint: fmtes.Num(float64(st.EstKm), 0)}
 }
 
 func (w *web) renderRefuels(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *refuelForm, msg string) {
 	d, err := w.vehicleData(r, who, st, "repostajes", "Repostajes")
 	if err != nil {
-		w.fail(rw, "repostajes", err)
+		w.Fail(rw, r, "repostajes", err)
 		return
 	}
 	if fm == nil {
 		fm = w.newRefuelForm(st)
 	}
-	d.RForm, d.Error, d.Stations = fm, msg, w.stations(st)
+	d.RForm, d.Error, d.Stations = fm, app.Bad(msg), w.stations(st)
 	d.Refuels, d.Sum = refuelRows(st, w.svc.today()), sumOf(st)
 	w.render(rw, r, "repostajes.html", d)
 }
@@ -729,22 +711,23 @@ func readRefuel(r *http.Request, unit string) (*refuelForm, refuelInput, error) 
 	fm := &refuelForm{Day: f.Get("fecha"), Km: f.Get("km"), Liters: f.Get("litros"), Price: f.Get("precio"), Total: f.Get("total"),
 		Full: f.Get("lleno") == "1", Station: f.Get("gasolinera"), Note: f.Get("nota"), Unit: unit}
 	in := refuelInput{Full: fm.Full, Station: fm.Station, Note: fm.Note}
-	day, err := parseDay(fm.Day)
+	day, err := fmtes.ParseDay(fm.Day)
 	if err != nil {
-		return fm, in, bad("La fecha no es válida.")
+		return fm, in, app.Bad("La fecha no es válida.")
 	}
 	in.Day = day
 	if in.Km, err = parseOptKm(fm.Km); err != nil {
-		return fm, in, bad("Los km no son un número.")
+		return fm, in, app.Bad("Los km no son un número.")
 	}
 	for _, x := range []struct {
 		s     string
+		parse func(string) (float64, error)
 		dst   *float64
 		label string
-	}{{fm.Liters, &in.Liters, "Los " + unitWord(unit)}, {fm.Price, &in.Price, "El precio"}, {fm.Total, &in.Total, "El total"}} {
-		v, err := parseOpt(x.s)
+	}{{fm.Liters, fmtes.ParseNum, &in.Liters, "Los " + unitWord(unit)}, {fm.Price, fmtes.ParseNum, &in.Price, "El precio"}, {fm.Total, fmtes.ParseMoney, &in.Total, "El total"}} {
+		v, err := fmtes.Optional(x.s, x.parse)
 		if err != nil {
-			return fm, in, bad(x.label + " no es un número.")
+			return fm, in, app.Bad(x.label + " no es un número.")
 		}
 		*x.dst = v
 	}
@@ -757,13 +740,13 @@ func (w *web) refuelNewPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 		return
 	}
 	fm, in, err := readRefuel(r, st.Vehicle.unit())
-	fm.KmHint = num(float64(st.EstKm), 0)
+	fm.KmHint = fmtes.Num(float64(st.EstKm), 0)
 	in.VehicleID, in.Origin = st.Vehicle.ID, "web"
 	if err == nil {
 		_, err = w.svc.addRefuel(r.Context(), who.User, in)
 	}
 	switch {
-	case isInput(err) || errors.Is(err, errFull):
+	case app.IsBad(err):
 		msg := err.Error()
 		if errors.Is(err, errFull) {
 			msg = "Has llegado al máximo de repostajes."
@@ -771,7 +754,7 @@ func (w *web) refuelNewPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.renderRefuels(rw, r, who, st, fm, msg)
 		return
 	case err != nil:
-		w.fail(rw, "apuntar repostaje", err)
+		w.Fail(rw, r, "apuntar repostaje", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "repostajes")+"?ok=repostaje")
@@ -780,10 +763,10 @@ func (w *web) refuelNewPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 func (w *web) renderRefuel(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *refuelForm, msg string) {
 	d, err := w.vehicleData(r, who, st, "repostajes", "Editar repostaje")
 	if err != nil {
-		w.fail(rw, "repostaje", err)
+		w.Fail(rw, r, "repostaje", err)
 		return
 	}
-	d.RForm, d.Error, d.Stations = fm, msg, w.stations(st)
+	d.RForm, d.Error, d.Stations = fm, app.Bad(msg), w.stations(st)
 	w.render(rw, r, "repostaje.html", d)
 }
 
@@ -791,7 +774,7 @@ func (w *web) renderRefuel(rw http.ResponseWriter, r *http.Request, who app.Iden
 func (w *web) ownedRefuel(rw http.ResponseWriter, r *http.Request, who app.Identity) (refuel, *vstats, bool) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return refuel{}, nil, false
 	}
 	x, err := w.svc.store.refuel(r.Context(), who.User, id)
@@ -800,11 +783,11 @@ func (w *web) ownedRefuel(rw http.ResponseWriter, r *http.Request, who app.Ident
 		st, err = w.svc.load(r.Context(), who.User, x.VehicleID)
 	}
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return x, nil, false
 	case err != nil:
-		w.fail(rw, "repostaje", err)
+		w.Fail(rw, r, "repostaje", err)
 		return x, nil, false
 	}
 	return x, st, true
@@ -815,7 +798,7 @@ func (w *web) refuelPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if !ok {
 		return
 	}
-	w.renderRefuel(rw, r, who, st, &refuelForm{ID: x.ID, Day: isoDay(x.Day), Km: kmField(x.Km), Liters: numField(x.Liters, 3), Price: numField(x.Price, 3),
+	w.renderRefuel(rw, r, who, st, &refuelForm{ID: x.ID, Day: fmtes.ISODay(x.Day), Km: kmField(x.Km), Liters: numField(x.Liters, 3), Price: numField(x.Price, 3),
 		Total: numField(x.Total, 2), Full: x.Full, Station: x.Station, Note: x.Note, Unit: st.Vehicle.unit()}, "")
 }
 
@@ -830,14 +813,14 @@ func (w *web) refuelPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		_, err = w.svc.updateRefuel(r.Context(), who.User, x.ID, in)
 	}
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		w.renderRefuel(rw, r, who, st, fm, err.Error())
 		return
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
 	case err != nil:
-		w.fail(rw, "editar repostaje", err)
+		w.Fail(rw, r, "editar repostaje", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "repostajes")+"?ok=guardado")
@@ -853,7 +836,7 @@ func (w *web) refuelDelete(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	}
 	if err := w.svc.store.deleteRefuel(r.Context(), who.User, x.ID); err != nil {
-		w.fail(rw, "borrar repostaje", err)
+		w.Fail(rw, r, "borrar repostaje", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "repostajes")+"?ok=borrado")
@@ -872,12 +855,12 @@ func readTask(r *http.Request) (*taskForm, taskInput, error) {
 		dst *int
 	}{{fm.EveryKm, &in.EveryKm}, {fm.LastKm, &in.LastKm}, {fm.NextKm, &in.NextKm}} {
 		if *x.dst, err = parseOptKm(x.s); err != nil {
-			return fm, in, bad("Los km no son un número.")
+			return fm, in, app.Bad("Los km no son un número.")
 		}
 	}
 	if m := strings.TrimSpace(fm.EveryMonths); m != "" {
 		if in.EveryMonths, err = strconv.Atoi(m); err != nil {
-			return fm, in, bad("Los meses no son un número.")
+			return fm, in, app.Bad("Los meses no son un número.")
 		}
 	}
 	for _, x := range []struct {
@@ -887,8 +870,8 @@ func readTask(r *http.Request) (*taskForm, taskInput, error) {
 		if strings.TrimSpace(x.s) == "" {
 			continue
 		}
-		if *x.dst, err = parseDay(x.s); err != nil {
-			return fm, in, bad("La fecha no es válida.")
+		if *x.dst, err = fmtes.ParseDay(x.s); err != nil {
+			return fm, in, app.Bad("La fecha no es válida.")
 		}
 	}
 	return fm, in, nil
@@ -897,13 +880,13 @@ func readTask(r *http.Request) (*taskForm, taskInput, error) {
 func (w *web) renderTasks(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *taskForm, msg string) {
 	d, err := w.vehicleData(r, who, st, "mantenimiento", "Mantenimiento")
 	if err != nil {
-		w.fail(rw, "mantenimiento", err)
+		w.Fail(rw, r, "mantenimiento", err)
 		return
 	}
 	if fm == nil {
 		fm = &taskForm{Kind: "aceite"}
 	}
-	d.TForm, d.TaskKinds, d.Error = fm, taskKindOptions(fm.Kind), msg
+	d.TForm, d.TaskKinds, d.Error = fm, taskKindOptions(fm.Kind), app.Bad(msg)
 	d.Tasks = taskRows(st, w.svc.today(), 0)
 	w.render(rw, r, "mantenimiento.html", d)
 }
@@ -926,7 +909,7 @@ func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		t, err = w.svc.addTask(r.Context(), who.User, in)
 	}
 	switch {
-	case isInput(err) || errors.Is(err, errFull):
+	case app.IsBad(err):
 		msg := err.Error()
 		if errors.Is(err, errFull) {
 			msg = "Has llegado al máximo de tareas de este vehículo."
@@ -934,7 +917,7 @@ func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		w.renderTasks(rw, r, who, st, fm, msg)
 		return
 	case err != nil:
-		w.fail(rw, "tarea nueva", err)
+		w.Fail(rw, r, "tarea nueva", err)
 		return
 	}
 	back(rw, r, "/tarea/"+idStr(t.ID)+"?ok=tarea")
@@ -944,7 +927,7 @@ func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 func (w *web) ownedTask(rw http.ResponseWriter, r *http.Request, who app.Identity) (taskState, *vstats, bool) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return taskState{}, nil, false
 	}
 	t, err := w.svc.store.task(r.Context(), who.User, id)
@@ -953,11 +936,11 @@ func (w *web) ownedTask(rw http.ResponseWriter, r *http.Request, who app.Identit
 		st, err = w.svc.load(r.Context(), who.User, t.VehicleID)
 	}
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return taskState{}, nil, false
 	case err != nil:
-		w.fail(rw, "tarea", err)
+		w.Fail(rw, r, "tarea", err)
 		return taskState{}, nil, false
 	}
 	ts, _ := st.task(id)
@@ -973,7 +956,7 @@ func expenseRows(list []expense, today time.Time) []expenseRow {
 	var out []expenseRow
 	for i := len(list) - 1; i >= 0; i-- {
 		e := list[i]
-		row := expenseRow{ID: e.ID, Day: shortDate(e.Day, today), Kind: expenseLabel(e.Kind), KindKey: e.Kind, Amount: euros(e.Amount), Note: e.Note,
+		row := expenseRow{ID: e.ID, Day: fmtes.ShortDate(e.Day, today), Kind: expenseLabel(e.Kind), KindKey: e.Kind, Amount: fmtes.Euros(e.Amount), Note: e.Note,
 			TaskID: e.TaskID, Talia: e.Origin == "asistente"}
 		if e.Km > 0 {
 			row.Km = kmStr(e.Km)
@@ -987,7 +970,7 @@ func (w *web) renderTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 	today := w.svc.today()
 	d, err := w.vehicleData(r, who, st, "mantenimiento", ts.Name)
 	if err != nil {
-		w.fail(rw, "tarea", err)
+		w.Fail(rw, r, "tarea", err)
 		return
 	}
 	row := taskRowOf(ts, today)
@@ -995,16 +978,16 @@ func (w *web) renderTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 		tf = taskFormOf(ts.task)
 	}
 	if df == nil {
-		df = &doneForm{Day: isoDay(today)}
+		df = &doneForm{Day: fmtes.ISODay(today)}
 	}
-	df.KmHint = num(float64(st.EstKm), 0)
+	df.KmHint = fmtes.Num(float64(st.EstKm), 0)
 	var mine []expense
 	for _, e := range st.Expenses {
 		if e.TaskID == ts.ID {
 			mine = append(mine, e)
 		}
 	}
-	d.Task, d.TForm, d.DForm, d.TaskKinds, d.Error, d.Expenses = &row, tf, df, taskKindOptions(tf.Kind), msg, expenseRows(mine, today)
+	d.Task, d.TForm, d.DForm, d.TaskKinds, d.Error, d.Expenses = &row, tf, df, taskKindOptions(tf.Kind), app.Bad(msg), expenseRows(mine, today)
 	w.render(rw, r, "tarea.html", d)
 }
 
@@ -1025,14 +1008,14 @@ func (w *web) taskPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		_, err = w.svc.updateTask(r.Context(), who.User, ts.ID, in)
 	}
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		w.renderTask(rw, r, who, ts, st, fm, nil, err.Error())
 		return
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
 	case err != nil:
-		w.fail(rw, "editar tarea", err)
+		w.Fail(rw, r, "editar tarea", err)
 		return
 	}
 	back(rw, r, "/tarea/"+idStr(ts.ID)+"?ok=guardado")
@@ -1047,41 +1030,41 @@ func (w *web) taskDonePost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	df := &doneForm{Day: f.Get("fecha"), Km: f.Get("km"), Cost: f.Get("coste"), NextKm: f.Get("proximo_km"), NextDay: f.Get("proxima_fecha"), Note: f.Get("nota")}
 	in := doneInput{Note: df.Note, Origin: "web"}
 	var err error
-	if in.Day, err = parseDay(df.Day); err != nil {
-		err = bad("La fecha no es válida.")
+	if in.Day, err = fmtes.ParseDay(df.Day); err != nil {
+		err = app.Bad("La fecha no es válida.")
 	}
 	if err == nil {
 		if in.Km, err = parseOptKm(df.Km); err != nil {
-			err = bad("Los km no son un número.")
+			err = app.Bad("Los km no son un número.")
 		}
 	}
 	if err == nil {
 		if in.NextKm, err = parseOptKm(df.NextKm); err != nil {
-			err = bad("Los km de la próxima vez no son un número.")
+			err = app.Bad("Los km de la próxima vez no son un número.")
 		}
 	}
 	if err == nil {
-		if in.Cost, err = parseOpt(df.Cost); err != nil {
-			err = bad("El coste no es un número.")
+		if in.Cost, err = fmtes.Optional(df.Cost, fmtes.ParseMoney); err != nil {
+			err = app.Bad("El coste no es un número.")
 		}
 	}
 	if err == nil && strings.TrimSpace(df.NextDay) != "" {
-		if in.NextDay, err = parseDay(df.NextDay); err != nil {
-			err = bad("La fecha de la próxima vez no es válida.")
+		if in.NextDay, err = fmtes.ParseDay(df.NextDay); err != nil {
+			err = app.Bad("La fecha de la próxima vez no es válida.")
 		}
 	}
 	if err == nil {
 		_, _, err = w.svc.taskDone(r.Context(), who.User, ts.ID, in)
 	}
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		w.renderTask(rw, r, who, ts, st, nil, df, err.Error())
 		return
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
 	case err != nil:
-		w.fail(rw, "tarea hecha", err)
+		w.Fail(rw, r, "tarea hecha", err)
 		return
 	}
 	back(rw, r, "/tarea/"+idStr(ts.ID)+"?ok=hecho")
@@ -1097,7 +1080,7 @@ func (w *web) taskDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 		return
 	}
 	if err := w.svc.store.deleteTask(r.Context(), who.User, ts.ID); err != nil {
-		w.fail(rw, "borrar tarea", err)
+		w.Fail(rw, r, "borrar tarea", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "mantenimiento")+"?ok=borrado")
@@ -1110,21 +1093,21 @@ func readExpense(r *http.Request) (*expenseForm, expenseInput, error) {
 	fm := &expenseForm{Kind: f.Get("tipo"), Day: f.Get("fecha"), Amount: f.Get("importe"), Km: f.Get("km"), Note: f.Get("nota")}
 	in := expenseInput{Kind: fm.Kind, Note: fm.Note}
 	var err error
-	if in.Day, err = parseDay(fm.Day); err != nil {
-		return fm, in, bad("La fecha no es válida.")
+	if in.Day, err = fmtes.ParseDay(fm.Day); err != nil {
+		return fm, in, app.Bad("La fecha no es válida.")
 	}
-	if in.Amount, err = parseOpt(fm.Amount); err != nil {
-		return fm, in, bad("El importe no es un número.")
+	if in.Amount, err = fmtes.Optional(fm.Amount, fmtes.ParseMoney); err != nil {
+		return fm, in, app.Bad("El importe no es un número.")
 	}
 	if in.Km, err = parseOptKm(fm.Km); err != nil {
-		return fm, in, bad("Los km no son un número.")
+		return fm, in, app.Bad("Los km no son un número.")
 	}
 	return fm, in, nil
 }
 
 // byKind es el gasto de los últimos 12 meses por tipo (con el combustible).
 func byKind(st *vstats, today time.Time) []kindTotal {
-	from := addMonths(time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC), -11)
+	from := fmtes.MonthOf(today).AddDate(0, -11, 0)
 	sums := map[string]float64{}
 	fuel := 0.0
 	for _, x := range st.Refuels {
@@ -1150,10 +1133,10 @@ func byKind(st *vstats, today time.Time) []kindTotal {
 	sort.Slice(list, func(i, j int) bool { return list[i].v > list[j].v })
 	var out []kindTotal
 	if fuel > 0 {
-		out = append(out, kindTotal{Label: "Combustible", Amount: euros(fuel)})
+		out = append(out, kindTotal{Label: "Combustible", Amount: fmtes.Euros(fuel)})
 	}
 	for _, x := range list {
-		out = append(out, kindTotal{Label: expenseLabel(x.k), Amount: euros(x.v)})
+		out = append(out, kindTotal{Label: expenseLabel(x.k), Amount: fmtes.Euros(x.v)})
 	}
 	return out
 }
@@ -1162,13 +1145,13 @@ func (w *web) renderExpenses(rw http.ResponseWriter, r *http.Request, who app.Id
 	today := w.svc.today()
 	d, err := w.vehicleData(r, who, st, "gastos", "Gastos")
 	if err != nil {
-		w.fail(rw, "gastos", err)
+		w.Fail(rw, r, "gastos", err)
 		return
 	}
 	if fm == nil {
-		fm = &expenseForm{Kind: "parking", Day: isoDay(today)}
+		fm = &expenseForm{Kind: "parking", Day: fmtes.ISODay(today)}
 	}
-	d.EForm, d.ExpenseKinds, d.Error = fm, expenseKindOptions(fm.Kind), msg
+	d.EForm, d.ExpenseKinds, d.Error = fm, expenseKindOptions(fm.Kind), app.Bad(msg)
 	d.Expenses, d.ByKind, d.Sum = expenseRows(st.Expenses, today), byKind(st, today), sumOf(st)
 	w.render(rw, r, "gastos.html", d)
 }
@@ -1190,7 +1173,7 @@ func (w *web) expenseNewPost(rw http.ResponseWriter, r *http.Request, who app.Id
 		_, err = w.svc.addExpense(r.Context(), who.User, in)
 	}
 	switch {
-	case isInput(err) || errors.Is(err, errFull):
+	case app.IsBad(err):
 		msg := err.Error()
 		if errors.Is(err, errFull) {
 			msg = "Has llegado al máximo de gastos."
@@ -1198,7 +1181,7 @@ func (w *web) expenseNewPost(rw http.ResponseWriter, r *http.Request, who app.Id
 		w.renderExpenses(rw, r, who, st, fm, msg)
 		return
 	case err != nil:
-		w.fail(rw, "apuntar gasto", err)
+		w.Fail(rw, r, "apuntar gasto", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "gastos")+"?ok=gasto")
@@ -1207,7 +1190,7 @@ func (w *web) expenseNewPost(rw http.ResponseWriter, r *http.Request, who app.Id
 func (w *web) ownedExpense(rw http.ResponseWriter, r *http.Request, who app.Identity) (expense, *vstats, bool) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return expense{}, nil, false
 	}
 	e, err := w.svc.store.expense(r.Context(), who.User, id)
@@ -1216,11 +1199,11 @@ func (w *web) ownedExpense(rw http.ResponseWriter, r *http.Request, who app.Iden
 		st, err = w.svc.load(r.Context(), who.User, e.VehicleID)
 	}
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return e, nil, false
 	case err != nil:
-		w.fail(rw, "gasto", err)
+		w.Fail(rw, r, "gasto", err)
 		return e, nil, false
 	}
 	return e, st, true
@@ -1229,10 +1212,10 @@ func (w *web) ownedExpense(rw http.ResponseWriter, r *http.Request, who app.Iden
 func (w *web) renderExpense(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *expenseForm, msg string) {
 	d, err := w.vehicleData(r, who, st, "gastos", "Editar gasto")
 	if err != nil {
-		w.fail(rw, "gasto", err)
+		w.Fail(rw, r, "gasto", err)
 		return
 	}
-	d.EForm, d.ExpenseKinds, d.Error = fm, expenseKindOptions(fm.Kind), msg
+	d.EForm, d.ExpenseKinds, d.Error = fm, expenseKindOptions(fm.Kind), app.Bad(msg)
 	w.render(rw, r, "gasto.html", d)
 }
 
@@ -1241,7 +1224,7 @@ func (w *web) expensePage(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if !ok {
 		return
 	}
-	w.renderExpense(rw, r, who, st, &expenseForm{ID: e.ID, Kind: e.Kind, Day: isoDay(e.Day), Amount: numField(e.Amount, 2), Km: kmField(e.Km),
+	w.renderExpense(rw, r, who, st, &expenseForm{ID: e.ID, Kind: e.Kind, Day: fmtes.ISODay(e.Day), Amount: numField(e.Amount, 2), Km: kmField(e.Km),
 		Note: e.Note, FromTask: e.TaskID != 0}, "")
 }
 
@@ -1256,14 +1239,14 @@ func (w *web) expensePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		_, err = w.svc.updateExpense(r.Context(), who.User, e.ID, in)
 	}
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		w.renderExpense(rw, r, who, st, fm, err.Error())
 		return
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
 	case err != nil:
-		w.fail(rw, "editar gasto", err)
+		w.Fail(rw, r, "editar gasto", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "gastos")+"?ok=guardado")
@@ -1279,7 +1262,7 @@ func (w *web) expenseDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 		return
 	}
 	if err := w.svc.store.deleteExpense(r.Context(), who.User, e.ID); err != nil {
-		w.fail(rw, "borrar gasto", err)
+		w.Fail(rw, r, "borrar gasto", err)
 		return
 	}
 	back(rw, r, vpath(st.Vehicle.ID, "gastos")+"?ok=borrado")
@@ -1292,9 +1275,9 @@ func (w *web) gasPageOf(g *gasView) *gasPage {
 	p := &gasPage{Municipio: g.Settings.Municipio.Name, Province: g.Settings.Municipio.Province, Product: g.Product, Label: productLabel(g.Product),
 		Count: g.Count, Summary: g.Settings.Summary, Pending: g.Prices.Fetched.IsZero(), Stale: !g.Prices.Fetched.IsZero() && now.Sub(g.Prices.Fetched) > 2*priceEvery}
 	if !p.Pending {
-		p.Fetched = ago(g.Prices.Fetched, now)
+		p.Fetched = fmtes.Ago(g.Prices.Fetched, now)
 		if !g.Prices.Updated.IsZero() {
-			p.Updated = ago(g.Prices.Updated, now)
+			p.Updated = fmtes.Ago(g.Prices.Updated, now)
 		}
 	}
 	if g.Avg > 0 {
@@ -1306,14 +1289,14 @@ func (w *web) gasPageOf(g *gasView) *gasPage {
 			row.Town = ""
 		}
 		if d := (g.Avg - s.Price) * 100; d >= 0.05 {
-			row.Diff = num(d, 1) + " cts menos que la media"
+			row.Diff = fmtes.Num(d, 1) + " cts menos que la media"
 		}
 		p.Rows = append(p.Rows, row)
 	}
 	if st := w.svc.fuel.state(); st.Err != "" {
 		p.SourceErr = st.Err
 		if st.Until.After(now) {
-			p.Retry = "se vuelve a intentar " + strings.Replace(ago(now.Add(-st.Until.Sub(now)), now), "hace", "en", 1)
+			p.Retry = "se vuelve a intentar " + strings.Replace(fmtes.Ago(now.Add(-st.Until.Sub(now)), now), "hace", "en", 1)
 		}
 	}
 	return p
@@ -1328,12 +1311,12 @@ func (g *gasView) sameTown(t string) bool {
 func (w *web) renderGas(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData) {
 	g, err := w.svc.gas(r.Context(), who.User, nil, "", 12, false)
 	if err != nil {
-		w.fail(rw, "gasolineras", err)
+		w.Fail(rw, r, "gasolineras", err)
 		return
 	}
 	list, err := w.svc.store.vehicles(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "gasolineras", err)
+		w.Fail(rw, r, "gasolineras", err)
 		return
 	}
 	d.Name, d.Tab, d.Title = who.Name, "gasolineras", "Gasolineras"
@@ -1355,11 +1338,11 @@ func (w *web) gasPrefsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	}
 	err := w.svc.setPrefs(r.Context(), who.User, r.PostForm.Get("carburante"), r.PostForm.Get("resumen") == "1")
 	switch {
-	case isInput(err):
-		w.renderGas(rw, r, who, pageData{Error: err.Error()})
+	case app.IsBad(err):
+		w.renderGas(rw, r, who, pageData{Error: err})
 		return
 	case err != nil:
-		w.fail(rw, "preferencias", err)
+		w.Fail(rw, r, "preferencias", err)
 		return
 	}
 	back(rw, r, "/gasolineras?ok=preferencias")
@@ -1369,12 +1352,12 @@ func (w *web) gasSearchPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 	if !form(rw, r) {
 		return
 	}
-	q := clip(r.PostForm.Get("q"), 60)
+	q := textx.Clip(r.PostForm.Get("q"), 60)
 	d := pageData{MQuery: q, MSearched: q != ""}
 	if q != "" {
 		all, err := w.svc.municipioList(r.Context())
 		if err != nil {
-			d.Error = "No se ha podido traer la lista de municipios del Ministerio. Prueba más tarde."
+			d.Error = app.Bad("No se ha podido traer la lista de municipios del Ministerio. Prueba más tarde.")
 		} else {
 			d.MResults = searchMunicipios(all, q, 20)
 		}
@@ -1388,16 +1371,16 @@ func (w *web) gasMunicipioPost(rw http.ResponseWriter, r *http.Request, who app.
 	}
 	id, err := strconv.Atoi(r.PostForm.Get("municipio"))
 	if err != nil || id <= 0 {
-		w.renderGas(rw, r, who, pageData{Error: "Elige un municipio de la lista."})
+		w.renderGas(rw, r, who, pageData{Page: ui.Page{Error: app.Bad("Elige un municipio de la lista.")}})
 		return
 	}
 	_, err = w.svc.setMunicipio(r.Context(), who.User, id)
 	switch {
-	case isInput(err):
-		w.renderGas(rw, r, who, pageData{Error: err.Error()})
+	case app.IsBad(err):
+		w.renderGas(rw, r, who, pageData{Error: err})
 		return
 	case err != nil:
-		w.fail(rw, "municipio", err)
+		w.Fail(rw, r, "municipio", err)
 		return
 	}
 	back(rw, r, "/gasolineras?ok=municipio")

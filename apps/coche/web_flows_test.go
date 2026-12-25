@@ -3,73 +3,14 @@ package coche
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+
+	"homeserver/platform/apptest"
 )
-
-// ---- Flujos por HTTP con la base de datos de pruebas ----
-
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	fm  *fakeMinisterio
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, fm, _ := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, fm: fm, srv: srv}
-}
-
-// do hace una petición como user ("" sin identidad) y devuelve el estado,
-// la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string) {
-	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
-}
-
-func (e *webEnv) get(path, user string) (int, string) {
-	code, _, body := e.do("GET", path, user, nil)
-	return code, body
-}
-
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
-	if form == nil {
-		form = url.Values{}
-	}
-	return e.do("POST", path, user, form)
-}
 
 // idFrom saca el id de una redirección como «/tarea/12?ok=tarea».
 func idFrom(loc, prefix string) string {
@@ -81,7 +22,7 @@ func idFrom(loc, prefix string) string {
 }
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
@@ -94,8 +35,8 @@ func TestWebFlows(t *testing.T) {
 			t.Fatalf("%s: %d", f, code)
 		}
 	}
-	if _, loc, _ := e.do("GET", "/repostajes", "ana", nil); loc != "/" {
-		t.Fatalf("pestaña sin vehículo: %q", loc)
+	if _, h, _ := apptest.Do(t, "GET", e.url+"/repostajes", "ana", nil); h.Get("Location") != "/" {
+		t.Fatalf("pestaña sin vehículo: %q", h.Get("Location"))
 	}
 
 	// Vehículo: con un error se vuelve con lo escrito.
@@ -113,8 +54,8 @@ func TestWebFlows(t *testing.T) {
 		!strings.Contains(body, "85.000 km") {
 		t.Fatalf("resumen del vehículo: %d", code)
 	}
-	if _, loc, _ = e.do("GET", "/gastos", "ana", nil); loc != "/v/"+vid+"/gastos" {
-		t.Fatalf("pestaña: %q", loc)
+	if _, h, _ := apptest.Do(t, "GET", e.url+"/gastos", "ana", nil); h.Get("Location") != "/v/"+vid+"/gastos" {
+		t.Fatalf("pestaña: %q", h.Get("Location"))
 	}
 
 	// Repostajes.
@@ -233,7 +174,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Resumen de la mañana: solo por 127.0.0.1 sin pasar por la pasarela.
-	req, _ := http.NewRequest("POST", e.srv.URL+"/interno/hoy", strings.NewReader(`{"usuario":"ana"}`))
+	req, _ := http.NewRequest("POST", e.url+"/interno/hoy", strings.NewReader(`{"usuario":"ana"}`))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -246,12 +187,12 @@ func TestWebFlows(t *testing.T) {
 	if resp.StatusCode != 200 || out.Lines == nil {
 		t.Fatalf("interno/hoy: %d %+v", resp.StatusCode, out)
 	}
-	req, _ = http.NewRequest("POST", e.srv.URL+"/interno/hoy", strings.NewReader(`{"usuario":"ana"}`))
+	req, _ = http.NewRequest("POST", e.url+"/interno/hoy", strings.NewReader(`{"usuario":"ana"}`))
 	req.Header.Set("X-Forwarded-Prefix", "/coche")
 	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("interno/hoy desde la pasarela: %d", resp.StatusCode)
 	}
-	req, _ = http.NewRequest("POST", e.srv.URL+"/interno/hoy", strings.NewReader(`{}`))
+	req, _ = http.NewRequest("POST", e.url+"/interno/hoy", strings.NewReader(`{}`))
 	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("interno/hoy sin usuario: %d", resp.StatusCode)
 	}

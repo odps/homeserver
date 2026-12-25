@@ -5,21 +5,20 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math"
-	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/netguard"
 	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 	"homeserver/platform/version"
 )
 
@@ -33,7 +32,7 @@ import (
 
 const defaultFuelURL = "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes"
 
-// fuelHosts son los dominios a los que se puede conectar.
+// fuelHosts es el único dominio al que se conecta.
 var fuelHosts = []string{"sedeaplicaciones.minetur.gob.es"}
 
 // Carburantes que se pueden buscar, con su campo en la respuesta.
@@ -122,38 +121,19 @@ type sourceStatus struct {
 }
 
 type fuelSource struct {
-	base      string
-	http      *http.Client
-	allowHTTP bool // solo en los tests: un servidor local por HTTP
-	now       func() time.Time
+	base string
+	http *http.Client
+	now  func() time.Time
 
 	mu     sync.Mutex
 	status sourceStatus
 }
 
-func newFuelSource(base string, allowPrivate bool) *fuelSource {
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	f := &fuelSource{base: strings.TrimRight(base, "/"), allowHTTP: allowPrivate, now: time.Now}
-	if !allowPrivate {
-		// Aunque el dominio resolviera a una dirección interna, no se conecta
-		// a la red local ni al propio móvil.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error { return dialCheck(address) }
-	}
-	f.http = &http.Client{
-		Timeout: 90 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 15 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second, MaxIdleConnsPerHost: 1, IdleConnTimeout: 60 * time.Second, TLSClientConfig: ministryTLS()},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("demasiadas redirecciones")
-			}
-			if !f.allowed(req.URL) {
-				return errors.New("redirección a un sitio no permitido")
-			}
-			return nil
-		},
-	}
-	return f
+// newFuelSource prepara el cliente. local son direcciones de este equipo, solo para los
+// tests.
+func newFuelSource(base string, local ...string) *fuelSource {
+	return &fuelSource{base: strings.TrimRight(base, "/"), now: time.Now,
+		http: netguard.Client(netguard.Options{Hosts: fuelHosts, Timeout: 90 * time.Second, TLS: ministryTLS(), Local: local})}
 }
 
 // ministryTLS es la configuración TLS para el Ministerio. Su servidor solo
@@ -170,37 +150,10 @@ func ministryTLS() *tls.Config {
 	}}
 }
 
-// dialCheck rechaza las direcciones de la red local, del propio móvil y de
-// Tailscale.
-func dialCheck(address string) error {
-	host, _, _ := net.SplitHostPort(address)
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-		return fmt.Errorf("dirección no permitida: %s", host)
-	}
-	return nil
-}
-
-func (f *fuelSource) allowed(u *url.URL) bool {
-	if f.allowHTTP {
-		return u.Scheme == "http" || u.Scheme == "https"
-	}
-	if u.Scheme != "https" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	for _, h := range fuelHosts {
-		if host == h {
-			return true
-		}
-	}
-	return false
-}
-
-var (
-	errSourceWait = errors.New("el Ministerio no responde ahora; se volverá a intentar más tarde")
-	errSourceBad  = errors.New("el Ministerio ha respondido algo que no se entiende")
+// Lo que puede leer la persona cuando el Ministerio falla.
+const (
+	errSourceWait = app.Bad("el Ministerio no responde ahora; se volverá a intentar más tarde")
+	errSourceBad  = app.Bad("el Ministerio ha respondido algo que no se entiende")
 )
 
 func (f *fuelSource) ready() bool {
@@ -237,14 +190,12 @@ func (f *fuelSource) getJSON(ctx context.Context, path string, v any) error {
 	if !f.ready() {
 		return errSourceWait
 	}
-	raw := f.base + path
-	u, err := url.Parse(raw)
-	if err != nil || !f.allowed(u) {
-		return errors.New("sitio no permitido")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 80*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", f.base+path, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := f.http.Do(req)
@@ -262,7 +213,7 @@ func (f *fuelSource) getJSON(ctx context.Context, path string, v any) error {
 		f.fail("error " + strconv.Itoa(resp.StatusCode))
 		return errSourceWait
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(v); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		f.fail("respuesta no válida")
 		return errSourceBad
 	}
@@ -284,12 +235,12 @@ func (f *fuelSource) municipios(ctx context.Context) ([]municipio, error) {
 	seen := map[int]bool{}
 	for _, r := range raw {
 		id, err := strconv.Atoi(strings.TrimSpace(r.ID))
-		name := clip(r.Name, 80)
+		name := textx.Clip(r.Name, 80)
 		if err != nil || id <= 0 || id > 1e6 || name == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
-		out = append(out, municipio{ID: id, Name: name, Province: titleCase(clip(r.Province, 60))})
+		out = append(out, municipio{ID: id, Name: name, Province: titleCase(textx.Clip(r.Province, 60))})
 	}
 	if len(out) < 100 {
 		f.fail("respuesta no válida")
@@ -324,8 +275,8 @@ func (f *fuelSource) stations(ctx context.Context, municipioID int) (priceList, 
 		if strings.EqualFold(strings.TrimSpace(e["Tipo Venta"]), "R") {
 			continue
 		}
-		s := station{ID: clip(e["IDEESS"], 12), Brand: clip(e["Rótulo"], 60), Address: titleCase(clip(e["Dirección"], 120)),
-			Town: titleCase(clip(e["Localidad"], 60)), Postal: clip(e["C.P."], 5), Hours: clip(e["Horario"], 120), Prices: map[string]float64{}}
+		s := station{ID: textx.Clip(e["IDEESS"], 12), Brand: textx.Clip(e["Rótulo"], 60), Address: titleCase(textx.Clip(e["Dirección"], 120)),
+			Town: titleCase(textx.Clip(e["Localidad"], 60)), Postal: textx.Clip(e["C.P."], 5), Hours: textx.Clip(e["Horario"], 120), Prices: map[string]float64{}}
 		if s.ID == "" {
 			continue
 		}
@@ -333,7 +284,7 @@ func (f *fuelSource) stations(ctx context.Context, municipioID int) (priceList, 
 			s.Brand = "Sin rótulo"
 		}
 		for _, pr := range products {
-			v, err := parseNum(e[pr.Field])
+			v, err := fmtes.ParseNum(e[pr.Field])
 			if err == nil && v > 0.2 && v < 10 {
 				s.Prices[pr.Key] = math.Round(v*1000) / 1000
 			}

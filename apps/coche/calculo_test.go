@@ -4,13 +4,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 )
 
 func TestFormat(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
-		{kmStr(152300), "152.300 km"}, {perLiter(1.4391, "l"), "1,439 €/l"}, {euros(-1234.5), "−1.234,50 €"}, {eurosRound(12345.6), "12.346 €"},
-		{eurPerKm(0.0941), "0,094 €/km"}, {num(6.82, 1), "6,8"}, {inDays(0), "hoy"}, {inDays(1), "mañana"}, {inDays(5), "en 5 días"},
-		{inDays(-3), "hace 3 días"}, {shortDate(day("2026-11-10"), day("2026-11-06")), "10 nov"}, {shortDate(day("2027-01-02"), day("2026-11-06")), "2 ene 2027"},
+		{kmStr(152300), "152.300 km"}, {perLiter(1.4391, "l"), "1,439 €/l"}, {fmtes.Euros(-1234.5), "−1.234,50 €"}, {fmtes.EurosRound(12345.6), "12.346 €"},
+		{eurPerKm(0.0941), "0,094 €/km"}, {fmtes.Num(6.82, 1), "6,8"}, {fmtes.InDays(0), "hoy"}, {fmtes.InDays(1), "mañana"}, {fmtes.InDays(5), "en 5 días"},
+		{fmtes.InDays(-3), "hace 3 días"}, {fmtes.ShortDate(day("2026-11-10"), day("2026-11-06")), "10 nov"}, {fmtes.ShortDate(day("2027-01-02"), day("2026-11-06")), "2 ene 2027"},
 		{titleCase("AVENIDA DEL PUERTO, S/N"), "Avenida del Puerto, S/N"}, {titleCase("VALENCIA / VALÈNCIA"), "Valencia / València"},
 		{everyText(taskData{EveryKm: 15000, EveryMonths: 12}), "cada 15.000 km o 1 año"}, {everyText(taskData{EveryMonths: 24}), "cada 2 años"},
 		{everyText(taskData{EveryMonths: 6}), "cada 6 meses"}, {everyText(taskData{}), ""},
@@ -30,7 +33,7 @@ func TestFormat(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]float64{"40,5": 40.5, "1,459": 1.459, "60.71": 60.71, "1.234,56 €": 1234.56} {
-		if v, err := parseNum(in); err != nil || !near(v, want) {
+		if v, err := fmtes.ParseNum(in); err != nil || !near(v, want) {
 			t.Errorf("parseNum(%q) = %v %v", in, v, err)
 		}
 	}
@@ -39,7 +42,7 @@ func TestFormat(t *testing.T) {
 		n    int
 		want string
 	}{{"2026-01-31", 1, "2026-02-28"}, {"2026-11-06", 12, "2027-11-06"}, {"2026-01-15", -13, "2024-12-15"}, {"2024-02-29", 12, "2025-02-28"}} {
-		if got := isoDay(addMonths(day(c.from), c.n)); got != c.want {
+		if got := fmtes.ISODay(fmtes.AddMonths(day(c.from), c.n, 0)); got != c.want {
 			t.Errorf("addMonths(%s, %d) = %s", c.from, c.n, got)
 		}
 	}
@@ -72,7 +75,7 @@ func sampleStats(today time.Time) *vstats {
 }
 
 func TestCompute(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	st := sampleStats(today)
 	// Dos tramos: 40 l (10 a medias + 30) en 600 km y 35 l en 500 km.
 	if len(st.Segments) != 2 || st.Segments[0].Km != 600 || !near(st.Segments[0].Liters, 40) || st.Segments[0].ToID != 3 ||
@@ -85,12 +88,12 @@ func TestCompute(t *testing.T) {
 	if !near(st.FuelCost, 172) || !near(st.OtherCost, 305) || !near(st.AllPerKm, 477.0/3400) {
 		t.Fatalf("gasto: %v %v %v", st.FuelCost, st.OtherCost, st.AllPerKm)
 	}
-	if len(st.Months) != 12 || isoDay(st.Months[0].Month) != "2025-12-01" || !near(st.Months[9].Fuel, 123) || !near(st.Months[10].Other, 300) ||
+	if len(st.Months) != 12 || fmtes.ISODay(st.Months[0].Month) != "2025-12-01" || !near(st.Months[9].Fuel, 123) || !near(st.Months[10].Other, 300) ||
 		!near(st.thisMonth(), 5) || !near(st.year(), 477) {
 		t.Fatalf("meses: %+v", st.Months)
 	}
 	// Los últimos km, los del parking; el ritmo, desde que se añadió.
-	if st.LastKm != 13400 || isoDay(st.LastKmDay) != "2026-11-02" || !near(st.KmPerDay, 3400.0/305) || st.EstKm != 13445 {
+	if st.LastKm != 13400 || fmtes.ISODay(st.LastKmDay) != "2026-11-02" || !near(st.KmPerDay, 3400.0/305) || st.EstKm != 13445 {
 		t.Fatalf("km: %d %v ritmo %v hoy %d", st.LastKm, st.LastKmDay, st.KmPerDay, st.EstKm)
 	}
 
@@ -103,7 +106,7 @@ func TestCompute(t *testing.T) {
 		t.Fatalf("orden: %v", order)
 	}
 	fr, itv, ac, ne := st.Tasks[0], st.Tasks[1], st.Tasks[2], st.Tasks[3]
-	if fr.KmLeft != -145 || itv.DaysLeft != 4 || ac.DueKm != 27000 || isoDay(ac.DueDay) != "2027-09-01" || ac.EstDay.IsZero() {
+	if fr.KmLeft != -145 || itv.DaysLeft != 4 || ac.DueKm != 27000 || fmtes.ISODay(ac.DueDay) != "2027-09-01" || ac.EstDay.IsZero() {
 		t.Fatalf("vencimientos: %+v %+v %+v", fr, itv, ac)
 	}
 	for _, c := range []struct{ got, want string }{
@@ -156,13 +159,13 @@ func TestProductAndKind(t *testing.T) {
 	if v, err := findVehicle(vs, "furgo"); err != nil || v.ID != 2 {
 		t.Fatalf("buscar vehículo: %+v %v", v, err)
 	}
-	if _, err := findVehicle(vs, ""); !isInput(err) {
+	if _, err := findVehicle(vs, ""); !app.IsBad(err) {
 		t.Fatal("con dos vehículos hay que decir cuál")
 	}
 	if v, err := findVehicle(vs[1:], ""); err != nil || v.ID != 2 {
 		t.Fatal("con uno solo, ese")
 	}
-	if _, err := findVehicle(nil, ""); !isInput(err) {
+	if _, err := findVehicle(nil, ""); !app.IsBad(err) {
 		t.Fatal("sin vehículos")
 	}
 }

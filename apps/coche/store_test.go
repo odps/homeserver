@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // TestFlowAndPrivacy recorre lo principal con la base de datos de pruebas y
@@ -15,7 +19,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	svc, fm, c := newTestService(t)
 	ctx := context.Background()
 
-	if _, err := svc.addVehicle(ctx, "ana", vehicleInput{Fuel: "gasolina"}); !isInput(err) {
+	if _, err := svc.addVehicle(ctx, "ana", vehicleInput{Fuel: "gasolina"}); !app.IsBad(err) {
 		t.Fatalf("sin nombre: %v", err)
 	}
 	vid, err := svc.addVehicle(ctx, "ana", vehicleInput{Name: "Coche de prueba", Model: "Modelo Ejemplo 1.0", Plate: "0000 tst", Fuel: "gasolina", StartKm: 10000,
@@ -47,17 +51,17 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatalf("precio del total: %+v %v", r4, err)
 	}
 	for _, bad := range []refuelInput{
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 13000, Liters: 10, Price: 1.5},             // menos km que antes
-		{VehicleID: vid, Day: day("2026-09-05"), Km: 12900, Liters: 10, Price: 1.5},             // más km que después
-		{VehicleID: vid, Day: day("2026-10-20"), Liters: 10, Price: 1.5},                        // sin km
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Price: 1.5},                         // sin litros
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: 10},                         // sin precio
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: 10, Price: 150},             // precio raro
-		{VehicleID: vid, Day: dayOf(testNow()).Add(dayUnit), Km: 13200, Liters: 10, Price: 1.5}, // futura
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 9000, Liters: 10, Price: 1.5},              // menos que los iniciales
-		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: -1, Price: 1.5},             // negativo
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 13000, Liters: 10, Price: 1.5},                 // menos km que antes
+		{VehicleID: vid, Day: day("2026-09-05"), Km: 12900, Liters: 10, Price: 1.5},                 // más km que después
+		{VehicleID: vid, Day: day("2026-10-20"), Liters: 10, Price: 1.5},                            // sin km
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Price: 1.5},                             // sin litros
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: 10},                             // sin precio
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: 10, Price: 150},                 // precio raro
+		{VehicleID: vid, Day: fmtes.Day(testNow()).Add(dayUnit), Km: 13200, Liters: 10, Price: 1.5}, // futura
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 9000, Liters: 10, Price: 1.5},                  // menos que los iniciales
+		{VehicleID: vid, Day: day("2026-10-20"), Km: 13200, Liters: -1, Price: 1.5},                 // negativo
 	} {
-		if _, err := svc.addRefuel(ctx, "ana", bad); !isInput(err) {
+		if _, err := svc.addRefuel(ctx, "ana", bad); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", bad, err)
 		}
 	}
@@ -69,14 +73,14 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if _, err := svc.addExpense(ctx, "ana", expenseInput{VehicleID: vid, Kind: "parking", Day: day("2026-11-02"), Amount: 5, Km: 13400}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.addExpense(ctx, "ana", expenseInput{VehicleID: vid, Kind: "parking", Day: day("2026-11-02")}); !isInput(err) {
+	if _, err := svc.addExpense(ctx, "ana", expenseInput{VehicleID: vid, Kind: "parking", Day: day("2026-11-02")}); !app.IsBad(err) {
 		t.Fatal("gasto sin importe")
 	}
 	oil, err := svc.addTask(ctx, "ana", taskInput{VehicleID: vid, Kind: "aceite", LastKm: 12000, LastDay: day("2026-09-01")})
 	if err != nil || oil.Name != "Aceite y filtro" || oil.EveryKm != 15000 || oil.EveryMonths != 12 {
 		t.Fatalf("aceite con lo habitual: %+v %v", oil, err)
 	}
-	if _, err := svc.addTask(ctx, "ana", taskInput{VehicleID: vid, Kind: "otro", Name: "Algo"}); !isInput(err) {
+	if _, err := svc.addTask(ctx, "ana", taskInput{VehicleID: vid, Kind: "otro", Name: "Algo"}); !app.IsBad(err) {
 		t.Fatal("tarea sin cada cuánto")
 	}
 	// La ITV en 4 días y los frenos ya pasados de km: avisan al crearlas.
@@ -88,18 +92,18 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := svc.store.takeNotices(ctx, "ana", c.now())
+	got, err := svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 2 || got[0].Kind != "coche" || got[0].Text != "🔧 Coche de prueba: ITV — vence el 10 nov (en 4 días)" ||
 		got[1].Text != "🔧 Coche de prueba: Frenos (pastillas) — llevas 13.400 km y tocaba a los 13.300 km" {
 		t.Fatalf("avisos: %+v %v", got, err)
 	}
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatal("los avisos se entregan una sola vez")
 	}
 	// Una pasada después no repite (una vez por vencimiento).
-	c.add(2 * time.Hour)
-	svc.round(ctx)
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	c.Add(2 * time.Hour)
+	svc.tasks.Pass(ctx)
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatalf("repite: %+v", again)
 	}
 
@@ -116,7 +120,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		e.Note != "Frenos (pastillas): pastillas delanteras" || e.Amount != 120 {
 		t.Fatalf("hecho: %+v %+v %v", done, e, err)
 	}
-	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), NextDay: day("2026-11-01")}); !isInput(err) {
+	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), NextDay: day("2026-11-01")}); !app.IsBad(err) {
 		t.Fatal("la próxima antes que esta")
 	}
 	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), Cost: 45.5, NextDay: day("2028-11-05")}); err != nil {
@@ -134,13 +138,13 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err := svc.setPrefs(ctx, "ana", "goa", true); err != nil {
 		t.Fatal(err)
 	}
-	svc.round(ctx)
+	svc.tasks.Pass(ctx)
 	if fm.count("/EstacionesTerrestres/FiltroMunicipio/7214") != 1 || fm.count("/Listados/Municipios/") != 1 {
 		t.Fatalf("pasada de precios: %v", fm.calls)
 	}
-	svc.round(ctx)
-	c.add(15 * time.Minute)
-	svc.round(ctx)
+	svc.tasks.Pass(ctx)
+	c.Add(15 * time.Minute)
+	svc.tasks.Pass(ctx)
 	if fm.count("/EstacionesTerrestres/FiltroMunicipio/7214") != 1 {
 		t.Fatal("pide antes de 6 horas")
 	}
@@ -149,8 +153,8 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatalf("la más barata en el resumen: %q", lines)
 	}
 	fm.set(func(f *fakeMinisterio) { f.shift = 0.1 })
-	c.add(6 * time.Hour)
-	svc.round(ctx)
+	c.Add(6 * time.Hour)
+	svc.tasks.Pass(ctx)
 	g, err := svc.gas(ctx, "ana", nil, "", 3, false)
 	if err != nil || fm.count("/EstacionesTerrestres/FiltroMunicipio/7214") != 2 || len(g.Best) != 3 || !near(g.Best[0].Price, 1.399) || g.Product != "goa" {
 		t.Fatalf("a las 6 horas: %+v %v", g, err)
@@ -159,11 +163,11 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if _, err := svc.setMunicipio(ctx, "luis", 4354); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.setMunicipio(ctx, "luis", 123456); !isInput(err) {
+	if _, err := svc.setMunicipio(ctx, "luis", 123456); !app.IsBad(err) {
 		t.Fatal("municipio que no existe")
 	}
-	c.add(11 * time.Minute) // el cambio pide una pasada; aquí, la siguiente
-	svc.round(ctx)
+	c.Add(11 * time.Minute) // el cambio pide una pasada; aquí, la siguiente
+	svc.tasks.Pass(ctx)
 	if fm.count("/EstacionesTerrestres/FiltroMunicipio/4354") != 1 {
 		t.Fatal("no pide el municipio de luis")
 	}
@@ -172,7 +176,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatalf("gasolineras de luis: %+v", gl)
 	}
 	// Una lista vacía no borra la buena.
-	if saved, err := svc.savePrices(ctx, 7214, priceList{Fetched: c.now()}); saved || err != nil {
+	if saved, err := svc.savePrices(ctx, 7214, priceList{Fetched: c.Now()}); saved || err != nil {
 		t.Fatalf("lista vacía: %v %v", saved, err)
 	}
 	if p, _ := svc.store.prices(ctx, 7214); len(p.Stations) != 4 {
@@ -183,22 +187,22 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if l, _ := svc.store.vehicles(ctx, "luis"); len(l) != 0 {
 		t.Fatal("luis ve los vehículos de ana")
 	}
-	if _, err := svc.load(ctx, "luis", vid); !errors.Is(err, errNotFound) {
+	if _, err := svc.load(ctx, "luis", vid); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis ve un vehículo de ana")
 	}
-	if _, err := svc.addRefuel(ctx, "luis", refuelInput{VehicleID: vid, Day: day("2026-11-01"), Km: 20000, Liters: 1, Price: 1}); !errors.Is(err, errNotFound) {
+	if _, err := svc.addRefuel(ctx, "luis", refuelInput{VehicleID: vid, Day: day("2026-11-01"), Km: 20000, Liters: 1, Price: 1}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis apunta en un vehículo de ana: %v", err)
 	}
-	if _, err := svc.store.addExpense(ctx, "luis", expense{VehicleID: vid, Day: day("2026-11-01"), expenseData: expenseData{Kind: "otro", Amount: 1}}); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.addExpense(ctx, "luis", expense{VehicleID: vid, Day: day("2026-11-01"), expenseData: expenseData{Kind: "otro", Amount: 1}}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis apunta un gasto en un vehículo de ana")
 	}
-	if _, err := svc.store.addTask(ctx, "luis", task{VehicleID: vid, taskData: taskData{Kind: "itv", Name: "x", EveryMonths: 1}}); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.addTask(ctx, "luis", task{VehicleID: vid, taskData: taskData{Kind: "itv", Name: "x", EveryMonths: 1}}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis crea una tarea en un vehículo de ana")
 	}
-	if _, err := svc.updateRefuel(ctx, "luis", r3.ID, refuelInput{Day: day("2026-09-20"), Km: 12600, Liters: 1, Price: 1}); !errors.Is(err, errNotFound) {
+	if _, err := svc.updateRefuel(ctx, "luis", r3.ID, refuelInput{Day: day("2026-09-20"), Km: 12600, Liters: 1, Price: 1}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis edita un repostaje de ana")
 	}
-	if _, _, err := svc.taskDone(ctx, "luis", oil.ID, doneInput{}); !errors.Is(err, errNotFound) {
+	if _, _, err := svc.taskDone(ctx, "luis", oil.ID, doneInput{}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis marca una tarea de ana")
 	}
 	for name, del := range map[string]func() error{
@@ -207,11 +211,11 @@ func TestFlowAndPrivacy(t *testing.T) {
 		"gasto":     func() error { return svc.store.deleteExpense(ctx, "luis", st.Expenses[0].ID) },
 		"vehículo":  func() error { return svc.store.deleteVehicle(ctx, "luis", vid) },
 	} {
-		if err := del(); !errors.Is(err, errNotFound) {
+		if err := del(); !errors.Is(err, app.ErrNotFound) {
 			t.Errorf("luis borra un %s de ana: %v", name, err)
 		}
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis recibe los avisos de ana")
 	}
 	if lines, err := svc.todayLines(ctx, "luis"); err != nil || len(lines) != 0 {
@@ -220,13 +224,13 @@ func TestFlowAndPrivacy(t *testing.T) {
 
 	// Nada de lo de ana en claro, en ninguna tabla; tampoco el municipio de
 	// nadie.
-	svc.store.addNotice(ctx, "ana", "🔧 Coche de prueba: ITV — prueba", c.now())
+	svc.store.addNotice(ctx, "ana", "🔧 Coche de prueba: ITV — prueba", c.Now())
 	words := []string{"Coche de prueba", "Modelo Ejemplo", "0000 TST", "segunda mano", "Gasolinera de la esquina", "Seguro anual", "Aceite", "ITV",
 		"Frenos", "Taller de prueba", "pastillas", "seguro", "parking", "mantenimiento", "gasolina", "13300", "12600", "Valencia", "Madrid", "goa"}
 	for _, tb := range []string{"vehicles", "refuels", "maintenance", "expenses", "settings", "notices"} {
-		noPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db, tb, words...)
 	}
-	noPlain(t, svc.store.db, "prices", "EJEMPLO", "Calle Falsa", "Valencia", "Madrid", "1,399", "1.399")
+	apptest.NoPlain(t, svc.store.db, "prices", "EJEMPLO", "Calle Falsa", "Valencia", "Madrid", "1,399", "1.399")
 
 	// Borrar el vehículo se lleva todo lo suyo.
 	if err := svc.store.deleteVehicle(ctx, "ana", vid); err != nil {
@@ -239,14 +243,14 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Los avisos viejos se borran; los precios que ya no usa nadie, también.
-	svc.store.addNotice(ctx, "ana", "viejo", c.now().Add(-8*24*time.Hour))
-	svc.store.takeNotices(ctx, "ana", c.now())
+	svc.store.addNotice(ctx, "ana", "viejo", c.Now().Add(-8*24*time.Hour))
+	svc.store.takeNotices(ctx, "ana", c.Now())
 	var n int
-	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.now().Add(-7*24*time.Hour)).Scan(&n)
+	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-7*24*time.Hour)).Scan(&n)
 	if n != 0 {
 		t.Fatal("quedan avisos viejos")
 	}
-	if err := svc.store.prunePrices(ctx, []int{7214}, c.now().Add(time.Hour)); err != nil {
+	if err := svc.store.prunePrices(ctx, []int{7214}, c.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM prices`).Scan(&n)
@@ -266,7 +270,7 @@ func TestDueByKmAfterRefuel(t *testing.T) {
 	if _, err := svc.addRefuel(ctx, "ana", refuelInput{VehicleID: vid, Day: day("2026-10-20"), Km: 50900, Liters: 40, Price: 1.4, Full: true}); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(n) != 0 {
 		t.Fatalf("avisa antes de tiempo: %+v", n)
 	}
 	if lines, _ := svc.todayLines(ctx, "ana"); len(lines) != 1 || !strings.Contains(lines[0], "Aceite y filtro pasada de km") {
@@ -275,7 +279,7 @@ func TestDueByKmAfterRefuel(t *testing.T) {
 	if _, err := svc.addRefuel(ctx, "ana", refuelInput{VehicleID: vid, Day: day("2026-11-05"), Km: 51050, Liters: 30, Price: 1.4, Full: true}); err != nil {
 		t.Fatal(err)
 	}
-	n, _ := svc.store.takeNotices(ctx, "ana", c.now())
+	n, _ := svc.store.takeNotices(ctx, "ana", c.Now())
 	if len(n) != 1 || n[0].Text != "🔧 Furgo: Aceite y filtro — llevas 51.050 km y tocaba a los 51.000 km" {
 		t.Fatalf("aviso por km: %+v", n)
 	}

@@ -10,12 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
 var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("has llegado al máximo")
+	errFull = app.Bad("has llegado al máximo")
 )
 
 const (
@@ -120,7 +121,7 @@ func (s store) vehicle(ctx context.Context, owner string, id int64) (vehicle, er
 		return vehicle{}, err
 	}
 	if len(list) == 0 {
-		return vehicle{}, errNotFound
+		return vehicle{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -154,7 +155,7 @@ func (s store) updateVehicle(ctx context.Context, owner string, v vehicle) error
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE vehicles SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, v.ID, sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -163,7 +164,7 @@ func (s store) updateVehicle(ctx context.Context, owner string, v vehicle) error
 func (s store) deleteVehicle(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM vehicles WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -188,7 +189,7 @@ func (s store) insertChecked(ctx context.Context, owner string, vehicleID int64,
 			return err
 		}
 		if !ok {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		// Las tareas se cuentan por vehículo; lo demás, por persona.
 		var n int
@@ -268,7 +269,7 @@ func (s store) refuel(ctx context.Context, owner string, id int64) (refuel, erro
 		return refuel{}, err
 	}
 	if len(list) == 0 {
-		return refuel{}, errNotFound
+		return refuel{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -279,7 +280,7 @@ func (s store) addRefuel(ctx context.Context, owner string, r refuel) (int64, er
 		return 0, err
 	}
 	return s.insertChecked(ctx, owner, r.VehicleID, "refuels", maxRefuels,
-		`INSERT INTO refuels (owner, vehicle_id, day, sealed) VALUES ($1, $2, $3, $4) RETURNING id`, owner, r.VehicleID, isoDay(r.Day), sealed)
+		`INSERT INTO refuels (owner, vehicle_id, day, sealed) VALUES ($1, $2, $3, $4) RETURNING id`, owner, r.VehicleID, fmtes.ISODay(r.Day), sealed)
 }
 
 func (s store) updateRefuel(ctx context.Context, owner string, r refuel) error {
@@ -287,9 +288,9 @@ func (s store) updateRefuel(ctx context.Context, owner string, r refuel) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE refuels SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, r.ID, isoDay(r.Day), sealed)
+	tag, err := s.db.Exec(ctx, `UPDATE refuels SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, r.ID, fmtes.ISODay(r.Day), sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -297,7 +298,7 @@ func (s store) updateRefuel(ctx context.Context, owner string, r refuel) error {
 func (s store) deleteRefuel(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM refuels WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -361,7 +362,7 @@ type task struct {
 // cycle identifica el vencimiento actual: cambia al marcarla como hecha o
 // al cambiar sus fechas o km, y así se vuelve a avisar.
 func (t taskData) cycle() string {
-	return isoDay(t.LastDay) + "|" + strconv.Itoa(t.LastKm) + "|" + isoDay(t.NextDay) + "|" + strconv.Itoa(t.NextKm) + "|" +
+	return fmtes.ISODay(t.LastDay) + "|" + strconv.Itoa(t.LastKm) + "|" + fmtes.ISODay(t.NextDay) + "|" + strconv.Itoa(t.NextKm) + "|" +
 		strconv.Itoa(t.EveryKm) + "|" + strconv.Itoa(t.EveryMonths)
 }
 
@@ -389,7 +390,7 @@ func (s store) task(ctx context.Context, owner string, id int64) (task, error) {
 		return task{}, err
 	}
 	if len(list) == 0 {
-		return task{}, errNotFound
+		return task{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -410,7 +411,7 @@ func (s store) updateTask(ctx context.Context, owner string, t task) error {
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE maintenance SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, t.ID, sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -418,7 +419,7 @@ func (s store) updateTask(ctx context.Context, owner string, t task) error {
 func (s store) deleteTask(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM maintenance WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -440,10 +441,10 @@ func (s store) taskDone(ctx context.Context, owner string, t task, e expense) (i
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		return tx.QueryRow(ctx, `INSERT INTO expenses (owner, vehicle_id, maintenance_id, day, sealed) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			owner, t.VehicleID, t.ID, isoDay(e.Day), eSealed).Scan(&id)
+			owner, t.VehicleID, t.ID, fmtes.ISODay(e.Day), eSealed).Scan(&id)
 	})
 	return id, err
 }
@@ -528,7 +529,7 @@ func (s store) expense(ctx context.Context, owner string, id int64) (expense, er
 		return expense{}, err
 	}
 	if len(list) == 0 {
-		return expense{}, errNotFound
+		return expense{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -539,7 +540,7 @@ func (s store) addExpense(ctx context.Context, owner string, e expense) (int64, 
 		return 0, err
 	}
 	return s.insertChecked(ctx, owner, e.VehicleID, "expenses", maxExpenses,
-		`INSERT INTO expenses (owner, vehicle_id, day, sealed) VALUES ($1, $2, $3, $4) RETURNING id`, owner, e.VehicleID, isoDay(e.Day), sealed)
+		`INSERT INTO expenses (owner, vehicle_id, day, sealed) VALUES ($1, $2, $3, $4) RETURNING id`, owner, e.VehicleID, fmtes.ISODay(e.Day), sealed)
 }
 
 func (s store) updateExpense(ctx context.Context, owner string, e expense) error {
@@ -547,9 +548,9 @@ func (s store) updateExpense(ctx context.Context, owner string, e expense) error
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE expenses SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, e.ID, isoDay(e.Day), sealed)
+	tag, err := s.db.Exec(ctx, `UPDATE expenses SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, e.ID, fmtes.ISODay(e.Day), sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -557,7 +558,7 @@ func (s store) updateExpense(ctx context.Context, owner string, e expense) error
 func (s store) deleteExpense(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM expenses WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -701,7 +702,7 @@ func (s store) municipio(ctx context.Context, id int) (municipio, error) {
 	m := municipio{ID: id}
 	err := s.db.QueryRow(ctx, `SELECT nombre, provincia FROM municipios WHERE id = $1`, int32(id)).Scan(&m.Name, &m.Province)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return m, errNotFound
+		return m, app.ErrNotFound
 	}
 	return m, err
 }
