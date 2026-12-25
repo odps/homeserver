@@ -288,7 +288,7 @@ func (p *paquete) comprobar(tag, raiz string) error {
 // enlacesDe son los nombres de los enlaces a hs: los de las apps y los servicios de
 // cmd/hs. Sin el de una app de apps.json el móvil no podría arrancarla.
 func enlacesDe(raiz string) ([]string, error) {
-	progs, _, err := programas(raiz)
+	progs, _, _, err := programas(raiz)
 	if err != nil {
 		return nil, err
 	}

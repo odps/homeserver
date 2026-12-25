@@ -119,7 +119,7 @@ func recetas(run ejecutor, raiz string) (map[string]string, error) {
 	}
 	version := strings.TrimSpace(string(out))
 
-	progs, comunes, err := programas(raiz)
+	progs, comunes, sinAlias, err := programas(raiz)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +132,11 @@ func recetas(run ejecutor, raiz string) (map[string]string, error) {
 	for _, f := range []string{listaApps, listaServ} {
 		if !slices.Contains(hs.GoFiles, f) {
 			return nil, fmt.Errorf("%s/%s no se compila", dirHs, f)
+		}
+	}
+	for _, p := range pkgs {
+		if slices.Contains(sinAlias, p.ImportPath) && p.Name != path.Base(p.ImportPath) {
+			return nil, fmt.Errorf("el paquete de %s se llama %s: en las listas de %s no se sabría cuál es cada uno", p.ImportPath, p.Name, dirHs)
 		}
 	}
 	textos := map[string]string{}
@@ -165,14 +170,15 @@ func recetas(run ejecutor, raiz string) (map[string]string, error) {
 type programa struct{ lista, paquete, función string }
 
 // programas lee de cmd/hs qué apps y servicios lleva, por su nombre, y qué paquetes
-// importa además de los suyos (comunes).
+// importa además de los suyos (comunes). Un import sin alias se da por hecho que se llama
+// como su carpeta; sinAlias son esos, para comprobarlo con go list.
 //
 // Las dos listas solo pueden llevar imports y su mapa, escrito tal cual: lo que haya
 // ahí no entra en el hash de los demás programas, y tiene que verse aquí.
-func programas(raiz string) (progs map[string]programa, comunes []string, err error) {
+func programas(raiz string) (progs map[string]programa, comunes, sinAlias []string, err error) {
 	files, err := filepath.Glob(filepath.Join(raiz, filepath.FromSlash(dirHs), "*.go"))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	progs = map[string]programa{}
 	vistas := 0
@@ -188,13 +194,13 @@ func programas(raiz string) (progs map[string]programa, comunes []string, err er
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, mode)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		imports := map[string]string{} // nombre → ruta
 		for _, i := range f.Imports {
 			p, err := strconv.Unquote(i.Path.Value)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			name := path.Base(p)
 			if i.Name != nil {
@@ -204,6 +210,9 @@ func programas(raiz string) (progs map[string]programa, comunes []string, err er
 				comunes = append(comunes, p)
 			} else {
 				imports[name] = p
+				if i.Name == nil {
+					sinAlias = append(sinAlias, p)
+				}
 			}
 		}
 		if mapa == "" {
@@ -211,13 +220,13 @@ func programas(raiz string) (progs map[string]programa, comunes []string, err er
 		}
 		entries, err := entradas(f, mapa)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s/%s: %w", dirHs, filepath.Base(file), err)
+			return nil, nil, nil, fmt.Errorf("%s/%s: %w", dirHs, filepath.Base(file), err)
 		}
 		usados := map[string]bool{}
 		for name, sel := range entries {
 			p := imports[sel[0]]
 			if p == "" || progs[name].paquete != "" || !reUnidad.MatchString(name) || name == "hs" {
-				return nil, nil, fmt.Errorf("%s/%s: no entiendo %q", dirHs, filepath.Base(file), name)
+				return nil, nil, nil, fmt.Errorf("%s/%s: no entiendo %q", dirHs, filepath.Base(file), name)
 			}
 			usados[sel[0]] = true
 			progs[name] = programa{lista: mapa, paquete: p, función: sel[1]}
@@ -229,9 +238,9 @@ func programas(raiz string) (progs map[string]programa, comunes []string, err er
 		}
 	}
 	if vistas != 2 || len(progs) == 0 {
-		return nil, nil, fmt.Errorf("en %s no están las listas de apps y servicios: es un código de antes de que todo fuera en un binario, y hay que usar la herramienta de entonces", dirHs)
+		return nil, nil, nil, fmt.Errorf("en %s no están las listas de apps y servicios: es un código de antes de que todo fuera en un binario, y hay que usar la herramienta de entonces", dirHs)
 	}
-	return progs, comunes, nil
+	return progs, comunes, sinAlias, nil
 }
 
 // entradas son las del mapa name, «"gastos": gastos.Spec», lo único que puede haber en
@@ -288,10 +297,10 @@ func entradas(f *ast.File, name string) (map[string][2]string, error) {
 
 // paqueteGo es lo que se usa de «go list -json».
 type paqueteGo struct {
-	ImportPath, Dir, DefaultGODEBUG string
-	Standard                        bool
-	Module                          *moduloGo
-	Imports                         []string
+	ImportPath, Name, Dir, DefaultGODEBUG string
+	Standard                              bool
+	Module                                *moduloGo
+	Imports                               []string
 
 	GoFiles, CgoFiles, CFiles, CXXFiles, MFiles, HFiles, FFiles, SFiles []string
 	SwigFiles, SwigCXXFiles, SysoFiles, EmbedFiles                      []string
@@ -303,7 +312,7 @@ type moduloGo struct {
 	Replace                       *moduloGo
 }
 
-const camposGo = "ImportPath,Dir,DefaultGODEBUG,Standard,Module,Imports," +
+const camposGo = "ImportPath,Name,Dir,DefaultGODEBUG,Standard,Module,Imports," +
 	"GoFiles,CgoFiles,CFiles,CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles"
 
 // mirador recuerda el hash de los ficheros: casi todos los programas comparten paquetes.

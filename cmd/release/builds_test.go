@@ -258,7 +258,8 @@ func TestProgramas(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return programas(dir)
+		progs, comunes, _, err := programas(dir)
+		return progs, comunes, err
 	}
 	progs, comunes, err := lee(app+mapa, serv)
 	if err != nil || len(progs) != 1 || progs["hola"] != (programa{"apps", "homeserver/apps/hola", "Spec"}) {
@@ -303,6 +304,29 @@ func TestHuellasSinVendor(t *testing.T) {
 	os.Mkdir(filepath.Join(dir, "vendor"), 0o700)
 	if _, err := huellas(ejecutar, dir); err == nil || !strings.Contains(err.Error(), "vendor") {
 		t.Fatal(err)
+	}
+}
+
+// Con los nombres de dos paquetes cruzados, el hash de cada programa saldría del código
+// del otro.
+func TestHuellasNombresCruzados(t *testing.T) {
+	w := nuevoTaller(t)
+	for name, otro := range map[string]string{"gastos": "hola", "hola": "gastos"} {
+		file := "apps/" + name + "/app.go"
+		b, err := os.ReadFile(filepath.Join(w.dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.write(file, strings.Replace(string(b), "package "+name, "package "+otro, 1))
+	}
+	if _, err := huellas(ejecutar, w.dir); err == nil || !strings.Contains(err.Error(), "se llama") {
+		t.Fatalf("%v", err)
+	}
+	// Con su alias se sabe cuál es cada uno.
+	w.write("cmd/hs/apps.go", "package main\n\nimport (\n\tgastos \"homeserver/apps/hola\"\n\thola \"homeserver/apps/gastos\"\n\t\"homeserver/platform/app\"\n)\n\nvar apps = map[string]func() app.App{\n\t\"gastos\": gastos.Spec,\n\t\"hola\": hola.Spec,\n}\n")
+	textos, err := recetas(ejecutar, w.dir)
+	if err != nil || !strings.Contains(textos["gastos"], "paquete homeserver/apps/hola") || strings.Contains(textos["gastos"], "paquete homeserver/apps/gastos") {
+		t.Fatalf("%v\n%s", err, textos["gastos"])
 	}
 }
 
