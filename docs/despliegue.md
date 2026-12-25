@@ -100,7 +100,7 @@ Están en `%USERPROFILE%\.homeserver`, cifradas con tu frase de paso:
 | --- | --- |
 | `firma-actual.age` | firma los despliegues |
 | `firma-siguiente.age` | la de repuesto; el móvil ya la acepta |
-| `copias.age` | abre las copias de seguridad |
+| `copias.age` | abre las copias de seguridad. Si la has cambiado, lleva también las de antes |
 | `claves-publicas.json` | las partes públicas; no es secreto |
 
 ### Crearlas (una sola vez)
@@ -113,7 +113,13 @@ Te pide una frase (cinco palabras sueltas van bien) y al acabar te dice qué hac
 
 1. **Copia la carpeta entera a dos sitios fuera del PC**, por ejemplo dos memorias USB en casas distintas. La frase, en papel y aparte. Ten una a mano: para aprobar la versión que empieza a exigir firma, la herramienta te pide que la conectes y comprueba que es buena.
 2. Pon las dos claves públicas en `platform/firma/claves.go` y en `deploy/termux/bootstrap.sh`, tal como salen en pantalla. Súbelo y apruébalo. **Desde que el móvil instale esa versión, exige tu firma.** La herramienta no te deja publicarla si no puedes firmar con esas claves.
-3. Pega la clave pública de las copias (`age1…`) en el panel, en Copias. Si ya había otra, guarda su clave privada: abre las copias de antes.
+3. Pon la clave pública de las copias en el panel, en Copias. Empieza por `age1pq1` y tiene casi 2000 letras; para copiarla entera:
+
+   ```
+   (Get-Content -Raw "$HOME\.homeserver\claves-publicas.json" | ConvertFrom-Json).copias | Set-Clipboard
+   ```
+
+   Si ya había otra, guarda su clave privada: abre las copias de antes.
 
 Mientras `claves.go` esté vacío, todo funciona igual, pero se publica sin firma.
 
@@ -153,7 +159,40 @@ La de repuesto pasa a ser la que firma y se crea otra de repuesto. Después:
 
 No rotes otra vez hasta que el móvil haya instalado esa versión.
 
-**Si alguien ha podido llevarse la carpeta y sabe la frase**, tiene las dos claves de firma: rota, despliega, espera a que el móvil la instale, rota otra vez y vuelve a desplegar. Así ninguna de las que tiene sirve. También puede abrir las copias de seguridad que consiga, y la clave de las copias y la frase no cambian al rotar.
+**Si alguien ha podido llevarse la carpeta y sabe la frase**, tiene las dos claves de firma: rota, despliega, espera a que el móvil la instale, rota otra vez y vuelve a desplegar. Así ninguna de las que tiene sirve. También puede abrir las copias de seguridad que consiga: cambia además [la clave de las copias](#cambiar-la-clave-de-las-copias), aunque las hechas hasta entonces las seguirá abriendo. La frase no cambia al rotar.
+
+### Cambiar la clave de las copias
+
+Las claves creadas hasta el 25-12-2026 (`age1…` sin `pq`) siguen funcionando, pero quien guarde hoy una copia cifrada con ellas podría abrirla el día que haya ordenadores cuánticos capaces. Las nuevas (`age1pq1…`) lo evitan. El orden importa:
+
+1. **Despliega la versión que las entiende** (la que trae `claves -rotar-copias`) y espera a que el panel diga que está instalada. La anterior no admite `age1pq1…`.
+2. Actualiza la copia guardada de las herramientas, con la carpeta al día en esa versión. La `copias.exe` anterior no abre lo cifrado con la clave nueva:
+
+   ```
+   go run ./cmd/release instalar
+   ```
+
+3. Crea la clave nueva. Se guarda en `copias.age` delante de la que había, que no se borra:
+
+   ```
+   & "$HOME\.homeserver\release.exe" claves -rotar-copias
+   ```
+
+4. **Sustituye las copias de la carpeta que tienes fuera del PC**, antes de seguir: las que hay no llevan la clave nueva.
+5. Copia la pública, pégala en el panel, en Copias, y marca «Sustituir las antiguas»:
+
+   ```
+   (Get-Content -Raw "$HOME\.homeserver\claves-publicas.json" | ConvertFrom-Json).copias | Set-Clipboard
+   ```
+
+   En unos minutos se hace una copia nueva. Es grande, porque los libros se vuelven a cifrar para esa clave.
+6. Cuando el PC la recoja, comprueba que se abre (con Docker abierto): `& "$HOME\.homeserver\copias.exe" ensayo <copia>`.
+
+Las dos clases de claves no se pueden usar a la vez: age no lo permite, porque la copia sería tan débil como la antigua. Las copias de antes se siguen abriendo con la misma orden y la misma frase.
+
+**No vuelvas después a una versión anterior a la del paso 1.** Su updater no entiende la clave nueva: fallan las copias de cada noche y el volcado de antes de desplegar se queda sin cifrar. Si no queda más remedio, crea una clave en el panel de esa versión («Cambiar la clave») y guarda la privada que enseña; al volver a la versión nueva, pega otra vez la tuya y marca «Sustituir las antiguas».
+
+Para abrir una copia sin estas herramientas, con el programa `age`, hace falta la versión 1.3 o posterior.
 
 ### Se han perdido todas las claves, o la frase
 

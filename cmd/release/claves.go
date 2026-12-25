@@ -28,7 +28,7 @@ import (
 const (
 	ficheroActual    = "firma-actual.age"    // la que firma
 	ficheroSiguiente = "firma-siguiente.age" // la de repuesto, que el móvil ya acepta
-	ficheroCopias    = "copias.age"          // abre las copias de seguridad
+	ficheroCopias    = "copias.age"          // abre las copias de seguridad; primero, la de ahora
 	ficheroPublicas  = "claves-publicas.json"
 
 	// cabeceraFirma va delante de la semilla, para no confundir un fichero con otro.
@@ -69,7 +69,7 @@ func (a *almacen) path(name string) string { return filepath.Join(a.dir, name) }
 func (a *almacen) crear(c *consola) error {
 	for _, f := range []string{ficheroActual, ficheroSiguiente, ficheroCopias, ficheroPublicas} {
 		if _, err := os.Lstat(a.path(f)); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("ya hay claves en %s (%s) y no las toco: si se pierden, no se podrían abrir las copias hechas con ellas. Para comprobar que funcionan: go run ./cmd/release ensayo-claves. Para cambiar la de firma: go run ./cmd/release claves -rotar", a.dir, f)
+			return fmt.Errorf("ya hay claves en %s (%s) y no las toco: si se pierden, no se podrían abrir las copias hechas con ellas. Para comprobar que funcionan: go run ./cmd/release ensayo-claves. Para cambiar la de firma: go run ./cmd/release claves -rotar. Para cambiar la de las copias: go run ./cmd/release claves -rotar-copias", a.dir, f)
 		}
 	}
 	c.printf(`Voy a crear tres claves y a guardarlas cifradas en %s:
@@ -94,13 +94,13 @@ entre ellas; ni una cita ni nada tuyo. Al escribirla no se ve nada en pantalla.
 		return fmt.Errorf("no puedo dejar %s solo para tu cuenta: %w", a.dir, err)
 	}
 	c.printf("\nCreando las claves…\n")
-	//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-	copias, err := age.GenerateX25519Identity()
+	// Poscuántica: las copias salen del móvil y pueden guardarse muchos años.
+	copias, err := age.GenerateHybridIdentity()
 	if err != nil {
 		return err
 	}
 	pub := clavesPublicas{Copias: copias.Recipient().String(), Creadas: time.Now().UTC().Truncate(time.Second)}
-	files := map[string][]byte{ficheroCopias: []byte("# Clave de las copias de seguridad del homeserver.\n# Clave pública: " + pub.Copias + "\n" + copias.String() + "\n")}
+	files := map[string][]byte{ficheroCopias: textoCopias(copias)}
 	for _, k := range []struct {
 		file string
 		pub  *string
@@ -117,6 +117,11 @@ entre ellas; ni una cita ni nada tuyo. Al escribirla no se ve nada en pantalla.
 	c.printf("Las he vuelto a abrir con la frase y funcionan.\n\nListo.\n")
 	a.resumen(c, pub, true)
 	return nil
+}
+
+// textoCopias es lo que se cifra en copias.age.
+func textoCopias(id *age.HybridIdentity) []byte {
+	return []byte("# Clave de las copias de seguridad del homeserver.\n# Clave pública: " + id.Recipient().String() + "\n" + id.String() + "\n")
 }
 
 // nuevaFirma crea una clave de firma: la pública, como va en claves.go, y el texto
@@ -189,7 +194,7 @@ func (a *almacen) guardar(files map[string][]byte, pub clavesPublicas, pass stri
 	// Por último, con su nombre definitivo y tal como se van a usar.
 	for name := range files {
 		if name == ficheroCopias {
-			_, err = a.identidadCopias(pass)
+			_, err = a.identidadesCopias(pass)
 		} else {
 			_, err = a.claveFirma(name, pass)
 		}
@@ -213,14 +218,16 @@ func (a *almacen) cuadran(pub clavesPublicas, pass string) error {
 			return fmt.Errorf("%s no es la pareja de la clave pública de %s", k.file, ficheroPublicas)
 		}
 	}
-	id, err := a.identidadCopias(pass)
+	ids, err := a.identidadesCopias(pass)
 	if err != nil {
 		return err
 	}
-	//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-	rcpt, err := age.ParseX25519Recipient(pub.Copias)
+	rcpt, err := publicaCopias(ids[0])
 	if err != nil {
-		return fmt.Errorf("la clave pública de las copias de %s: %w", ficheroPublicas, err)
+		return err
+	}
+	if fmt.Sprint(rcpt) != pub.Copias {
+		return fmt.Errorf("%s no es la pareja de la clave pública de %s", ficheroCopias, ficheroPublicas)
 	}
 	msg := []byte(rand.Text())
 	var sealed bytes.Buffer
@@ -232,7 +239,7 @@ func (a *almacen) cuadran(pub clavesPublicas, pass string) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	r, err := age.Decrypt(&sealed, id)
+	r, err := age.Decrypt(&sealed, ids[0])
 	if err != nil {
 		return fmt.Errorf("%s no abre lo cifrado con su clave pública: %w", ficheroCopias, err)
 	}
@@ -298,7 +305,7 @@ La de las copias de seguridad no cambia, ni la frase de paso.
 	if publica(priv) != pub.Siguiente {
 		return fmt.Errorf("%s no es la pareja de la clave pública de %s", ficheroSiguiente, ficheroPublicas)
 	}
-	if _, err := a.identidadCopias(pass); err != nil {
+	if _, err := a.identidadesCopias(pass); err != nil {
 		return err
 	}
 	if ok, err := c.confirma("¿Cambio la clave? Escribe sí: "); err != nil || !ok {
@@ -308,14 +315,29 @@ La de las copias de seguridad no cambia, ni la frase de paso.
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Truncate(time.Second)
-	old := a.path(filepath.Join("antiguas", now.Format("20060102-150405")))
+	pub.Actual, pub.Siguiente = pub.Siguiente, nueva
+	if pub, err = a.sustituir(map[string][]byte{ficheroActual: siguiente, ficheroSiguiente: text}, pub, pass); err != nil {
+		return err
+	}
+	c.printf("Las he vuelto a abrir con la frase y funcionan.\n\nListo.\n")
+	a.resumen(c, pub, false)
+	return nil
+}
+
+// sustituir guarda files y pub en lugar de los que hay, que se apartan en la carpeta
+// «antiguas». Si algo falla, vuelven a su sitio.
+func (a *almacen) sustituir(files map[string][]byte, pub clavesPublicas, pass string) (clavesPublicas, error) {
+	pub.Creadas = time.Now().UTC().Truncate(time.Second)
+	old := a.path(filepath.Join("antiguas", pub.Creadas.Format("20060102-150405")))
 	var movidos []string
 	apartar := func() error {
 		if err := os.MkdirAll(old, 0o700); err != nil {
 			return err
 		}
-		for _, f := range []string{ficheroActual, ficheroSiguiente, ficheroPublicas} {
+		for _, f := range []string{ficheroActual, ficheroSiguiente, ficheroCopias, ficheroPublicas} {
+			if _, ok := files[f]; !ok && f != ficheroPublicas {
+				continue // esa no cambia
+			}
 			err := os.Rename(a.path(f), filepath.Join(old, f))
 			if errors.Is(err, fs.ErrNotExist) && f == ficheroActual {
 				continue // es la que se había perdido
@@ -327,18 +349,85 @@ La de las copias de seguridad no cambia, ni la frase de paso.
 		}
 		return nil
 	}
-	pub = clavesPublicas{Actual: pub.Siguiente, Siguiente: nueva, Copias: pub.Copias, Creadas: now}
-	if err := a.guardar(map[string][]byte{ficheroActual: siguiente, ficheroSiguiente: text}, pub, pass, apartar); err != nil {
+	err := a.guardar(files, pub, pass, apartar)
+	if err != nil {
 		for _, f := range movidos {
 			if rerr := os.Rename(filepath.Join(old, f), a.path(f)); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("devuélvelo a mano: %s está en %s: %w", f, old, rerr))
 			}
 		}
+	}
+	return pub, err
+}
+
+// rotarCopias crea otra clave para las copias de seguridad. copias.age se queda con la
+// nueva delante y las de antes detrás: así las copias viejas se siguen abriendo igual,
+// sin tener que saber cuál es de cada clave.
+func (a *almacen) rotarCopias(c *consola) error {
+	pub, err := a.publicas()
+	if err != nil {
 		return err
 	}
-	c.printf("Las he vuelto a abrir con la frase y funcionan.\n\nListo.\n")
-	a.resumen(c, pub, false)
+	c.printf(`Voy a crear otra clave para las copias de seguridad:
+  - la nueva se guarda en %s, junto a la que ya hay, así que se
+    abren tanto las copias nuevas como las de antes;
+  - el móvil no la usa hasta que la pongas en el panel.
+Las de aprobar despliegues no cambian, ni la frase de paso.
+
+`, ficheroCopias)
+	pass, err := c.secreto("Frase de paso: ")
+	if err != nil {
+		return err
+	}
+	if err := a.cuadran(pub, pass); err != nil {
+		return err
+	}
+	antes, err := a.abrir(ficheroCopias, pass)
+	if err != nil {
+		return err
+	}
+	if ok, err := c.confirma("¿Creo la clave nueva? Escribe sí: "); err != nil || !ok {
+		return errors.Join(errors.New("cancelado; las claves siguen como estaban"), err)
+	}
+	nueva, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return err
+	}
+	text := append(textoCopias(nueva), "\n# De antes: abre las copias hechas con ella.\n"...)
+	pub.Copias = nueva.Recipient().String()
+	if pub, err = a.sustituir(map[string][]byte{ficheroCopias: append(text, antes...)}, pub, pass); err != nil {
+		return err
+	}
+	c.printf(`La he vuelto a abrir con la frase y funciona.
+
+Listo.
+
+QUÉ HACER AHORA
+
+1. Antes de nada, sustituye las copias que tienes fuera del PC de esta carpeta: las
+   que hay no llevan la clave nueva.
+     %s
+
+2. %s
+   Marca «Sustituir las antiguas» si sale. Se hace una copia de seguridad nueva.
+
+3. Cuando el PC la recoja, comprueba que se abre:
+     & "%s" ensayo <copia>
+
+`, a.dir, a.alPanel(pub), a.herramienta("copias"))
 	return nil
+}
+
+// alPanel explica cómo poner en el panel la clave pública de las copias.
+func (a *almacen) alPanel(pub clavesPublicas) string {
+	return fmt.Sprintf(`Pon en el panel, en Copias, la clave pública de las copias. Es muy larga; esto,
+   en PowerShell, la copia entera:
+
+     (Get-Content -Raw '%s' | ConvertFrom-Json).copias | Set-Clipboard
+
+   Empieza y acaba así: %s
+   Si el panel dice que no es una clave pública, el móvil aún no tiene la versión que
+   la entiende: despliégala antes.`, strings.ReplaceAll(a.path(ficheroPublicas), "'", "''"), claveCorta(pub.Copias))
 }
 
 func (a *almacen) resumen(c *consola, pub clavesPublicas, nuevas bool) {
@@ -366,17 +455,13 @@ QUÉ HACER AHORA
 `, a.dir, pub.Actual, pub.Siguiente)
 	if nuevas {
 		c.printf(`
-3. Para que las copias de seguridad se cifren con tu clave, pega la pública en el
-   panel, en Copias:
-
-     %s
-
-   Si ya había otra, guárdala: sigue haciendo falta para abrir las de antes.
+3. %s
+   Si ya había otra puesta, guarda su clave privada: abre las copias de antes.
 
 4. Dentro de unos días, y luego una vez al mes, comprueba que recuerdas la frase:
      go run ./cmd/release ensayo-claves
 
-`, pub.Copias)
+`, a.alPanel(pub))
 	} else {
 		c.printf(`
 3. Las copias que hiciste de la carpeta ya no están al día: sustitúyelas.
@@ -487,18 +572,39 @@ func leerFirma(b []byte) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-func (a *almacen) identidadCopias(pass string) (*age.X25519Identity, error) {
+// identidadesCopias son las claves de las copias: la de ahora y, detrás, las de antes.
+func (a *almacen) identidadesCopias(pass string) ([]age.Identity, error) {
 	b, err := a.abrir(ficheroCopias, pass)
 	if err != nil {
 		return nil, err
 	}
 	ids, err := age.ParseIdentities(bytes.NewReader(b))
-	if err == nil && len(ids) == 1 {
-		if id, ok := ids[0].(*age.X25519Identity); ok {
-			return id, nil
-		}
+	if err != nil {
+		// Sin el detalle: puede llevar un trozo de la línea que no entiende.
+		return nil, fmt.Errorf("%s: no es la clave de las copias", ficheroCopias)
+	}
+	return ids, nil
+}
+
+// publicaCopias da la pública de una clave de las copias. Las X25519 son las que
+// creaba esta herramienta antes de pasar a las poscuánticas.
+func publicaCopias(id age.Identity) (age.Recipient, error) {
+	switch id := id.(type) {
+	case *age.HybridIdentity:
+		return id.Recipient(), nil
+	case *age.X25519Identity:
+		return id.Recipient(), nil
 	}
 	return nil, fmt.Errorf("%s: no es la clave de las copias", ficheroCopias)
+}
+
+// claveCorta enseña el principio y el final de una clave pública, para compararla: las
+// poscuánticas tienen casi 2000 letras. El panel la enseña igual (cmd/gateway/backups.go).
+func claveCorta(k string) string {
+	if len(k) <= 64 {
+		return k
+	}
+	return k[:20] + "…" + k[len(k)-12:]
 }
 
 func publica(k ed25519.PrivateKey) string {

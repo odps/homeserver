@@ -43,6 +43,25 @@ func (c backupConfig) Keys() []string {
 	return out
 }
 
+// hybridKey dice si una clave pública es de las poscuánticas. Las de antes (age1… sin
+// «pq», X25519) siguen valiendo si ya estaban puestas, pero no se pueden mezclar: age
+// se niega a cifrar un mismo fichero para una de cada.
+func hybridKey(k string) bool { return strings.HasPrefix(k, "age1pq1") }
+
+// OldKeys son las claves de antes que siguen puestas.
+func (c backupConfig) OldKeys() []string {
+	return slices.DeleteFunc(c.Keys(), hybridKey)
+}
+
+// shortKey enseña el principio y el final de una clave pública: las poscuánticas
+// tienen casi 2000 letras. «release claves» la enseña igual (cmd/release/claves.go).
+func shortKey(k string) string {
+	if len(k) <= 64 {
+		return k
+	}
+	return k[:20] + "…" + k[len(k)-12:]
+}
+
 func (c *backupConfig) setKeys(keys []string) {
 	c.Recipient, c.Recipients = "", nil
 	if len(keys) > 0 {
@@ -148,14 +167,17 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 	path := g.backupPath("state", "copias.json")
 	switch r.FormValue("action") {
 	case "generate":
-		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-		id, err := age.GenerateX25519Identity()
+		id, err := age.GenerateHybridIdentity()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// Cambia la primera; las demás siguen.
-		c.Recipient = id.Recipient().String()
+		// Cambia la primera; las demás siguen, menos las de antes, que no se mezclan.
+		others := c.Keys()
+		if len(others) > 0 {
+			others = slices.DeleteFunc(others[1:], func(k string) bool { return !hybridKey(k) })
+		}
+		c.setKeys(append([]string{id.Recipient().String()}, others...))
 		if err := writeJSONFile(path, c); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -164,7 +186,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 		if err := g.askBackup(); err != nil {
 			g.log.Warn("pedir una copia", "err", err)
 		}
-		g.audit.add("copias_clave", ip, map[string]string{"publica": c.Recipient})
+		g.audit.add("copias_clave", ip, map[string]string{"publica": shortKey(c.Recipient)})
 		// Sin redirección: la clave privada solo existe en esta respuesta.
 		d := g.base(r)
 		for _, fill := range sections {
@@ -175,17 +197,30 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 		g.render(w, r, "panel.html", d)
 		return
 	case "add_key":
-		k := strings.TrimSpace(r.FormValue("key"))
+		// Al copiarla de una terminal puede venir partida en varias líneas.
+		k := strings.Join(strings.Fields(r.FormValue("key")), "")
 		if strings.HasPrefix(strings.ToUpper(k), "AGE-SECRET-KEY-") {
-			http.Error(w, "esa es la clave privada: no la pegues en ningún sitio. Aquí va la pública, que empieza por age1", http.StatusBadRequest)
+			http.Error(w, "esa es la clave privada: no la pegues en ningún sitio. Aquí va la pública, que empieza por age1pq1", http.StatusBadRequest)
 			return
 		}
-		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-		if _, err := age.ParseX25519Recipient(k); err != nil {
-			http.Error(w, "no es una clave pública de age (age1…)", http.StatusBadRequest)
+		if _, err := age.ParseHybridRecipient(k); err != nil || !hybridKey(k) {
+			http.Error(w, "no es una clave pública de las que hacen falta, que empiezan por age1pq1, o no está entera. Las que empiezan por age1 sin «pq» son de las antiguas y ya no se añaden", http.StatusBadRequest)
 			return
 		}
 		keys := c.Keys()
+		if old := c.OldKeys(); len(old) > 0 {
+			// Se dice antes, no se hace sin más: las copias nuevas dejan de abrirse con
+			// la clave que el usuario tiene guardada.
+			if r.FormValue("replace") != "1" {
+				http.Error(w, "la clave nueva no se puede usar a la vez que las antiguas: marca la casilla para sustituirlas", http.StatusBadRequest)
+				return
+			}
+			keys = slices.DeleteFunc(keys, func(k string) bool { return !hybridKey(k) })
+			for _, o := range old {
+				g.audit.add("copias_clave_quitada", ip, map[string]string{"publica": shortKey(o)})
+			}
+			c.setKeys(keys)
+		}
 		if !slices.Contains(keys, k) {
 			if len(keys) >= maxBackupKeys {
 				http.Error(w, "hay demasiadas claves: quita alguna antes", http.StatusBadRequest)
@@ -193,7 +228,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 			}
 			c.setKeys(append(keys, k))
 		}
-		g.audit.add("copias_clave", ip, map[string]string{"publica": k})
+		g.audit.add("copias_clave", ip, map[string]string{"publica": shortKey(k)})
 		if err := writeJSONFile(path, c); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -211,7 +246,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "esa clave no está, o es la única que hay: sin ninguna no se hacen copias", http.StatusBadRequest)
 			return
 		}
-		g.audit.add("copias_clave_quitada", ip, map[string]string{"publica": keys[i]})
+		g.audit.add("copias_clave_quitada", ip, map[string]string{"publica": shortKey(keys[i])})
 		c.setKeys(slices.Delete(keys, i, i+1))
 	case "save":
 		hour, err1 := strconv.Atoi(r.FormValue("hour"))

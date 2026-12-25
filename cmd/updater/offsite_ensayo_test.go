@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"bytes"
 	"context"
@@ -150,7 +148,7 @@ func TestCopiaIdaYVuelta(t *testing.T) {
 
 	putFiles(t, srv, map[string]string{"data/notas/clave-datos": string(key), "state/a.json": "{}", "env/notas.env": "DATABASE_URL=x",
 		bookFile("libro uno"): "libro uno", bookFile("libro dos"): "libro dos"})
-	id, _ := age.GenerateX25519Identity()
+	id, _ := age.GenerateHybridIdentity()
 	putFiles(t, srv, map[string]string{"state/copias.json": `{"recipients":["` + id.Recipient().String() + `"]}`, "state/copia-ahora": ""})
 	now := time.Now()
 	u.maybeOffsite(ctx, now)

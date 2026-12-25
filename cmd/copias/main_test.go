@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"errors"
 	"os"
@@ -15,9 +13,9 @@ import (
 	"homeserver/cmd/copias/formato"
 )
 
-func claveDePrueba(t *testing.T, dir string) (*age.X25519Identity, string) {
+func claveDePrueba(t *testing.T, dir string) (*age.HybridIdentity, string) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +46,7 @@ func TestCopiaDeAntes(t *testing.T) {
 	quiereError(t, err, "sin índice")
 
 	// Otra clave, sin base de datos o con rutas que salen del directorio: error.
-	other, _ := age.GenerateX25519Identity()
+	other, _ := age.GenerateHybridIdentity()
 	for nombre, c := range map[string]struct {
 		para   age.Recipient
 		tar    []entrada
@@ -172,7 +170,7 @@ func TestVerificar(t *testing.T) {
 	if out, err := orden("verificar", "-clave", key, c); err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
-	otra, _ := age.GenerateX25519Identity()
+	otra, _ := age.GenerateHybridIdentity()
 	_, err := orden("verificar", "-clave", guardar(t, filepath.Join(dir, "otra.txt"), []byte(otra.String())), c)
 	quiereError(t, err, "otra clave")
 

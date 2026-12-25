@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"archive/tar"
 	"bytes"
@@ -139,9 +137,9 @@ func TestOffsiteArchive(t *testing.T) {
 }
 
 func TestOffsiteRecipients(t *testing.T) {
-	a, _ := age.GenerateX25519Identity()
-	b, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	a, _ := age.GenerateHybridIdentity()
+	b, _ := age.GenerateHybridIdentity()
+	other, _ := age.GenerateHybridIdentity()
 	ra, rb := a.Recipient().String(), b.Recipient().String()
 
 	c := offsiteConfig{Recipient: ra, Recipients: []string{rb, " " + ra + "\n", "", "age1mal"}}
@@ -184,10 +182,70 @@ func TestOffsiteRecipients(t *testing.T) {
 	}
 }
 
+// claveDeAntes es una clave X25519, como las que había antes de las poscuánticas.
+func claveDeAntes(t *testing.T) (age.Identity, string) {
+	t.Helper()
+	//lint:ignore SA1019 se prueba que las de antes siguen valiendo
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id, id.Recipient().String()
+}
+
+// La clave que ya estaba puesta sigue valiendo. Junto a una nueva, que age no deja
+// mezclar, se cifra solo para la nueva y se avisa: nunca se queda sin copia.
+func TestOffsiteOldKeys(t *testing.T) {
+	old, rold := claveDeAntes(t)
+	id, _ := age.GenerateHybridIdentity()
+	rid := id.Recipient().String()
+	for name, c := range map[string]struct {
+		config offsiteConfig
+		opens  age.Identity
+		not    age.Identity
+		warns  int
+	}{
+		"solo la de antes":  {offsiteConfig{Recipient: rold}, old, id, 0},
+		"solo la nueva":     {offsiteConfig{Recipient: rid}, id, old, 0},
+		"las dos":           {offsiteConfig{Recipient: rold, Recipients: []string{rid}}, id, old, 1},
+		"las dos, al revés": {offsiteConfig{Recipient: rid, Recipients: []string{rold}}, id, old, 1},
+		"y una mal escrita": {offsiteConfig{Recipient: "age1pq1mal", Recipients: []string{rold}}, old, id, 1},
+	} {
+		rcpts, warnings, err := c.config.recipients()
+		if err != nil || len(warnings) != c.warns {
+			t.Fatalf("%s: avisos %q, %v", name, warnings, err)
+		}
+		f := filepath.Join(t.TempDir(), "x.age")
+		if _, err := sealFile(f, rcpts, func(w io.Writer) error { _, err := w.Write([]byte("hola")); return err }); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if string(decryptFile(t, f, c.opens)) != "hola" {
+			t.Fatalf("%s: no se abre", name)
+		}
+		raw, _ := os.ReadFile(f)
+		if _, err := age.Decrypt(bytes.NewReader(raw), c.not); err == nil {
+			t.Fatalf("%s: se abre con la que no debe", name)
+		}
+	}
+	// El error sale en el panel y por Telegram: sin la clave entera.
+	if _, _, err := (offsiteConfig{Recipient: rid[:len(rid)-1]}).recipients(); err == nil || len(err.Error()) > 100 {
+		t.Fatalf("%v", err)
+	}
+}
+
+// Si age empieza a dejar mezclarlas, recipients sobra.
+func TestAgeDoesNotMix(t *testing.T) {
+	old, _ := claveDeAntes(t)
+	id, _ := age.GenerateHybridIdentity()
+	if _, err := age.Encrypt(io.Discard, old.(*age.X25519Identity).Recipient(), id.Recipient()); err == nil {
+		t.Fatal("age mezcla claves de las dos clases")
+	}
+}
+
 // El volcado de antes de desplegar se cifra si hay clave; si no, sigue como estaba.
 func TestEncryptDump(t *testing.T) {
 	u := offsiteUpdater(t.TempDir())
-	id, _ := age.GenerateX25519Identity()
+	id, _ := age.GenerateHybridIdentity()
 	dump := u.path("backups", "20260101-000000_v1.dump")
 	for _, c := range []struct {
 		config string
@@ -229,7 +287,7 @@ func objects(t *testing.T, u *updater) []string {
 func TestOffsiteBooks(t *testing.T) {
 	u := offsiteUpdater(t.TempDir())
 	os.MkdirAll(u.objectPath(""), 0o700)
-	id, _ := age.GenerateX25519Identity()
+	id, _ := age.GenerateHybridIdentity()
 	c := offsiteConfig{Recipient: id.Recipient().String()}
 	sealAll := func(c offsiteConfig) ([]formato.Libro, []string) {
 		t.Helper()
@@ -237,7 +295,7 @@ func TestOffsiteBooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		books, warnings, err := u.sealBooks(context.Background(), c, rcpts)
+		books, warnings, err := u.sealBooks(context.Background(), rcpts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,11 +330,18 @@ func TestOffsiteBooks(t *testing.T) {
 		t.Fatalf("%+v %q", fixed, warnings)
 	}
 	// Con otra clave se cifran para ella: con los de antes no se abrirían.
-	id2, _ := age.GenerateX25519Identity()
+	id2, _ := age.GenerateHybridIdentity()
 	c.Recipients = []string{id2.Recipient().String()}
 	both, _ := sealAll(c)
 	if string(decryptFile(t, u.objectPath(both[1].Objeto.Nombre), id2)) == "" {
 		t.Fatal("la clave añadida no abre los libros de antes")
+	}
+	// objetos.json dice para qué claves se cifró de verdad: con una que no se entiende
+	// (la nueva, en una versión anterior), los libros no pasan por cifrados para ella.
+	bad, _ := sealAll(offsiteConfig{Recipient: c.Recipient, Recipients: []string{"age1mal"}})
+	same, _ := sealAll(offsiteConfig{Recipient: c.Recipient})
+	if !slices.Equal(bad, same) {
+		t.Fatal("una clave que no vale cuenta como si se hubiera usado")
 	}
 	// Uno borrado de la biblioteca sale; uno dañado se avisa.
 	os.Remove(u.path(filepath.FromSlash(one)))
@@ -383,7 +448,7 @@ func TestOffsiteRelojAdelantado(t *testing.T) {
 	srv := t.TempDir()
 	u := offsiteUpdater(srv)
 	u.cfg.AdminDSN = "postgres://nadie@127.0.0.1:1/x?connect_timeout=1" // falla, pero lo intenta
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

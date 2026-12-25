@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"bytes"
 	"crypto/ed25519"
@@ -77,16 +75,20 @@ func TestIdentidadSSH(t *testing.T) {
 // La que crea «release claves»: el fichero de age, cifrado con una frase de paso.
 func TestIdentidadConFrase(t *testing.T) {
 	dir := t.TempDir()
-	id, _ := age.GenerateX25519Identity()
+	id, _ := age.GenerateHybridIdentity()
+	//lint:ignore SA1019 la de antes, que «release claves -rotar-copias» deja detrás de la nueva
+	vieja, _ := age.GenerateX25519Identity()
 	p, _ := age.NewScryptRecipient("una frase de paso")
 	p.SetWorkFactor(10)
-	clave := guardar(t, filepath.Join(dir, "copias.age"), cifrar(t, p, []byte("# clave\n"+id.String()+"\n")))
+	clave := guardar(t, filepath.Join(dir, "copias.age"), cifrar(t, p, []byte("# clave\n"+id.String()+"\n\n# de antes\n"+vieja.String()+"\n")))
 	ids, err := leerIdentidades(clave, func(string) (string, error) { return "una frase de paso", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := age.Decrypt(bytes.NewReader(cifrar(t, id.Recipient(), []byte("x"))), ids...); err != nil {
-		t.Fatal(err)
+	for _, r := range []age.Recipient{id.Recipient(), vieja.Recipient()} {
+		if _, err := age.Decrypt(bytes.NewReader(cifrar(t, r, []byte("x"))), ids...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = leerIdentidades(clave, func(string) (string, error) { return "otra", nil })
 	quiereError(t, err, "no es esa")
