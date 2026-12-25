@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // TestFlowAndPrivacy recorre lo principal con la base de datos de pruebas y
@@ -23,7 +27,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if p, _ := svc.store.prices(ctx, today); len(p.Hours) != 24 || !near(p.Hours[14].P, 0.08697) {
 		t.Fatalf("guardados: %+v", p)
 	}
-	c.add(30 * time.Minute)
+	c.Add(30 * time.Minute)
 	if svc.refreshPrices(ctx) || f.count() != 1 {
 		t.Fatal("vuelve a pedir lo que ya tiene")
 	}
@@ -36,16 +40,16 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if again, existed, _ := svc.addTemplate(ctx, "ana", "caldera"); !existed || again.ID != caldera.ID {
 		t.Fatal("la sugerencia se repite")
 	}
-	if _, _, err := svc.addTemplate(ctx, "ana", "nada"); !isInput(err) {
+	if _, _, err := svc.addTemplate(ctx, "ana", "nada"); !app.IsBad(err) {
 		t.Fatalf("sugerencia que no existe: %v", err)
 	}
 	filtros, err := svc.addTask(ctx, "ana", taskInput{Name: "Limpiar los filtros del deshumidificador", Every: 3, Unit: unitMonths,
 		Last: day0("2026-08-10"), Note: "los de la marca de ejemplo"})
-	if err != nil || isoDay(filtros.Due) != "2026-11-10" || !filtros.Notified.IsZero() {
+	if err != nil || fmtes.ISODay(filtros.Due) != "2026-11-10" || !filtros.Notified.IsZero() {
 		t.Fatalf("tarea: %+v %v", filtros, err)
 	}
 	campana, err := svc.addTask(ctx, "ana", taskInput{Name: "Desengrasar la campana extractora", Every: 2, Unit: unitMonths, Last: day0("2026-09-01")})
-	if err != nil || isoDay(campana.Due) != "2026-11-01" {
+	if err != nil || fmtes.ISODay(campana.Due) != "2026-11-01" {
 		t.Fatalf("atrasada al crearla: %+v %v", campana, err)
 	}
 	if _, err := svc.addTask(ctx, "luis", taskInput{Name: "Regar el huerto urbano", Every: 1, Unit: unitWeeks, Last: day0("2026-11-03")}); err != nil {
@@ -64,49 +68,49 @@ func TestFlowAndPrivacy(t *testing.T) {
 
 	// A las 20:20 aún no están los de mañana; a las 20:31, sí. Se insiste
 	// cada 10 minutos, no más.
-	c.set(at("2026-11-09", 20, 20))
+	c.Set(at("2026-11-09", 20, 20))
 	if svc.refreshPrices(ctx) || f.count() != 2 {
 		t.Fatalf("mañana sin publicar: %d", f.count())
 	}
 	f.set(func(f *fakeREE) { f.published["2026-11-10"] = true })
-	c.add(5 * time.Minute)
+	c.Add(5 * time.Minute)
 	if svc.refreshPrices(ctx) || f.count() != 2 {
 		t.Fatal("insiste antes de 10 minutos")
 	}
-	c.set(at("2026-11-09", 20, 31))
-	svc.round(ctx)
+	c.Set(at("2026-11-09", 20, 31))
+	svc.tasks.Pass(ctx)
 	if f.count() != 3 || !svc.have(ctx, today.Add(dayUnit)) {
 		t.Fatalf("precios de mañana: %d", f.count())
 	}
-	got, err := svc.store.takeNotices(ctx, "ana", c.now())
+	got, err := svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 1 || got[0].Kind != "casa" || !strings.HasPrefix(got[0].Text, "💡 Mañana la luz estará muy barata (0,050 €/kWh como mínimo) de 12 a 15 h.") {
 		t.Fatalf("aviso del precio: %+v %v", got, err)
 	}
 	svc.mu.Lock()
 	svc.priceDone = time.Time{}
 	svc.mu.Unlock()
-	svc.round(ctx)
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	svc.tasks.Pass(ctx)
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatalf("el aviso del precio se repite: %+v", again)
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis no tiene avisos del precio")
 	}
 
 	// El 10 a las 9:05: toca la de los filtros (ana) y la del huerto (luis,
 	// que tiene los avisos apagados). Un aviso, una vez.
-	c.set(at("2026-11-10", 9, 5))
-	svc.round(ctx)
-	got, _ = svc.store.takeNotices(ctx, "ana", c.now())
+	c.Set(at("2026-11-10", 9, 5))
+	svc.tasks.Pass(ctx)
+	got, _ = svc.store.takeNotices(ctx, "ana", c.Now())
 	if len(got) != 1 || got[0].Text != "🧰 Casa: hoy toca «Limpiar los filtros del deshumidificador». Cuando lo hagas, márcalo como hecho." {
 		t.Fatalf("aviso del mantenimiento: %+v", got)
 	}
-	c.add(15 * time.Minute)
-	svc.round(ctx)
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	c.Add(15 * time.Minute)
+	svc.tasks.Pass(ctx)
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatalf("se repite: %+v", again)
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis tiene los avisos apagados")
 	}
 	if lt, _ := svc.store.tasks(ctx, "luis"); len(lt) != 1 || !lt[0].Notified.Equal(lt[0].Due) {
@@ -115,14 +119,14 @@ func TestFlowAndPrivacy(t *testing.T) {
 
 	// Hecha: la próxima, dentro de 3 meses.
 	done, err := svc.markDone(ctx, "ana", filtros.ID, time.Time{})
-	if err != nil || isoDay(done.Due) != "2027-02-10" || isoDay(done.Last) != "2026-11-10" || len(done.Done) != 2 {
+	if err != nil || fmtes.ISODay(done.Due) != "2027-02-10" || fmtes.ISODay(done.Last) != "2026-11-10" || len(done.Done) != 2 {
 		t.Fatalf("hecha: %+v %v", done, err)
 	}
-	if _, err := svc.markDone(ctx, "ana", filtros.ID, day0("2026-12-01")); !isInput(err) {
+	if _, err := svc.markDone(ctx, "ana", filtros.ID, day0("2026-12-01")); !app.IsBad(err) {
 		t.Fatalf("hecha en el futuro: %v", err)
 	}
 	// Una fecha anterior solo va al historial.
-	if old, _ := svc.markDone(ctx, "ana", filtros.ID, day0("2026-05-01")); isoDay(old.Due) != "2027-02-10" || len(old.Done) != 3 {
+	if old, _ := svc.markDone(ctx, "ana", filtros.ID, day0("2026-05-01")); fmtes.ISODay(old.Due) != "2027-02-10" || len(old.Done) != 3 {
 		t.Fatalf("hecha antes: %+v", old)
 	}
 
@@ -148,7 +152,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		{Meter: meterPower, Value: 1, Day: day0("2026-11-11")},
 		{Meter: meterPower, Value: 1, Day: day0("2019-01-01")},
 	} {
-		if _, _, err := svc.addReading(ctx, "ana", in); !isInput(err) {
+		if _, _, err := svc.addReading(ctx, "ana", in); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", in, err)
 		}
 	}
@@ -164,19 +168,19 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if l, _ := svc.store.tasks(ctx, "luis"); len(l) != 1 {
 		t.Fatal("luis ve las tareas de ana")
 	}
-	if _, err := svc.store.task(ctx, "luis", filtros.ID); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.task(ctx, "luis", filtros.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis ve una tarea de ana")
 	}
-	if _, err := svc.markDone(ctx, "luis", filtros.ID, time.Time{}); !errors.Is(err, errNotFound) {
+	if _, err := svc.markDone(ctx, "luis", filtros.ID, time.Time{}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis da por hecha una tarea de ana")
 	}
-	if _, err := svc.updateTask(ctx, "luis", filtros.ID, taskInput{Name: "x", Every: 1, Unit: unitDays}); !errors.Is(err, errNotFound) {
+	if _, err := svc.updateTask(ctx, "luis", filtros.ID, taskInput{Name: "x", Every: 1, Unit: unitDays}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis cambia una tarea de ana")
 	}
-	if err := svc.store.deleteTask(ctx, "luis", filtros.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteTask(ctx, "luis", filtros.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra una tarea de ana")
 	}
-	if err := svc.store.deleteReading(ctx, "luis", first.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteReading(ctx, "luis", first.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra una lectura de ana")
 	}
 	if lines, _ := svc.todayLines(ctx, "luis"); len(lines) != 3 || strings.Contains(strings.Join(lines, " "), "deshumidificador") || !strings.Contains(lines[2], "«Regar el huerto urbano»") {
@@ -187,22 +191,22 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"caldera", "deshumidificador", "Desengrasar", "campana", "huerto", "marca de ejemplo", "factura", "1234.5", "1490.2",
 		"321.5", "98.7", "muy barata", "hoy toca", "kWh", "luz", "agua", "nombre", "contador", "aviso_barata", "unidad_gas"}
 	for _, tb := range []string{"tasks", "readings", "settings", "notices"} {
-		noPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db, tb, words...)
 	}
-	noPlain(t, svc.store.db, "prices", "ana", "luis") // públicos: sin nadie
+	apptest.NoPlain(t, svc.store.db, "prices", "ana", "luis") // públicos: sin nadie
 
 	// Se borran los avisos viejos, las lecturas de más de 5 años y los precios de más de 60 días.
-	svc.store.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ('ana', $1, '\x00')`, c.now().Add(-8*24*time.Hour))
-	svc.store.takeNotices(ctx, "ana", c.now())
+	svc.store.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ('ana', $1, '\x00')`, c.Now().Add(-8*24*time.Hour))
+	svc.store.takeNotices(ctx, "ana", c.Now())
 	var n int
-	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.now().Add(-7*24*time.Hour)).Scan(&n)
+	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-7*24*time.Hour)).Scan(&n)
 	if n != 0 {
 		t.Fatal("quedan avisos viejos")
 	}
 	svc.store.db.Exec(ctx, `INSERT INTO readings (owner, day, sealed) VALUES ('ana', '2020-01-01', '\x00')`)
-	svc.store.savePrices(ctx, day0("2026-08-01"), c.now(), []hourPrice{{T: at("2026-08-01", 0, 0), P: 0.1}})
-	c.set(at("2026-11-11", 0, 30))
-	svc.round(ctx)
+	svc.store.savePrices(ctx, day0("2026-08-01"), c.Now(), []hourPrice{{T: at("2026-08-01", 0, 0), P: 0.1}})
+	c.Set(at("2026-11-11", 0, 30))
+	svc.tasks.Pass(ctx)
 	svc.store.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM readings WHERE day < '2021-11-11') + (SELECT count(*) FROM prices WHERE day < '2026-09-01')`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("quedan %d filas viejas", n)
@@ -228,7 +232,7 @@ func TestTodayLines(t *testing.T) {
 		t.Fatalf("con precios: %q", lines)
 	}
 	// Por la tarde, lo mejor de lo que queda.
-	c.set(at("2026-11-09", 17, 30))
+	c.Set(at("2026-11-09", 17, 30))
 	if lines, _ = svc.todayLines(ctx, "ana"); lines[1] != "Bloque más barato de 3 h: de 21 a 24 h (0,305 €/kWh de media)." {
 		t.Fatalf("por la tarde: %q", lines)
 	}

@@ -4,19 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"homeserver/platform/fmtes"
+	"homeserver/platform/netguard"
 	"homeserver/platform/version"
 )
 
@@ -31,8 +29,8 @@ import (
 
 const defaultREE = "https://apidatos.ree.es"
 
-// Dominios a los que se puede conectar (y sus subdominios).
-var reeHosts = []string{"apidatos.ree.es"}
+// El único dominio al que se conecta (y sus subdominios).
+var reeHosts = []string{".apidatos.ree.es"}
 
 const (
 	reePath = "/es/datos/mercados/precios-mercados-tiempo-real"
@@ -55,66 +53,18 @@ type sourceStatus struct {
 }
 
 type ree struct {
-	base      string
-	http      *http.Client
-	allowHTTP bool // solo en los tests: un servidor local por HTTP
-	now       func() time.Time
+	base string
+	http *http.Client
+	now  func() time.Time
 
 	mu sync.Mutex
 	st sourceStatus
 }
 
-func newREE(base string, allowPrivate bool) *ree {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	c := &ree{base: strings.TrimRight(base, "/"), allowHTTP: allowPrivate, now: time.Now}
-	if !allowPrivate {
-		// Aunque el dominio resolviera a una dirección interna, no se conecta
-		// a la red local ni al propio móvil.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error { return dialCheck(address) }
-	}
-	c.http = &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConnsPerHost: 1, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("demasiadas redirecciones")
-			}
-			if !c.allowed(req.URL) {
-				return errors.New("redirección a un sitio no permitido")
-			}
-			return nil
-		},
-	}
-	return c
-}
-
-// dialCheck rechaza las direcciones de la red local, del propio móvil y de
-// Tailscale.
-func dialCheck(address string) error {
-	host, _, _ := net.SplitHostPort(address)
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-		return fmt.Errorf("dirección no permitida: %s", host)
-	}
-	return nil
-}
-
-func (c *ree) allowed(u *url.URL) bool {
-	if c.allowHTTP {
-		return u.Scheme == "http" || u.Scheme == "https"
-	}
-	if u.Scheme != "https" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	for _, h := range reeHosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
-			return true
-		}
-	}
-	return false
+// newREE prepara el cliente. local son direcciones de este equipo, solo para los tests.
+func newREE(base string, local ...string) *ree {
+	return &ree{base: strings.TrimRight(base, "/"), now: time.Now,
+		http: netguard.Client(netguard.Options{Hosts: reeHosts, MaxBody: 2 << 20, Local: local})}
 }
 
 // backoff es la espera tras fails errores seguidos: de 2 minutos a 1 hora.
@@ -176,18 +126,16 @@ func (c *ree) fetch(ctx context.Context, from, to time.Time) (map[time.Time][]ho
 		return nil, errSourceWait
 	}
 	q := url.Values{}
-	q.Set("start_date", isoDay(from)+"T00:00")
-	q.Set("end_date", isoDay(to)+"T23:59")
+	q.Set("start_date", fmtes.ISODay(from)+"T00:00")
+	q.Set("end_date", fmtes.ISODay(to)+"T23:59")
 	q.Set("time_trunc", "hour")
 	q.Set("geo_ids", reeGeo)
-	raw := c.base + reePath + "?" + q.Encode()
-	u, err := url.Parse(raw)
-	if err != nil || !c.allowed(u) {
-		return nil, errors.New("sitio no permitido")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+reePath+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
@@ -207,7 +155,7 @@ func (c *ree) fetch(ctx context.Context, from, to time.Time) (map[time.Time][]ho
 		return nil, errSourceWait
 	}
 	var r reeReply
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&r); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		c.fail("respuesta no válida")
 		return nil, errSourceBad
 	}
@@ -245,7 +193,7 @@ func parsePVPC(r reeReply) (map[time.Time][]hourPrice, error) {
 		}
 		byDay := map[time.Time][]hourPrice{}
 		for h, s := range sum {
-			d := dayOf(h)
+			d := fmtes.Day(h)
 			byDay[d] = append(byDay[d], hourPrice{T: h.UTC(), P: math.Round(s/float64(n[h])*1e5) / 1e5})
 		}
 		for d, hs := range byDay {

@@ -3,77 +3,18 @@ package casa
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+
+	"homeserver/platform/fmtes"
 )
 
-// ---- Flujos por HTTP con la base de datos de pruebas ----
-
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	f   *fakeREE
-	c   *clock
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, f, c := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, f: f, c: c, srv: srv}
-}
-
-// do hace una petición como user ("" sin identidad) y devuelve el estado,
-// la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string) {
-	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
-}
-
-func (e *webEnv) get(path, user string) (int, string) {
-	code, _, body := e.do("GET", path, user, nil)
-	return code, body
-}
-
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
-	if form == nil {
-		form = url.Values{}
-	}
-	return e.do("POST", path, user, form)
-}
-
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
@@ -90,7 +31,7 @@ func TestWebFlows(t *testing.T) {
 
 	// Con los precios de hoy: los pide la propia página.
 	e.f.set(func(f *fakeREE) { f.fail = 0 })
-	e.c.add(gapToday)
+	e.c.Add(gapToday)
 	code, body := e.get("/", "ana")
 	if code != 200 || !strings.Contains(body, "0,203 €/kWh") || !strings.Contains(body, "de 13 a 16 h") || !strings.Contains(body, `class="b barata`) ||
 		!strings.Contains(body, "se publican hacia las 20:30") {
@@ -139,8 +80,8 @@ func TestWebFlows(t *testing.T) {
 	if _, loc, _ := e.post("/tarea/"+aire+"/hecho", "ana", url.Values{"fecha": {"2026-11-05"}}); loc != "/tarea/"+aire+"?ok=hecho" {
 		t.Fatalf("hecha otro día: %q", loc)
 	}
-	if t2, _ := e.svc.store.task(ctx, "ana", list[1].ID); isoDay(t2.Due) != "2027-02-05" {
-		t.Fatalf("próxima: %s", isoDay(t2.Due))
+	if t2, _ := e.svc.store.task(ctx, "ana", list[1].ID); fmtes.ISODay(t2.Due) != "2027-02-05" {
+		t.Fatalf("próxima: %s", fmtes.ISODay(t2.Due))
 	}
 	// Editar.
 	edit := url.Values{"nombre": {"Limpiar los filtros del aire acondicionado"}, "cada": {"2"}, "unidad": {unitMonths}, "ultima": {"2026-11-05"}, "nota": {"los del salón"}}
@@ -217,22 +158,22 @@ func TestWebFlows(t *testing.T) {
 			t.Errorf("bob: POST %s = %d", p.path, code)
 		}
 	}
-	if code, _, body := e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body := e.post("/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos: %s", body)
 	}
 
 	// La pasarela recoge los avisos (una vez); la Agenda, las líneas de hoy.
 	e.svc.store.saveSettings(ctx, "ana", settingsData{PriceLow: true, LowBelow: 0.07})
 	e.f.set(func(f *fakeREE) { f.published["2026-11-10"] = true })
-	e.c.set(at("2026-11-09", 20, 40))
-	e.svc.round(ctx)
-	code, _, body = e.do("POST", "/api/avisos", "ana", nil)
+	e.c.Set(at("2026-11-09", 20, 40))
+	e.svc.tasks.Pass(ctx)
+	code, _, body = e.post("/api/avisos", "ana", nil)
 	var got []notice
 	json.Unmarshal([]byte(body), &got)
 	if code != 200 || len(got) != 1 || got[0].Kind != "casa" || !strings.Contains(got[0].Text, "muy barata") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 	if _, body = e.get("/", "ana"); !strings.Contains(body, "Mañana · martes, 10 de noviembre") || !strings.Contains(body, "de 12 a 15 h") {
@@ -251,7 +192,7 @@ func TestWebFlows(t *testing.T) {
 	if rec := call(true); rec.Code != http.StatusForbidden {
 		t.Fatalf("interno por la pasarela: %d", rec.Code)
 	}
-	e.c.set(at("2026-11-09", 8, 0))
+	e.c.Set(at("2026-11-09", 8, 0))
 	rec := call(false)
 	var out struct {
 		Lines []string `json:"lineas"`

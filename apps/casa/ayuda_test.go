@@ -3,42 +3,24 @@ package casa
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público). Los precios del
 // 9 de noviembre de 2026 son una respuesta real de REE, recortada
 // (testdata); los de otros días, inventados. Nunca se llama a la red real.
-
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-func (c *clock) set(t time.Time) {
-	c.mu.Lock()
-	c.t = t
-	c.mu.Unlock()
-}
 
 // El lunes 9 de noviembre de 2026 a mediodía.
 func testNow() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, madrid) }
@@ -48,13 +30,7 @@ func at(day string, hh, mm int) time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, madrid)
 }
 
-func day0(s string) time.Time {
-	d, err := parseDay(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
+var day0 = apptest.Day
 
 func near(a, b float64) bool { return math.Abs(a-b) < 0.0005 }
 
@@ -109,8 +85,8 @@ func newFakeREE(t *testing.T) *fakeREE {
 			w.Write([]byte(`{"errors":[{"status":"502","title":"Error Interno"}]}`))
 			return
 		}
-		from, err1 := parseDay(strings.TrimSuffix(r.URL.Query().Get("start_date"), "T00:00"))
-		to, err2 := parseDay(strings.TrimSuffix(r.URL.Query().Get("end_date"), "T23:59"))
+		from, err1 := fmtes.ParseDay(strings.TrimSuffix(r.URL.Query().Get("start_date"), "T00:00"))
+		to, err2 := fmtes.ParseDay(strings.TrimSuffix(r.URL.Query().Get("end_date"), "T23:59"))
 		if err1 != nil || err2 != nil {
 			http.Error(w, "fechas", 400)
 			return
@@ -118,7 +94,7 @@ func newFakeREE(t *testing.T) *fakeREE {
 		var values []map[string]any
 		for d := from; !d.After(to); d = d.Add(dayUnit) {
 			switch {
-			case isoDay(d) == "2026-11-09":
+			case fmtes.ISODay(d) == "2026-11-09":
 				for _, inc := range real["included"].([]any) {
 					m := inc.(map[string]any)
 					if m["id"] == reePVPC {
@@ -127,7 +103,7 @@ func newFakeREE(t *testing.T) *fakeREE {
 						}
 					}
 				}
-			case f.published[isoDay(d)]:
+			case f.published[fmtes.ISODay(d)]:
 				for i, p := range tomorrowPrices {
 					t := midnight(d).Add(time.Duration(i) * time.Hour)
 					values = append(values, map[string]any{"value": p * 1000, "datetime": t.Format("2006-01-02T15:04:05.000-07:00")})
@@ -162,29 +138,49 @@ func (f *fakeREE) count() int {
 
 // newTestService da un servicio con base de datos de pruebas y el REE
 // falso.
-func newTestService(t *testing.T) (*service, *fakeREE, *clock) {
+func newTestService(t *testing.T) (*service, *fakeREE, *apptest.Clock) {
 	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	f := newFakeREE(t)
-	r := newREE(f.URL, true)
-	r.now = c.now
-	return &service{store: store{pool, box}, ree: r, log: slog.New(slog.DiscardHandler), now: c.now,
-		once: func(_ string, fn func(context.Context)) { go fn(context.Background()) }}, f, c
+	e := newTestApp(t)
+	return e.svc, e.f, e.c
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+// testApp es la app montada con la base de datos de pruebas y el REE falso, a mediodía.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	f    *fakeREE
+	c    *apptest.Clock
+	url  string
+}
+
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c := apptest.NewClock(testNow())
+	f := newFakeREE(t)
+	r := newREE(f.URL, f.Listener.Addr().String())
+	r.now = c.Now
+	svc := newService(store{env.DB, env.Box}, r, env.Log, c.Now, func(_ string, fn func(context.Context)) { go fn(context.Background()) })
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
+	return &testApp{t, env, logs, svc, f, c, apptest.Serve(t, env)}
+}
+
+func (e *testApp) get(path, user string) (int, string) {
+	e.t.Helper()
+	code, _, body := apptest.Do(e.t, "GET", e.url+path, user, nil)
+	return code, body
+}
+
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
+	e.t.Helper()
+	if form == nil {
+		form = url.Values{}
 	}
+	code, h, body := apptest.Do(e.t, "POST", e.url+path, user, form)
+	return code, h.Get("Location"), body
 }

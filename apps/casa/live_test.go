@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Contra la API de verdad de Red Eléctrica:
@@ -13,8 +15,8 @@ func TestLive(t *testing.T) {
 	if os.Getenv("CASA_LIVE") == "" {
 		t.Skip("sin CASA_LIVE")
 	}
-	r := newREE(defaultREE, false)
-	today := dayOf(time.Now())
+	r := newREE(defaultREE)
+	today := fmtes.Day(time.Now())
 	days, err := r.fetch(context.Background(), today, today.Add(dayUnit))
 	if err != nil || len(days[today]) < 23 {
 		t.Fatalf("hoy: %d horas, %v", len(days[today]), err)

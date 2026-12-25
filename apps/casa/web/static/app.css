@@ -5,55 +5,12 @@
    tramos (barata, media, cara) con color y, siempre, con el texto o el
    número al lado (no solo el color). Sin JavaScript. */
 
-:root {
-  --paper: #f3f2ee; --card: #fbfaf7; --ink: #14161a; --ink-2: #43474e; --muted: #62656c;
-  --field: #87898d; --rule: #d6d5cf; --rule-soft: #e6e4de; --accent: #1f6b5c; --accent-ink: #fff; --accent-soft: #d8ebe5;
-  --up: #1d7a46; --up-soft: #e0f0e6; --down: #b42318; --down-soft: #fbe6e3; --warn: #9a5a07; --warn-soft: #f8ead3;
-  --danger: #b42318; --danger-soft: #fbe6e3;
-  --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
-  --w: 48rem; --gutter: clamp(1rem, 4vw, 2.5rem); --r: 14px; --tap: 2.75rem;
-  --ease: cubic-bezier(.2, .7, .2, 1); --tabbar: 0px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #0f1113; --card: #181b1e; --ink: #eef0f2; --ink-2: #c4c8ce; --muted: #959aa1;
-    --field: #656970; --rule: #30343a; --rule-soft: #22262a; --accent: #7fd1bd; --accent-ink: #06201a; --accent-soft: #13261f;
-    --up: #6fd49a; --up-soft: #13261b; --down: #ff8a7a; --down-soft: #331a16; --warn: #f2b45c; --warn-soft: #33250f;
-    --danger: #ff8a7a; --danger-soft: #331a16;
-  }
-}
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 5rem; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
-a { color: inherit; text-underline-offset: 3px; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-.skip { position: absolute; left: -999px; top: .5rem; background: var(--ink); color: var(--paper); padding: .5rem .8rem; border-radius: 8px; z-index: 20; }
-.skip:focus { left: .5rem; }
-.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .help { font-weight: 400; color: var(--muted); font-size: .8rem; }
 .muted { color: var(--muted); font-weight: 400; }
 .tnum { font-variant-numeric: tabular-nums; }
 .up { color: var(--up); }
 .down { color: var(--down); }
 .flat { color: var(--ink-2); }
-
-/* Barra superior y pestañas */
-.bar { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--paper) 86%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--rule-soft); }
-.bar-in { max-width: var(--w); margin: 0 auto; padding: .75rem var(--gutter); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.brand { display: inline-flex; align-items: center; gap: .55rem; font: 700 1.15rem/1 var(--serif); text-decoration: none; letter-spacing: -.01em; min-height: var(--tap); }
-.mark { width: .8rem; height: .8rem; border-radius: 999px; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-.tabs { display: flex; gap: .15rem; background: var(--rule-soft); padding: .22rem; border-radius: 999px; }
-.tabs a { display: flex; align-items: center; text-decoration: none; font-size: .82rem; font-weight: 550; color: var(--ink-2); padding: .45rem .75rem; border-radius: 999px; transition: background .2s var(--ease), color .2s; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
-.tabs svg { display: none; width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-
-main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: var(--gutter); }
 
 /* Cabecera de página */
 .hero { padding: clamp(1.4rem, 5vw, 3rem) 0 1rem; }
@@ -186,13 +143,9 @@ input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accen
 .empty .big { font: 600 1.7rem/1.2 var(--serif); color: var(--ink); margin: 0 0 .5rem; }
 .empty a { color: var(--accent); font-weight: 600; }
 
-.foot { padding-top: 3rem; padding-bottom: calc(2.5rem + var(--tabbar)); color: var(--muted); font-size: .8rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; }
-.foot p { margin: 0; }
-.ver { font-family: var(--mono); }
-
 /* Tramos de precio */
 :root { --cheap: #1d7a46; --cheap-soft: #e0f0e6; --mid: #8d6106; --mid-soft: #f6ead0; --dear: #b42318; --dear-soft: #fbe6e3; --now: #14161a; }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root { --cheap: #6fd49a; --cheap-soft: #13261b; --mid: #f2c35c; --mid-soft: #33280f; --dear: #ff8a7a; --dear-soft: #331a16; --now: #eef0f2; }
 }
 .lv-barata { color: var(--cheap); }
@@ -237,18 +190,8 @@ input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accen
 .rows.tasks .row-side { align-self: center; }
 .sources .help { margin-top: .8rem; }
 
-/* Móvil: pestañas abajo, al alcance del pulgar */
+/* Móvil */
 @media (max-width: 47.99rem) {
-  :root { --tabbar: calc(3.9rem + env(safe-area-inset-bottom)); }
-  html { scroll-padding-top: 4.5rem; }
-  /* backdrop-filter haría de la barra el contenedor de las pestañas fijas */
-  .bar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); }
-  .bar-in { padding-block: .35rem; }
-  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0 0 env(safe-area-inset-bottom); border-radius: 0; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--rule); }
-  .tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.9rem; padding: .3rem 0; border-radius: 0; font-size: .7rem; letter-spacing: 0; color: var(--muted); min-width: 0; }
-  .tabs span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .tabs svg { display: block; }
-  .tabs a[aria-current] { background: none; box-shadow: none; color: var(--accent); font-weight: 700; }
   .hero { padding-top: 1.1rem; }
   .actions .btn.big { width: 100%; }
   .chart { padding-inline: .6rem; }
@@ -263,24 +206,3 @@ input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; accen
   .row-link, .row-body { padding-inline: .8rem; }
   .stats { grid-template-columns: 1fr; }
 }
-
-/* cuenta:inicio — menú de cuenta de la barra, sin JavaScript e idéntico en las
-   12 apps (lo comprueba apps/agenda/familia_web_test.go). La fase 2 lo sacará a
-   la hoja común: hasta entonces, un cambio va en las 12. */
-.bar-in > .brand { margin-right: auto; }
-.cuenta { position: relative; flex: none; margin-right: -.6rem; }
-.cuenta > summary { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; color: var(--ink-2); cursor: pointer; list-style: none; }
-.cuenta > summary::-webkit-details-marker { display: none; }
-.cuenta > summary:hover, .cuenta[open] > summary { background: var(--rule-soft); color: var(--ink); }
-.cuenta > summary svg { width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-/* Tocar fuera lo cierra: es una capa invisible del propio summary. Dentro de un
-   backdrop-filter no pasaría de la barra, así que se quita mientras está abierto. */
-.bar:has(.cuenta[open]) { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); }
-.cuenta[open] > summary::before { content: ""; position: fixed; inset: 0; cursor: default; }
-.cuenta-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1; width: max-content; min-width: 12rem; max-width: min(18rem, 100vw - 2rem); padding: .35rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 12px 32px -12px rgb(0 0 0 / .45); }
-.cuenta-quien { margin: 0 0 .3rem; padding: .5rem .8rem .6rem; border-bottom: 1px solid var(--rule-soft); color: var(--muted); font: 500 .85rem/1.35 var(--sans); overflow-wrap: anywhere; }
-.cuenta-menu form { margin: 0; }
-.cuenta-menu a, .cuenta-menu button { display: flex; align-items: center; width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .8rem; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 550 .95rem/1.2 var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
-.cuenta-menu a:hover, .cuenta-menu button:hover { background: var(--rule-soft); }
-@media print { .cuenta { display: none; } }
-/* cuenta:fin */

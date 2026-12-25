@@ -11,13 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("has llegado al máximo")
-)
+var errFull = app.Bad("has llegado al máximo")
 
 const (
 	maxTasks     = 200
@@ -51,7 +50,7 @@ func (s store) savePrices(ctx context.Context, day, fetched time.Time, hours []h
 		return err
 	}
 	_, err = s.db.Exec(ctx, `INSERT INTO prices (day, fetched_at, hours) VALUES ($1, $2, $3)
-		ON CONFLICT (day) DO UPDATE SET fetched_at = excluded.fetched_at, hours = excluded.hours`, isoDay(day), fetched, raw)
+		ON CONFLICT (day) DO UPDATE SET fetched_at = excluded.fetched_at, hours = excluded.hours`, fmtes.ISODay(day), fetched, raw)
 	return err
 }
 
@@ -59,7 +58,7 @@ func (s store) savePrices(ctx context.Context, day, fetched time.Time, hours []h
 func (s store) prices(ctx context.Context, day time.Time) (dayPrices, error) {
 	d := dayPrices{Day: day}
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT fetched_at, hours FROM prices WHERE day = $1`, isoDay(day)).Scan(&d.Fetched, &raw)
+	err := s.db.QueryRow(ctx, `SELECT fetched_at, hours FROM prices WHERE day = $1`, fmtes.ISODay(day)).Scan(&d.Fetched, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, nil
 	}
@@ -70,7 +69,7 @@ func (s store) prices(ctx context.Context, day time.Time) (dayPrices, error) {
 }
 
 func (s store) prunePrices(ctx context.Context, before time.Time) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM prices WHERE day < $1`, isoDay(before))
+	_, err := s.db.Exec(ctx, `DELETE FROM prices WHERE day < $1`, fmtes.ISODay(before))
 	return err
 }
 
@@ -167,7 +166,7 @@ func (t taskData) every() string {
 				}
 				return "cada " + u.One
 			}
-			return "cada " + plural(t.Every, u.One, u.Many)
+			return "cada " + fmtes.Plural(t.Every, u.One, u.Many)
 		}
 	}
 	return ""
@@ -214,7 +213,7 @@ func (s store) task(ctx context.Context, owner string, id int64) (task, error) {
 		return task{}, err
 	}
 	if len(list) == 0 {
-		return task{}, errNotFound
+		return task{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -223,7 +222,7 @@ func nullDay(d time.Time) *string {
 	if d.IsZero() {
 		return nil
 	}
-	s := isoDay(d)
+	s := fmtes.ISODay(d)
 	return &s
 }
 
@@ -245,7 +244,7 @@ func (s store) addTask(ctx context.Context, owner string, t task) (int64, error)
 			return errFull
 		}
 		return tx.QueryRow(ctx, `INSERT INTO tasks (owner, due, notified, sealed) VALUES ($1, $2, $3, $4) RETURNING id`,
-			owner, isoDay(t.Due), nullDay(t.Notified), sealed).Scan(&id)
+			owner, fmtes.ISODay(t.Due), nullDay(t.Notified), sealed).Scan(&id)
 	})
 	return id, err
 }
@@ -256,9 +255,9 @@ func (s store) updateTask(ctx context.Context, owner string, t task) error {
 		return err
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE tasks SET due = $3, notified = $4, sealed = $5 WHERE owner = $1 AND id = $2`,
-		owner, t.ID, isoDay(t.Due), nullDay(t.Notified), sealed)
+		owner, t.ID, fmtes.ISODay(t.Due), nullDay(t.Notified), sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -266,7 +265,7 @@ func (s store) updateTask(ctx context.Context, owner string, t task) error {
 func (s store) deleteTask(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM tasks WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -274,7 +273,7 @@ func (s store) deleteTask(ctx context.Context, owner string, id int64) error {
 // dueOwners son, de todos, quienes tienen tareas que tocan hasta today y de
 // las que aún no se ha avisado: solo para la tarea periódica.
 func (s store) dueOwners(ctx context.Context, today time.Time) ([]string, error) {
-	rows, _ := s.db.Query(ctx, `SELECT DISTINCT owner FROM tasks WHERE due <= $1 AND notified IS DISTINCT FROM due ORDER BY owner`, isoDay(today))
+	rows, _ := s.db.Query(ctx, `SELECT DISTINCT owner FROM tasks WHERE due <= $1 AND notified IS DISTINCT FROM due ORDER BY owner`, fmtes.ISODay(today))
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
@@ -285,7 +284,7 @@ func (s store) notifyTasks(ctx context.Context, owner string, list []task, text 
 		marked := 0
 		for _, t := range list {
 			tag, err := tx.Exec(ctx, `UPDATE tasks SET notified = due WHERE owner = $1 AND id = $2 AND due = $3 AND notified IS DISTINCT FROM due`,
-				owner, t.ID, isoDay(t.Due))
+				owner, t.ID, fmtes.ISODay(t.Due))
 			if err != nil {
 				return err
 			}
@@ -382,7 +381,7 @@ func (s store) addReading(ctx context.Context, owner string, x reading) (int64, 
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "casa|"+owner); err != nil {
 			return err
 		}
-		rows, _ := tx.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1 AND day = $2`, owner, isoDay(x.Day))
+		rows, _ := tx.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(x.Day))
 		same, err := s.scanReadings(rows)
 		if err != nil {
 			return err
@@ -402,7 +401,7 @@ func (s store) addReading(ctx context.Context, owner string, x reading) (int64, 
 			return errFull
 		}
 		return tx.QueryRow(ctx, `INSERT INTO readings (owner, day, sealed) VALUES ($1, $2, $3) RETURNING id`,
-			owner, isoDay(x.Day), sealed).Scan(&id)
+			owner, fmtes.ISODay(x.Day), sealed).Scan(&id)
 	})
 	return id, replaced, err
 }
@@ -410,14 +409,14 @@ func (s store) addReading(ctx context.Context, owner string, x reading) (int64, 
 func (s store) deleteReading(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM readings WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
 
 // pruneReadings borra las lecturas de antes de before (de todos).
 func (s store) pruneReadings(ctx context.Context, before time.Time) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM readings WHERE day < $1`, isoDay(before))
+	_, err := s.db.Exec(ctx, `DELETE FROM readings WHERE day < $1`, fmtes.ISODay(before))
 	return err
 }
 
@@ -498,7 +497,7 @@ func (s store) saveSettings(ctx context.Context, owner string, d settingsData) e
 // priceWatchers son, de todos, quienes tienen algún aviso del precio
 // encendido y aún no se les ha avisado de los precios de day.
 func (s store) priceWatchers(ctx context.Context, day time.Time) (map[string]settingsData, error) {
-	rows, _ := s.db.Query(ctx, `SELECT owner, sealed FROM settings WHERE price_notified IS NULL OR price_notified < $1`, isoDay(day))
+	rows, _ := s.db.Query(ctx, `SELECT owner, sealed FROM settings WHERE price_notified IS NULL OR price_notified < $1`, fmtes.ISODay(day))
 	out := map[string]settingsData{}
 	var owner string
 	var sealed []byte
@@ -519,7 +518,7 @@ func (s store) priceWatchers(ctx context.Context, day time.Time) (map[string]set
 // por avisado, a la vez y una sola vez.
 func (s store) notifyPrice(ctx context.Context, owner string, day time.Time, text string, at time.Time) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE settings SET price_notified = $2 WHERE owner = $1 AND (price_notified IS NULL OR price_notified < $2)`, owner, isoDay(day))
+		tag, err := tx.Exec(ctx, `UPDATE settings SET price_notified = $2 WHERE owner = $1 AND (price_notified IS NULL OR price_notified < $2)`, owner, fmtes.ISODay(day))
 		if err != nil || tag.RowsAffected() == 0 || text == "" {
 			return err
 		}

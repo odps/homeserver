@@ -2,67 +2,23 @@ package casa
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"homeserver/platform/apptest"
 )
 
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if u.user != "" {
-		r.Header.Set("X-Auth-User", u.user)
-	}
-	return http.DefaultTransport.RoundTrip(r)
-}
-
 func TestTools(t *testing.T) {
-	svc, f, c := newTestService(t)
+	e := newTestApp(t)
+	svc, f, c := e.svc, e.f, e.c
 	ctx := context.Background()
-	server := mcp.NewServer(&mcp.Implementation{Name: "casa", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	connect := func(user string) *mcp.ClientSession {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { sess.Close() })
-		return sess
-	}
-	// call devuelve el texto del error si la tool falla.
 	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) string {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if res.IsError {
-			var b strings.Builder
-			for _, c := range res.Content {
-				if tc, ok := c.(*mcp.TextContent); ok {
-					b.WriteString(tc.Text)
-				}
-			}
-			return "error: " + b.String()
-		}
-		if out != nil {
-			b, _ := json.Marshal(res.StructuredContent)
-			if err := json.Unmarshal(b, out); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-		}
-		return ""
+		return apptest.Call(t, sess, name, args, out)
 	}
-	ana, luis, nadie := connect("ana"), connect("luis"), connect("")
+	ana, luis, nadie := apptest.Session(t, e.env.MCP, "ana"), apptest.Session(t, e.env.MCP, "luis"), apptest.Session(t, e.env.MCP, "")
 
 	tools, err := ana.ListTools(ctx, nil)
 	if err != nil {
@@ -88,12 +44,12 @@ func TestTools(t *testing.T) {
 		t.Fatalf("sin precios: %+v %s", lz, e)
 	}
 	f.set(func(f *fakeREE) { f.fail = 0 })
-	c.add(gapToday)
+	c.Add(gapToday)
 	svc.refreshPrices(ctx)
 	f.set(func(f *fakeREE) { f.published["2026-11-10"] = true })
-	c.set(at("2026-11-09", 20, 45))
+	c.Set(at("2026-11-09", 20, 45))
 	svc.refreshPrices(ctx)
-	c.set(testNow())
+	c.Set(testNow())
 	lz = luzOut{}
 	if e := call(ana, "casa_luz", map[string]any{"dia": "hoy"}, &lz); e != "" || lz.Hoy == nil || lz.Manana != nil {
 		t.Fatalf("hoy: %+v %s", lz, e)

@@ -1,15 +1,18 @@
 package casa
 
 import (
-	"bytes"
-	"io/fs"
+	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // samplePrices son los precios de ejemplo de hoy (los reales del fixture) y
@@ -29,7 +32,7 @@ func samplePrices(t *testing.T) (dayPrices, dayPrices) {
 
 // sampleTasks son tareas genéricas en todos los estados.
 func sampleTasks() []task {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	mk := func(id int64, name string, every int, unit string, last string, note string) task {
 		t := task{ID: id, taskData: taskData{Name: name, Every: every, Unit: unit, Note: note}}
 		if last != "" {
@@ -66,37 +69,60 @@ func sampleReadings() []reading {
 	return out
 }
 
-// TestWebRender ejecuta cada plantilla con datos de ejemplo (y los casos
-// límite) sin base de datos. Con CASA_PREVIEW_DIR escribe las páginas y lo
-// estático en esa carpeta para verlas en un navegador.
-func TestWebRender(t *testing.T) {
-	c := &clock{t: testNow()}
-	r := newREE(defaultREE, false)
-	r.now = c.now
+// samplePage es una página con datos de ejemplo.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+}
+
+// get la pide como lo haría la pasarela.
+func (p samplePage) get(w *web) string {
+	r := httptest.NewRequest("GET", "/", nil)
+	if p.data.Confirm {
+		r.URL.RawQuery = "borrar=1"
+	}
+	r.Header.Set("X-Auth-User", "ana")
+	r.Header.Set("X-Auth-Name", "Ana")
+	r.Header.Set("X-Forwarded-Prefix", "/casa")
+	rec := httptest.NewRecorder()
+	w.render(rec, r, p.tmpl, p.data)
+	return rec.Body.String()
+}
+
+// samplePages son todas las páginas y sus casos límite, sin base de datos, con lo que
+// tiene que decir cada una y lo que no.
+func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[string][]string) {
+	t.Helper()
+	c := apptest.NewClock(testNow())
+	r := newREE(defaultREE)
+	r.now = c.Now
 	r.st = sourceStatus{OK: testNow().Add(-3 * time.Hour)}
-	w := &web{svc: &service{ree: r, log: slog.New(slog.DiscardHandler), now: c.now}}
+	w, err := newWeb(&app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}, &service{ree: r, log: slog.New(slog.DiscardHandler), now: c.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
 	today, tomorrow := samplePrices(t)
 	now := testNow()
 
-	luz := pageData{Name: "Ana", Tab: "luz", Today: luzViewOf(analyze(today, now), "Hoy", now), Tomorrow: luzViewOf(analyze(tomorrow, now), "Mañana", now), Source: w.sourceView()}
+	luz := pageData{Tab: "luz", Today: luzViewOf(analyze(today, now), "Hoy", now), Tomorrow: luzViewOf(analyze(tomorrow, now), "Mañana", now), Source: w.sourceView()}
 	luzSolo := luz
 	luzSolo.Tomorrow = nil
 	lateNow := at("2026-11-09", 18, 10)
 	luzTarde := luz
 	luzTarde.Today = luzViewOf(analyze(today, lateNow), "Hoy", lateNow)
-	r2 := newREE(defaultREE, false)
-	r2.now = c.now
+	r2 := newREE(defaultREE)
+	r2.now = c.Now
 	r2.st = sourceStatus{Err: "error 502", ErrAt: testNow().Add(-time.Minute), Until: testNow().Add(4 * time.Minute)}
-	luzVacia := pageData{Name: "Ana", Tab: "luz", Source: (&web{svc: &service{ree: r2, now: c.now}}).sourceView()}
+	luzVacia := pageData{Tab: "luz", Source: (&web{svc: &service{ree: r2, now: c.Now}}).sourceView()}
 
 	tasksData := func(list []task, f *taskForm, msg string) pageData {
 		if f == nil {
 			f = &taskForm{Every: "3", Unit: unitMonths}
 		}
-		d := pageData{Name: "Ana", Tab: "mantenimiento", Title: "Mantenimiento", TForm: *f, Units: unitOptions(f.Unit), Error: msg}
+		d := pageData{Tab: "mantenimiento", Title: "Mantenimiento", TForm: *f, Units: unitOptions(f.Unit), Error: app.Bad(msg)}
 		have := map[string]bool{}
 		for _, tk := range list {
-			row := taskRowOf(tk, dayOf(now))
+			row := taskRowOf(tk, fmtes.Day(now))
 			d.Tasks = append(d.Tasks, row)
 			switch row.State {
 			case stLate:
@@ -115,23 +141,23 @@ func TestWebRender(t *testing.T) {
 	}
 	tasks := sampleTasks()
 	ficha := func(tk task, confirm bool, msg string) pageData {
-		v := &taskView{taskRow: taskRowOf(tk, dayOf(now))}
+		v := &taskView{taskRow: taskRowOf(tk, fmtes.Day(now))}
 		for _, d := range tk.Done {
 			v.Done = append(v.Done, longDate(d))
 		}
 		f := taskForm{Name: tk.Name, Every: "1", Unit: tk.Unit, Last: dayValue(tk.Last), Due: dayValue(tk.Due), Note: tk.Note}
-		return pageData{Name: "Ana", Tab: "mantenimiento", Title: tk.Name, Task: v, TForm: f, Units: unitOptions(tk.Unit), Confirm: confirm, Error: msg}
+		return pageData{Tab: "mantenimiento", Title: tk.Name, Task: v, TForm: f, Units: unitOptions(tk.Unit), Confirm: confirm, Error: app.Bad(msg)}
 	}
 
 	readings := func(meter string, list []reading, f *readingForm, msg string) pageData {
 		if f == nil {
-			f = &readingForm{Meter: meter, Day: isoDay(dayOf(now))}
+			f = &readingForm{Meter: meter, Day: fmtes.ISODay(fmtes.Day(now))}
 		}
-		d := pageData{Name: "Ana", Tab: "lecturas", Title: "Lecturas", RForm: *f, MeterOpts: meterOptions(f.Meter), Error: msg}
+		d := pageData{Tab: "lecturas", Title: "Lecturas", RForm: *f, MeterOpts: meterOptions(f.Meter), Error: app.Bad(msg)}
 		for _, m := range meters {
 			d.MeterTabs = append(d.MeterTabs, meterTab{Key: m.Key, Label: m.Label, Emoji: m.Emoji, On: m.Key == meter})
 		}
-		d.Meter = meterSummaryOf(meterOf(list, meter, settingsData{}.unit(meter), dayOf(now)), dayOf(now))
+		d.Meter = meterSummaryOf(meterOf(list, meter, settingsData{}.unit(meter), fmtes.Day(now)), fmtes.Day(now))
 		return d
 	}
 	agua := []reading{
@@ -140,11 +166,7 @@ func TestWebRender(t *testing.T) {
 		{ID: 22, Day: day0("2026-11-01"), readingData: readingData{Meter: meterWater, Value: 14.6}},
 	}
 
-	type page struct {
-		file, tmpl string
-		data       pageData
-	}
-	cases := []page{
+	cases = []samplePage{
 		{"luz", "luz.html", luz},
 		{"luz-sin-manana", "luz.html", luzSolo},
 		{"luz-tarde", "luz.html", luzTarde},
@@ -157,10 +179,10 @@ func TestWebRender(t *testing.T) {
 		{"lecturas", "lecturas.html", readings(meterPower, sampleReadings(), nil, "")},
 		{"lecturas-agua", "lecturas.html", readings(meterWater, agua, nil, "")},
 		{"lecturas-vacio", "lecturas.html", readings(meterGas, nil, &readingForm{Meter: meterGas, Day: "2026-11-09", Value: "doce"}, "La lectura es un número: lo que marca el contador.")},
-		{"ajustes", "ajustes.html", pageData{Name: "Ana", Tab: "ajustes", Title: "Ajustes", Settings: settingsFormOf(settingsData{}), Flash: "Guardado."}},
-		{"ajustes-error", "ajustes.html", pageData{Name: "Ana", Tab: "ajustes", Title: "Ajustes", Settings: settingsForm{Low: true, LowBelow: "0,3", HighAbove: "0,2", GasUnit: "kWh"}, Error: "El umbral de «muy barata» tiene que ser menor que el de «muy cara»."}},
+		{"ajustes", "ajustes.html", pageData{Tab: "ajustes", Title: "Ajustes", Settings: settingsFormOf(settingsData{}), Flash: "Guardado."}},
+		{"ajustes-error", "ajustes.html", pageData{Tab: "ajustes", Title: "Ajustes", Settings: settingsForm{Low: true, LowBelow: "0,3", HighAbove: "0,2", GasUnit: "kWh"}, Error: app.Bad("El umbral de «muy barata» tiene que ser menor que el de «muy cara».")}},
 	}
-	wants := map[string][]string{
+	wants = map[string][]string{
 		"luz": {"0,203 €/kWh", "Ahora, de 12 a 13 h", "Hoy · lunes, 9 de noviembre", "Mañana · martes, 10 de noviembre", "de 13 a 16 h", "0,135 €/kWh de media",
 			`class="b barata`, `class="b media now"`, `class="band"`, "0,087 €/kWh", "0,395 €/kWh", "14 h", "Todas las horas", "Consultada hace 3 h", "de 12 a 15 h"},
 		"luz-sin-manana": {"se publican hacia las 20:30"},
@@ -178,30 +200,22 @@ func TestWebRender(t *testing.T) {
 		"ajustes":             {`name="mantenimiento" value="1" checked`, `value="0,100"`, `value="0,250"`, `<option value="m³" selected>`},
 		"ajustes-error":       {"tiene que ser menor", `name="barata" value="1" checked`, `<option value="kWh" selected>`},
 	}
-	nots := map[string][]string{
+	nots = map[string][]string{
 		"luz-sin-manana": {"Mañana · "},
 		"luz":            {"El más barato ya ha pasado"},
 		"mantenimiento":  {`name="clave" value="caldera"`},
 		"ajustes":        {`name="barata" value="1" checked`},
 		"lecturas-vacio": {"Última lectura"},
 	}
+	return w, cases, wants, nots
+}
 
-	dir := os.Getenv("CASA_PREVIEW_DIR")
-	base := "/casa"
-	if dir != "" {
-		base = "."
-		os.MkdirAll(dir, 0o755)
-	}
+func TestWebRender(t *testing.T) {
+	w, cases, wants, nots := samplePages(t)
 	for _, p := range cases {
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
-			}
-			out := buf.String()
-			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf"} {
+			out := p.get(w)
+			for _, bad := range []string{"Error 500", "ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf", "%!"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
 				}
@@ -212,28 +226,27 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+}
+
+// TestSee enseña la app en un navegador (apptest.See), vacía, y en /ver/<caso>, las
+// páginas de ejemplo.
+func TestSee(t *testing.T) {
+	e := newTestApp(t)
+	w, cases, _, _ := samplePages(t)
+	for _, p := range cases {
+		e.env.Mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, p.get(w)) })
 	}
+	apptest.See(t, "/casa", "Ana", e.env.Mux)
 }

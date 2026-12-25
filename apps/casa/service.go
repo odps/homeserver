@@ -11,14 +11,20 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/jobs"
+	"homeserver/platform/textx"
 )
 
 type service struct {
-	store store
-	ree   *ree
-	log   *slog.Logger
-	now   func() time.Time
-	once  func(name string, fn func(context.Context)) // Env.Once
+	store  store
+	ree    *ree
+	log    *slog.Logger
+	now    func() time.Time
+	once   func(name string, fn func(context.Context)) // Env.Once
+	tasks  *jobs.Loop
+	prices *jobs.Job // los precios y sus avisos
+	maint  *jobs.Job // los avisos del mantenimiento
 
 	mu         sync.Mutex
 	known      map[time.Time]bool // días con los precios ya guardados
@@ -26,34 +32,20 @@ type service struct {
 	wanted     wanted    // lo que se pide a REE
 	misses     int       // veces seguidas que ha respondido sin ello
 	unused     bool      // nadie ha apuntado nada en Casa: los precios, solo al mirarlos
-	maintOn    time.Time // día cuyo mantenimiento ya se ha avisado
-	maintRetry time.Time // no antes, si ha fallado
 	priceDone  time.Time // día cuyos avisos de precio ya se han repasado
-	cleanedOn  time.Time
-	kickOnce   sync.Once
-	kickC      chan struct{}
 	fetchMutex sync.Mutex
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
+func newService(st store, r *ree, log *slog.Logger, now func() time.Time, once func(string, func(context.Context))) *service {
+	s := &service{store: st, ree: r, log: log, now: now, once: once}
+	s.prices = &jobs.Job{Name: "precios de la luz", Do: s.priceRound}
+	// Basta una vez al día: lo que se apunta ya vencido no se avisa (buildTask).
+	s.maint = &jobs.Job{Name: "avisos del mantenimiento", Do: s.maintRound, From: 9 * time.Hour}
+	s.tasks = jobs.New(log, now, s.prices, s.maint, &jobs.Job{Name: "borrar lo antiguo", Do: s.clean})
+	return s
 }
 
-// inputError es un error de lo que ha escrito la persona: se le puede
-// enseñar tal cual. Los demás errores no salen de la app.
-type inputError struct{ msg string }
-
-func (e inputError) Error() string { return e.msg }
-
-func bad(msg string) error { return inputError{msg} }
-
-func isInput(err error) bool {
-	var ie inputError
-	return errors.As(err, &ie)
-}
+func (s *service) clock() time.Time { return s.now() }
 
 // ---- Precio de la luz ----
 
@@ -81,12 +73,6 @@ func (w wanted) gap(misses int) time.Duration {
 		g = gapToday
 	}
 	return min(g<<min(max(misses-2, 0), 6), gapMax)
-}
-
-// clockAt es una hora del reloj de Madrid de un día (sin contar horas desde
-// medianoche: dos días al año no son las mismas).
-func clockAt(day time.Time, d time.Duration) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), 0, int(d/time.Minute), 0, 0, madrid)
 }
 
 // sinceMidnight es la hora del día en Madrid.
@@ -131,7 +117,7 @@ func (s *service) refreshPrices(ctx context.Context) bool {
 	s.fetchMutex.Lock()
 	defer s.fetchMutex.Unlock()
 	now := s.clock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	tomorrow := today.Add(dayUnit)
 	needToday := !s.have(ctx, today)
 	needTomorrow := sinceMidnight(now) >= tomorrowFrom && !s.have(ctx, tomorrow)
@@ -191,7 +177,7 @@ const askWait = 5 * time.Second
 // o el resumen de la mañana): si nadie usa nada más de Casa, no se piden solos.
 func (s *service) askPrices(ctx context.Context) {
 	now := s.clock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	s.mu.Lock()
 	want := wanted{today, true}
 	if s.known[today] {
@@ -213,7 +199,9 @@ func (s *service) askPrices(ctx context.Context) {
 		defer close(done)
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		s.refreshPrices(fctx)
+		if s.refreshPrices(fctx) {
+			s.prices.Soon(0) // si son los de mañana, hay que avisar
+		}
 	})
 	wait := time.NewTimer(askWait)
 	defer wait.Stop()
@@ -250,7 +238,7 @@ func analyze(p dayPrices, now time.Time) *luzDay {
 	l.Cheap, l.Dear = ranked(p.Hours, 3, true), ranked(p.Hours, 3, false)
 	l.Block2, l.Has2 = bestBlock(p.Hours, 2)
 	l.Block3, l.Has3 = bestBlock(p.Hours, 3)
-	if dayOf(now).Equal(p.Day) {
+	if fmtes.Day(now).Equal(p.Day) {
 		l.Now, l.HasNow = p.at(now)
 		l.Rest3, l.HasRest3 = bestBlock(from(p.Hours, now), 3)
 		if !l.HasRest3 {
@@ -263,7 +251,7 @@ func analyze(p dayPrices, now time.Time) *luzDay {
 // luz son los precios de hoy y de mañana (nil si aún no están).
 func (s *service) luz(ctx context.Context) (today, tomorrow *luzDay, err error) {
 	now := s.clock()
-	d := dayOf(now)
+	d := fmtes.Day(now)
 	p, err := s.store.prices(ctx, d)
 	if err != nil {
 		return nil, nil, err
@@ -388,7 +376,7 @@ const (
 // una décima parte de su periodo, de 3 a 14 días) o al día. days es cuánto
 // falta (negativo: cuánto hace).
 func (t task) state(today time.Time) (string, int) {
-	n := daysBetween(today, t.Due)
+	n := fmtes.DaysBetween(today, t.Due)
 	soon := min(max(t.periodDays()/10, 3), 14)
 	switch {
 	case n < 0:
@@ -414,26 +402,26 @@ type taskInput struct {
 
 // buildTask valida una tarea. old es la que había (al editar).
 func (s *service) buildTask(in taskInput, old *task) (task, error) {
-	today := dayOf(s.clock())
-	t := task{taskData: taskData{Name: clip(in.Name, 80), Every: in.Every, Unit: in.Unit, Note: clip(in.Note, 300), Template: in.Template}}
+	today := fmtes.Day(s.clock())
+	t := task{taskData: taskData{Name: textx.Clip(in.Name, 80), Every: in.Every, Unit: in.Unit, Note: textx.Clip(in.Note, 300), Template: in.Template}}
 	if old != nil {
 		t.ID, t.Done, t.Template, t.Notified = old.ID, old.Done, old.Template, old.Notified
 	}
 	switch {
 	case t.Name == "":
-		return t, bad("Ponle un nombre a la tarea.")
+		return t, app.Bad("Ponle un nombre a la tarea.")
 	case !validUnit(t.Unit):
-		return t, bad("Elige cada cuánto: días, semanas, meses o años.")
+		return t, app.Bad("Elige cada cuánto: días, semanas, meses o años.")
 	case t.Every < 1 || t.periodDays() > 20*365:
-		return t, bad("La periodicidad va de 1 día a 20 años.")
+		return t, app.Bad("La periodicidad va de 1 día a 20 años.")
 	}
 	for _, d := range []time.Time{in.Last, in.Due} {
 		if !d.IsZero() && (d.Year() < 1990 || d.Year() > today.Year()+30) {
-			return t, bad("Esa fecha no es válida.")
+			return t, app.Bad("Esa fecha no es válida.")
 		}
 	}
 	if in.Last.After(today) {
-		return t, bad("La última vez no puede ser futura.")
+		return t, app.Bad("La última vez no puede ser futura.")
 	}
 	t.Last = in.Last
 	if !t.Last.IsZero() && !containsDay(t.Done, t.Last) {
@@ -499,7 +487,7 @@ func (s *service) updateTask(ctx context.Context, owner string, id int64, in tas
 func (s *service) addTemplate(ctx context.Context, owner, key string) (task, bool, error) {
 	tp, ok := findSuggestion(key)
 	if !ok {
-		return task{}, false, bad("Esa sugerencia no existe.")
+		return task{}, false, app.Bad("Esa sugerencia no existe.")
 	}
 	list, err := s.store.tasks(ctx, owner)
 	if err != nil {
@@ -521,15 +509,15 @@ func (s *service) markDone(ctx context.Context, owner string, id int64, day time
 	if err != nil {
 		return t, err
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.clock())
 	if day.IsZero() {
 		day = today
 	}
 	if day.After(today) {
-		return t, bad("No se puede dar por hecha en el futuro.")
+		return t, app.Bad("No se puede dar por hecha en el futuro.")
 	}
 	if day.Year() < 1990 {
-		return t, bad("Esa fecha no es válida.")
+		return t, app.Bad("Esa fecha no es válida.")
 	}
 	t.Done = addDone(t.Done, day)
 	if t.Last.IsZero() || day.After(t.Last) {
@@ -568,7 +556,7 @@ func taskNotice(list []task, today time.Time) string {
 // apagado. Devuelve cuántos avisos ha apuntado.
 func (s *service) checkTasks(ctx context.Context) (int, error) {
 	now := s.clock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	owners, err := s.store.dueOwners(ctx, today)
 	if err != nil {
 		return 0, err
@@ -617,20 +605,20 @@ type readingInput struct {
 }
 
 func (s *service) addReading(ctx context.Context, owner string, in readingInput) (reading, bool, error) {
-	today := dayOf(s.clock())
-	x := reading{Day: in.Day, readingData: readingData{Meter: in.Meter, Value: in.Value, Note: clip(in.Note, 200)}}
+	today := fmtes.Day(s.clock())
+	x := reading{Day: in.Day, readingData: readingData{Meter: in.Meter, Value: in.Value, Note: textx.Clip(in.Note, 200)}}
 	if x.Day.IsZero() {
 		x.Day = today
 	}
 	switch {
 	case !validMeter(x.Meter):
-		return x, false, bad("Elige el contador: luz, agua o gas.")
+		return x, false, app.Bad("Elige el contador: luz, agua o gas.")
 	case x.Day.After(today):
-		return x, false, bad("La fecha no puede ser futura.")
+		return x, false, app.Bad("La fecha no puede ser futura.")
 	case x.Day.Before(today.AddDate(-keepReadings, 0, 0)):
-		return x, false, bad("Solo se guardan las lecturas de los últimos 5 años.")
+		return x, false, app.Bad("Solo se guardan las lecturas de los últimos 5 años.")
 	case x.Value < 0 || x.Value > 1e9 || math.IsNaN(x.Value):
-		return x, false, bad("La lectura es lo que marca el contador: un número positivo.")
+		return x, false, app.Bad("La lectura es lo que marca el contador: un número positivo.")
 	}
 	var replaced bool
 	var err error
@@ -685,7 +673,7 @@ func meterOf(all []reading, meter, unit string, today time.Time) meterView {
 	yearAgo := today.AddDate(-1, 0, 0)
 	for i := 1; i < len(m.Readings); i++ {
 		a, b := m.Readings[i-1], m.Readings[i]
-		p := usage{From: a.Day, To: b.Day, Days: daysBetween(a.Day, b.Day), Used: b.Value - a.Value}
+		p := usage{From: a.Day, To: b.Day, Days: fmtes.DaysBetween(a.Day, b.Day), Used: b.Value - a.Value}
 		if p.Days <= 0 {
 			continue
 		}
@@ -699,7 +687,7 @@ func meterOf(all []reading, meter, unit string, today time.Time) meterView {
 			days := p.Days
 			used := p.Used
 			if p.From.Before(yearAgo) { // solo la parte dentro del último año
-				days = daysBetween(yearAgo, p.To)
+				days = fmtes.DaysBetween(yearAgo, p.To)
 				used = p.PerDay * float64(days)
 			}
 			m.AvgDays += days
@@ -722,7 +710,7 @@ func (s *service) meterViews(ctx context.Context, owner string) ([]meterView, se
 	if err != nil {
 		return nil, st, err
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.clock())
 	var out []meterView
 	for _, m := range meters {
 		out = append(out, meterOf(list, m.Key, st.unit(m.Key), today))
@@ -737,14 +725,14 @@ func (s *service) meterViews(ctx context.Context, owner string) ([]meterView, se
 // barato de lo que queda) y el mantenimiento que toca hoy o va atrasado.
 func (s *service) todayLines(ctx context.Context, owner string) ([]string, error) {
 	now := s.clock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	var lines []string
 	p, err := s.store.prices(ctx, today)
 	if err != nil {
 		return nil, err
 	}
 	if l := analyze(p, now); l != nil {
-		lines = append(lines, "Luz hoy: de "+num(l.Lo, 3)+" a "+kwh(l.Hi)+" (media "+num(l.Avg, 3)+").")
+		lines = append(lines, "Luz hoy: de "+fmtes.Num(l.Lo, 3)+" a "+kwh(l.Hi)+" (media "+fmtes.Num(l.Avg, 3)+").")
 		if l.HasRest3 {
 			b := l.Rest3
 			name := "Bloque más barato de 3 h"
@@ -780,84 +768,40 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 	return lines, nil
 }
 
-// ---- Tarea periódica ----
+// ---- Tareas periódicas ----
 
-// kick hace ya una pasada, con los avisos otra vez.
+// kick repasa ya los avisos, porque han cambiado los ajustes.
 func (s *service) kick() {
 	s.mu.Lock()
-	s.priceDone, s.maintOn, s.maintRetry = time.Time{}, time.Time{}, time.Time{}
+	s.priceDone = time.Time{}
 	s.mu.Unlock()
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	select {
-	case s.kickC <- struct{}{}:
-	default:
-	}
+	s.prices.Soon(0)
+	s.maint.Soon(0)
 }
 
-// run pide los precios, avisa de lo que toca y borra lo viejo.
-func (s *service) run(ctx context.Context) {
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	// Arranca otra vez si entra en pánico (Env.Go): que repita la limpieza a medias en
-	// vez de darla por hecha. Los avisos solo se apuntan cuando han salido bien.
-	s.mu.Lock()
-	s.cleanedOn = time.Time{}
-	s.mu.Unlock()
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		s.round(rctx)
-		cancel()
-		now := s.clock()
-		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wait.C:
-		case <-s.kickC:
-			wait.Stop()
-		}
-	}
-}
-
-// Desde qué hora se avisa del mantenimiento. Basta una vez al día: lo que se
-// apunta ya vencido no se avisa (buildTask).
-const (
-	maintFrom = 9 * time.Hour
-	maintGap  = 10 * time.Minute // si falla
-)
-
-// nextRound es cuándo toca la siguiente pasada.
-func (s *service) nextRound(now time.Time) time.Time {
+// nextPrices es cuándo hay que volver a mirar los precios, como muy tarde al cambiar
+// de día.
+func (s *service) nextPrices(now time.Time) time.Time {
 	until := s.ree.status().Until
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	tomorrow := today.Add(dayUnit)
-	if !s.cleanedOn.Equal(today) {
-		return now
-	}
-	next := clockAt(tomorrow, 0)
-	sooner := func(t time.Time) {
-		if t.Before(next) {
-			next = t
-		}
-	}
-	if !s.maintOn.Equal(today) {
-		sooner(later(clockAt(today, maintFrom), s.maintRetry))
-	}
-	evening := clockAt(today, tomorrowFrom)
+	evening := jobs.Hour(today, tomorrowFrom)
 	fetch := later(s.lastFetch.Add(s.wanted.gap(s.misses)), until)
+	next := midnight(tomorrow)
 	switch {
 	case s.unused:
 		if now.Before(evening) {
-			sooner(evening)
+			next = evening
 		}
 	case !s.known[today]:
-		sooner(fetch)
+		next = fetch
 	case !s.known[tomorrow]:
-		sooner(later(evening, fetch))
-	case !s.priceDone.Equal(tomorrow):
-		sooner(now)
+		next = later(evening, fetch)
+	}
+	if m := midnight(tomorrow); next.After(m) {
+		return m
 	}
 	return next
 }
@@ -869,66 +813,47 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// round es una pasada: precios, avisos y, una vez al día, limpieza.
-func (s *service) round(ctx context.Context) {
+// priceRound pide los precios que falten y, si ya están los de mañana, avisa.
+func (s *service) priceRound(ctx context.Context) error {
 	now := s.clock()
-	if now.Before(s.nextRound(now)) {
-		return
-	}
-	today := dayOf(now)
-	tomorrow := today.Add(dayUnit)
-
+	tomorrow := fmtes.Day(now).Add(dayUnit)
 	used, err := s.store.used(ctx)
 	if err != nil {
-		s.log.Warn("casa: cuentas", "err", err)
+		s.log.Warn("casa: cuentas", "err", app.Cause(err))
 		used = true // sin saberlo, como siempre
 	}
 	s.mu.Lock()
 	s.unused = !used
-	doMaint := !s.maintOn.Equal(today) && sinceMidnight(now) >= maintFrom && !now.Before(s.maintRetry)
-	clean := !s.cleanedOn.Equal(today)
-	if clean {
-		s.cleanedOn = today
-	}
 	s.mu.Unlock()
-
 	if used {
 		s.refreshPrices(ctx)
 	}
 	s.mu.Lock()
 	// Antes de su hora solo si ya se sabe que están: no se va a la base a mirar.
-	doPrice := used && !s.priceDone.Equal(tomorrow) && (s.known[tomorrow] || sinceMidnight(now) >= tomorrowFrom)
+	notify := used && !s.priceDone.Equal(tomorrow) && (s.known[tomorrow] || sinceMidnight(now) >= tomorrowFrom)
 	s.mu.Unlock()
-	if doPrice && s.have(ctx, tomorrow) {
+	if notify && s.have(ctx, tomorrow) {
 		if err := s.checkPriceNotices(ctx, tomorrow); err != nil {
-			s.log.Warn("casa: avisos del precio", "err", err)
-		} else {
-			s.mu.Lock()
-			s.priceDone = tomorrow
-			s.mu.Unlock()
+			return err
 		}
-	}
-	if doMaint {
-		n, err := s.checkTasks(ctx)
 		s.mu.Lock()
-		if err != nil {
-			s.maintRetry = now.Add(maintGap)
-		} else {
-			s.maintOn = today
-		}
+		s.priceDone = tomorrow
 		s.mu.Unlock()
-		if err != nil {
-			s.log.Warn("casa: avisos del mantenimiento", "err", err)
-		} else if n > 0 {
-			s.log.Info("casa: mantenimiento", "avisos", n)
-		}
 	}
-	if clean {
-		if err := s.store.prunePrices(ctx, today.Add(-keepPrices)); err != nil {
-			s.log.Warn("casa: borrar precios viejos", "err", err)
-		}
-		if err := s.store.pruneReadings(ctx, today.AddDate(-keepReadings, 0, 0)); err != nil {
-			s.log.Warn("casa: borrar lecturas viejas", "err", err)
-		}
+	s.prices.At(s.nextPrices(s.clock()))
+	return nil
+}
+
+func (s *service) maintRound(ctx context.Context) error {
+	n, err := s.checkTasks(ctx)
+	if n > 0 {
+		s.log.Info("casa: mantenimiento", "avisos", n)
 	}
+	return err
+}
+
+func (s *service) clean(ctx context.Context) error {
+	today := fmtes.Day(s.clock())
+	return errors.Join(s.store.prunePrices(ctx, today.Add(-keepPrices)),
+		s.store.pruneReadings(ctx, today.AddDate(-keepReadings, 0, 0)))
 }

@@ -4,6 +4,8 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Gráficas en SVG hechas en el servidor (como en Cartera y Entreno): la
@@ -155,7 +157,7 @@ func usageChart(m meterView, today time.Time) *barChart {
 	} else if hi < 10 {
 		dec = 2
 	}
-	_, ticks, y := yScale(hi, func(v float64) string { return trimNum(v, dec) })
+	_, ticks, y := yScale(hi, func(v float64) string { return fmtes.Trim(v, dec) })
 	c.YTicks = ticks
 	w := float64(c.X1 - c.X0)
 	xOf := func(t time.Time) float64 {
@@ -168,7 +170,7 @@ func usageChart(m meterView, today time.Time) *barChart {
 		x0, x1 := xOf(p.From), xOf(p.To)
 		top := y(p.PerDay)
 		c.Bars = append(c.Bars, chartBar{X: fx1(x0 + 0.6), Y: fx1(top), W: fx1(math.Max(x1-x0-1.2, 1.5)), H: fx1(math.Max(float64(c.Base)-top, 1)),
-			Class: "use", Title: shortDate(p.From, today) + " – " + shortDate(p.To, today) + ": " + trimNum(p.PerDay, dec) + " " + m.Unit + " al día"})
+			Class: "use", Title: fmtes.ShortDate(p.From, today) + " – " + fmtes.ShortDate(p.To, today) + ": " + fmtes.Trim(p.PerDay, dec) + " " + m.Unit + " al día"})
 	}
 	// Marcas en el día 1 de cada mes, como mucho 6.
 	var monthsIn []time.Time
@@ -178,11 +180,11 @@ func usageChart(m meterView, today time.Time) *barChart {
 	step := max(1, (len(monthsIn)+5)/6)
 	for i := 0; i < len(monthsIn); i += step {
 		d := monthsIn[i]
-		c.XTicks = append(c.XTicks, chartTick{X: fx1(xOf(d)), Y: strconv.Itoa(chartH - 10), Label: months[d.Month()-1][:3], Anchor: "middle"})
+		c.XTicks = append(c.XTicks, chartTick{X: fx1(xOf(d)), Y: strconv.Itoa(chartH - 10), Label: fmtes.MonthShort(d), Anchor: "middle"})
 	}
 	if len(c.XTicks) == 0 {
-		c.XTicks = []chartTick{{X: fx1(xOf(start)), Y: strconv.Itoa(chartH - 10), Label: shortDate(start, today), Anchor: "start"},
-			{X: fx1(xOf(end)), Y: strconv.Itoa(chartH - 10), Label: shortDate(end, today), Anchor: "end"}}
+		c.XTicks = []chartTick{{X: fx1(xOf(start)), Y: strconv.Itoa(chartH - 10), Label: fmtes.ShortDate(start, today), Anchor: "start"},
+			{X: fx1(xOf(end)), Y: strconv.Itoa(chartH - 10), Label: fmtes.ShortDate(end, today), Anchor: "end"}}
 	}
 	return c
 }

@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/netguard"
 )
 
 func TestParseFixture(t *testing.T) {
@@ -157,10 +161,10 @@ func TestPriceNotice(t *testing.T) {
 }
 
 func TestREEClient(t *testing.T) {
-	c := &clock{t: testNow()}
+	c := apptest.NewClock(testNow())
 	f := newFakeREE(t)
-	r := newREE(f.URL, true)
-	r.now = c.now
+	r := newREE(f.URL, f.Listener.Addr().String())
+	r.now = c.Now
 	ctx := context.Background()
 
 	days, err := r.fetch(ctx, day0("2026-11-09"), day0("2026-11-10"))
@@ -179,54 +183,36 @@ func TestREEClient(t *testing.T) {
 	if _, err := r.fetch(ctx, day0("2026-11-09"), day0("2026-11-09")); !errors.Is(err, errSourceWait) || f.count() != n+1 {
 		t.Fatal("tras un error se vuelve a pedir enseguida")
 	}
-	if st := r.status(); st.Err != "error 502" || st.Until.Sub(c.now()) != 2*time.Minute {
+	if st := r.status(); st.Err != "error 502" || st.Until.Sub(c.Now()) != 2*time.Minute {
 		t.Fatalf("estado: %+v", st)
 	}
-	c.add(3 * time.Minute)
+	c.Add(3 * time.Minute)
 	if _, err := r.fetch(ctx, day0("2026-11-09"), day0("2026-11-09")); err != nil || r.status().Err != "" {
 		t.Fatalf("pasada la espera: %v", err)
 	}
 
 	// En producción: solo HTTPS a REE y nunca a la red local.
-	p := newREE(defaultREE, false)
-	for _, raw := range []string{"https://apidatos.ree.es/x", "https://sub.apidatos.ree.es/x"} {
-		u, _ := url.Parse(raw)
-		if !p.allowed(u) {
-			t.Errorf("no deja %s", raw)
+	p := newREE(defaultREE)
+	for raw, want := range map[string]error{"http://apidatos.ree.es/x": netguard.ErrURL, "https://apidatos.ree.es.malo.com/x": netguard.ErrHost,
+		"https://example.com/": netguard.ErrHost, f.URL: netguard.ErrURL, "https://127.0.0.1/": netguard.ErrBlocked, "https://100.100.1.1/": netguard.ErrBlocked} {
+		if _, err := p.http.Get(raw); !errors.Is(netguard.Reason(err), want) {
+			t.Errorf("%s: %v", raw, err)
 		}
-	}
-	for _, raw := range []string{"http://apidatos.ree.es/x", "https://apidatos.ree.es.malo.com/x", "https://example.com/", "file:///etc/passwd"} {
-		u, _ := url.Parse(raw)
-		if p.allowed(u) {
-			t.Errorf("deja %s", raw)
-		}
-	}
-	for _, a := range []string{"127.0.0.1:443", "10.0.0.2:443", "192.168.1.1:443", "100.100.1.1:443", "[::1]:443", "169.254.0.1:443"} {
-		if dialCheck(a) == nil {
-			t.Errorf("se conectaría a %s", a)
-		}
-	}
-	if dialCheck("195.0.0.1:443") != nil {
-		t.Error("no deja una dirección pública")
-	}
-	bad := newREE("http://127.0.0.1:1", false)
-	if _, err := bad.fetch(ctx, day0("2026-11-09"), day0("2026-11-09")); err == nil || !strings.Contains(err.Error(), "no permitido") {
-		t.Fatalf("por HTTP: %v", err)
 	}
 }
 
 func TestMaintenanceRules(t *testing.T) {
-	if d := addMonths(day0("2026-01-31"), 1); isoDay(d) != "2026-02-28" {
-		t.Fatalf("31 de enero más un mes: %s", isoDay(d))
+	if d := addMonths(day0("2026-01-31"), 1); fmtes.ISODay(d) != "2026-02-28" {
+		t.Fatalf("31 de enero más un mes: %s", fmtes.ISODay(d))
 	}
-	if d := addMonths(day0("2027-12-15"), 3); isoDay(d) != "2028-03-15" {
-		t.Fatalf("cambio de año: %s", isoDay(d))
+	if d := addMonths(day0("2027-12-15"), 3); fmtes.ISODay(d) != "2028-03-15" {
+		t.Fatalf("cambio de año: %s", fmtes.ISODay(d))
 	}
-	if d := (taskData{Every: 1, Unit: unitYears}).next(day0("2028-02-29")); isoDay(d) != "2029-02-28" {
-		t.Fatalf("29 de febrero más un año: %s", isoDay(d))
+	if d := (taskData{Every: 1, Unit: unitYears}).next(day0("2028-02-29")); fmtes.ISODay(d) != "2029-02-28" {
+		t.Fatalf("29 de febrero más un año: %s", fmtes.ISODay(d))
 	}
-	if d := (taskData{Every: 2, Unit: unitWeeks}).next(day0("2026-11-09")); isoDay(d) != "2026-11-23" {
-		t.Fatalf("dos semanas: %s", isoDay(d))
+	if d := (taskData{Every: 2, Unit: unitWeeks}).next(day0("2026-11-09")); fmtes.ISODay(d) != "2026-11-23" {
+		t.Fatalf("dos semanas: %s", fmtes.ISODay(d))
 	}
 	for _, c := range []struct {
 		t    taskData
@@ -254,7 +240,7 @@ func TestMaintenanceRules(t *testing.T) {
 		{mk("2026-11-30", 1, unitYears), stOK, 21},
 	} {
 		if st, n := c.t.state(today); st != c.state || n != c.days {
-			t.Errorf("%s cada %d %s: %s %d", isoDay(c.t.Due), c.t.Every, c.t.Unit, st, n)
+			t.Errorf("%s cada %d %s: %s %d", fmtes.ISODay(c.t.Due), c.t.Every, c.t.Unit, st, n)
 		}
 	}
 
@@ -267,12 +253,12 @@ func TestMaintenanceRules(t *testing.T) {
 		{Name: "x", Every: 3, Unit: unitMonths, Last: day0("2026-12-01")},
 		{Name: "x", Every: 3, Unit: unitMonths, Due: day0("1900-01-01")},
 	} {
-		if _, err := s.buildTask(in, nil); !isInput(err) {
+		if _, err := s.buildTask(in, nil); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", in, err)
 		}
 	}
 	tk, err := s.buildTask(taskInput{Name: "Filtros", Every: 3, Unit: unitMonths, Last: day0("2026-09-01")}, nil)
-	if err != nil || isoDay(tk.Due) != "2026-12-01" || len(tk.Done) != 1 || !tk.Notified.IsZero() {
+	if err != nil || fmtes.ISODay(tk.Due) != "2026-12-01" || len(tk.Done) != 1 || !tk.Notified.IsZero() {
 		t.Fatalf("con la última vez: %+v %v", tk, err)
 	}
 	tk, _ = s.buildTask(taskInput{Name: "Caldera", Every: 1, Unit: unitYears}, nil)
@@ -326,18 +312,5 @@ func TestConsumption(t *testing.T) {
 	}
 	if g := meterOf(list, meterGas, "m³", today); len(g.Readings) != 0 || usageChart(g, today) != nil {
 		t.Fatal("gas sin lecturas")
-	}
-}
-
-func TestParseNum(t *testing.T) {
-	for in, want := range map[string]float64{"12345": 12345, "12.345": 12345, "1.234,5": 1234.5, "1234.5": 1234.5, "0,75": 0.75, "12 345,6": 12345.6, "0.125": 0.125, "1.234.567": 1234567} {
-		if got, err := parseNum(in); err != nil || !near(got, want) {
-			t.Errorf("%q: %v %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"", "abc", "1,2,3", "NaN"} {
-		if _, err := parseNum(in); err == nil {
-			t.Errorf("acepta %q", in)
-		}
 	}
 }
