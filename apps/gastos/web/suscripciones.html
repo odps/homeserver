@@ -20,7 +20,7 @@
       <span class="row-side2 tnum muted">{{euros .Monthly}}/mes</span>
     </a>
     <form class="row-actions" method="post" action="{{$.Base}}/suscripcion/{{.ID}}/cobro">
-      <button class="btn small{{if or .Late .Due}} primary{{end}}" aria-label="Registrar el cobro de {{.Name}}">Registrar cobro</button>
+      <button class="btn small{{if or .Late .Due}} primary{{end}}" aria-label="Registrar cobro de {{.Name}}">Registrar cobro</button>
     </form>
   </li>
   {{end}}
