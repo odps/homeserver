@@ -45,15 +45,13 @@ func setup(env *app.Env) error {
 
 Cada proceso inicializa los paquetes de todas las apps, así que lo que cueste uno se paga unas quince veces en el móvil.
 
-- Plantillas, tablas grandes, datos embebidos que hay que leer y grupos de expresiones regulares: con `sync.OnceValue`, y se usan llamando a la función.
+- Tablas grandes, datos embebidos que hay que leer y grupos de expresiones regulares: con `sync.OnceValue`, y se usan llamando a la función.
 
 ```go
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").ParseFS(webFS, "web/*.html"))
-})
+var catalog = sync.OnceValue(func() []food { return parse(catalogCSV) })
 ```
 
-- Las plantillas se piden una vez en `routes` (`pages()`): si están mal, la app no arranca y el updater vuelve a la versión anterior, en vez de fallar al abrir la página.
+- Las plantillas las lee `httpx.New`, en `setup`: si están mal, la app no arranca y el updater vuelve a la versión anterior, en vez de fallar al abrir la página.
 - Prohibido: `func init()`, leer ficheros o variables de entorno, la red, goroutines, y registrar algo para todo el proceso (`flag`, `expvar`, `http.DefaultServeMux`, drivers de `database/sql`, tipos MIME). La hora de Madrid es `hora.Madrid` (`platform/hora`).
 - Los formatos de `image` también son de todo el proceso: `image.Decode` abre los que importe cualquier app. Antes de llamarlo, mira por los primeros bytes que sea uno de los tuyos (`http.DetectContentType`).
 - Vale lo pequeño: constantes, errores, mapas cortos y alguna expresión regular suelta. El límite, 48 KB y 500 reservas por paquete, está en `cmd/hs/init_test.go`; `go test ./cmd/hs -run InitIsCheap -v` dice lo que gasta cada uno.

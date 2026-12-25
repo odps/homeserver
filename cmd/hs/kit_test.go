@@ -21,7 +21,7 @@ import (
 
 // ownGuards son las apps que aún llevan su copia de lo que hace platform/netguard. Solo
 // puede menguar: al pasar una, se quita.
-var ownGuards = []string{"agenda", "asistente", "cartera", "casa", "coche", "entreno", "leer", "libros", "noticias", "series"}
+var ownGuards = []string{"asistente"}
 
 func TestKitRules(t *testing.T) {
 	onKit := 0
