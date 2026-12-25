@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"net/url"
@@ -186,6 +187,16 @@ func TestPosterLimits(t *testing.T) {
 		}
 		return b.Bytes()
 	}
+	// En hs, image abre también los formatos de las demás apps, como aquí el GIF de este
+	// test; un cartel, solo los dos de siempre.
+	var otro bytes.Buffer
+	if err := gif.Encode(&otro, image.NewPaletted(image.Rect(0, 0, 1, 1), color.Palette{color.Black}), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodePoster(otro.Bytes()); !errors.Is(err, errSourceBad) {
+		t.Fatalf("abre un GIF: %v", err)
+	}
+
 	bomb := mk(6000, 5000)
 	if len(bomb) > 64<<10 {
 		t.Fatalf("la imagen de prueba ocupa %d bytes", len(bomb))

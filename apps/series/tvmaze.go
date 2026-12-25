@@ -537,8 +537,14 @@ func (t *tvmaze) poster(ctx context.Context, raw string) ([]byte, error) {
 // grandes juntas podrían dejar sin memoria al móvil.
 var decoding sync.Mutex
 
-// decodePoster abre un cartel y lo reduce, si sus dimensiones son razonables.
+// decodePoster abre un cartel y lo reduce, si sus dimensiones son razonables. Mira qué es
+// antes de dárselo a image: en hs, image abre también los formatos de las demás apps.
 func decodePoster(b []byte) (image.Image, error) {
+	switch http.DetectContentType(b) {
+	case "image/jpeg", "image/png":
+	default:
+		return nil, errSourceBad
+	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {
 		return nil, errSourceBad
