@@ -78,6 +78,8 @@ El panel dice «El updater no da señales» o «El updater falla en todas las vu
    ~/srv/releases/<otra>/bin/updater volver <otra> updater roto
    ```
 
+   Si el que estaba activo era anterior a esta orden, sigue en marcha aunque ya no sea el suyo: `sv restart $PREFIX/var/service/homeserver-updater`.
+
 3. Las versiones anteriores a `updater volver` no conocen esa orden y **se quedarían en marcha como un segundo updater**: no las lances así. Si la única otra que hay es de esas, cambia el enlace a mano y reinicia todo. Este camino no se ha ensayado:
 
    ```
