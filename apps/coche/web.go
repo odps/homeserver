@@ -259,16 +259,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -553,7 +543,7 @@ func (w *web) vehiclesPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) vehicleNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readVehicle(r)
@@ -602,7 +592,7 @@ func (w *web) vehicleEditPage(rw http.ResponseWriter, r *http.Request, who app.I
 
 func (w *web) vehicleEditPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	st, ok := w.loadPath(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readVehicle(r)
@@ -630,7 +620,7 @@ func (w *web) vehicleDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -736,7 +726,7 @@ func readRefuel(r *http.Request, unit string) (*refuelForm, refuelInput, error) 
 
 func (w *web) refuelNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	st, ok := w.loadPath(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readRefuel(r, st.Vehicle.unit())
@@ -804,7 +794,7 @@ func (w *web) refuelPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 func (w *web) refuelPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	x, st, ok := w.ownedRefuel(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readRefuel(r, st.Vehicle.unit())
@@ -828,7 +818,7 @@ func (w *web) refuelPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 func (w *web) refuelDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	x, st, ok := w.ownedRefuel(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -899,7 +889,7 @@ func (w *web) tasksPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	st, ok := w.loadPath(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readTask(r)
@@ -999,7 +989,7 @@ func (w *web) taskPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 func (w *web) taskPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ts, st, ok := w.ownedTask(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readTask(r)
@@ -1023,7 +1013,7 @@ func (w *web) taskPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 func (w *web) taskDonePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ts, st, ok := w.ownedTask(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -1072,7 +1062,7 @@ func (w *web) taskDonePost(rw http.ResponseWriter, r *http.Request, who app.Iden
 
 func (w *web) taskDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ts, st, ok := w.ownedTask(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -1164,7 +1154,7 @@ func (w *web) expensesPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 
 func (w *web) expenseNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	st, ok := w.loadPath(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readExpense(r)
@@ -1230,7 +1220,7 @@ func (w *web) expensePage(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) expensePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	e, st, ok := w.ownedExpense(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readExpense(r)
@@ -1254,7 +1244,7 @@ func (w *web) expensePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) expenseDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	e, st, ok := w.ownedExpense(rw, r, who)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -1333,7 +1323,7 @@ func (w *web) gasPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 func (w *web) gasPrefsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	err := w.svc.setPrefs(r.Context(), who.User, r.PostForm.Get("carburante"), r.PostForm.Get("resumen") == "1")
@@ -1349,7 +1339,7 @@ func (w *web) gasPrefsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) gasSearchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	q := textx.Clip(r.PostForm.Get("q"), 60)
@@ -1366,7 +1356,7 @@ func (w *web) gasSearchPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 }
 
 func (w *web) gasMunicipioPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	id, err := strconv.Atoi(r.PostForm.Get("municipio"))

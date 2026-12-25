@@ -182,16 +182,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -371,7 +361,7 @@ func readTask(r *http.Request) (*taskForm, taskInput, error) {
 }
 
 func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	tf, in, err := readTask(r)
@@ -391,7 +381,7 @@ func (w *web) taskNewPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 }
 
 func (w *web) templatePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	t, existed, err := w.svc.addTemplate(r.Context(), who.User, r.PostForm.Get("clave"))
@@ -446,7 +436,7 @@ func (w *web) taskPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	tf, in, err := readTask(r)
@@ -471,7 +461,7 @@ func (w *web) taskDonePost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	day, err := optDay(r.PostForm.Get("fecha"))
@@ -501,7 +491,7 @@ func (w *web) taskDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -608,7 +598,7 @@ func (w *web) readingsPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) readingNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -645,7 +635,7 @@ func (w *web) readingDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	err := w.svc.store.deleteReading(r.Context(), who.User, id)
@@ -683,7 +673,7 @@ func (w *web) settingsPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 var gasUnits = []string{"m³", "kWh"}
 
 func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm

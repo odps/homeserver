@@ -127,16 +127,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -263,7 +253,7 @@ func suggViews(running, usual []suggestion) ([]suggView, []suggView) {
 }
 
 func (w *web) addPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	var res []addResult
@@ -294,7 +284,7 @@ func (w *web) addPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 // markPost tacha o destacha sin JavaScript. hecho dice el estado final, así
 // que repetirlo no cambia nada.
 func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
@@ -328,7 +318,7 @@ func (w *web) finishPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 // clearPost vacía la lista; sin «confirmar» primero lo pregunta.
 func (w *web) clearPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
@@ -397,7 +387,7 @@ func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.NotFound(rw, r)
 		return
 	}
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -461,7 +451,7 @@ func (w *web) sectionsPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) sectionsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	order, err := w.svc.store.order(r.Context(), who.User)

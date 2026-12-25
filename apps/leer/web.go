@@ -168,16 +168,6 @@ func badRequest(rw http.ResponseWriter) {
 	http.Error(rw, "Petición no válida.", http.StatusBadRequest)
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		badRequest(rw)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -296,7 +286,7 @@ func (w *web) listPage(list string) func(http.ResponseWriter, *http.Request, app
 // searchPost busca por palabras o filtra por una etiqueta dentro de una
 // lista.
 func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	q := oneLine(r.PostForm.Get("q"), 200)
@@ -320,7 +310,7 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 func (w *web) savePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	raw, tags := r.PostForm.Get("url"), r.PostForm.Get("etiquetas")
@@ -428,7 +418,7 @@ func (w *web) articlePage(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -461,7 +451,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 func (w *web) tagsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -503,7 +493,7 @@ func (w *web) retryPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -541,7 +531,7 @@ func (w *web) prefsPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	p := prefs{Size: r.PostForm.Get("tamano"), Summary: r.PostForm.Get("resumen") == "1", Weekly: r.PostForm.Get("semanal") == "1"}
@@ -558,7 +548,7 @@ func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 // sizePost cambia solo el tamaño de letra, desde el propio lector.
 func (w *web) sizePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	size := r.PostForm.Get("tamano")

@@ -238,16 +238,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -447,7 +437,7 @@ func (w *web) showsPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	v, err := w.svc.load(r.Context(), who.User)
@@ -485,7 +475,7 @@ func sourceDown(err error) bool {
 }
 
 func (w *web) followPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	tvID, _ := strconv.ParseInt(r.PostForm.Get("tvmaze"), 10, 64)
@@ -634,7 +624,7 @@ func (w *web) showPageGet(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) showPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -681,7 +671,7 @@ func parseAction(s string) (mode string, epID int64, season int, on bool, ok boo
 
 func (w *web) watchedPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -737,7 +727,7 @@ func (w *web) seasonOf(r *http.Request, who app.Identity, id, epID int64) (int, 
 
 func (w *web) showDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -873,7 +863,7 @@ func readItem(r *http.Request) (itemForm, itemInput, error) {
 
 func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-		if !form(rw, r) {
+		if !httpx.Form(rw, r, maxForm) {
 			return
 		}
 		fm, in, err := readItem(r)
@@ -961,7 +951,7 @@ func (w *web) itemPage(kind string) func(http.ResponseWriter, *http.Request, app
 func (w *web) itemPost(kind string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		it, ok := w.ownItem(rw, r, who, kind)
-		if !ok || !form(rw, r) {
+		if !ok || !httpx.Form(rw, r, maxForm) {
 			return
 		}
 		fm, in, err := readItem(r)
@@ -988,7 +978,7 @@ func (w *web) itemPost(kind string) func(http.ResponseWriter, *http.Request, app
 func (w *web) itemDelete(kind string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		it, ok := w.ownItem(rw, r, who, kind)
-		if !ok || !form(rw, r) {
+		if !ok || !httpx.Form(rw, r, maxForm) {
 			return
 		}
 		p := "/" + kindPath(kind) + "/" + idStr(it.ID)

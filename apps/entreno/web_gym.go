@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/httpx"
 	"homeserver/platform/ui"
 )
 
@@ -342,9 +343,7 @@ func formSet(r *http.Request) (setInput, bool) {
 
 // gymSetPost es la serie desde el formulario (sin JavaScript).
 func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxSetBody)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, maxSetBody) {
 		return
 	}
 	to := "/gimnasio"

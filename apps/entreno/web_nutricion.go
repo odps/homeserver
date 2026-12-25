@@ -441,16 +441,6 @@ func userMsg(err error) (string, bool) {
 	return sentence(err), true
 }
 
-// readForm lee un formulario pequeño.
-func readForm(rw http.ResponseWriter, r *http.Request, limit int64) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, limit)
-	if r.ParseForm() != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func formGet(r *http.Request, k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
 
 // postDay es el momento en que se apunta: hoy, ahora; otro día, a mediodía.
@@ -491,7 +481,7 @@ func (w *web) nutriDone(rw http.ResponseWriter, r *http.Request, op string, err 
 
 // nutriLogPost apunta un texto («200 g de arroz, 2 huevos»).
 func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 32<<10) {
+	if !httpx.Form(rw, r, 32<<10) {
 		return
 	}
 	at, ok := w.postDay(rw, r)
@@ -549,7 +539,7 @@ func (w *web) quickGeneric(ctx context.Context, owner string, g genericFood, amo
 // nutriQuickPost apunta un frecuente con un toque. Los valores se vuelven a
 // calcular aquí: del formulario solo vale qué es y cuánto.
 func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 32<<10) {
+	if !httpx.Form(rw, r, 32<<10) {
 		return
 	}
 	at, ok := w.postDay(rw, r)
@@ -625,7 +615,7 @@ func (w *web) nutriDelete(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 // nutriSaveMeal guarda una comida de un día como habitual.
 func (w *web) nutriSaveMeal(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 8<<10) {
+	if !httpx.Form(rw, r, 8<<10) {
 		return
 	}
 	day, ok := w.nutriDay(formGet(r, "dia"))
@@ -651,7 +641,7 @@ func (w *web) nutriSaveMeal(rw http.ResponseWriter, r *http.Request, who app.Ide
 
 // nutriCopy copia a hoy una comida de otro día (o el día entero).
 func (w *web) nutriCopy(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 4<<10) {
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	from, ok := w.nutriDay(formGet(r, "desde"))
@@ -812,7 +802,7 @@ func (w *web) renderSearch(rw http.ResponseWriter, r *http.Request, who app.Iden
 // foodAddPost apunta un resultado de la búsqueda: un habitual (en su
 // unidad) o uno de la tabla (g, ml o unidades).
 func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 8<<10) {
+	if !httpx.Form(rw, r, 8<<10) {
 		return
 	}
 	at, ok := w.postDay(rw, r)
@@ -862,7 +852,7 @@ func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 // genericSavePost guarda un alimento de la tabla como habitual (si ya lo
 // estaba, lleva al que hay).
 func (w *web) genericSavePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 4<<10) {
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	key := formGet(r, "generico")
@@ -983,7 +973,7 @@ func (w *web) offProductFor(ctx context.Context, code string) (offProduct, error
 // offAddPost apunta un producto: si ya es un habitual, como habitual; si
 // no, con sus valores por 100 g (sin guardarlo).
 func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 4<<10) {
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	at, ok := w.postDay(rw, r)
@@ -1037,7 +1027,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 func (w *web) offSavePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 4<<10) {
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	code := formGet(r, "codigo")
@@ -1159,7 +1149,7 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 		}
 		f = old
 	}
-	if !readForm(rw, r, 8<<10) {
+	if !httpx.Form(rw, r, 8<<10) {
 		return
 	}
 	ff := &foodForm{ID: f.ID, New: f.ID == 0, Name: formGet(r, "nombre"), Base: formGet(r, "base"), Unit: formGet(r, "unidad"),
@@ -1275,7 +1265,7 @@ func (w *web) renderGoals(rw http.ResponseWriter, r *http.Request, who app.Ident
 }
 
 func (w *web) goalsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !readForm(rw, r, 4<<10) {
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	f := &goalsForm{Kcal: formGet(r, "kcal"), Prot: formGet(r, "proteina"), Carb: formGet(r, "hidratos"), Fat: formGet(r, "grasa")}

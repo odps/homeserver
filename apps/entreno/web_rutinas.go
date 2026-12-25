@@ -188,9 +188,7 @@ func (w *web) fillSuggestions(r *http.Request, who app.Identity, d *pageData) er
 // igual) y guarda la n o todas.
 func (w *web) detectSave(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	r.Body = http.MaxBytesReader(rw, r.Body, 4<<10)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	list, err := w.svc.detectRoutines(ctx, who.User, w.now())
@@ -320,9 +318,7 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 			return
 		}
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, 64<<10)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "El formulario es demasiado grande.", http.StatusRequestEntityTooLarge)
+	if !httpx.Form(rw, r, 64<<10) {
 		return
 	}
 	custom, err := w.svc.store.customNames(ctx, who.User)

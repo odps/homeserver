@@ -190,7 +190,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Formulario demasiado grande.
-	if code, _, _ := e.post("/guardar", "ana", url.Values{"url": {strings.Repeat("a", maxForm)}}); code != http.StatusBadRequest {
+	if code, _, _ := e.post("/guardar", "ana", url.Values{"url": {strings.Repeat("a", maxForm)}}); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("formulario grande: %d", code)
 	}
 }

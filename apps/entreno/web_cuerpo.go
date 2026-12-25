@@ -260,9 +260,7 @@ func (w *web) renderBody(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 // weightPost apunta el peso de un día (lo demás de ese día se queda).
 func (w *web) weightPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	r.Body = http.MaxBytesReader(rw, r.Body, 8<<10)
-	if r.ParseForm() != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, 8<<10) {
 		return
 	}
 	wf := weightForm{Date: strings.TrimSpace(r.PostForm.Get("fecha")), Kg: strings.TrimSpace(r.PostForm.Get("peso"))}
@@ -330,9 +328,7 @@ func (w *web) bodyDayPage(rw http.ResponseWriter, r *http.Request, who app.Ident
 // vacío: se borra el día).
 func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	r.Body = http.MaxBytesReader(rw, r.Body, 16<<10)
-	if r.ParseForm() != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, 16<<10) {
 		return
 	}
 	day, err := w.dayFor(r.PostForm.Get("fecha"))
@@ -389,9 +385,7 @@ func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 }
 
 func (w *web) bodyDayDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	r.Body = http.MaxBytesReader(rw, r.Body, 4<<10)
-	if r.ParseForm() != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, 4<<10) {
 		return
 	}
 	f := r.PostForm.Get("fecha")

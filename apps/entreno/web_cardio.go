@@ -279,9 +279,7 @@ func (w *web) cardioFrom(f cardioForm) (cardioLog, string) {
 }
 
 func (w *web) cardioPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	r.Body = http.MaxBytesReader(rw, r.Body, 8<<10)
-	if r.ParseForm() != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, 8<<10) {
 		return
 	}
 	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }

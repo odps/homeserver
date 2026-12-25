@@ -235,16 +235,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -418,7 +408,7 @@ func (w *web) assetsPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	v, err := w.svc.load(r.Context(), who.User)
@@ -450,7 +440,7 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 func (w *web) addAssetPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -496,7 +486,7 @@ func (w *web) addAssetPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) addManualPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -740,7 +730,7 @@ func (w *web) renderAsset(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) assetPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -794,7 +784,7 @@ func (w *web) assetPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) assetDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -946,7 +936,7 @@ func readOp(r *http.Request) (*opForm, opInput, error) {
 }
 
 func (w *web) opNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	fm, in, err := readOp(r)
@@ -1022,7 +1012,7 @@ func (w *web) opPage(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 
 func (w *web) opPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -1059,7 +1049,7 @@ func (w *web) opPost(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 
 func (w *web) opDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -1112,7 +1102,7 @@ func (w *web) renderAlerts(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) alertNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -1172,7 +1162,7 @@ func alertBack(r *http.Request, ok string) string {
 
 func (w *web) alertDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -1191,7 +1181,7 @@ func (w *web) alertDelete(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) alertToggle(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -1250,7 +1240,7 @@ func (w *web) watchPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) watchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)

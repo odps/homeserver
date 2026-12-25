@@ -88,7 +88,7 @@ func (s *Site) Get(path string, h Handler) { s.mux.HandleFunc("GET "+path, s.pag
 // llevan ficheros van con HandleFunc y User, y su propio límite.
 func (s *Site) Post(path string, h Handler) {
 	s.mux.HandleFunc("POST "+path, s.page(func(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-		if err := readForm(rw, r); err != nil {
+		if err := readForm(rw, r, maxForm); err != nil {
 			return err
 		}
 		return h(rw, r, who)
@@ -242,9 +242,20 @@ func parseID(s string) int64 {
 	return id
 }
 
-// readForm lee un formulario pequeño.
-func readForm(rw http.ResponseWriter, r *http.Request) error {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
+// Form lee el formulario de una ruta que no es un Handler, de limit bytes como mucho. Si no
+// puede, ya ha respondido: 413 si no cabe y 400 si está mal.
+func Form(rw http.ResponseWriter, r *http.Request, limit int64) bool {
+	err := readForm(rw, r, limit)
+	if err != nil {
+		status := int(err.(statusError))
+		e := explain(status)
+		http.Error(rw, e.what+". "+e.text, status)
+	}
+	return err == nil
+}
+
+func readForm(rw http.ResponseWriter, r *http.Request, limit int64) error {
+	r.Body = http.MaxBytesReader(rw, r.Body, limit)
 	err := r.ParseForm()
 	var tooBig *http.MaxBytesError
 	switch {

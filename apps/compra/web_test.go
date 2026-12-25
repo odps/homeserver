@@ -252,7 +252,7 @@ func TestWebFlows(t *testing.T) {
 	if _, body = e.get(loc, "ana"); !strings.Contains(body, "No he entendido nada") {
 		t.Fatal("aviso de nada")
 	}
-	if code, _, _ = e.post("/anadir", "ana", url.Values{"texto": {strings.Repeat("leche ", 4000)}}); code != http.StatusBadRequest {
+	if code, _, _ = e.post("/anadir", "ana", url.Values{"texto": {strings.Repeat("leche ", 4000)}}); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("formulario enorme: %d", code)
 	}
 	list := e.items("ana")

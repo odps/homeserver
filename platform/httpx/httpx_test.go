@@ -147,6 +147,19 @@ func TestFormulario(t *testing.T) {
 	}
 }
 
+// TestForm: la que usan las apps que no usan Handler responde lo mismo.
+func TestForm(t *testing.T) {
+	c, w, _ := newClient(t)
+	w.site.HandleFunc("POST /suelto", func(rw http.ResponseWriter, r *http.Request) {
+		if Form(rw, r, 100) {
+			rw.Write([]byte("leído " + r.PostForm.Get("a")))
+		}
+	})
+	c.want(c.do("POST", "/suelto", "a=b"), 200, "leído b")
+	c.want(c.do("POST", "/suelto", "a="+strings.Repeat("a", 100)), 413, `<header class="bar">`, "Es demasiado grande", "pasa del tamaño que se admite")
+	c.want(c.do("POST", "/suelto", "a=%zz"), 400, `<header class="bar">`, "No se ha entendido")
+}
+
 func TestBorrar(t *testing.T) {
 	c, w, _ := newClient(t)
 	rec := c.do("POST", "/nota/3/borrar", "")

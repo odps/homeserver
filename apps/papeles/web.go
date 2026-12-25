@@ -526,9 +526,7 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		w.NotFound(rw, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "El formulario es demasiado largo.", http.StatusRequestEntityTooLarge)
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	p := r.PostForm
@@ -584,9 +582,7 @@ func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.NotFound(rw, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	_, err := w.svc.renewDoc(r.Context(), who.User, id, strings.TrimSpace(r.PostForm.Get("fecha")))

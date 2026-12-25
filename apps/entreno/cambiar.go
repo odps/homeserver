@@ -253,9 +253,7 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.NotFound(rw, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(rw, r.Body, maxMoveForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "El formulario es demasiado grande.", http.StatusRequestEntityTooLarge)
+	if !httpx.Form(rw, r, maxMoveForm) {
 		return
 	}
 	to := r.PostForm.Get("a")

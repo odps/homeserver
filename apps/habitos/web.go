@@ -221,16 +221,6 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	}
 }
 
-// form lee un formulario pequeño.
-func form(rw http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func pathID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id, err == nil && id > 0
@@ -369,7 +359,7 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 // markPost es pulsar un botón de un hábito: hecho, deshacer, sumar o fijar
 // la cantidad.
 func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f := r.PostForm
@@ -528,7 +518,7 @@ func (w *web) newHabitPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	f, in, err := readHabit(r)
@@ -583,7 +573,7 @@ func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) habitPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -608,7 +598,7 @@ func (w *web) habitPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) archivePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -630,7 +620,7 @@ func (w *web) archivePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 
 func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
-	if !ok || !form(rw, r) {
+	if !ok || !httpx.Form(rw, r, maxForm) {
 		if !ok {
 			w.NotFound(rw, r)
 		}
@@ -810,7 +800,7 @@ func readEntry(r *http.Request) (*entryForm, entryData, error) {
 }
 
 func (w *web) journalPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	day, err := fmtes.ParseDay(r.PostForm.Get("dia"))
@@ -842,7 +832,7 @@ func (w *web) journalPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 }
 
 func (w *web) journalDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	day, err := fmtes.ParseDay(r.PostForm.Get("dia"))
@@ -862,7 +852,7 @@ func (w *web) journalDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 }
 
 func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if !form(rw, r) {
+	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
 	d := settingsData{Nudge: r.PostForm.Get("aviso") == "1"}
