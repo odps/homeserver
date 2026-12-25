@@ -240,7 +240,7 @@ func TestDAV(t *testing.T) {
 	cal := mustCal(t, ics("BEGIN:VEVENT", "UID:movil-1", "DTSTAMP:20261101T000000Z", "SUMMARY:Pádel",
 		"DTSTART;TZID=Europe/Madrid:20261105T190000", "DTEND;TZID=Europe/Madrid:20261105T203000", "LOCATION:Club",
 		"RRULE:FREQ=WEEKLY", "END:VEVENT"))
-	obj, err := cc.PutCalendarObject(ctx, cals[0].Path+"movil-1.ics", cal)
+	obj, err := cc.PutCalendarObject(ctx, cals[0].Path+"movil-1.ics", cal, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestDAV(t *testing.T) {
 	card.SetValue(vcard.FieldFormattedName, "Lucía Pérez")
 	card.Add(vcard.FieldTelephone, &vcard.Field{Value: "+34 600 111 222", Params: vcard.Params{vcard.ParamType: {"cell"}}})
 	card.AddAddress(&vcard.Address{Field: &vcard.Field{Params: vcard.Params{}}, StreetAddress: "Gran Vía 1", Locality: "Madrid", PostalCode: "28013"})
-	if _, err := kc.PutAddressObject(ctx, books[0].Path+"c-1.vcf", card); err != nil {
+	if _, err := kc.PutAddressObject(ctx, books[0].Path+"c-1.vcf", card, nil); err != nil {
 		t.Fatal(err)
 	}
 	people, err := svc.contacts(ctx, "ana", "lucia", 10)

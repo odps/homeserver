@@ -294,8 +294,24 @@ func (b calBackend) QueryCalendarObjects(ctx context.Context, p string, q *calda
 	if err != nil {
 		return nil, err
 	}
-	out, err := caldav.Filter(q, all)
-	return out, b.d.httpErr(err)
+	return filterObjects(q, all), nil
+}
+
+// filterObjects es caldav.Filter, pero de uno en uno: la biblioteca no entiende
+// algunas fechas válidas (varios días en un mismo EXDATE o RDATE, periodos) y con
+// una sola así daría error el calendario entero. Lo que no sabe comparar se manda:
+// al móvil no le estorba un evento de más, y sí que le falte uno.
+func filterObjects(q *caldav.CalendarQuery, all []caldav.CalendarObject) []caldav.CalendarObject {
+	if q == nil {
+		return all
+	}
+	var out []caldav.CalendarObject
+	for i := range all {
+		if ok, err := caldav.Match(q.CompFilter, &all[i]); ok || err != nil {
+			out = append(out, all[i])
+		}
+	}
+	return out
 }
 
 func (b calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.Calendar, opts *caldav.PutCalendarObjectOptions) (*caldav.CalendarObject, error) {

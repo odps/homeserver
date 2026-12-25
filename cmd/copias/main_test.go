@@ -1,5 +1,7 @@
 package main
 
+//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
+
 import (
 	"errors"
 	"os"
