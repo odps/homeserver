@@ -14,7 +14,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
+	"homeserver/platform/statefile"
 )
 
 // Archivos de los documentos: escaneos, fotos y PDF. Son lo más delicado de
@@ -39,19 +41,15 @@ const (
 	typeJPEG = "image/jpeg"
 )
 
-// fileErr es un error del archivo que se puede enseñar tal cual.
-type fileErr string
-
-func (e fileErr) Error() string { return string(e) }
-
+// Lo que puede leer la persona de un archivo que no vale.
 var (
-	errNoFile    = fileErr("Elige un archivo.")
-	errTooBig    = fileErr("El archivo pasa de 15 MB.")
-	errTooBigAll = fileErr("Entre todos pasan de 20 MB: súbelos en varias veces.")
-	errFileType  = fileErr("Solo se admiten PDF y fotos en JPEG, PNG o WebP.")
-	errHEIC      = fileErr("Las fotos HEIC (las del iPhone) no se admiten: cámbialas a JPEG en Ajustes > Cámara > Formatos > «Más compatible», o sube una captura.")
-	errEmptyFile = fileErr("El archivo está vacío.")
-	errTooMany   = fileErr("Este documento ya tiene 10 archivos: borra alguno antes.")
+	errNoFile    = app.Bad("Elige un archivo.")
+	errTooBig    = app.Bad("El archivo pasa de 15 MB.")
+	errTooBigAll = app.Bad("Entre todos pasan de 20 MB: súbelos en varias veces.")
+	errFileType  = app.Bad("Solo se admiten PDF y fotos en JPEG, PNG o WebP.")
+	errHEIC      = app.Bad("Las fotos HEIC (las del iPhone) no se admiten: cámbialas a JPEG en Ajustes > Cámara > Formatos > «Más compatible», o sube una captura.")
+	errEmptyFile = app.Bad("El archivo está vacío.")
+	errTooMany   = app.Bad("Este documento ya tiene 10 archivos: borra alguno antes.")
 )
 
 // fileStore guarda el contenido cifrado en un directorio.
@@ -81,22 +79,7 @@ func fileContext(id int64, mini bool) string {
 }
 
 func (f *fileStore) write(id int64, mini bool, b []byte) error {
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(f.dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(f.box.Seal(fileContext(id, mini), b)); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), f.path(id, mini))
+	return statefile.Write(f.path(id, mini), f.box.Seal(fileContext(id, mini), b))
 }
 
 func (f *fileStore) read(id int64, mini bool) ([]byte, error) {
@@ -207,7 +190,7 @@ func (s *service) addFile(ctx context.Context, owner string, docID int64, name s
 		var one int
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM docs WHERE owner = $1 AND id = $2 FOR UPDATE`, owner, docID).Scan(&one); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return errNotFound
+				return app.ErrNotFound
 			}
 			return err
 		}
@@ -250,7 +233,7 @@ func (s *service) fileContent(ctx context.Context, owner string, id int64, mini 
 		return m, nil, err
 	}
 	if mini && !m.Mini {
-		return m, nil, errNotFound
+		return m, nil, app.ErrNotFound
 	}
 	b, err := s.files.read(id, mini)
 	return m, b, err
@@ -262,7 +245,7 @@ func (s *service) deleteFile(ctx context.Context, owner string, id int64) (int64
 	var docID int64
 	err := s.store.db.QueryRow(ctx, `DELETE FROM files WHERE owner = $1 AND id = $2 RETURNING doc_id`, owner, id).Scan(&docID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, errNotFound
+		return 0, app.ErrNotFound
 	}
 	if err != nil {
 		return 0, err

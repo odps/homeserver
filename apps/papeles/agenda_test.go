@@ -98,7 +98,8 @@ func TestExpiries(t *testing.T) {
 }
 
 func TestAgendaSync(t *testing.T) {
-	svc := newTestService(t)
+	e := newTestApp(t)
+	svc := e.svc
 	ctx := context.Background()
 	fa := newFakeAgenda(t)
 	svc.agenda = fa.client()
@@ -161,7 +162,6 @@ func TestAgendaSync(t *testing.T) {
 	fa.set(0, "")
 
 	// El botón de la web.
-	e := newWebEnvWith(t, svc)
 	if code, loc, _ := e.post("/agenda", "ana", url.Values{}); code != http.StatusSeeOther || loc != "/?ok=agenda" {
 		t.Fatalf("botón: %d %s", code, loc)
 	}

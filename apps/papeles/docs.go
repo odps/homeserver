@@ -1,17 +1,18 @@
 package papeles
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/hora"
+	"homeserver/platform/textx"
 )
 
 // Documentos: el modelo, los tipos con sus avisos por defecto, la validación,
@@ -20,8 +21,6 @@ import (
 // datos.
 
 var madrid = hora.Madrid
-
-const dateFmt = "2006-01-02"
 
 // Límites de los campos (en caracteres).
 const (
@@ -120,17 +119,12 @@ type doc struct {
 	Notes   string `json:"notas,omitempty"`
 }
 
-// docErr es un error de los datos que se puede enseñar tal cual.
-type docErr string
-
-func (e docErr) Error() string { return string(e) }
-
 // clean recorta los espacios y valida el documento. Los avisos quedan
 // ordenados de más a menos días y sin repetir.
 func (d *doc) clean() error {
 	d.Type = strings.TrimSpace(d.Type)
 	if _, ok := typeOf(d.Type); !ok {
-		return docErr("Elige el tipo de documento.")
+		return app.Bad("Elige el tipo de documento.")
 	}
 	d.Title = oneLine(d.Title)
 	d.Holder = oneLine(d.Holder)
@@ -139,17 +133,17 @@ func (d *doc) clean() error {
 	d.Notes = strings.TrimSpace(strings.ReplaceAll(d.Notes, "\r\n", "\n"))
 	switch {
 	case d.Title == "":
-		return docErr("Ponle un título (por ejemplo, «DNI de Ana»).")
+		return app.Bad("Ponle un título (por ejemplo, «DNI de Ana»).")
 	case utf8.RuneCountInString(d.Title) > maxTitle:
-		return docErr(fmt.Sprintf("El título pasa de %d caracteres.", maxTitle))
+		return app.Bad(fmt.Sprintf("El título pasa de %d caracteres.", maxTitle))
 	case utf8.RuneCountInString(d.Holder) > maxHolder:
-		return docErr(fmt.Sprintf("El titular pasa de %d caracteres.", maxHolder))
+		return app.Bad(fmt.Sprintf("El titular pasa de %d caracteres.", maxHolder))
 	case utf8.RuneCountInString(d.Number) > maxNumber:
-		return docErr(fmt.Sprintf("El número pasa de %d caracteres.", maxNumber))
+		return app.Bad(fmt.Sprintf("El número pasa de %d caracteres.", maxNumber))
 	case utf8.RuneCountInString(d.Issuer) > maxIssuer:
-		return docErr(fmt.Sprintf("El emisor pasa de %d caracteres.", maxIssuer))
+		return app.Bad(fmt.Sprintf("El emisor pasa de %d caracteres.", maxIssuer))
 	case utf8.RuneCountInString(d.Notes) > maxNotes:
-		return docErr(fmt.Sprintf("Las notas pasan de %d caracteres.", maxNotes))
+		return app.Bad(fmt.Sprintf("Las notas pasan de %d caracteres.", maxNotes))
 	}
 	issued, err := parseDate(d.Issued, "de emisión")
 	if err != nil {
@@ -160,36 +154,28 @@ func (d *doc) clean() error {
 		return err
 	}
 	if !issued.IsZero() && !expires.IsZero() && expires.Before(issued) {
-		return docErr("La caducidad no puede ser anterior a la emisión.")
+		return app.Bad("La caducidad no puede ser anterior a la emisión.")
 	}
 	if d.Months < 0 || d.Months > maxMonths {
-		return docErr(fmt.Sprintf("La renovación periódica va de 1 a %d meses.", maxMonths))
+		return app.Bad(fmt.Sprintf("La renovación periódica va de 1 a %d meses.", maxMonths))
 	}
 	if d.Amount != nil && (*d.Amount < 0 || *d.Amount > maxAmount) {
-		return docErr("El importe no es válido.")
+		return app.Bad("El importe no es válido.")
 	}
 	if len(d.Alerts) > maxAlerts {
-		return docErr(fmt.Sprintf("Como mucho %d avisos.", maxAlerts))
+		return app.Bad(fmt.Sprintf("Como mucho %d avisos.", maxAlerts))
 	}
 	for _, a := range d.Alerts {
 		if a < 1 || a > 365 {
-			return docErr("Cada aviso va de 1 a 365 días antes.")
+			return app.Bad("Cada aviso va de 1 a 365 días antes.")
 		}
 	}
 	d.Alerts = normAlerts(d.Alerts)
 	return nil
 }
 
-// oneLine quita los saltos de línea y los caracteres de control.
-func oneLine(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	return strings.Join(strings.Fields(s), " ")
-}
+// oneLine deja un campo en una línea, sin recortarlo: lo que pasa del tope se rechaza.
+func oneLine(s string) string { return textx.Line(s, len(s)) }
 
 func normAlerts(a []int) []int {
 	out := append([]int{}, a...)
@@ -204,9 +190,9 @@ func parseDate(s, what string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, nil
 	}
-	t, err := time.ParseInLocation(dateFmt, s, madrid)
+	t, err := time.ParseInLocation(time.DateOnly, s, madrid)
 	if err != nil || t.Year() < 1900 || t.Year() > 2200 {
-		return time.Time{}, docErr("La fecha " + what + " no es válida.")
+		return time.Time{}, app.Bad("La fecha " + what + " no es válida.")
 	}
 	return t, nil
 }
@@ -225,16 +211,16 @@ func parseAlerts(s, typ string) ([]int, error) {
 	for _, p := range parts {
 		n, err := strconv.Atoi(strings.TrimSuffix(p, "d"))
 		if err != nil {
-			return nil, docErr("Escribe los avisos como días separados por comas: 60, 30, 7.")
+			return nil, app.Bad("Escribe los avisos como días separados por comas: 60, 30, 7.")
 		}
 		out = append(out, n)
 	}
 	if len(out) > maxAlerts {
-		return nil, docErr(fmt.Sprintf("Como mucho %d avisos.", maxAlerts))
+		return nil, app.Bad(fmt.Sprintf("Como mucho %d avisos.", maxAlerts))
 	}
 	for _, n := range out {
 		if n < 1 || n > 365 {
-			return nil, docErr("Cada aviso va de 1 a 365 días antes.")
+			return nil, app.Bad("Cada aviso va de 1 a 365 días antes.")
 		}
 	}
 	return normAlerts(out), nil
@@ -251,25 +237,14 @@ func alertsText(a []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// parseAmount lee un importe en euros («45,50», «1.200», «1200.5»).
+// parseAmount lee un importe en euros («45,50», «1.200», «1200.5»). Vacío, ninguno.
 func parseAmount(s string) (*int64, error) {
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "€"))
-	s = strings.ReplaceAll(s, " ", "")
-	if s == "" {
+	if strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "€")) == "" {
 		return nil, nil
 	}
-	bad := docErr("El importe no es válido: escribe, por ejemplo, 45,50.")
-	// Con coma, la coma es el decimal y los puntos son miles. Sin coma, un
-	// punto seguido de tres cifras son miles; si no, decimales.
-	if strings.Contains(s, ",") {
-		s = strings.ReplaceAll(s, ".", "")
-		s = strings.Replace(s, ",", ".", 1)
-	} else if i := strings.LastIndex(s, "."); i >= 0 && len(s)-i-1 == 3 {
-		s = strings.ReplaceAll(s, ".", "")
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f < 0 || math.IsInf(f, 0) || math.IsNaN(f) || f*100 > maxAmount {
-		return nil, bad
+	f, err := fmtes.ParseMoney(s)
+	if err != nil || f < 0 || f*100 > maxAmount {
+		return nil, app.Bad("El importe no es válido: escribe, por ejemplo, 45,50.")
 	}
 	c := int64(math.Round(f * 100))
 	return &c, nil
@@ -277,19 +252,7 @@ func parseAmount(s string) (*int64, error) {
 
 // euros es «1.234,50 €» (sin céntimos si son cero).
 func euros(c int64) string {
-	whole, cents := c/100, c%100
-	s := strconv.FormatInt(whole, 10)
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte('.')
-		}
-		b.WriteRune(r)
-	}
-	if cents != 0 {
-		fmt.Fprintf(&b, ",%02d", cents)
-	}
-	return b.String() + " €"
+	return strings.TrimSuffix(fmtes.Num(float64(c)/100, 2), ",00") + " €"
 }
 
 // amountText es el importe para un campo del formulario («45,50»).
@@ -319,7 +282,7 @@ func (d doc) status(today time.Time) (string, int) {
 	if err != nil || exp.IsZero() {
 		return stNone, 0
 	}
-	days := daysBetween(today, exp)
+	days := fmtes.DaysBetween(fmtes.Day(today), fmtes.Day(exp))
 	switch {
 	case days < 0:
 		return stExpired, days
@@ -329,24 +292,7 @@ func (d doc) status(today time.Time) (string, int) {
 	return stValid, days
 }
 
-// daysBetween cuenta los días de calendario de a a b (en Madrid).
-func daysBetween(a, b time.Time) int {
-	a, b = a.In(madrid), b.In(madrid)
-	da := time.Date(a.Year(), a.Month(), a.Day(), 12, 0, 0, 0, time.UTC)
-	db := time.Date(b.Year(), b.Month(), b.Day(), 12, 0, 0, 0, time.UTC)
-	return int(math.Round(db.Sub(da).Hours() / 24))
-}
-
-// addMonths suma meses sin pasarse de mes: 31 de enero + 1 = 28 (o 29) de
-// febrero.
-func addMonths(t time.Time, n int) time.Time {
-	y, m, d := t.Date()
-	first := time.Date(y, m, 1, 0, 0, 0, 0, t.Location()).AddDate(0, n, 0)
-	last := first.AddDate(0, 1, -1).Day()
-	return time.Date(first.Year(), first.Month(), min(d, last), 0, 0, 0, 0, t.Location())
-}
-
-var errNoNewDate = docErr("Pon la fecha de caducidad nueva.")
+var errNoNewDate = app.Bad("Pon la fecha de caducidad nueva.")
 
 // renew da la caducidad nueva: la fecha indicada o, sin ella, la de ahora
 // más cada_meses.
@@ -357,9 +303,9 @@ func (d *doc) renew(newDate string) error {
 			return err
 		}
 		if iss, _ := parseDate(d.Issued, ""); !iss.IsZero() && t.Before(iss) {
-			return docErr("La caducidad no puede ser anterior a la emisión.")
+			return app.Bad("La caducidad no puede ser anterior a la emisión.")
 		}
-		d.Expires = t.Format(dateFmt)
+		d.Expires = t.Format(time.DateOnly)
 		return nil
 	}
 	if d.Months == 0 {
@@ -370,9 +316,9 @@ func (d *doc) renew(newDate string) error {
 		return err
 	}
 	if exp.IsZero() {
-		return docErr("No tiene fecha de caducidad: ponla al editar el documento.")
+		return app.Bad("No tiene fecha de caducidad: ponla al editar el documento.")
 	}
-	d.Expires = addMonths(exp, d.Months).Format(dateFmt)
+	d.Expires = fmtes.AddMonths(exp, d.Months, 0).Format(time.DateOnly)
 	return nil
 }
 
@@ -385,13 +331,13 @@ func (d doc) nextRenewal() string {
 	if err != nil || exp.IsZero() {
 		return ""
 	}
-	return addMonths(exp, d.Months).Format(dateFmt)
+	return fmtes.AddMonths(exp, d.Months, 0).Format(time.DateOnly)
 }
 
 // matches dice si el documento tiene todas las palabras de q (sin tildes ni
 // mayúsculas) en el título, el titular, el emisor o el tipo.
 func (d doc) matches(words []string) bool {
-	hay := fold(strings.Join([]string{d.Title, d.Holder, d.Issuer, typeLabel(d.Type), d.Type}, " "))
+	hay := textx.Fold(strings.Join([]string{d.Title, d.Holder, d.Issuer, typeLabel(d.Type), d.Type}, " "))
 	for _, w := range words {
 		if !strings.Contains(hay, w) {
 			return false
@@ -399,5 +345,3 @@ func (d doc) matches(words []string) bool {
 	}
 	return true
 }
-
-var errNotFound = errors.New("no existe")

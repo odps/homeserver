@@ -6,18 +6,17 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"io/fs"
 	"mime"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/seal"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/textx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor, sin JavaScript: el inicio (lo caducado,
@@ -27,33 +26,12 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"lines": func(s string) []string {
-			var out []string
-			for _, l := range strings.Split(s, "\n") {
-				if l = strings.TrimSpace(l); l != "" {
-					out = append(out, l)
-				}
-			}
-			return out
-		},
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 64 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /papeles detrás de la pasarela
-	Name    string
-	Title   string // de la página, antes de «Papeles»
-	Flash   string
-	Error   string
-	Today   string
+	ui.Page
+	Today string
 
 	// Inicio
 	Query   string
@@ -65,7 +43,6 @@ type pageData struct {
 	// Ficha
 	Doc         *docView
 	Files       []fileView
-	Confirm     bool      // pide confirmar el borrado del documento
 	ConfirmFile *fileView // pide confirmar el borrado de un archivo
 
 	// Formulario
@@ -149,56 +126,52 @@ func typeOpts() []typeOpt {
 }
 
 type web struct {
+	*httpx.Site
 	svc *service
 }
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.home))
-	mux.HandleFunc("GET /doc/nuevo", w.user(w.newDoc))
-	mux.HandleFunc("GET /doc/{id}", w.user(w.docPage))
-	mux.HandleFunc("GET /doc/{id}/editar", w.user(w.editDoc))
-	mux.HandleFunc("POST /doc/{id}", w.user(w.saveDoc))
-	mux.HandleFunc("POST /doc/{id}/borrar", w.user(w.deleteDoc))
-	mux.HandleFunc("POST /doc/{id}/renovar", w.user(w.renewDoc))
-	mux.HandleFunc("POST /doc/{id}/archivo", w.user(w.uploadFiles))
-	mux.HandleFunc("GET /archivo/{id}", w.user(w.serveFile(false)))
-	mux.HandleFunc("GET /archivo/{id}/mini", w.user(w.serveFile(true)))
-	mux.HandleFunc("POST /archivo/{id}/borrar", w.user(w.deleteFile))
-	mux.HandleFunc("POST /agenda", w.user(w.agendaPost))
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title: "Papeles", Accent: ui.Accent{Light: "#22568c", Dark: "#8db8f2"},
+		Foot: "Tus papeles, cifrados en tu servidor.", Web: webFS,
+		Funcs: template.FuncMap{"lines": lines}, Flashes: flashes, ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.home))
+	w.HandleFunc("GET /doc/nuevo", w.User(w.newDoc))
+	w.HandleFunc("GET /doc/{id}", w.User(w.docPage))
+	w.HandleFunc("GET /doc/{id}/editar", w.User(w.editDoc))
+	w.HandleFunc("POST /doc/{id}", w.User(w.saveDoc))
+	w.HandleFunc("POST /doc/{id}/borrar", w.User(w.deleteDoc))
+	w.HandleFunc("POST /doc/{id}/renovar", w.User(w.renewDoc))
+	w.HandleFunc("POST /doc/{id}/archivo", w.User(w.uploadFiles))
+	w.HandleFunc("GET /archivo/{id}", w.User(w.serveFile(false)))
+	w.HandleFunc("GET /archivo/{id}/mini", w.User(w.serveFile(true)))
+	w.HandleFunc("POST /archivo/{id}/borrar", w.User(w.deleteFile))
+	w.HandleFunc("POST /agenda", w.User(w.agendaPost))
+	return w, nil
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
+// lines son las líneas de una nota, sin las vacías.
+func lines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
 		}
-		h(rw, r, who)
 	}
+	return out
 }
 
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
+// render pinta una página, o la de error si no se puede.
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	d.Today = w.svc.today().Format(dateFmt)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	d.Today = fmtes.ISODay(w.svc.today())
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
-}
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("papeles web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
 }
 
 var flashes = map[string]string{
@@ -209,15 +182,11 @@ var flashes = map[string]string{
 	"agenda-error": "La Agenda no responde ahora; se intentará otra vez con el próximo cambio.",
 }
 
-func flash(r *http.Request) string { return flashes[r.URL.Query().Get("ok")] }
-
 // back vuelve a una página de la app con un aviso (la pasarela pone el
 // prefijo en la redirección).
 func back(rw http.ResponseWriter, r *http.Request, to, ok string) {
 	http.Redirect(rw, r, to+"?ok="+ok, http.StatusSeeOther)
 }
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 func pathID(r *http.Request) int64 {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -229,14 +198,11 @@ func pathID(r *http.Request) int64 {
 
 // ---- Fechas y textos ----
 
-var (
-	months     = []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
-	monthShort = []string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"}
-)
+var monthShort = []string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"}
 
 // shortDate es «1 mar 2027».
 func shortDate(iso string) string {
-	t, err := time.Parse(dateFmt, iso)
+	t, err := fmtes.ParseDay(iso)
 	if err != nil {
 		return ""
 	}
@@ -245,11 +211,11 @@ func shortDate(iso string) string {
 
 // longDate es «1 de marzo de 2027».
 func longDate(iso string) string {
-	t, err := time.Parse(dateFmt, iso)
+	t, err := fmtes.ParseDay(iso)
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%d de %s de %d", t.Day(), months[t.Month()-1], t.Year())
+	return fmt.Sprintf("%d de %s de %d", t.Day(), fmtes.Month(t), t.Year())
 }
 
 func plural(n int, one, many string) string {
@@ -307,7 +273,7 @@ func alertsLong(a []int) string {
 func sizeText(n int) string {
 	switch {
 	case n >= 1<<20:
-		return strings.Replace(strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64), ".", ",", 1) + " MB"
+		return fmtes.Num(float64(n)/(1<<20), 1) + " MB"
 	case n >= 1<<10:
 		return strconv.Itoa(n/(1<<10)) + " KB"
 	}
@@ -340,15 +306,11 @@ func (w *web) row(d doc) docRow {
 func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	list, err := w.svc.store.docs(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "inicio", err)
+		w.Fail(rw, r, "inicio", err)
 		return
 	}
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len([]rune(q)) > 100 {
-		q = string([]rune(q)[:100])
-	}
+	q := textx.Clip(r.URL.Query().Get("q"), 100)
 	d := w.homeData(list, q)
-	d.Name, d.Flash = who.Name, flash(r)
 	w.render(rw, r, "inicio.html", d)
 }
 
@@ -356,7 +318,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 // búsqueda) y todo, o lo encontrado, agrupado por tipo.
 func (w *web) homeData(list []doc, q string) pageData {
 	d := pageData{Query: q, Total: len(list)}
-	words := seal.Words(q)
+	words := textx.Words(q)
 	var rows []docRow
 	for _, x := range list {
 		if len(words) > 0 && !x.matches(words) {
@@ -376,7 +338,7 @@ func (w *web) homeData(list []doc, q string) pageData {
 		if a.expiresISO != b.expiresISO {
 			return a.expiresISO < b.expiresISO
 		}
-		return fold(a.Title) < fold(b.Title)
+		return textx.Fold(a.Title) < textx.Fold(b.Title)
 	})
 	for _, x := range rows {
 		if n := len(d.Groups); n == 0 || d.Groups[n-1].Label != x.TypeLabel {
@@ -440,27 +402,25 @@ func (w *web) docData(r *http.Request, who app.Identity, id int64) (pageData, er
 	if err != nil {
 		return pageData{}, err
 	}
-	return pageData{Name: who.Name, Title: x.Title, Doc: w.view(x), Files: fileViews(files)}, nil
+	return pageData{Page: ui.Page{Title: x.Title}, Doc: w.view(x), Files: fileViews(files)}, nil
 }
 
 func (w *web) docPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	d, err := w.docData(r, who, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "ficha", err)
+		w.Fail(rw, r, "ficha", err)
 		return
 	}
-	d.Flash = flash(r)
 	q := r.URL.Query()
-	d.Confirm = q.Get("borrar") == "1"
 	if fid, err := strconv.ParseInt(q.Get("quitar"), 10, 64); err == nil {
 		for i := range d.Files {
 			if d.Files[i].ID == fid {
@@ -474,15 +434,15 @@ func (w *web) docPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 // renderDoc vuelve a la ficha con un error (de la subida o de renovar).
 func (w *web) renderDoc(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, msg string) {
 	d, err := w.docData(r, who, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "ficha", err)
+		w.Fail(rw, r, "ficha", err)
 		return
 	}
-	d.Error = msg
+	d.Error = app.Bad(msg)
 	w.render(rw, r, "doc.html", d)
 }
 
@@ -505,7 +465,7 @@ func (w *web) renderForm(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if f.ID > 0 {
 		title = "Editar"
 	}
-	w.render(rw, r, "form.html", pageData{Name: who.Name, Title: title, Form: f, Types: typeOpts(), Error: msg})
+	w.render(rw, r, "form.html", pageData{Page: ui.Page{Title: title, Error: app.Bad(msg)}, Form: f, Types: typeOpts()})
 }
 
 func (w *web) newDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -521,16 +481,16 @@ func (w *web) newDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 func (w *web) editDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	x, err := w.svc.store.doc(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "editar", err)
+		w.Fail(rw, r, "editar", err)
 		return
 	}
 	w.renderForm(rw, r, who, formOf(x), "")
@@ -543,12 +503,12 @@ func docFromForm(f *docForm) (doc, error) {
 	if m := strings.TrimSpace(f.Months); m != "" {
 		n, err := strconv.Atoi(m)
 		if err != nil || n < 0 || n > maxMonths {
-			return d, docErr(fmt.Sprintf("La renovación periódica va de 1 a %d meses.", maxMonths))
+			return d, app.Bad(fmt.Sprintf("La renovación periódica va de 1 a %d meses.", maxMonths))
 		}
 		d.Months = n
 	}
 	if _, ok := typeOf(d.Type); !ok {
-		return d, docErr("Elige el tipo de documento.")
+		return d, app.Bad("Elige el tipo de documento.")
 	}
 	var err error
 	if d.Alerts, err = parseAlerts(f.Alerts, d.Type); err != nil {
@@ -563,7 +523,7 @@ func docFromForm(f *docForm) (doc, error) {
 func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id < 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
@@ -576,11 +536,11 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		Issuer: p.Get("emisor"), Issued: p.Get("emision"), Expires: p.Get("caducidad"), Months: p.Get("cada_meses"),
 		Alerts: p.Get("avisos"), Amount: p.Get("importe"), Note: p.Get("notas")}
 	if id > 0 {
-		if _, err := w.svc.store.doc(r.Context(), who.User, id); errors.Is(err, errNotFound) {
-			notFound(rw)
+		if _, err := w.svc.store.doc(r.Context(), who.User, id); errors.Is(err, app.ErrNotFound) {
+			w.NotFound(rw, r)
 			return
 		} else if err != nil {
-			w.fail(rw, "guardar", err)
+			w.Fail(rw, r, "guardar", err)
 			return
 		}
 	}
@@ -588,14 +548,13 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	if err == nil {
 		id, err = w.svc.saveDoc(r.Context(), who.User, d)
 	}
-	var de docErr
 	switch {
-	case errors.As(err, &de):
-		w.renderForm(rw, r, who, f, de.Error())
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case app.IsBad(err):
+		w.renderForm(rw, r, who, f, err.Error())
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "guardar", err)
+		w.Fail(rw, r, "guardar", err)
 	default:
 		back(rw, r, fmt.Sprintf("/doc/%d", id), "guardado")
 	}
@@ -604,16 +563,16 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 func (w *web) deleteDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.deleteDoc(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "borrar", err)
+		w.Fail(rw, r, "borrar", err)
 		return
 	}
 	back(rw, r, "/", "borrado")
@@ -622,7 +581,7 @@ func (w *web) deleteDoc(rw http.ResponseWriter, r *http.Request, who app.Identit
 func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
@@ -631,14 +590,13 @@ func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity
 		return
 	}
 	_, err := w.svc.renewDoc(r.Context(), who.User, id, strings.TrimSpace(r.PostForm.Get("fecha")))
-	var de docErr
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
-	case errors.As(err, &de):
-		w.renderDoc(rw, r, who, id, de.Error())
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
+	case app.IsBad(err):
+		w.renderDoc(rw, r, who, id, err.Error())
 	case err != nil:
-		w.fail(rw, "renovar", err)
+		w.Fail(rw, r, "renovar", err)
 	default:
 		back(rw, r, fmt.Sprintf("/doc/%d", id), "renovado")
 	}
@@ -666,7 +624,7 @@ func readUploads(r *http.Request) ([]upload, error) {
 		var mb *http.MaxBytesError
 		switch {
 		case !errors.As(err, &mb):
-			return fileErr("No se ha podido leer el archivo. Prueba otra vez.")
+			return app.Bad("No se ha podido leer el archivo. Prueba otra vez.")
 		case len(list) == 0:
 			return errTooBig
 		}
@@ -681,7 +639,7 @@ func readUploads(r *http.Request) ([]upload, error) {
 			return nil, readErr(err)
 		}
 		if n >= maxDocFiles+4 {
-			return nil, fileErr("Como mucho 10 archivos a la vez.")
+			return nil, app.Bad("Como mucho 10 archivos a la vez.")
 		}
 		if part.FormName() != "archivo" {
 			part.Close()
@@ -711,29 +669,28 @@ func readUploads(r *http.Request) ([]upload, error) {
 func (w *web) uploadFiles(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+1<<20)
 	list, err := readUploads(r)
-	var fe fileErr
 	var failed []string
 	for i := 0; err == nil && i < len(list); i++ {
 		u := list[i]
 		list[i].raw = nil // ya guardado, no hace falta en memoria
 		_, err = w.svc.addFile(r.Context(), who.User, id, u.name, u.raw)
-		if errors.As(err, &fe) && len(list) > 1 {
-			failed = append(failed, "«"+oneLine(u.name)+"»: "+fe.Error())
+		if app.IsBad(err) && len(list) > 1 {
+			failed = append(failed, "«"+oneLine(u.name)+"»: "+err.Error())
 			err = nil
 		}
 	}
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
-	case errors.As(err, &fe):
-		w.renderDoc(rw, r, who, id, fe.Error())
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
+	case app.IsBad(err):
+		w.renderDoc(rw, r, who, id, err.Error())
 	case err != nil:
-		w.fail(rw, "subir", err)
+		w.Fail(rw, r, "subir", err)
 	case len(failed) > 0:
 		w.renderDoc(rw, r, who, id, fmt.Sprintf("Guardados %d de %d. No se ha podido con %s",
 			len(list)-len(failed), len(list), strings.Join(failed, " ")))
@@ -749,16 +706,16 @@ func (w *web) serveFile(mini bool) func(http.ResponseWriter, *http.Request, app.
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		id := pathID(r)
 		if id <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		m, b, err := w.svc.fileContent(r.Context(), who.User, id, mini)
-		if errors.Is(err, errNotFound) {
-			notFound(rw)
+		if errors.Is(err, app.ErrNotFound) {
+			w.NotFound(rw, r)
 			return
 		}
 		if err != nil {
-			w.fail(rw, "archivo", err)
+			w.Fail(rw, r, "archivo", err)
 			return
 		}
 		h := rw.Header()
@@ -788,16 +745,16 @@ func (w *web) serveFile(mini bool) func(http.ResponseWriter, *http.Request, app.
 func (w *web) deleteFile(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	docID, err := w.svc.deleteFile(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "borrar archivo", err)
+		w.Fail(rw, r, "borrar archivo", err)
 		return
 	}
 	http.Redirect(rw, r, fmt.Sprintf("/doc/%d?ok=archivo-borrado#archivos", docID), http.StatusSeeOther)

@@ -1,19 +1,18 @@
 package papeles
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 // pngHeader es un PNG que declara esas medidas y no trae nada más: basta para
@@ -29,11 +28,10 @@ func pngHeader(w, h uint32) []byte {
 func TestImageSizeLimit(t *testing.T) {
 	msg := func(w, h uint32) string {
 		_, _, _, err := prepare(t.Context(), "foto.png", pngHeader(w, h))
-		var fe fileErr
-		if !errors.As(err, &fe) {
+		if !app.IsBad(err) {
 			t.Fatalf("%dx%d: %v", w, h, err)
 		}
-		return string(fe)
+		return err.Error()
 	}
 	// 48 y 50 MP (modos de alta resolución), algo más de 24 y una bomba.
 	for _, c := range []struct {
@@ -77,11 +75,8 @@ func TestOneImageAtATime(t *testing.T) {
 // Ni datos de los documentos en el log ni detalles internos en la web o en las
 // tools.
 func TestNoLeaks(t *testing.T) {
-	svc := newTestService(t)
-	var buf bytes.Buffer
-	svc.log = slog.New(slog.NewTextHandler(&buf, nil))
-	ctx := t.Context()
-	e := newWebEnvWith(t, svc)
+	e := newTestApp(t)
+	svc, ctx := e.svc, t.Context()
 
 	// La Agenda contesta repitiendo lo que se le mandó.
 	ag := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -93,31 +88,19 @@ func TestNoLeaks(t *testing.T) {
 	if _, err := svc.saveDoc(ctx, "ana", doc{Type: "dni", Title: "DNI canario", Number: "00000000T", Expires: "2031-03-01", Notes: "nota canaria"}); err != nil {
 		t.Fatal(err)
 	}
-	if out := buf.String(); !strings.Contains(out, "la agenda respondió 400") || strings.Contains(out, "canari") || strings.Contains(out, "ana") {
+	if out := e.logs.String(); !strings.Contains(out, "la agenda respondió 400") || strings.Contains(out, "canari") || strings.Contains(out, "ana") {
 		t.Errorf("log de la agenda: %s", out)
 	}
 
-	c := newMCP(t, svc, "ana")
-	if _, err := svc.store.db.Exec(ctx, `ALTER TABLE docs RENAME TO docs_rota`); err != nil {
-		t.Fatal(err)
+	apptest.BrokenDatabase(t, e.env.DB, e.url+"/doc/1", e.env.MCP, e.logs)
+	c := apptest.Session(t, e.env.MCP, "ana")
+	if got := apptest.Call(t, c, "papeles_guardar", map[string]any{"tipo": "dni", "titulo": "DNI canario"}, nil); got != "error: algo ha fallado en Papeles; prueba otra vez" {
+		t.Errorf("guardar: %s", got)
 	}
-	bodies := map[string]string{}
-	for tool, args := range map[string]map[string]any{"papeles_lista": {}, "papeles_ver": {"id": 1}, "papeles_guardar": {"tipo": "dni", "titulo": "DNI canario"},
-		"papeles_renovar": {"id": 1}, "papeles_borrar": {"id": 1}} {
-		res, err := c.sess.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-		if err != nil || !res.IsError {
-			t.Fatalf("%s: %v %+v", tool, err, res)
-		}
-		bodies[tool] = res.Content[0].(*mcp.TextContent).Text
+	if code, body := e.get("/", "ana"); code != http.StatusInternalServerError || strings.Contains(body, "SQLSTATE") {
+		t.Errorf("inicio: %d %s", code, body)
 	}
-	_, bodies["/"] = e.get("/", "ana")
-	_, bodies["/doc/1"] = e.get("/doc/1", "ana")
-	for where, body := range bodies {
-		if !strings.Contains(body, string(errInternal)) || strings.Contains(body, "SQLSTATE") || strings.Contains(body, "relation") {
-			t.Errorf("%s: %s", where, body)
-		}
-	}
-	if out := buf.String(); !strings.Contains(out, "SQLSTATE") || strings.Contains(out, "canari") {
+	if out := e.logs.String(); strings.Contains(out, "canari") {
 		t.Errorf("log: %s", out)
 	}
 }

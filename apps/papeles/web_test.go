@@ -5,26 +5,52 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
-	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
-// TestWebRender ejecuta cada plantilla con datos realistas (y los casos
-// límite) sin base de datos. Con PAPELES_PREVIEW_DIR escribe las páginas y
-// la hoja de estilos en esa carpeta para verlas en un navegador.
-func TestWebRender(t *testing.T) {
-	w := &web{svc: &service{log: slog.New(slog.DiscardHandler), now: func() time.Time { return testNow }}}
+// samplePage es una página con datos de ejemplo y lo que tiene que decir.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+	want       []string
+}
+
+// get la pide como lo haría la pasarela.
+func (p samplePage) get(w *web) string {
+	r := httptest.NewRequest("GET", "/", nil)
+	if p.data.Confirm {
+		r.URL.RawQuery = "borrar=1"
+	}
+	r.Header.Set("X-Auth-User", "ana")
+	r.Header.Set("X-Auth-Name", "Ana")
+	r.Header.Set("X-Forwarded-Prefix", "/papeles")
+	rec := httptest.NewRecorder()
+	w.render(rec, r, p.tmpl, p.data)
+	return rec.Body.String()
+}
+
+// samplePages son todas las páginas con datos realistas y sus casos límite, sin base de
+// datos.
+func samplePages(t *testing.T) (*web, []samplePage) {
+	t.Helper()
+	w, err := newWeb(&app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}, &service{now: func() time.Time { return testNow }})
+	if err != nil {
+		t.Fatal(err)
+	}
 	docs := []doc{
 		{ID: 1, Type: "dni", Title: "DNI", Number: "12345678Z", Issuer: "Policía Nacional", Issued: "2021-03-01", Expires: "2031-03-01", Alerts: []int{60, 30, 7}, Files: 2},
 		{ID: 2, Type: "dni", Title: "DNI de Leo", Holder: "Leo Pérez", Expires: "2026-11-20", Alerts: []int{60, 30, 7}},
@@ -59,25 +85,20 @@ func TestWebRender(t *testing.T) {
 		ten[i] = fileView{ID: int64(20 + i), Name: "pagina-" + strconv.Itoa(i+1) + ".pdf", Kind: "PDF", Size: "120 KB"}
 	}
 	full := func(id int64, fs []fileView) pageData {
-		return pageData{Title: byID[id].Title, Doc: w.view(byID[id]), Files: fs}
+		return pageData{Page: ui.Page{Title: byID[id].Title}, Doc: w.view(byID[id]), Files: fs}
 	}
 	docConfirm := full(1, files)
 	docConfirm.Confirm = true
 	docQuitar := full(1, files)
 	docQuitar.ConfirmFile = &docQuitar.Files[2]
 	docErrPage := full(4, nil)
-	docErrPage.Error = string(errHEIC)
+	docErrPage.Error = errHEIC
 	editForm := formOf(byID[5])
 	badForm := formOf(byID[1])
 	badForm.Expires = "2020-01-01"
 	empty := pageData{}
 
-	type page struct {
-		file, tmpl string
-		data       pageData
-		want       []string
-	}
-	cases := []page{
+	return w, []samplePage{
 		{"inicio", "inicio.html", withFlash(homeData(""), "Guardado."), []string{"Caducados", "Caducan pronto", "Pasaporte", "Hace", ">34<", "Hoy",
 			"Falta", ">1<", "DNI de Leo", "Leo Pérez", "Seguro Ejemplo", "Sin caducidad", "Actualizar la Agenda ahora", `action="/papeles/agenda"`,
 			`name="q"`, "2 archivos", "Garantía", "pill vigente", "1 mar 2031"}},
@@ -94,26 +115,18 @@ func TestWebRender(t *testing.T) {
 		{"doc-quitar", "doc.html", docQuitar, []string{"¿Quitar «escritura.pdf»?", `action="/papeles/archivo/13/borrar"`}},
 		{"doc-lleno", "doc.html", full(6, ten), []string{"Ya tiene 10 archivos"}},
 		{"doc-error", "doc.html", docErrPage, []string{"HEIC", "Falta", ">1<", "día<"}},
-		{"nuevo", "form.html", pageData{Title: "Nuevo documento", Form: &docForm{Type: "dni"}, Types: typeOpts()}, []string{"Nuevo documento", `action="/papeles/doc/0"`, `value="dni" selected`, "Título o certificado académico", "sin avisos"}},
-		{"editar", "form.html", pageData{Title: "Editar", Form: editForm, Types: typeOpts()}, []string{`action="/papeles/doc/5"`, `value="seguro_coche" selected`, `value="POL-998877"`, `value="450,50"`, `value="30, 7"`, `value="12"`}},
-		{"editar-error", "form.html", pageData{Title: "Editar", Form: badForm, Types: typeOpts(), Error: "La caducidad no puede ser anterior a la emisión."}, []string{"anterior a la emisión", `value="2020-01-01"`}},
+		{"nuevo", "form.html", pageData{Page: ui.Page{Title: "Nuevo documento"}, Form: &docForm{Type: "dni"}, Types: typeOpts()}, []string{"Nuevo documento", `action="/papeles/doc/0"`, `value="dni" selected`, "Título o certificado académico", "sin avisos"}},
+		{"editar", "form.html", pageData{Page: ui.Page{Title: "Editar"}, Form: editForm, Types: typeOpts()}, []string{`action="/papeles/doc/5"`, `value="seguro_coche" selected`, `value="POL-998877"`, `value="450,50"`, `value="30, 7"`, `value="12"`}},
+		{"editar-error", "form.html", pageData{Page: ui.Page{Title: "Editar", Error: app.Bad("La caducidad no puede ser anterior a la emisión.")}, Form: badForm, Types: typeOpts()}, []string{"anterior a la emisión", `value="2020-01-01"`}},
 	}
+}
 
-	dir := os.Getenv("PAPELES_PREVIEW_DIR")
-	base := "/papeles"
-	if dir != "" {
-		base = "."
-	}
+func TestWebRender(t *testing.T) {
+	w, cases := samplePages(t)
 	for _, p := range cases {
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base, d.Today = "v0.0.0-test", base, "2026-11-04"
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
-			}
-			out := buf.String()
-			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script"} {
+			out := p.get(w)
+			for _, bad := range []string{"Error 500", "ZgotmplZ", "<no value>", "style=", "<script"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("contiene %q", bad)
 				}
@@ -121,31 +134,24 @@ func TestWebRender(t *testing.T) {
 			if regexp.MustCompile(`\son[a-z]+=`).MatchString(out) {
 				t.Error("tiene un manejador de eventos")
 			}
-			if dir == "" {
-				for _, want := range p.want {
-					if !strings.Contains(out, want) {
-						t.Errorf("falta %q", want)
-					}
+			for _, want := range append(p.want, `href="/papeles/doc/nuevo"`) {
+				if !strings.Contains(out, want) {
+					t.Errorf("falta %q", want)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
-		// Miniaturas de muestra para que la ficha se vea como en el móvil.
-		_, _, thumb, _ := prepare(t.Context(), "muestra.jpg", testJPEG(t, 320, 200))
-		for _, id := range []string{"11", "12"} {
-			os.MkdirAll(filepath.Join(dir, "archivo", id), 0o755)
-			os.WriteFile(filepath.Join(dir, "archivo", id, "mini"), thumb, 0o644)
-		}
+}
+
+// TestSee enseña la app en un navegador (apptest.See), vacía, y en /ver/<caso>, las
+// páginas de ejemplo.
+func TestSee(t *testing.T) {
+	e := newTestApp(t)
+	w, cases := samplePages(t)
+	for _, p := range cases {
+		e.env.Mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, p.get(w)) })
 	}
+	apptest.See(t, "/papeles", "Ana", e.env.Mux)
 }
 
 func withFlash(d pageData, msg string) pageData {
@@ -155,27 +161,11 @@ func withFlash(d pageData, msg string) pageData {
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv { return newWebEnvWith(t, newTestService(t)) }
-
-func newWebEnvWith(t *testing.T, svc *service) *webEnv {
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, srv: srv}
-}
-
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
 // la redirección, las cabeceras y el cuerpo.
-func (e *webEnv) doH(method, path, user string, body io.Reader, ctype string) (int, string, http.Header, string) {
+func (e *testApp) doH(method, path, user string, body io.Reader, ctype string) (int, string, http.Header, string) {
 	e.t.Helper()
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
+	req, _ := http.NewRequest(method, e.url+path, body)
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
@@ -190,35 +180,32 @@ func (e *webEnv) doH(method, path, user string, body io.Reader, ctype string) (i
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
 	return resp.StatusCode, resp.Header.Get("Location"), resp.Header, string(b)
 }
 
-func (e *webEnv) do(method, path, user string, body io.Reader, ctype string) (int, string, string) {
+func (e *testApp) do(method, path, user string, body io.Reader, ctype string) (int, string, string) {
 	e.t.Helper()
 	code, loc, _, b := e.doH(method, path, user, body, ctype)
 	return code, loc, b
 }
 
-func (e *webEnv) get(path, user string) (int, string) {
+func (e *testApp) get(path, user string) (int, string) {
 	e.t.Helper()
 	code, _, body := e.do("GET", path, user, nil, "")
 	return code, body
 }
 
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
 	e.t.Helper()
 	return e.do("POST", path, user, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
 }
 
-func (e *webEnv) upload(path, user, name string, content []byte) (int, string, string) {
+func (e *testApp) upload(path, user, name string, content []byte) (int, string, string) {
 	e.t.Helper()
 	return e.uploadAll(path, user, upload{name, content})
 }
 
-func (e *webEnv) uploadAll(path, user string, files ...upload) (int, string, string) {
+func (e *testApp) uploadAll(path, user string, files ...upload) (int, string, string) {
 	e.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -237,7 +224,7 @@ var (
 )
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := t.Context()
 
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
@@ -428,7 +415,7 @@ func TestWebFlows(t *testing.T) {
 // Varios archivos a la vez, y dos campos (elegir y cámara) de los que uno puede
 // ir vacío.
 func TestUploadSeveral(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := t.Context()
 	_, loc, _ := e.post("/doc/0", "ana", url.Values{"tipo": {"dni"}, "titulo": {"DNI de Ana"}})
 	m := reDocLoc.FindStringSubmatch(loc)

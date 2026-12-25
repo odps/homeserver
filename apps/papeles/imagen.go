@@ -11,6 +11,8 @@ import (
 	_ "image/png" // capturas y escaneos en PNG
 
 	_ "golang.org/x/image/webp" // fotos en WebP
+
+	"homeserver/platform/app"
 )
 
 // Imágenes subidas: se descodifican y se vuelven a codificar en JPEG en el
@@ -40,10 +42,10 @@ var imageTurn = make(chan struct{}, 1)
 // checkSize mira las medidas que declara la imagen, antes de reservar nada.
 func checkSize(w, h int) error {
 	if px := float64(w) * float64(h); px > maxPixels {
-		return fileErr(fmt.Sprintf("La imagen tiene %.0f megapíxeles y el máximo son 24. Haz la foto con el modo normal de la cámara (sin alta resolución) o súbela recortada.", px/1e6))
+		return app.Bad(fmt.Sprintf("La imagen tiene %.0f megapíxeles y el máximo son 24. Haz la foto con el modo normal de la cámara (sin alta resolución) o súbela recortada.", px/1e6))
 	}
 	if w > maxSide || h > maxSide {
-		return fileErr("La imagen es demasiado larga: recórtala o súbela en varias partes.")
+		return app.Bad("La imagen es demasiado larga: recórtala o súbela en varias partes.")
 	}
 	return nil
 }
@@ -62,7 +64,7 @@ func reencodeTurn(ctx context.Context, raw []byte, kind string) (full, thumb []b
 
 // reencode devuelve la imagen y su miniatura en JPEG, sin metadatos.
 func reencode(raw []byte, kind string) (full, thumb []byte, w, h int, err error) {
-	bad := fileErr("La imagen está dañada o no se puede leer.")
+	bad := app.Bad("La imagen está dañada o no se puede leer.")
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 {
 		return nil, nil, 0, 0, bad

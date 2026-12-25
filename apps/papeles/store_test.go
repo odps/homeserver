@@ -3,43 +3,43 @@ package papeles
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/textx"
 )
 
 // testNow es el «hoy» de los tests: miércoles 4 de noviembre de 2026.
 var testNow = time.Date(2026, 11, 4, 10, 0, 0, 0, madrid)
 
-func newTestService(t *testing.T) *service {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	return &service{store: store{pool, box}, files: newFileStore(t.TempDir(), box), log: slog.New(slog.DiscardHandler),
-		now: func() time.Time { return testNow }}
+// testApp es la app montada con la base de datos de pruebas, sin Agenda.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	url  string
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro. Los
-// textos no deben ser solo letras a-f y cifras: el volcado de bytea es
-// hexadecimal y daría falsos positivos.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Fatalf("%s está vacía: el test no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log,
+		now: func() time.Time { return testNow }}
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
+	return &testApp{t, env, logs, svc, apptest.Serve(t, env)}
+}
+
+func newTestService(t *testing.T) *service {
+	t.Helper()
+	return newTestApp(t).svc
 }
 
 func amount(c int64) *int64 { return &c }
@@ -80,13 +80,12 @@ func TestStoreOwnerAndPrivacy(t *testing.T) {
 	// Un error de validación no guarda nada.
 	bad := sampleDNI()
 	bad.Expires = "2020-01-01"
-	var de docErr
-	if _, err := st.saveDoc(ctx, "ana", bad); !errors.As(err, &de) {
+	if _, err := st.saveDoc(ctx, "ana", bad); !app.IsBad(err) {
 		t.Fatalf("caducidad antes de la emisión: %v", err)
 	}
 
 	// Nada en claro.
-	noPlain(t, st.db, "docs", "DNI de Ana", "Ana Pérez", "12345678Z", "Policía", "comisaría", "POL-998877", "Seguro Ejemplo", "2031-03-01", "seguro_coche")
+	apptest.NoPlain(t, st.db, "docs", "DNI de Ana", "Ana Pérez", "12345678Z", "Policía", "comisaría", "POL-998877", "Seguro Ejemplo", "2031-03-01", "seguro_coche")
 
 	// Cada uno ve solo lo suyo.
 	luisID, _ := st.saveDoc(ctx, "luis", doc{Type: "pasaporte", Title: "Pasaporte de Luis", Number: "PAX123456"})
@@ -96,16 +95,16 @@ func TestStoreOwnerAndPrivacy(t *testing.T) {
 	if l, _ := st.docs(ctx, "ana"); len(l) != 2 {
 		t.Fatalf("ana ve: %+v", l)
 	}
-	if _, err := st.doc(ctx, "luis", id); !errors.Is(err, errNotFound) {
+	if _, err := st.doc(ctx, "luis", id); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis lee el DNI de ana")
 	}
 	steal := sampleDNI()
 	steal.ID = id
 	steal.Title = "Mío"
-	if _, err := st.saveDoc(ctx, "luis", steal); !errors.Is(err, errNotFound) {
+	if _, err := st.saveDoc(ctx, "luis", steal); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis cambia el DNI de ana: %v", err)
 	}
-	if _, err := st.deleteDoc(ctx, "luis", id); !errors.Is(err, errNotFound) {
+	if _, err := st.deleteDoc(ctx, "luis", id); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis borra el DNI de ana: %v", err)
 	}
 	if d, _ := st.doc(ctx, "ana", id); d.Title != "DNI de Ana" {
@@ -114,7 +113,7 @@ func TestStoreOwnerAndPrivacy(t *testing.T) {
 	if _, err := st.deleteDoc(ctx, "ana", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.doc(ctx, "ana", id); !errors.Is(err, errNotFound) {
+	if _, err := st.doc(ctx, "ana", id); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("sigue tras borrarlo")
 	}
 }
@@ -142,8 +141,7 @@ func TestValidation(t *testing.T) {
 	for name, f := range cases {
 		d := sampleDNI()
 		f(&d)
-		var de docErr
-		if err := d.clean(); !errors.As(err, &de) {
+		if err := d.clean(); !app.IsBad(err) {
 			t.Errorf("%s: acepta %+v (%v)", name, d, err)
 		}
 	}
@@ -220,8 +218,8 @@ func TestStatusAndRenew(t *testing.T) {
 	}
 
 	for in, want := range map[string]string{"2026-01-31": "2026-02-28", "2024-01-31": "2024-02-29", "2026-11-04": "2026-12-04", "2026-12-15": "2027-01-15"} {
-		d, _ := time.ParseInLocation(dateFmt, in, madrid)
-		if got := addMonths(d, 1).Format(dateFmt); got != want {
+		d, _ := time.ParseInLocation(time.DateOnly, in, madrid)
+		if got := fmtes.AddMonths(d, 1, 0).Format(time.DateOnly); got != want {
 			t.Errorf("%s + 1 mes = %s", in, got)
 		}
 	}
@@ -255,7 +253,7 @@ func TestStatusAndRenew(t *testing.T) {
 func TestSearchFold(t *testing.T) {
 	d := doc{Type: "seguro_hogar", Title: "Póliza casa", Holder: "Ana Pérez", Issuer: "Seguro Ejemplo"}
 	for q, want := range map[string]bool{"poliza": true, "PÉREZ ana": true, "hogar": true, "ejemplo casa": true, "coche": false, "": true} {
-		if got := d.matches(seal.Words(q)); got != want {
+		if got := d.matches(textx.Words(q)); got != want {
 			t.Errorf("%q: %v", q, got)
 		}
 	}

@@ -14,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 // testJPEG es una foto de w×h con un EXIF que dice orientación 6 (girar 90°)
@@ -171,19 +174,19 @@ func TestFilesStoreAndOwner(t *testing.T) {
 	if err != nil || string(content) != testPDF || m.Name != "escaneo-pasaporte.pdf" || m.DocID != id {
 		t.Fatalf("leer: %+v %v", m, err)
 	}
-	if _, _, err := svc.fileContent(ctx, "ana", pdfID, true); !errors.Is(err, errNotFound) {
+	if _, _, err := svc.fileContent(ctx, "ana", pdfID, true); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("un PDF con miniatura")
 	}
-	noPlain(t, svc.store.db, "files", "escaneo-pasaporte", "dni-delante", "application/pdf", "image/jpeg")
+	apptest.NoPlain(t, svc.store.db, "files", "escaneo-pasaporte", "dni-delante", "application/pdf", "image/jpeg")
 
 	// Cada uno lo suyo.
-	if _, _, err := svc.fileContent(ctx, "luis", pdfID, false); !errors.Is(err, errNotFound) {
+	if _, _, err := svc.fileContent(ctx, "luis", pdfID, false); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis lee un archivo de ana")
 	}
-	if _, err := svc.addFile(ctx, "luis", id, "mio.pdf", []byte(testPDF)); !errors.Is(err, errNotFound) {
+	if _, err := svc.addFile(ctx, "luis", id, "mio.pdf", []byte(testPDF)); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis sube a un documento de ana: %v", err)
 	}
-	if _, err := svc.deleteFile(ctx, "luis", pdfID); !errors.Is(err, errNotFound) {
+	if _, err := svc.deleteFile(ctx, "luis", pdfID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra un archivo de ana")
 	}
 	if l, _ := svc.store.files(ctx, "luis", id); len(l) != 0 {

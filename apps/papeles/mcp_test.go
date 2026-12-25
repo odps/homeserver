@@ -3,44 +3,23 @@ package papeles
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"homeserver/platform/apptest"
 )
-
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if u.user != "" {
-		r.Header.Set("X-Auth-User", u.user)
-	}
-	return http.DefaultTransport.RoundTrip(r)
-}
 
 type mcpCaller struct {
 	t    *testing.T
 	sess *mcp.ClientSession
 }
 
-func newMCP(t *testing.T, svc *service, user string) *mcpCaller {
+func newMCP(t *testing.T, e *testApp, user string) *mcpCaller {
 	t.Helper()
-	server := mcp.NewServer(&mcp.Implementation{Name: "papeles", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	t.Cleanup(srv.Close)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-	sess, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	return &mcpCaller{t: t, sess: sess}
+	return &mcpCaller{t, apptest.Session(t, e.env.MCP, user)}
 }
 
 // call llama a la tool y devuelve el JSON de la respuesta.
@@ -73,11 +52,12 @@ func (c *mcpCaller) fails(name string, args map[string]any, want string) {
 }
 
 func TestMCPTools(t *testing.T) {
-	svc := newTestService(t)
+	e := newTestApp(t)
+	svc := e.svc
 	ctx := context.Background()
 	fa := newFakeAgenda(t)
 	svc.agenda = fa.client()
-	ana := newMCP(t, svc, "ana")
+	ana := newMCP(t, e, "ana")
 
 	tools, err := ana.sess.ListTools(ctx, nil)
 	if err != nil {
@@ -171,7 +151,7 @@ func TestMCPTools(t *testing.T) {
 	}
 
 	// Otro no ve ni toca nada; sin identidad, nada.
-	luis := newMCP(t, svc, "luis")
+	luis := newMCP(t, e, "luis")
 	luis.call("papeles_lista", map[string]any{"todos": true}, &l)
 	if len(l.Documentos) != 0 || l.Total != 0 {
 		t.Fatalf("luis ve: %+v", l)
@@ -180,7 +160,7 @@ func TestMCPTools(t *testing.T) {
 	luis.fails("papeles_guardar", map[string]any{"id": dni, "titulo": "Mío"}, "no existe")
 	luis.fails("papeles_renovar", map[string]any{"id": itv}, "no existe")
 	luis.fails("papeles_borrar", map[string]any{"id": dni}, "no existe")
-	newMCP(t, svc, "").fails("papeles_lista", nil, "no está asociado")
+	newMCP(t, e, "").fails("papeles_lista", nil, "no está asociado")
 
 	// Borrar.
 	var del deleteOut

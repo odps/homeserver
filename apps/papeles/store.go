@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -24,8 +25,6 @@ const (
 	sealDoc  = "papeles/docs"
 	sealFile = "papeles/files"
 )
-
-func fold(s string) string { return seal.Fold(s) }
 
 // docs son todos los documentos de la persona con cuántos archivos tiene
 // cada uno, sin ordenar.
@@ -48,7 +47,7 @@ func (s store) docs(ctx context.Context, owner string) ([]doc, error) {
 	})
 }
 
-// doc es un documento de la persona (errNotFound si no es suyo).
+// doc es un documento de la persona (app.ErrNotFound si no es suyo).
 func (s store) doc(ctx context.Context, owner string, id int64) (doc, error) {
 	var d doc
 	var sealed []byte
@@ -56,7 +55,7 @@ func (s store) doc(ctx context.Context, owner string, id int64) (doc, error) {
 		(SELECT count(*) FROM files f WHERE f.doc_id = d.id AND f.owner = $1)
 		FROM docs d WHERE d.owner = $1 AND d.id = $2`, owner, id).Scan(&sealed, &d.Created, &d.Updated, &d.Files)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return doc{}, errNotFound
+		return doc{}, app.ErrNotFound
 	}
 	if err != nil {
 		return doc{}, err
@@ -88,7 +87,7 @@ func (s store) saveDoc(ctx context.Context, owner string, d doc) (int64, error) 
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE docs SET sealed = $3, updated_at = now() WHERE owner = $1 AND id = $2`, owner, d.ID, sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return 0, errNotFound
+		return 0, app.ErrNotFound
 	}
 	return d.ID, err
 }
@@ -105,7 +104,7 @@ func (s store) deleteDoc(ctx context.Context, owner string, id int64) ([]int64, 
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM docs WHERE owner = $1 AND id = $2`, owner, id)
 		if err == nil && tag.RowsAffected() == 0 {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		return err
 	})
@@ -140,20 +139,20 @@ func (s store) files(ctx context.Context, owner string, docID int64) ([]fileMeta
 		if err := s.box.OpenJSON(sealFile, sealed, &f); err != nil {
 			return f, err
 		}
-		f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(dateFmt)
+		f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(time.DateOnly)
 		return f, nil
 	})
 	return list, err
 }
 
-// file es un archivo de la persona (errNotFound si no es suyo).
+// file es un archivo de la persona (app.ErrNotFound si no es suyo).
 func (s store) file(ctx context.Context, owner string, id int64) (fileMeta, error) {
 	var f fileMeta
 	var sealed []byte
 	var created time.Time
 	err := s.db.QueryRow(ctx, `SELECT doc_id, sealed, created_at FROM files WHERE owner = $1 AND id = $2`, owner, id).Scan(&f.DocID, &sealed, &created)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fileMeta{}, errNotFound
+		return fileMeta{}, app.ErrNotFound
 	}
 	if err != nil {
 		return fileMeta{}, err
@@ -162,6 +161,6 @@ func (s store) file(ctx context.Context, owner string, id int64) (fileMeta, erro
 	if err := s.box.OpenJSON(sealFile, sealed, &f); err != nil {
 		return fileMeta{}, err
 	}
-	f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(dateFmt)
+	f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(time.DateOnly)
 	return f, nil
 }
