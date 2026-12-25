@@ -148,6 +148,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 	path := g.backupPath("state", "copias.json")
 	switch r.FormValue("action") {
 	case "generate":
+		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
 		id, err := age.GenerateX25519Identity()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -179,6 +180,7 @@ func (g *gateway) backupAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "esa es la clave privada: no la pegues en ningún sitio. Aquí va la pública, que empieza por age1", http.StatusBadRequest)
 			return
 		}
+		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
 		if _, err := age.ParseX25519Recipient(k); err != nil {
 			http.Error(w, "no es una clave pública de age (age1…)", http.StatusBadRequest)
 			return

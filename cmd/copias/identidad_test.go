@@ -1,5 +1,7 @@
 package main
 
+//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
+
 import (
 	"bytes"
 	"crypto/ed25519"
@@ -67,7 +69,7 @@ func TestIdentidadSSH(t *testing.T) {
 	quiereError(t, probar(conFrase, func(string) (string, error) { return "otra", nil }), "no es esa")
 
 	_, otra, _ := ed25519.GenerateKey(nil)
-	quiereError(t, probar(guardar(t, filepath.Join(dir, "otra"), pemSSH(t, otra, "")), sinFrase), "no identity matched")
+	quiereError(t, probar(guardar(t, filepath.Join(dir, "otra"), pemSSH(t, otra, "")), sinFrase), "did not match any of the recipients")
 	r, _ := rsa.GenerateKey(rand.Reader, 2048)
 	quiereError(t, probar(guardar(t, filepath.Join(dir, "rsa"), pemSSH(t, r, "")), sinFrase), "solo valen las ed25519")
 }

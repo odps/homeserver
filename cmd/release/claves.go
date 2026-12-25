@@ -94,6 +94,7 @@ entre ellas; ni una cita ni nada tuyo. Al escribirla no se ve nada en pantalla.
 		return fmt.Errorf("no puedo dejar %s solo para tu cuenta: %w", a.dir, err)
 	}
 	c.printf("\nCreando las claves…\n")
+	//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
 	copias, err := age.GenerateX25519Identity()
 	if err != nil {
 		return err
@@ -216,6 +217,7 @@ func (a *almacen) cuadran(pub clavesPublicas, pass string) error {
 	if err != nil {
 		return err
 	}
+	//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
 	rcpt, err := age.ParseX25519Recipient(pub.Copias)
 	if err != nil {
 		return fmt.Errorf("la clave pública de las copias de %s: %w", ficheroPublicas, err)

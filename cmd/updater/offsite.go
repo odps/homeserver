@@ -94,6 +94,7 @@ func (c offsiteConfig) recipients() ([]age.Recipient, []string, error) {
 	var warnings []string
 	var errs []error
 	for i, k := range c.keys() {
+		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
 		r, err := age.ParseX25519Recipient(k)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("clave pública %d no válida: %w", i+1, err))
