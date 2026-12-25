@@ -25,10 +25,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
+	"homeserver/platform/textx"
 )
 
 // KeyFile es el nombre del fichero de la clave dentro de DATA_DIR.
@@ -265,18 +263,6 @@ func (b *Box) Query(field, q string) []int64 {
 	return out
 }
 
-// Fold pasa a minúsculas y quita las tildes.
-func Fold(s string) string {
-	var sb strings.Builder
-	for _, r := range norm.NFD.String(strings.ToLower(s)) {
-		if !unicode.Is(unicode.Mn, r) {
-			sb.WriteRune(r)
-		}
-	}
-	return sb.String()
-}
-
-// Words parte s en palabras (letras y números), ya plegadas con Fold.
-func Words(s string) []string {
-	return strings.FieldsFunc(Fold(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
-}
+// Fold y Words son los de textx, con los que se calculan las huellas.
+func Fold(s string) string    { return textx.Fold(s) }
+func Words(s string) []string { return textx.Words(s) }
