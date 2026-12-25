@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,5 +179,34 @@ func TestWebFlows(t *testing.T) {
 	}
 	if _, loc, _ = e.post("/activo/"+btc+"/borrar", "ana", url.Values{"confirmar": {"1"}}); loc != "/activos?ok=borrado" {
 		t.Fatalf("borrar activo: %q", loc)
+	}
+}
+
+// TestEditKeepsNumbers: abrir una operación y guardarla sin tocar nada la deja igual.
+func TestEditKeepsNumbers(t *testing.T) {
+	e := newTestApp(t)
+	_, loc, _ := e.post("/activos/nuevo", "ana", url.Values{"ref": {"kraken:XBTEUR"}})
+	asset, _, _ := strings.Cut(strings.TrimPrefix(loc, "/activo/"), "?")
+	for i, qty := range []float64{1500, 250000, 1234567, 1500.25, 0.125, 0.00012} {
+		e.post("/operacion/nueva", "ana", url.Values{"tipo": {"compra"}, "activo": {asset}, "fecha": {"2026-10-01"},
+			"cantidad": {strings.ReplaceAll(strconv.FormatFloat(qty, 'f', -1, 64), ".", ",")}, "precio": {"1.250,5"}, "comision": {"1.000"}})
+		id := strconv.Itoa(i + 1)
+		_, page := e.get("/operacion/"+id, "ana")
+		form := url.Values{"tipo": {"compra"}, "activo": {asset}, "fecha": {"2026-10-01"}, "nota": {"solo cambia la nota"}}
+		for _, m := range regexp.MustCompile(`name="(cantidad|precio|total|comision)" value="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+			form.Set(m[1], m[2])
+		}
+		if code, _, _ := e.post("/operacion/"+id, "ana", form); code != http.StatusSeeOther {
+			t.Fatalf("%v: %d %v", qty, code, form)
+		}
+		ops, err := e.svc.store.ops(t.Context(), "ana")
+		if err != nil || len(ops) != i+1 {
+			t.Fatal(len(ops), err)
+		}
+		for _, o := range ops {
+			if strconv.FormatInt(o.ID, 10) == id && (!near(o.Qty, qty) || !near(o.Price, 1250.5) || !near(o.Fee, 1000) || o.Note == "") {
+				t.Errorf("con %v unidades quedan %v a %v, comisión %v (el campo decía %q)", qty, o.Qty, o.Price, o.Fee, form.Get("cantidad"))
+			}
+		}
 	}
 }

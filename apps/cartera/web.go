@@ -529,7 +529,7 @@ func (w *web) assetViewOf(v *view, p *position) *assetView {
 		SourceKey: a.Source, SourceID: a.SourceID, Currency: a.Currency, ISIN: a.ISIN, Note: a.Note, Watch: a.Watch,
 		Manualable: true}
 	if a.Manual > 0 {
-		av.Manual = fmtes.Trim(a.Manual, 10)
+		av.Manual = fmtes.Input(a.Manual, 10)
 	}
 	if p.Price > 0 {
 		av.Price = price(p.Price, p.Quote.Currency)
@@ -994,12 +994,7 @@ func (w *web) opPage(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 	}
 	f := &opForm{ID: o.ID, AssetID: o.AssetID, Kind: o.Kind, Day: fmtes.ISODay(o.Day), Time: o.Time, Currency: o.Currency,
 		Platform: o.Platform, To: o.To, Note: o.Note, Origin: o.Origin}
-	num := func(x float64) string {
-		if x == 0 {
-			return ""
-		}
-		return fmtes.Trim(x, 10)
-	}
+	num := func(x float64) string { return fmtes.Input(x, 10) } // sin puntos: «1.500» unidades se leen como 1,5
 	f.Qty, f.Price, f.Fee = num(o.Qty), num(o.Price), num(o.Fee)
 	if o.Kind == opDividend || o.Kind == opFee {
 		f.Total = num(o.Amount)

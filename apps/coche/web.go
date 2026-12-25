@@ -383,14 +383,6 @@ func taskKindOptions(sel string) []ui.Option {
 	return out
 }
 
-// numField escribe un número para un campo de formulario (vacío si es 0).
-func numField(v float64, dec int) string {
-	if v == 0 {
-		return ""
-	}
-	return fmtes.Trim(v, dec)
-}
-
 func kmField(v int) string {
 	if v == 0 {
 		return ""
@@ -788,8 +780,8 @@ func (w *web) refuelPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if !ok {
 		return
 	}
-	w.renderRefuel(rw, r, who, st, &refuelForm{ID: x.ID, Day: fmtes.ISODay(x.Day), Km: kmField(x.Km), Liters: numField(x.Liters, 3), Price: numField(x.Price, 3),
-		Total: numField(x.Total, 2), Full: x.Full, Station: x.Station, Note: x.Note, Unit: st.Vehicle.unit()}, "")
+	w.renderRefuel(rw, r, who, st, &refuelForm{ID: x.ID, Day: fmtes.ISODay(x.Day), Km: kmField(x.Km), Liters: fmtes.Input(x.Liters, 3), Price: fmtes.Input(x.Price, 3),
+		Total: fmtes.Input(x.Total, 2), Full: x.Full, Station: x.Station, Note: x.Note, Unit: st.Vehicle.unit()}, "")
 }
 
 func (w *web) refuelPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -1214,7 +1206,7 @@ func (w *web) expensePage(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if !ok {
 		return
 	}
-	w.renderExpense(rw, r, who, st, &expenseForm{ID: e.ID, Kind: e.Kind, Day: fmtes.ISODay(e.Day), Amount: numField(e.Amount, 2), Km: kmField(e.Km),
+	w.renderExpense(rw, r, who, st, &expenseForm{ID: e.ID, Kind: e.Kind, Day: fmtes.ISODay(e.Day), Amount: fmtes.Input(e.Amount, 2), Km: kmField(e.Km),
 		Note: e.Note, FromTask: e.TaskID != 0}, "")
 }
 
