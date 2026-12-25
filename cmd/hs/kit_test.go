@@ -67,6 +67,26 @@ func TestKitRules(t *testing.T) {
 	}
 }
 
+// TestIconsDiffer: el icono es lo que distingue una app de otra en la barra y en la
+// pantalla del móvil.
+func TestIconsDiffer(t *testing.T) {
+	files, err := filepath.Glob("../../apps/*/web/static/icon.svg")
+	if err != nil || len(files) < 2 {
+		t.Fatal(files, err)
+	}
+	seen := map[string]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, ok := seen[string(b)]; ok {
+			t.Errorf("%s y %s son el mismo icono", other, f)
+		}
+		seen[string(b)] = f
+	}
+}
+
 func usesKit(app map[string]string) bool {
 	kit := false
 	for p, src := range app {
