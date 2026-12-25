@@ -214,12 +214,8 @@ func TestKeysDamagedFile(t *testing.T) {
 func TestKeysExtra(t *testing.T) {
 	const file = "clave-otra"
 	k := newKeysTest(t, itemsTable+"; CREATE TABLE accounts (secret bytea)")
-	k.keys.Extra = []app.ExtraKey{{File: file, Columns: []string{"accounts.secret"}, Open: func(b []byte) error {
-		key, err := os.ReadFile(filepath.Join(k.keys.Dir, file))
-		if err != nil {
-			return err
-		}
-		_, err = k.box(key).Open("s", b)
+	k.keys.Extra = []app.ExtraKey{{File: file, Columns: []string{"accounts.secret"}, Open: func(key, b []byte) error {
+		_, err := k.box(key).Open("s", b)
 		return err
 	}}}
 	k.putKey(seal.KeyFile)

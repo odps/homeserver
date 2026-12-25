@@ -225,7 +225,7 @@ func TestHealthHidesError(t *testing.T) {
 	}
 	defer pool.Close()
 	var buf logBuffer
-	h := health("x", pool.Ping, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h := health("x", pool.Ping, always, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
 	for range 2 {
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest("GET", "/health", nil))

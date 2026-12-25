@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
+	"sync/atomic"
 
 	"homeserver/platform/proxykey"
 )
@@ -44,17 +44,18 @@ const envDev = "HS_DEV"
 var errNoProxyKey = errors.New("falta " + proxykey.EnvFile + ": sin la clave de la pasarela no se puede comprobar quién llama. " +
 	"En el servidor la pone el updater al reescribir el script de arranque (reinícialo); en desarrollo, " + envDev + "=1")
 
-// proxyKey es la clave cargada al arrancar, para firmar las llamadas a otras
-// apps (SignInternal). Se fija antes de Setup y no cambia.
-var proxyKey string
+// proxyKey es la clave cargada al arrancar, solo para las apps que aún usan la
+// función SignInternal. Es del proceso, no de cada app: cuando no quede ninguna, se
+// quitan las dos.
+var proxyKey atomic.Pointer[string]
 
 type untrustedKey struct{}
 
 // loadProxyKey lee la clave según HS_PROXY_KEY_FILE. Nunca la registra.
-func loadProxyKey(log *slog.Logger) (string, proxyMode, error) {
-	path := os.Getenv(proxykey.EnvFile)
+func loadProxyKey(conf Lookup, log *slog.Logger) (string, proxyMode, error) {
+	path := conf(proxykey.EnvFile)
 	if path == "" {
-		if os.Getenv(envDev) != "1" {
+		if conf(envDev) != "1" {
 			return "", proxyBroken, errNoProxyKey
 		}
 		log.Warn("ATENCIÓN: " + envDev + "=1; la app cree X-Auth-User sin comprobar que viene de la pasarela. Solo para desarrollo")
@@ -94,8 +95,18 @@ func untrusted(r *http.Request) bool {
 
 // SignInternal añade la clave a una petición a otra app del servidor (las
 // rutas /interno/…). Solo si va a 127.0.0.1: la clave no sale nunca del móvil.
+func (e *Env) SignInternal(req *http.Request) { signInternal(e.proxyKey, req) }
+
+// SignInternal es Env.SignInternal con la clave del proceso, para las apps que aún
+// no son un paquete importable.
 func SignInternal(req *http.Request) {
-	if proxyKey != "" && proxykey.Loopback(req.URL) {
-		req.Header.Set(proxykey.Header, proxyKey)
+	if key := proxyKey.Load(); key != nil {
+		signInternal(*key, req)
+	}
+}
+
+func signInternal(key string, req *http.Request) {
+	if key != "" && proxykey.Loopback(req.URL) {
+		req.Header.Set(proxykey.Header, key)
 	}
 }

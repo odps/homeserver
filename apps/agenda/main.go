@@ -27,8 +27,8 @@ func main() {
 	app.Run(app.App{Name: "agenda", Title: "Agenda", Migrations: migrations, Steps: steps, Keys: &app.Keys{Dir: dir,
 		Contexts: map[string]string{"users.prefs_sealed": sealPrefs},
 		// Los secretos del correo van con su propia clave (crypt.go).
-		Extra: []app.ExtraKey{{File: "clave-correo", Columns: []string{"mail_accounts.secret"}, Open: func(b []byte) error {
-			s, err := loadSealer(dir)
+		Extra: []app.ExtraKey{{File: "clave-correo", Columns: []string{"mail_accounts.secret"}, Open: func(key, b []byte) error {
+			s, err := newSealer(key)
 			if err == nil {
 				_, err = s.open(b)
 			}

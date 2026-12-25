@@ -1,12 +1,16 @@
 // Package app arranca una app de la plataforma: base de datos con su schema,
 // migraciones, HTTP con /health, tools MCP en /mcp y parada ordenada.
 //
-// Configuración por variables de entorno:
+// Cada app es un paquete importable, apps/<app>, que exporta «func Spec() app.App», y
+// todas van en un mismo binario, cmd/hs. Cómo se hace una: docs/CONVENTIONS.md.
+//
+// Configuración, por variables de entorno (o lo que se le dé a Serve):
 //
 //	DATABASE_URL  conexión con el rol de la app (obligatoria)
 //	ADDR          dirección HTTP, por ejemplo "127.0.0.1:8101" (por defecto
 //	              127.0.0.1:8080): solo local, se accede por la pasarela
-//	DATA_DIR      carpeta para los ficheros de la app (la crea el updater)
+//	DATA_DIR      carpeta para los ficheros de la app (la crea el updater; por
+//	              defecto, data)
 //	HS_PROXY_KEY_FILE  fichero con la clave de la pasarela (~/srv/env/proxy.key,
 //	              lo pone el updater). Sin la variable la app no arranca (proxy.go)
 //	HS_DEV        "1" solo para desarrollo: arranca sin HS_PROXY_KEY_FILE y cree
@@ -26,7 +30,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	_ "time/tzdata" // la hora de Madrid en todas las apps, aunque el sistema no tenga zonas
+	_ "time/tzdata" // las horas de cada sitio, aunque el sistema no tenga zonas
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,13 +41,15 @@ import (
 	"homeserver/platform/version"
 )
 
-// App describe una app. Name es también su schema de PostgreSQL.
+// App describe una app: es lo que devuelve su Spec. Describirla no hace nada, ni lee
+// la configuración: eso es de Setup. Name es también su schema de PostgreSQL.
 type App struct {
 	Name  string
 	Title string
 	// Migrations contiene los ficheros migrations/NNN_*.sql.
 	Migrations embed.FS
-	// Keys son las claves de los datos cifrados; nil, la app no cifra nada.
+	// Keys son las claves de los datos cifrados, en DATA_DIR; nil, la app no cifra
+	// nada.
 	Keys *Keys
 	// Steps da las migraciones en Go que acompañan a los ficheros (db.Step). Recibe
 	// la clave ya comprobada (nil sin Keys).
@@ -57,52 +63,95 @@ type App struct {
 	MaxConns int32
 }
 
-// Env es lo que recibe Setup.
+// Lookup da el valor de una variable de configuración, vacío si no está puesta. Es
+// os.Getenv salvo en los tests, y cuando varias apps compartan proceso, cada una
+// tendrá la suya.
+type Lookup func(key string) string
+
+// Env es lo que recibe Setup: todo lo que la app tiene de fuera. En un proceso puede
+// haber varias apps, así que nada de esto se guarda en variables del paquete.
 type Env struct {
-	DB  *pgxpool.Pool
-	Mux *http.ServeMux
-	MCP *mcp.Server
-	Log *slog.Logger
-	Box *seal.Box // la clave de la app, ya comprobada; nil sin App.Keys
+	DB      *pgxpool.Pool
+	Mux     *http.ServeMux
+	MCP     *mcp.Server
+	Log     *slog.Logger
+	Box     *seal.Box // la clave de la app, ya comprobada; nil sin App.Keys
+	DataDir string    // la carpeta de la app; nunca vacía
+
+	conf     Lookup
+	proxyKey string // la clave de la pasarela, para SignInternal
+	tasks    *tasks
 }
 
-// Run arranca la app y termina el proceso cuando se detiene.
+// Config da el valor de una variable de configuración, o def si no está puesta o
+// está vacía. Las apps no usan os.Getenv: es del proceso, y puede haber varias.
+func (e *Env) Config(key, def string) string {
+	if v := e.conf(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// Run arranca la app con el entorno del proceso y lo termina cuando se detiene.
 func Run(a App) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil)).With("app", a.Name)
-	if err := run(a, log); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := Serve(ctx, a, os.Getenv, log); err != nil {
 		log.Error("detenida por error", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(a App, log *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	dsn := os.Getenv("DATABASE_URL")
+// Serve ejecuta la app con la configuración que se le da hasta que se cancela ctx, y
+// entonces la para ordenadamente. No toca nada del proceso (señales, variables de
+// entorno, salida), así que puede haber varias a la vez, cada una con su DATA_DIR,
+// su DATABASE_URL y su ADDR.
+//
+// Al parar, en este orden y en menos de lo que espera runit:
+//  1. deja de aceptar peticiones y acaba las que tiene a medias. Las tareas de fondo
+//     siguen, para que acaben también lo suyo;
+//  2. cierra las conexiones a la base cuando dejan de usarse: lo que se esté
+//     guardando, se guarda, y nadie empieza nada nuevo;
+//  3. cancela las tareas y les deja lo que quede de ese plazo para recoger.
+func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
+	dsn := conf("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("falta DATABASE_URL")
 	}
-	addr := os.Getenv("ADDR")
+	addr := conf("ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	dir := conf("DATA_DIR")
+	if dir == "" {
+		dir = "data"
+	}
 
 	// Antes de tocar la base de datos: si falta la clave no se migra nada.
-	key, mode, err := loadProxyKey(log)
+	key, mode, err := loadProxyKey(conf, log)
 	if err != nil {
 		return err
 	}
-	proxyKey = key
+	proxyKey.Store(&key)
 
 	pool, err := connect(ctx, dsn, a.Name, a.MaxConns)
 	if err != nil {
 		return err
 	}
-	defer closePool(pool.Close, poolClose)
+	tasks := newTasks(log)
+	defer func() {
+		start := time.Now()
+		closePool(pool.Close, poolClose)
+		tasks.stop(poolClose - time.Since(start))
+	}()
 	var box *seal.Box
 	if a.Keys != nil {
-		if box, err = OpenKeys(ctx, pool, a.Name, *a.Keys, log); err != nil {
+		keys := *a.Keys
+		if keys.Dir == "" {
+			keys.Dir = dir
+		}
+		if box, err = OpenKeys(ctx, pool, a.Name, keys, log); err != nil {
 			return err
 		}
 	}
@@ -120,6 +169,11 @@ func run(a App, log *slog.Logger) error {
 		MCP: mcp.NewServer(&mcp.Implementation{Name: a.Name, Title: a.Title, Version: version.Version}, nil),
 		Log: log,
 		Box: box,
+
+		DataDir:  dir,
+		conf:     conf,
+		proxyKey: key,
+		tasks:    tasks,
 	}
 	if err := a.Setup(env); err != nil {
 		return err
@@ -141,7 +195,7 @@ func run(a App, log *slog.Logger) error {
 // la clave de la pasarela y la red para los pánicos.
 func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
 	e.MCP.AddReceivingMiddleware(recoverMCP(e.Log)) // tras Setup: por fuera de todo
-	e.Mux.HandleFunc("GET /health", health(name, e.DB.Ping, time.Now, e.Log))
+	e.Mux.HandleFunc("GET /health", health(name, e.DB.Ping, e.tasks.ok, time.Now, e.Log))
 	e.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return e.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -206,7 +260,12 @@ const healthEvery = 5 * time.Minute
 // La primera vez pregunta siempre, y mientras la base no responda, también: así
 // la comprobación del updater tras desplegar es de verdad y la recuperación se
 // ve enseguida.
-func health(name string, ping func(context.Context) error, now func() time.Time, log *slog.Logger) http.HandlerFunc {
+//
+// Si una tarea de fondo no hace más que entrar en pánico, tampoco está bien: antes de
+// que las tareas se arrancaran solas otra vez (Env.Go) se caía el proceso entero, y es
+// lo que hace que el updater deshaga una versión mala. Va en db porque es lo que
+// enseñan el updater y el panel; qué tarea es, está en el log.
+func health(name string, ping func(context.Context) error, tasksOK func() bool, now func() time.Time, log *slog.Logger) http.HandlerFunc {
 	var mu sync.Mutex
 	var okAt time.Time // última vez que respondió; cero, nunca o desde que falla
 	var down bool
@@ -242,6 +301,8 @@ func health(name string, ping func(context.Context) error, now func() time.Time,
 		status, dbState := http.StatusOK, "ok"
 		if !check(r) {
 			status, dbState = http.StatusServiceUnavailable, "no responde"
+		} else if !tasksOK() {
+			status, dbState = http.StatusServiceUnavailable, "ok, pero falla una tarea de fondo"
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

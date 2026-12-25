@@ -20,8 +20,9 @@ import (
 
 // Keys son las claves con las que una app cifra lo que guarda en su schema.
 type Keys struct {
-	// Dir es la carpeta de las claves (DATA_DIR). Vacía, la clave solo dura lo que
-	// el proceso (tests).
+	// Dir es la carpeta de las claves. En el Spec de una app va vacía: es su
+	// DATA_DIR, y la pone Serve. Vacía en OpenKeys (tests), la clave solo dura lo que
+	// el proceso.
 	Dir string
 	// Contexts dice con qué contexto (seal.Box.Seal) se cifra cada columna bytea,
 	// «tabla.columna», si no es el de casi todas: «<app>/<tabla>». Con "" la columna
@@ -35,8 +36,8 @@ type Keys struct {
 type ExtraKey struct {
 	File    string
 	Columns []string // las columnas, «tabla.columna», que cifra
-	// Open dice si la clave del fichero, que ya está, descifra un valor.
-	Open func(sealed []byte) error
+	// Open dice si la clave, que es lo que hay en el fichero, descifra un valor.
+	Open func(key, sealed []byte) error
 }
 
 // verifyRows son los valores que se intentan abrir de cada columna, empezando
@@ -98,12 +99,13 @@ func OpenKeys(ctx context.Context, pool *pgxpool.Pool, schema string, k Keys, lo
 		}
 		for _, x := range k.Extra {
 			used := slices.DeleteFunc(slices.Clone(x.Columns), func(c string) bool { return !slices.Contains(cols, c) })
+			var key []byte
 			if err := o.open(ctx, keyUse{
 				file:    x.File,
 				columns: used,
 				started: func() (bool, error) { return o.hasRows(ctx, used) },
-				loaded:  func([]byte) error { return nil },
-				try:     func(_ string, sealed []byte) (known, ok bool) { return true, x.Open(sealed) == nil },
+				loaded:  func(k []byte) error { key = k; return nil },
+				try:     func(_ string, sealed []byte) (known, ok bool) { return true, x.Open(key, sealed) == nil },
 			}); err != nil {
 				return err
 			}

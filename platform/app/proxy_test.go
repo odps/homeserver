@@ -89,59 +89,66 @@ func TestLoadProxyKey(t *testing.T) {
 	// Sin la variable no se arranca, y solo HS_DEV=1 exacto lo permite.
 	for _, dev := range []string{"", "0", "true"} {
 		t.Setenv(envDev, dev)
-		if key, mode, err := loadProxyKey(log); !errors.Is(err, errNoProxyKey) || key != "" || mode == proxyDev {
+		if key, mode, err := loadProxyKey(os.Getenv, log); !errors.Is(err, errNoProxyKey) || key != "" || mode == proxyDev {
 			t.Fatalf("sin variable y HS_DEV=%q: %v %v", dev, mode, err)
 		}
 	}
 	t.Setenv(envDev, "1")
-	if key, mode, err := loadProxyKey(log); key != "" || mode != proxyDev || err != nil {
+	if key, mode, err := loadProxyKey(os.Getenv, log); key != "" || mode != proxyDev || err != nil {
 		t.Fatalf("desarrollo: %v %v", mode, err)
 	}
 	// HS_DEV no debilita nada si la variable está: ni con la clave ni sin ella.
 	path := filepath.Join(t.TempDir(), proxykey.File)
 	t.Setenv(proxykey.EnvFile, path)
-	if key, mode, err := loadProxyKey(log); key != "" || mode != proxyBroken || err != nil {
+	if key, mode, err := loadProxyKey(os.Getenv, log); key != "" || mode != proxyBroken || err != nil {
 		t.Fatalf("sin fichero: %v", mode)
 	}
 	os.WriteFile(path, []byte(testKey+"\n"), 0o600)
-	if key, mode, err := loadProxyKey(log); key != testKey || mode != proxyRequired || err != nil {
+	if key, mode, err := loadProxyKey(os.Getenv, log); key != testKey || mode != proxyRequired || err != nil {
 		t.Fatalf("con fichero: %v", mode)
 	}
 }
 
-// Sin la clave, run falla antes de conectar con la base (la dirección de aquí
+// Sin la clave, Serve falla antes de conectar con la base (la dirección de aquí
 // no vale) y antes de escuchar: el updater ve /health caído y vuelve atrás.
-func TestRunNeedsProxyKey(t *testing.T) {
+func TestServeNeedsProxyKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "esto no es una dirección")
 	t.Setenv(proxykey.EnvFile, "")
 	t.Setenv(envDev, "")
 	a := App{Name: "x", Setup: func(*Env) error { t.Error("Setup sin clave"); return nil }}
-	if err := run(a, slog.New(slog.DiscardHandler)); !errors.Is(err, errNoProxyKey) {
+	if err := Serve(t.Context(), a, os.Getenv, slog.New(slog.DiscardHandler)); !errors.Is(err, errNoProxyKey) {
 		t.Fatalf("arranca sin clave: %v", err)
 	}
 	t.Setenv(envDev, "1")
-	if err := run(a, slog.New(slog.DiscardHandler)); err == nil || errors.Is(err, errNoProxyKey) {
+	if err := Serve(t.Context(), a, os.Getenv, slog.New(slog.DiscardHandler)); err == nil || errors.Is(err, errNoProxyKey) {
 		t.Fatalf("HS_DEV=1 debe pasar de la clave: %v", err)
 	}
 }
 
 func TestSignInternal(t *testing.T) {
-	old := proxyKey
-	t.Cleanup(func() { proxyKey = old })
-	proxyKey = testKey
-	for raw, want := range map[string]string{
-		"http://127.0.0.1:8105/interno/hoy": testKey,
-		"https://ejemplo.com/interno/hoy":   "", // nunca fuera del móvil
-	} {
-		req, _ := http.NewRequest("POST", raw, nil)
-		SignInternal(req)
-		if req.Header.Get(proxykey.Header) != want {
-			t.Errorf("%s: %q", raw, req.Header.Get(proxykey.Header))
+	old := proxyKey.Load()
+	t.Cleanup(func() { proxyKey.Store(old) })
+	sent := func(sign func(*http.Request), url string) string {
+		req, _ := http.NewRequest("POST", url, nil)
+		sign(req)
+		return req.Header.Get(proxykey.Header)
+	}
+	const inside, outside = "http://127.0.0.1:8105/interno/hoy", "https://ejemplo.com/interno/hoy"
+	other := "abcdef" + testKey[6:]
+	proxyKey.Store(&other)
+	for name, c := range map[string]struct {
+		sign func(*http.Request)
+		key  string
+	}{"la de la app": {(&Env{proxyKey: testKey}).SignInternal, testKey}, "la del proceso": {SignInternal, other}} {
+		if got := sent(c.sign, inside); got != c.key {
+			t.Errorf("%s: %q", name, got)
+		}
+		if got := sent(c.sign, outside); got != "" { // nunca fuera del móvil
+			t.Errorf("%s, hacia fuera: %q", name, got)
 		}
 	}
-	proxyKey = ""
-	req, _ := http.NewRequest("POST", "http://127.0.0.1:8105/", nil)
-	if SignInternal(req); req.Header.Get(proxykey.Header) != "" {
+	proxyKey.Store(nil)
+	if sent(SignInternal, inside) != "" || sent((&Env{}).SignInternal, inside) != "" {
 		t.Error("sin clave no debe mandar nada")
 	}
 }

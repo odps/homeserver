@@ -103,9 +103,9 @@ func TestDrain(t *testing.T) {
 	}
 }
 
-// run sale a tiempo aunque una tarea de fondo tenga una conexión en uso: no espera
+// Serve sale a tiempo aunque una tarea de fondo tenga una conexión en uso: no espera
 // a que la devuelva (closePool, y no pool.Close).
-func TestRunDoesNotWaitForJobs(t *testing.T) {
+func TestServeDoesNotWaitForJobs(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("sin TEST_DATABASE_URL")
@@ -113,9 +113,6 @@ func TestRunDoesNotWaitForJobs(t *testing.T) {
 	t.Setenv("DATABASE_URL", dsn)
 	t.Setenv("HS_PROXY_KEY_FILE", "")
 	t.Setenv(envDev, "1")
-	old := proxyKey
-	defer func() { proxyKey = old }()
-
 	ctx := context.Background()
 	admin, err := Connect(ctx, dsn, "public")
 	if err != nil {
@@ -133,12 +130,12 @@ func TestRunDoesNotWaitForJobs(t *testing.T) {
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		done <- run(App{Name: schema, Setup: func(e *Env) (err error) {
+		done <- Serve(ctx, App{Name: schema, Setup: func(e *Env) (err error) {
 			if job, err = e.DB.Acquire(ctx); err != nil {
 				return err
 			}
 			return fin
-		}}, slog.New(slog.DiscardHandler))
+		}}, os.Getenv, slog.New(slog.DiscardHandler))
 	}()
 	select {
 	case err := <-done:
@@ -148,7 +145,7 @@ func TestRunDoesNotWaitForJobs(t *testing.T) {
 		t.Logf("ha salido en %v", time.Since(start))
 		job.Release()
 	case <-time.After(10 * time.Second):
-		t.Fatal("run espera a la conexión de la tarea")
+		t.Fatal("Serve espera a la conexión de la tarea")
 	}
 }
 

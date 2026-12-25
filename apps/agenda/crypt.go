@@ -43,6 +43,10 @@ func loadSealer(dir string) (*sealer, error) {
 			return nil, err
 		}
 	}
+	return newSealer(key)
+}
+
+func newSealer(key []byte) (*sealer, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err

@@ -60,7 +60,7 @@ func TestHealthAsksSeldom(t *testing.T) {
 	var broken error
 	var buf logBuffer
 	clock = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	h := health("x", func(context.Context) error { pings++; return broken }, func() time.Time { return clock },
+	h := health("x", func(context.Context) error { pings++; return broken }, always, func() time.Time { return clock },
 		slog.New(slog.NewTextHandler(&buf, nil)))
 	get := func(want int) {
 		t.Helper()
@@ -113,7 +113,7 @@ func TestHealthAsksSeldom(t *testing.T) {
 // Si es el cliente el que se va a media pregunta, no se da la base por caída.
 func TestHealthClientGone(t *testing.T) {
 	var buf logBuffer
-	h := health("x", func(ctx context.Context) error { return ctx.Err() }, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h := health("x", func(ctx context.Context) error { return ctx.Err() }, always, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/health", nil))
@@ -126,3 +126,5 @@ func TestHealthClientGone(t *testing.T) {
 		t.Fatalf("estado %d", rec.Code)
 	}
 }
+
+func always() bool { return true }
