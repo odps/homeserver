@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"bytes"
@@ -12,8 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"homeserver/platform/app"
 )
 
 // Tareas programadas: leer los feeds cada 30 minutos (de noche, solo si hace
@@ -41,7 +39,7 @@ type service struct {
 	summarizer  func(ctx context.Context, prompt string) (string, error) // nil: sin resumen
 	redditPause time.Duration                                            // entre subforos
 	mu          sync.Mutex                                               // una recogida a la vez
-	bg          sync.WaitGroup                                           // recogidas lanzadas tras un cambio
+	once        func(name string, fn func(context.Context))              // Env.Once
 	last        atomic.Int64                                             // cuándo acabó la última recogida completa (Unix)
 }
 
@@ -57,12 +55,8 @@ const (
 )
 
 // collectSoon lee en segundo plano los feeds que trae un cambio de intereses.
-func (s *service) collectSoon(ctx context.Context) {
-	s.bg.Add(1)
-	go func() {
-		defer s.bg.Done()
-		s.collect(context.WithoutCancel(ctx), readNew)
-	}()
+func (s *service) collectSoon() {
+	s.once("feeds de un interés", func(ctx context.Context) { s.collect(ctx, readNew) })
 }
 
 // collect lee los feeds (de 4 en 4) y guarda lo nuevo.
@@ -339,13 +333,13 @@ func (s *service) dueDigests(ctx context.Context, now time.Time) {
 
 // assistantSummarizer pide el resumen al asistente (que tiene el modelo y sus
 // claves); responde solo a peticiones del propio servidor.
-func assistantSummarizer(base string) func(context.Context, string) (string, error) {
+func assistantSummarizer(base string, sign func(*http.Request)) func(context.Context, string) (string, error) {
 	client := &http.Client{Timeout: 100 * time.Second}
 	return func(ctx context.Context, prompt string) (string, error) {
 		body, _ := json.Marshal(map[string]string{"prompt": prompt})
 		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/interno/resumir", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		app.SignInternal(req)
+		sign(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			return "", fmt.Errorf("el asistente no responde: %w", err)

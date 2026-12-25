@@ -1,4 +1,4 @@
-package main
+package casa
 
 import (
 	"context"
@@ -153,4 +153,37 @@ func TestMaintenanceOnce(t *testing.T) {
 	if next() != "10 20:15" {
 		t.Fatalf("ya avisado: %s", next())
 	}
+}
+
+// runUntil ejecuta la tarea de fondo hasta que ok, o falla a los 5 segundos.
+func runUntil(t *testing.T, svc *service, what string, ok func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); svc.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
+// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
+func TestRunRepeatsUnfinishedRound(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	ctx := context.Background()
+	svc.round(ctx) // apuntada como hecha
+	old := day0("2020-01-01")
+	if err := svc.store.savePrices(ctx, old, old, []hourPrice{{T: old, P: 0.1}}); err != nil {
+		t.Fatal(err)
+	}
+	runUntil(t, svc, "no repite la limpieza", func() bool {
+		var n int
+		if err := svc.store.db.QueryRow(ctx, `SELECT count(*) FROM prices WHERE day = '2020-01-01'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 0
+	})
 }

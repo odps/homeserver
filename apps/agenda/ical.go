@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"bytes"
@@ -13,18 +13,15 @@ import (
 
 	"github.com/emersion/go-ical"
 	"github.com/teambition/rrule-go"
+
+	"homeserver/platform/hora"
 )
 
 // Eventos y tareas en iCalendar: lo que se guarda es el texto completo (así
 // el móvil recupera exactamente lo que mandó); de él se sacan los campos para
 // buscar, listar, repetir y avisar.
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const badRule = "la repetición no es válida: usa una regla como FREQ=WEEKLY;BYDAY=MO"
 

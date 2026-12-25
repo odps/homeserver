@@ -1,4 +1,4 @@
-package main
+package casa
 
 import (
 	"context"
@@ -170,7 +170,8 @@ func newTestService(t *testing.T) (*service, *fakeREE, *clock) {
 	f := newFakeREE(t)
 	r := newREE(f.URL, true)
 	r.now = c.now
-	return &service{store: store{pool, box}, ree: r, log: slog.New(slog.DiscardHandler), now: c.now}, f, c
+	return &service{store: store{pool, box}, ree: r, log: slog.New(slog.DiscardHandler), now: c.now,
+		once: func(_ string, fn func(context.Context)) { go fn(context.Background()) }}, f, c
 }
 
 // noPlain falla si algún byte de la tabla contiene el texto en claro.

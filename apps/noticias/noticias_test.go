@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,6 +78,7 @@ type harness struct {
 	svc  *service
 	srv  *httptest.Server
 	news *httptest.Server
+	bg   *sync.WaitGroup // lo lanzado con once
 }
 
 func newHarness(t *testing.T) *harness {
@@ -137,7 +139,9 @@ func newHarness(t *testing.T) *harness {
 	if _, err := pool.Exec(context.Background(), `INSERT INTO prefs (username) VALUES ('ana')`); err != nil {
 		t.Fatal(err)
 	}
+	var bg sync.WaitGroup
 	svc := &service{store: newStore(pool, box), fetch: newFetcher(true), log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		once: func(_ string, fn func(context.Context)) { bg.Go(func() { fn(context.Background()) }) },
 		summarizer: func(ctx context.Context, prompt string) (string, error) {
 			if !strings.Contains(prompt, "vivienda") {
 				return "", fmt.Errorf("prompt sin noticias: %s", prompt)
@@ -145,12 +149,12 @@ func newHarness(t *testing.T) *harness {
 			return "Hoy destaca el plan de vivienda.", nil
 		}}
 	// Las recogidas en segundo plano acaban antes de deshacer los cambios de arriba.
-	t.Cleanup(svc.bg.Wait)
+	t.Cleanup(bg.Wait)
 	mux2 := http.NewServeMux()
 	(&web{svc: svc}).routes(mux2)
 	srv := httptest.NewServer(mux2)
 	t.Cleanup(srv.Close)
-	return &harness{svc: svc, srv: srv, news: news}
+	return &harness{svc: svc, srv: srv, news: news, bg: &bg}
 }
 
 func (h *harness) do(t *testing.T, method, path string, form url.Values) (*http.Response, string) {

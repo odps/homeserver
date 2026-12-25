@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"regexp"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -72,12 +71,12 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("%s: %d %s", e.app, e.code, http.StatusText(e.code))
 }
 
-var plainCode = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+var plainCode = lazyRe(`^[A-Za-z0-9_-]{1,40}$`)
 
 // codeOnly deja pasar un código de error que viene de fuera solo si tiene
 // pinta de código.
 func codeOnly(s string) string {
-	if plainCode.MatchString(s) {
+	if plainCode().MatchString(s) {
 		return s
 	}
 	return "?"

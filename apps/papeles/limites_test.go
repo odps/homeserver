@@ -1,4 +1,4 @@
-package main
+package papeles
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ func TestNoLeaks(t *testing.T) {
 		rw.Write([]byte(`{"error":"no vale «DNI canario» de ana"}`))
 	}))
 	defer ag.Close()
-	svc.agenda = &agendaClient{base: ag.URL, http: ag.Client()}
+	svc.agenda = newAgenda(ag.URL, testSign)
 	if _, err := svc.saveDoc(ctx, "ana", doc{Type: "dni", Title: "DNI canario", Number: "00000000T", Expires: "2031-03-01", Notes: "nota canaria"}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package main
+package series
 
 import (
 	"context"
@@ -569,6 +569,11 @@ func (s *service) kick() {
 // cada capítulo.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la revisión de avisos a
+	// medias en vez de esperar. La puesta al día solo se apunta cuando ha acabado.
+	s.mu.Lock()
+	s.noticeAt = time.Time{}
+	s.mu.Unlock()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 		s.round(rctx)

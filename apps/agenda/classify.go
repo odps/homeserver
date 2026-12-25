@@ -1,11 +1,10 @@
-package main
+package agenda
 
 import (
 	"bufio"
 	"bytes"
 	"fmt"
 	"net/textproto"
-	"regexp"
 	"strings"
 
 	sealpkg "homeserver/platform/seal"
@@ -44,15 +43,15 @@ type mailSignals struct {
 }
 
 var (
-	autoLocal  = regexp.MustCompile(`^(no-?reply|do-?not-?reply|donotreply|noresponder|no-?responder|notifications?|notificacion(es)?|alerts?|alertas?|avisos?|news|newsletters?|boletin(es)?|marketing|promo(cion(es)?)?|ofertas|mailer-daemon|postmaster|bounces?|automated|automatico|security|seguridad|billing|facturacion|invoices?|receipts?|orders?|pedidos|account(s)?|updates?|digest|calendar-notification)([.+_-].*)?$`)
-	bulkMailer = regexp.MustCompile(`(?i)mailchimp|sendinblue|brevo|hubspot|salesforce|marketo|klaviyo|mailjet|acumbamail|mailrelay|campaign|newsletter|acoustic|emarsys|braze|iterable|customer\.io`)
+	autoLocal  = lazyRe(`^(no-?reply|do-?not-?reply|donotreply|noresponder|no-?responder|notifications?|notificacion(es)?|alerts?|alertas?|avisos?|news|newsletters?|boletin(es)?|marketing|promo(cion(es)?)?|ofertas|mailer-daemon|postmaster|bounces?|automated|automatico|security|seguridad|billing|facturacion|invoices?|receipts?|orders?|pedidos|account(s)?|updates?|digest|calendar-notification)([.+_-].*)?$`)
+	bulkMailer = lazyRe(`(?i)mailchimp|sendinblue|brevo|hubspot|salesforce|marketo|klaviyo|mailjet|acumbamail|mailrelay|campaign|newsletter|acoustic|emarsys|braze|iterable|customer\.io`)
 )
 
 // headerSignals lee las marcas de envío masivo o automático de las cabeceras
 // del correo en bruto.
 func headerSignals(raw []byte, from string) mailSignals {
 	var s mailSignals
-	if local, _, ok := strings.Cut(strings.ToLower(from), "@"); ok && autoLocal.MatchString(local) {
+	if local, _, ok := strings.Cut(strings.ToLower(from), "@"); ok && autoLocal().MatchString(local) {
 		s.Auto = true
 	}
 	if len(raw) == 0 {
@@ -72,7 +71,7 @@ func headerSignals(raw []byte, from string) mailSignals {
 	if get("List-Id") != "" || get("X-Auto-Response-Suppress") != "" || get("Feedback-Id") != "" || get("Return-Path") == "<>" {
 		s.Auto = true
 	}
-	if get("List-Unsubscribe") != "" || bulkMailer.MatchString(get("X-Mailer")) {
+	if get("List-Unsubscribe") != "" || bulkMailer().MatchString(get("X-Mailer")) {
 		s.Bulk = true
 	}
 	for k := range h {

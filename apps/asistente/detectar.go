@@ -1,10 +1,11 @@
-package main
+package asistente
 
 import (
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -15,27 +16,33 @@ import (
 
 var (
 	// %40 es la @ dentro de un enlace (los de darse de baja la llevan así).
-	reEmail = regexp.MustCompile(`[\p{L}\p{N}._%+\-]+(?:@|%40)[\p{L}\p{N}.\-]+\.\p{L}{2,}`)
-	reMaps  = regexp.MustCompile(`https?://(?:www\.)?(?:google\.[a-z.]+/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl)[^\s"<>»]*`)
-	reIBAN  = regexp.MustCompile(`(?i)\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}\b`)
-	reDNI   = regexp.MustCompile(`(?i)\b(?:\d{2}\.?\d{3}\.?\d{3}|[XYZ]-?\d{7})[ -]?[A-HJ-NP-TV-Z]\b`)
-	rePlate = regexp.MustCompile(`\b\d{4}[ -]?[BCDFGHJKLMNPRSTVWXYZ]{3}\b`)
+	reEmail = lazyRe(`[\p{L}\p{N}._%+\-]+(?:@|%40)[\p{L}\p{N}.\-]+\.\p{L}{2,}`)
+	reMaps  = lazyRe(`https?://(?:www\.)?(?:google\.[a-z.]+/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl)[^\s"<>»]*`)
+	reIBAN  = lazyRe(`(?i)\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}\b`)
+	reDNI   = lazyRe(`(?i)\b(?:\d{2}\.?\d{3}\.?\d{3}|[XYZ]-?\d{7})[ -]?[A-HJ-NP-TV-Z]\b`)
+	rePlate = lazyRe(`\b\d{4}[ -]?[BCDFGHJKLMNPRSTVWXYZ]{3}\b`)
 
 	// reDigits son cifras seguidas o separadas como en un teléfono o una
 	// tarjeta. Puede juntar varios números («5 612 345 678»): digitSpans busca
 	// los datos dentro.
-	reDigits = regexp.MustCompile(`[+(]*\d(?:[ \x{a0}\x{202f}.()-]{0,2}\d)*`)
-	reNumber = regexp.MustCompile(`\d+`)
-	reISIN   = regexp.MustCompile(`(?i)\b[A-Z]{2}[A-Z0-9]{9}\d\b`)
+	reDigits = lazyRe(`[+(]*\d(?:[ \x{a0}\x{202f}.()-]{0,2}\d)*`)
+	reNumber = lazyRe(`\d+`)
+	reISIN   = lazyRe(`(?i)\b[A-Z]{2}[A-Z0-9]{9}\d\b`)
 
 	// reHidden es una etiqueta como las que pone tag(): la pista solo lleva
 	// letras. Lo que no sea exactamente así no se da por oculto: un correo
 	// puede traer escrito «TEL_1:612…».
-	reHidden = regexp.MustCompile(`«(?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+(?::[\p{L} .'’·/()-]{1,30})?»`)
+	reHidden = lazyRe(`«(?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+(?::[\p{L} .'’·/()-]{1,30})?»`)
 	// reLabel es una etiqueta tal como la escribe el modelo: con pista o sin
 	// ella, y a veces sin las comillas.
-	reLabel = regexp.MustCompile(`«((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+)(?::[^»\n]*)?»|\b((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+)\b`)
+	reLabel = lazyRe(`«((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+)(?::[^»\n]*)?»|\b((?:TEL|DIR|EMAIL|IBAN|TARJETA|DNI|MATRICULA|CUMPLE|ENLACE|DOC)_\d+)\b`)
 )
+
+// lazyRe es una expresión regular que se compila al usarla: son muchas, y este paquete
+// va en un binario del que casi todos los procesos ejecutan otra app.
+func lazyRe(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Cómo se agrupan las cifras de un número de teléfono de España y de una
 // tarjeta. Dentro de una tira más larga solo se buscan estas formas: con
@@ -118,7 +125,7 @@ func digitSpans(m string, whole func(string) bool, at func(string, [][]int) int)
 		return [][2]int{{0, len(m)}}
 	}
 	var out [][2]int
-	runs := reNumber.FindAllStringIndex(m, -1)
+	runs := reNumber().FindAllStringIndex(m, -1)
 	for i := 0; i < len(runs); {
 		n := at(m, runs[i:])
 		if n == 0 {
@@ -137,7 +144,7 @@ func digitSpans(m string, whole func(string) bool, at func(string, [][]int) int)
 
 // replaceDigits cambia por tag los datos de las tiras de cifras de s.
 func replaceDigits(s string, whole func(string) bool, at func(string, [][]int) int, tag func(string) string) string {
-	return reDigits.ReplaceAllStringFunc(s, func(m string) string {
+	return reDigits().ReplaceAllStringFunc(s, func(m string) string {
 		if len(digits(m)) < 9 {
 			return m
 		}
@@ -158,7 +165,7 @@ func replaceDigits(s string, whole func(string) bool, at func(string, [][]int) i
 func outsideISIN(s string, f func(string) string) string {
 	var b strings.Builder
 	last := 0
-	for _, m := range reISIN.FindAllStringIndex(s, -1) {
+	for _, m := range reISIN().FindAllStringIndex(s, -1) {
 		if !validISIN(s[m[0]:m[1]]) {
 			continue
 		}
@@ -189,7 +196,7 @@ func validISIN(m string) bool {
 func replaceIBAN(s string, tag func(string) string) string {
 	var b strings.Builder
 	for s != "" {
-		loc := reIBAN.FindStringIndex(s)
+		loc := reIBAN().FindStringIndex(s)
 		if loc == nil {
 			break
 		}
@@ -281,7 +288,7 @@ func sortKnown(known []knownValue) {
 // outsideTags aplica f a lo que no son etiquetas: lo ya oculto no se vuelve a
 // tocar.
 func outsideTags(s string, f func(string) string) string {
-	tags := reHidden.FindAllStringIndex(s, -1)
+	tags := reHidden().FindAllStringIndex(s, -1)
 	if tags == nil {
 		return f(s)
 	}
@@ -298,7 +305,7 @@ func outsideTags(s string, f func(string) string) string {
 
 // Lo que un recorte no puede dejar a medias; tampoco una palabra, que cortada
 // puede parecer una etiqueta.
-var wholeSpans = []*regexp.Regexp{regexp.MustCompile(`[\p{L}\p{N}_]+`), reHidden, reLabel, reMaps, reEmail, reIBAN, reDNI, rePlate, reDigits}
+var wholeSpans = []func() *regexp.Regexp{lazyRe(`[\p{L}\p{N}_]+`), reHidden, reLabel, reMaps, reEmail, reIBAN, reDNI, rePlate, reDigits}
 
 // cutClean deja como mucho limit letras sin partir una etiqueta ni un dato: a
 // medias, «TEL_12» sería el teléfono de otra persona y medio teléfono ya no se
@@ -326,7 +333,7 @@ func cutClean(s string, limit int) string {
 	for moved := true; moved; {
 		moved = false
 		for _, re := range wholeSpans {
-			for _, m := range re.FindAllStringIndex(s[lo:hi], -1) {
+			for _, m := range re().FindAllStringIndex(s[lo:hi], -1) {
 				if lo+m[0] < cut && cut < lo+m[1] {
 					cut, moved = lo+m[0], true
 				}

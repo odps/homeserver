@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"crypto/sha256"
@@ -34,11 +34,8 @@ type imageCache struct {
 	mu     sync.Mutex // una descarga a la vez
 }
 
-func newImageCache() *imageCache {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "data"
-	}
+// newImageCache las guarda en dir, la carpeta de la app.
+func newImageCache(dir string) *imageCache {
 	return &imageCache{dir: filepath.Join(dir, "imagenes"), client: newSafeClient(20 * time.Second)}
 }
 

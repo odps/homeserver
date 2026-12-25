@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -226,6 +226,16 @@ func fakeGateway(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// testConf es la configuración de un test: la pasarela y, lo demás, por defecto.
+func testConf(gateway string) func(key, def string) string {
+	return func(key, def string) string {
+		if key == "GATEWAY_URL" {
+			return gateway
+		}
+		return def
+	}
+}
+
 func newTestAgent(t *testing.T) (*agent, *fakeTelegram, config) {
 	t.Helper()
 	box, _ := seal.Load("")
@@ -233,7 +243,9 @@ func newTestAgent(t *testing.T) (*agent, *fakeTelegram, config) {
 	dir := t.TempDir()
 	tg := &fakeTelegram{}
 	tgSrv, llmSrv, gw := tg.server(t), fakeLLM(t), fakeGateway(t)
-	a := newAgent(store{pool, box}, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Join(dir, "claves.env"), filepath.Join(dir, "estado.json"), gw.URL)
+	a := newAgent(store{pool, box}, slog.New(slog.NewTextHandler(io.Discard, nil)), dir, testConf(gw.URL))
+	background := func(_ string, f func(context.Context)) { go f(t.Context()) }
+	a.loop, a.once = background, background
 	a.telegramAt = tgSrv.URL
 	c := config{TelegramToken: "TOKEN", TelegramUser: 42, Provider: "groq", BaseURL: llmSrv.URL, APIKey: "gsk_prueba",
 		AppsToken: "hs_token", AppsUser: "ana", Apps: []string{"libros", "hola"}, DailyLimit: 50}

@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -76,7 +76,7 @@ func TestEveryToolReviewed(t *testing.T) {
 		tr, ok := reviewed[n]
 		if !ok {
 			t.Errorf("falta clasificar %s en politica.go", n)
-		} else if reDeleteName.MatchString(n) && tr&deletes == 0 && !slices.Contains(innocent, n) {
+		} else if reDeleteName().MatchString(n) && tr&deletes == 0 && !slices.Contains(innocent, n) {
 			t.Errorf("%s parece borrar y no está marcada", n)
 		}
 	}

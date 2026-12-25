@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -218,7 +218,7 @@ func (w *web) movePage(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) renderMove(rw http.ResponseWriter, r *http.Request, who app.Identity, msg string) {
 	ctx := r.Context()
 	key := r.PathValue("key")
-	if !reKey.MatchString(key) {
+	if !reKey().MatchString(key) {
 		notFound(rw)
 		return
 	}
@@ -246,7 +246,7 @@ func (w *web) renderMove(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	key := r.PathValue("key")
-	if !reKey.MatchString(key) {
+	if !reKey().MatchString(key) {
 		notFound(rw)
 		return
 	}

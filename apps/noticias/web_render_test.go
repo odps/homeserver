@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"bytes"
@@ -73,7 +73,7 @@ func TestWebRender(t *testing.T) {
 		t.Run(c.file, func(t *testing.T) {
 			c.data.Version, c.data.Base = "v0.0.0-test", base
 			var buf bytes.Buffer
-			if err := pages.ExecuteTemplate(&buf, c.tmpl, c.data); err != nil {
+			if err := pages().ExecuteTemplate(&buf, c.tmpl, c.data); err != nil {
 				t.Fatal(err)
 			}
 			out := buf.String()

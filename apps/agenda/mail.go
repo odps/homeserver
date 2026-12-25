@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"bytes"
@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -315,10 +314,11 @@ type mailer struct {
 	http   *http.Client
 	msAuth string // https://login.microsoftonline.com/consumers (sustituible en los tests)
 	dial   func(a mailAccount) (*imapclient.Client, error)
-	mu     sync.Map // id de cuenta → *sync.Mutex: una conexión a la vez por cuenta
-	flows  sync.Map // usuario → *deviceFlow
-	synced sync.Map // id de cuenta → time.Time: la última sincronización que fue bien
-	access sync.Map // id de cuenta → msAccess
+	mu     sync.Map                            // id de cuenta → *sync.Mutex: una conexión a la vez por cuenta
+	flows  sync.Map                            // usuario → *deviceFlow
+	synced sync.Map                            // id de cuenta → time.Time: la última sincronización que fue bien
+	access sync.Map                            // id de cuenta → msAccess
+	once   func(string, func(context.Context)) // env.Once
 }
 
 // msAccess es un token de acceso de Outlook. Dura una hora: se reutiliza, en
@@ -353,8 +353,8 @@ func rotated(before, after []byte) []byte {
 	return after
 }
 
-func newMailer(s store, seal *sealer, log *slog.Logger) *mailer {
-	m := &mailer{store: s, seal: seal, log: log, http: &http.Client{Timeout: 30 * time.Second},
+func newMailer(s store, seal *sealer, log *slog.Logger, once func(string, func(context.Context))) *mailer {
+	m := &mailer{store: s, seal: seal, log: log, once: once, http: &http.Client{Timeout: 30 * time.Second},
 		msAuth: "https://login.microsoftonline.com/consumers"}
 	m.dial = func(a mailAccount) (*imapclient.Client, error) {
 		if a.Port != imapPort {
@@ -710,7 +710,7 @@ func parseBody(raw []byte) (string, []string, string, []string) {
 		text = htmlText
 	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = blankLines.ReplaceAllString(strings.TrimSpace(text), "\n\n")
+	text = blankLines().ReplaceAllString(strings.TrimSpace(text), "\n\n")
 	if r := []rune(text); len(text) > maxBody {
 		text = string(r[:min(len(r), maxBody/2)]) + "\n…"
 	}
@@ -718,21 +718,21 @@ func parseBody(raw []byte) (string, []string, string, []string) {
 }
 
 var (
-	htmlDrop   = regexp.MustCompile(`(?is)<(script|style|head)[^>]*>.*?</(script|style|head)>`)
-	htmlBreak  = regexp.MustCompile(`(?i)<(br|/p|/div|/li|/tr|/h[1-6])[^>]*>`)
-	htmlTag    = regexp.MustCompile(`(?s)<[^>]+>`)
-	spaces     = regexp.MustCompile(`[ \t\x{a0}]+`)
-	blankLines = regexp.MustCompile(`\n\s*\n+`)
+	htmlDrop   = lazyRe(`(?is)<(script|style|head)[^>]*>.*?</(script|style|head)>`)
+	htmlBreak  = lazyRe(`(?i)<(br|/p|/div|/li|/tr|/h[1-6])[^>]*>`)
+	htmlTag    = lazyRe(`(?s)<[^>]+>`)
+	spaces     = lazyRe(`[ \t\x{a0}]+`)
+	blankLines = lazyRe(`\n\s*\n+`)
 )
 
 func htmlToText(s string) string {
-	s = htmlDrop.ReplaceAllString(s, "")
-	s = htmlBreak.ReplaceAllString(s, "\n")
-	s = htmlTag.ReplaceAllString(s, "")
+	s = htmlDrop().ReplaceAllString(s, "")
+	s = htmlBreak().ReplaceAllString(s, "\n")
+	s = htmlTag().ReplaceAllString(s, "")
 	s = html.UnescapeString(s)
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
-		lines[i] = strings.TrimSpace(spaces.ReplaceAllString(l, " "))
+		lines[i] = strings.TrimSpace(spaces().ReplaceAllString(l, " "))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -936,7 +936,7 @@ func (m *mailer) msPost(ctx context.Context, path string, form url.Values) (msRe
 	defer resp.Body.Close()
 	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
 	if out.Error != "" {
-		me := &msError{Code: out.Error, AADSTS: aadsts.FindString(out.Description)}
+		me := &msError{Code: out.Error, AADSTS: aadsts().FindString(out.Description)}
 		return out, userCause(me, me.explain())
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -949,7 +949,7 @@ func (m *mailer) msPost(ctx context.Context, path string, form url.Values) (msRe
 // descripción (puede llevar la dirección de la cuenta).
 type msError struct{ Code, AADSTS string }
 
-var aadsts = regexp.MustCompile(`AADSTS\d{1,9}`)
+var aadsts = lazyRe(`AADSTS\d{1,9}`)
 
 func (e *msError) Error() string { return "Microsoft: " + e.Code + " " + e.AADSTS }
 
@@ -1010,17 +1010,17 @@ func (m *mailer) startOutlook(ctx context.Context, user, client string) error {
 	f := &deviceFlow{UserCode: r.UserCode, URI: r.VerifyURI, Expires: time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)}
 	m.flows.Store(user, f)
 	interval := time.Duration(max(r.Interval, 5)) * time.Second
-	go m.waitOutlook(user, client, r.DeviceCode, f, interval)
+	m.once("conectar Outlook", func(ctx context.Context) { m.waitOutlook(ctx, user, client, r.DeviceCode, f, interval) })
 	return nil
 }
 
-func (m *mailer) waitOutlook(user, client, device string, f *deviceFlow, interval time.Duration) {
+func (m *mailer) waitOutlook(task context.Context, user, client, device string, f *deviceFlow, interval time.Duration) {
 	fail := func(msg string) {
 		f.mu.Lock()
 		f.Err = msg
 		f.mu.Unlock()
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), f.Expires)
+	ctx, cancel := context.WithDeadline(task, f.Expires)
 	defer cancel()
 	for {
 		select {
@@ -1054,7 +1054,7 @@ func (m *mailer) waitOutlook(user, client, device string, f *deviceFlow, interva
 			fail(explain(m.log, "correo: conectar Outlook", err))
 			return
 		}
-		id, err := m.store.addAccount(context.Background(), a)
+		id, err := m.store.addAccount(context.WithoutCancel(ctx), a)
 		if err != nil {
 			fail(explain(m.log, "correo: conectar Outlook", err))
 			return
@@ -1063,7 +1063,7 @@ func (m *mailer) waitOutlook(user, client, device string, f *deviceFlow, interva
 		f.Done, f.Address = true, address
 		f.mu.Unlock()
 		a.ID = id
-		go m.syncAccount(context.Background(), a)
+		m.syncAccount(task, a)
 		return
 	}
 }

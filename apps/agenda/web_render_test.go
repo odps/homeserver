@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"bytes"
@@ -159,7 +159,7 @@ func TestRenderPages(t *testing.T) {
 			d := p.data
 			d.Version, d.Base, d.Today = "v0.0.0-test", base, ymd(0)
 			var buf bytes.Buffer
-			if err := pages.ExecuteTemplate(&buf, p.tmpl, d); err != nil {
+			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
 				t.Fatalf("%s: %v", p.tmpl, err)
 			}
 			out := buf.String()

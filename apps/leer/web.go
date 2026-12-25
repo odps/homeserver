@@ -1,4 +1,4 @@
-package main
+package leer
 
 import (
 	"embed"
@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"homeserver/platform/app"
@@ -27,9 +28,11 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"add": func(a, b int) int { return a + b },
-}).ParseFS(webFS, "web/*.html"))
+var pages = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		"add": func(a, b int) int { return a + b },
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -109,6 +112,7 @@ type artView struct {
 type web struct{ svc *service }
 
 func (w *web) routes(mux *http.ServeMux) {
+	pages() // si una plantilla está mal, que no arranque
 	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.listPage(listPending)))
@@ -160,7 +164,7 @@ func (w *web) renderCode(rw http.ResponseWriter, r *http.Request, name string, d
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Referrer-Policy", "same-origin")
 	rw.WriteHeader(code)
-	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
+	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
 		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}
 }

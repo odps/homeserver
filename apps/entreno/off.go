@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +26,7 @@ const (
 	offFields  = "code,product_name,product_name_es,brands,nutriments,serving_quantity,quantity"
 )
 
-var reBarcode = regexp.MustCompile(`^[0-9]{8,14}$`)
+var reBarcode = lazyRe(`^[0-9]{8,14}$`)
 
 // offProduct es un producto con sus valores por 100 g (o ml).
 type offProduct struct {
@@ -115,7 +114,7 @@ func (r offRaw) product() (offProduct, bool) {
 	if len([]rune(p.Brand)) > 30 {
 		p.Brand = string([]rune(p.Brand)[:30])
 	}
-	ok := p.Name != "" && reBarcode.MatchString(p.Code) && p.Per100.Kcal > 0 && p.Per100.Kcal <= 950 && p.Per100.check() == nil
+	ok := p.Name != "" && reBarcode().MatchString(p.Code) && p.Per100.Kcal > 0 && p.Per100.Kcal <= 950 && p.Per100.check() == nil
 	return p, ok
 }
 
@@ -154,7 +153,7 @@ func (c *offClient) get(ctx context.Context, path string, q url.Values, out any)
 // barcode busca un producto por su código de barras.
 func (c *offClient) barcode(ctx context.Context, code string) (offProduct, error) {
 	code = strings.TrimSpace(code)
-	if !reBarcode.MatchString(code) {
+	if !reBarcode().MatchString(code) {
 		return offProduct{}, userErr("el código de barras son de 8 a 14 cifras")
 	}
 	var res struct {

@@ -1,10 +1,11 @@
-package main
+package compra
 
 import (
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"homeserver/platform/seal"
@@ -31,20 +32,26 @@ type parsed struct {
 	Note string
 }
 
+// lazy compila la expresión la primera vez que se usa: todas las apps van en el
+// mismo binario, y al arrancar lo pagarían también las demás.
+func lazy(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	reSplit     = regexp.MustCompile(`[,;\n\r]+|\s+[yY]\s+`)
-	reE         = regexp.MustCompile(`\s+[eE]\s+([iIíÍ]|[hH][iIíÍ])`) // «uvas e higos»
-	reLeadY     = regexp.MustCompile(`^[yYeE]\s+`)
-	reYMedio    = regexp.MustCompile(`(?i)(\d+)\s*(kilos?|kg|litros?|l)\s+y\s+medi[oa]\b`)
-	reHasLetter = regexp.MustCompile(`\pL`)
-	reDecimal   = regexp.MustCompile(`(\d),(\d)`) // «1,5 l»: la coma no separa
-	reUnYMedio  = regexp.MustCompile(`(?i)\b(?:(?:un|1)\s+)?(kilo|litro)\s+y\s+medio\b`)
-	reBullet    = regexp.MustCompile(`^(?:[-*•·]+|\d+[.)])\s+`)
-	reNum       = regexp.MustCompile(`^(x)?(\d+(?:[.,]\d+)?)(x)?$`)
-	reNumUnit   = regexp.MustCompile(`^(\d+(?:[.,]\d+)?)([a-z]+)$`)
-	reNote      = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)$`)
-	reLeadVerb  = regexp.MustCompile(`(?i)^\s*(?:por favor,?\s+)?(?:añade|añadir|apunta|apuntar|pon|poner|compra|comprar|necesito|hay que comprar|falta|faltan)(?:\s+a\s+la\s+lista)?\s*:?\s+`)
-	reTrailList = regexp.MustCompile(`(?i)\s+a\s+la\s+lista(?:\s+de\s+la\s+compra)?\s*\.?\s*$`)
+	reSplit     = lazy(`[,;\n\r]+|\s+[yY]\s+`)
+	reE         = lazy(`\s+[eE]\s+([iIíÍ]|[hH][iIíÍ])`) // «uvas e higos»
+	reLeadY     = lazy(`^[yYeE]\s+`)
+	reYMedio    = lazy(`(?i)(\d+)\s*(kilos?|kg|litros?|l)\s+y\s+medi[oa]\b`)
+	reHasLetter = lazy(`\pL`)
+	reDecimal   = lazy(`(\d),(\d)`) // «1,5 l»: la coma no separa
+	reUnYMedio  = lazy(`(?i)\b(?:(?:un|1)\s+)?(kilo|litro)\s+y\s+medio\b`)
+	reBullet    = lazy(`^(?:[-*•·]+|\d+[.)])\s+`)
+	reNum       = lazy(`^(x)?(\d+(?:[.,]\d+)?)(x)?$`)
+	reNumUnit   = lazy(`^(\d+(?:[.,]\d+)?)([a-z]+)$`)
+	reNote      = lazy(`^(.*?)\s*\(([^()]*)\)$`)
+	reLeadVerb  = lazy(`(?i)^\s*(?:por favor,?\s+)?(?:añade|añadir|apunta|apuntar|pon|poner|compra|comprar|necesito|hay que comprar|falta|faltan)(?:\s+a\s+la\s+lista)?\s*:?\s+`)
+	reTrailList = lazy(`(?i)\s+a\s+la\s+lista(?:\s+de\s+la\s+compra)?\s*\.?\s*$`)
 )
 
 // unitAlias: unidad escrita (sin tildes) → unidad.
@@ -120,22 +127,22 @@ func leadQty(toks []string) (quantity, int) {
 	i := 0
 	f0 := fold(toks[0])
 	switch {
-	case reNum.MatchString(f0):
-		m := reNum.FindStringSubmatch(f0)
+	case reNum().MatchString(f0):
+		m := reNum().FindStringSubmatch(f0)
 		v, ok := parseNum(m[2])
 		if !ok {
 			return quantity{}, 0
 		}
 		q.N, q.X, i = v, m[1] != "" || m[3] != "", 1
-	case reNumUnit.MatchString(f0):
-		m := reNumUnit.FindStringSubmatch(f0)
+	case reNumUnit().MatchString(f0):
+		m := reNumUnit().FindStringSubmatch(f0)
 		v, ok := parseNum(m[1])
 		u, uok := unitOf(m[2])
 		if !ok || !uok {
 			return quantity{}, 0
 		}
 		q.N, q.Unit, i = v, u, 1
-	case f0 == "x" && len(toks) > 1 && reNum.MatchString(toks[1]) && !strings.Contains(toks[1], "x"):
+	case f0 == "x" && len(toks) > 1 && reNum().MatchString(toks[1]) && !strings.Contains(toks[1], "x"):
 		v, ok := parseNum(toks[1])
 		if !ok {
 			return quantity{}, 0
@@ -176,23 +183,23 @@ func trailQty(toks []string) (quantity, int) {
 	last := fold(toks[n-1])
 	if n >= 3 {
 		prev := fold(toks[n-2])
-		if u, ok := unitOf(last); ok && reNum.MatchString(prev) && !strings.Contains(prev, "x") {
+		if u, ok := unitOf(last); ok && reNum().MatchString(prev) && !strings.Contains(prev, "x") {
 			if v, ok := parseNum(prev); ok {
 				return quantity{N: v, Unit: u}, 2
 			}
 		}
-		if prev == "x" && reNum.MatchString(last) && !strings.Contains(last, "x") {
+		if prev == "x" && reNum().MatchString(last) && !strings.Contains(last, "x") {
 			if v, ok := parseNum(last); ok {
 				return quantity{N: v, X: true}, 2
 			}
 		}
 	}
-	if m := reNum.FindStringSubmatch(last); m != nil {
+	if m := reNum().FindStringSubmatch(last); m != nil {
 		if v, ok := parseNum(m[2]); ok {
 			return quantity{N: v, X: m[1] != "" || m[3] != ""}, 1
 		}
 	}
-	if m := reNumUnit.FindStringSubmatch(last); m != nil {
+	if m := reNumUnit().FindStringSubmatch(last); m != nil {
 		v, ok := parseNum(m[1])
 		if u, uok := unitOf(m[2]); ok && uok {
 			return quantity{N: v, Unit: u}, 1
@@ -310,17 +317,17 @@ func splitParts(text string) []string {
 	if utf8.RuneCountInString(text) > maxAddText {
 		text = string([]rune(text)[:maxAddText])
 	}
-	text = reLeadVerb.ReplaceAllString(text, "")
-	text = reTrailList.ReplaceAllString(text, "")
-	text = reDecimal.ReplaceAllString(text, "$1.$2")
-	text = reYMedio.ReplaceAllString(text, "${1}.5 $2")
-	text = reUnYMedio.ReplaceAllString(text, "1.5 $1")
-	text = reE.ReplaceAllString(text, ", $1")
+	text = reLeadVerb().ReplaceAllString(text, "")
+	text = reTrailList().ReplaceAllString(text, "")
+	text = reDecimal().ReplaceAllString(text, "$1.$2")
+	text = reYMedio().ReplaceAllString(text, "${1}.5 $2")
+	text = reUnYMedio().ReplaceAllString(text, "1.5 $1")
+	text = reE().ReplaceAllString(text, ", $1")
 	var out []string
-	for _, p := range reSplit.Split(text, -1) {
+	for _, p := range reSplit().Split(text, -1) {
 		p = strings.TrimSpace(p)
-		p = reBullet.ReplaceAllString(p, "")
-		p = reLeadY.ReplaceAllString(p, "")
+		p = reBullet().ReplaceAllString(p, "")
+		p = reLeadY().ReplaceAllString(p, "")
 		p = strings.TrimSpace(strings.TrimRight(p, ".!"))
 		if p != "" {
 			out = append(out, p)
@@ -332,7 +339,7 @@ func splitParts(text string) []string {
 // parseItem lee una cosa: nombre, cantidad y nota.
 func parseItem(p string) (parsed, bool) {
 	var it parsed
-	if m := reNote.FindStringSubmatch(p); m != nil && strings.TrimSpace(m[1]) != "" {
+	if m := reNote().FindStringSubmatch(p); m != nil && strings.TrimSpace(m[1]) != "" {
 		p, it.Note = m[1], clip(m[2], maxNote)
 	}
 	// «patatas: 2 kg»
@@ -367,7 +374,7 @@ func parseItem(p string) (parsed, bool) {
 		}
 	}
 	it.Name = clip(strings.Join(toks, " "), maxName)
-	if it.Name == "" || nameKey(it.Name) == "" || !reHasLetter.MatchString(it.Name) {
+	if it.Name == "" || nameKey(it.Name) == "" || !reHasLetter().MatchString(it.Name) {
 		return parsed{}, false
 	}
 	return it, true

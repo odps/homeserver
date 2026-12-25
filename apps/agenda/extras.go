@@ -1,8 +1,8 @@
-package main
+package agenda
 
 import (
 	"context"
-	"os"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,14 +33,11 @@ var extraApps = []struct {
 }
 
 // newExtras prepara las secciones; <APP>_URL cambia la dirección de cada app.
-func newExtras() []extra {
+func newExtras(conf func(key, def string) string, sign func(*http.Request)) []extra {
 	var out []extra
 	for _, a := range extraApps {
-		base := os.Getenv(strings.ToUpper(a.name) + "_URL")
-		if base == "" {
-			base = "http://127.0.0.1:" + strconv.Itoa(a.port)
-		}
-		out = append(out, extra{Name: a.name, Title: a.title, Label: a.label, Meta: a.meta, today: appToday(a.name, base)})
+		base := conf(strings.ToUpper(a.name)+"_URL", "http://127.0.0.1:"+strconv.Itoa(a.port))
+		out = append(out, extra{Name: a.name, Title: a.title, Label: a.label, Meta: a.meta, today: appToday(a.name, base, sign)})
 	}
 	return out
 }

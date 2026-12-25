@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"net/http"

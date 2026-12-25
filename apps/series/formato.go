@@ -1,20 +1,17 @@
-package main
+package series
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/hora"
 )
 
 // Fechas y horas siempre en Madrid: «hoy, 21:00», «vie 14 nov», «3x04».
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dayUnit = 24 * time.Hour
 

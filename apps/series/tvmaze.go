@@ -1,4 +1,4 @@
-package main
+package series
 
 import (
 	"bytes"
@@ -346,17 +346,23 @@ type found struct {
 	HasPoster bool
 }
 
+// lazy compila la expresión la primera vez que se usa: todas las apps van en el
+// mismo binario, y al arrancar lo pagarían también las demás.
+func lazy(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	reTag   = regexp.MustCompile(`<[^>]*>`)
-	reSpace = regexp.MustCompile(`\s+`)
-	reDate  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	reClock = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
+	reTag   = lazy(`<[^>]*>`)
+	reSpace = lazy(`\s+`)
+	reDate  = lazy(`^\d{4}-\d{2}-\d{2}$`)
+	reClock = lazy(`^([01]\d|2[0-3]):[0-5]\d$`)
 )
 
 // plainText quita el HTML de los resúmenes de TVmaze.
 func plainText(s string, n int) string {
-	s = reTag.ReplaceAllString(strings.ReplaceAll(s, "</p>", " "), "")
-	return clip(reSpace.ReplaceAllString(html.UnescapeString(s), " "), n)
+	s = reTag().ReplaceAllString(strings.ReplaceAll(s, "</p>", " "), "")
+	return clip(reSpace().ReplaceAllString(html.UnescapeString(s), " "), n)
 }
 
 func channelName(sh tvShow) string {
@@ -370,7 +376,7 @@ func channelName(sh tvShow) string {
 }
 
 func validDate(s string) string {
-	if reDate.MatchString(s) {
+	if reDate().MatchString(s) {
 		if _, err := parseDay(s); err == nil {
 			return s
 		}
@@ -423,7 +429,7 @@ func convert(sh tvShow) (showData, error) {
 			}
 			// Solo con hora se toma el instante: sin ella (las plataformas),
 			// TVmaze pone uno inventado y vale la fecha.
-			if ep.Date != "" && reClock.MatchString(e.Airtime) {
+			if ep.Date != "" && reClock().MatchString(e.Airtime) {
 				if at, err := time.Parse(time.RFC3339, e.Airstamp); err == nil {
 					ep.At = at.UTC()
 				}

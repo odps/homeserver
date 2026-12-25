@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -109,7 +109,8 @@ func newTestService(t *testing.T) *service {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	return &service{store: st, mail: newMailer(st, seal, log), log: log, now: time.Now}
+	once := func(_ string, f func(context.Context)) { go f(t.Context()) }
+	return &service{store: st, mail: newMailer(st, seal, log, once), log: log, now: time.Now, once: once}
 }
 
 func TestEventsTasksAndReminders(t *testing.T) {

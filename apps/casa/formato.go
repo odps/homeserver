@@ -1,4 +1,4 @@
-package main
+package casa
 
 import (
 	"errors"
@@ -7,18 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	_ "time/tzdata" // las horas de la luz dependen del cambio de hora, aunque el sistema no tenga las zonas
+
+	"homeserver/platform/hora"
 )
 
 // Números a la española: punto para los miles y coma para los decimales
 // («1.234,5 kWh», «0,172 €/kWh»).
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dayUnit = 24 * time.Hour
 

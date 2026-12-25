@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"math"
 	"mime"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +83,7 @@ func newSetID() string {
 	return hex.EncodeToString(b)
 }
 
-var reSetID = regexp.MustCompile(`^[0-9a-f]{8,32}$`)
+var reSetID = lazyRe(`^[0-9a-f]{8,32}$`)
 
 // todayCard prepara la tarjeta del inicio (nil si falla: el inicio sigue).
 func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
@@ -265,7 +264,7 @@ const errSet = setErr("Serie no válida: revisa los números.")
 // checkSet valida la serie y comprueba que el ejercicio es del catálogo o de
 // la persona. El error es para enseñarlo.
 func (w *web) checkSet(ctx context.Context, owner string, in setInput) (setLog, error) {
-	if !reKey.MatchString(in.Key) {
+	if !reKey().MatchString(in.Key) {
 		return setLog{}, setErr("Ese ejercicio no existe.")
 	}
 	if _, ok := lookup(in.Key); !ok {
@@ -277,7 +276,7 @@ func (w *web) checkSet(ctx context.Context, owner string, in setInput) (setLog, 
 			return setLog{}, setErr("Ese ejercicio no existe.")
 		}
 	}
-	if in.ID != "" && !reSetID.MatchString(in.ID) {
+	if in.ID != "" && !reSetID().MatchString(in.ID) {
 		return setLog{}, errSet
 	}
 	st := setLog{ID: in.ID}
@@ -359,7 +358,7 @@ func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	st, err := w.checkSet(r.Context(), who.User, in)
 	var se setErr
 	switch {
-	case !ok || (errors.As(err, &se) && reKey.MatchString(in.Key)):
+	case !ok || (errors.As(err, &se) && reKey().MatchString(in.Key)):
 		sep := "?"
 		if strings.Contains(to, "?") {
 			sep = "&"

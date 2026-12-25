@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"encoding/json"

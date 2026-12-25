@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,10 +51,16 @@ var statusNames = map[string]string{stOrdered: "pedido confirmado", stShipped: "
 
 // ---- Detección ----
 
+// lazyRe es una expresión regular que se compila al usarla: son muchas, y este paquete
+// va en un binario del que casi todos los procesos ejecutan otra app.
+func lazyRe(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 type carrierDef struct {
 	Name   string
-	Labels []string       // partes del dominio del remitente (correos en notificaciones.correos.es)
-	Word   *regexp.Regexp // nombre en el texto del correo
+	Labels []string              // partes del dominio del remitente (correos en notificaciones.correos.es)
+	Word   func() *regexp.Regexp // nombre en el texto del correo
 	// Dominios propios: solo sus enlaces se convierten en botón. Aquí no vale
 	// una parte del nombre, que cualquiera puede poner en el suyo
 	// (correos.entrega-pendiente.com). Comprobados en diciembre de 2026;
@@ -63,23 +70,23 @@ type carrierDef struct {
 
 // carriers: el orden decide los empates (Correos Express antes que Correos).
 var carriers = []carrierDef{
-	{"Correos Express", []string{"correosexpress"}, regexp.MustCompile(`\bCorreos ?Express\b|(?i:\bcorreos ?express\b)`), []string{"correosexpress.com", "correosexpress.es", "correosexpress.pt"}},
-	{"Correos", []string{"correos"}, regexp.MustCompile(`\bCorreos\b|\bCORREOS\b`), []string{"correos.es", "correos.com"}}, // «correos» en minúscula es «emails»
-	{"SEUR", []string{"seur"}, regexp.MustCompile(`(?i)\bseur\b`), []string{"seur.com", "seur.es"}},
-	{"MRW", []string{"mrw"}, regexp.MustCompile(`(?i)\bmrw\b`), []string{"mrw.es", "mrw.pt"}},
-	{"GLS", []string{"gls-spain", "gls-group", "gls-es", "gls"}, regexp.MustCompile(`\bGLS\b`), []string{"gls-spain.es", "gls-group.eu", "gls-group.com", "gls-group.net", "gls-es.com"}},
-	{"DHL", []string{"dhl", "dhlparcel"}, regexp.MustCompile(`(?i)\bdhl\b`), []string{"dhl.com", "dhl.es", "dhl.de", "dhlparcel.es", "dhlecommerce.es"}},
-	{"UPS", []string{"ups"}, regexp.MustCompile(`\bUPS\b`), []string{"ups.com"}}, // «ups» es también una interjección
-	{"FedEx", []string{"fedex"}, regexp.MustCompile(`(?i)\bfedex\b`), []string{"fedex.com"}},
-	{"TNT", []string{"tnt"}, regexp.MustCompile(`\bTNT\b`), []string{"tnt.com"}},
-	{"Nacex", []string{"nacex"}, regexp.MustCompile(`(?i)\bnacex\b`), []string{"nacex.es", "nacex.com"}},
-	{"InPost", []string{"inpost"}, regexp.MustCompile(`(?i)\binpost\b`), []string{"inpost.es", "inpost.eu", "inpost.pl"}},
-	{"CTT", []string{"ctt", "cttexpress"}, regexp.MustCompile(`\bCTT\b`), []string{"ctt.pt", "cttexpress.com"}},
-	{"Zeleris", []string{"zeleris"}, regexp.MustCompile(`(?i)\bzeleris\b`), []string{"zeleris.com"}},
-	{"Envialia", []string{"envialia"}, regexp.MustCompile(`(?i)\benvialia\b`), []string{"envialia.com"}},
-	{"Paack", []string{"paack"}, regexp.MustCompile(`(?i)\bpaack\b`), []string{"paack.co", "paack.app", "paack.es"}},
-	{"Celeritas", []string{"celeritas", "celeritastransporte"}, regexp.MustCompile(`(?i)\bceleritas\b`), []string{"celeritastransporte.com"}},
-	{"Amazon", []string{"amazon"}, regexp.MustCompile(`(?i)\bamazon logistics\b`), []string{"amazon.es", "amazon.com", "amazon.de", "amazon.fr", "amazon.it", "amazon.co.uk", "amazon.ie", "amazon.nl", "amazon.com.be", "amazon.pl", "amazon.se"}},
+	{"Correos Express", []string{"correosexpress"}, lazyRe(`\bCorreos ?Express\b|(?i:\bcorreos ?express\b)`), []string{"correosexpress.com", "correosexpress.es", "correosexpress.pt"}},
+	{"Correos", []string{"correos"}, lazyRe(`\bCorreos\b|\bCORREOS\b`), []string{"correos.es", "correos.com"}}, // «correos» en minúscula es «emails»
+	{"SEUR", []string{"seur"}, lazyRe(`(?i)\bseur\b`), []string{"seur.com", "seur.es"}},
+	{"MRW", []string{"mrw"}, lazyRe(`(?i)\bmrw\b`), []string{"mrw.es", "mrw.pt"}},
+	{"GLS", []string{"gls-spain", "gls-group", "gls-es", "gls"}, lazyRe(`\bGLS\b`), []string{"gls-spain.es", "gls-group.eu", "gls-group.com", "gls-group.net", "gls-es.com"}},
+	{"DHL", []string{"dhl", "dhlparcel"}, lazyRe(`(?i)\bdhl\b`), []string{"dhl.com", "dhl.es", "dhl.de", "dhlparcel.es", "dhlecommerce.es"}},
+	{"UPS", []string{"ups"}, lazyRe(`\bUPS\b`), []string{"ups.com"}}, // «ups» es también una interjección
+	{"FedEx", []string{"fedex"}, lazyRe(`(?i)\bfedex\b`), []string{"fedex.com"}},
+	{"TNT", []string{"tnt"}, lazyRe(`\bTNT\b`), []string{"tnt.com"}},
+	{"Nacex", []string{"nacex"}, lazyRe(`(?i)\bnacex\b`), []string{"nacex.es", "nacex.com"}},
+	{"InPost", []string{"inpost"}, lazyRe(`(?i)\binpost\b`), []string{"inpost.es", "inpost.eu", "inpost.pl"}},
+	{"CTT", []string{"ctt", "cttexpress"}, lazyRe(`\bCTT\b`), []string{"ctt.pt", "cttexpress.com"}},
+	{"Zeleris", []string{"zeleris"}, lazyRe(`(?i)\bzeleris\b`), []string{"zeleris.com"}},
+	{"Envialia", []string{"envialia"}, lazyRe(`(?i)\benvialia\b`), []string{"envialia.com"}},
+	{"Paack", []string{"paack"}, lazyRe(`(?i)\bpaack\b`), []string{"paack.co", "paack.app", "paack.es"}},
+	{"Celeritas", []string{"celeritas", "celeritastransporte"}, lazyRe(`(?i)\bceleritas\b`), []string{"celeritastransporte.com"}},
+	{"Amazon", []string{"amazon"}, lazyRe(`(?i)\bamazon logistics\b`), []string{"amazon.es", "amazon.com", "amazon.de", "amazon.fr", "amazon.it", "amazon.co.uk", "amazon.ie", "amazon.nl", "amazon.com.be", "amazon.pl", "amazon.se"}},
 }
 
 func carrierNamed(name string) *carrierDef {
@@ -139,7 +146,7 @@ func domainOf(addr string) string {
 func carrierInText(text string) string {
 	best, at := "", -1
 	for _, c := range carriers {
-		if loc := c.Word.FindStringIndex(text); loc != nil && (at < 0 || loc[0] < at) {
+		if loc := c.Word().FindStringIndex(text); loc != nil && (at < 0 || loc[0] < at) {
 			best, at = c.Name, loc[0]
 		}
 	}
@@ -151,15 +158,15 @@ func carrierInText(text string) string {
 var numberFormats = []struct {
 	carrier   string // "" según el sufijo (UPU)
 	only      string
-	re        *regexp.Regexp
+	re        func() *regexp.Regexp
 	minDigits int
 }{
-	{"UPS", "", regexp.MustCompile(`\b1Z[0-9A-Z]{16}\b`), 6},
-	{"Amazon", "", regexp.MustCompile(`\bTBA\d{12}\b`), 12},
-	{"DHL", "", regexp.MustCompile(`\b(?:JJD\d{16,20}|JVGL\d{8,16})\b`), 8},
-	{"Correos", "", regexp.MustCompile(`\bP[A-Z0-9]{20,22}\b`), 10}, // paquetería nacional: PQ…, PK…
-	{"", "", regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`), 9},    // UPU S10: RR123456789ES
-	{"InPost", "InPost", regexp.MustCompile(`\b\d{24}\b`), 24},
+	{"UPS", "", lazyRe(`\b1Z[0-9A-Z]{16}\b`), 6},
+	{"Amazon", "", lazyRe(`\bTBA\d{12}\b`), 12},
+	{"DHL", "", lazyRe(`\b(?:JJD\d{16,20}|JVGL\d{8,16})\b`), 8},
+	{"Correos", "", lazyRe(`\bP[A-Z0-9]{20,22}\b`), 10}, // paquetería nacional: PQ…, PK…
+	{"", "", lazyRe(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`), 9},    // UPU S10: RR123456789ES
+	{"InPost", "InPost", lazyRe(`\b\d{24}\b`), 24},
 }
 
 // s10Carrier: el país del número internacional dice quién lo reparte aquí.
@@ -177,12 +184,12 @@ func s10Carrier(n string) string {
 
 // labeledNumber: el número que sigue a «número de seguimiento», «nº de
 // envío», «localizador», «tracking number»… (sobre el texto plegado).
-var labeledNumber = regexp.MustCompile(`\b(?:(?:numero|num\.?|n[o°º]\.?|codigo|referencia|id|identificador) (?:de |del )?(?:seguimiento|envio|expedicion|tracking|bulto|paquete|albaran)|localizador(?: del envio| de envio)?|tracking(?: number| no\.?| id| code| #)?|seguimiento(?: del envio| de envio)?|expedicion|albaran|envio (?:n[o°º]\.?|numero)|shipment (?:number|id)|waybill(?: number| no\.?)?|awb)\s*(?:\([^)\n]{0,20}\))?\s*(?:n[o°º]\.?)?\s*[:#.-]?\s*([a-z0-9][a-z0-9/-]{5,34}[a-z0-9])\b`)
+var labeledNumber = lazyRe(`\b(?:(?:numero|num\.?|n[o°º]\.?|codigo|referencia|id|identificador) (?:de |del )?(?:seguimiento|envio|expedicion|tracking|bulto|paquete|albaran)|localizador(?: del envio| de envio)?|tracking(?: number| no\.?| id| code| #)?|seguimiento(?: del envio| de envio)?|expedicion|albaran|envio (?:n[o°º]\.?|numero)|shipment (?:number|id)|waybill(?: number| no\.?)?|awb)\s*(?:\([^)\n]{0,20}\))?\s*(?:n[o°º]\.?)?\s*[:#.-]?\s*([a-z0-9][a-z0-9/-]{5,34}[a-z0-9])\b`)
 
 var (
-	amazonOrder  = regexp.MustCompile(`\b\d{3}-\d{7}-\d{7}\b`)
-	labeledOrder = regexp.MustCompile(`(?:numero de pedido|n[o°º]\.? de pedido|pedido n[o°º]\.?|pedido numero|referencia del pedido|referencia de pedido|pedido|order number|order no\.?|order)\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9-]{2,24}[a-z0-9])\b`)
-	dateLike     = regexp.MustCompile(`^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}$`)
+	amazonOrder  = lazyRe(`\b\d{3}-\d{7}-\d{7}\b`)
+	labeledOrder = lazyRe(`(?:numero de pedido|n[o°º]\.? de pedido|pedido n[o°º]\.?|pedido numero|referencia del pedido|referencia de pedido|pedido|order number|order no\.?|order)\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9-]{2,24}[a-z0-9])\b`)
+	dateLike     = lazyRe(`^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}$`)
 )
 
 func digitCount(s string) int {
@@ -202,7 +209,7 @@ func trackingNumber(text, folded, carrier string) (string, string) {
 		if f.only != "" && f.only != carrier {
 			continue
 		}
-		for _, n := range f.re.FindAllString(text, -1) {
+		for _, n := range f.re().FindAllString(text, -1) {
 			if digitCount(n) < f.minDigits {
 				continue
 			}
@@ -213,9 +220,9 @@ func trackingNumber(text, folded, carrier string) (string, string) {
 			return n, c
 		}
 	}
-	for _, sm := range labeledNumber.FindAllStringSubmatch(folded, -1) {
+	for _, sm := range labeledNumber().FindAllStringSubmatch(folded, -1) {
 		n := strings.ToUpper(sm[1])
-		if digitCount(n) >= 5 && !dateLike.MatchString(n) && !amazonOrder.MatchString(n) {
+		if digitCount(n) >= 5 && !dateLike().MatchString(n) && !amazonOrder().MatchString(n) {
 			return n, ""
 		}
 	}
@@ -223,12 +230,12 @@ func trackingNumber(text, folded, carrier string) (string, string) {
 }
 
 func orderNumber(folded string) string {
-	if n := amazonOrder.FindString(folded); n != "" {
+	if n := amazonOrder().FindString(folded); n != "" {
 		return n
 	}
-	for _, sm := range labeledOrder.FindAllStringSubmatch(folded, -1) {
+	for _, sm := range labeledOrder().FindAllStringSubmatch(folded, -1) {
 		n := strings.ToUpper(sm[1])
-		if digitCount(n) < 4 || dateLike.MatchString(n) {
+		if digitCount(n) < 4 || dateLike().MatchString(n) {
 			continue
 		}
 		if y, err := strconv.Atoi(n); err == nil && y >= 1990 && y <= 2100 {
@@ -242,10 +249,10 @@ func orderNumber(folded string) string {
 // ---- Enlaces ----
 
 var (
-	urlRe     = regexp.MustCompile(`https://[^\s<>"'()\[\]{}]+`)
-	htmlHref  = regexp.MustCompile(`(?i)<a\s[^>]*?href\s*=\s*["']([^"']+)["']`)
-	trackPath = regexp.MustCompile(`track|seguimiento|localiza|rastre|livetracking|shiptrack|ship-track|progress-tracker|trazabilidad|envio|shipment|parcel|sendung`)
-	notTrack  = regexp.MustCompile(`unsubscribe|baja|preferenc|privacy|privacidad|legal|cookie|facebook|twitter|instagram|linkedin|youtube|tiktok|app-store|play\.google|apps\.apple`)
+	urlRe     = lazyRe(`https://[^\s<>"'()\[\]{}]+`)
+	htmlHref  = lazyRe(`(?i)<a\s[^>]*?href\s*=\s*["']([^"']+)["']`)
+	trackPath = lazyRe(`track|seguimiento|localiza|rastre|livetracking|shiptrack|ship-track|progress-tracker|trazabilidad|envio|shipment|parcel|sendung`)
+	notTrack  = lazyRe(`unsubscribe|baja|preferenc|privacy|privacidad|legal|cookie|facebook|twitter|instagram|linkedin|youtube|tiktok|app-store|play\.google|apps\.apple`)
 )
 
 // carrierByHost es el transportista dueño de un servidor: su dominio exacto o
@@ -296,14 +303,14 @@ func linkScore(u, number string) int {
 		return 0
 	}
 	low := strings.ToLower(u)
-	if notTrack.MatchString(low) {
+	if notTrack().MatchString(low) {
 		return 0
 	}
 	score := 0
 	if number != "" && strings.Contains(strings.ToUpper(u), number) {
 		score += 2
 	}
-	if trackPath.MatchString(strings.ToLower(pu.Path + "?" + pu.RawQuery)) {
+	if trackPath().MatchString(strings.ToLower(pu.Path + "?" + pu.RawQuery)) {
 		score++
 	}
 	if score == 0 {
@@ -319,7 +326,7 @@ func linkScore(u, number string) int {
 // texto que se guarda pierde los enlaces del HTML).
 func trackingLinks(htmlText string) []string {
 	var out []string
-	for _, sm := range htmlHref.FindAllStringSubmatch(htmlText, -1) {
+	for _, sm := range htmlHref().FindAllStringSubmatch(htmlText, -1) {
 		u := strings.TrimSpace(unescapeHTML(sm[1]))
 		if linkScore(u, "") > 0 && !slices.Contains(out, u) {
 			out = append(out, u)
@@ -335,7 +342,7 @@ func unescapeHTML(s string) string { return strings.ReplaceAll(s, "&amp;", "&") 
 
 func bestLink(m message, number string) string {
 	cands := append([]string{}, m.Links...)
-	for _, u := range urlRe.FindAllString(m.Body, 50) {
+	for _, u := range urlRe().FindAllString(m.Body, 50) {
 		cands = append(cands, strings.TrimRight(u, ".,;:!?>"))
 	}
 	best, top := "", 0
@@ -436,14 +443,14 @@ var weekdayNum = map[string]time.Weekday{"domingo": 0, "lunes": 1, "martes": 2, 
 	"sabado": 6, "sunday": 0, "monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6}
 
 var (
-	deliveryAnchor = regexp.MustCompile(`\b(?:entrega (?:estimada|prevista|programada)|fecha (?:estimada |prevista )?de (?:entrega|llegada)|fecha prevista|llegada (?:estimada|prevista)|llegada|llegaran?|llega|(?:lo|la|los|las) recibiras|recibiras|recibira|se entregara|sera entregad[oa]|te lo entregaremos|lo entregaremos|entregaremos|previst[oa] para|nuevo intento|estimated delivery|expected delivery|delivery date|delivery estimate|estimated arrival|arriving|arrives|will arrive|will be delivered|get it|entrega)\b`)
-	reISO          = regexp.MustCompile(`\b(\d{4})-(\d{1,2})-(\d{1,2})\b`)
-	reSlash        = regexp.MustCompile(`\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b`)
-	reDashYear     = regexp.MustCompile(`\b(\d{1,2})[.-](\d{1,2})[.-](\d{2,4})\b`)
-	reDayMonth     = regexp.MustCompile(`\b(\d{1,2})(?:st|nd|rd|th|º|°)? (?:de )?(` + monthAlt + `)\b\.?(?:,? (?:de |del )?(\d{4})\b)?`)
-	reMonthDay     = regexp.MustCompile(`\b(` + monthAlt + `)\.? (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4})\b)?`)
-	reRelative     = regexp.MustCompile(`\b(?:pasado manana|manana|hoy|tomorrow|today)\b`)
-	reWeekday      = regexp.MustCompile(`\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b`)
+	deliveryAnchor = lazyRe(`\b(?:entrega (?:estimada|prevista|programada)|fecha (?:estimada |prevista )?de (?:entrega|llegada)|fecha prevista|llegada (?:estimada|prevista)|llegada|llegaran?|llega|(?:lo|la|los|las) recibiras|recibiras|recibira|se entregara|sera entregad[oa]|te lo entregaremos|lo entregaremos|entregaremos|previst[oa] para|nuevo intento|estimated delivery|expected delivery|delivery date|delivery estimate|estimated arrival|arriving|arrives|will arrive|will be delivered|get it|entrega)\b`)
+	reISO          = lazyRe(`\b(\d{4})-(\d{1,2})-(\d{1,2})\b`)
+	reSlash        = lazyRe(`\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b`)
+	reDashYear     = lazyRe(`\b(\d{1,2})[.-](\d{1,2})[.-](\d{2,4})\b`)
+	reDayMonth     = lazyRe(`\b(\d{1,2})(?:st|nd|rd|th|º|°)? (?:de )?(` + monthAlt + `)\b\.?(?:,? (?:de |del )?(\d{4})\b)?`)
+	reMonthDay     = lazyRe(`\b(` + monthAlt + `)\.? (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4})\b)?`)
+	reRelative     = lazyRe(`\b(?:pasado manana|manana|hoy|tomorrow|today)\b`)
+	reWeekday      = lazyRe(`\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b`)
 )
 
 // deliveryDate busca la entrega prevista: tras «llegará», «entrega
@@ -456,7 +463,7 @@ func deliveryDate(subject, body string, sent time.Time) time.Time {
 		text = string(r[:6000])
 	}
 	text = fold(text)
-	for _, loc := range deliveryAnchor.FindAllStringIndex(text, -1) {
+	for _, loc := range deliveryAnchor().FindAllStringIndex(text, -1) {
 		end := min(loc[1]+90, len(text))
 		window := strings.ReplaceAll(text[loc[1]:end], "la manana", "la ·") // «por la mañana» no es «mañana»
 		if d := dateInWindow(window, sent); !d.IsZero() {
@@ -505,27 +512,27 @@ func dateInWindow(w string, sent time.Time) time.Time {
 			found = append(found, cand{pos, t})
 		}
 	}
-	if m := reISO.FindStringSubmatchIndex(w); m != nil {
+	if m := reISO().FindStringSubmatchIndex(w); m != nil {
 		add(m[0], mk(atoi(w[m[2]:m[3]]), atoi(w[m[4]:m[5]]), atoi(w[m[6]:m[7]]), true))
 	}
-	if m := reSlash.FindStringSubmatchIndex(w); m != nil {
+	if m := reSlash().FindStringSubmatchIndex(w); m != nil {
 		add(m[0], mk(atoi(sub(w, m, 3)), atoi(sub(w, m, 2)), atoi(sub(w, m, 1)), m[6] >= 0))
 	}
-	if m := reDashYear.FindStringSubmatchIndex(w); m != nil {
+	if m := reDashYear().FindStringSubmatchIndex(w); m != nil {
 		add(m[0], mk(atoi(sub(w, m, 3)), atoi(sub(w, m, 2)), atoi(sub(w, m, 1)), true))
 	}
-	if m := reDayMonth.FindStringSubmatchIndex(w); m != nil {
+	if m := reDayMonth().FindStringSubmatchIndex(w); m != nil {
 		add(m[0], mk(atoi(sub(w, m, 3)), monthNum[sub(w, m, 2)], atoi(sub(w, m, 1)), m[6] >= 0))
 	}
-	if m := reMonthDay.FindStringSubmatchIndex(w); m != nil {
+	if m := reMonthDay().FindStringSubmatchIndex(w); m != nil {
 		add(m[0], mk(atoi(sub(w, m, 3)), monthNum[sub(w, m, 1)], atoi(sub(w, m, 2)), m[6] >= 0))
 	}
 	if len(found) == 0 {
-		if m := reRelative.FindStringIndex(w); m != nil {
+		if m := reRelative().FindStringIndex(w); m != nil {
 			n := map[string]int{"hoy": 0, "today": 0, "manana": 1, "tomorrow": 1, "pasado manana": 2}[w[m[0]:m[1]]]
 			add(m[0], day0.AddDate(0, 0, n))
 		}
-		if m := reWeekday.FindStringIndex(w); m != nil {
+		if m := reWeekday().FindStringIndex(w); m != nil {
 			n := (int(weekdayNum[w[m[0]:m[1]]]) - int(day0.Weekday()) + 7) % 7
 			if n == 0 {
 				n = 7 // el mismo día se dice «hoy»
@@ -551,8 +558,8 @@ func sub(s string, m []int, i int) string {
 // ---- Tienda ----
 
 var (
-	shopPhrase  = regexp.MustCompile(`(?:[Pp]edido|[Pp]aquete|[Ee]nv[ií]o|[Cc]ompra|[Oo]rder|[Pp]arcel|[Pp]ackage) (?:de|from) ([A-ZÁÉÍÓÚÑ0-9][\p{L}\d&'’.-]*(?: [A-ZÁÉÍÓÚÑ][\p{L}\d&'’.-]*){0,2})`)
-	senderLabel = regexp.MustCompile(`(?i:remitente|enviado por)\s*:\s*([^\n,;]{2,40})`)
+	shopPhrase  = lazyRe(`(?:[Pp]edido|[Pp]aquete|[Ee]nv[ií]o|[Cc]ompra|[Oo]rder|[Pp]arcel|[Pp]ackage) (?:de|from) ([A-ZÁÉÍÓÚÑ0-9][\p{L}\d&'’.-]*(?: [A-ZÁÉÍÓÚÑ][\p{L}\d&'’.-]*){0,2})`)
+	senderLabel = lazyRe(`(?i:remitente|enviado por)\s*:\s*([^\n,;]{2,40})`)
 	genericName = map[string]bool{"no": true, "reply": true, "noreply": true, "notificaciones": true, "notificacion": true, "info": true,
 		"pedidos": true, "pedido": true, "orders": true, "order": true, "envios": true, "envio": true, "shipping": true, "confirmacion": true,
 		"atencion": true, "al": true, "cliente": true, "clientes": true, "customer": true, "service": true, "servicio": true, "tienda": true,
@@ -576,7 +583,7 @@ func notShop(name string) bool {
 }
 
 func shopInText(text string) string {
-	for _, re := range []*regexp.Regexp{shopPhrase, senderLabel} {
+	for _, re := range []*regexp.Regexp{shopPhrase(), senderLabel()} {
 		for _, sm := range re.FindAllStringSubmatch(text, 5) {
 			name := strings.TrimRight(strings.TrimSpace(sm[1]), ".-’'")
 			if name != "" && !notShop(name) {

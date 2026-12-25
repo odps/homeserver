@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ func TestSafeClient(t *testing.T) {
 		}
 	}
 	// Los clientes de verdad de la app, contra direcciones que no valen.
-	for name, c := range map[string]*http.Client{"imágenes": newImageCache().client, "Open Food Facts": newOFF().http} {
+	for name, c := range map[string]*http.Client{"imágenes": newImageCache(t.TempDir()).client, "Open Food Facts": newOFF().http} {
 		for raw, want := range map[string]error{
 			"https://127.0.0.1/x.png":       errBlocked,
 			"https://100.100.100.100/x.png": errBlocked,

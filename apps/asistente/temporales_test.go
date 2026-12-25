@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -87,7 +87,7 @@ func TestCleanTempAtStart(t *testing.T) {
 		os.MkdirAll(filepath.Join(tmp, d), 0o700)
 		os.WriteFile(filepath.Join(tmp, d, "nota.ogg"), []byte("x"), 0o600)
 	}
-	newAgent(store{}, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Join(dir, "claves.env"), filepath.Join(dir, "estado.json"), "")
+	newAgent(store{}, slog.New(slog.NewTextHandler(io.Discard, nil)), dir, testConf(""))
 	left, _ := filepath.Glob(filepath.Join(tmp, "*"))
 	if len(left) != 1 || !strings.HasSuffix(left[0], "otra") {
 		t.Fatalf("queda %q", left)

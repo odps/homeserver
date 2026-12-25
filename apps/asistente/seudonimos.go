@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -196,17 +196,17 @@ func cityHint(addr string) string {
 	}
 	// Solo un nombre, con su código postal como mucho: lo que lleve otra cosa
 	// puede ser el piso, la calle o un teléfono.
-	last := strings.TrimSpace(rePostcode.ReplaceAllString(strings.TrimSpace(parts[len(parts)-1]), ""))
-	if !rePlace.MatchString(last) || reStreet.MatchString(last) {
+	last := strings.TrimSpace(rePostcode().ReplaceAllString(strings.TrimSpace(parts[len(parts)-1]), ""))
+	if !rePlace().MatchString(last) || reStreet().MatchString(last) {
 		return ""
 	}
 	return last
 }
 
 var (
-	rePostcode = regexp.MustCompile(`^\d{5}\b|\b\d{5}$`)
-	rePlace    = regexp.MustCompile(`^\p{L}[\p{L} .'’·/()-]{0,29}$`)
-	reStreet   = regexp.MustCompile(`(?i)^(?:calle|c|cl|carrer|avda?|avenida|avinguda|av|plaza|plaça|pza|paseo|passeig|camino|camí|carretera|ctra|ronda|travesía|urbanización|urb|piso|puerta|escalera|esc|bajo)(?:[^\p{L}]|$)`)
+	rePostcode = lazyRe(`^\d{5}\b|\b\d{5}$`)
+	rePlace    = lazyRe(`^\p{L}[\p{L} .'’·/()-]{0,29}$`)
+	reStreet   = lazyRe(`(?i)^(?:calle|c|cl|carrer|avda?|avenida|avinguda|av|plaza|plaça|pza|paseo|passeig|camino|camí|carretera|ctra|ronda|travesía|urbanización|urb|piso|puerta|escalera|esc|bajo)(?:[^\p{L}]|$)`)
 )
 
 // hideText cambia por etiquetas lo que se reconoce en un texto libre: los
@@ -227,12 +227,12 @@ func (p *pseudonyms) hideText(ctx context.Context, s string) string {
 			})
 		})
 	}
-	match(reMaps, "ENLACE", nil)
-	match(reEmail, "EMAIL", nil)
+	match(reMaps(), "ENLACE", nil)
+	match(reEmail(), "EMAIL", nil)
 	s = outsideTags(s, func(s string) string { return replaceIBAN(s, tag("IBAN")) })
 	s = outsideTags(s, func(s string) string { return replaceDigits(s, luhn, cardAt, tag("TARJETA")) })
-	match(reDNI, "DNI", validDNI)
-	match(rePlate, "MATRICULA", nil)
+	match(reDNI(), "DNI", validDNI)
+	match(rePlate(), "MATRICULA", nil)
 	return outsideTags(s, func(s string) string {
 		return outsideISIN(s, func(s string) string { return replaceDigits(s, phoneLike, phoneAt, tag("TEL")) })
 	})
@@ -384,7 +384,7 @@ func (p *pseudonyms) hideValue(ctx context.Context, v any, kind string) any {
 		return x
 	case string:
 		// Un lugar sin números («Oficina», «Club») no es una dirección.
-		if x != "" && kind != "" && reHidden.FindString(x) != x && (kind != "DIR" || strings.IndexFunc(x, unicode.IsDigit) >= 0) {
+		if x != "" && kind != "" && reHidden().FindString(x) != x && (kind != "DIR" || strings.IndexFunc(x, unicode.IsDigit) >= 0) {
 			return p.tag(ctx, kind, x)
 		}
 		return p.hideJSON(ctx, x) // un texto puede ser a su vez JSON
@@ -398,8 +398,8 @@ func (p *pseudonyms) hideValue(ctx context.Context, v any, kind string) any {
 
 // reveal pone los datos reales en lugar de las etiquetas que conozca.
 func (p *pseudonyms) reveal(ctx context.Context, s string) string {
-	return reLabel.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reLabel.FindStringSubmatch(m)
+	return reLabel().ReplaceAllStringFunc(s, func(m string) string {
+		sub := reLabel().FindStringSubmatch(m)
 		l := sub[1] + sub[2]
 		if v, ok := p.value(ctx, l); ok {
 			return v

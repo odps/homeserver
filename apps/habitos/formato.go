@@ -1,4 +1,4 @@
-package main
+package habitos
 
 import (
 	"errors"
@@ -7,17 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	_ "time/tzdata" // la hora de Madrid para los recordatorios, aunque el sistema no la tenga
+
+	"homeserver/platform/hora"
 )
 
 // Fechas en la hora de Madrid y números a la española (coma decimal).
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dayUnit = 24 * time.Hour
 

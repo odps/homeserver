@@ -1,8 +1,7 @@
-package main
+package asistente
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -71,7 +70,7 @@ func sortTools(tools []tool) []tool {
 // y que, como claves, harían que «lista» o «seta» trajeran la app.
 var verbPrefixes = map[string]bool{"get": true, "list": true, "set": true, "save": true, "search": true, "more": true, "update": true, "draft": true, "check": true, "add": true, "delete": true}
 
-var reUsedTools = regexp.MustCompile(`\[Herramientas:([^\]\n]*)\]`)
+var reUsedTools = lazyRe(`\[Herramientas:([^\]\n]*)\]`)
 
 // pickTools deja como mucho maxTools herramientas: todas las propias del
 // asistente y, de las apps, primero las que pegan con lo que se habla (el
@@ -100,7 +99,7 @@ func pickTools(tools []tool, text string, recent []string) []tool {
 	words := seal.Words(text)
 	var older []string
 	for _, r := range recent {
-		older = append(older, seal.Words(reUsedTools.ReplaceAllString(r, ""))...)
+		older = append(older, seal.Words(reUsedTools().ReplaceAllString(r, ""))...)
 	}
 	for _, app := range apps {
 		keys := append([]string{app}, appWords[app]...)
@@ -113,7 +112,7 @@ func pickTools(tools []tool, text string, recent []string) []tool {
 	}
 	// Lo usado en los últimos turnos sigue a mano para «bórralo», «cámbialo»…
 	for _, r := range recent {
-		for _, m := range reUsedTools.FindAllStringSubmatch(r, -1) {
+		for _, m := range reUsedTools().FindAllStringSubmatch(r, -1) {
 			for _, name := range strings.Split(m[1], ",") {
 				name = strings.TrimSpace(name)
 				for _, app := range apps {

@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"bytes"
@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 
@@ -116,7 +115,7 @@ func (d *davServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var slugRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,80}$`)
+var slugRe = lazyRe(`^[A-Za-z0-9._-]{1,80}$`)
 
 // split separa la ruta de un objeto en colección y fichero.
 func split(ctx context.Context, kind, p string) (slug, name string, err error) {
@@ -126,7 +125,7 @@ func split(ctx context.Context, kind, p string) (slug, name string, err error) {
 		return "", "", webdav.NewHTTPError(http.StatusNotFound, errors.New("ruta fuera de tu cuenta"))
 	}
 	slug, name, _ = strings.Cut(strings.Trim(rest, "/"), "/")
-	if !slugRe.MatchString(slug) || (name != "" && (!slugRe.MatchString(name) || strings.Contains(name, "/"))) {
+	if !slugRe().MatchString(slug) || (name != "" && (!slugRe().MatchString(name) || strings.Contains(name, "/"))) {
 		return "", "", webdav.NewHTTPError(http.StatusNotFound, errors.New("ruta no válida"))
 	}
 	return slug, name, nil

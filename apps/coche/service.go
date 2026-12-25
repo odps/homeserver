@@ -1,4 +1,4 @@
-package main
+package coche
 
 import (
 	"context"
@@ -887,6 +887,11 @@ func (s *service) kick() {
 // vencimientos.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias en
+	// vez de darla por hecha.
+	s.mu.Lock()
+	s.pricesAt, s.dueAt = time.Time{}, time.Time{}
+	s.mu.Unlock()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		s.round(rctx)

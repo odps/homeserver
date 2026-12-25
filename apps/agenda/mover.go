@@ -1,7 +1,6 @@
-package main
+package agenda
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -115,7 +114,7 @@ func shiftFixedAlarms(c *ical.Component, mv move) {
 	}
 }
 
-var untilRe = regexp.MustCompile(`(?i)UNTIL=[0-9TZ]+`)
+var untilRe = lazyRe(`(?i)UNTIL=[0-9TZ]+`)
 
 // moveSeries lleva a la hora nueva las excepciones de una serie. Se llama con
 // el componente principal ya cambiado; newRule dice si la regla también lo es.
@@ -198,7 +197,7 @@ func moveSeries(cal *ical.Calendar, m *ical.Component, mv move, newRule bool) {
 		if t, ok := moved(until, days); ok {
 			p := ical.NewProp(ical.PropExceptionDates) // solo para dar formato
 			writeTimes(p, []time.Time{t}, mv.allDay, time.UTC)
-			rp.Value = untilRe.ReplaceAllLiteralString(rp.Value, "UNTIL="+p.Value)
+			rp.Value = untilRe().ReplaceAllLiteralString(rp.Value, "UNTIL="+p.Value)
 		}
 	}
 	for _, c := range cal.Children {

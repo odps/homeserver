@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -74,7 +73,7 @@ func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCa
 }
 
 // reURLField son los argumentos que llevan una dirección que alguien abrirá.
-var reURLField = regexp.MustCompile(`(?i)(?:^|_)(?:url|uri|enlace|link|webhook|feed)$`)
+var reURLField = lazyRe(`(?i)(?:^|_)(?:url|uri|enlace|link|webhook|feed)$`)
 
 // leaks dice si unos argumentos sacarían un dato personal del servidor. En una
 // herramienta de la persona (own) solo puede pasar por sus outsideFields o por
@@ -104,7 +103,7 @@ func (p *pseudonyms) leaks(ctx context.Context, name, args string, own bool) boo
 		case string:
 			if own {
 				t := strings.TrimSpace(x)
-				return reURLField.MatchString(field) && p.hasLabel(ctx, t) && reHidden.FindString(t) != t
+				return reURLField().MatchString(field) && p.hasLabel(ctx, t) && reHidden().FindString(t) != t
 			}
 			return p.personal(ctx, x)
 		}
@@ -134,12 +133,12 @@ func (p *pseudonyms) personal(ctx context.Context, s string) bool {
 	return true // nadie codifica tantas veces una dirección normal
 }
 
-var reEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+var reEscape = lazyRe(`%[0-9A-Fa-f]{2}`)
 
 // unescape es url.QueryUnescape sin rendirse ante un «%» suelto: uno en
 // cualquier sitio de la dirección dejaría sin mirar todo lo demás.
 func unescape(s string) string {
-	return reEscape.ReplaceAllStringFunc(strings.ReplaceAll(s, "+", " "), func(m string) string {
+	return reEscape().ReplaceAllStringFunc(strings.ReplaceAll(s, "+", " "), func(m string) string {
 		b, _ := hex.DecodeString(m[1:])
 		return string(b)
 	})
@@ -148,7 +147,7 @@ func unescape(s string) string {
 // hasLabel dice si un texto lleva una etiqueta. Sin comillas tiene que ser una
 // que exista: «DOC_1» también puede ser el nombre de un fichero.
 func (p *pseudonyms) hasLabel(ctx context.Context, s string) bool {
-	for _, m := range reLabel.FindAllStringSubmatch(s, -1) {
+	for _, m := range reLabel().FindAllStringSubmatch(s, -1) {
 		if m[1] != "" {
 			return true
 		}

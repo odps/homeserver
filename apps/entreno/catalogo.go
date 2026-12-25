@@ -1,4 +1,4 @@
-package main
+package entreno
 
 // Catálogo de ejercicios integrado. Solo datos: el reconocimiento de nombres
 // (tildes, mayúsculas, erratas) está en match.go.

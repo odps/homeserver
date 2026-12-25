@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,18 +26,13 @@ type speaker struct {
 	sid, threads               int
 }
 
-func newSpeaker(dataDir string) speaker {
-	s := speaker{bin: os.Getenv("TTS_BIN"), voiceDir: os.Getenv("TTS_VOICE"), ffmpeg: newTranscriber(dataDir).ffmpeg,
+func newSpeaker(dataDir string, conf func(key, def string) string) speaker {
+	s := speaker{bin: conf("TTS_BIN", filepath.Join(dataDir, "voz", "sherpa-onnx-offline-tts")),
+		voiceDir: conf("TTS_VOICE", filepath.Join(dataDir, "voz", "voz")), ffmpeg: newTranscriber(dataDir, conf).ffmpeg,
 		tmp: filepath.Join(dataDir, "tmp"), threads: 4}
-	if s.bin == "" {
-		s.bin = filepath.Join(dataDir, "voz", "sherpa-onnx-offline-tts")
-	}
-	if s.voiceDir == "" {
-		s.voiceDir = filepath.Join(dataDir, "voz", "voz")
-	}
 	// Hablante de la voz (las hay con varios): TTS_SPEAKER o el fichero
 	// voz/hablante junto a la voz.
-	sid := os.Getenv("TTS_SPEAKER")
+	sid := conf("TTS_SPEAKER", "")
 	if sid == "" {
 		b, _ := os.ReadFile(filepath.Join(filepath.Dir(s.voiceDir), "hablante"))
 		sid = strings.TrimSpace(string(b))
@@ -68,14 +62,14 @@ var errNoVoice = errors.New("no puedo hablar: falta instalar la voz en el móvil
 const maxSpoken = 900 // caracteres: lo más largo, mejor leerlo
 
 var (
-	reURL    = regexp.MustCompile(`https?://\S+`)
-	reSpaces = regexp.MustCompile(`[ \t]+`)
+	reURL    = lazyRe(`https?://\S+`)
+	reSpaces = lazyRe(`[ \t]+`)
 )
 
 // speechText deja el texto listo para leerlo: sin enlaces, emojis ni
 // viñetas, y recortado si es largo.
 func speechText(s string) (string, bool) {
-	s = reURL.ReplaceAllString(s, "(te dejo el enlace por escrito)")
+	s = reURL().ReplaceAllString(s, "(te dejo el enlace por escrito)")
 	var b strings.Builder
 	for _, r := range s {
 		switch {
@@ -89,7 +83,7 @@ func speechText(s string) (string, bool) {
 			b.WriteRune(r)
 		}
 	}
-	out := reSpaces.ReplaceAllString(b.String(), " ")
+	out := reSpaces().ReplaceAllString(b.String(), " ")
 	out = strings.NewReplacer(". .", ".", ".. ", ". ", ". ,", ",", ":.", ":", "?.", "?", "!.", "!", ",.", ",").Replace(out)
 	out = strings.Trim(out, " .,")
 	cut := false

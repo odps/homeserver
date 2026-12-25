@@ -1,4 +1,4 @@
-package main
+package papeles
 
 import (
 	"bytes"
@@ -109,7 +109,7 @@ func TestWebRender(t *testing.T) {
 			d := p.data
 			d.Version, d.Base, d.Today = "v0.0.0-test", base, "2026-11-04"
 			var buf bytes.Buffer
-			if err := pages.ExecuteTemplate(&buf, p.tmpl, d); err != nil {
+			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
 				t.Fatalf("%s: %v", p.tmpl, err)
 			}
 			out := buf.String()

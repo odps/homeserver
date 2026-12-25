@@ -1,4 +1,4 @@
-package main
+package compra
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/hora"
 	"homeserver/platform/seal"
 )
 
@@ -45,12 +46,7 @@ const (
 	sourceRecipe    = "receta"
 )
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 func dayOf(t time.Time) time.Time {
 	t = t.In(madrid)

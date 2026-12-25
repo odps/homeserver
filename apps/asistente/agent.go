@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"homeserver/platform/geo"
+	"homeserver/platform/hora"
 )
 
 type agent struct {
@@ -33,6 +33,8 @@ type agent struct {
 	apps       *appTools
 	telegramAt string // https://api.telegram.org (sustituible en los tests)
 	httpClient *http.Client
+
+	loop, once func(string, func(context.Context)) // env.Go y env.Once
 
 	config atomic.Pointer[config]
 
@@ -56,10 +58,12 @@ const (
 	maxRounds    = 8  // vueltas de herramientas por mensaje
 )
 
-func newAgent(s store, log *slog.Logger, keysPath, statusPath, gateway string) *agent {
-	a := &agent{store: s, log: log, keysPath: keysPath, statusPath: statusPath, web: newWebClient(false), geo: geo.New(),
-		voice: newTranscriber(filepath.Dir(keysPath)), speak: newSpeaker(filepath.Dir(keysPath)),
-		apps: &appTools{gateway: gateway, log: log}, telegramAt: "https://api.telegram.org",
+// newAgent prepara el asistente. En dir están claves.env y estado.json; conf es
+// env.Config.
+func newAgent(s store, log *slog.Logger, dir string, conf func(key, def string) string) *agent {
+	a := &agent{store: s, log: log, keysPath: filepath.Join(dir, "claves.env"), statusPath: filepath.Join(dir, "estado.json"), web: newWebClient(false), geo: geo.New(),
+		voice: newTranscriber(dir, conf), speak: newSpeaker(dir, conf),
+		apps: &appTools{gateway: conf("GATEWAY_URL", "http://127.0.0.1:8100"), log: log}, telegramAt: "https://api.telegram.org",
 		httpClient: &http.Client{Timeout: 90 * time.Second}, strangers: map[int64]time.Time{}, found: map[foundKey]foundLinks{}}
 	cleanTemp(a.voice.tmp, log)
 	a.config.Store(&config{})
@@ -239,8 +243,10 @@ const statusEvery = 4 * time.Minute
 func (a *agent) writeStatus(ctx context.Context, force bool) {
 	c := a.cfg()
 	u, _ := a.store.usageToday(ctx)
+	last := a.store.lastChat(ctx)
 	a.mu.Lock()
 	tools := a.tools
+	a.mu.Unlock()
 	if !c.AllowDelete {
 		tools, _ = withoutDeleting(tools)
 	}
@@ -249,14 +255,17 @@ func (a *agent) writeStatus(ctx context.Context, force bool) {
 		names[i] = t.def.Function.Name
 	}
 	sort.Strings(names)
+	a.mu.Lock()
 	s := map[string]any{"bot": a.bot, "model": a.model, "models": a.models, "tools": names,
 		"problems": a.problems, "today": u.Requests, "limit": c.DailyLimit,
-		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": a.store.lastChat(ctx)}
+		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": last}
 	now := time.Now()
 	same, _ := json.Marshal(s)
 	skip := !force && string(same) == a.status && now.Sub(a.statusAt) < statusEvery-5*time.Second
 	a.mu.Unlock()
-	if skip {
+	// Con ctx cancelado la app se está parando: ni la base, ni Telegram ni las apps
+	// contestan ya, y el panel enseñaría eso hasta que vuelva a arrancar.
+	if skip || ctx.Err() != nil {
 		return
 	}
 	s["updated_at"] = now.UTC()
@@ -275,7 +284,9 @@ func (a *agent) writeStatus(ctx context.Context, force bool) {
 
 func (a *agent) startPoll(ctx context.Context, c config) context.CancelFunc {
 	pctx, cancel := context.WithCancel(ctx)
-	go a.poll(pctx, c)
+	// Si un mensaje la hace entrar en pánico, sigue con el siguiente: el que iba por
+	// contestar ya está apuntado (setOffset).
+	a.loop("telegram", func(context.Context) { a.poll(pctx, c) })
 	return cancel
 }
 
@@ -426,7 +437,9 @@ func (a *agent) respond(ctx context.Context, tg telegram, c config, chat int64, 
 func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int64, text, label string, parts []map[string]any, voiceIn bool) {
 	// Mientras piensa, Telegram muestra «escribiendo…».
 	done := make(chan struct{})
-	go func() {
+	stopTyping := sync.OnceFunc(func() { close(done) })
+	defer stopTyping() // también si entra en pánico: si no, seguiría escribiendo siempre
+	a.once("escribiendo", func(context.Context) {
 		t := time.NewTicker(4 * time.Second)
 		defer t.Stop()
 		for {
@@ -437,7 +450,7 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 			case <-t.C:
 			}
 		}
-	}()
+	})
 	// Al modelo y al historial llegan los datos personales como etiquetas
 	// (seudonimos.go); a la persona, con el dato real.
 	p := newPseudonyms(a.store, chat, false)
@@ -450,7 +463,7 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 	// una conversación que ya no está en el historial.
 	st.tainted = len(parts) > 0 || label == buttonLabel
 	reply, used, err := a.answer(ctx, c, chat, hidden, p, parts, st)
-	close(done)
+	stopTyping()
 	var opts, data []string
 	if err != nil {
 		a.log.Warn("responder", "err", modelErr(err))
@@ -507,12 +520,7 @@ func (a *agent) stranger(ctx context.Context, tg telegram, c config, m *tgMessag
 	tg.send(ctx, m.Chat.ID, msg)
 }
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 // deleteNoteCommand atiende /borrarnota N.
 func (a *agent) deleteNoteCommand(ctx context.Context, arg string) string {
@@ -762,13 +770,13 @@ const nudgeNoTools = "En este mensaje no has llamado a ninguna herramienta: no s
 
 // reClaim encuentra frases en las que dice haber hecho algo: «apuntado»,
 // «lo guardé», «añadidos», «borré»… (el \b de Go no entiende de acentos).
-var reClaim = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:(?:apunt|anot|guard|registr|tach|borr|cambi|program|quit|cre)(?:é|ad[oa]s?)|añad(?:í|id[oa]s?)|actualic[eé]|actualizad[oa]s?|marqu[eé]|marcad[oa]s?)(?:[^\p{L}]|$)`)
+var reClaim = lazyRe(`(?i)(?:^|[^\p{L}])(?:(?:apunt|anot|guard|registr|tach|borr|cambi|program|quit|cre)(?:é|ad[oa]s?)|añad(?:í|id[oa]s?)|actualic[eé]|actualizad[oa]s?|marqu[eé]|marcad[oa]s?)(?:[^\p{L}]|$)`)
 
 // claimsAction dice si la respuesta afirma haber hecho algo.
-func claimsAction(s string) bool { return reClaim.MatchString(s) }
+func claimsAction(s string) bool { return reClaim().MatchString(s) }
 
 // reToolsMark es la marca de herramientas del historial, al final del texto.
-var reToolsMark = regexp.MustCompile(`\s*\[Herramientas:[^\]\n]*\]\s*$`)
+var reToolsMark = lazyRe(`\s*\[Herramientas:[^\]\n]*\]\s*$`)
 
 // toolsMark es la marca que se guarda en el historial tras la respuesta. El
 // historial solo guarda texto: sin ella, el modelo ve «apuntado» en turnos
@@ -782,5 +790,5 @@ func toolsMark(used []string) string {
 
 // stripToolsMark quita la marca si el modelo la escribe él mismo.
 func stripToolsMark(s string) string {
-	return strings.TrimSpace(reToolsMark.ReplaceAllString(strings.TrimSpace(s), ""))
+	return strings.TrimSpace(reToolsMark().ReplaceAllString(strings.TrimSpace(s), ""))
 }

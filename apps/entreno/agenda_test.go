@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func TestAgendaSyncAndToday(t *testing.T) {
 		w.Write([]byte(`{"agenda":true,"cambiadas":1}`))
 	}))
 	defer agenda.Close()
-	svc.agenda = &agendaClient{base: agenda.URL, http: agenda.Client()}
+	svc.agenda = &agendaClient{base: agenda.URL, http: agenda.Client(), sign: func(*http.Request) {}}
 
 	// Lunes 2 de noviembre de 2026.
 	monday := time.Date(2026, 11, 2, 7, 0, 0, 0, madrid)

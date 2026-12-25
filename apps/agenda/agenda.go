@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -30,8 +30,9 @@ type service struct {
 	wallet     func(ctx context.Context, owner string) ([]string, error) // nil: sin Cartera en el resumen
 	extras     []extra                                                   // secciones de otras apps en el resumen
 	now        func() time.Time
-	summaries  sync.Map      // usuario → día cuyo resumen se está preparando
-	looked     chan struct{} // alguien ha abierto el correo (mailOpened); nil en los tests
+	once       func(string, func(context.Context)) // env.Once: lo que sigue después de responder
+	summaries  sync.Map                            // usuario → día cuyo resumen se está preparando
+	looked     chan struct{}                       // alguien ha abierto el correo (mailOpened); nil en los tests
 }
 
 // entry es una vez de un evento, o una tarea, lista para mostrar.
@@ -867,9 +868,8 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 	if v, busy := s.summaries.LoadOrStore(owner, day); busy && v == day {
 		return
 	}
-	go func() {
+	s.once("resumen de la mañana", func(ctx context.Context) {
 		defer s.summaries.Delete(owner)
-		ctx := context.Background()
 		text, err := s.summary(ctx, owner, now, p.SummaryAI)
 		if err != nil {
 			s.log.Warn("resumen de la mañana", "fallo", errKind(err))
@@ -877,20 +877,12 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 		}
 		s.store.db.Exec(ctx, `UPDATE users SET summary_day = $2 WHERE username = $1`, owner, day)
 		s.store.addNotice(ctx, owner, "resumen", text, now)
-	}()
+	})
 }
 
-// run atiende los avisos cada minuto y, aparte, lee el correo: por mucho que
-// tarde o se espacie, un recordatorio sale a su hora.
+// run atiende los avisos cada minuto. El correo se lee aparte (runMail): por mucho
+// que tarde o se espacie, un recordatorio sale a su hora.
 func (s *service) run(ctx context.Context) {
-	go func() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(20 * time.Second):
-		}
-		s.mailLoop(ctx, s.syncAll)
-	}()
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
@@ -901,6 +893,16 @@ func (s *service) run(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// runMail lee el correo mientras dure la app.
+func (s *service) runMail(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(20 * time.Second):
+	}
+	s.mailLoop(ctx, s.syncAll)
 }
 
 // Cada cuánto se lee el correo. De noche casi nadie lo mira y cada vuelta

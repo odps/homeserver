@@ -1,30 +1,24 @@
-// agenda es la agenda personal: calendario y tareas, contactos y correo, con
+// Package agenda es la agenda personal: calendario y tareas, contactos y correo, con
 // avisos y un resumen cada mañana por Telegram. Se usa sobre todo a través
 // del asistente (tools MCP); la web sirve para ver y retocar, y el móvil se
 // sincroniza por CalDAV y CardDAV (DAVx5). El correo se lee por IMAP y la IA
 // solo deja borradores: nunca envía.
-package main
+package agenda
 
 import (
-	"context"
 	"embed"
-	"os"
 	"time"
 
 	"homeserver/platform/app"
 	"homeserver/platform/geo"
-	sealpkg "homeserver/platform/seal"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func main() {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "data"
-	}
-	app.Run(app.App{Name: "agenda", Title: "Agenda", Migrations: migrations, Steps: steps, Keys: &app.Keys{Dir: dir,
+// Spec describe la app para cmd/hs.
+func Spec() app.App {
+	return app.App{Name: "agenda", Title: "Agenda", Migrations: migrations, Steps: steps, Keys: &app.Keys{
 		Contexts: map[string]string{"users.prefs_sealed": sealPrefs},
 		// Los secretos del correo van con su propia clave (crypt.go).
 		Extra: []app.ExtraKey{{File: "clave-correo", Columns: []string{"mail_accounts.secret"}, Open: func(key, b []byte) error {
@@ -34,30 +28,24 @@ func main() {
 			}
 			return err
 		}}}},
-		Setup: func(env *app.Env) error { return setup(env, dir, env.Box) }})
+		Setup: setup}
 }
 
-func setup(env *app.Env, dir string, box *sealpkg.Box) error {
-	assistant := os.Getenv("ASSISTANT_URL")
-	if assistant == "" {
-		assistant = "http://127.0.0.1:8103"
-	}
-	gym := os.Getenv("ENTRENO_URL")
-	if gym == "" {
-		gym = "http://127.0.0.1:8106"
-	}
-	wallet := os.Getenv("CARTERA_URL")
-	if wallet == "" {
-		wallet = "http://127.0.0.1:8109"
-	}
-	seal, err := loadSealer(dir)
+func setup(env *app.Env) error {
+	assistant := env.Config("ASSISTANT_URL", "http://127.0.0.1:8103")
+	gym := env.Config("ENTRENO_URL", "http://127.0.0.1:8106")
+	wallet := env.Config("CARTERA_URL", "http://127.0.0.1:8109")
+	seal, err := loadSealer(env.DataDir)
 	if err != nil {
 		return err
 	}
-	st := store{env.DB, box}
-	svc := &service{store: st, mail: newMailer(st, seal, env.Log), log: env.Log, summarizer: assistantSummarizer(assistant),
-		gym: gymToday(gym), wallet: appToday("cartera", wallet), extras: newExtras(), now: time.Now, geo: geo.New(), looked: make(chan struct{}, 1)}
-	go svc.run(context.Background())
+	st := store{env.DB, env.Box}
+	sign := env.SignInternal
+	svc := &service{store: st, mail: newMailer(st, seal, env.Log, env.Once), log: env.Log, summarizer: assistantSummarizer(assistant, sign),
+		gym: gymToday(gym, sign), wallet: appToday("cartera", wallet, sign), extras: newExtras(env.Config, sign), now: time.Now, once: env.Once,
+		geo: geo.New(), looked: make(chan struct{}, 1)}
+	env.Go("avisos", svc.run)
+	env.Go("correo", svc.runMail)
 	(&web{svc: svc, dav: newDAV(st, env.Log)}).routes(env.Mux)
 	addTools(env.MCP, svc)
 	return nil

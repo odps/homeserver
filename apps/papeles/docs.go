@@ -1,4 +1,4 @@
-package main
+package papeles
 
 import (
 	"errors"
@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"homeserver/platform/hora"
 )
 
 // Documentos: el modelo, los tipos con sus avisos por defecto, la validación,
@@ -17,12 +19,7 @@ import (
 // documento va cifrado en una sola columna (store.go); aquí no hay base de
 // datos.
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dateFmt = "2006-01-02"
 

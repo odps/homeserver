@@ -1,4 +1,4 @@
-package main
+package libros
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,9 +105,9 @@ type asura struct {
 	urls seriesURLs
 }
 
-var asuraSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,149}$`)
+var asuraSlug = lazyRe(`^[a-z0-9][a-z0-9-]{0,149}$`)
 
-func (a asura) validID(id string) bool { return asuraSlug.MatchString(id) }
+func (a asura) validID(id string) bool { return asuraSlug().MatchString(id) }
 
 type asuraSeries struct {
 	Slug         string     `json:"slug"`
@@ -258,12 +257,12 @@ type flameSeries struct {
 }
 
 var (
-	flameBuildID = regexp.MustCompile(`"buildId":"([A-Za-z0-9_-]{1,100})"`)
-	flameToken   = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
-	flameCover   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	flameBuildID = lazyRe(`"buildId":"([A-Za-z0-9_-]{1,100})"`)
+	flameToken   = lazyRe(`^[0-9a-f]{8,64}$`)
+	flameCover   = lazyRe(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
-func (f *flame) validID(id string) bool { return numericID.MatchString(id) }
+func (f *flame) validID(id string) bool { return numericID().MatchString(id) }
 
 // buildID es la versión desplegada de la web, necesaria para sus rutas de
 // datos. Cambia con cada despliegue suyo: se vuelve a leer si caduca o falla.
@@ -281,7 +280,7 @@ func (f *flame) buildID(ctx context.Context, fresh bool) (string, error) {
 	}
 	defer resp.Body.Close()
 	page, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	m := flameBuildID.FindSubmatch(page)
+	m := flameBuildID().FindSubmatch(page)
 	if m == nil {
 		return "", errUpstream
 	}
@@ -308,7 +307,7 @@ func (f *flame) data(ctx context.Context, route string, v any) error {
 }
 
 func (f *flame) coverURL(id, cover string) string {
-	if !flameCover.MatchString(cover) {
+	if !flameCover().MatchString(cover) {
 		return ""
 	}
 	return fmt.Sprintf("%s/uploads/images/series/%s/%s", f.urls.FlameCDN, id, cover)
@@ -423,7 +422,7 @@ func (f *flame) fetch(ctx context.Context, id string) (seriesData, error) {
 	}
 	for _, ch := range res.PageProps.Chapters {
 		n, err := strconv.ParseFloat(string(ch.Chapter), 32)
-		if err != nil || !flameToken.MatchString(ch.Token) {
+		if err != nil || !flameToken().MatchString(ch.Token) {
 			continue
 		}
 		cd := chapterData{Number: float32(n), Title: strings.TrimSpace(ch.Title), URL: d.URL + "/" + ch.Token}

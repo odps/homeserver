@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"encoding/json"
@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -133,8 +132,8 @@ var deletingFields = map[string][]string{
 }
 
 var (
-	reDeleteName = regexp.MustCompile(`(?i)borr|elimin|delete|remove|destroy|purge|wipe|erase|(?:^|[_-])(?:quit|vaci|limpi|descart|anul|cancel|clear|drop|reset|truncate)`)
-	reDeleteText = regexp.MustCompile(`(?i)^\s*(?:borra|elimina|quita|vac[ií]a|deletes?|removes?|clears?|erases?)(?:[^\p{L}]|$)`)
+	reDeleteName = lazyRe(`(?i)borr|elimin|delete|remove|destroy|purge|wipe|erase|(?:^|[_-])(?:quit|vaci|limpi|descart|anul|cancel|clear|drop|reset|truncate)`)
+	reDeleteText = lazyRe(`(?i)^\s*(?:borra|elimina|quita|vac[ií]a|deletes?|removes?|clears?|erases?)(?:[^\p{L}]|$)`)
 )
 
 // traitsOf clasifica una herramienta. Si la app dice que borra (anotación
@@ -152,7 +151,7 @@ func traitsOf(name, description string, ann *mcp.ToolAnnotations) trait {
 		return t
 	}
 	// En MCP, una herramienta que cambia cosas y no dice si destruye, destruye.
-	if (changes && ann.DestructiveHint == nil) || reDeleteName.MatchString(name) || reDeleteText.MatchString(description) {
+	if (changes && ann.DestructiveHint == nil) || reDeleteName().MatchString(name) || reDeleteText().MatchString(description) {
 		t |= deletes
 	}
 	return t | untrusted | fetches
@@ -278,7 +277,7 @@ func (s *turnState) wrote(text string) {
 	if strings.HasPrefix(text, buttonLabel) {
 		return
 	}
-	for _, k := range linksIn(reFileLabel.ReplaceAllString(text, "")) {
+	for _, k := range linksIn(reFileLabel().ReplaceAllString(text, "")) {
 		s.open[k] = struct{}{}
 	}
 }
@@ -300,12 +299,12 @@ const (
 func readOutside(hist []turn) bool {
 	for _, h := range hist {
 		if h.Role == "user" {
-			if reFileLabel.MatchString(h.Content) { // una foto o un PDF
+			if reFileLabel().MatchString(h.Content) { // una foto o un PDF
 				return true
 			}
 			continue
 		}
-		mark := strings.TrimSpace(reToolsMark.FindString(h.Content))
+		mark := strings.TrimSpace(reToolsMark().FindString(h.Content))
 		names := strings.TrimSuffix(strings.TrimPrefix(mark, "[Herramientas:"), "]")
 		for _, n := range strings.Split(names, ",") {
 			if n = strings.TrimSpace(n); n != "" && traitsOf(n, "", nil)&untrusted != 0 {
@@ -327,7 +326,7 @@ func (s *turnState) refuse(tools map[string]tool, name, args string) string {
 			return refusedDelete + whereToDelete(name, t.app)
 		}
 		// Una que no existe (o que no ha entrado en el mensaje).
-		if known, ok := reviewed[name]; !offered && (known&deletes != 0 || (!ok && reDeleteName.MatchString(name))) {
+		if known, ok := reviewed[name]; !offered && (known&deletes != 0 || (!ok && reDeleteName().MatchString(name))) {
 			return refusedDelete + whereToDelete(name, "")
 		}
 	}
@@ -386,7 +385,7 @@ func urlArgs(v any, field string, anywhere bool) []string {
 			out = append(out, urlArgs(val, field, anywhere)...)
 		}
 	case string:
-		if x = strings.TrimSpace(x); x != "" && (reURLField.MatchString(field) || (anywhere && strings.Contains(x, "://"))) {
+		if x = strings.TrimSpace(x); x != "" && (reURLField().MatchString(field) || (anywhere && strings.Contains(x, "://"))) {
 			out = append(out, x)
 		}
 	}
@@ -425,20 +424,20 @@ func (s *turnState) nextRound() { s.tainted = s.tainted || s.reading }
 // ---- Enlaces ----
 
 var (
-	reLink = regexp.MustCompile(`(?i)(?:https?://[^\s<>"«»]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}(?::[0-9]+)?(?:[/?][^\s<>"«»]*)?)`)
+	reLink = lazyRe(`(?i)(?:https?://[^\s<>"«»]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}(?::[0-9]+)?(?:[/?][^\s<>"«»]*)?)`)
 	// Los campos con enlaces de los resultados. Dentro de un texto las comillas
 	// van escapadas: un extracto no puede colar un campo falso. En Dossier son
 	// posting_url y, en list_applications, posting, que en get_application es el
 	// texto de la oferta: ese no pasa por enlace (resultLinks).
-	reResultLink = regexp.MustCompile(`"(?:url|enlace|posting_url|posting)"\s*:\s*("(?:[^"\\]|\\.)*")`)
+	reResultLink = lazyRe(`"(?:url|enlace|posting_url|posting)"\s*:\s*("(?:[^"\\]|\\.)*")`)
 	// Lo que antepone respondWith: el nombre del fichero no lo escribe la persona.
-	reFileLabel = regexp.MustCompile(`^\[(?:foto|imagen:|PDF:)[^\]]*\]`)
+	reFileLabel = lazyRe(`^\[(?:foto|imagen:|PDF:)[^\]]*\]`)
 )
 
 // linksIn son las direcciones escritas en un texto, también sin https://.
 func linksIn(text string) []string {
 	var out []string
-	for _, m := range reLink.FindAllStringIndex(text, -1) {
+	for _, m := range reLink().FindAllStringIndex(text, -1) {
 		if m[0] > 0 && text[m[0]-1] == '@' {
 			continue // el dominio de un correo
 		}
@@ -472,7 +471,7 @@ const maxBrackets = 5
 // campos, no las que haya dentro de los textos), también si vienen recortados.
 func resultLinks(out string) []string {
 	var links []string
-	for _, m := range reResultLink.FindAllStringSubmatch(out, -1) {
+	for _, m := range reResultLink().FindAllStringSubmatch(out, -1) {
 		var u string
 		// Una dirección entera, no un texto que la lleve o que se le parezca.
 		if json.Unmarshal([]byte(m[1]), &u) == nil && strings.Contains(u, "://") && !strings.ContainsAny(strings.TrimSpace(u), " \t\r\n") {
@@ -584,17 +583,17 @@ func whereToDelete(name, app string) string {
 	return "se borra en la web y ponle este enlace, escrito exactamente así: [[web:" + app + "]]"
 }
 
-var reWebMark = regexp.MustCompile(`\[\[\s*web\s*:\s*([A-Za-z0-9_-]+)\s*\]\]`)
+var reWebMark = lazyRe(`\[\[\s*web\s*:\s*([A-Za-z0-9_-]+)\s*\]\]`)
 
 // webLinks cambia las marcas [[web:app]] por la dirección de la app. La pone
 // el programa: así el modelo no la inventa ni el proveedor sabe cuál es.
 func (a *agent) webLinks(c config, text string) string {
-	if !reWebMark.MatchString(text) {
+	if !reWebMark().MatchString(text) {
 		return text
 	}
 	base := a.publicURL(c)
-	return reWebMark.ReplaceAllStringFunc(text, func(m string) string {
-		app := strings.ToLower(reWebMark.FindStringSubmatch(m)[1])
+	return reWebMark().ReplaceAllStringFunc(text, func(m string) string {
+		app := strings.ToLower(reWebMark().FindStringSubmatch(m)[1])
 		switch {
 		case !slices.Contains(c.Apps, app):
 			return "la web del homeserver"

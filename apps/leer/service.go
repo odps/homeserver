@@ -1,4 +1,4 @@
-package main
+package leer
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"homeserver/platform/app"
+	"homeserver/platform/hora"
 	"homeserver/platform/seal"
 )
 
@@ -38,12 +39,7 @@ func newService(st store, f *fetcher, log *slog.Logger, now func() time.Time) *s
 }
 
 // madrid es la hora de las personas que usan la app: la del móvil puede ser otra.
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.Local
-}()
+var madrid = hora.Madrid
 
 // clock es la hora, siempre en Madrid: de ella salen el domingo a las 10:00 y el
 // «hoy» y «ayer» de las listas.

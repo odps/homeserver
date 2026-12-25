@@ -1,8 +1,9 @@
-package main
+package series
 
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // TestNextRound: la tarea duerme hasta la puesta al día, las 9:00 o la hora del
@@ -92,4 +93,50 @@ func TestNextRound(t *testing.T) {
 	next("10 06:00")
 	notices(0)
 
+}
+
+// runUntil ejecuta la tarea de fondo hasta que ok, o falla a los 5 segundos.
+func runUntil(t *testing.T, svc *service, what string, ok func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); svc.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
+// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
+func TestRunRepeatsUnfinishedRound(t *testing.T) {
+	svc, f, c := newTestService(t)
+	ctx := context.Background()
+	f.edit(1001, func(m map[string]any) {
+		m["_embedded"].(map[string]any)["episodes"] = []any{map[string]any{"id": 59001, "name": "De hoy", "season": 9, "number": 5, "type": "regular",
+			"airdate": "2026-11-09", "airtime": "10:00", "airstamp": "2026-11-09T09:00:00+00:00", "runtime": 30}}
+	})
+	c.set(at(7, 0))
+	if _, _, err := svc.followShow(ctx, "ana", 1001, stateWatching); err != nil {
+		t.Fatal(err)
+	}
+	<-svc.kickC
+	// A las 12:00, una revisión que se queda a medias: la siguiente, a los 5 minutos.
+	c.set(at(12, 0))
+	if _, err := svc.store.db.Exec(ctx, `ALTER TABLE follows RENAME TO otra`); err != nil {
+		t.Fatal(err)
+	}
+	svc.round(ctx)
+	if _, err := svc.store.db.Exec(ctx, `ALTER TABLE otra RENAME TO follows`); err != nil {
+		t.Fatal(err)
+	}
+	runUntil(t, svc, "no repite la pasada", func() bool {
+		n, err := svc.store.takeNotices(ctx, "ana", c.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(n) == 1
+	})
 }

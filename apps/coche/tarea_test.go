@@ -1,4 +1,4 @@
-package main
+package coche
 
 import (
 	"context"
@@ -60,4 +60,40 @@ func TestNextRound(t *testing.T) {
 		t.Fatal("no los pide al caducar")
 	}
 	in(priceCheck) // ha fallado
+}
+
+// runUntil ejecuta la tarea de fondo hasta que ok, o falla a los 5 segundos.
+func runUntil(t *testing.T, svc *service, what string, ok func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); svc.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
+// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
+func TestRunRepeatsUnfinishedRound(t *testing.T) {
+	svc, _, c := newTestService(t)
+	ctx := context.Background()
+	id, err := svc.addVehicle(ctx, "ana", vehicleInput{Name: "Utilitario", Fuel: "gasolina"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.round(ctx) // apuntada como hecha
+	if _, err := svc.store.addTask(ctx, "ana", task{VehicleID: id, taskData: taskData{Kind: "itv", Name: "ITV", NextDay: dayOf(c.now())}}); err != nil {
+		t.Fatal(err)
+	}
+	runUntil(t, svc, "no repite la pasada", func() bool {
+		n, err := svc.store.takeNotices(ctx, "ana", c.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(n) == 1
+	})
 }

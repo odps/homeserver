@@ -1,4 +1,4 @@
-package main
+package coche
 
 import (
 	"errors"
@@ -7,17 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/hora"
 )
 
 // Números a la española: punto para los miles y coma para los decimales
 // («152.300 km», «1,439 €/l», «6,2 l/100 km»).
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dayUnit = 24 * time.Hour
 

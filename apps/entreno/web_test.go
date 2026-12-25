@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"bytes"
@@ -125,7 +125,7 @@ func TestWebRender(t *testing.T) {
 		gym.Items = append(gym.Items, w.gymItemOf(p))
 	}
 	if b := gym.Items[0]; b.Last != "mar 27 oct: 2×8 · 60 kg · RIR 2" || len(b.Sets) != 3 || !b.Sets[0].Done || b.Sets[0].Text != "6 reps · 55 kg · RIR 2" ||
-		b.Sets[1].Done || b.Sets[1].Amount != "6" || b.Sets[1].Kg != "55" || b.Sets[1].RIR != "2" || !reSetID.MatchString(b.Sets[1].ID) || b.Sets[1].ID == b.Sets[2].ID {
+		b.Sets[1].Done || b.Sets[1].Amount != "6" || b.Sets[1].Kg != "55" || b.Sets[1].RIR != "2" || !reSetID().MatchString(b.Sets[1].ID) || b.Sets[1].ID == b.Sets[2].ID {
 		t.Errorf("gimnasio, press: %+v", b)
 	}
 	if h := gym.Items[1]; h.Field != "seg" || h.Sets[0].Amount != "30" || h.Sets[0].Kg != "" {
@@ -246,7 +246,7 @@ func TestWebRender(t *testing.T) {
 			}
 			d.Version, d.Base, d.Today, d.Tomorrow = "v0.0.0-test", base, "2026-11-03", "2026-11-04"
 			var buf bytes.Buffer
-			if err := pages.ExecuteTemplate(&buf, p.tmpl, d); err != nil {
+			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
 				t.Fatalf("%s: %v", p.tmpl, err)
 			}
 			out := buf.String()

@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"math"
@@ -58,7 +58,7 @@ func TestMenuDeCuenta(t *testing.T) {
 			t.Errorf("%s: con no-referrer la pasarela rechaza sus formularios", a)
 		}
 	}
-	// Las rutas son de la pasarela (cmd/gateway/appauth.go); salir es un POST.
+	// Las rutas son de la pasarela (internal/gateway/appauth.go); salir es un POST.
 	for _, want := range []string{`<details class="cuenta">`, `<summary aria-label="Cuenta`, `href="{{.Base}}/_cuenta"`,
 		`<form method="post" action="{{.Base}}/_logout">`} {
 		if !strings.Contains(html, want) {

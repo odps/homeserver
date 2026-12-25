@@ -1,4 +1,4 @@
-// asistente es el bot de Telegram del homeserver: responde solo a su dueño,
+// Package asistente es el bot de Telegram del homeserver: responde solo a su dueño,
 // consulta las apps (libros, cómics…) con sus tools MCP a través de la
 // pasarela, busca en internet y guarda notas. El modelo de IA va por una API
 // compatible con la de OpenAI (Groq, Gemini, OpenRouter…).
@@ -7,38 +7,27 @@
 // cambiar. El asistente publica su estado en DATA_DIR/estado.json para que el
 // panel lo muestre. Avisos y estado del servidor no pasan por aquí: son tareas
 // programadas normales.
-package main
+package asistente
 
 import (
-	"context"
 	"embed"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"homeserver/platform/app"
-	"homeserver/platform/seal"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func main() {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "data"
-	}
-	app.Run(app.App{Name: "asistente", Title: "Asistente", Migrations: migrations, Steps: steps, Keys: &app.Keys{Dir: dir},
-		Setup: func(env *app.Env) error { return setup(env, dir, env.Box) }})
+// Spec describe la app para cmd/hs.
+func Spec() app.App {
+	return app.App{Name: "asistente", Title: "Asistente", Migrations: migrations, Steps: steps, Keys: &app.Keys{}, Setup: setup}
 }
 
-func setup(env *app.Env, dir string, box *seal.Box) error {
-	gateway := os.Getenv("GATEWAY_URL")
-	if gateway == "" {
-		gateway = "http://127.0.0.1:8100"
-	}
-	a := newAgent(store{env.DB, box}, env.Log, filepath.Join(dir, "claves.env"), filepath.Join(dir, "estado.json"), gateway)
-	go a.run(context.Background())
+func setup(env *app.Env) error {
+	a := newAgent(store{env.DB, env.Box}, env.Log, env.DataDir, env.Config)
+	a.loop, a.once = env.Go, env.Once
+	env.Go("asistente", a.run)
 	env.Mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("Asistente del homeserver: se usa desde Telegram y se configura en el panel.\n"))

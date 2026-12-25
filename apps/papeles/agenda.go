@@ -1,4 +1,4 @@
-package main
+package papeles
 
 import (
 	"bytes"
@@ -8,12 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"time"
-
-	"homeserver/platform/app"
 )
 
 // Agenda: los avisos de vencimiento los manda la Agenda, como eventos de todo
@@ -25,14 +22,11 @@ import (
 type agendaClient struct {
 	base string
 	http *http.Client
+	sign func(*http.Request) // Env.SignInternal
 }
 
-func newAgenda() *agendaClient {
-	base := os.Getenv("AGENDA_URL")
-	if base == "" {
-		base = "http://127.0.0.1:8105"
-	}
-	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}}
+func newAgenda(base string, sign func(*http.Request)) *agendaClient {
+	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}, sign: sign}
 }
 
 // expiry es lo que se manda de cada documento con caducidad.
@@ -67,7 +61,7 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []expiry) (a
 		return res, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	app.SignInternal(req)
+	a.sign(req)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return res, errNoAgenda

@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -529,7 +528,7 @@ func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	back(rw, r, w.dayPath(day), "apuntado")
 }
 
-var reFoodKey = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+var reFoodKey = lazyRe(`^[a-z0-9_-]{1,64}$`)
 
 // quickGeneric apunta un alimento de la tabla con la unidad con la que se
 // apuntó la última vez: g, ml, sus unidades («huevos») o una medida casera
@@ -589,7 +588,7 @@ func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Id
 		_, err = w.svc.logFood(r.Context(), who.User, id, amount, meal, at)
 	case "g":
 		g, ok := genericByKey(parts[1])
-		if !reFoodKey.MatchString(parts[1]) || !ok {
+		if !reFoodKey().MatchString(parts[1]) || !ok {
 			notFound(rw)
 			return
 		}
@@ -846,7 +845,7 @@ func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		_, err = w.svc.logFood(r.Context(), who.User, n, amount, meal, at)
 	} else {
 		key, unit := formGet(r, "generico"), formGet(r, "unidad")
-		if _, ok := genericByKey(key); !reFoodKey.MatchString(key) || !ok {
+		if _, ok := genericByKey(key); !reFoodKey().MatchString(key) || !ok {
 			notFound(rw)
 			return
 		}
@@ -870,7 +869,7 @@ func (w *web) genericSavePost(rw http.ResponseWriter, r *http.Request, who app.I
 	}
 	key := formGet(r, "generico")
 	g, ok := genericByKey(key)
-	if !reFoodKey.MatchString(key) || !ok {
+	if !reFoodKey().MatchString(key) || !ok {
 		notFound(rw)
 		return
 	}
@@ -996,7 +995,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	ctx := r.Context()
 	day := dayOf(at)
 	code, meal := formGet(r, "codigo"), formGet(r, "comida")
-	if !reBarcode.MatchString(code) || !validMeal(meal) {
+	if !reBarcode().MatchString(code) || !validMeal(meal) {
 		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
 		return
 	}
@@ -1044,7 +1043,7 @@ func (w *web) offSavePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	code := formGet(r, "codigo")
-	if !reBarcode.MatchString(code) {
+	if !reBarcode().MatchString(code) {
 		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
 		return
 	}

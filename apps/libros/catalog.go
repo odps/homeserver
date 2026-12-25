@@ -1,4 +1,4 @@
-package main
+package libros
 
 import (
 	"context"
@@ -208,9 +208,15 @@ var languages = map[string]string{"es": "spa", "en": "eng", "fr": "fre", "de": "
 
 var sources = map[string]bool{"gutenberg": true, "wikisource": true, "archive": true, "openstax": true}
 
+// lazyRe es una expresión regular que se compila al usarla: son muchas, y este paquete
+// va en un binario del que casi todos los procesos ejecutan otra app.
+func lazyRe(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	numericID = regexp.MustCompile(`^[0-9]{1,7}$`)
-	archiveID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	numericID = lazyRe(`^[0-9]{1,7}$`)
+	archiveID = lazyRe(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
 // search busca en una fuente. Sin texto, devuelve los más populares (donde
@@ -362,11 +368,11 @@ func flipName(n string) string {
 }
 
 var (
-	gutenbergEntryID = regexp.MustCompile(`/ebooks/([0-9]{1,7})\.opds$`)
+	gutenbergEntryID = lazyRe(`/ebooks/([0-9]{1,7})\.opds$`)
 	// En los resultados, el título de las obras no inglesas lleva el idioma detrás.
-	gutenbergLangSuffix = regexp.MustCompile(`(\s*\([A-Z][a-z]+\))+$`)
-	gutenbergSummary    = regexp.MustCompile(`(?s)Summary:\s*(.*?)\s*</p>`)
-	gutenbergDownloads  = regexp.MustCompile(`Downloads: ([0-9]+)`)
+	gutenbergLangSuffix = lazyRe(`(\s*\([A-Z][a-z]+\))+$`)
+	gutenbergSummary    = lazyRe(`(?s)Summary:\s*(.*?)\s*</p>`)
+	gutenbergDownloads  = lazyRe(`Downloads: ([0-9]+)`)
 )
 
 func (c *catalog) searchGutenberg(ctx context.Context, q, lang string, page int) (catalogPage, error) {
@@ -393,11 +399,11 @@ func (c *catalog) searchGutenberg(ctx context.Context, q, lang string, page int)
 		p.More = p.More || l.Rel == "next"
 	}
 	for _, e := range f.Entries {
-		m := gutenbergEntryID.FindStringSubmatch(e.ID)
+		m := gutenbergEntryID().FindStringSubmatch(e.ID)
 		if m == nil {
 			continue // entradas de navegación
 		}
-		it := catalogItem{Source: "gutenberg", ID: m[1], Title: strings.Join(strings.Fields(gutenbergLangSuffix.ReplaceAllString(e.Title, "")), " "), Authors: []string{}, Language: lang, HasCover: true}
+		it := catalogItem{Source: "gutenberg", ID: m[1], Title: strings.Join(strings.Fields(gutenbergLangSuffix().ReplaceAllString(e.Title, "")), " "), Authors: []string{}, Language: lang, HasCover: true}
 		if a := strings.TrimSpace(html.UnescapeString(e.Content.Body)); a != "" {
 			it.Authors = append(it.Authors, a)
 		}
@@ -477,10 +483,10 @@ func (c *catalog) resolveGutenberg(ctx context.Context, id string) (download, er
 	if len(meta.Subjects) > 5 {
 		meta.Subjects = meta.Subjects[:5]
 	}
-	if m := gutenbergSummary.FindStringSubmatch(e.Content.Body); m != nil {
+	if m := gutenbergSummary().FindStringSubmatch(e.Content.Body); m != nil {
 		meta.Description = strings.TrimSpace(strings.TrimSuffix(html.UnescapeString(stripTags(m[1])), "(This is an automatically generated summary.)"))
 	}
-	if m := gutenbergDownloads.FindStringSubmatch(e.Content.Body); m != nil {
+	if m := gutenbergDownloads().FindStringSubmatch(e.Content.Body); m != nil {
 		meta.Downloads, _ = strconv.Atoi(m[1])
 	}
 	cover := ""
@@ -600,7 +606,7 @@ func (c *catalog) searchArchive(ctx context.Context, q, lang string, page int) (
 	}
 	p := catalogPage{Items: []catalogItem{}, More: res.Response.NumFound > page*20}
 	for _, d := range res.Response.Docs {
-		if !archiveID.MatchString(d.Identifier) || !archiveLicensed(first(d.License)) {
+		if !archiveID().MatchString(d.Identifier) || !archiveLicensed(first(d.License)) {
 			continue
 		}
 		authors := []string{}
@@ -628,7 +634,7 @@ type download struct {
 func (c *catalog) resolve(ctx context.Context, source, id string) (download, error) {
 	switch source {
 	case "gutenberg":
-		if !numericID.MatchString(id) {
+		if !numericID().MatchString(id) {
 			return download{}, bad("id no válido")
 		}
 		return c.resolveGutenberg(ctx, id)
@@ -641,7 +647,7 @@ func (c *catalog) resolve(ctx context.Context, source, id string) (download, err
 		return download{url: c.urls.WSExport + "/?" + v.Encode(), fileName: "wikisource-" + lang + ".epub",
 			meta: catalogItem{Source: source, ID: id, Title: title, Authors: []string{}, Language: lang}}, nil
 	case "archive":
-		if !archiveID.MatchString(id) {
+		if !archiveID().MatchString(id) {
 			return download{}, bad("id no válido")
 		}
 		var md struct {
@@ -676,7 +682,7 @@ func (c *catalog) resolve(ctx context.Context, source, id string) (download, err
 		}
 		return download{}, bad("este documento no tiene EPUB")
 	case "openstax":
-		if !numericID.MatchString(id) {
+		if !numericID().MatchString(id) {
 			return download{}, bad("id no válido")
 		}
 		return c.resolveOpenStax(ctx, id)
@@ -687,9 +693,9 @@ func (c *catalog) resolve(ctx context.Context, source, id string) (download, err
 // coverURL es la portada de un resultado de búsqueda.
 func (c *catalog) coverURL(source, id string) (string, error) {
 	switch {
-	case source == "gutenberg" && numericID.MatchString(id):
+	case source == "gutenberg" && numericID().MatchString(id):
 		return fmt.Sprintf("%s/cache/epub/%s/pg%s.cover.medium.jpg", c.urls.Gutenberg, id, id), nil
-	case source == "archive" && archiveID.MatchString(id):
+	case source == "archive" && archiveID().MatchString(id):
 		return c.urls.Archive + "/services/img/" + id, nil
 	}
 	return "", errNotFound

@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -402,14 +403,20 @@ func parseDate(s string, now time.Time) time.Time {
 	return now
 }
 
+// lazy compila la expresión la primera vez que se usa: todas las apps van en el
+// mismo binario, y al arrancar lo pagarían también las demás.
+func lazy(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	reTags   = regexp.MustCompile(`(?s)<[^>]*>`)
-	reSpaces = regexp.MustCompile(`\s+`)
+	reTags   = lazy(`(?s)<[^>]*>`)
+	reSpaces = lazy(`\s+`)
 )
 
 func cleanText(s string, max int) string {
-	s = html.UnescapeString(reTags.ReplaceAllString(strings.ToValidUTF8(s, ""), " "))
-	s = strings.TrimSpace(reSpaces.ReplaceAllString(s, " "))
+	s = html.UnescapeString(reTags().ReplaceAllString(strings.ToValidUTF8(s, ""), " "))
+	s = strings.TrimSpace(reSpaces().ReplaceAllString(s, " "))
 	if r := []rune(s); len(r) > max {
 		s = strings.TrimSpace(string(r[:max])) + "…"
 	}
@@ -417,18 +424,18 @@ func cleanText(s string, max int) string {
 }
 
 var (
-	reHNStats   = regexp.MustCompile(`Points: (\d+).*Comments: (\d+)`)
-	reRedditTag = regexp.MustCompile(`(?s)\s*submitted by\s+/u/\S+.*$`)
+	reHNStats   = lazy(`Points: (\d+).*Comments: (\d+)`)
+	reRedditTag = lazy(`(?s)\s*submitted by\s+/u/\S+.*$`)
 )
 
 // socialSummary arregla las entradillas de Hacker News («Article URL: …
 // Points: 51 # Comments: 22» → «51 puntos · 22 comentarios») y quita el pie
 // que Reddit pone a cada entrada.
 func socialSummary(s string) string {
-	if m := reHNStats.FindStringSubmatch(s); m != nil && strings.Contains(s, "Comments URL:") {
+	if m := reHNStats().FindStringSubmatch(s); m != nil && strings.Contains(s, "Comments URL:") {
 		return m[1] + " puntos · " + m[2] + " comentarios"
 	}
-	return strings.TrimSpace(reRedditTag.ReplaceAllString(s, ""))
+	return strings.TrimSpace(reRedditTag().ReplaceAllString(s, ""))
 }
 
 // summarize deja un extracto corto: el feed puede traer el artículo entero,

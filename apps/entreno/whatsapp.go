@@ -1,11 +1,11 @@
-package main
+package entreno
 
 import (
 	"bufio"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,22 +21,23 @@ type chatMsg struct {
 }
 
 var (
-	reMDDay     = regexp.MustCompile(`^##\s+(\d{1,2})\s+([A-Za-záéíóúñ]+)\s+(\d{4})\s*$`)
-	reMDMsg     = regexp.MustCompile(`^\[(\d{1,2}):(\d{2})\]\s+\*\*[^*]+:\*\*\s?(.*)$`)
-	reAndroid   = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*(?:[ap]\.?\s?m\.?)?\s+-\s+[^:]+:\s?(.*)$`)
-	reIOS       = regexp.MustCompile(`^‎?\[(\d{1,2})/(\d{1,2})/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\]\s+[^:]+:\s?(.*)$`)
-	monthsByKey = map[string]time.Month{}
+	reMDDay   = lazyRe(`^##\s+(\d{1,2})\s+([A-Za-záéíóúñ]+)\s+(\d{4})\s*$`)
+	reMDMsg   = lazyRe(`^\[(\d{1,2}):(\d{2})\]\s+\*\*[^*]+:\*\*\s?(.*)$`)
+	reAndroid = lazyRe(`^(\d{1,2})/(\d{1,2})/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*(?:[ap]\.?\s?m\.?)?\s+-\s+[^:]+:\s?(.*)$`)
+	reIOS     = lazyRe(`^‎?\[(\d{1,2})/(\d{1,2})/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?\]\s+[^:]+:\s?(.*)$`)
 )
 
-func init() {
+var monthsByKey = sync.OnceValue(func() map[string]time.Month {
+	out := map[string]time.Month{}
 	for i, n := range []string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"} {
-		monthsByKey[n] = time.Month(i + 1)
-		monthsByKey[n[:3]] = time.Month(i + 1)
+		out[n] = time.Month(i + 1)
+		out[n[:3]] = time.Month(i + 1)
 	}
 	for i, n := range []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"} {
-		monthsByKey[n] = time.Month(i + 1)
+		out[n] = time.Month(i + 1)
 	}
-}
+	return out
+})
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
@@ -78,21 +79,21 @@ func parseChat(text string, loc *time.Location) []chatMsg {
 	for sc.Scan() {
 		line := sc.Text()
 		trim := strings.TrimSpace(line)
-		if m := reMDDay.FindStringSubmatch(trim); m != nil {
-			if mon, ok := monthsByKey[strings.ToLower(m[2])]; ok {
+		if m := reMDDay().FindStringSubmatch(trim); m != nil {
+			if mon, ok := monthsByKey()[strings.ToLower(m[2])]; ok {
 				day = time.Date(atoi(m[3]), mon, atoi(m[1]), 0, 0, 0, 0, loc)
 			}
 			continue
 		}
-		if m := reMDMsg.FindStringSubmatch(trim); m != nil && !day.IsZero() {
+		if m := reMDMsg().FindStringSubmatch(trim); m != nil && !day.IsZero() {
 			add(day.Add(time.Duration(atoi(m[1]))*time.Hour+time.Duration(atoi(m[2]))*time.Minute), m[3])
 			continue
 		}
-		if m := reIOS.FindStringSubmatch(trim); m != nil {
+		if m := reIOS().FindStringSubmatch(trim); m != nil {
 			add(time.Date(year(m[3]), time.Month(atoi(m[2])), atoi(m[1]), atoi(m[4]), atoi(m[5]), 0, 0, loc), m[6])
 			continue
 		}
-		if m := reAndroid.FindStringSubmatch(trim); m != nil {
+		if m := reAndroid().FindStringSubmatch(trim); m != nil {
 			add(time.Date(year(m[3]), time.Month(atoi(m[2])), atoi(m[1]), atoi(m[4]), atoi(m[5]), 0, 0, loc), m[6])
 			continue
 		}

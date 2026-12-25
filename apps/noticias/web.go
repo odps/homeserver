@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -24,15 +25,17 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"ago":       ago,
-	"longDay":   longDay,
-	"plus":      func(n int) string { return fmt.Sprintf("y %d más", n) },
-	"join":      strings.Join,
-	"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
-	"inc":       func(n int) int { return n + 1 },
-	"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
-}).ParseFS(webFS, "web/*.html"))
+var pages = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		"ago":       ago,
+		"longDay":   longDay,
+		"plus":      func(n int) string { return fmt.Sprintf("y %d más", n) },
+		"join":      strings.Join,
+		"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
+		"inc":       func(n int) int { return n + 1 },
+		"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -93,6 +96,7 @@ type web struct {
 }
 
 func (w *web) routes(mux *http.ServeMux) {
+	pages() // si una plantilla está mal, que no arranque
 	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.home))
@@ -134,7 +138,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", csp)
 	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
+	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
 		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}
 }

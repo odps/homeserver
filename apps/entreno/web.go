@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"archive/zip"
@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"math"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,20 +31,22 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
-	"join":   strings.Join,
-	"add":    func(a, b int) int { return a + b },
-	"lines": func(s string) []string { // un párrafo por línea
-		var out []string
-		for _, l := range strings.Split(s, "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				out = append(out, l)
+var pages = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
+		"join":   strings.Join,
+		"add":    func(a, b int) int { return a + b },
+		"lines": func(s string) []string { // un párrafo por línea
+			var out []string
+			for _, l := range strings.Split(s, "\n") {
+				if l = strings.TrimSpace(l); l != "" {
+					out = append(out, l)
+				}
 			}
-		}
-		return out
-	},
-}).ParseFS(webFS, "web/*.html"))
+			return out
+		},
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -249,9 +250,7 @@ type web struct {
 }
 
 func (w *web) routes(mux *http.ServeMux) {
-	if w.images == nil {
-		w.images = newImageCache()
-	}
+	pages() // si una plantilla está mal, que no arranque
 	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.home))
@@ -345,7 +344,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 		rw.Header().Set("Content-Security-Policy", csp)
 	}
 	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
+	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
 		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}
 }
@@ -950,12 +949,12 @@ func (w *web) exercisesPage(rw http.ResponseWriter, r *http.Request, who app.Ide
 	w.render(rw, r, "ejercicios.html", d)
 }
 
-var reKey = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+var reKey = lazyRe(`^[a-z0-9_]{1,64}$`)
 
 func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
 	key := r.PathValue("key")
-	if !reKey.MatchString(key) {
+	if !reKey().MatchString(key) {
 		notFound(rw)
 		return
 	}
@@ -1311,14 +1310,14 @@ func (w *web) previewOf(p *importPreview, custom map[string]string) *previewView
 	return v
 }
 
-var reImportID = regexp.MustCompile(`^[0-9a-f]{16}$`)
+var reImportID = lazyRe(`^[0-9a-f]{16}$`)
 
 func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
 	d := pageData{Name: who.Name, Tab: "importar"}
 	id := r.PathValue("id")
 	r.Body = http.MaxBytesReader(rw, r.Body, 256<<10)
-	if !reImportID.MatchString(id) || r.ParseForm() != nil {
+	if !reImportID().MatchString(id) || r.ParseForm() != nil {
 		notFound(rw)
 		return
 	}

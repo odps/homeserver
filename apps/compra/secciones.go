@@ -1,7 +1,8 @@
-package main
+package compra
 
 import (
 	"strings"
+	"sync"
 
 	"homeserver/platform/seal"
 )
@@ -200,9 +201,9 @@ var dictionary = map[string][]string{
 		"premio para perro", "snack para perro", "alpiste", "lata para gato", "comida de gato", "comida de perro"},
 }
 
-// dict es el diccionario ya normalizado: expresión → sección. maxPhrase es
-// la expresión más larga (en palabras).
-var dict, maxPhrase = func() (map[string]string, int) {
+// phrases es el diccionario ya normalizado (expresión → sección) y cuántas palabras
+// tiene la expresión más larga. Son 200 KB: se prepara la primera vez que se usa.
+var phrases = sync.OnceValues(func() (map[string]string, int) {
 	m := map[string]string{}
 	longest := 1
 	for sec, words := range dictionary {
@@ -213,7 +214,7 @@ var dict, maxPhrase = func() (map[string]string, int) {
 		}
 	}
 	return m, longest
-}()
+})
 
 // guessSection decide la sección por el diccionario («otros» si no sabe).
 // «congelado» en el nombre manda siempre: «guisantes congelados».
@@ -224,6 +225,7 @@ func guessSection(name string) string {
 			return "congelados"
 		}
 	}
+	dict, maxPhrase := phrases()
 	for n := min(maxPhrase, len(words)); n >= 1; n-- {
 		for i := 0; i+n <= len(words); i++ {
 			if sec, ok := dict[strings.Join(words[i:i+n], " ")]; ok {

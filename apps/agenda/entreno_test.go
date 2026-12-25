@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -139,11 +139,11 @@ func TestGymTodayClient(t *testing.T) {
 		w.Write([]byte(`{"lineas":["una"," ","dos"]}`))
 	}))
 	defer srv.Close()
-	lines, err := gymToday(srv.URL)(context.Background(), "ana")
+	lines, err := gymToday(srv.URL, unsigned)(context.Background(), "ana")
 	if err != nil || strings.Join(lines, "|") != "una|dos" {
 		t.Fatalf("%v %v", lines, err)
 	}
-	if _, err := gymToday(srv.URL)(context.Background(), "luis"); err == nil {
+	if _, err := gymToday(srv.URL, unsigned)(context.Background(), "luis"); err == nil {
 		t.Fatal("no da error")
 	}
 }

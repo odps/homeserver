@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -317,7 +317,7 @@ func addTools(server *mcp.Server, svc *service) {
 			for _, n := range in.Nombres {
 				size += len(n)
 			}
-			if !reKey.MatchString(in.Desde) || !reKey.MatchString(in.A) || size > maxMoveForm {
+			if !reKey().MatchString(in.Desde) || !reKey().MatchString(in.A) || size > maxMoveForm {
 				return nil, moveResult{}, userErr("claves o nombres no válidos: míralos con entreno_catalogo o entreno_ultimas")
 			}
 			res, err := svc.moveExercise(ctx, who.User, in.Desde, in.A, in.Nombres)

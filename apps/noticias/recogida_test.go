@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"context"
@@ -727,7 +727,7 @@ func TestCollectSoonReadsOnlyNewFeeds(t *testing.T) {
 	if _, err := h.svc.addTopic(ctx, "ana", "Programación", "golang"); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.bg.Wait()
+	h.bg.Wait()
 	a, _ := sim.counts("/a")
 	if gn, _ := sim.counts("/gn/search"); a != 1 || gn != 1 {
 		t.Fatalf("lecturas: %d del medio y %d del interés", a, gn)

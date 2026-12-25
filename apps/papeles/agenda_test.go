@@ -1,4 +1,4 @@
-package main
+package papeles
 
 import (
 	"context"
@@ -27,6 +27,10 @@ func newFakeAgenda(t *testing.T) *fakeAgenda {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/interno/papeles/vencimientos" || r.Header.Get("Content-Type") != "application/json" {
 			http.Error(w, `{"error":"ruta"}`, http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("X-Firma") != "de prueba" { // como la Agenda, no atiende a quien no firma
+			http.Error(w, `{"error":"firma"}`, http.StatusUnauthorized)
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
@@ -61,8 +65,11 @@ func (f *fakeAgenda) set(code int, body string) {
 }
 
 func (f *fakeAgenda) client() *agendaClient {
-	return &agendaClient{base: f.srv.URL, http: f.srv.Client()}
+	return newAgenda(f.srv.URL+"/", testSign)
 }
+
+// testSign hace de Env.SignInternal.
+func testSign(r *http.Request) { r.Header.Set("X-Firma", "de prueba") }
 
 func (f *fakeAgenda) sent() []string {
 	f.mu.Lock()

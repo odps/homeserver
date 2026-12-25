@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -98,12 +97,12 @@ func (t telegram) download(ctx context.Context, fileID string, limit int, tooBig
 
 // ---- Botones ----
 
-var reButtons = regexp.MustCompile(`(?s)\n?\s*\[\[\s*botones\s*:\s*([^\]]+)\]\]\s*$`)
+var reButtons = lazyRe(`(?s)\n?\s*\[\[\s*botones\s*:\s*([^\]]+)\]\]\s*$`)
 
 // splitButtons separa del texto la línea de botones (como mucho 4, de hasta
 // 40 caracteres).
 func splitButtons(reply string) (string, []string) {
-	m := reButtons.FindStringSubmatchIndex(reply)
+	m := reButtons().FindStringSubmatchIndex(reply)
 	if m == nil {
 		return reply, nil
 	}
@@ -135,7 +134,7 @@ func (t telegram) sendButtons(ctx context.Context, chat int64, text string, opts
 	for i, o := range opts {
 		d := data[i]
 		if len(d) > 60 {
-			d = reLabel.ReplaceAllString(d, "«$1$2»") // sin la pista
+			d = reLabel().ReplaceAllString(d, "«$1$2»") // sin la pista
 		}
 		for n := 60; len(d) > 60; n-- { // callback_data: 64 bytes como mucho
 			d = cutClean(d, n)
@@ -247,21 +246,16 @@ type transcriber struct {
 	threads                int
 }
 
-func newTranscriber(dataDir string) transcriber {
-	t := transcriber{ffmpeg: os.Getenv("FFMPEG_BIN"), whisper: os.Getenv("WHISPER_BIN"), model: os.Getenv("WHISPER_MODEL"),
-		tmp: filepath.Join(dataDir, "tmp"), threads: 4}
+func newTranscriber(dataDir string, conf func(key, def string) string) transcriber {
+	t := transcriber{ffmpeg: conf("FFMPEG_BIN", ""), whisper: conf("WHISPER_BIN", filepath.Join(dataDir, "whisper", "whisper-cli")),
+		model: conf("WHISPER_MODEL", filepath.Join(dataDir, "whisper", "modelo.bin")),
+		tmp:   filepath.Join(dataDir, "tmp"), threads: 4}
 	if t.ffmpeg == "" {
 		t.ffmpeg = "ffmpeg"
 		// El servicio puede arrancar sin el PATH de Termux.
 		if _, err := exec.LookPath("ffmpeg"); err != nil {
 			t.ffmpeg = "/data/data/com.termux/files/usr/bin/ffmpeg"
 		}
-	}
-	if t.whisper == "" {
-		t.whisper = filepath.Join(dataDir, "whisper", "whisper-cli")
-	}
-	if t.model == "" {
-		t.model = filepath.Join(dataDir, "whisper", "modelo.bin")
 	}
 	return t
 }

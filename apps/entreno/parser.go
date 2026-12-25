@@ -1,10 +1,11 @@
-package main
+package entreno
 
 import (
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"homeserver/platform/seal"
@@ -63,13 +64,19 @@ type parsedLine struct {
 	Text string // lineNote
 }
 
+// lazyRe es una expresión regular que se compila al usarla: son muchas, y este paquete
+// va en un binario del que casi todos los procesos ejecutan otra app.
+func lazyRe(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 var (
-	reGroup = regexp.MustCompile(`(?i)(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(min|seg|s|m)?\b`)
-	reLoad  = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)*)\s*kg(\s*/\s*ea|\s+ea|\s+c/u|\s+por\s+lado)?\b`)
-	reRIR   = regexp.MustCompile(`(?i)\br[ií]r\s*(?:(n\s*/\s*a)|([a-zñ]+\s+)?(\d+))?`)
-	reRPE   = regexp.MustCompile(`(?i)\brpe\s*(\d+(?:[.,]5)?)`)
-	reHold  = regexp.MustCompile(`(?i)\b(\d+(?:[.,]\d+)?)\s*(min|seg|s)\b`)
-	reWords = regexp.MustCompile(`(?i)\b(max|máx|progresivo|ea|kg)\b`)
+	reGroup = lazyRe(`(?i)(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(min|seg|s|m)?\b`)
+	reLoad  = lazyRe(`(?i)(\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)*)\s*kg(\s*/\s*ea|\s+ea|\s+c/u|\s+por\s+lado)?\b`)
+	reRIR   = lazyRe(`(?i)\br[ií]r\s*(?:(n\s*/\s*a)|([a-zñ]+\s+)?(\d+))?`)
+	reRPE   = lazyRe(`(?i)\brpe\s*(\d+(?:[.,]5)?)`)
+	reHold  = lazyRe(`(?i)\b(\d+(?:[.,]\d+)?)\s*(min|seg|s)\b`)
+	reWords = lazyRe(`(?i)\b(max|máx|progresivo|ea|kg)\b`)
 )
 
 // sensible para los números: «12,5» = 12.5
@@ -133,7 +140,7 @@ func parseLine(line string, nm names) parsedLine {
 	mark := func(loc []int) { used = append(used, span{loc[0], loc[1]}) }
 
 	var groups []group
-	for _, m := range reGroup.FindAllStringSubmatchIndex(line, -1) {
+	for _, m := range reGroup().FindAllStringSubmatchIndex(line, -1) {
 		g := group{unit: strings.ToLower(subm(line, m, 3))}
 		if g.unit == "seg" {
 			g.unit = "s"
@@ -147,7 +154,7 @@ func parseLine(line string, nm names) parsedLine {
 	}
 	var loads []float64
 	perSide, isMax := false, false
-	for _, m := range reLoad.FindAllStringSubmatchIndex(line, -1) {
+	for _, m := range reLoad().FindAllStringSubmatchIndex(line, -1) {
 		if overlaps(used, m[0], m[1]) {
 			continue
 		}
@@ -159,13 +166,13 @@ func parseLine(line string, nm names) parsedLine {
 	}
 	var rir *int
 	rirFor, hasRIR := "", false
-	if m := reRIR.FindStringSubmatchIndex(line); m != nil {
+	if m := reRIR().FindStringSubmatchIndex(line); m != nil {
 		hasRIR = true
 		rirFor = strings.TrimSpace(subm(line, m, 2))
 		rir = parseRIR(subm(line, m, 3))
 		mark(m)
 	}
-	if m := reRPE.FindStringSubmatchIndex(line); m != nil && rir == nil {
+	if m := reRPE().FindStringSubmatchIndex(line); m != nil && rir == nil {
 		hasRIR = true
 		if r := 10 - int(math.Round(num(subm(line, m, 1)))); r >= 0 {
 			rir = &r
@@ -174,7 +181,7 @@ func parseLine(line string, nm names) parsedLine {
 	}
 	seconds := 0
 	if len(groups) == 0 {
-		if m := reHold.FindStringSubmatchIndex(line); m != nil && !overlaps(used, m[0], m[1]) {
+		if m := reHold().FindStringSubmatchIndex(line); m != nil && !overlaps(used, m[0], m[1]) {
 			v := num(subm(line, m, 1))
 			if strings.EqualFold(subm(line, m, 2), "min") {
 				v *= 60
@@ -183,7 +190,7 @@ func parseLine(line string, nm names) parsedLine {
 			mark(m)
 		}
 	}
-	for _, m := range reWords.FindAllStringIndex(line, -1) {
+	for _, m := range reWords().FindAllStringIndex(line, -1) {
 		if !overlaps(used, m[0], m[1]) {
 			if strings.EqualFold(line[m[0]:m[1]], "max") || strings.EqualFold(line[m[0]:m[1]], "máx") {
 				isMax = true

@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/hora"
 	"homeserver/platform/seal"
 )
 
@@ -30,12 +31,7 @@ const (
 	sealCustom  = "entreno/custom"
 )
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 // exToken es la huella de un ejercicio (para su historial sin guardar su
 // nombre en claro).

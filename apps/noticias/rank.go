@@ -1,4 +1,4 @@
-package main
+package noticias
 
 import (
 	"context"
@@ -7,14 +7,17 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+
+	"homeserver/platform/hora"
 )
 
 // Relevancia sin IA: las noticias que cuentan lo mismo se agrupan por las
 // palabras de su titular, y una historia que cubren más medios va antes.
 
-var stopwords = func() map[string]bool {
+var stopwords = sync.OnceValue(func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields(`el la los las un una unos unas de del al a ante con contra desde en entre hacia hasta para por
 		segun sin sobre tras y o u e ni que se su sus es son ha han ser fue era muy mas pero como cuando donde ya no si lo le les
@@ -23,17 +26,18 @@ var stopwords = func() map[string]bool {
 		m[w] = true
 	}
 	return m
-}()
+})
 
 var unaccent = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n", "à", "a", "è", "e", "ò", "o", "ç", "c")
 
 // words son las palabras significativas de un texto, sin acentos.
 func words(s string) []string {
+	stop := stopwords()
 	var out []string
 	for _, w := range strings.FieldsFunc(unaccent.Replace(strings.ToLower(s)), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
-		if !stopwords[w] && (len([]rune(w)) >= 3 || unicode.IsDigit([]rune(w)[0])) {
+		if !stop[w] && (len([]rune(w)) >= 3 || unicode.IsDigit([]rune(w)[0])) {
 			out = append(out, w)
 		}
 	}
@@ -389,9 +393,4 @@ func plainDigest(d digest, perSection int) string {
 	return strings.TrimSpace(b.String())
 }
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid

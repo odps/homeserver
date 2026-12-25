@@ -1,4 +1,4 @@
-package main
+package cartera
 
 import (
 	"context"
@@ -261,5 +261,48 @@ func TestNextRound(t *testing.T) {
 	svc.round(ctx)
 	if d := in(); d != 5*time.Minute {
 		t.Fatalf("lo diario, a medianoche: %v", d)
+	}
+}
+
+// runUntil ejecuta la tarea de fondo hasta que ok, o falla a los 5 segundos.
+func runUntil(t *testing.T, svc *service, what string, ok func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); svc.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
+// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
+func TestRunRepeatsUnfinishedRound(t *testing.T) {
+	svc, fm, c := newTestService(t)
+	ctx := context.Background()
+	btc, _, err := svc.addFound(ctx, "ana", "kraken:XBTEUR", "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.round(ctx) // apuntada como hecha
+	if _, err := svc.store.db.Exec(ctx, `DELETE FROM fx`); err != nil {
+		t.Fatal(err)
+	}
+	fm.set(func(f *fakeMarket) { f.kraken["XBTEUR"] = [2]float64{70000, 58000} })
+	if _, err := svc.store.addAlert(ctx, "ana", alert{AssetID: btc.ID, alertData: alertData{Kind: alertAbove, Threshold: 65000}}); err != nil {
+		t.Fatal(err)
+	}
+	runUntil(t, svc, "no repite la pasada", func() bool {
+		n, err := svc.store.takeNotices(ctx, "ana", c.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(n) == 1
+	})
+	if fx, err := svc.store.fx(ctx); err != nil || fx.last().IsZero() { // va antes que las alertas
+		t.Fatalf("no repite lo diario: %v", err)
 	}
 }

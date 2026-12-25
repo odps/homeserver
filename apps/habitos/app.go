@@ -1,4 +1,4 @@
-// habitos son los hábitos y un diario corto de cada día. Hábitos de sí o no
+// Package habitos son los hábitos y un diario corto de cada día. Hábitos de sí o no
 // o de cantidad con objetivo (8 vasos de agua, 20 min de lectura), diarios,
 // de unos días de la semana o unas veces por semana, con su racha, lo
 // cumplido por semana y por mes, su calendario y un recordatorio por Telegram
@@ -7,33 +7,26 @@
 // los hábitos con medias simples (sin IA). Se usa desde la web y con el
 // asistente. Todo lo de cada persona va cifrado (platform/seal). Los
 // entrenamientos van en Entreno: aquí los hábitos son genéricos.
-package main
+package habitos
 
 import (
-	"context"
 	"embed"
-	"os"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/seal"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func main() {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "data"
-	}
-	app.Run(app.App{Name: "habitos", Title: "Hábitos", Migrations: migrations, Keys: &app.Keys{Dir: dir},
-		Setup: func(env *app.Env) error { return setup(env, env.Box) }})
+// Spec describe la app para cmd/hs.
+func Spec() app.App {
+	return app.App{Name: "habitos", Title: "Hábitos", Migrations: migrations, Keys: &app.Keys{}, Setup: setup}
 }
 
-func setup(env *app.Env, box *seal.Box) error {
-	svc := &service{store: store{env.DB, box}, log: env.Log, now: time.Now}
-	go svc.run(context.Background())
+func setup(env *app.Env) error {
+	svc := &service{store: store{env.DB, env.Box}, log: env.Log, now: time.Now}
+	env.Go("recordatorios", svc.run)
 	(&web{svc: svc}).routes(env.Mux)
 	addTools(env.MCP, svc)
 	return nil

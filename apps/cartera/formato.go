@@ -1,4 +1,4 @@
-package main
+package cartera
 
 import (
 	"errors"
@@ -7,17 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/hora"
 )
 
 // Números a la española: punto para los miles y coma para los decimales
 // («70.250,12 €», «+3,1 %»).
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 // dayOf es el día (en Madrid) de un instante, a las 00:00 UTC: así los días se
 // comparan y se restan sin líos de horario.

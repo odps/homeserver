@@ -1,6 +1,9 @@
-package main
+package noticias
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -41,5 +44,22 @@ func TestSummaryInBlocks(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("en Telegram falta %q:\n%s", want, text)
 		}
+	}
+}
+
+// TestAssistantSummarizer: la petición al asistente va firmada, y a la dirección que
+// diga la configuración.
+func TestAssistantSummarizer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/interno/resumir" || r.Header.Get("X-Firma") != "de prueba" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"texto":" Un resumen. "}`)
+	}))
+	defer srv.Close()
+	sum := assistantSummarizer(srv.URL, func(r *http.Request) { r.Header.Set("X-Firma", "de prueba") })
+	if got, err := sum(t.Context(), "titulares"); err != nil || got != "Un resumen." {
+		t.Fatalf("%q, %v", got, err)
 	}
 }

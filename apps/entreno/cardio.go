@@ -1,11 +1,10 @@
-package main
+package entreno
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -283,7 +282,7 @@ func cardioExtras(c cardioLog) string {
 
 // ---- Entrada ----
 
-var reDuration = regexp.MustCompile(`^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})$`)
+var reDuration = lazyRe(`^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})$`)
 
 // parseDuration lee «45» (minutos), «45.5», «45:30» (min:s) o «1:05:30».
 func parseDuration(s string) (int, error) {
@@ -292,7 +291,7 @@ func parseDuration(s string) (int, error) {
 	if s == "" {
 		return 0, userErr("falta la duración")
 	}
-	if m := reDuration.FindStringSubmatch(s); m != nil {
+	if m := reDuration().FindStringSubmatch(s); m != nil {
 		h, _ := strconv.Atoi(m[1])
 		mi, _ := strconv.Atoi(m[2])
 		se, _ := strconv.Atoi(m[3])

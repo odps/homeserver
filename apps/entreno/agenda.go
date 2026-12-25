@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -22,14 +21,11 @@ import (
 type agendaClient struct {
 	base string
 	http *http.Client
+	sign func(*http.Request) // env.SignInternal
 }
 
-func newAgenda() *agendaClient {
-	base := os.Getenv("AGENDA_URL")
-	if base == "" {
-		base = "http://127.0.0.1:8105"
-	}
-	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}}
+func newAgenda(base string, sign func(*http.Request)) *agendaClient {
+	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}, sign: sign}
 }
 
 // agendaRoutine es lo que se manda de cada rutina: el nombre, los días y la
@@ -63,7 +59,7 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []agendaRout
 		return res, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	app.SignInternal(req)
+	a.sign(req)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return res, errNoAgenda

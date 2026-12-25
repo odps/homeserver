@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -174,25 +174,25 @@ func (w *webClient) brave(ctx context.Context, q, key string) ([]searchResult, e
 
 var (
 	reDrop  = dropTags("script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe", "template")
-	reBlock = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr|/section|/article)[^>]*>`)
-	reTag   = regexp.MustCompile(`(?s)<[^>]*>`)
-	reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-	reSpace = regexp.MustCompile(`[ \t\r\f\v]+`)
-	reLines = regexp.MustCompile(`\n\s*\n+`)
+	reBlock = lazyRe(`(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr|/section|/article)[^>]*>`)
+	reTag   = lazyRe(`(?s)<[^>]*>`)
+	reTitle = lazyRe(`(?is)<title[^>]*>(.*?)</title>`)
+	reSpace = lazyRe(`[ \t\r\f\v]+`)
+	reLines = lazyRe(`\n\s*\n+`)
 )
 
 // dropTags quita esas etiquetas con todo su contenido (RE2 no admite
 // referencias hacia atrás: una expresión por etiqueta).
-func dropTags(tags ...string) []*regexp.Regexp {
-	var res []*regexp.Regexp
+func dropTags(tags ...string) []func() *regexp.Regexp {
+	var res []func() *regexp.Regexp
 	for _, t := range tags {
-		res = append(res, regexp.MustCompile(`(?is)<`+t+`\b.*?</\s*`+t+`\s*>`))
+		res = append(res, lazyRe(`(?is)<`+t+`\b.*?</\s*`+t+`\s*>`))
 	}
 	return res
 }
 
 func stripTags(s string) string {
-	return strings.TrimSpace(reSpace.ReplaceAllString(html.UnescapeString(reTag.ReplaceAllString(s, "")), " "))
+	return strings.TrimSpace(reSpace().ReplaceAllString(html.UnescapeString(reTag().ReplaceAllString(s, "")), " "))
 }
 
 // read descarga una página y devuelve su título y su texto (recortado).
@@ -209,15 +209,15 @@ func (w *webClient) read(ctx context.Context, rawURL string) (string, string, er
 	}
 	page := string(b)
 	title := ""
-	if m := reTitle.FindStringSubmatch(page); m != nil {
+	if m := reTitle().FindStringSubmatch(page); m != nil {
 		title = stripTags(m[1])
 	}
 	for _, re := range reDrop {
-		page = re.ReplaceAllString(page, " ")
+		page = re().ReplaceAllString(page, " ")
 	}
-	page = reBlock.ReplaceAllString(page, "\n")
-	page = html.UnescapeString(reTag.ReplaceAllString(page, " "))
-	page = reSpace.ReplaceAllString(page, " ")
-	page = reLines.ReplaceAllString(page, "\n\n")
+	page = reBlock().ReplaceAllString(page, "\n")
+	page = html.UnescapeString(reTag().ReplaceAllString(page, " "))
+	page = reSpace().ReplaceAllString(page, " ")
+	page = reLines().ReplaceAllString(page, "\n\n")
 	return title, cutMarked(strings.TrimSpace(page), 15000), nil
 }

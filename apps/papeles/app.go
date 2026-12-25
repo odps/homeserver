@@ -1,35 +1,30 @@
-// papeles guarda los documentos personales y sus vencimientos: DNI,
+// Package papeles guarda los documentos personales y sus vencimientos: DNI,
 // pasaporte, carné, ITV, seguros, garantías, contratos… con sus escaneos. Se
 // usa desde la web (sobre todo en el móvil) y con el asistente. Los avisos
 // los manda la Agenda: tras cada cambio se le pasa la lista de caducidades.
 // Todo lo de cada persona va cifrado (platform/seal), también los archivos.
-package main
+package papeles
 
 import (
 	"context"
 	"embed"
 	"log/slog"
-	"os"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/seal"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func main() {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "data"
-	}
-	app.Run(app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{Dir: dir},
-		Setup: func(env *app.Env) error { return setup(env, env.Box, dir) }})
+// Spec describe la app para cmd/hs.
+func Spec() app.App {
+	return app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{}, Setup: setup}
 }
 
-func setup(env *app.Env, box *seal.Box, dir string) error {
-	svc := &service{store: store{env.DB, box}, files: newFileStore(dir, box), log: env.Log, agenda: newAgenda()}
+func setup(env *app.Env) error {
+	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log,
+		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignInternal)}
 	(&web{svc: svc}).routes(env.Mux)
 	addTools(env.MCP, svc)
 	return nil

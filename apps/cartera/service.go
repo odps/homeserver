@@ -1,4 +1,4 @@
-package main
+package cartera
 
 import (
 	"context"
@@ -606,6 +606,12 @@ func (s *service) nudge() {
 // run actualiza precios, cambios e históricos y evalúa las alertas.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias (los
+	// precios, lo diario y las alertas) en vez de darla por hecha.
+	s.mu.Lock()
+	s.last, s.using, s.dailyOn = nil, nil, time.Time{}
+	s.mu.Unlock()
+	s.yahooAsked = nil
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		s.round(rctx)

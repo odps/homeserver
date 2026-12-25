@@ -1,4 +1,4 @@
-package main
+package habitos
 
 import (
 	"context"
@@ -452,6 +452,12 @@ func (s *service) kick() {
 // run avisa a la hora de cada recordatorio.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias en
+	// vez de darla por hecha.
+	s.next = time.Time{}
+	s.mu.Lock()
+	s.lastPurge = time.Time{}
+	s.mu.Unlock()
 	for {
 		if !s.clock().Before(s.next) {
 			rctx, cancel := context.WithTimeout(ctx, 50*time.Second)

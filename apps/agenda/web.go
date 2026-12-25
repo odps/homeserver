@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-ical"
@@ -27,16 +28,18 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"ago":      ago,
-	"catName":  categoryName,
-	"cats":     func() []string { return allCategories },
-	"hm":       func(t *time.Time) string { return t.In(madrid).Format("15:04") },
-	"clock":    func(t time.Time) string { return t.In(madrid).Format("15:04") },
-	"day":      func(t time.Time) string { return dayLabel(t) },
-	"longDate": longDate,
-	"join":     strings.Join,
-}).ParseFS(webFS, "web/*.html"))
+var pages = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		"ago":      ago,
+		"catName":  categoryName,
+		"cats":     func() []string { return allCategories },
+		"hm":       func(t *time.Time) string { return t.In(madrid).Format("15:04") },
+		"clock":    func(t time.Time) string { return t.In(madrid).Format("15:04") },
+		"day":      func(t time.Time) string { return dayLabel(t) },
+		"longDate": longDate,
+		"join":     strings.Join,
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -153,6 +156,7 @@ type web struct {
 }
 
 func (w *web) routes(mux *http.ServeMux) {
+	pages() // si una plantilla está mal, que no arranque
 	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.Handle("/dav/", w.dav)
@@ -215,7 +219,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", csp)
 	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
+	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
 		w.fail(rw, "pintar la página", err)
 	}
 }
@@ -994,7 +998,7 @@ func (w *web) addAccount(rw http.ResponseWriter, r *http.Request, who app.Identi
 		return
 	}
 	a.ID = id
-	go w.svc.mail.syncAccount(context.Background(), a)
+	w.svc.once("primera lectura del correo", func(ctx context.Context) { w.svc.mail.syncAccount(ctx, a) })
 	back(rw, r, "/ajustes", "cuenta")
 }
 

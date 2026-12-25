@@ -1,4 +1,4 @@
-package main
+package casa
 
 import (
 	"context"
@@ -18,6 +18,7 @@ type service struct {
 	ree   *ree
 	log   *slog.Logger
 	now   func() time.Time
+	once  func(name string, fn func(context.Context)) // Env.Once
 
 	mu         sync.Mutex
 	known      map[time.Time]bool // días con los precios ya guardados
@@ -207,13 +208,13 @@ func (s *service) askPrices(ctx context.Context) {
 		return
 	}
 	done := make(chan struct{})
-	go func() {
+	// Aunque la persona se vaya, lo pedido se aprovecha.
+	s.once("precios de la luz", func(ctx context.Context) {
 		defer close(done)
-		// Aunque la persona se vaya, lo pedido se aprovecha.
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		s.refreshPrices(fctx)
-	}()
+	})
 	wait := time.NewTimer(askWait)
 	defer wait.Stop()
 	select {
@@ -796,6 +797,11 @@ func (s *service) kick() {
 // run pide los precios, avisa de lo que toca y borra lo viejo.
 func (s *service) run(ctx context.Context) {
 	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la limpieza a medias en
+	// vez de darla por hecha. Los avisos solo se apuntan cuando han salido bien.
+	s.mu.Lock()
+	s.cleanedOn = time.Time{}
+	s.mu.Unlock()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		s.round(rctx)

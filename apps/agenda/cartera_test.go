@@ -1,4 +1,4 @@
-package main
+package agenda
 
 import (
 	"context"
@@ -50,6 +50,9 @@ func TestWalletInSummary(t *testing.T) {
 	}
 }
 
+// unsigned sustituye a env.SignInternal.
+func unsigned(*http.Request) {}
+
 func TestAppTodayClient(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
@@ -61,11 +64,11 @@ func TestAppTodayClient(t *testing.T) {
 		w.Write([]byte(`{"lineas":["Valor: 1.000 €",""]}`))
 	}))
 	defer srv.Close()
-	lines, err := appToday("cartera", srv.URL)(context.Background(), "ana")
+	lines, err := appToday("cartera", srv.URL, unsigned)(context.Background(), "ana")
 	if err != nil || strings.Join(lines, "|") != "Valor: 1.000 €" {
 		t.Fatalf("%v %v", lines, err)
 	}
-	if _, err := appToday("cartera", srv.URL)(context.Background(), "luis"); err == nil || !strings.HasPrefix(err.Error(), "cartera:") {
+	if _, err := appToday("cartera", srv.URL, unsigned)(context.Background(), "luis"); err == nil || !strings.HasPrefix(err.Error(), "cartera:") {
 		t.Fatalf("error: %v", err)
 	}
 }
@@ -109,7 +112,10 @@ func TestExtrasInSummary(t *testing.T) {
 	if p, _ := svc.store.prefs(ctx, "ana"); len(p.NoSections) != 0 {
 		t.Fatalf("no se ha vuelto a poner: %v", p.NoSections)
 	}
-	if len(newExtras()) != len(extraApps) {
-		t.Fatal("newExtras")
+	// Cada app, en su dirección: la de <APP>_URL o la de siempre.
+	var asked []string
+	conf := func(key, def string) string { asked = append(asked, key+"="+def); return def }
+	if len(newExtras(conf, unsigned)) != len(extraApps) || len(asked) != len(extraApps) || asked[0] != "HABITOS_URL=http://127.0.0.1:8113" {
+		t.Fatalf("newExtras: %v", asked)
 	}
 }

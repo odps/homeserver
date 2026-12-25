@@ -1,4 +1,4 @@
-package main
+package leer
 
 import (
 	"bytes"
@@ -164,7 +164,7 @@ func TestWebRender(t *testing.T) {
 				d.Size = "m"
 			}
 			var buf bytes.Buffer
-			if err := pages.ExecuteTemplate(&buf, p.tmpl, d); err != nil {
+			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
 				t.Fatalf("%s: %v", p.tmpl, err)
 			}
 			out := buf.String()

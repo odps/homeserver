@@ -1,4 +1,4 @@
-package main
+package asistente
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +40,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-var validToolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var validToolName = lazyRe(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func (m *appTools) session(ctx context.Context, app, token string) (*mcp.ClientSession, error) {
 	m.mu.Lock()
@@ -94,7 +93,7 @@ func (m *appTools) tools(ctx context.Context, apps []string, token string) ([]to
 			continue
 		}
 		for _, t := range res.Tools {
-			if !validToolName.MatchString(t.Name) {
+			if !validToolName().MatchString(t.Name) {
 				continue
 			}
 			nt := newTool(t.Name, t.Description, schemaFor(t.InputSchema), m.caller(app, t.Name, token))

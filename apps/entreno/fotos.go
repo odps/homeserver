@@ -1,4 +1,4 @@
-package main
+package entreno
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,7 +61,7 @@ func poseLabel(k string) string {
 	return "Otra"
 }
 
-var rePhotoID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var rePhotoID = lazyRe(`^[0-9a-f]{32}$`)
 
 // photoErr es un error de la foto que se puede enseñar tal cual a la persona
 // (los demás, de disco o de base de datos, no).
@@ -222,7 +221,7 @@ func (s store) photoList(ctx context.Context, owner string) ([]photo, error) {
 
 // photoMeta es una foto de la persona (errNotFound si no es suya).
 func (s store) photoMeta(ctx context.Context, owner, id string) (photo, error) {
-	if !rePhotoID.MatchString(id) {
+	if !rePhotoID().MatchString(id) {
 		return photo{}, errNotFound
 	}
 	var p photo
@@ -251,7 +250,7 @@ func (s *service) photoImage(ctx context.Context, owner, id string, mini bool) (
 }
 
 func (s *service) deletePhoto(ctx context.Context, owner, id string) error {
-	if !rePhotoID.MatchString(id) {
+	if !rePhotoID().MatchString(id) {
 		return errNotFound
 	}
 	tag, err := s.store.db.Exec(ctx, `DELETE FROM photos WHERE id = $1 AND owner = $2`, id, owner)

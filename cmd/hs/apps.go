@@ -1,8 +1,21 @@
 package main
 
 import (
+	"homeserver/apps/agenda"
+	"homeserver/apps/asistente"
+	"homeserver/apps/cartera"
+	"homeserver/apps/casa"
+	"homeserver/apps/coche"
+	"homeserver/apps/compra"
+	"homeserver/apps/entreno"
 	"homeserver/apps/gastos"
+	"homeserver/apps/habitos"
 	"homeserver/apps/hola"
+	"homeserver/apps/leer"
+	"homeserver/apps/libros"
+	"homeserver/apps/noticias"
+	"homeserver/apps/papeles"
+	"homeserver/apps/series"
 	"homeserver/platform/app"
 )
 
@@ -10,6 +23,19 @@ import (
 // su schema y el de deploy/apps.json. Un import y una línea por app, en orden
 // alfabético.
 var apps = map[string]func() app.App{
-	"gastos": gastos.Spec,
-	"hola":   hola.Spec,
+	"agenda":    agenda.Spec,
+	"asistente": asistente.Spec,
+	"cartera":   cartera.Spec,
+	"casa":      casa.Spec,
+	"coche":     coche.Spec,
+	"compra":    compra.Spec,
+	"entreno":   entreno.Spec,
+	"gastos":    gastos.Spec,
+	"habitos":   habitos.Spec,
+	"hola":      hola.Spec,
+	"leer":      leer.Spec,
+	"libros":    libros.Spec,
+	"noticias":  noticias.Spec,
+	"papeles":   papeles.Spec,
+	"series":    series.Spec,
 }
