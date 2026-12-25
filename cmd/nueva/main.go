@@ -48,7 +48,8 @@ func main() {
   HS_VER=127.0.0.1:8899 go test ./apps/%[1]s -run TestSee -timeout 0       para verla
   go run ./platform/ui/iconos apps/%[1]s                                   al acabar su icon.svg
 
-Lo siguiente, en docs/CONVENTIONS.md.
+Antes de publicarla, revisa sus tools en apps/asistente/politica.go: el asistente tiene
+que saber cuáles borran. Lo demás, en docs/CONVENTIONS.md.
 `, name, port)
 }
 

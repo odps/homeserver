@@ -15,7 +15,7 @@ go run ./platform/ui/iconos apps/recetas                                    # al
 
 `cmd/nueva` copia `apps/_template` (una lista con su ficha, tres tools y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente y en `sealedApps`. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
 
-Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las páginas (`web.go`, `web/*.html`), las tools (`mcp.go`), el icono y el acento. En cuanto está en `apps.json`, la siguiente release la instala.
+Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las páginas (`web.go`, `web/*.html`), las tools (`mcp.go`), el icono y el acento. Cada tool se clasifica a mano en `apps/asistente/politica.go` (si borra, si trae texto de fuera…): hasta entonces falla `TestEveryToolReviewed`, que es adrede. En cuanto está en `apps.json`, la siguiente release la instala.
 
 ## El paquete
 

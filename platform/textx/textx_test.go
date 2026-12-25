@@ -6,7 +6,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"homeserver/platform/seal"
 	"homeserver/platform/textx"
 )
 
@@ -20,19 +19,6 @@ func TestFold(t *testing.T) {
 	if got := textx.Words("¿Qué tal, señor-García? 2,5 kg (½)\n"); !slices.Equal(got, []string{"que", "tal", "senor", "garcia", "2", "5", "kg", "½"}) {
 		t.Errorf("Words: %q", got)
 	}
-}
-
-// Las huellas de lo ya guardado dependen de que esto dé siempre lo mismo que
-// platform/seal.
-func FuzzFoldLikeSeal(f *testing.F) {
-	for _, s := range []string{"Ñandú", "İstanbul", "ΑΣ", "a\u0301\u0327", "\xc3(", "x²½Ⅷ", "ﷺ", "\u200b\u202e"} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		if textx.Fold(s) != seal.Fold(s) || !slices.Equal(textx.Words(s), seal.Words(s)) {
-			t.Errorf("%q: distinto de seal", s)
-		}
-	})
 }
 
 func TestLineAndClip(t *testing.T) {

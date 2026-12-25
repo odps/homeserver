@@ -32,7 +32,7 @@ var dossierTools = strings.Fields(`get_profile search_jobs more_jobs save_job_sc
 // appToolNames saca del código de las demás apps el nombre de sus herramientas.
 func appToolNames(t *testing.T) []string {
 	t.Helper()
-	files, err := filepath.Glob("../*/*.go")
+	files, err := filepath.Glob("../[a-z]*/*.go") // sin la plantilla, _template
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no se encuentra el código de las apps: %v", err)
 	}

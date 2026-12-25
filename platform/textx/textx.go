@@ -6,28 +6,16 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/text/unicode/norm"
+	"homeserver/platform/seal"
 )
 
 // Fold pasa a minúsculas y quita las tildes (también la de la ñ), escritas de una pieza
-// o como letra y acento sueltos.
-//
-// No puede cambiar: las huellas para buscar en lo cifrado (platform/seal) se calcularon
-// con este mismo resultado, y con otro no se encontraría lo que ya está guardado.
-func Fold(s string) string {
-	var b strings.Builder
-	for _, r := range norm.NFD.String(strings.ToLower(s)) {
-		if !unicode.Is(unicode.Mn, r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
+// o como letra y acento sueltos. Es el de seal, porque con él se calculan las huellas
+// para buscar en lo cifrado: con otro no se encontraría lo que ya está guardado.
+func Fold(s string) string { return seal.Fold(s) }
 
-// Words parte s en palabras (letras y números) ya plegadas. Tampoco puede cambiar.
-func Words(s string) []string {
-	return strings.FieldsFunc(Fold(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
-}
+// Words parte s en palabras (letras y números) ya plegadas, también como seal.
+func Words(s string) []string { return seal.Words(s) }
 
 // Line deja s en una línea de como mucho n caracteres: un nombre, un concepto, una
 // etiqueta. Los espacios seguidos, tabuladores y saltos de línea pasan a ser uno.
