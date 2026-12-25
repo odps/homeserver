@@ -193,6 +193,7 @@ func opcionesDeAprobar(o *opcionesAprobar) *flag.FlagSet {
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&o.soloComprobar, "solo-comprobar", false, "")
 	fs.StringVar(&o.motivo, "aunque-no-cuadre", "", "")
+	fs.StringVar(&o.sinFirma, "publicada-sin-firma", "", "")
 	fs.StringVar(&o.repo, "repo", "", "")
 	return fs
 }

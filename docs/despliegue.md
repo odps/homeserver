@@ -40,6 +40,11 @@ Para mirar sin publicar: `go run ./cmd/release aprobar -solo-comprobar`. Para un
 - **«No se ha podido compilar aquí».** Suele ser que no hay conexión para bajar Go o una dependencia. Repite la orden.
 - **«El borrador no tiene release.json».** Es de antes de que hubiera firmas, o CI no terminó. Pide otro con `gh workflow run ci.yml`. (Un commit que solo cambie documentación, o vacío, no crea borrador.)
 - **«Lleva el campo … que la versión que hay en el móvil no conoce».** Si se publicara, el móvil rechazaría esa versión y todas las siguientes. Primero hay que desplegar un updater que entienda ese campo, y después lo que lo usa.
+- **«No puedo comprobar que la publicada la aprobaras tú».** Lo que cambia se cuenta desde la publicada, así que tiene que llevar tu firma.
+  - Si es un fallo de conexión, repite la orden.
+  - Si la publicaste tú a mano, mira el punto siguiente.
+  - Si no la has publicado tú, **alguien ha entrado en tu GitHub**: no apruebes nada, cambia la contraseña y cierra las otras sesiones. El móvil no la instala. Después bórrala, y repite.
+- **«AVISO: la última que se aprobó en este PC es…».** GitHub dice que la publicada es otra, o ninguna. Es normal si aprobaste desde otro PC o la quitaste tú. Si no, no sigas.
 - **Se publicó a mano, sin firma.** El móvil no la instala. Devuélvela a borrador con `gh release edit <tag> --draft=true` y apruébala.
 
 Para comprobar una versión ya publicada: `go run ./cmd/release verificar <tag>`.
@@ -138,13 +143,14 @@ Mientras `claves.go` esté vacío, todo funciona igual, pero se publica sin firm
 & "$HOME\.homeserver\copias.exe" ensayo <copia>
 ```
 
-No se actualizan solas. Cuando una versión que has aprobado cambie estas herramientas, `aprobar` lo dice al acabar: mira esos cambios y, si están bien, `go run ./cmd/release instalar`.
+No se actualizan solas. Cuando una versión que has aprobado cambie estas herramientas, `aprobar` lo dice al acabar: mira esos cambios y, si están bien, `go run ./cmd/release instalar`. También lo dice cuando cambia `go.mod`, porque las dos llevan dependencias.
 
 **Antes de aprobar la primera versión con un solo programa (`hs`) hay que actualizarla**, porque la de antes no entiende el paquete y lo rechaza:
 
 ```
 git pull
-git log -p -- cmd/release cmd/copias platform/firma platform/builds    # mira qué cambia
+# mira qué cambia
+git log -p -- cmd/release cmd/copias platform/firma platform/builds platform/seal go.mod go.sum
 go run ./cmd/release instalar
 & "$HOME\.homeserver\release.exe" aprobar -solo-comprobar
 ```
@@ -204,7 +210,7 @@ Si no hay forma, las claves nuevas no las conoce el móvil y no aceptará nada f
 
    Si dice que el updater de esa versión no funciona, no insistas: sigue la que había. Si trae una app nueva, su base de datos se prepara sola.
 
-6. En el PC, para que la siguiente se compare con esta: `gh release edit <tag> --draft=false --latest`. Desde ahí se despliega como siempre.
+6. En el PC, para que la siguiente se compare con esta: `gh release edit <tag> --draft=false --latest`. No lleva firma, así que **la siguiente, y solo esa**, se aprueba con `aprobar -publicada-sin-firma "claves nuevas tras perderlas"`. Desde ahí se despliega como siempre.
 
 Las copias de seguridad hechas con la clave perdida no se pueden abrir. Haz una nueva en cuanto hayas cambiado la clave en el panel.
 

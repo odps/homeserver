@@ -462,6 +462,120 @@ func TestAprobar(t *testing.T) {
 	}
 }
 
+// firmar deja la release tag publicada y firmada, sin pasar por aprobar.
+func (w *taller) firmar(a *almacen, tag string) {
+	w.Helper()
+	k, err := a.claveFirma(ficheroActual, frase)
+	if err != nil {
+		w.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(w.gh.dir, tag, firma.ManifestName))
+	if err != nil {
+		w.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.gh.dir, tag, firma.SigName), firma.Sign(b, k), 0o600); err != nil {
+		w.Fatal(err)
+	}
+	w.gh.borrador[tag], w.gh.ultima = false, tag
+}
+
+// El resumen se compara con la publicada: si GitHub dice que es una que la persona no ha
+// firmado, no vale. Una falsa con el commit del borrador haría que saliera «no cambia nada».
+func TestPublicadaFalsa(t *testing.T) {
+	w := nuevoTaller(t)
+	a, pub := conClaves(t)
+	embebidas = func() []firma.PublicKey { return firma.ParseKeys(pub.Actual, pub.Siguiente) }
+	w.claves(pub.Actual, pub.Siguiente)
+	buena := w.ci(nil)
+	w.firmar(a, buena)
+	w.write("apps/hola/migrations/002_quita.sql", "-- clase: contract\nDROP TABLE a;\n")
+	w.write("internal/netwatch/main.go", "package netwatch\n\nfunc Main([]string) int { println(\"otro\"); return 0 }\n")
+	draft := w.ci(nil)
+
+	falsa := "v20260101.000001-" + draft[len(draft)-7:]
+	dir := filepath.Join(w.gh.dir, falsa)
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(w.gh.dir, draft))); err != nil {
+		t.Fatal(err)
+	}
+	lista := filepath.Join(dir, firma.ManifestName)
+	b, _ := os.ReadFile(lista)
+	os.WriteFile(lista, bytes.ReplaceAll(b, []byte(draft), []byte(falsa)), 0o600)
+	w.gh.borrador[falsa], w.gh.ultima = false, falsa
+	mira := func(o opcionesAprobar) (string, error) { o.soloComprobar = true; return w.aprueba(a, o, nil) }
+	rechaza := func(name string) {
+		t.Helper()
+		if out, err := mira(opcionesAprobar{}); err == nil || !strings.Contains(err.Error(), "la aprobaras tú") || strings.Contains(out, "==") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+	}
+	rechaza("sin firma")
+	sig, _ := os.ReadFile(filepath.Join(w.gh.dir, buena, firma.SigName))
+	os.WriteFile(filepath.Join(dir, firma.SigName), sig, 0o600)
+	rechaza("con la firma de otra")
+	b, _ = os.ReadFile(filepath.Join(w.gh.dir, buena, firma.ManifestName))
+	os.WriteFile(lista, b, 0o600)
+	rechaza("con la lista y la firma de otra")
+	os.Remove(lista)
+	rechaza("sin lista")
+	delete(w.gh.borrador, falsa)
+	w.gh.borrador["algo"], w.gh.ultima = false, "algo"
+	rechaza("con otro nombre")
+	delete(w.gh.borrador, "algo")
+
+	w.gh.ultima = buena
+	out, err := mira(opcionesAprobar{})
+	if err != nil || strings.Contains(out, "AVISO: la última") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, s := range []string{"Publicada ahora:  " + buena, "Ana: cambio 2", "002_quita.sql — BORRA", "se reinician: hola, netwatch, otra."} {
+		if !strings.Contains(out, s) {
+			t.Errorf("no dice %q:\n%s", s, out)
+		}
+	}
+
+	// Si aquí consta otra como la última aprobada, se dice; también si no hay publicada.
+	const aprobada = "v20260101.000000-abcdef0"
+	a.apuntar("2026-01-01T00:00:00Z " + aprobada + " abcdef0" + strings.Repeat("0", 33) + " firmada")
+	for _, ultima := range []string{buena, ""} {
+		w.gh.ultima = ultima
+		if out, err := mira(opcionesAprobar{}); err != nil || !strings.Contains(out, "AVISO: la última que se aprobó en este PC es "+aprobada) {
+			t.Errorf("%v\n%s", err, out)
+		}
+	}
+
+	// Tras perder las claves se instala una a mano, sin firma: solo diciéndolo.
+	w.gh.ultima = buena
+	os.Remove(filepath.Join(w.gh.dir, buena, firma.SigName))
+	rechaza("publicada a mano")
+	if _, err := mira(opcionesAprobar{sinFirma: "porque sí"}); err == nil || !strings.Contains(err.Error(), "el motivo") {
+		t.Errorf("vale cualquier motivo: %v", err)
+	}
+	if out, err := mira(opcionesAprobar{sinFirma: "perdí las claves y la puse a mano"}); err != nil || !strings.Contains(out, "AVISO: no lleva tu firma") || !strings.Contains(out, "002_quita.sql — BORRA") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// Con la herramienta puesta al día tras rotar, la publicada lleva la firma de la clave de
+// antes, que ya no está en ella: vale la de su propio código, si se aprobó aquí.
+func TestPublicadaAntesDeRotar(t *testing.T) {
+	w := nuevoTaller(t)
+	a, pub := conClaves(t)
+	w.claves(pub.Actual, pub.Siguiente)
+	tag := w.ci(nil)
+	w.firmar(a, tag)
+	commit := w.git(w.dir, "rev-parse", "HEAD")
+	w.ci(nil)
+	_, nuevas := conClaves(t)
+	embebidas = func() []firma.PublicKey { return firma.ParseKeys(nuevas.Actual, nuevas.Siguiente) }
+	if _, err := w.aprueba(a, opcionesAprobar{soloComprobar: true}, nil); err == nil || !strings.Contains(err.Error(), "la aprobaras tú") {
+		t.Fatalf("no consta que se aprobara aquí: %v", err)
+	}
+	a.apuntar("2026-01-01T00:00:00Z " + tag + " " + commit + " firmada")
+	if out, err := w.aprueba(a, opcionesAprobar{soloComprobar: true}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 // Quien lee release.json en el móvil es la versión publicada: un campo o un formato que
 // no conoce la dejaría sin poder instalar nada más.
 func TestComprobarFormato(t *testing.T) {
@@ -688,6 +802,8 @@ func TestResumenMaquinaria(t *testing.T) {
 	w.write("internal/updater/cambia.go", "package main\n\n// cambia\n// puerta\n"+largo)
 	w.write("platform/version/version.go", "package version\n")
 	w.write("apps/hola/texto.txt", "otra cosa\n")
+	w.write("internal/updater/señal.go", "package main\n")
+	w.write("cmd/release/ñ.go", "package main\n")
 	os.Remove(filepath.Join(w.dir, "platform/firma/firma.go"))
 	c, out := prueba(nil)
 	r := &revision{c: c, run: w.gh.run, raiz: w.dir, antes: antes, m: &firma.Manifest{Commit: commit()}}
@@ -696,7 +812,7 @@ func TestResumenMaquinaria(t *testing.T) {
 	}
 	for _, s := range []string{
 		"internal/updater/cambia.go (estaba en cmd/updater/cambia.go)", "platform/version/version.go (nuevo)", "platform/firma/firma.go (borrado)",
-		"sin tocarlos: 2 de cmd/updater/ → internal/updater/",
+		"internal/updater/señal.go (nuevo)", "cmd/release/ñ.go (nuevo)", "sin tocarlos: 2 de cmd/updater/ → internal/updater/",
 	} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("no dice %q:\n%s", s, out)
@@ -705,11 +821,45 @@ func TestResumenMaquinaria(t *testing.T) {
 	if strings.Contains(out.String(), "hola") || strings.Contains(out.String(), "igual") {
 		t.Errorf("dice de más:\n%s", out)
 	}
+	if err := r.resumenCambios(); err != nil || !r.propia {
+		t.Errorf("no ve que cambia la herramienta: %v", err)
+	}
 	// Y sin nada que decir, no dice nada.
 	out.Reset()
 	r.antes = r.m.Commit
 	if err := r.resumenMaquinaria(); err != nil || out.Len() > 0 {
 		t.Errorf("%v %s", err, out)
+	}
+}
+
+// Lo que se compila en las herramientas que ven la frase de paso es lo que se dice que hay
+// que mirar antes de guardar una copia nueva.
+func TestCodigoHerramientas(t *testing.T) {
+	out, err := ejecutar(raizRepo, nil, "go", "list", "-deps", "-f", "{{if not .Standard}}{{with .Module}}{{if .Main}}{{$.ImportPath}}{{end}}{{end}}{{end}}", "./cmd/release", "./cmd/copias")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, p := range strings.Fields(string(out)) {
+		n++
+		dir := strings.TrimPrefix(p, "homeserver/") + "/"
+		if !slices.ContainsFunc(codigoHerramientas, func(c string) bool { return strings.HasPrefix(dir, c) }) {
+			t.Errorf("falta %s en codigoHerramientas", dir)
+		}
+	}
+	if n < 3 {
+		t.Errorf("solo salen %d paquetes:\n%s", n, out)
+	}
+	doc, err := os.ReadFile(filepath.Join(raizRepo, "docs", "despliegue.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rutas []string
+	for _, c := range codigoHerramientas {
+		rutas = append(rutas, strings.TrimSuffix(c, "/"))
+	}
+	if orden := "git log -p -- " + strings.Join(rutas, " "); !strings.Contains(string(doc), orden) {
+		t.Errorf("docs/despliegue.md no dice %q", orden)
 	}
 }
 
@@ -1006,6 +1156,11 @@ func TestReinicios(t *testing.T) {
 			os.MkdirAll(dir, 0o700)
 			return nil, os.WriteFile(filepath.Join(dir, args[slices.Index(args, "--pattern")+1]), b, 0o600)
 		}}
+		if b, err := os.ReadFile(filepath.Join(c.dir, firma.ManifestName)); err == nil {
+			if r.base, err = firma.Parse(b); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got := r.reinicios()
 		for _, q := range c.quiere {
 			if !strings.Contains(got, q) {

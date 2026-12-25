@@ -28,6 +28,7 @@ type opcionesAprobar struct {
 	repo          string // dueño/nombre; vacío, el de origin
 	soloComprobar bool
 	motivo        string // para seguir aunque la recompilación no cuadre
+	sinFirma      string // para comparar con una publicada que no lleva la firma de la persona
 }
 
 // revision es un borrador mientras se comprueba.
@@ -43,9 +44,11 @@ type revision struct {
 	arbol         string // el código de ese commit
 
 	m         *firma.Manifest
-	p         *paquete // el del móvil
-	bytes     []byte   // release.json tal cual
-	antes     string   // commit de la publicada; vacío si no se conoce
+	p         *paquete        // el del móvil
+	bytes     []byte          // release.json tal cual
+	base      *firma.Manifest // el de la publicada, comprobado; nil si no hay
+	aviso     string          // lo que no cuadra en la publicada
+	antes     string          // commit de la publicada; vacío si no se conoce
 	acepta    []firma.PublicKey
 	aceptara  []firma.PublicKey
 	noCuadran []string // binarios o huellas que no salen de este código
@@ -61,6 +64,9 @@ const (
 func aprobar(c *consola, run ejecutor, a *almacen, o opcionesAprobar) error {
 	if o.motivo != "" && len([]rune(o.motivo)) < 15 {
 		return errors.New("en -aunque-no-cuadre hay que escribir el motivo, no una palabra")
+	}
+	if o.sinFirma != "" && len([]rune(o.sinFirma)) < 15 {
+		return errors.New("en -publicada-sin-firma hay que escribir el motivo, no una palabra")
 	}
 	r := &revision{c: c, run: run, tag: o.tag, repo: o.repo}
 	if err := r.situar(); err != nil {
@@ -81,6 +87,9 @@ func aprobar(c *consola, run ejecutor, a *almacen, o opcionesAprobar) error {
 		return err
 	}
 	c.printf("[2/4] Comprobando los ficheros y el commit…\n")
+	if err := r.comprobarAnterior(a, o); err != nil {
+		return err
+	}
 	if err := r.comprobarCommit(); err != nil {
 		return err
 	}
@@ -295,6 +304,72 @@ func comprobarFicheros(m *firma.Manifest, dir string) error {
 	return nil
 }
 
+// comprobarAnterior lee el release.json de la publicada y comprueba que lleva la firma de
+// la persona. Todo el resumen (commits, migraciones, qué se reinicia) se compara con ella,
+// y GitHub no basta para saber cuál es: quien entrara en la cuenta podría publicar una
+// falsa que dijera ser del mismo commit que el borrador, y aquí saldría «no cambia nada».
+// El móvil no la instalaría, pero la persona firmaría la otra sin ver lo que lleva.
+func (r *revision) comprobarAnterior(a *almacen, o opcionesAprobar) error {
+	ultima, commit := a.ultimaAprobada()
+	if ultima != "" && ultima != r.anterior {
+		r.aviso = "la última que se aprobó en este PC es " + ultima + ". Si no sabes por qué no es la publicada, no sigas."
+	}
+	if r.anterior == "" {
+		return nil
+	}
+	// Con la herramienta ya puesta al día tras rotar las claves, la publicada va firmada con
+	// las de antes: son las que lleva su propio código, si consta que se aprobó aquí.
+	keys := embebidas()
+	if ultima == r.anterior {
+		suyas, err := r.clavesDe(commit)
+		if err != nil && len(keys) == 0 {
+			return err
+		}
+		keys = slices.Concat(keys, suyas)
+	}
+	mal := func(err error) error {
+		return fmt.Errorf("no puedo comprobar que la publicada, %s, la aprobaras tú: %w. No la uso para decirte qué cambia. Si no la has publicado tú, alguien ha entrado en GitHub: no apruebes nada. Qué hacer: docs/despliegue.md, «Si no cuadra»", limpio(r.anterior), err)
+	}
+	if _, ok := firma.TagTime(r.anterior); !ok && len(keys) > 0 {
+		return mal(errors.New("no es una release de CI"))
+	}
+	dir := filepath.Join(r.tmp, "anterior")
+	lee := func(name string, tope int64) ([]byte, error) {
+		if _, err := r.gh("release", "download", r.anterior, "--pattern", name, "--dir", dir); err != nil {
+			return nil, err
+		}
+		return leerTope(filepath.Join(dir, name), tope)
+	}
+	b, err := lee(firma.ManifestName, firma.MaxManifest)
+	if err != nil {
+		if len(keys) == 0 {
+			return nil // de antes de que hubiera firmas
+		}
+		return mal(err)
+	}
+	if len(keys) > 0 {
+		sig, err := lee(firma.SigName, 1024)
+		if err == nil {
+			_, err = firma.Verify(b, sig, keys)
+		}
+		if err != nil {
+			if o.sinFirma == "" {
+				return mal(err)
+			}
+			r.aviso = "no lleva tu firma, y se compara con ella porque has dicho: " + o.sinFirma
+		}
+	}
+	m, err := firma.Parse(b)
+	if err == nil && m.Tag != r.anterior {
+		err = fmt.Errorf("su %s es de otra release, %s", firma.ManifestName, m.Tag)
+	}
+	if err != nil {
+		return mal(err)
+	}
+	r.base = m
+	return nil
+}
+
 // comprobarCommit saca el código del commit y mira que esté en main y que
 // release.json diga lo que hay en él.
 func (r *revision) comprobarCommit() error {
@@ -331,12 +406,9 @@ func (r *revision) comprobarCommit() error {
 		return fmt.Errorf("los binarios del paquete no son los que dice %s", firma.ManifestName)
 	}
 	r.p = p
-	if r.anterior != "" {
-		corto := r.anterior[strings.LastIndexByte(r.anterior, '-')+1:]
-		if _, ok := firma.TagTime(r.anterior); ok {
-			// Si no está en este PC, el resumen lo dice.
-			r.antes, _ = r.git("rev-parse", "--verify", "--quiet", corto+"^{commit}")
-		}
+	if r.base != nil {
+		// Si no está en este PC, el resumen lo dice.
+		r.antes, _ = r.git("rev-parse", "--verify", "--quiet", r.base.Commit+"^{commit}")
 	}
 	return nil
 }
@@ -509,6 +581,9 @@ func (r *revision) resumen() error {
 	} else {
 		c.printf("  Publicada ahora:  %s\n", limpio(r.anterior))
 	}
+	if r.aviso != "" {
+		c.printf("  AVISO: %s\n", limpio(r.aviso))
+	}
 	if r.m.MinFrom != "" {
 		c.printf("  Solo se instala desde %s o posterior.\n", r.m.MinFrom)
 		if r.anterior != "" && firma.CompareTags(r.anterior, r.m.MinFrom) < 0 {
@@ -577,23 +652,22 @@ func (r *revision) resumenCambios() error {
 	if r.antes == "" {
 		return nil
 	}
-	out, err := r.git("diff", "--name-status", "--no-renames", r.antes, r.m.Commit)
+	cambios, err := r.cambios("--no-renames")
 	if err != nil {
 		return err
 	}
 	c.printf("\n== Base de datos\n")
 	var delicadas, hay bool
-	for line := range strings.Lines(out) {
-		estado, path, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		for _, p := range []string{"cmd/release/", "cmd/copias/", "platform/firma/", "platform/builds/"} {
-			r.propia = r.propia || strings.HasPrefix(path, p) && path != rutaClaves
+	for _, f := range cambios {
+		for _, p := range codigoHerramientas {
+			r.propia = r.propia || strings.HasPrefix(f.path, p) && f.path != rutaClaves
 		}
-		p := reMigracion.FindStringSubmatch(path)
+		p := reMigracion.FindStringSubmatch(f.path)
 		if p == nil {
 			continue
 		}
 		hay = true
-		switch estado {
+		switch f.estado {
 		case "D":
 			c.printf("  AVISO: %s: %s ya no está. No debería borrarse una migración.\n", p[1], limpio(p[2]))
 			delicadas = true
@@ -652,6 +726,33 @@ func (r *revision) resumenCambios() error {
 	return r.resumenMaquinaria()
 }
 
+// cambio es un fichero distinto entre la publicada y el borrador.
+type cambio struct{ estado, path, antes string } // antes, si estaba en otro sitio
+
+// cambios los pide con -z: sin eso git escribe entre comillas los nombres con eñes o
+// tildes, y no se reconocería la carpeta.
+func (r *revision) cambios(opciones ...string) ([]cambio, error) {
+	out, err := r.git(slices.Concat([]string{"diff", "--name-status", "-z"}, opciones, []string{r.antes, r.m.Commit})...)
+	if err != nil {
+		return nil, err
+	}
+	// En pantalla, uno con un salto de línea parecería otra cosa.
+	out = strings.NewReplacer("\n", "?", "\t", "?").Replace(out)
+	var list []cambio
+	for f := strings.Split(out, "\x00"); len(f) > 1; {
+		if strings.HasPrefix(f[0], "R") && len(f) > 2 {
+			list, f = append(list, cambio{f[0], f[2], f[1]}), f[3:]
+		} else {
+			list, f = append(list, cambio{f[0], f[1], ""}), f[2:]
+		}
+	}
+	return list, nil
+}
+
+// codigoHerramientas es lo que se compila en release y copias, las que ven la frase de
+// paso (herramientas).
+var codigoHerramientas = []string{"cmd/release/", "cmd/copias/", "platform/firma/", "platform/builds/", "platform/seal/", "go.mod", "go.sum"}
+
 // maquinaria es lo que decide qué llega al móvil y cómo se instala. Con las carpetas de
 // antes, para que se vea también lo que sale de ellas.
 var maquinaria = []string{
@@ -665,7 +766,7 @@ func (r *revision) resumenMaquinaria() error {
 	c := r.c
 	// Con los cambios de sitio: un fichero movido y cambiado, visto como uno que sale y
 	// otro que entra, no dejaría ver el cambio.
-	out, err := r.git("diff", "--name-status", "-M", "-l10000", r.antes, r.m.Commit)
+	cambios, err := r.cambios("-M", "-l10000")
 	if err != nil {
 		return err
 	}
@@ -674,19 +775,18 @@ func (r *revision) resumenMaquinaria() error {
 	}
 	var cambian []string
 	movidos := map[string]int{}
-	for line := range strings.Lines(out) {
-		f := strings.Split(limpio(strings.TrimSpace(line)), "\t")
-		path := f[len(f)-1]
-		switch estado := f[0]; {
-		case len(f) == 2 && !es(path) || len(f) == 3 && !es(path) && !es(f[1]):
-		case estado == "R100":
-			movidos[ruta.Dir(f[1])+"/ → "+ruta.Dir(path)+"/"]++
-		case estado == "A":
+	for _, f := range cambios {
+		path, antes := limpio(f.path), limpio(f.antes)
+		switch {
+		case !es(f.path) && !es(f.antes):
+		case f.estado == "R100":
+			movidos[ruta.Dir(antes)+"/ → "+ruta.Dir(path)+"/"]++
+		case f.estado == "A":
 			cambian = append(cambian, path+" (nuevo)")
-		case estado == "D":
+		case f.estado == "D":
 			cambian = append(cambian, path+" (borrado)")
-		case len(f) == 3:
-			cambian = append(cambian, path+" (estaba en "+f[1]+")")
+		case antes != "":
+			cambian = append(cambian, path+" (estaba en "+antes+")")
 		default:
 			cambian = append(cambian, path)
 		}
@@ -767,17 +867,9 @@ func (r *revision) reinicios() string {
 // devuelve por qué.
 func (r *revision) paqueteAnterior() (*paquete, string) {
 	const todo = " Como en cada despliegue hasta ahora, se reinicia todo."
-	dir := filepath.Join(r.tmp, "anterior")
-	if _, err := r.gh("release", "download", r.anterior, "--pattern", firma.ManifestName, "--dir", dir); err != nil {
+	m, dir := r.base, filepath.Join(r.tmp, "anterior")
+	if m == nil {
 		return nil, "La publicada no tiene " + firma.ManifestName + ": no puedo decirlo programa a programa." + todo
-	}
-	b, err := leerTope(filepath.Join(dir, firma.ManifestName), firma.MaxManifest)
-	if err != nil {
-		return nil, "No he podido leer la lista de la publicada: " + limpio(err.Error())
-	}
-	m, err := firma.Parse(b)
-	if err != nil {
-		return nil, "No he podido leer la lista de la publicada: " + limpio(err.Error())
 	}
 	if m.Units["hs"] == "" {
 		return nil, fmt.Sprintf("Todo: la publicada lleva %d binarios, uno por programa, y desde esta van todos en uno, hs.", len(m.Units))
@@ -923,8 +1015,31 @@ func (r *revision) sacar(a *almacen, o opcionesAprobar, como string) error {
 	if len(r.noCuadran) > 0 {
 		como += "; no cuadraba: " + o.motivo
 	}
+	if o.sinFirma != "" {
+		como += "; la publicada, sin firma: " + o.sinFirma
+	}
+	// ultimaAprobada lee estas líneas.
 	a.apuntar(fmt.Sprintf("%s %s %s %s", time.Now().Format(time.RFC3339), r.tag, r.m.Commit, como))
 	return nil
+}
+
+// ultimaAprobada es la última release que consta en aprobaciones.log y su commit; vacía,
+// si no consta ninguna.
+func (a *almacen) ultimaAprobada() (tag, commit string) {
+	b, err := os.ReadFile(a.path("aprobaciones.log"))
+	if err != nil {
+		return "", ""
+	}
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) < 3 || len(f[2]) != 40 || !strings.HasPrefix(f[2], f[1][strings.LastIndexByte(f[1], '-')+1:]) {
+			continue
+		}
+		if _, ok := firma.TagTime(f[1]); ok {
+			tag, commit = f[1], f[2]
+		}
+	}
+	return tag, commit
 }
 
 // apuntar deja constancia de lo aprobado en este PC. No es imprescindible: si no hay
