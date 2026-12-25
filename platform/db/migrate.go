@@ -40,7 +40,8 @@ type Step struct {
 }
 
 // Migrate aplica en orden los ficheros "NNN_descripcion.sql" de dir que aún no
-// constan en <schema>.schema_migrations. Cada migración va en su transacción.
+// constan en <schema>.schema_migrations. Cada migración va en su transacción. Una ya
+// aplicada no se puede cambiar (ErrChanged), salvo la línea de su clase.
 // El schema debe existir: lo crea el aprovisionamiento con el rol de la app.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, schema string, files fs.FS, dir string) error {
 	return MigrateSteps(ctx, pool, schema, files, dir, nil)
@@ -114,12 +115,18 @@ func migrate(ctx context.Context, conn *pgxpool.Conn, schema string, migs []migr
 		return err
 	}
 
-	var vacuum []string
+	// Todas antes de aplicar ninguna: si algo no cuadra, la base se queda como estaba.
 	for _, m := range migs {
 		if applied[m.version] {
 			if err := checkApplied(ctx, conn, schema, m); err != nil {
 				return err
 			}
+		}
+	}
+
+	var vacuum []string
+	for _, m := range migs {
+		if applied[m.version] {
 			continue
 		}
 		err := retryLocked(ctx, m.name, func() error {
@@ -191,9 +198,14 @@ func retryLocked(ctx context.Context, name string, fn func() error) error {
 // sumKey es dónde se guarda la suma de la migración en platform_meta.
 func (m migration) sumKey() string { return fmt.Sprintf("migracion/%03d", m.version) }
 
-// checkApplied avisa si el fichero de una migración ya aplicada no es el que se
-// aplicó: lo que se le haya cambiado no está en esta base de datos. Las que
-// aplicó una versión que aún no guardaba la suma se dan por buenas como están.
+// ErrChanged es que el fichero de una migración ya aplicada no es el que se aplicó.
+var ErrChanged = errors.New("ya se aplicó con otro contenido")
+
+// checkApplied da ErrChanged si el fichero de una migración ya aplicada no es el que
+// se aplicó, y con eso la app no arranca: lo que se le haya cambiado no está en esta
+// base de datos, y la app contaría con ello. La suma guardada no se toca: basta con
+// volver a poner el fichero como estaba. Las que aplicó una versión que aún no guardaba
+// la suma se dan por buenas como están.
 func checkApplied(ctx context.Context, conn *pgxpool.Conn, schema string, m migration) error {
 	sum, err := Meta(ctx, conn, schema, m.sumKey())
 	if err != nil {
@@ -203,7 +215,7 @@ func checkApplied(ctx context.Context, conn *pgxpool.Conn, schema string, m migr
 		return SetMeta(ctx, conn, schema, m.sumKey(), m.sum)
 	}
 	if !bytes.Equal(sum, m.sum) {
-		slog.Warn("el fichero de una migración ya aplicada ha cambiado: el cambio no se aplica", "schema", schema, "migracion", m.name)
+		return fmt.Errorf("la migración %s de %s %w: hay que dejar el fichero como estaba y poner el cambio en una migración nueva", m.name, schema, ErrChanged)
 	}
 	return nil
 }

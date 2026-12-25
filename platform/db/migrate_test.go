@@ -1,10 +1,8 @@
 package db_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -153,51 +151,54 @@ func sums(t *testing.T, pool *pgxpool.Pool) map[string]string {
 	return out
 }
 
-// Cambiar un fichero ya aplicado se avisa y no se aplica. Poner la clase o
-// guardarlo con finales de línea de Windows no es cambiarlo.
+// Con un fichero ya aplicado y cambiado no se arranca, ni se aplica nada de lo nuevo.
+// Poner la clase o guardarlo con finales de línea de Windows no es cambiarlo.
 func TestMigrateChecksums(t *testing.T) {
 	ctx := context.Background()
 	schema, pool := dbtest.Schema(t)
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(old)
-
 	const one, two = "CREATE TABLE a (n int);\nCREATE TABLE b (n int);\n", "CREATE TABLE c (n int)"
-	migrate := func(one, two string) {
-		t.Helper()
-		buf.Reset()
+	migrate := func(one, two string, more ...string) error {
 		files := fstest.MapFS{"m/001_a.sql": {Data: []byte(one)}, "m/002_c.sql": {Data: []byte(two)}}
-		if err := db.Migrate(ctx, pool, schema, files, "m"); err != nil {
-			t.Fatal(err)
+		for _, sql := range more {
+			files["m/003_d.sql"] = &fstest.MapFile{Data: []byte(sql)}
 		}
+		return db.Migrate(ctx, pool, schema, files, "m")
 	}
-	migrate(one, two)
+	if err := migrate(one, two); err != nil {
+		t.Fatal(err)
+	}
 	first := sums(t, pool)
 	if len(first) != 2 || first["migracion/001"] == first["migracion/002"] {
 		t.Fatalf("sumas: %v", first)
 	}
-	for name, same := range map[string]string{"igual": one, "con clase": "-- clase: expand\n" + one, "de Windows": strings.ReplaceAll(one, "\n", "\r\n")} {
-		if migrate(same, two); buf.Len() != 0 {
-			t.Errorf("%s: avisa: %s", name, buf.String())
+	for name, same := range map[string]string{"igual": one, "con clase": "-- clase: expand\n" + one, "de Windows": strings.ReplaceAll(one, "\n", "\r\n"),
+		"con clase y de Windows": "-- clase: expand\r\n" + strings.ReplaceAll(one, "\n", "\r\n")} {
+		if err := migrate(same, two); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for range 2 { // en cada arranque: el aviso no da por bueno el cambio
-		migrate(one+"CREATE TABLE d (n int);", two)
-		if s := buf.String(); strings.Count(s, "ha cambiado") != 1 || !strings.Contains(s, "001_a.sql") {
-			t.Errorf("no avisa del cambio: %q", s)
+	for range 2 { // en cada arranque: fallar una vez no da por bueno el cambio
+		if err := migrate(one, two+";", "CREATE TABLE d (n int)"); !errors.Is(err, db.ErrChanged) || !strings.Contains(err.Error(), "002_c.sql") {
+			t.Errorf("con el fichero cambiado: %v", err)
 		}
+	}
+	var d *string
+	if pool.QueryRow(ctx, "SELECT to_regclass('d')::text").Scan(&d); d != nil {
+		t.Error("ha aplicado la nueva")
 	}
 	if now := sums(t, pool); !maps.Equal(now, first) {
 		t.Errorf("las sumas han cambiado: %v, eran %v", now, first)
 	}
+	if err := migrate(one, two); err != nil { // al dejarlo como estaba
+		t.Error(err)
+	}
 
-	// Lo que aplicó la versión anterior, que no guardaba sumas ni tenía la tabla.
+	// Lo que aplicó una versión que no guardaba sumas ni tenía la tabla.
 	if _, err := pool.Exec(ctx, "DROP TABLE platform_meta"); err != nil {
 		t.Fatal(err)
 	}
-	if migrate(one, two); buf.Len() != 0 || !maps.Equal(sums(t, pool), first) {
-		t.Errorf("sumas de lo ya aplicado: %v, aviso %q", sums(t, pool), buf.String())
+	if err := migrate(one, two); err != nil || !maps.Equal(sums(t, pool), first) {
+		t.Errorf("sumas de lo ya aplicado: %v, %v", sums(t, pool), err)
 	}
 }
 
