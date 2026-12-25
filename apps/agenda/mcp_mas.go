@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"homeserver/platform/app"
 )
 
 // Tools de rutinas, huecos libres y ajustes de la agenda.
@@ -85,67 +87,52 @@ func dayArg(s string, def time.Time) (time.Time, error) {
 	return dayStart(t), err
 }
 
-func addMoreTools(server *mcp.Server, svc *service) {
-	mcp.AddTool(server, &mcp.Tool{Name: "rutinas_ver", Description: "Rutinas de la persona: franjas que se repiten cada semana (trabajo, club, prácticas…), con días, horas, lugar y vigencia"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, entriesOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entriesOut{}, err
-			}
+func addMoreTools(env *app.Env, svc *service) {
+	addTool(env, &mcp.Tool{Name: "rutinas_ver", Description: "Rutinas de la persona: franjas que se repiten cada semana (trabajo, club, prácticas…), con días, horas, lugar y vigencia"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (entriesOut, error) {
 			l, err := svc.routines(ctx, who.User)
-			return nil, entriesOut{Elementos: orEmpty(l)}, err
+			return entriesOut{Elementos: orEmpty(l)}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "rutinas_crear", Description: "Crea una rutina: una franja que se repite cada semana (trabajo, entrenamientos, prácticas…). Va al calendario «Rutinas», se sincroniza con el móvil y cuenta como ocupado al buscar huecos. Para cambiarla usa agenda_modificar; para quitar un día suelto, agenda_saltar; para borrarla, agenda_borrar"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in routineIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "rutinas_crear", Description: "Crea una rutina: una franja que se repite cada semana (trabajo, entrenamientos, prácticas…). Va al calendario «Rutinas», se sincroniza con el móvil y cuenta como ocupado al buscar huecos. Para cambiarla usa agenda_modificar; para quitar un día suelto, agenda_saltar; para borrarla, agenda_borrar"},
+		func(ctx context.Context, who app.Identity, in routineIn) (entry, error) {
 			r := routineInput{Title: in.Titulo, Location: in.Lugar, Notes: in.Notas, Days: in.Dias, Start: in.Inicio, End: in.Fin, AlarmMin: in.AvisoMin}
+			var err error
 			if r.From, err = dayArg(in.Desde, svc.now()); err != nil {
-				return nil, entry{}, err
+				return entry{}, err
 			}
 			if in.Hasta != "" {
 				until, err := dayArg(in.Hasta, svc.now())
 				if err != nil {
-					return nil, entry{}, err
+					return entry{}, err
 				}
 				r.Until = &until
 			}
 			e, err := svc.createRoutine(ctx, who.User, r)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_saltar", Description: "Quita un solo día de un evento que se repite o de una rutina (p. ej. «este viernes no hay entreno»); el resto de la serie sigue igual"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in skipIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_saltar", Description: "Quita un solo día de un evento que se repite o de una rutina (p. ej. «este viernes no hay entreno»); el resto de la serie sigue igual"},
+		func(ctx context.Context, who app.Identity, in skipIn) (entry, error) {
 			day, err := dayArg(in.Dia, svc.now())
 			if err != nil || in.Dia == "" {
-				return nil, entry{}, userErr("falta el día (AAAA-MM-DD)")
+				return entry{}, userErr("falta el día (AAAA-MM-DD)")
 			}
 			e, err := svc.skip(ctx, who.User, in.ID, day)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_huecos", Description: "Huecos libres entre eventos y rutinas, por días, para proponer cuándo hacer algo o quedar. Los eventos de todo el día y las tareas no ocupan"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in slotsIn) (*mcp.CallToolResult, slotsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, slotsOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_huecos", Description: "Huecos libres entre eventos y rutinas, por días, para proponer cuándo hacer algo o quedar. Los eventos de todo el día y las tareas no ocupan"},
+		func(ctx context.Context, who app.Identity, in slotsIn) (slotsOut, error) {
 			from, err := dayArg(in.Desde, svc.now())
 			if err != nil {
-				return nil, slotsOut{}, err
+				return slotsOut{}, err
 			}
 			to, err := dayArg(in.Hasta, from)
 			if err != nil {
-				return nil, slotsOut{}, err
+				return slotsOut{}, err
 			}
 			a, b := "08:00", "22:00"
 			if in.Franja != "" {
 				if _, err := fmt.Sscanf(in.Franja, "%5s-%5s", &a, &b); err != nil {
-					return nil, slotsOut{}, userErr("franja no válida: usa HH:MM-HH:MM")
+					return slotsOut{}, userErr("franja no válida: usa HH:MM-HH:MM")
 				}
 			}
 			minDur := 30 * time.Minute
@@ -153,44 +140,32 @@ func addMoreTools(server *mcp.Server, svc *service) {
 				minDur = time.Duration(in.MinMinutos) * time.Minute
 			}
 			l, err := svc.freeSlots(ctx, who.User, from, to, a, b, minDur, !in.SinRutinas)
-			return nil, slotsOut{Huecos: l}, err
+			return slotsOut{Huecos: l}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_ajustes_ver", Description: "Ajustes de la agenda de la persona: resumen de la mañana, avisos, dirección de casa, remitentes importantes o ignorados del correo, cuentas y calendarios"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, settingsView, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, settingsView{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_ajustes_ver", Description: "Ajustes de la agenda de la persona: resumen de la mañana, avisos, dirección de casa, remitentes importantes o ignorados del correo, cuentas y calendarios"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (settingsView, error) {
 			v, err := svc.settingsView(ctx, who.User)
-			return nil, v, err
+			return v, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_ajustes_cambiar", Description: "Cambia ajustes de la agenda. Pasa solo lo que la persona haya pedido cambiar expresamente; lo demás queda igual. Las listas de remitentes sustituyen a las actuales (para añadir o quitar uno, mejor correo_remitente). Las cuentas de correo se conectan en la web, nunca por aquí"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in settingsIn) (*mcp.CallToolResult, settingsView, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, settingsView{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_ajustes_cambiar", Description: "Cambia ajustes de la agenda. Pasa solo lo que la persona haya pedido cambiar expresamente; lo demás queda igual. Las listas de remitentes sustituyen a las actuales (para añadir o quitar uno, mejor correo_remitente). Las cuentas de correo se conectan en la web, nunca por aquí"},
+		func(ctx context.Context, who app.Identity, in settingsIn) (settingsView, error) {
 			if err := svc.changeSettings(ctx, who.User, in); err != nil {
-				return nil, settingsView{}, err
+				return settingsView{}, err
 			}
 			v, err := svc.settingsView(ctx, who.User)
-			return nil, v, err
+			return v, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "correo_remitente", Description: "Marca un remitente como siempre importante, a ignorar (no se lee con IA ni sale en el resumen), o lo devuelve a la clasificación automática. Reclasifica el correo ya guardado"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in senderRuleIn) (*mcp.CallToolResult, settingsView, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, settingsView{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "correo_remitente", Description: "Marca un remitente como siempre importante, a ignorar (no se lee con IA ni sale en el resumen), o lo devuelve a la clasificación automática. Reclasifica el correo ya guardado"},
+		func(ctx context.Context, who app.Identity, in senderRuleIn) (settingsView, error) {
 			como := in.Como
 			if como == "automatico" || como == "automático" {
 				como = ""
 			}
 			if err := svc.markSender(ctx, who.User, in.Direccion, como); err != nil {
-				return nil, settingsView{}, err
+				return settingsView{}, err
 			}
 			v, err := svc.settingsView(ctx, who.User)
-			return nil, v, err
+			return v, err
 		})
 }
 

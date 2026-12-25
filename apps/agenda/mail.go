@@ -25,6 +25,7 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/jackc/pgx/v5"
 
+	"homeserver/platform/netguard"
 	sealpkg "homeserver/platform/seal"
 )
 
@@ -360,7 +361,7 @@ func newMailer(s store, seal *sealer, log *slog.Logger, once func(string, func(c
 		if a.Port != imapPort {
 			return nil, userErr(portMessage)
 		}
-		return imapclient.DialTLS(net.JoinHostPort(a.Host, fmt.Sprint(imapPort)), &imapclient.Options{Dialer: outsideDialer(30 * time.Second)})
+		return imapclient.DialTLS(net.JoinHostPort(a.Host, fmt.Sprint(imapPort)), &imapclient.Options{Dialer: netguard.Dialer(30 * time.Second)})
 	}
 	return m
 }

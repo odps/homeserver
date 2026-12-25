@@ -10,8 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,19 +21,20 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/netguard"
 )
 
 // ask hace una petición a la app con la identidad que pondría la pasarela.
 func ask(t *testing.T, svc *service, user, method, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	mux := http.NewServeMux()
-	(&web{svc: svc, dav: newDAV(svc.store, svc.log)}).routes(mux)
 	r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	r.Header.Set("X-Auth-User", user)
 	r.Header.Set("X-Auth-Role", "usuario")
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, r)
+	webMux(t, svc, newDAV(svc.store, svc.log)).ServeHTTP(rec, r)
 	return rec
 }
 
@@ -76,21 +78,6 @@ func TestNoticesOnlyByPost(t *testing.T) {
 	}
 }
 
-func TestBlockedIP(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "127.9.9.9", "::1", "10.0.0.1", "172.16.3.4", "192.168.1.1", "fd7a:115c:a1e0::1", "169.254.169.254",
-		"fe80::1", "fe80::1%eth0", "100.64.0.1", "100.101.102.103", "0.0.0.0", "::", "224.0.0.1", "255.255.255.255", "::ffff:127.0.0.1", "::ffff:100.64.0.1",
-		"64:ff9b::7f00:1", "64:ff9b:1::a00:1", "2002:a00:1::1"} {
-		if !blockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("%s: se deja conectar", s)
-		}
-	}
-	for _, s := range []string{"142.250.110.108", "100.63.255.255", "100.128.0.1", "2a00:1450:400c:c0b::6c", "52.98.0.1"} {
-		if blockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("%s: no se deja conectar", s)
-		}
-	}
-}
-
 // El servidor de correo lo elige la persona: no puede servir para tantear el
 // propio móvil ni la red de casa.
 func TestMailServerOutsideOnly(t *testing.T) {
@@ -99,7 +86,7 @@ func TestMailServerOutsideOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if c, err := outsideDialer(5*time.Second).Dial("tcp", ln.Addr().String()); !errors.Is(err, errLocalAddr) {
+	if c, err := netguard.Dialer(5*time.Second).Dial("tcp", ln.Addr().String()); !errors.Is(err, netguard.ErrBlocked) {
 		if err == nil {
 			c.Close()
 		}
@@ -279,6 +266,65 @@ func TestErrorsWithoutInternals(t *testing.T) {
 		if strings.Contains(s, bad) {
 			t.Errorf("el log lleva %q:\n%s", bad, s)
 		}
+	}
+}
+
+// Tampoco en las tools: el asistente recibe una frase y en el log queda solo el tipo.
+func TestToolErrorsWithoutInternals(t *testing.T) {
+	svc := newTestService(t)
+	logs := &apptest.Log{}
+	svc.log = slog.New(slog.NewTextHandler(logs, nil))
+	env := testEnv(svc)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc, newDAV(svc.store, svc.log)); err != nil {
+		t.Fatal(err)
+	}
+	svc.store.ensureUser(context.Background(), "ana")
+	sess := apptest.Session(t, env.MCP, "ana")
+	if got := apptest.Call(t, sess, "agenda_crear_evento", map[string]any{"titulo": "", "inicio": "2026-11-05 10:00"}, nil); got != "error: falta el título" {
+		t.Errorf("una validación: %q", got)
+	}
+	if got := apptest.Call(t, apptest.Session(t, env.MCP, ""), "tareas_ver", nil, nil); !strings.Contains(got, "no está asociado a ninguna persona") {
+		t.Errorf("sin persona: %q", got)
+	}
+	apptest.BrokenDatabase(t, svc.store.db, apptest.Serve(t, env)+"/", env.MCP, logs)
+}
+
+// La clave del correo se crea una vez; una dañada no se sustituye por otra nueva.
+func TestMailKey(t *testing.T) {
+	dir := t.TempDir()
+	first, err := loadSealer(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := loadSealer(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := again.open(first.seal("hola")); err != nil || got != "hola" {
+		t.Fatalf("otra clave: %q %v", got, err)
+	}
+	path := filepath.Join(dir, "clave-correo")
+	if err := os.WriteFile(path, []byte("corta"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSealer(dir); err == nil {
+		t.Fatal("arranca con la clave dañada")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "corta" {
+		t.Fatal("ha escrito encima de la clave dañada")
+	}
+}
+
+// El aviso va en la consulta, no detrás de la almohadilla, donde nadie lo leería.
+func TestRulesSavedFlash(t *testing.T) {
+	svc := newTestService(t)
+	rec := ask(t, svc, "ana", "POST", "/ajustes/correo", url.Values{"importantes": {"luis@example.com"}})
+	if to := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || to != "/ajustes?ok=clasificacion#clasificacion" {
+		t.Fatalf("%d %s", rec.Code, to)
+	}
+	if body := ask(t, svc, "ana", "GET", "/ajustes?ok=clasificacion", nil).Body.String(); !strings.Contains(body, flashes["clasificacion"]) {
+		t.Error("no sale el aviso")
 	}
 }
 

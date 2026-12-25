@@ -16,15 +16,6 @@ import (
 // Tools para el asistente: la agenda, las tareas, los contactos y el correo
 // de la persona del token. Las fechas van en hora de Madrid.
 
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, userErr("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
-
 // parseWhen admite «2026-11-05», «2026-11-05 17:00», «2026-11-05T17:00» y RFC 3339.
 func parseWhen(s string) (time.Time, bool, error) {
 	s = strings.TrimSpace(s)
@@ -157,20 +148,16 @@ type summaryOut struct {
 	Resumen string `json:"resumen"`
 }
 
-func addTools(server *mcp.Server, svc *service) {
-	addMoreTools(server, svc)
-	addShipmentTools(server, svc)
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_ver", Description: "Eventos (cada repetición por separado) y tareas con vencimiento entre dos días, por orden, con lugar, enlace a Maps y avisos. Por defecto empieza ahora: lo que ya ha terminado hoy no sale (lo que está en curso sí), y se añaden las tareas vencidas sin hacer"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in rangeIn) (*mcp.CallToolResult, entriesOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entriesOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	addMoreTools(env, svc)
+	addShipmentTools(env, svc)
+	addTool(env, &mcp.Tool{Name: "agenda_ver", Description: "Eventos (cada repetición por separado) y tareas con vencimiento entre dos días, por orden, con lugar, enlace a Maps y avisos. Por defecto empieza ahora: lo que ya ha terminado hoy no sale (lo que está en curso sí), y se añaden las tareas vencidas sin hacer"},
+		func(ctx context.Context, who app.Identity, in rangeIn) (entriesOut, error) {
 			from := dayStart(svc.now())
 			if in.Desde != "" {
 				t, _, err := parseWhen(in.Desde)
 				if err != nil {
-					return nil, entriesOut{}, err
+					return entriesOut{}, err
 				}
 				from = dayStart(t)
 			}
@@ -178,44 +165,36 @@ func addTools(server *mcp.Server, svc *service) {
 			if in.Hasta != "" {
 				t, _, err := parseWhen(in.Hasta)
 				if err != nil {
-					return nil, entriesOut{}, err
+					return entriesOut{}, err
 				}
 				to = dayStart(t).AddDate(0, 0, 1)
 			}
 			if !to.After(from) || to.Sub(from) > 400*24*time.Hour {
-				return nil, entriesOut{}, userErr("el intervalo debe ir hacia delante y durar menos de un año")
+				return entriesOut{}, userErr("el intervalo debe ir hacia delante y durar menos de un año")
 			}
 			now := svc.now()
 			l, err := svc.remaining(ctx, who.User, from, to, in.ConPasado)
 			if in.SinRutinas {
 				l = slices.DeleteFunc(l, func(e entry) bool { return e.Routine })
 			}
-			return nil, entriesOut{Ahora: now.In(madrid).Format("2006-01-02 15:04"), Elementos: orEmpty(l)}, err
+			return entriesOut{Ahora: now.In(madrid).Format("2006-01-02 15:04"), Elementos: orEmpty(l)}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_buscar", Description: "Busca eventos y tareas (pasados o futuros) por palabras del título, lugar o notas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in contactsIn) (*mcp.CallToolResult, entriesOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entriesOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_buscar", Description: "Busca eventos y tareas (pasados o futuros) por palabras del título, lugar o notas"},
+		func(ctx context.Context, who app.Identity, in contactsIn) (entriesOut, error) {
 			l, err := svc.searchEntries(ctx, who.User, in.Texto)
-			return nil, entriesOut{Elementos: orEmpty(l)}, err
+			return entriesOut{Elementos: orEmpty(l)}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_crear_evento", Description: "Crea un evento en el calendario (se sincroniza con el móvil). Devuelve el evento creado"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in eventIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_crear_evento", Description: "Crea un evento en el calendario (se sincroniza con el móvil). Devuelve el evento creado"},
+		func(ctx context.Context, who app.Identity, in eventIn) (entry, error) {
 			start, allDay, err := parseWhen(in.Inicio)
 			if err != nil {
-				return nil, entry{}, err
+				return entry{}, err
 			}
 			ev := eventInput{Title: &in.Titulo, Start: &start, AllDay: &allDay, Location: &in.Lugar, Notes: &in.Notas, Repeat: &in.Repetir}
 			if in.Fin != "" {
 				end, _, err := parseWhen(in.Fin)
 				if err != nil {
-					return nil, entry{}, err
+					return entry{}, err
 				}
 				if allDay {
 					end = end.AddDate(0, 0, 1) // «hasta el día X» incluye ese día
@@ -226,23 +205,19 @@ func addTools(server *mcp.Server, svc *service) {
 				ev.Alarms = minutes(*in.AvisoMin)
 			}
 			e, err := svc.create(ctx, who.User, in.Calendario, ical.CompEvent, ev)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_modificar", Description: "Cambia un evento o una tarea por su id; solo se tocan los campos que se indiquen"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in changeIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_modificar", Description: "Cambia un evento o una tarea por su id; solo se tocan los campos que se indiquen"},
+		func(ctx context.Context, who app.Identity, in changeIn) (entry, error) {
 			cur, err := svc.entry(ctx, who.User, in.ID)
 			if err != nil {
-				return nil, entry{}, err
+				return entry{}, err
 			}
 			ev := eventInput{Title: in.Titulo, Location: in.Lugar, Notes: in.Notas, Repeat: in.Repetir}
 			if in.Inicio != nil {
 				t, allDay, err := parseWhen(*in.Inicio)
 				if err != nil {
-					return nil, entry{}, err
+					return entry{}, err
 				}
 				if cur.Kind == "tarea" {
 					ev.Due, ev.AllDay = &t, &allDay
@@ -253,7 +228,7 @@ func addTools(server *mcp.Server, svc *service) {
 			if in.Fin != nil {
 				t, allDay, err := parseWhen(*in.Fin)
 				if err != nil {
-					return nil, entry{}, err
+					return entry{}, err
 				}
 				if allDay {
 					t = t.AddDate(0, 0, 1)
@@ -264,37 +239,25 @@ func addTools(server *mcp.Server, svc *service) {
 				ev.Alarms = minutes(*in.AvisoMin)
 			}
 			e, err := svc.update(ctx, who.User, in.ID, ev)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_borrar", Description: "Borra un evento (con todas sus repeticiones) o una tarea por su id. Confirma antes con la persona"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_borrar", Description: "Borra un evento (con todas sus repeticiones) o una tarea por su id. Confirma antes con la persona"},
+		func(ctx context.Context, who app.Identity, in idIn) (entry, error) {
 			e, err := svc.remove(ctx, who.User, in.ID)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "tareas_ver", Description: "Tareas pendientes (las vencidas, marcadas), con su id"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, entriesOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entriesOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "tareas_ver", Description: "Tareas pendientes (las vencidas, marcadas), con su id"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (entriesOut, error) {
 			l, err := svc.tasks(ctx, who.User)
-			return nil, entriesOut{Elementos: orEmpty(l)}, err
+			return entriesOut{Elementos: orEmpty(l)}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "tareas_crear", Description: "Crea una tarea o recordatorio («recuérdame…»); con hora de vencimiento, avisa por Telegram"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "tareas_crear", Description: "Crea una tarea o recordatorio («recuérdame…»); con hora de vencimiento, avisa por Telegram"},
+		func(ctx context.Context, who app.Identity, in taskIn) (entry, error) {
 			ev := eventInput{Title: &in.Titulo, Notes: &in.Notas}
 			if in.Vence != "" {
 				t, allDay, err := parseWhen(in.Vence)
 				if err != nil {
-					return nil, entry{}, err
+					return entry{}, err
 				}
 				ev.Due, ev.AllDay = &t, &allDay
 				switch {
@@ -305,59 +268,39 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 			}
 			e, err := svc.create(ctx, who.User, "", ical.CompToDo, ev)
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "tareas_completar", Description: "Marca una tarea como hecha (o la reabre)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in doneIn) (*mcp.CallToolResult, entry, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, entry{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "tareas_completar", Description: "Marca una tarea como hecha (o la reabre)"},
+		func(ctx context.Context, who app.Identity, in doneIn) (entry, error) {
 			done := in.Hecha == nil || *in.Hecha
 			e, err := svc.update(ctx, who.User, in.ID, eventInput{Done: &done})
-			return nil, e, err
+			return e, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "contactos_buscar", Description: "Busca contactos por nombre, empresa, correo, teléfono o dirección; devuelve sus datos y enlaces a Maps de sus direcciones"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in contactsIn) (*mcp.CallToolResult, contactsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, contactsOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "contactos_buscar", Description: "Busca contactos por nombre, empresa, correo, teléfono o dirección; devuelve sus datos y enlaces a Maps de sus direcciones"},
+		func(ctx context.Context, who app.Identity, in contactsIn) (contactsOut, error) {
 			l, err := svc.contacts(ctx, who.User, in.Texto, 20)
-			return nil, contactsOut{Contactos: l}, err
+			return contactsOut{Contactos: l}, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "contactos_guardar", Description: "Crea un contacto o cambia uno (con id). Las listas sustituyen a las anteriores: para añadir un teléfono, manda también los que ya tenía"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in contactIn) (*mcp.CallToolResult, contact, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, contact{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "contactos_guardar", Description: "Crea un contacto o cambia uno (con id). Las listas sustituyen a las anteriores: para añadir un teléfono, manda también los que ya tenía"},
+		func(ctx context.Context, who app.Identity, in contactIn) (contact, error) {
 			c, err := svc.saveContact(ctx, who.User, in.ID, contactInput{Name: in.Nombre, Org: in.Empresa, Role: in.Cargo,
 				Emails: in.Correos, Phones: in.Telefonos, Addresses: in.Direcciones, Birthday: in.Cumpleanos, Notes: in.Notas})
-			return nil, c, err
+			return c, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "contactos_borrar", Description: "Borra un contacto por su id. Confirma antes con la persona"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, contact, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, contact{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "contactos_borrar", Description: "Borra un contacto por su id. Confirma antes con la persona"},
+		func(ctx context.Context, who app.Identity, in idIn) (contact, error) {
 			c, err := svc.removeContact(ctx, who.User, in.ID)
-			return nil, c, err
+			return c, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "correo_buscar", Description: "Busca en el correo recibido (bandeja de entrada de los últimos meses), clasificado sin IA por sus metadatos: personal, importante (seguridad, condiciones, pagos, citas, trámites aunque vengan de listas), notificacion y comercial. Por defecto solo devuelve personal e importante y cuenta los demás en «ocultos»; pide notificacion o comercial solo si la persona lo pide expresamente. Busca palabras enteras o por su comienzo (desde 3 letras). Devuelve id, remitente, asunto, fecha, categoría, si está leído y el principio del texto"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mailSearchIn) (*mcp.CallToolResult, mailListOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, mailListOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "correo_buscar", Description: "Busca en el correo recibido (bandeja de entrada de los últimos meses), clasificado sin IA por sus metadatos: personal, importante (seguridad, condiciones, pagos, citas, trámites aunque vengan de listas), notificacion y comercial. Por defecto solo devuelve personal e importante y cuenta los demás en «ocultos»; pide notificacion o comercial solo si la persona lo pide expresamente. Busca palabras enteras o por su comienzo (desde 3 letras). Devuelve id, remitente, asunto, fecha, categoría, si está leído y el principio del texto"},
+		func(ctx context.Context, who app.Identity, in mailSearchIn) (mailListOut, error) {
 			svc.mailOpened()
 			q := mailQuery{Text: in.Texto, From: in.De, UnreadOnly: in.NoLeidos, Limit: 25, Categories: []string{catPersonal, catImportant}}
 			if len(in.Categorias) > 0 {
 				q.Categories = nil
 				for _, c := range in.Categorias {
 					if !slices.Contains(allCategories, c) {
-						return nil, mailListOut{}, userErr("categoría desconocida %q: usa %s", c, strings.Join(allCategories, ", "))
+						return mailListOut{}, userErr("categoría desconocida %q: usa %s", c, strings.Join(allCategories, ", "))
 					}
 					q.Categories = append(q.Categories, c)
 				}
@@ -367,7 +310,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			l, err := svc.store.searchMessages(ctx, who.User, q)
 			if err != nil {
-				return nil, mailListOut{}, err
+				return mailListOut{}, err
 			}
 			counts, _ := svc.store.countMessages(ctx, who.User, q)
 			for i := range l {
@@ -389,29 +332,21 @@ func addTools(server *mcp.Server, svc *service) {
 			for _, a := range accts {
 				out.Cuentas = append(out.Cuentas, a.Address)
 			}
-			return nil, out, nil
+			return out, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "correo_leer", Description: "El correo completo (texto, destinatarios y adjuntos) por su id"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, message, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, message{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "correo_leer", Description: "El correo completo (texto, destinatarios y adjuntos) por su id"},
+		func(ctx context.Context, who app.Identity, in idIn) (message, error) {
 			m, err := svc.store.messageByID(ctx, who.User, in.ID)
-			return nil, m, err
+			return m, err
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "correo_borrador", Description: "Deja un borrador en la carpeta Borradores del correo para que la persona lo revise y lo envíe. Nunca se envía nada"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in draftIn) (*mcp.CallToolResult, draftOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, draftOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "correo_borrador", Description: "Deja un borrador en la carpeta Borradores del correo para que la persona lo revise y lo envíe. Nunca se envía nada"},
+		func(ctx context.Context, who app.Identity, in draftIn) (draftOut, error) {
 			d := draftInput{FromName: who.Name, To: in.Para, Cc: in.Cc, Subject: in.Asunto, Body: in.Texto}
 			account := in.Cuenta
 			if in.ResponderA != 0 {
 				m, err := svc.store.messageByID(ctx, who.User, in.ResponderA)
 				if err != nil {
-					return nil, draftOut{}, err
+					return draftOut{}, err
 				}
 				d.ReplyTo = &m
 				if d.To == "" {
@@ -425,42 +360,34 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 			}
 			if strings.TrimSpace(d.To) == "" || strings.TrimSpace(d.Body) == "" {
-				return nil, draftOut{}, userErr("faltan el destinatario o el texto")
+				return draftOut{}, userErr("faltan el destinatario o el texto")
 			}
 			a, err := svc.pickAccount(ctx, who.User, account)
 			if err != nil {
-				return nil, draftOut{}, err
+				return draftOut{}, err
 			}
 			folder, err := svc.mail.saveDraft(ctx, a, d)
 			if err != nil {
-				return nil, draftOut{}, err
+				return draftOut{}, err
 			}
-			return nil, draftOut{Cuenta: a.Address, Carpeta: folder, Aviso: "Borrador guardado; no se ha enviado."}, nil
+			return draftOut{Cuenta: a.Address, Carpeta: folder, Aviso: "Borrador guardado; no se ha enviado."}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "mapa_ruta", Description: "Enlaces de Google Maps para ver un sitio y para ir hasta él"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in routeIn) (*mcp.CallToolResult, linksOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, linksOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "mapa_ruta", Description: "Enlaces de Google Maps para ver un sitio y para ir hasta él"},
+		func(ctx context.Context, who app.Identity, in routeIn) (linksOut, error) {
 			if strings.TrimSpace(in.Destino) == "" {
-				return nil, linksOut{}, userErr("falta el destino")
+				return linksOut{}, userErr("falta el destino")
 			}
 			origin := in.Origen
 			if origin == "" {
 				p, _ := svc.store.prefs(ctx, who.User)
 				origin = p.Home
 			}
-			return nil, linksOut{Mapa: mapsLink(in.Destino), Ruta: routeLink(origin, in.Destino)}, nil
+			return linksOut{Mapa: mapsLink(in.Destino), Ruta: routeLink(origin, in.Destino)}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "agenda_resumen", Description: "Lo que le queda del día de hoy (los eventos ya terminados no salen, los que están en curso sí), con tareas, cumpleaños, correo sin leer y lo de las otras apps. Úsala para «¿qué tengo hoy?»"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, summaryOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, summaryOut{}, err
-			}
+	addTool(env, &mcp.Tool{Name: "agenda_resumen", Description: "Lo que le queda del día de hoy (los eventos ya terminados no salen, los que están en curso sí), con tareas, cumpleaños, correo sin leer y lo de las otras apps. Úsala para «¿qué tengo hoy?»"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (summaryOut, error) {
 			text, err := svc.buildSummary(ctx, who.User, svc.now(), false, true)
-			return nil, summaryOut{Resumen: text}, err
+			return summaryOut{Resumen: text}, err
 		})
 }
 

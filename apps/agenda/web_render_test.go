@@ -1,19 +1,47 @@
 package agenda
 
 import (
-	"bytes"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
-// TestRenderPages ejecuta cada plantilla con datos de ejemplo realistas (y
-// los casos límite) sin base de datos. Con AGENDA_PREVIEW_DIR escribe las
-// páginas y la hoja de estilos en esa carpeta para verlas en un navegador.
-func TestRenderPages(t *testing.T) {
+// samplePage es una página con datos de ejemplo.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+}
+
+// get la pide como lo haría la pasarela; quien entra es data.Name, o nadie.
+func (p samplePage) get(w *web) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", "/", nil)
+	if p.data.Name != "" {
+		r.Header.Set("X-Auth-User", "olga")
+		r.Header.Set("X-Auth-Name", p.data.Name)
+	}
+	r.Header.Set("X-Forwarded-Prefix", "/agenda")
+	rec := httptest.NewRecorder()
+	w.render(rec, r, p.tmpl, p.data)
+	return rec
+}
+
+// samplePages son todas las páginas con datos realistas y sus casos límite, sin base de
+// datos.
+func samplePages(t *testing.T) (*web, []samplePage) {
+	t.Helper()
+	svc := &service{log: slog.New(slog.DiscardHandler)}
+	w, err := newWeb(testEnv(svc), svc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().In(madrid)
 	today := dayStart(now)
 	at := func(days, h, m int) *time.Time {
@@ -83,57 +111,53 @@ func TestRenderPages(t *testing.T) {
 		{ID: 2, Kind: "outlook", Address: "olga@outlook.es", Error: "AUTHENTICATE failed: token caducado", Drafts: "Drafts"},
 		{ID: 3, Kind: "imap", Address: "olga@midominio.es"},
 	}
-	settings := pageData{Tab: "ajustes", User: "olga", Prefs: defaultPrefs(), Accounts: accts, DAVURL: "https://casa.example.net/agenda/dav/"}
+	settings := pageData{Page: ui.Page{Tab: "ajustes"}, User: "olga", Prefs: defaultPrefs(), Accounts: accts, DAVURL: "https://casa.example.net/agenda/dav/"}
 
-	type page struct {
-		file, tmpl string
-		data       pageData
-	}
 	with := func(d pageData, f func(*pageData)) pageData { f(&d); return d }
-	cases := []page{
-		{"agenda", "agenda.html", pageData{Tab: "agenda", Name: "Olga", Days: days, From: ymd(0), Prev: ymd(-14), Next: ymd(14),
-			Tasks: []entry{overdue, undated}, Unread: 7, Mails: mails[:2], Flash: "Evento guardado."}},
-		{"agenda-vacia", "agenda.html", pageData{Tab: "agenda", Days: func() []dayView {
+	return w, []samplePage{
+		{"agenda", "agenda.html", pageData{Page: ui.Page{Tab: "agenda", Name: "Olga", Flash: "Evento guardado."}, Days: days, From: ymd(0), Prev: ymd(-14), Next: ymd(14),
+			Tasks: []entry{overdue, undated}, Unread: 7, Mails: mails[:2]}},
+		{"agenda-vacia", "agenda.html", pageData{Page: ui.Page{Tab: "agenda", Error: app.Bad("no se pudo leer el calendario")}, Days: func() []dayView {
 			var out []dayView
 			for i := 20; i < 34; i++ {
 				out = append(out, dayView{Date: ymd(i), Label: longDate(today.AddDate(0, 0, i))})
 			}
 			return out
-		}(), From: ymd(20), Prev: ymd(6), Next: ymd(34), Error: "no se pudo leer el calendario"}},
-		{"evento-nuevo", "evento.html", pageData{Tab: "agenda", Form: formView{Kind: "evento", Date: ymd(0), EndDate: ymd(0), Start: "10:00", End: "11:00", Alarm: "15"}, Calendars: cals}},
-		{"evento-editar", "evento.html", pageData{Tab: "agenda", Form: formView{ID: 12, Kind: "evento", Title: standup.Title, Date: ymd(0), Start: "09:00", EndDate: ymd(0), End: "09:30",
+		}(), From: ymd(20), Prev: ymd(6), Next: ymd(34)}},
+		{"evento-nuevo", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{Kind: "evento", Date: ymd(0), EndDate: ymd(0), Start: "10:00", End: "11:00", Alarm: "15"}, Calendars: cals}},
+		{"evento-editar", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{ID: 12, Kind: "evento", Title: standup.Title, Date: ymd(0), Start: "09:00", EndDate: ymd(0), End: "09:30",
 			Location: dentist.Location, Maps: dentist.Maps, Route: dentist.Route, Repeat: "keep", RepeatText: "cada semana el lunes y el miércoles", Alarm: "45", Notes: "Orden del día en la carpeta compartida."}, Calendars: cals}},
-		{"evento-todo-el-dia", "evento.html", pageData{Tab: "agenda", Form: formView{ID: 13, Kind: "evento", Title: trip.Title, Date: ymd(1), EndDate: ymd(3), AllDay: true, Repeat: ""}}},
-		{"tarea-nueva", "evento.html", pageData{Tab: "tareas", Form: formView{Kind: "tarea"}, Calendars: cals[:1], Error: "fecha no válida"}},
-		{"tarea-editar", "evento.html", pageData{Tab: "tareas", Form: formView{ID: 14, Kind: "tarea", Title: "Llamar a Juan", Date: ymd(0), Start: "10:00", Alarm: "0", Repeat: "MONTHLY", RepeatText: "cada mes"}}},
-		{"tareas", "tareas.html", pageData{Tab: "tareas", Tasks: []entry{overdue, call, dated, undated}, Flash: "Tarea marcada."}},
-		{"tareas-vacia", "tareas.html", pageData{Tab: "tareas"}},
-		{"contactos", "contactos.html", pageData{Tab: "contactos", Contacts: []contact{ana, {ID: 22, Name: "Juan Pérez", Phones: []labeled{{Value: "600 99 88 77"}}}, {ID: 23, Name: "Fontanero"}}}},
-		{"contactos-vacia", "contactos.html", pageData{Tab: "contactos"}},
-		{"contactos-busqueda", "contactos.html", pageData{Tab: "contactos", Query: "zzz"}},
-		{"contacto", "contacto.html", pageData{Tab: "contactos", Contact: ana, Mails: mails, Flash: "Contacto guardado."}},
-		{"contacto-minimo", "contacto.html", pageData{Tab: "contactos", Contact: contact{ID: 23, Name: "Fontanero"}}},
-		{"contacto-nuevo", "contacto.html", pageData{Tab: "contactos"}},
-		{"correo", "correo.html", pageData{Tab: "correo", Mails: mails, Accounts: accts}},
-		{"correo-busqueda", "correo.html", pageData{Tab: "correo", Query: "gestoría", UnreadOnly: true, Accounts: accts[:1]}},
-		{"correo-sin-cuentas", "correo.html", pageData{Tab: "correo"}},
-		{"correo-con-envios", "correo.html", pageData{Tab: "correo", Mails: mails, Accounts: accts, Shipments: shipments}},
-		{"envios", "envios.html", pageData{Tab: "correo", Shipments: shipments, Flash: "Envío quitado de la lista."}},
-		{"envios-entregados", "envios.html", pageData{Tab: "correo", Shipments: shipments[2:], Delivered: true}},
-		{"envios-vacia", "envios.html", pageData{Tab: "correo"}},
-		{"mensaje", "mensaje.html", pageData{Tab: "correo", Mail: msg, Flash: "Borrador guardado en tu correo. No se ha enviado."}},
-		{"mensaje-vacio", "mensaje.html", pageData{Tab: "correo", Mail: message{ID: 104, FromAddr: "x@example.com", Date: now}}},
-		{"correo-categorias", "correo.html", pageData{Tab: "correo", Accounts: accts, Category: catImportant,
+		{"evento-todo-el-dia", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{ID: 13, Kind: "evento", Title: trip.Title, Date: ymd(1), EndDate: ymd(3), AllDay: true, Repeat: ""}}},
+		{"tarea-nueva", "evento.html", pageData{Page: ui.Page{Tab: "tareas", Error: app.Bad("fecha no válida")}, Form: formView{Kind: "tarea"}, Calendars: cals[:1]}},
+		{"tarea-editar", "evento.html", pageData{Page: ui.Page{Tab: "tareas"}, Form: formView{ID: 14, Kind: "tarea", Title: "Llamar a Juan", Date: ymd(0), Start: "10:00", Alarm: "0", Repeat: "MONTHLY", RepeatText: "cada mes"}}},
+		{"tareas", "tareas.html", pageData{Page: ui.Page{Tab: "tareas", Flash: "Tarea marcada."}, Tasks: []entry{overdue, call, dated, undated}}},
+		{"tareas-vacia", "tareas.html", pageData{Page: ui.Page{Tab: "tareas"}}},
+		{"contactos", "contactos.html", pageData{Page: ui.Page{Tab: "contactos"}, Contacts: []contact{ana, {ID: 22, Name: "Juan Pérez", Phones: []labeled{{Value: "600 99 88 77"}}}, {ID: 23, Name: "Fontanero"}}}},
+		{"contactos-vacia", "contactos.html", pageData{Page: ui.Page{Tab: "contactos"}}},
+		{"contactos-busqueda", "contactos.html", pageData{Page: ui.Page{Tab: "contactos"}, Query: "zzz"}},
+		{"contacto", "contacto.html", pageData{Page: ui.Page{Tab: "contactos", Flash: "Contacto guardado."}, Contact: ana, Mails: mails}},
+		{"contacto-minimo", "contacto.html", pageData{Page: ui.Page{Tab: "contactos"}, Contact: contact{ID: 23, Name: "Fontanero"}}},
+		{"contacto-nuevo", "contacto.html", pageData{Page: ui.Page{Tab: "contactos"}}},
+		{"correo", "correo.html", pageData{Page: ui.Page{Tab: "correo"}, Mails: mails, Accounts: accts}},
+		{"correo-busqueda", "correo.html", pageData{Page: ui.Page{Tab: "correo"}, Query: "gestoría", UnreadOnly: true, Accounts: accts[:1]}},
+		{"correo-sin-cuentas", "correo.html", pageData{Page: ui.Page{Tab: "correo"}}},
+		{"correo-con-envios", "correo.html", pageData{Page: ui.Page{Tab: "correo"}, Mails: mails, Accounts: accts, Shipments: shipments}},
+		{"envios", "envios.html", pageData{Page: ui.Page{Tab: "correo", Flash: "Envío quitado de la lista."}, Shipments: shipments}},
+		{"envios-entregados", "envios.html", pageData{Page: ui.Page{Tab: "correo"}, Shipments: shipments[2:], Delivered: true}},
+		{"envios-vacia", "envios.html", pageData{Page: ui.Page{Tab: "correo"}}},
+		{"mensaje", "mensaje.html", pageData{Page: ui.Page{Tab: "correo", Flash: "Borrador guardado en tu correo. No se ha enviado."}, Mail: msg}},
+		{"mensaje-vacio", "mensaje.html", pageData{Page: ui.Page{Tab: "correo"}, Mail: message{ID: 104, FromAddr: "x@example.com", Date: now}}},
+		{"correo-categorias", "correo.html", pageData{Page: ui.Page{Tab: "correo"}, Accounts: accts, Category: catImportant,
 			Counts: map[string]int{catPersonal: 3, catImportant: 1, catNotice: 7, catBulk: 12},
 			Mails: []message{{ID: 105, FromName: "Google", FromAddr: "no-reply@accounts.google.com", Subject: "Alerta de seguridad", Date: now,
 				Category: catImportant, Reason: "seguridad", Account: "ana@gmail.com"}}}},
-		{"mensaje-comercial", "mensaje.html", pageData{Tab: "correo", Mail: message{ID: 106, FromAddr: "ofertas@tienda.es", Subject: "Rebajas",
+		{"mensaje-comercial", "mensaje.html", pageData{Page: ui.Page{Tab: "correo"}, Mail: message{ID: 106, FromAddr: "ofertas@tienda.es", Subject: "Rebajas",
 			Date: now, Category: catBulk, Body: "Solo hoy."}}},
-		{"rutinas", "rutinas.html", pageData{Tab: "agenda", From: ymd(0), Flash: "Rutina creada.", Tasks: []entry{{ID: 30, Kind: "evento",
+		{"rutinas", "rutinas.html", pageData{Page: ui.Page{Tab: "agenda", Flash: "Rutina creada."}, From: ymd(0), Tasks: []entry{{ID: 30, Kind: "evento",
 			Title: "Trabajo", Routine: true, Start: at(0, 9, 0), End: at(0, 17, 0), Repeat: "cada semana (lunes, martes, miércoles, jueves, viernes)",
 			Location: "Oficina"}}}},
-		{"rutinas-vacia", "rutinas.html", pageData{Tab: "agenda", From: ymd(0), Error: "faltan los días de la semana"}},
-		{"agenda-con-rutina", "agenda.html", pageData{Tab: "agenda", From: ymd(0), Days: []dayView{{Date: ymd(0), Label: "hoy", Today: true,
+		{"rutinas-vacia", "rutinas.html", pageData{Page: ui.Page{Tab: "agenda", Error: app.Bad("faltan los días de la semana")}, From: ymd(0)}},
+		{"agenda-con-rutina", "agenda.html", pageData{Page: ui.Page{Tab: "agenda"}, From: ymd(0), Days: []dayView{{Date: ymd(0), Label: "hoy", Today: true,
 			Items: []entry{{ID: 30, Kind: "evento", Title: "Trabajo", Routine: true, Start: at(0, 9, 0), End: at(0, 17, 0)}, dentist}}}}},
 		{"ajustes", "ajustes.html", settings},
 		{"ajustes-sin-cuentas", "ajustes.html", with(settings, func(d *pageData) { d.Accounts = nil; d.Prefs.DefaultMin = 45 })},
@@ -148,21 +172,17 @@ func TestRenderPages(t *testing.T) {
 			d.Flow = &deviceFlow{Done: true, Address: "olga@outlook.es", Expires: now}
 		})},
 	}
+}
 
-	dir := os.Getenv("AGENDA_PREVIEW_DIR")
-	base := "/agenda"
-	if dir != "" {
-		base = "."
-	}
+func TestRenderPages(t *testing.T) {
+	w, cases := samplePages(t)
 	for _, p := range cases {
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base, d.Today = "v0.0.0-test", base, ymd(0)
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
+			rec := p.get(w)
+			out := rec.Body.String()
+			if rec.Code != 200 {
+				t.Fatalf("%s: %d", p.tmpl, rec.Code)
 			}
-			out := buf.String()
 			for _, bad := range []string{"ZgotmplZ", "stub ", "<no value>", "style=", "<script"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
@@ -171,31 +191,43 @@ func TestRenderPages(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir != "" {
-				if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		err := fs.WalkDir(static, ".", func(path string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() {
-				return err
-			}
-			b, err := fs.ReadFile(static, path)
-			if err != nil {
-				return err
-			}
-			dst := filepath.Join(dir, "static", filepath.FromSlash(path))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(dst, b, 0o644)
-		})
-		if err != nil {
-			t.Fatal(err)
+}
+
+// Un correo lo escribe cualquiera: se enseña como texto, y la página no deja cargar ni
+// ejecutar nada que no sea de la app.
+func TestMailIsText(t *testing.T) {
+	w, _ := samplePages(t)
+	const evil = `<img src="https://example.com/x.png"><script>alert(1)</script><style>*{}</style><form action="https://example.com">`
+	rec := samplePage{tmpl: "mensaje.html", data: pageData{Page: ui.Page{Tab: "correo"}, Mail: message{ID: 1, FromName: evil, FromAddr: "x@example.com",
+		Subject: evil, To: evil, Attachments: []string{evil}, Body: evil}}}.get(w)
+	for _, bad := range []string{`src="https://example.com`, "<script", "<style", `action="https://example.com`} {
+		if strings.Contains(rec.Body.String(), bad) {
+			t.Errorf("deja pasar %s", bad)
 		}
 	}
+	policy := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "style-src 'self'", "img-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'"} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("a la CSP le falta %s: %s", want, policy)
+		}
+	}
+	for _, bad := range []string{"unsafe", "http:", "https:", "data:", "*", "script-src", "connect-src"} {
+		if strings.Contains(policy, bad) {
+			t.Errorf("la CSP lleva %s: %s", bad, policy)
+		}
+	}
+}
+
+// TestSee enseña la app en un navegador (apptest.See), vacía, y en /ver/<caso>, las
+// páginas de ejemplo.
+func TestSee(t *testing.T) {
+	svc := newTestService(t)
+	mux := webMux(t, svc, newDAV(svc.store, svc.log))
+	w, cases := samplePages(t)
+	for _, p := range cases {
+		mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, p.get(w).Body.String()) })
+	}
+	apptest.See(t, "/agenda", "Olga", mux)
 }

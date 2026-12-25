@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -15,6 +13,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"homeserver/platform/apptest"
 	"homeserver/platform/db"
 	"homeserver/platform/dbtest"
 	sealpkg "homeserver/platform/seal"
@@ -245,7 +244,7 @@ func TestShipmentsStoredSealedAndJoined(t *testing.T) {
 		t.Fatalf("correo contado dos veces: %+v", l[0])
 	}
 
-	noPlain(t, svc.store.db, "shipments", "Zalando", "Amazon", "SEUR", "Correos", "InPost", "Shein", "PQ4C9H0712345670128001K",
+	apptest.NoPlain(t, svc.store.db, "shipments", "Zalando", "Amazon", "SEUR", "Correos", "InPost", "Shein", "PQ4C9H0712345670128001K",
 		"08765432109", "405-1234567", "520113014230722029585646", "correos.es", "progress-tracker", "Auriculares")
 
 	// Cada uno ve los suyos: el mismo número en otra cuenta es otro envío.
@@ -313,19 +312,6 @@ func TestShipmentsSummaryAndTools(t *testing.T) {
 		t.Fatalf("el lunes: %q", lines)
 	}
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "agenda", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	connect := func(user string) *mcp.ClientSession {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { sess.Close() })
-		return sess
-	}
 	call := func(sess *mcp.ClientSession, name string, args map[string]any) (map[string]any, bool) {
 		t.Helper()
 		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
@@ -337,7 +323,7 @@ func TestShipmentsSummaryAndTools(t *testing.T) {
 		json.Unmarshal(b, &out)
 		return out, res.IsError
 	}
-	ana := connect("ana")
+	ana := toolSession(t, svc, "ana")
 	out, isErr := call(ana, "envios_ver", nil)
 	list, _ := out["envios"].([]any)
 	if isErr || len(list) != 4 {
@@ -357,7 +343,7 @@ func TestShipmentsSummaryAndTools(t *testing.T) {
 		t.Fatalf("con los entregados: %v", out)
 	}
 	id := first["id"]
-	if out, isErr := call(connect("luis"), "envios_borrar", map[string]any{"id": id}); !isErr {
+	if out, isErr := call(toolSession(t, svc, "luis"), "envios_borrar", map[string]any{"id": id}); !isErr {
 		t.Fatalf("luis borra un envío de ana: %v", out)
 	}
 	if out, isErr := call(ana, "envios_borrar", map[string]any{"id": id}); isErr || out["tienda"] != "PcComponentes" {
@@ -366,20 +352,12 @@ func TestShipmentsSummaryAndTools(t *testing.T) {
 	if out, _ := call(ana, "envios_ver", nil); len(out["envios"].([]any)) != 3 {
 		t.Fatalf("tras borrar: %v", out)
 	}
-	if out, _ := call(connect("luis"), "envios_ver", nil); len(out["envios"].([]any)) != 0 {
+	if out, _ := call(toolSession(t, svc, "luis"), "envios_ver", nil); len(out["envios"].([]any)) != 0 {
 		t.Fatalf("luis ve envíos ajenos: %v", out)
 	}
 }
 
 // asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("X-Auth-User", u.user)
-	return http.DefaultTransport.RoundTrip(r)
-}
-
 // Al sincronizar se detectan los envíos, con el enlace del HTML (que el
 // texto guardado pierde).
 func TestSyncDetectsShipments(t *testing.T) {
@@ -467,7 +445,7 @@ func TestBackfillShipments(t *testing.T) {
 	if l[0].Merchant != "Amazon" || l[0].Status != stOut || len(l[0].Messages) != 3 || l[1].Merchant != "Decathlon" || l[1].Status != stProblem {
 		t.Fatalf("envíos: %+v", l)
 	}
-	noPlain(t, pool, "shipments", "Decathlon", "Amazon", "61234567890")
+	apptest.NoPlain(t, pool, "shipments", "Decathlon", "Amazon", "61234567890")
 }
 
 func TestTrustedLink(t *testing.T) {

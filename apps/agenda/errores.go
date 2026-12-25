@@ -12,6 +12,10 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"homeserver/platform/app"
+	"homeserver/platform/netguard"
 )
 
 // Errores: a la persona le llega un texto escrito para ella, nunca el de la
@@ -61,6 +65,23 @@ func explain(log *slog.Logger, what string, err error) string {
 	return publicError(err)
 }
 
+// addTool registra una tool. Es app.AddTool con los errores de aquí: el texto escrito
+// para la persona pasa tal cual y del resto solo llega al log el tipo de fallo, porque
+// el texto de un error de la agenda puede llevar una dirección o un asunto.
+func addTool[In, Out any](env *app.Env, t *mcp.Tool, h func(ctx context.Context, who app.Identity, in In) (Out, error)) {
+	app.AddTool(env, t, func(ctx context.Context, who app.Identity, in In) (Out, error) {
+		out, err := h(ctx, who, in)
+		var ue *userError
+		switch {
+		case errors.As(err, &ue):
+			err = app.Bad(explain(env.Log, "tool "+t.Name, err))
+		case err != nil:
+			err = errors.New(errKind(err))
+		}
+		return out, err
+	})
+}
+
 // statusError es la respuesta de otra app del servidor cuando no es un 200.
 type statusError struct {
 	app  string
@@ -108,7 +129,7 @@ func errKind(err error) string {
 		return ue.format + " (" + errKind(ue.cause) + ")"
 	}
 	switch {
-	case errors.Is(err, errLocalAddr):
+	case errors.Is(err, netguard.ErrBlocked):
 		return "dirección de la red local"
 	case errors.As(err, &pg):
 		return "base de datos: SQLSTATE " + codeOnly(pg.Code)

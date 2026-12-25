@@ -3,8 +3,6 @@ package agenda
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -58,16 +56,7 @@ func TestMailSearchWholeWords(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
 	shipmentsSetup(t, svc, "ana", sampleMail{"Luis", "luis@example.com", "Mudanza", strings.Repeat("a", 290) + " 600 000 000"})
-	server := mcp.NewServer(&mcp.Implementation{Name: "agenda", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{"ana"}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
+	sess := toolSession(t, svc, "ana")
 	res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "correo_buscar", Arguments: map[string]any{"texto": "mudanza", "categorias": []string{catPersonal, catImportant, "notificacion", "comercial"}}})
 	if err != nil || res.IsError {
 		t.Fatalf("correo_buscar: %v %+v", err, res)

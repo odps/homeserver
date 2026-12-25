@@ -46,7 +46,7 @@ func setup(env *app.Env) error {
 		geo: geo.New(), looked: make(chan struct{}, 1)}
 	env.Go("avisos", svc.run)
 	env.Go("correo", svc.runMail)
-	(&web{svc: svc, dav: newDAV(st, env.Log)}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	addTools(env, svc)
+	_, err = newWeb(env, svc, newDAV(st, env.Log))
+	return err
 }

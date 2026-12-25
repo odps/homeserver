@@ -7,18 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io/fs"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/emersion/go-ical"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor, sin JavaScript: la agenda, las
@@ -28,31 +28,10 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"ago":      ago,
-		"catName":  categoryName,
-		"cats":     func() []string { return allCategories },
-		"hm":       func(t *time.Time) string { return t.In(madrid).Format("15:04") },
-		"clock":    func(t time.Time) string { return t.In(madrid).Format("15:04") },
-		"day":      func(t time.Time) string { return dayLabel(t) },
-		"longDate": longDate,
-		"join":     strings.Join,
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /agenda detrás de la pasarela
-	Name    string // nombre visible de la persona
+	ui.Page        // Tab: agenda, tareas, contactos, correo, ajustes
 	User    string // usuario (para la conexión del móvil)
-	Tab     string // agenda, tareas, contactos, correo, ajustes
-	Flash   string
-	Error   string
-	Refresh int // segundos: recarga sola (conexión de Outlook en curso)
 
 	// Agenda
 	Days       []dayView
@@ -145,81 +124,102 @@ func ago(t time.Time) string {
 	case d < 24*time.Hour:
 		return fmt.Sprintf("hace %d h", int(d.Hours()))
 	case d < 6*24*time.Hour:
-		return shortDays[t.In(madrid).Weekday()] + " " + t.In(madrid).Format("15:04")
+		return fmtes.WeekdayShort(t.In(madrid)) + " " + t.In(madrid).Format("15:04")
 	}
 	return t.In(madrid).Format("02/01/06")
 }
 
 type web struct {
+	*httpx.Site
 	svc *service
 	dav *davServer
 }
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.Handle("/dav/", w.dav)
-	mux.HandleFunc("POST /interno/entreno/rutinas", w.gymSyncPost)
-	mux.HandleFunc("POST /interno/papeles/vencimientos", w.deadlinesPost)
-	mux.HandleFunc("GET /{$}", w.user(w.home))
-	mux.HandleFunc("GET /evento/nuevo", w.user(w.newEntry))
-	mux.HandleFunc("POST /evento", w.user(w.createEntry))
-	mux.HandleFunc("GET /evento/{id}", w.user(w.editEntry))
-	mux.HandleFunc("POST /evento/{id}", w.user(w.saveEntry))
-	mux.HandleFunc("POST /evento/{id}/borrar", w.user(w.deleteEntry))
-	mux.HandleFunc("GET /tareas", w.user(w.tasksPage))
-	mux.HandleFunc("GET /rutinas", w.user(w.routinesPage))
-	mux.HandleFunc("POST /rutinas", w.user(w.createRoutine))
-	mux.HandleFunc("POST /tareas/{id}/hecha", w.user(w.toggleTask))
-	mux.HandleFunc("GET /contactos", w.user(w.contactsPage))
-	mux.HandleFunc("GET /contactos/nuevo", w.user(w.newContact))
-	mux.HandleFunc("POST /contactos", w.user(w.saveContact))
-	mux.HandleFunc("GET /contactos/{id}", w.user(w.contactPage))
-	mux.HandleFunc("POST /contactos/{id}", w.user(w.saveContact))
-	mux.HandleFunc("POST /contactos/{id}/borrar", w.user(w.deleteContact))
-	mux.HandleFunc("GET /correo", w.user(w.mailPage))
-	mux.HandleFunc("GET /correo/{id}", w.user(w.mailMessage))
-	mux.HandleFunc("POST /correo/{id}/borrador", w.user(w.mailDraft))
-	mux.HandleFunc("POST /correo/{id}/remitente", w.user(w.mailSender))
-	mux.HandleFunc("POST /ajustes/correo", w.user(w.saveMailRules))
-	mux.HandleFunc("POST /correo/sincronizar", w.user(w.mailSync))
-	mux.HandleFunc("GET /envios", w.user(w.shipmentsPage))
-	mux.HandleFunc("POST /envios/{id}/quitar", w.user(w.hideShipment))
-	mux.HandleFunc("GET /ajustes", w.user(w.settings))
-	mux.HandleFunc("POST /ajustes", w.user(w.savePrefs))
-	mux.HandleFunc("POST /cuentas", w.user(w.addAccount))
-	mux.HandleFunc("POST /cuentas/outlook", w.user(w.startOutlook))
-	mux.HandleFunc("POST /cuentas/{id}/borrar", w.user(w.deleteAccount))
-	mux.HandleFunc("POST /api/avisos", w.user(w.notices)) // los da por entregados: con GET, 405
-	mux.HandleFunc("GET /api/resumen/texto", w.user(w.summaryText))
+// Las pestañas, con el interior de su icono, y el título de sus páginas.
+var tabs = []ui.Tab{
+	{Key: "agenda", Label: "Agenda", Path: "/", Icon: `<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`},
+	{Key: "tareas", Label: "Tareas", Path: "/tareas", Icon: `<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/>`},
+	{Key: "contactos", Label: "Contactos", Path: "/contactos", Icon: `<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>`},
+	{Key: "correo", Label: "Correo", Path: "/correo", Icon: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7 8.2 6 8.2-6"/>`},
+	{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>`},
 }
 
-// user exige la identidad que pone la pasarela.
+func newWeb(env *app.Env, svc *service, dav *davServer) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title: "Agenda", Accent: ui.Accent{Light: "#ad411d", Dark: "#fb7a3c"}, Tabs: tabs,
+		Foot: "Tu agenda, tus contactos y tu correo, en tu servidor. El asistente solo deja borradores: nunca envía nada.",
+		Web:  webFS, Flashes: flashes, ShellOnly: true,
+		Funcs: template.FuncMap{
+			"ago":      ago,
+			"catName":  categoryName,
+			"cats":     func() []string { return allCategories },
+			"hm":       func(t *time.Time) string { return t.In(madrid).Format("15:04") },
+			"clock":    func(t time.Time) string { return t.In(madrid).Format("15:04") },
+			"day":      func(t time.Time) string { return dayLabel(t) },
+			"longDate": longDate,
+			"join":     strings.Join,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &web{site, svc, dav}
+	env.Mux.Handle("/dav/", dav) // fuera de Site: sus errores son del protocolo, no páginas
+	w.HandleFunc("POST /interno/entreno/rutinas", w.gymSyncPost)
+	w.HandleFunc("POST /interno/papeles/vencimientos", w.deadlinesPost)
+	w.HandleFunc("GET /{$}", w.user(w.home))
+	w.HandleFunc("GET /evento/nuevo", w.user(w.newEntry))
+	w.HandleFunc("POST /evento", w.user(w.createEntry))
+	w.HandleFunc("GET /evento/{id}", w.user(w.editEntry))
+	w.HandleFunc("POST /evento/{id}", w.user(w.saveEntry))
+	w.HandleFunc("POST /evento/{id}/borrar", w.user(w.deleteEntry))
+	w.HandleFunc("GET /tareas", w.user(w.tasksPage))
+	w.HandleFunc("GET /rutinas", w.user(w.routinesPage))
+	w.HandleFunc("POST /rutinas", w.user(w.createRoutine))
+	w.HandleFunc("POST /tareas/{id}/hecha", w.user(w.toggleTask))
+	w.HandleFunc("GET /contactos", w.user(w.contactsPage))
+	w.HandleFunc("GET /contactos/nuevo", w.user(w.newContact))
+	w.HandleFunc("POST /contactos", w.user(w.saveContact))
+	w.HandleFunc("GET /contactos/{id}", w.user(w.contactPage))
+	w.HandleFunc("POST /contactos/{id}", w.user(w.saveContact))
+	w.HandleFunc("POST /contactos/{id}/borrar", w.user(w.deleteContact))
+	w.HandleFunc("GET /correo", w.user(w.mailPage))
+	w.HandleFunc("GET /correo/{id}", w.user(w.mailMessage))
+	w.HandleFunc("POST /correo/{id}/borrador", w.user(w.mailDraft))
+	w.HandleFunc("POST /correo/{id}/remitente", w.user(w.mailSender))
+	w.HandleFunc("POST /ajustes/correo", w.user(w.saveMailRules))
+	w.HandleFunc("POST /correo/sincronizar", w.user(w.mailSync))
+	w.HandleFunc("GET /envios", w.user(w.shipmentsPage))
+	w.HandleFunc("POST /envios/{id}/quitar", w.user(w.hideShipment))
+	w.HandleFunc("GET /ajustes", w.user(w.settings))
+	w.HandleFunc("POST /ajustes", w.user(w.savePrefs))
+	w.HandleFunc("POST /cuentas", w.user(w.addAccount))
+	w.HandleFunc("POST /cuentas/outlook", w.user(w.startOutlook))
+	w.HandleFunc("POST /cuentas/{id}/borrar", w.user(w.deleteAccount))
+	w.HandleFunc("POST /api/avisos", w.user(w.notices)) // los da por entregados: con GET, 405
+	w.HandleFunc("GET /api/resumen/texto", w.user(w.summaryText))
+	return w, nil
+}
+
+// user exige la identidad que pone la pasarela y da de alta la cuenta la primera vez.
 func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
+	return w.User(func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		if err := w.svc.store.ensureUser(r.Context(), who.User); err != nil {
 			w.fail(rw, "dar de alta la cuenta", err)
 			return
 		}
 		h(rw, r, who)
-	}
+	})
 }
 
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
 	d.Today = time.Now().In(madrid).Format("2006-01-02")
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
+	for _, t := range tabs[1:] { // en la primera, el título es el de la app
+		if t.Key == d.Tab {
+			d.Title = t.Label
+		}
+	}
+	if err := w.Render(rw, r, name, &d); err != nil {
 		w.fail(rw, "pintar la página", err)
 	}
 }
@@ -232,29 +232,14 @@ var flashes = map[string]string{
 	"envio": "Envío quitado de la lista.",
 }
 
-func flash(r *http.Request) string { return flashes[r.URL.Query().Get("ok")] }
-
-// back vuelve a una página de la app con un aviso.
-func back(rw http.ResponseWriter, r *http.Request, to, ok string) {
-	sep := "?"
-	if strings.Contains(to, "?") {
-		sep = "&"
-	}
-	http.Redirect(rw, r, to+sep+"ok="+ok, http.StatusSeeOther)
-}
-
-func pathID(r *http.Request) int64 {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	return id
-}
-
-// explain es el texto de un error para la persona; lo interno queda en el log,
+// explain es lo que se le dice a la persona de un error; lo interno queda en el log,
 // sin sus datos.
-func (w *web) explain(what string, err error) string { return explain(w.svc.log, what, err) }
+func (w *web) explain(what string, err error) error { return app.Bad(explain(w.svc.log, what, err)) }
 
-// fail responde a un error interno.
+// fail responde a un error interno. No es el Fail de Site, que apunta el texto del
+// error: aquí puede llevar una dirección o un asunto (errores.go).
 func (w *web) fail(rw http.ResponseWriter, what string, err error) {
-	http.Error(rw, w.explain(what, err), http.StatusInternalServerError)
+	http.Error(rw, w.explain(what, err).Error(), http.StatusInternalServerError)
 }
 
 func notFound(err error) bool { return errors.Is(err, errNotFound) }
@@ -268,7 +253,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		from = t
 	}
 	to := from.AddDate(0, 0, 14)
-	data := pageData{Name: who.Name, Tab: "agenda", Flash: flash(r), From: from.Format("2006-01-02"),
+	data := pageData{Page: ui.Page{Tab: "agenda"}, From: from.Format("2006-01-02"),
 		Prev: from.AddDate(0, 0, -14).Format("2006-01-02"), Next: to.Format("2006-01-02")}
 	items, err := w.svc.agenda(ctx, who.User, from, to)
 	if err != nil {
@@ -312,13 +297,13 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	w.render(rw, r, "agenda.html", data)
 }
 
-func (w *web) formPage(rw http.ResponseWriter, r *http.Request, who app.Identity, f formView, errMsg string) {
+func (w *web) formPage(rw http.ResponseWriter, r *http.Request, who app.Identity, f formView, errMsg error) {
 	cals, _ := w.svc.store.collections(r.Context(), who.User, "cal")
 	tab := "agenda"
 	if f.Kind == "tarea" {
 		tab = "tareas"
 	}
-	w.render(rw, r, "evento.html", pageData{Name: who.Name, Tab: tab, Form: f, Calendars: cals, Error: errMsg, Flash: flash(r)})
+	w.render(rw, r, "evento.html", pageData{Page: ui.Page{Tab: tab, Error: errMsg}, Form: f, Calendars: cals})
 }
 
 func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -337,7 +322,7 @@ func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity
 		}
 		f.Proposed = f.Date + " " + f.Start + "/" + f.EndDate + " " + f.End
 	}
-	w.formPage(rw, r, who, f, "")
+	w.formPage(rw, r, who, f, nil)
 }
 
 func formOf(e entry) formView {
@@ -379,16 +364,16 @@ func formOf(e entry) formView {
 }
 
 func (w *web) editEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	e, err := w.svc.entry(r.Context(), who.User, pathID(r))
+	e, err := w.svc.entry(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
 		w.fail(rw, "leer un evento", err)
 		return
 	}
-	w.formPage(rw, r, who, formOf(e), "")
+	w.formPage(rw, r, who, formOf(e), nil)
 }
 
 // readForm convierte el formulario en los datos de un evento o tarea nuevos.
@@ -547,16 +532,16 @@ func (w *web) createEntry(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	if e.Kind == "tarea" {
-		back(rw, r, "/tareas", "tarea")
+		httpx.Back(rw, r, "/tareas", "tarea")
 		return
 	}
-	back(rw, r, "/?desde="+dayStart(*e.Start).Format("2006-01-02"), "evento")
+	httpx.Back(rw, r, "/?desde="+dayStart(*e.Start).Format("2006-01-02"), "evento")
 }
 
 func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	cur, err := w.svc.entry(r.Context(), who.User, pathID(r))
+	cur, err := w.svc.entry(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
@@ -577,16 +562,16 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	if cur.Kind == "tarea" {
-		back(rw, r, "/tareas", "tarea")
+		httpx.Back(rw, r, "/tareas", "tarea")
 		return
 	}
-	back(rw, r, fmt.Sprintf("/evento/%d", cur.ID), "evento")
+	httpx.Back(rw, r, fmt.Sprintf("/evento/%d", cur.ID), "evento")
 }
 
 func (w *web) deleteEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	e, err := w.svc.remove(r.Context(), who.User, pathID(r))
+	e, err := w.svc.remove(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
@@ -594,15 +579,15 @@ func (w *web) deleteEntry(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	if e.Kind == "tarea" {
-		back(rw, r, "/tareas", "borrado")
+		httpx.Back(rw, r, "/tareas", "borrado")
 		return
 	}
-	back(rw, r, "/", "borrado")
+	httpx.Back(rw, r, "/", "borrado")
 }
 
 func (w *web) tasksPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	tasks, err := w.svc.tasks(r.Context(), who.User)
-	data := pageData{Name: who.Name, Tab: "tareas", Tasks: tasks, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "tareas"}, Tasks: tasks}
 	if err != nil {
 		data.Error = w.explain("leer las tareas", err)
 	}
@@ -610,14 +595,14 @@ func (w *web) tasksPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) routinesPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.routinesWith(rw, r, who, "")
+	w.routinesWith(rw, r, who, nil)
 }
 
-func (w *web) routinesWith(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg string) {
+func (w *web) routinesWith(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg error) {
 	list, err := w.svc.routines(r.Context(), who.User)
-	data := pageData{Name: who.Name, Tab: "agenda", Tasks: list, Flash: flash(r), Error: errMsg,
+	data := pageData{Page: ui.Page{Tab: "agenda", Error: errMsg}, Tasks: list,
 		From: time.Now().In(madrid).Format("2006-01-02")}
-	if err != nil && errMsg == "" {
+	if err != nil && errMsg == nil {
 		data.Error = w.explain("leer las rutinas", err)
 	}
 	w.render(rw, r, "rutinas.html", data)
@@ -634,19 +619,19 @@ func (w *web) createRoutine(rw http.ResponseWriter, r *http.Request, who app.Ide
 		in.Until = &t
 	}
 	if in.Title == "" {
-		w.routinesWith(rw, r, who, "Falta qué es.")
+		w.routinesWith(rw, r, who, app.Bad("Falta qué es."))
 		return
 	}
 	if _, err := w.svc.createRoutine(r.Context(), who.User, in); err != nil {
 		w.routinesWith(rw, r, who, w.explain("crear una rutina", err))
 		return
 	}
-	back(rw, r, "/rutinas", "rutina")
+	httpx.Back(rw, r, "/rutinas", "rutina")
 }
 
 func (w *web) toggleTask(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	done := r.FormValue("hecha") != "0"
-	if _, err := w.svc.update(r.Context(), who.User, pathID(r), eventInput{Done: &done}); err != nil && !notFound(err) {
+	if _, err := w.svc.update(r.Context(), who.User, httpx.ID(r), eventInput{Done: &done}); err != nil && !notFound(err) {
 		w.fail(rw, "marcar una tarea", err)
 		return
 	}
@@ -654,7 +639,7 @@ func (w *web) toggleTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if to != "/" {
 		to = "/tareas"
 	}
-	back(rw, r, to, "hecha")
+	httpx.Back(rw, r, to, "hecha")
 }
 
 // ---- Contactos ----
@@ -662,7 +647,7 @@ func (w *web) toggleTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 func (w *web) contactsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	list, err := w.svc.contacts(r.Context(), who.User, q, 500)
-	data := pageData{Name: who.Name, Tab: "contactos", Query: q, Contacts: list, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "contactos"}, Query: q, Contacts: list}
 	if err != nil {
 		data.Error = w.explain("leer los contactos", err)
 	}
@@ -670,16 +655,16 @@ func (w *web) contactsPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) newContact(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.render(rw, r, "contacto.html", pageData{Name: who.Name, Tab: "contactos"})
+	w.render(rw, r, "contacto.html", pageData{Page: ui.Page{Tab: "contactos"}})
 }
 
 func (w *web) contactPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	c, err := w.svc.contact(r.Context(), who.User, pathID(r))
+	c, err := w.svc.contact(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
-	data := pageData{Name: who.Name, Tab: "contactos", Contact: c, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "contactos"}, Contact: c}
 	if err != nil {
 		data.Error = w.explain("leer un contacto", err)
 	}
@@ -713,7 +698,7 @@ func (w *web) saveContact(rw http.ResponseWriter, r *http.Request, who app.Ident
 		v := r.FormValue(field)
 		*dst = &v
 	}
-	id := pathID(r)
+	id := httpx.ID(r)
 	c, err := w.svc.saveContact(r.Context(), who.User, id, in)
 	if err != nil {
 		cur := contact{ID: id, Name: *in.Name, Org: *in.Org, Role: *in.Role, Birthday: *in.Birthday, Notes: *in.Notes}
@@ -726,18 +711,18 @@ func (w *web) saveContact(rw http.ResponseWriter, r *http.Request, who app.Ident
 		for _, v := range in.Addresses {
 			cur.Addresses = append(cur.Addresses, labeled{Value: v})
 		}
-		w.render(rw, r, "contacto.html", pageData{Name: who.Name, Tab: "contactos", Contact: cur, Error: w.explain("guardar un contacto", err)})
+		w.render(rw, r, "contacto.html", pageData{Page: ui.Page{Tab: "contactos", Error: w.explain("guardar un contacto", err)}, Contact: cur})
 		return
 	}
-	back(rw, r, fmt.Sprintf("/contactos/%d", c.ID), "contacto")
+	httpx.Back(rw, r, fmt.Sprintf("/contactos/%d", c.ID), "contacto")
 }
 
 func (w *web) deleteContact(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if _, err := w.svc.removeContact(r.Context(), who.User, pathID(r)); err != nil && !notFound(err) {
+	if _, err := w.svc.removeContact(r.Context(), who.User, httpx.ID(r)); err != nil && !notFound(err) {
 		w.fail(rw, "borrar un contacto", err)
 		return
 	}
-	back(rw, r, "/contactos", "borrado")
+	httpx.Back(rw, r, "/contactos", "borrado")
 }
 
 // ---- Correo ----
@@ -757,8 +742,8 @@ func (w *web) mailPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	list, err := w.svc.store.searchMessages(r.Context(), who.User, mq)
 	accts, _ := w.accounts(r.Context(), who.User)
-	data := pageData{Name: who.Name, Tab: "correo", Query: q, UnreadOnly: unread, Category: cat, Counts: counts,
-		Mails: list, Accounts: accts, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "correo"}, Query: q, UnreadOnly: unread, Category: cat, Counts: counts,
+		Mails: list, Accounts: accts}
 	if err != nil {
 		data.Error = w.explain("leer el correo", err)
 	}
@@ -771,7 +756,7 @@ func (w *web) mailPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) shipmentsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	all := r.URL.Query().Get("entregados") != ""
 	list, err := w.svc.shipments(r.Context(), who.User, all)
-	data := pageData{Name: who.Name, Tab: "correo", Shipments: list, Delivered: all, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "correo"}, Shipments: list, Delivered: all}
 	if err != nil {
 		data.Error = w.explain("leer los envíos", err)
 	}
@@ -779,20 +764,20 @@ func (w *web) shipmentsPage(rw http.ResponseWriter, r *http.Request, who app.Ide
 }
 
 func (w *web) hideShipment(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if _, err := w.svc.hideShipment(r.Context(), who.User, pathID(r)); err != nil && !notFound(err) {
+	if _, err := w.svc.hideShipment(r.Context(), who.User, httpx.ID(r)); err != nil && !notFound(err) {
 		w.fail(rw, "quitar un envío", err)
 		return
 	}
-	back(rw, r, "/envios", "envio")
+	httpx.Back(rw, r, "/envios", "envio")
 }
 
 func (w *web) mailMessage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	m, err := w.svc.store.messageByID(r.Context(), who.User, pathID(r))
+	m, err := w.svc.store.messageByID(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
-	data := pageData{Name: who.Name, Tab: "correo", Mail: m, Flash: flash(r)}
+	data := pageData{Page: ui.Page{Tab: "correo"}, Mail: m}
 	if err != nil {
 		data.Error = w.explain("leer un correo", err)
 	}
@@ -802,9 +787,9 @@ func (w *web) mailMessage(rw http.ResponseWriter, r *http.Request, who app.Ident
 // mailSender fija el remitente de un correo como importante o a ignorar (o lo
 // quita de ambas listas).
 func (w *web) mailSender(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	m, err := w.svc.store.messageByID(r.Context(), who.User, pathID(r))
+	m, err := w.svc.store.messageByID(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
 	if err == nil {
@@ -814,7 +799,7 @@ func (w *web) mailSender(rw http.ResponseWriter, r *http.Request, who app.Identi
 		w.fail(rw, "clasificar un remitente", err)
 		return
 	}
-	back(rw, r, fmt.Sprintf("/correo/%d", m.ID), "clasificacion")
+	httpx.Back(rw, r, fmt.Sprintf("/correo/%d", m.ID), "clasificacion")
 }
 
 func (w *web) saveMailRules(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -822,7 +807,7 @@ func (w *web) saveMailRules(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.settingsPage(rw, r, who, w.explain("guardar la clasificación", err))
 		return
 	}
-	back(rw, r, "/ajustes#clasificacion", "clasificacion")
+	httpx.Back(rw, r, "/ajustes#clasificacion", "clasificacion")
 }
 
 func senderList(s string) []string {
@@ -838,9 +823,9 @@ func senderList(s string) []string {
 func (w *web) mailDraft(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	m, err := w.svc.store.messageByID(ctx, who.User, pathID(r))
+	m, err := w.svc.store.messageByID(ctx, who.User, httpx.ID(r))
 	if notFound(err) {
-		http.NotFound(rw, r)
+		w.NotFound(rw, r)
 		return
 	}
 	if err == nil {
@@ -859,10 +844,10 @@ func (w *web) mailDraft(rw http.ResponseWriter, r *http.Request, who app.Identit
 		}
 	}
 	if err != nil {
-		w.render(rw, r, "mensaje.html", pageData{Name: who.Name, Tab: "correo", Mail: m, Query: r.FormValue("texto"), Error: w.explain("guardar un borrador", err)})
+		w.render(rw, r, "mensaje.html", pageData{Page: ui.Page{Tab: "correo", Error: w.explain("guardar un borrador", err)}, Mail: m, Query: r.FormValue("texto")})
 		return
 	}
-	back(rw, r, fmt.Sprintf("/correo/%d", m.ID), "borrador")
+	httpx.Back(rw, r, fmt.Sprintf("/correo/%d", m.ID), "borrador")
 }
 
 func (w *web) mailSync(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -871,19 +856,19 @@ func (w *web) mailSync(rw http.ResponseWriter, r *http.Request, who app.Identity
 	list, err := w.svc.store.accounts(ctx, who.User)
 	var errs []string
 	if err != nil {
-		errs = append(errs, w.explain("leer las cuentas de correo", err))
+		errs = append(errs, w.explain("leer las cuentas de correo", err).Error())
 	}
 	for _, a := range list {
 		if _, err := w.svc.mail.syncAccount(ctx, a); err != nil {
-			errs = append(errs, a.Address+": "+w.explain("sincronizar el correo", err))
+			errs = append(errs, a.Address+": "+w.explain("sincronizar el correo", err).Error())
 		}
 	}
 	if len(errs) > 0 {
 		accts, _ := w.accounts(ctx, who.User)
-		w.render(rw, r, "correo.html", pageData{Name: who.Name, Tab: "correo", Accounts: accts, Error: strings.Join(errs, " · ")})
+		w.render(rw, r, "correo.html", pageData{Page: ui.Page{Tab: "correo", Error: app.Bad(strings.Join(errs, " · "))}, Accounts: accts})
 		return
 	}
-	back(rw, r, "/correo", "sincronizado")
+	httpx.Back(rw, r, "/correo", "sincronizado")
 }
 
 // ---- Ajustes ----
@@ -913,14 +898,14 @@ func davURL(r *http.Request) string {
 	if host == "" {
 		host = r.Host
 	}
-	return proto + "://" + host + base(r) + "/dav/"
+	return proto + "://" + host + httpx.Base(r) + "/dav/"
 }
 
-func (w *web) settingsPage(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg string) {
+func (w *web) settingsPage(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg error) {
 	p, err := w.svc.store.prefs(r.Context(), who.User)
 	accts, err2 := w.accounts(r.Context(), who.User)
-	data := pageData{Name: who.Name, User: who.User, Tab: "ajustes", Prefs: p, Extras: w.svc.extraViews(p), Accounts: accts, DAVURL: davURL(r), Flash: flash(r), Error: errMsg}
-	if err := errors.Join(err, err2); err != nil && errMsg == "" {
+	data := pageData{Page: ui.Page{Tab: "ajustes", Error: errMsg}, User: who.User, Prefs: p, Extras: w.svc.extraViews(p), Accounts: accts, DAVURL: davURL(r)}
+	if err := errors.Join(err, err2); err != nil && errMsg == nil {
 		data.Error = w.explain("leer los ajustes", err)
 	}
 	if f, ok := w.svc.mail.flow(who.User); ok && time.Now().Before(f.Expires.Add(10*time.Minute)) {
@@ -933,7 +918,7 @@ func (w *web) settingsPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) settings(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.settingsPage(rw, r, who, "")
+	w.settingsPage(rw, r, who, nil)
 }
 
 func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -951,7 +936,7 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	if at := r.FormValue("resumen_hora"); at != "" {
 		if _, err := time.Parse("15:04", at); err != nil {
-			w.settingsPage(rw, r, who, "Hora del resumen no válida.")
+			w.settingsPage(rw, r, who, app.Bad("Hora del resumen no válida."))
 			return
 		}
 		p.SummaryAt = at
@@ -965,7 +950,7 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.settingsPage(rw, r, who, w.explain("guardar los ajustes", err))
 		return
 	}
-	back(rw, r, "/ajustes", "ajustes")
+	httpx.Back(rw, r, "/ajustes", "ajustes")
 }
 
 func (w *web) addAccount(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -984,7 +969,7 @@ func (w *web) addAccount(rw http.ResponseWriter, r *http.Request, who app.Identi
 		}
 	}
 	if !strings.Contains(address, "@") || password == "" || a.Host == "" {
-		w.settingsPage(rw, r, who, "Faltan la dirección, la contraseña de aplicación o el servidor.")
+		w.settingsPage(rw, r, who, app.Bad("Faltan la dirección, la contraseña de aplicación o el servidor."))
 		return
 	}
 	a.Secret = w.svc.mail.seal.seal(password)
@@ -999,7 +984,7 @@ func (w *web) addAccount(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	a.ID = id
 	w.svc.once("primera lectura del correo", func(ctx context.Context) { w.svc.mail.syncAccount(ctx, a) })
-	back(rw, r, "/ajustes", "cuenta")
+	httpx.Back(rw, r, "/ajustes", "cuenta")
 }
 
 func (w *web) startOutlook(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -1020,12 +1005,12 @@ func (w *web) startOutlook(rw http.ResponseWriter, r *http.Request, who app.Iden
 }
 
 func (w *web) deleteAccount(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	if err := w.svc.store.deleteAccount(r.Context(), who.User, pathID(r)); err != nil {
+	if err := w.svc.store.deleteAccount(r.Context(), who.User, httpx.ID(r)); err != nil {
 		w.settingsPage(rw, r, who, w.explain("quitar una cuenta de correo", err))
 		return
 	}
-	w.svc.mail.forget(pathID(r))
-	back(rw, r, "/ajustes", "borrado")
+	w.svc.mail.forget(httpx.ID(r))
+	httpx.Back(rw, r, "/ajustes", "borrado")
 }
 
 // ---- Para la pasarela ----

@@ -2,6 +2,7 @@ package agenda
 
 import (
 	"math"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,11 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"homeserver/platform/ui"
 )
 
-// Lo que comparten las apps de formularios que aún lo llevan copiado (las que no están en
-// platform/ui; al pasar una, se quita de la lista): el menú de cuenta, los colores y las
-// pestañas. Está aquí por ser la primera de la lista; lee los ficheros de todas.
+// Lo que comparten las apps de formularios que aún llevan su hoja de estilos y no la común
+// (ui.App.ShellOnly; al quitárselo a una, se quita de la lista): los colores, los campos y
+// las pestañas. De la carcasa ya responden los tests de platform/ui. Está aquí por ser la
+// primera de la lista; lee los ficheros de todas.
 
 var familia = []string{"agenda", "cartera", "casa", "coche", "compra", "entreno", "habitos", "leer", "noticias", "papeles", "series"}
 
@@ -26,50 +31,28 @@ func ficheroWeb(t *testing.T, app, name string) string {
 	return string(b)
 }
 
-// bloqueCuenta devuelve lo que hay entre las marcas cuenta:inicio y cuenta:fin.
-func bloqueCuenta(t *testing.T, app, text string) string {
-	t.Helper()
-	_, rest, ok1 := strings.Cut(text, "cuenta:inicio")
-	block, _, ok2 := strings.Cut(rest, "cuenta:fin")
-	if !ok1 || !ok2 {
-		t.Fatalf("%s: falta el bloque del menú de cuenta", app)
-	}
-	return block
-}
+var acento = regexp.MustCompile(`ui\.Accent\{(?:Light: )?"(#[0-9a-f]{6})", (?:Dark: )?"(#[0-9a-f]{6})"\}`)
 
-func TestMenuDeCuenta(t *testing.T) {
-	var html, css string
-	for _, a := range familia {
-		layout := ficheroWeb(t, a, "layout.html")
-		h, c := bloqueCuenta(t, a, layout), bloqueCuenta(t, a, ficheroWeb(t, a, "static/app.css"))
-		if html == "" {
-			html, css = h, c
-		}
-		if h != html || c != css {
-			t.Errorf("%s: su menú de cuenta no es igual que el de %s", a, familia[0])
-		}
-		if head, _, _ := strings.Cut(layout, "</header>"); !strings.Contains(head, "cuenta:fin") {
-			t.Errorf("%s: el menú de cuenta no está en la cabecera", a)
-		}
-		// Con no-referrer el navegador manda «Origin: null» en los formularios y
-		// la pasarela (sameSite) los rechaza todos con un 403, también «Salir».
-		// Ni en el <meta> ni en la cabecera Referrer-Policy.
-		if strings.Contains(layout, `"no-referrer"`) || strings.Contains(ficheroWeb(t, a, "../web.go"), `"no-referrer"`) {
-			t.Errorf("%s: con no-referrer la pasarela rechaza sus formularios", a)
-		}
+// hoja es la hoja de estilos que llega al navegador: los colores comunes con el acento de la
+// app, la carcasa y, detrás, lo suyo.
+func hoja(t *testing.T, app string) string {
+	t.Helper()
+	css := ficheroWeb(t, app, "static/app.css")
+	m := acento.FindStringSubmatch(ficheroWeb(t, app, "../web.go"))
+	if m == nil {
+		t.Fatalf("%s: no se encuentra su acento en web.go", app)
 	}
-	// Las rutas son de la pasarela (internal/gateway/appauth.go); salir es un POST.
-	for _, want := range []string{`<details class="cuenta">`, `<summary aria-label="Cuenta`, `href="{{.Base}}/_cuenta"`,
-		`<form method="post" action="{{.Base}}/_logout">`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("al menú de cuenta le falta %s", want)
-		}
+	kit, err := ui.New(ui.App{Title: app, Accent: ui.Accent{Light: m[1], Dark: m[2]}, ShellOnly: true, Web: fstest.MapFS{
+		"web/vacia.html":      {Data: []byte(`{{define "vacia"}}{{end}}`)}, // tiene que haber alguna
+		"web/static/icon.svg": {Data: []byte(ficheroWeb(t, app, "static/icon.svg"))},
+		"web/static/app.css":  {Data: []byte(css)},
+	}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{"width: 2.75rem; height: 2.75rem;", "min-height: 2.75rem;", "@media print { .cuenta { display: none; } }"} {
-		if !strings.Contains(css, want) {
-			t.Errorf("al CSS del menú de cuenta le falta %s", want)
-		}
-	}
+	rec := httptest.NewRecorder()
+	kit.ServeStatic(rec, httptest.NewRequest("GET", "/static/app.css", nil))
+	return rec.Body.String()
 }
 
 // luminancia y contraste, como los define WCAG 2.
@@ -101,7 +84,7 @@ func contraste(t *testing.T, a, b string) float64 {
 var (
 	reglaRoot  = regexp.MustCompile(`:root \{([^}]*)\}`)
 	tokenColor = regexp.MustCompile(`--([\w-]+): (#[0-9a-fA-F]+);`)
-	temaOscuro = regexp.MustCompile(`@media \(prefers-color-scheme: dark\) \{\s*:root \{[^}]*\}`)
+	temaOscuro = regexp.MustCompile(`@media (?:screen and )?\(prefers-color-scheme: dark\) \{\s*:root \{[^}]*\}`)
 )
 
 // temas devuelve los tokens de color de una hoja en claro y en oscuro. Lo que
@@ -128,7 +111,7 @@ func temas(css string) (claro, oscuro map[string]string) {
 func TestContraste(t *testing.T) {
 	const texto, borde = 4.5, 3.0
 	for _, a := range familia {
-		css := ficheroWeb(t, a, "static/app.css")
+		css := hoja(t, a)
 		claro, oscuro := temas(css)
 		for name, tk := range map[string]map[string]string{"claro": claro, "oscuro": oscuro} {
 			check := func(fg, bg string, least float64) {
@@ -187,7 +170,7 @@ var (
 // bajar el contraste con opacity y las pestañas se leen (11 px o más).
 func TestCamposYPestanas(t *testing.T) {
 	for _, a := range familia {
-		css := ficheroWeb(t, a, "static/app.css")
+		css := hoja(t, a)
 		campo := reglaCampo.FindStringSubmatch(css)
 		if campo == nil || !strings.Contains(campo[1], "border: 1px solid var(--field)") {
 			t.Errorf("%s: el borde de los campos no es var(--field)", a)

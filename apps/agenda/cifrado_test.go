@@ -10,26 +10,12 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/apptest"
 	"homeserver/platform/db"
 	"homeserver/platform/dbtest"
 	sealpkg "homeserver/platform/seal"
 )
-
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
-	t.Helper()
-	var dump string
-	if err := pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range texts {
-		if bytes.Contains([]byte(dump), []byte(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
-}
 
 // Lo guardado antes del cifrado (migración 001) se cifra al actualizar y se
 // sigue encontrando.
@@ -88,10 +74,10 @@ func TestSealExistingData(t *testing.T) {
 	if n, err := st.takeNotices(ctx, "ana", time.Now()); err != nil || len(n) != 1 || n[0].Text != "Recordatorio: Dentista Ortiz" {
 		t.Fatalf("avisos: %+v %v", n, err)
 	}
-	noPlain(t, pool, "objects", "Dentista", "Pez")
-	noPlain(t, pool, "contacts", "Lucía", "Lucia", "600 111 222", "34600111222")
-	noPlain(t, pool, "users", "Mayor")
-	noPlain(t, pool, "notices", "Dentista")
+	apptest.NoPlain(t, pool, "objects", "Dentista", "Pez")
+	apptest.NoPlain(t, pool, "contacts", "Lucía", "Lucia", "600 111 222", "34600111222")
+	apptest.NoPlain(t, pool, "users", "Mayor")
+	apptest.NoPlain(t, pool, "notices", "Dentista")
 }
 
 func TestHeaderSignalsAndClassify(t *testing.T) {
@@ -177,7 +163,7 @@ func TestMailClassifiedAndSealed(t *testing.T) {
 	if l, _ := svc.store.searchMessages(ctx, "ana", mailQuery{Text: "casa pep"}); len(l) != 1 {
 		t.Fatalf("por el texto: %+v", l)
 	}
-	noPlain(t, svc.store.db, "messages", "Casa Pepe", "luis", "Rebajas", "Alerta")
+	apptest.NoPlain(t, svc.store.db, "messages", "Casa Pepe", "luis", "Rebajas", "Alerta")
 
 	// El resumen solo nombra lo personal e importante; lo comercial, contado.
 	text, err := svc.summary(ctx, "ana", time.Now(), false)

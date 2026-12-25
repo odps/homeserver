@@ -32,9 +32,7 @@ func newPhoneAndWeb(t *testing.T, now string) *phoneAndWeb {
 	svc.now = func() time.Time { return at(now) }
 	dav := newDAV(svc.store, svc.log)
 	dav.now = svc.now
-	p := &phoneAndWeb{t: t, svc: svc, mux: http.NewServeMux()}
-	(&web{svc: svc, dav: dav}).routes(p.mux)
-	return p
+	return &phoneAndWeb{t: t, svc: svc, mux: webMux(t, svc, dav)}
 }
 
 func (p *phoneAndWeb) do(method, path, ctype, body string) string {
@@ -493,16 +491,7 @@ func TestMCPChangesOnlyWhatItSays(t *testing.T) {
 	p := newPhoneAndWeb(t, "2026-10-20 08:00")
 	ctx := context.Background()
 	id := p.putEvent(fullEvent...)
-	server := mcp.NewServer(&mcp.Implementation{Name: "agenda", Version: "test"}, nil)
-	addTools(server, p.svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{"ana"}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
+	sess := toolSession(t, p.svc, "ana")
 	call := func(name string, args map[string]any) string {
 		t.Helper()
 		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})

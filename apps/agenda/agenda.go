@@ -14,6 +14,7 @@ import (
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-vcard"
 
+	"homeserver/platform/fmtes"
 	"homeserver/platform/geo"
 	sealpkg "homeserver/platform/seal"
 )
@@ -58,18 +59,14 @@ type entry struct {
 	Overdue  bool       `json:"vencida,omitempty"`
 }
 
-var shortDays = []string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
-var weekdays = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
-var months = []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
-
 func dayLabel(t time.Time) string {
 	t = t.In(madrid)
-	return fmt.Sprintf("%s %d %s", shortDays[t.Weekday()], t.Day(), months[t.Month()-1][:3])
+	return fmt.Sprintf("%s %d %s", fmtes.WeekdayShort(t), t.Day(), fmtes.MonthShort(t))
 }
 
 func longDate(t time.Time) string {
 	t = t.In(madrid)
-	return fmt.Sprintf("%s, %d de %s", weekdays[t.Weekday()], t.Day(), months[t.Month()-1])
+	return fmt.Sprintf("%s, %d de %s", fmtes.Weekday(t), t.Day(), fmtes.Month(t))
 }
 
 // whenText pone la fecha en palabras: «jue 5 nov, 17:00–18:00».

@@ -23,7 +23,10 @@ import (
 	"github.com/emersion/go-webdav"
 	"github.com/emersion/go-webdav/caldav"
 	"github.com/emersion/go-webdav/carddav"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 	"homeserver/platform/dbtest"
 	sealpkg "homeserver/platform/seal"
 )
@@ -111,6 +114,30 @@ func newTestService(t *testing.T) *service {
 	log := slog.New(slog.DiscardHandler)
 	once := func(_ string, f func(context.Context)) { go f(t.Context()) }
 	return &service{store: st, mail: newMailer(st, seal, log, once), log: log, now: time.Now, once: once}
+}
+
+// testEnv es el entorno de la app con el log de svc, sin base de datos propia.
+func testEnv(svc *service) *app.Env {
+	return &app.Env{Name: "agenda", Title: "Agenda", Mux: http.NewServeMux(), Log: svc.log,
+		MCP: mcp.NewServer(&mcp.Implementation{Name: "agenda", Version: "test"}, nil)}
+}
+
+// webMux son las rutas de la app sobre svc.
+func webMux(t *testing.T, svc *service, dav *davServer) *http.ServeMux {
+	t.Helper()
+	env := testEnv(svc)
+	if _, err := newWeb(env, svc, dav); err != nil {
+		t.Fatal(err)
+	}
+	return env.Mux
+}
+
+// toolSession es el asistente llamando a las tools en nombre de user.
+func toolSession(t *testing.T, svc *service, user string) *mcp.ClientSession {
+	t.Helper()
+	env := testEnv(svc)
+	addTools(env, svc)
+	return apptest.Session(t, env.MCP, user)
 }
 
 func TestEventsTasksAndReminders(t *testing.T) {
