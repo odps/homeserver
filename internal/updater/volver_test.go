@@ -207,6 +207,19 @@ func TestDescarteConCaducidad(t *testing.T) {
 	}
 }
 
+// Que el reloj se retrase un poco al ponerse en hora no acorta la espera; que venga de
+// otro día, sí.
+func TestFalta(t *testing.T) {
+	for retraso, espera := range map[time.Duration]bool{0: true, time.Second: true, time.Minute: true, 24 * time.Hour: false} {
+		if got := falta(time.Now().Add(descarteTemporal+retraso), descarteTemporal); got > 0 != espera {
+			t.Errorf("reloj retrasado %v: faltan %v", retraso, got)
+		}
+	}
+	if falta(time.Now().Add(-time.Second), descarteTemporal) > 0 {
+		t.Error("ya ha pasado")
+	}
+}
+
 // Las líneas de state/bad que no tienen más datos (de un updater anterior o puestas
 // a mano) no caducan.
 func TestDescarteAntiguo(t *testing.T) {

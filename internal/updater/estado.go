@@ -213,11 +213,15 @@ func (u *updater) isBad(tag string) bool {
 	return false
 }
 
-// falta es lo que queda hasta t, que se puso como mucho a max de entonces. Si
-// queda más, es que el reloj ha ido hacia atrás (el móvil arranca sin hora): no se
-// espera.
+// margenReloj es lo que se retrasa un reloj al ponerse en hora sin que signifique nada.
+const margenReloj = 5 * time.Minute
+
+// falta es lo que queda hasta t, que se puso como mucho a max de entonces. Si queda
+// bastante más, es que el reloj ha ido hacia atrás (el móvil arranca sin hora): no se
+// espera. Por poco, sí: al arrancar se mira segundos después de haberla puesto, y probar
+// ya otra vez una versión que acaba de fallar la descartaría para siempre.
 func falta(t time.Time, max time.Duration) time.Duration {
-	if d := time.Until(t); d <= max {
+	if d := time.Until(t); d <= max+margenReloj {
 		return d
 	}
 	return 0
