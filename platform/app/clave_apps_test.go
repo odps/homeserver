@@ -53,7 +53,7 @@ func TestAppsWithPreviousSchema(t *testing.T) {
 		t.Skip("compila todas las apps")
 	}
 	dsn := dbtest.Database(t)
-	dirs, _ := filepath.Glob("../../apps/[a-z]*") // sin _template
+	dirs, _ := filepath.Glob("../../apps/*")
 	for _, dir := range dirs {
 		name := filepath.Base(dir)
 		b, err := os.ReadFile(filepath.Join(dir, "app.go")) // donde está su Spec

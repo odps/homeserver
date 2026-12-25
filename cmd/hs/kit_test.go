@@ -25,8 +25,12 @@ var ownGuards = []string{"asistente"}
 
 func TestKitRules(t *testing.T) {
 	onKit := 0
-	for _, name := range append(slices.Sorted(maps.Keys(apps)), "_template") {
-		dir := filepath.Join("..", "..", "apps", name)
+	dirs := []string{filepath.Join("..", "nueva", "_plantilla")}
+	for _, name := range slices.Sorted(maps.Keys(apps)) {
+		dirs = append(dirs, filepath.Join("..", "..", "apps", name))
+	}
+	for _, dir := range dirs {
+		name := filepath.Base(dir)
 		app := map[string]string{} // lo que va en hs: ruta en la app → contenido
 		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || strings.HasSuffix(p, "_test.go") || !slices.Contains([]string{".go", ".css", ".html"}, filepath.Ext(p)) {

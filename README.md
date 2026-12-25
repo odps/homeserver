@@ -26,7 +26,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `cmd/release` | Herramienta del PC: comprueba, firma y publica los borradores. En CI hace el paquete y escribe `release.json`. No va al móvil |
 | `platform/firma` | Formato de `release.json`, su firma y las claves públicas que se admiten |
 | `platform/netfix` | DNS en Android (ver [DNS](#dns)) |
-| `cmd/nueva` | En el PC: hace una app a partir de `apps/_template`. Tampoco va al móvil |
+| `cmd/nueva` | En el PC: hace una app a partir de `cmd/nueva/_plantilla`. Tampoco va al móvil |
 | `cmd/copias` | En el PC: comprueba, ensaya y descifra las copias de seguridad (`go run ./cmd/copias`). Tampoco va al móvil |
 | `internal/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
 | `internal/updater` | Updater pull con vuelta atrás |
@@ -39,7 +39,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 ## Añadir una app
 
-1. `go run ./cmd/nueva <nombre> "Título"` (minúsculas, números y `_`) la hace a partir de `apps/_template` y la apunta en `cmd/hs/apps.go` y en `deploy/apps.json`, con el puerto siguiente.
+1. `go run ./cmd/nueva <nombre> "Título"` (minúsculas, números y `_`) la hace a partir de `cmd/nueva/_plantilla` y la apunta en `cmd/hs/apps.go` y en `deploy/apps.json`, con el puerto siguiente.
 2. Escribirla, con las normas de [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 

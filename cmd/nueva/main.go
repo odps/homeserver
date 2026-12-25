@@ -1,4 +1,4 @@
-// Command nueva hace una app a partir de apps/_template y la apunta donde hace falta:
+// Command nueva hace una app a partir de _plantilla y la apunta donde hace falta:
 // cmd/hs/apps.go, deploy/apps.json y la lista de apps que cifran (platform/app).
 //
 //	go run ./cmd/nueva recetas "Recetas"
@@ -6,7 +6,8 @@
 //
 // Va aparte de hs porque solo sirve con el código delante: en el móvil sería peso, y una
 // orden que escribe ficheros en el mismo binario que atiende a la red. La plantilla no se
-// incrusta: se lee de la carpeta, y así siempre es la del código que se está tocando.
+// incrusta: se lee de la carpeta, y así siempre es la del código que se está tocando. No
+// está en apps/ porque de ahí salen las migraciones de cada release (cmd/release).
 package main
 
 import (
@@ -55,7 +56,7 @@ que saber cuáles borran. Lo demás, en docs/CONVENTIONS.md.
 
 // Lo que cambia en la plantilla. Son palabras que no salen en ella para otra cosa.
 const (
-	templateDir    = "apps/_template"
+	templateDir    = "cmd/nueva/_plantilla"
 	templateName   = "plantilla"
 	templateTitle  = "Plantilla"
 	templateAccent = "#5b4b8a,#c3b6f0"

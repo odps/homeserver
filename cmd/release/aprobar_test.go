@@ -1003,6 +1003,36 @@ func TestClase(t *testing.T) {
 	}
 }
 
+// Una migración que release.json no admite no se vería hasta después del merge: CI hace el
+// manifiesto solo en main.
+func TestMigracionesDelRepo(t *testing.T) {
+	m := &firma.Manifest{Format: firma.Format, Tag: "v20260101.000000-0000000", Commit: strings.Repeat("0", 40), Created: time.Now(),
+		Artifacts: []firma.Artifact{{Name: paqueteMovil, SHA256: strings.Repeat("0", 64), Size: 1}}, Units: map[string]string{}}
+	if err := delCodigo(m, raizRepo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Encode(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(raizRepo, "deploy", "apps.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a appsJSON
+	if err := json.Unmarshal(b, &a); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, x := range a.Apps {
+		known[x.Name] = true
+	}
+	for name := range m.Migrations {
+		if !known[name] {
+			t.Errorf("apps/%s/migrations no es de ninguna app de deploy/apps.json", name)
+		}
+	}
+}
+
 func TestPaqueteSoloLoSuyo(t *testing.T) {
 	huella := `{"format":1,"units":{"hola":"` + strings.Repeat("a", 64) + `"}}`
 	base := []entrada{fichero("./builds.json", huella), fichero("./apps.json", "{}"), fichero("./VERSION", "v\n"),

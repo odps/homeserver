@@ -2,7 +2,7 @@
 
 Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Hoy cada una corre en su proceso, pero más adelante varias compartirán uno. De ahí salen las tres normas de este documento: una app es un paquete que se importa, solo sabe de fuera lo que le da su `Env`, y no hace nada al inicializarse. Las vigilan los tests de `cmd/hs`: `init_test.go`, y `kit_test.go` para la web y lo común.
 
-`apps/_template` es el punto de partida y `apps/gastos`, la de referencia.
+`cmd/nueva/_plantilla` es el punto de partida y `apps/gastos`, la de referencia.
 
 ## Hacer una app
 
@@ -13,7 +13,7 @@ HS_VER=127.0.0.1:8899 go test ./apps/recetas -run TestSee -timeout 0        # pa
 go run ./platform/ui/iconos apps/recetas                                    # al acabar su icon.svg
 ```
 
-`cmd/nueva` copia `apps/_template` (una lista con su ficha, tres tools y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente y en `sealedApps`. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
+`cmd/nueva` copia su `_plantilla` (una lista con su ficha, tres tools y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente y en `sealedApps`. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
 
 Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las páginas (`web.go`, `web/*.html`), las tools (`mcp.go`), el icono y el acento. Cada tool se clasifica a mano en `apps/asistente/politica.go` (si borra, si trae texto de fuera…): hasta entonces falla `TestEveryToolReviewed`, que es adrede. En cuanto está en `apps.json`, la siguiente release la instala.
 

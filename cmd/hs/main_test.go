@@ -94,7 +94,7 @@ func TestRegistry(t *testing.T) {
 			t.Errorf("%s ya es otra cosa", name)
 		}
 	}
-	dirs, err := filepath.Glob("../../apps/[a-z]*/app.go") // sin _template
+	dirs, err := filepath.Glob("../../apps/*/app.go")
 	if err != nil || len(dirs) == 0 {
 		t.Fatal(dirs, err)
 	}
