@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bytes"
@@ -31,15 +31,17 @@ var reserved = map[string]bool{"static": true, "login": true, "logout": true, "p
 //go:embed web
 var webFS embed.FS
 
-var templates = template.Must(template.New("").Funcs(template.FuncMap{
-	"since":  func(t time.Time) string { return humanDuration(time.Since(t)) },
-	"date":   func(t time.Time) string { return t.Local().Format("02/01 15:04") },
-	"day":    func(t time.Time) string { return t.In(madrid).Format("02/01/2006") },
-	"short":  func(s string) string { return truncate(s, 60) },
-	"join":   strings.Join,
-	"miles":  miles,
-	"static": urlEstatico,
-}).ParseFS(webFS, "web/*.html"))
+var templates = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		"since":  func(t time.Time) string { return humanDuration(time.Since(t)) },
+		"date":   func(t time.Time) string { return t.Local().Format("02/01 15:04") },
+		"day":    func(t time.Time) string { return t.In(madrid).Format("02/01/2006") },
+		"short":  func(s string) string { return truncate(s, 60) },
+		"join":   strings.Join,
+		"miles":  miles,
+		"static": urlEstatico,
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 // miles escribe un número con puntos: 1.234.567.
 func miles(n int64) string {
@@ -203,6 +205,9 @@ func (g *gateway) clock() time.Time {
 }
 
 func (g *gateway) handler() http.Handler {
+	// Si una plantilla o un fichero están mal, que no arranque.
+	templates()
+	estaticos()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.Handle("GET /static/", servirEstaticos("/static/"))
@@ -356,7 +361,7 @@ func (g *gateway) renderStatus(w http.ResponseWriter, r *http.Request, status in
 	w.Header().Set("Content-Security-Policy", gatewayCSP)
 	w.Header().Set("Cache-Control", "no-store")
 	var page bytes.Buffer
-	if err := templates.ExecuteTemplate(&page, name, data); err != nil {
+	if err := templates().ExecuteTemplate(&page, name, data); err != nil {
 		g.log.Error("plantilla", "nombre", name, "err", err)
 		http.Error(w, "no se ha podido preparar la página", http.StatusInternalServerError)
 		return

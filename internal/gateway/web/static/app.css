@@ -217,7 +217,6 @@ main:focus { outline: none; }
 .card.is-bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
 .app-head { display: flex; align-items: center; gap: .75rem; }
 .app-head h3 { text-transform: capitalize; }
-.app-head p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-error { font-size: .85rem; color: var(--bad-text); background: color-mix(in srgb, var(--bad) 8%, transparent); padding: .45rem .65rem; border-radius: 8px; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .card .actions { margin-top: auto; padding-top: .2rem; }

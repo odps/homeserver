@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"context"
@@ -111,7 +111,7 @@ func comoNavegador(loc string) (mismo bool) {
 	return strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//")
 }
 
-// go test ./cmd/gateway -run '^$' -fuzz FuzzNext
+// go test ./internal/gateway -run '^$' -fuzz FuzzNext
 func FuzzNext(f *testing.F) {
 	for _, s := range []string{"/hola/", "//a.com", "/\t/a.com", `/\a.com`, "/\r\n/a.com", "https://a.com", "/_hs/_login", "/%5fhs", "/hola/../a", "/hola/%2e%2e/a",
 		"/.//a.com", "/hola/_login", "/?a=//b", "/#//b", "/\x00/a", "/a:b@c/", "/%zz", "/ñ"} {

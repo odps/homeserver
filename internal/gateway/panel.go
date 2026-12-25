@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"errors"
@@ -116,7 +116,12 @@ func (g *gateway) appNames() []string {
 
 func (g *gateway) base(r *http.Request) *panelData {
 	s := sessionFrom(r)
-	return &panelData{Version: version.Version, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Flash: flashText(r.URL.Query().Get("ok"))}
+	// La versión activa. La pasarela puede llevar en marcha desde una anterior.
+	tag := g.currentTag()
+	if tag == "" {
+		tag = version.Version
+	}
+	return &panelData{Version: tag, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Flash: flashText(r.URL.Query().Get("ok"))}
 }
 
 func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {

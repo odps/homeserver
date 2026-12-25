@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,33 @@ func TestPasswordHash(t *testing.T) {
 	}
 	if ok, _ := checkPassword(ctx, "basura", "x"); ok {
 		t.Fatal("valida un hash corrupto")
+	}
+}
+
+// Quien no existe cuesta lo mismo que quien existe: el tiempo no dice qué cuentas hay.
+func TestDummyHash(t *testing.T) {
+	params := func(h string) string { return h[:strings.LastIndex(h[:strings.LastIndex(h, "$")], "$")] }
+	if real := hashPassword("x"); params(dummyHash) != params(real) || len(dummyHash) != len(real) {
+		t.Fatalf("%s no es como %s", dummyHash, real)
+	}
+}
+
+// Los 19 MB de cada cálculo vuelven al sistema al acabar.
+func TestArgonDevuelveLaMemoria(t *testing.T) {
+	retenido := func() uint64 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapSys - m.HeapReleased
+	}
+	debug.FreeOSMemory()
+	antes := retenido()
+	for range 3 {
+		if ok, err := checkPassword(context.Background(), dummyHash, "x"); ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	if ahora := retenido(); ahora > antes+argonMemory<<10/2 {
+		t.Fatalf("quedan %d MB; antes, %d", ahora>>20, antes>>20)
 	}
 }
 

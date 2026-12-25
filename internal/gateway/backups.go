@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ import (
 )
 
 // Copias de seguridad para sacar del móvil. Las hace el updater cada noche
-// (cmd/updater/offsite.go) y el PC las recoge y las comprueba; aquí se configuran
+// (internal/updater/offsite.go) y el PC las recoge y las comprueba; aquí se configuran
 // y se ve cómo van. En el móvil solo están las claves públicas: la que crea «release
 // claves» en el PC, que se pega aquí, o una que se genera aquí y cuya privada se
 // muestra una sola vez.

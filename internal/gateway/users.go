@@ -1,11 +1,10 @@
-package main
+package gateway
 
 import (
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -29,7 +28,7 @@ type appUser struct {
 
 func (u appUser) allows(app string) bool { return !u.Disabled && slices.Contains(u.Apps, app) }
 
-var validUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,31}$`)
+var validUsername = regexpAlUsar(`^[a-z0-9][a-z0-9._-]{1,31}$`)
 
 const minAppPassword = 10
 
@@ -92,7 +91,7 @@ func cleanApps(apps []string) []string {
 // devuelve para enseñarla una sola vez.
 func (s *userStore) create(username, name string, apps []string, role string) (string, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
-	if !validUsername.MatchString(username) {
+	if !validUsername().MatchString(username) {
 		return "", errors.New("usuario no válido: 2-32 caracteres en minúscula, números, punto, guion o guion bajo")
 	}
 	if role != "admin" && role != "usuario" {
@@ -176,7 +175,9 @@ func (s *userStore) check(ctx context.Context, username, pass string) (appUser, 
 	return u, ok && valid && !u.Disabled, nil
 }
 
-var dummyHash = hashPassword("contraseña que no usa nadie")
+// dummyHash tiene la forma y los parámetros de los de verdad, pero no es el de ninguna
+// contraseña: calcular uno al arrancar costaba 19 MB en todos los procesos de hs.
+var dummyHash = formatHash(make([]byte, 16), make([]byte, argonKeyLen))
 
 func (s *userStore) touchLogin(username string, now time.Time) {
 	s.update(username, func(u *appUser) error { t := now.UTC(); u.LastLogin = &t; return nil })

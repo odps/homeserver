@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bufio"
@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,11 +58,18 @@ func allowedAIHost(host string) bool {
 }
 
 var (
-	reTelegramToken = regexp.MustCompile(`^[0-9]{5,15}:[A-Za-z0-9_-]{30,64}$`)
-	reTelegramUser  = regexp.MustCompile(`^[0-9]{3,15}$`)
-	reModel         = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,120}$`)
-	reAPIKey        = regexp.MustCompile(`^[\x21-\x7e]{8,300}$`) // ASCII visible, sin espacios
+	reTelegramToken = regexpAlUsar(`^[0-9]{5,15}:[A-Za-z0-9_-]{30,64}$`)
+	reTelegramUser  = regexpAlUsar(`^[0-9]{3,15}$`)
+	reModel         = regexpAlUsar(`^[A-Za-z0-9._:/@-]{1,120}$`)
+	reAPIKey        = regexpAlUsar(`^[\x21-\x7e]{8,300}$`) // ASCII visible, sin espacios
 )
+
+// regexpAlUsar compila la expresión la primera vez que se usa. Las que repiten un trozo
+// muchas veces ({8,300}) ocupan cientos de KB, y la pasarela va en un binario que las
+// inicializa en todos los procesos.
+func regexpAlUsar(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 func (g *gateway) assistantPath(name string) string {
 	return filepath.Join(g.srvDir, "data", assistantApp, name)
@@ -256,16 +264,16 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 		set(k, v)
 		return nil
 	}
-	if err := secret("TELEGRAM_TOKEN", "telegram_token", reTelegramToken, "el token del bot"); err != nil {
+	if err := secret("TELEGRAM_TOKEN", "telegram_token", reTelegramToken(), "el token del bot"); err != nil {
 		return nil, err
 	}
-	if err := secret("LLM_API_KEY", "llm_key", reAPIKey, "la clave del proveedor"); err != nil {
+	if err := secret("LLM_API_KEY", "llm_key", reAPIKey(), "la clave del proveedor"); err != nil {
 		return nil, err
 	}
-	if err := secret("BRAVE_API_KEY", "brave_key", reAPIKey, "la clave de Brave"); err != nil {
+	if err := secret("BRAVE_API_KEY", "brave_key", reAPIKey(), "la clave de Brave"); err != nil {
 		return nil, err
 	}
-	if u := strings.TrimSpace(f.Get("telegram_user")); u == "" || reTelegramUser.MatchString(u) {
+	if u := strings.TrimSpace(f.Get("telegram_user")); u == "" || reTelegramUser().MatchString(u) {
 		set("TELEGRAM_USER_ID", u)
 	} else {
 		return nil, errors.New("el ID de Telegram son solo números")
@@ -300,7 +308,7 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 	set("LLM_PROVIDER", provider)
 	set("LLM_BASE_URL", base)
 	switch model := strings.TrimSpace(f.Get("llm_model")); {
-	case model != "" && !reModel.MatchString(model):
+	case model != "" && !reModel().MatchString(model):
 		return nil, errors.New("nombre de modelo no válido")
 	case model == "" && removedProvider(m) == "" && m["LLM_API_KEY"] != "":
 		// El asistente solo sabe elegir en los proveedores retirados: aquí, sin

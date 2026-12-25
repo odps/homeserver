@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"homeserver/platform/hora"
 	"homeserver/platform/seal"
 )
 
@@ -452,7 +453,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 const errSinEnviar = "la pasarela se paró antes de enviarlo"
 
 // sinInstalar es como empieza el detalle de una versión que el updater ha rechazado
-// sin llegar a ponerla en marcha (aplaza, en cmd/updater/estado.go).
+// sin llegar a ponerla en marcha (aplaza, en internal/updater/estado.go).
 const sinInstalar = "No se ha llegado a instalar:"
 
 // alertEvents lee los eventos nuevos del updater y de netwatch: todos los que
@@ -865,12 +866,7 @@ func quiet(c alertsConfig, now time.Time) bool {
 	return t >= c.QuietFrom || t < c.QuietTo // cruza la medianoche
 }
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 var errNoBot = errors.New("el bot no está configurado (sección Asistente)")
 

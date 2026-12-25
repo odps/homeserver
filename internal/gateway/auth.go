@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,7 +37,20 @@ var argonSlots = make(chan struct{}, 2)
 func hashPassword(password string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return formatHash(salt, argonKey(password, salt, argonTime, argonMemory, argonThreads, argonKeyLen))
+}
+
+// argonKey calcula argon2 y devuelve ya al sistema los 19 MB que usa. Si no, unos
+// cuantos intentos seguidos dejaban la pasarela en 90 MB, y hasta cuatro minutos
+// después no bajaba: el recolector, visto un montón así de grande, espera a que se
+// llene otra vez.
+func argonKey(password string, salt []byte, t, m uint32, p uint8, n uint32) []byte {
+	key := argon2.IDKey([]byte(password), salt, t, m, p, n)
+	debug.FreeOSMemory()
+	return key
+}
+
+func formatHash(salt, key []byte) string {
 	enc := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads, enc.EncodeToString(salt), enc.EncodeToString(key))
@@ -67,7 +81,7 @@ func checkPassword(ctx context.Context, encoded, password string) (bool, error) 
 	if err1 != nil || err2 != nil {
 		return false, nil
 	}
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	got := argonKey(password, salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 

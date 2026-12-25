@@ -1,4 +1,4 @@
-// Prueba de conexión larga (cmd/gateway/flujo_prueba.go). Cuenta lo que llega,
+// Prueba de conexión larga (internal/gateway/flujo_prueba.go). Cuenta lo que llega,
 // los cortes, los números perdidos y la espera más larga entre dos eventos: si
 // algo guarda los eventos en un búfer, llegan a ráfagas y esa espera crece.
 const caja = document.getElementById("prueba");

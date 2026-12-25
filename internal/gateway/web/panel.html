@@ -142,6 +142,9 @@
 </div>
 {{end}}
 
+{{/* Solo cuando no es la versión activa, que está en el resumen. */}}
+{{define "app-version"}}{{if .Unchanged}}sin cambios desde {{end}}<span class="mono">{{.Other}}</span>{{end}}
+
 {{define "sec-apps"}}
 <header class="sec-head">
   <div><h2 id="h-apps">Apps</h2><p class="sec-desc">Las apps desplegadas y los servicios de runit que las mantienen en marcha.</p></div>
@@ -152,9 +155,10 @@
   <article class="card app{{if not .OK}} is-bad{{end}}">
     <div class="app-head">
       <span class="avatar" aria-hidden="true">{{printf "%.1s" .Name}}</span>
-      <div class="grow"><h3>{{.Name}}</h3><p class="mono small muted">{{with .Version}}{{.}}{{else}}sin versión{{end}}</p></div>
+      <div class="grow"><h3>{{.Name}}</h3></div>
       <span class="pill {{if .OK}}ok{{else}}bad{{end}}"><span class="dot" aria-hidden="true"></span>{{if .OK}}Funcionando{{else}}Caída{{end}}</span>
     </div>
+    {{if .Other}}<p class="small muted">{{template "app-version" .}}</p>{{end}}
     {{if not .OK}}<p class="app-error">{{.Error}}</p>{{end}}
     <div class="actions">
       <a class="button primary small" href="/{{.Name}}/">Abrir<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8.5 7H17v8.5"/></svg></a>
@@ -174,7 +178,7 @@
   {{range .Apps}}{{if .Hidden}}
   <li>
     <span class="dot {{if .OK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{.Name}} <span class="muted small">{{if .OK}}funcionando{{with .Version}} · {{.}}{{end}}{{else}}caída: {{.Error}}{{end}}</span></span>
+    <span class="grow">{{.Name}} <span class="muted small">{{if .OK}}funcionando{{if .Other}} · {{template "app-version" .}}{{end}}{{else}}caída: {{.Error}}{{end}}</span></span>
     <form method="post" action="/panel/restart" data-confirm="¿Reiniciar {{.Name}}?">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
       <button class="ghost small">Reiniciar</button>

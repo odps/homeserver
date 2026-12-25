@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,7 +28,7 @@ var tiposEstaticos = map[string]string{
 	".png": "image/png", ".webmanifest": "application/manifest+json",
 }
 
-var estaticos = func() map[string]estatico {
+var estaticos = sync.OnceValue(func() map[string]estatico {
 	m := map[string]estatico{}
 	files, err := fs.Glob(webFS, "web/static/*")
 	if err != nil {
@@ -42,12 +43,12 @@ var estaticos = func() map[string]estatico {
 		m[path.Base(f)] = estatico{b, tiposEstaticos[path.Ext(f)], hex.EncodeToString(sum[:12])}
 	}
 	return m
-}()
+})
 
 // urlEstatico es la dirección de un fichero con su hash; un nombre que no
 // existe es un fallo de la plantilla, y lo ven los tests.
 func urlEstatico(base, name string) string {
-	e, ok := estaticos[name]
+	e, ok := estaticos()[name]
 	if !ok {
 		panic("no existe web/static/" + name)
 	}
@@ -56,7 +57,7 @@ func urlEstatico(base, name string) string {
 
 func servirEstaticos(prefijo string) http.Handler {
 	return comprimir(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e, ok := estaticos[strings.TrimPrefix(r.URL.Path, prefijo)]
+		e, ok := estaticos()[strings.TrimPrefix(r.URL.Path, prefijo)]
 		if !ok {
 			http.NotFound(w, r)
 			return

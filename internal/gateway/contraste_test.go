@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"math"
@@ -11,7 +11,7 @@ import (
 // Contraste de los colores de app.css en claro y en oscuro: 4,5:1 los textos y
 // 3:1 los bordes de los campos (WCAG 1.4.3 y 1.4.11).
 func TestContraste(t *testing.T) {
-	css := string(estaticos["app.css"].datos)
+	css := string(estaticos()["app.css"].datos)
 	bloques := regexp.MustCompile(`:root \{([^}]*)\}`).FindAllStringSubmatch(css, -1)
 	if len(bloques) != 2 {
 		t.Fatalf("%d bloques :root, quiero el claro y el oscuro", len(bloques))

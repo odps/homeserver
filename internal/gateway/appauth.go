@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"context"
@@ -264,7 +264,7 @@ func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
 	// arbitrarias; y en la auditoría solo salen cuentas que existen: a veces
 	// alguien escribe la contraseña en la casilla del usuario.
 	account, who := username, "(desconocido)"
-	if !validUsername.MatchString(account) {
+	if !validUsername().MatchString(account) {
 		account = "?"
 	}
 	if _, ok := g.users.get(username); ok {

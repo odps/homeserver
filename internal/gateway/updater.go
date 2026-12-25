@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 )
 
 // updaterSignal es la señal que deja el updater al acabar cada vuelta, cada 2 minutos
-// (cmd/updater/comprobar.go). Si no funciona no hay despliegues, ni copias, ni vuelta
+// (internal/updater/comprobar.go). Si no funciona no hay despliegues, ni copias, ni vuelta
 // atrás, y él no lo puede contar.
 type updaterSignal struct {
 	Turn  time.Time `json:"vuelta"` // última vuelta acabada

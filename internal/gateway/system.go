@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bufio"
@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/builds"
 )
 
 // Recogida de datos para el panel. Todo es de solo lectura salvo restart. Lo
@@ -26,9 +28,14 @@ type appStatus struct {
 	Name    string
 	Port    int
 	OK      bool
-	Version string
+	Version string // la que dice ella
 	Error   string
 	Hidden  bool // vigilada, pero sin tarjeta en el panel
+
+	// Other es Version si no es la activa. No es un fallo: el updater solo reinicia
+	// lo que cambia, y una app puede seguir meses en la release en que cambió.
+	Other     string
+	Unchanged bool // Other es anterior, y su código es el mismo que el de la activa
 }
 
 // ttlEstados es lo que vale en el panel la última comprobación: cada sección se
@@ -127,7 +134,46 @@ func (g *gateway) checkApps(ctx context.Context) []appStatus {
 		})
 	}
 	wg.Wait()
+	g.compareVersions(out, g.currentTag())
 	return out
+}
+
+// reTag es la forma del tag de una release. Empieza por la fecha y la hora: el orden
+// alfabético es el de las versiones.
+var reTag = regexpAlUsar(`^v[0-9]{8}\.[0-9]{6}-[0-9a-f]{7,40}$`)
+
+// compareVersions rellena Other y Unchanged. tag es la versión activa.
+func (g *gateway) compareVersions(apps []appStatus, tag string) {
+	read := sync.OnceValue(func() *builds.Builds { return g.readBuilds(tag) })
+	for i := range apps {
+		a := &apps[i]
+		a.Other, a.Unchanged = "", false
+		if a.Version == tag {
+			continue
+		}
+		a.Other = a.Version
+		if reTag().MatchString(tag) && reTag().MatchString(a.Version) && a.Version < tag {
+			a.Unchanged = builds.Same(g.readBuilds(a.Version), read(), a.Name)
+		}
+	}
+}
+
+// readBuilds da las huellas de una release; nil si no las tiene o ya no está.
+func (g *gateway) readBuilds(tag string) *builds.Builds {
+	b, err := builds.Read(filepath.Join(g.srvDir, "releases", tag))
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// currentTag es la versión activa, a la que apunta current; vacía si no hay ninguna.
+func (g *gateway) currentTag() string {
+	target, err := os.Readlink(filepath.Join(g.srvDir, "current"))
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(target)
 }
 
 type serviceStatus struct {
@@ -356,10 +402,7 @@ type deployStatus struct {
 }
 
 func (g *gateway) deploys() deployStatus {
-	var d deployStatus
-	if target, err := os.Readlink(filepath.Join(g.srvDir, "current")); err == nil {
-		d.Current = filepath.Base(target)
-	}
+	d := deployStatus{Current: g.currentTag()}
 	entries, _ := os.ReadDir(filepath.Join(g.srvDir, "releases"))
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasSuffix(e.Name(), ".tmp") {

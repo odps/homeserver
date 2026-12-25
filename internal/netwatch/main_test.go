@@ -1,9 +1,11 @@
-package main
+package netwatch
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"os"
@@ -150,5 +152,36 @@ func TestHoraConDecimales(t *testing.T) {
 			t.Fatalf("hora sin decimales:\n%s", b)
 		}
 		last = e.Time
+	}
+}
+
+// Va en hs, que cambia en cada despliegue, pero el updater solo lo reinicia si cambia su
+// código. Mientras no use nada más del repositorio, su código es solo este paquete.
+func TestNoDependeDelResto(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	for _, name := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range f.Imports {
+			if strings.Contains(strings.Split(i.Path.Value, "/")[0], ".") || strings.HasPrefix(i.Path.Value, `"homeserver/`) {
+				t.Errorf("%s importa %s: se reiniciaría cada vez que eso cambie", name, i.Path.Value)
+			}
+		}
+	}
+}
+
+func TestConfiguracionNoValida(t *testing.T) {
+	for _, kv := range [][2]string{{"INTERVAL", "mucho"}, {"FAILS", "0"}, {"FAILS", "x"}} {
+		t.Run(kv[0]+"="+kv[1], func(t *testing.T) {
+			t.Setenv(kv[0], kv[1])
+			if code := Main(nil); code != 1 {
+				t.Errorf("sale con %d", code)
+			}
+		})
 	}
 }

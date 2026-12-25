@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"bufio"
@@ -374,7 +374,7 @@ func TestEstaticos(t *testing.T) {
 	get := func(ruta string, cab map[string]string) *http.Response {
 		return pideGzip(t, "GET", h.gw.URL+ruta, cab)
 	}
-	for nombre, e := range estaticos {
+	for nombre, e := range estaticos() {
 		if e.tipo == "" {
 			t.Errorf("%s: sin tipo", nombre)
 		}
@@ -385,7 +385,7 @@ func TestEstaticos(t *testing.T) {
 		t.Fatalf("la página no enlaza los estilos con su hash: %s", page)
 	}
 	resp := get(css, nil)
-	if got := descomprime(t, resp.Body); resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || got != string(estaticos["app.css"].datos) {
+	if got := descomprime(t, resp.Body); resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || got != string(estaticos()["app.css"].datos) {
 		t.Fatalf("%s: %v", css, resp.Header)
 	}
 	if r := get(css, map[string]string{"If-None-Match": resp.Header.Get("ETag")}); r.StatusCode != http.StatusNotModified {

@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 // Lo que se paga en cada petición. En el móvil es unas 4 veces más lento que en
 // un PC: valen para comparar un cambio con lo de antes.
 //
-//	go test -run '^$' -bench . ./cmd/gateway
+//	go test -run '^$' -bench . ./internal/gateway
 
 // conCuentas prepara una instalación con varias cuentas y tokens, y devuelve
 // las cabeceras para entrar con una sesión y con un token.

@@ -1,4 +1,4 @@
-// netwatch vigila la conexión del servidor a la red local. Si deja de llegar
+// Package netwatch vigila la conexión del servidor a la red local. Si deja de llegar
 // a la puerta de enlace durante un rato, reinicia la wifi. Hace falta en el
 // móvil: con la pantalla apagada, Android puede tardar muchos minutos en
 // reconectar tras un corte del router, o quedarse «conectado» sin rutas.
@@ -13,7 +13,7 @@
 //
 // Entre reinicios de la wifi espera cada vez más (5, 10, 20 y 30 min) para no
 // pelearse con un router caído; el contador vuelve a cero al recuperar la red.
-package main
+package netwatch
 
 import (
 	"context"
@@ -49,18 +49,19 @@ type watcher struct {
 	backoff time.Duration
 }
 
-func main() {
+// Main es el programa, para cmd/hs. Devuelve el código de salida; no tiene argumentos.
+func Main([]string) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	home, _ := os.UserHomeDir()
 	interval, err := time.ParseDuration(env("INTERVAL", "30s"))
 	if err != nil {
 		log.Error("INTERVAL", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	failsMax, err := strconv.Atoi(env("FAILS", "4"))
 	if err != nil || failsMax < 1 {
 		log.Error("FAILS no válido")
-		os.Exit(1)
+		return 1
 	}
 	w := &watcher{
 		gateway:  env("GATEWAY", "192.168.1.1"),
@@ -78,7 +79,7 @@ func main() {
 		w.check(ctx, time.Now())
 		select {
 		case <-ctx.Done():
-			return
+			return 0
 		case <-time.After(interval):
 		}
 	}

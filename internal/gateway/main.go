@@ -1,4 +1,4 @@
-// gateway es la única puerta pública del servidor. Pide contraseña y código
+// Package gateway es la única puerta pública del servidor. Pide contraseña y código
 // TOTP antes de dejar pasar, sirve el panel de inicio y reparte por ruta:
 // /<app>/… va al puerto de esa app según apps.json. Tailscale Funnel (u otro
 // proxy) le envía todo el tráfico.
@@ -20,7 +20,7 @@
 //	APPS_FILE              apps.json de la versión activa (por defecto ~/srv/current/apps.json)
 //	SRV_DIR                directorio base (por defecto ~/srv)
 //	SVDIR                  servicios runit (por defecto $PREFIX/var/service)
-package main
+package gateway
 
 import (
 	"bufio"
@@ -43,7 +43,8 @@ import (
 	"homeserver/platform/version"
 )
 
-func main() {
+// Main es el programa, para cmd/hs: args va sin su nombre. Devuelve el código de salida.
+func Main(args []string) int {
 	home, _ := os.UserHomeDir()
 	srv := env("SRV_DIR", filepath.Join(home, "srv"))
 	state := filepath.Join(srv, "state")
@@ -51,7 +52,6 @@ func main() {
 	tokens := &tokenStore{path: filepath.Join(state, "gateway-tokens.json")}
 	recovery := &recoveryStore{path: filepath.Join(state, "gateway-recovery.json")}
 
-	args := os.Args[1:]
 	audit := &auditLog{path: filepath.Join(state, "audit.jsonl"), log: slog.New(slog.DiscardHandler)}
 	var err error
 	switch {
@@ -74,8 +74,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
