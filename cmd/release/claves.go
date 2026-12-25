@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -61,7 +60,7 @@ func almacenPropio() (*almacen, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &almacen{dir: filepath.Join(home, ".homeserver"), proteger: soloEstaCuenta, otroDisco: otraUnidad, factor: 18}, nil
+	return &almacen{dir: filepath.Join(home, ".homeserver"), proteger: soloEstaCuenta, otroDisco: otroDiscoFisico, factor: 18}, nil
 }
 
 func (a *almacen) path(name string) string { return filepath.Join(a.dir, name) }
@@ -384,11 +383,6 @@ QUÉ HACER AHORA
 	c.printf("Las claves públicas quedan también en %s.\n", a.path(ficheroPublicas))
 }
 
-// otraUnidad compara las letras de unidad. Donde no las hay no se puede saber.
-func otraUnidad(a, b string) bool {
-	return runtime.GOOS != "windows" || !strings.EqualFold(filepath.VolumeName(a), filepath.VolumeName(b))
-}
-
 // exigeOtraCopia no deja seguir sin enseñar una copia buena de la carpeta fuera de
 // este disco. Se pide al empezar a exigir firma: desde ahí, si se pierden las claves
 // no se puede desplegar nada, y estando solo aquí se perderían con el disco.
@@ -411,7 +405,7 @@ nada más. Conecta una de las copias que has hecho de %s fuera del PC.
 		return err
 	}
 	if !a.otroDisco(dir, a.dir) {
-		return fmt.Errorf("%s está en el mismo disco que las claves: si se estropea, se pierden las dos", dir)
+		return fmt.Errorf("%s está en el mismo disco físico que las claves, aunque tenga otra letra, o no se puede comprobar: si se estropea, se pierden las dos. Usa una memoria USB u otro disco", dir)
 	}
 	for _, f := range []string{ficheroActual, ficheroSiguiente, ficheroCopias, ficheroPublicas} {
 		mia, err := os.ReadFile(a.path(f))
