@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
+	"homeserver/platform/statefile"
 )
 
 // Seguimiento de series de cómic: buscar en las fuentes, seguir series, ver
@@ -128,11 +129,7 @@ func (c *checkTimes) flush(every time.Duration) error {
 	if err != nil {
 		return err
 	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, c.path); err != nil {
+	if err := statefile.Write(c.path, b); err != nil {
 		return err
 	}
 	c.written, c.dirty = time.Now(), false
@@ -814,6 +811,7 @@ func newCoverCache(dir string, c *catalog) (*coverCache, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	statefile.Clean(time.Now(), dir)
 	return &coverCache{dir: dir, c: c, sem: make(chan struct{}, 4)}, nil
 }
 
@@ -826,7 +824,7 @@ func (cc *coverCache) serve(w http.ResponseWriter, r *http.Request, rawURL strin
 	if err != nil {
 		data, err = cc.fetch(r.Context(), rawURL)
 		if err == nil {
-			err = os.WriteFile(path, data, 0o600)
+			err = statefile.Write(path, data)
 		}
 	}
 	mu.(*sync.Mutex).Unlock()

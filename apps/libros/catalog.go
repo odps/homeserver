@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"homeserver/platform/netguard"
 	"homeserver/platform/version"
 )
 
@@ -107,14 +107,7 @@ func newCatalog(urls catalogURLs, hosts []string, allowPrivate bool) *catalog {
 	if !allowPrivate {
 		// Defensa extra: aunque un dominio permitido resolviera a una dirección
 		// interna, no se conecta a la red local ni al propio móvil.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error {
-			host, _, _ := net.SplitHostPort(address)
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-				return fmt.Errorf("dirección no permitida: %s", host)
-			}
-			return nil
-		}
+		dialer = netguard.Dialer(10 * time.Second)
 	}
 	c.client = &http.Client{
 		Transport: &http.Transport{

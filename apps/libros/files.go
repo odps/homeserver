@@ -10,6 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"homeserver/platform/statefile"
 )
 
 // files guarda los libros como DATA_DIR/books/<sha256>.<formato> y las
@@ -32,6 +35,7 @@ func newFiles(dir string) (files, error) {
 	for _, t := range tmp {
 		os.Remove(t)
 	}
+	statefile.Clean(time.Now(), filepath.Join(dir, "covers"))
 	return files{dir: dir}, nil
 }
 
@@ -189,7 +193,7 @@ func (f files) saveCover(b Book, r io.Reader) error {
 	if _, err := measure(data); errors.Is(err, errImageHuge) {
 		return err
 	}
-	return os.WriteFile(f.coverPath(b), data, 0o600)
+	return statefile.Write(f.coverPath(b), data)
 }
 
 func (f files) hasCover(b Book) bool {
