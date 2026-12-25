@@ -10,14 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/hora"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("la lista está llena")
-)
+const errFull = app.Bad("la lista está llena")
 
 const (
 	maxItems  = 400 // cosas en la lista
@@ -47,11 +46,6 @@ const (
 )
 
 var madrid = hora.Madrid
-
-func dayOf(t time.Time) time.Time {
-	t = t.In(madrid)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-}
 
 // nameToken es la huella del nombre normalizado.
 func (s store) nameToken(name string) int64 { return s.box.Token("producto", nameKey(name)) }
@@ -113,7 +107,7 @@ func (s store) item(ctx context.Context, owner string, id int64) (item, error) {
 		return item{}, err
 	}
 	if len(list) == 0 {
-		return item{}, errNotFound
+		return item{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -212,7 +206,7 @@ func (s store) saveItemTx(ctx context.Context, tx pgx.Tx, owner string, it item)
 	}
 	tag, err := tx.Exec(ctx, `UPDATE items SET sealed = $3, name_token = $4 WHERE owner = $1 AND id = $2`, owner, it.ID, sealed, s.nameToken(it.Name))
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -221,7 +215,7 @@ func (s store) saveItemTx(ctx context.Context, tx pgx.Tx, owner string, it item)
 func (s store) setDone(ctx context.Context, owner string, id int64, done bool) error {
 	tag, err := s.db.Exec(ctx, `UPDATE items SET done = $3 WHERE owner = $1 AND id = $2`, owner, id, done)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -239,7 +233,7 @@ func (s store) update(ctx context.Context, owner string, id int64, name, qty, no
 			return err
 		}
 		if len(list) == 0 {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		it := list[0]
 		changed := it.Section != sec || nameKey(it.Name) != nameKey(name)
@@ -258,7 +252,7 @@ func (s store) update(ctx context.Context, owner string, id int64, name, qty, no
 func (s store) remove(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM items WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -289,7 +283,7 @@ type histEntry struct {
 // cuántas cosas eran. Hacerlo dos veces no cambia nada.
 func (s store) finish(ctx context.Context, owner string, now time.Time) (int, error) {
 	var n int
-	day := dayOf(now)
+	day := fmtes.Day(now)
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, owner); err != nil {
 			return err
@@ -428,7 +422,7 @@ func (s store) setPrefTx(ctx context.Context, tx pgx.Tx, owner, name, sec string
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO section_prefs (owner, name_token, updated_on, sealed) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (owner, name_token) DO UPDATE SET updated_on = excluded.updated_on, sealed = excluded.sealed`,
-		owner, tok, dayOf(now).Format("2006-01-02"), sealed)
+		owner, tok, fmtes.Day(now).Format("2006-01-02"), sealed)
 	return err
 }
 
@@ -469,7 +463,7 @@ func (s store) setOrder(ctx context.Context, owner string, order []string) error
 // secciones elegidas a mano de cosas que ya no están ni en la lista ni en el
 // historial y no se tocan desde entonces.
 func (s store) purge(ctx context.Context, now time.Time) (int64, int64, error) {
-	cut := dayOf(now).AddDate(0, -keepMonth, 0).Format("2006-01-02")
+	cut := fmtes.Day(now).AddDate(0, -keepMonth, 0).Format("2006-01-02")
 	h, err := s.db.Exec(ctx, `DELETE FROM history WHERE last_bought < $1`, cut)
 	if err != nil {
 		return 0, 0, err

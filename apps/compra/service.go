@@ -8,35 +8,27 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/jobs"
+	"homeserver/platform/textx"
 )
 
 type service struct {
 	store store
 	log   *slog.Logger
-	now   func() time.Time // nil: time.Now
+	now   func() time.Time
+	tasks *jobs.Loop
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
+func newService(env *app.Env, now func() time.Time) *service {
+	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now}
+	s.tasks = jobs.New(env.Log, now, &jobs.Job{Name: "borrar lo antiguo", Do: s.purge, Every: 12 * time.Hour})
+	return s
 }
 
-// inputError es un error de lo que ha pedido la persona: se le puede enseñar
-// tal cual. Los demás errores no salen de la app.
-type inputError struct{ msg string }
-
-func (e inputError) Error() string { return e.msg }
-
-func bad(msg string) error { return inputError{msg} }
-
-func isInput(err error) bool {
-	var ie inputError
-	return errors.As(err, &ie)
-}
-
-var errNothing = errors.New("no he entendido nada que añadir")
+const errNothing = app.Bad("no he entendido nada que añadir")
 
 // addText interpreta el texto («leche, 2 kg de patatas y pan») y lo añade.
 func (s *service) addText(ctx context.Context, owner, text, source string) ([]addResult, error) {
@@ -44,16 +36,16 @@ func (s *service) addText(ctx context.Context, owner, text, source string) ([]ad
 	if len(list) == 0 {
 		return nil, errNothing
 	}
-	return s.store.add(ctx, owner, list, source, s.clock())
+	return s.store.add(ctx, owner, list, source, s.now())
 }
 
 // addName añade una cosa tal cual (una sugerencia), sin partir el nombre.
 func (s *service) addName(ctx context.Context, owner, name, source string) ([]addResult, error) {
-	name = clip(name, maxName)
+	name = textx.Clip(name, maxName)
 	if name == "" || nameKey(name) == "" {
 		return nil, errNothing
 	}
-	return s.store.add(ctx, owner, []parsed{{Name: name}}, source, s.clock())
+	return s.store.add(ctx, owner, []parsed{{Name: name}}, source, s.now())
 }
 
 // ---- Sugerencias, sin IA ----
@@ -80,7 +72,7 @@ func (s *service) suggestions(ctx context.Context, owner string, inList []item) 
 	for _, it := range inList {
 		have[it.token] = true
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.now())
 	type due struct {
 		suggestion
 		ratio float64
@@ -131,7 +123,7 @@ func (s *service) findByName(ctx context.Context, owner, name string, wantDone *
 	}
 	key := nameKey(name)
 	if key == "" {
-		return nil, errNotFound
+		return nil, app.ErrNotFound
 	}
 	ok := func(it item) bool { return wantDone == nil || it.Done == *wantDone }
 	var exact, partial []item
@@ -168,25 +160,16 @@ func (s *service) findByName(ctx context.Context, owner, name string, wantDone *
 	case len(partial) > 1:
 		return partial, errAmbiguous
 	}
-	return nil, errNotFound
+	return nil, app.ErrNotFound
 }
 
 // ---- Tarea periódica ----
 
-// run borra cada día lo que ya no hay que guardar.
-func (s *service) run(ctx context.Context) {
-	tick := time.NewTicker(12 * time.Hour)
-	defer tick.Stop()
-	for {
-		if h, p, err := s.store.purge(ctx, s.clock()); err != nil {
-			s.log.Warn("borrar lo antiguo", "err", err)
-		} else if h+p > 0 {
-			s.log.Info("borrado lo antiguo", "historial", h, "secciones", p)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
+// purge borra lo que ya no hay que guardar.
+func (s *service) purge(ctx context.Context) error {
+	h, p, err := s.store.purge(ctx, s.now())
+	if h+p > 0 {
+		s.log.Info("borrado lo antiguo", "historial", h, "secciones", p)
 	}
+	return err
 }

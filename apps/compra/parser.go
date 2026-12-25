@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 )
 
 // Añadir rápido: «leche, 2 kg de patatas, huevos y pan» son cuatro cosas.
@@ -95,11 +95,9 @@ type quantity struct {
 	X    bool
 }
 
-func fold(s string) string { return seal.Fold(s) }
-
 // unitOf reconoce una unidad o un envase.
 func unitOf(tok string) (string, bool) {
-	f := fold(strings.TrimSuffix(tok, "."))
+	f := textx.Fold(strings.TrimSuffix(tok, "."))
 	if u, ok := unitAlias[f]; ok {
 		return u, true
 	}
@@ -125,7 +123,7 @@ func leadQty(toks []string) (quantity, int) {
 	}
 	var q quantity
 	i := 0
-	f0 := fold(toks[0])
+	f0 := textx.Fold(toks[0])
 	switch {
 	case reNum().MatchString(f0):
 		m := reNum().FindStringSubmatch(f0)
@@ -167,7 +165,7 @@ func leadQty(toks []string) (quantity, int) {
 			return quantity{}, 1
 		}
 	}
-	if i < len(toks) && (fold(toks[i]) == "de" || fold(toks[i]) == "del") {
+	if i < len(toks) && (textx.Fold(toks[i]) == "de" || textx.Fold(toks[i]) == "del") {
 		i++
 	}
 	return q, i
@@ -180,9 +178,9 @@ func trailQty(toks []string) (quantity, int) {
 	if n < 2 { // tiene que quedar nombre
 		return quantity{}, 0
 	}
-	last := fold(toks[n-1])
+	last := textx.Fold(toks[n-1])
 	if n >= 3 {
-		prev := fold(toks[n-2])
+		prev := textx.Fold(toks[n-2])
 		if u, ok := unitOf(last); ok && reNum().MatchString(prev) && !strings.Contains(prev, "x") {
 			if v, ok := parseNum(prev); ok {
 				return quantity{N: v, Unit: u}, 2
@@ -239,6 +237,8 @@ func (q quantity) normalize() quantity {
 	return q
 }
 
+// num no usa fmtes: lo que escribe se vuelve a leer (parseQty), y ahí «1.500» sería uno
+// y medio.
 func num(v float64) string {
 	v = math.Round(v*1000) / 1000
 	return strings.ReplaceAll(strconv.FormatFloat(v, 'f', -1, 64), ".", ",")
@@ -303,15 +303,6 @@ func mergeQty(had, add string) (string, bool) {
 	return s, true
 }
 
-// clip recorta a n caracteres.
-func clip(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return strings.TrimSpace(string([]rune(s)[:n]))
-}
-
 // splitParts separa el texto en trozos, uno por cosa.
 func splitParts(text string) []string {
 	if utf8.RuneCountInString(text) > maxAddText {
@@ -340,7 +331,7 @@ func splitParts(text string) []string {
 func parseItem(p string) (parsed, bool) {
 	var it parsed
 	if m := reNote().FindStringSubmatch(p); m != nil && strings.TrimSpace(m[1]) != "" {
-		p, it.Note = m[1], clip(m[2], maxNote)
+		p, it.Note = m[1], textx.Clip(m[2], maxNote)
 	}
 	// «patatas: 2 kg»
 	if i := strings.LastIndex(p, ":"); i > 0 {
@@ -349,7 +340,7 @@ func parseItem(p string) (parsed, bool) {
 			if qq, ok := parseQty(q); ok {
 				it.Qty = qq.String()
 			} else {
-				it.Qty = clip(q, maxQty)
+				it.Qty = textx.Clip(q, maxQty)
 			}
 			p = name
 		}
@@ -368,12 +359,12 @@ func parseItem(p string) (parsed, bool) {
 			it.Qty = q.String()
 			toks = toks[:len(toks)-n]
 			// «patatas de 2 kg»
-			if k := len(toks); k > 1 && (fold(toks[k-1]) == "de") {
+			if k := len(toks); k > 1 && (textx.Fold(toks[k-1]) == "de") {
 				toks = toks[:k-1]
 			}
 		}
 	}
-	it.Name = clip(strings.Join(toks, " "), maxName)
+	it.Name = textx.Clip(strings.Join(toks, " "), maxName)
 	if it.Name == "" || nameKey(it.Name) == "" || !reHasLetter().MatchString(it.Name) {
 		return parsed{}, false
 	}

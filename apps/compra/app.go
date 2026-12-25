@@ -7,6 +7,7 @@ package compra
 
 import (
 	"embed"
+	"time"
 
 	"homeserver/platform/app"
 )
@@ -20,9 +21,9 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: store{env.DB, env.Box}, log: env.Log}
-	env.Go("limpieza", svc.run)
-	(&web{svc: svc}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	svc := newService(env, time.Now)
+	env.Go("limpieza", svc.tasks.Run)
+	addTools(env, svc)
+	_, err := newWeb(env, svc)
+	return err
 }

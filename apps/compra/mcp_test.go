@@ -1,57 +1,22 @@
 package compra
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
+
+	"homeserver/platform/apptest"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if u.user != "" {
-		r.Header.Set("X-Auth-User", u.user)
-	}
-	return http.DefaultTransport.RoundTrip(r)
-}
-
 func TestTools(t *testing.T) {
-	svc, _ := newTestService(t)
-	ctx := context.Background()
-	server := mcp.NewServer(&mcp.Implementation{Name: "compra", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	connect := func(user string) *mcp.ClientSession {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { sess.Close() })
-		return sess
-	}
+	e := newTestApp(t)
+	svc, ctx := e.svc, t.Context()
+	// call dice si la tool ha respondido con un error.
 	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) bool {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if out != nil && !res.IsError {
-			b, _ := json.Marshal(res.StructuredContent)
-			if err := json.Unmarshal(b, out); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-		}
-		return res.IsError
+		return apptest.Call(t, sess, name, args, out) != ""
 	}
-	ana, luis := connect("ana"), connect("luis")
+	ana, luis := apptest.Session(t, e.env.MCP, "ana"), apptest.Session(t, e.env.MCP, "luis")
 
 	tools, err := ana.ListTools(ctx, nil)
 	if err != nil {
@@ -121,7 +86,7 @@ func TestTools(t *testing.T) {
 		t.Fatalf("luis termina: %+v", fin)
 	}
 	// Sin persona detrás del token, nada.
-	if !call(connect(""), "compra_lista", nil, nil) {
+	if !call(apptest.Session(t, e.env.MCP, ""), "compra_lista", nil, nil) {
 		t.Fatal("un token sin persona ve una lista")
 	}
 

@@ -3,46 +3,44 @@ package compra
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
-// clock es un reloj de pruebas que se puede adelantar.
-type clock struct{ t time.Time }
+func day(y, m, d int) time.Time { return time.Date(y, time.Month(m), d, 19, 0, 0, 0, madrid) }
 
-func (c *clock) now() time.Time   { return c.t }
-func (c *clock) days(n int)       { c.t = c.t.AddDate(0, 0, n) }
-func newClock(t time.Time) *clock { return &clock{t} }
-func day(y, m, d int) time.Time   { return time.Date(y, time.Month(m), d, 19, 0, 0, 0, madrid) }
+func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
 
-func newTestService(t *testing.T) (*service, *clock) {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := newClock(day(2026, 11, 3))
-	return &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), now: c.now}, c
+// testApp es la app montada con la base de datos de pruebas, el 3 de noviembre de 2026.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	clk  *apptest.Clock
+	url  string
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c := apptest.NewClock(day(2026, 11, 3))
+	svc := newService(env, c.Now)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
+	return &testApp{t, env, logs, svc, c, apptest.Serve(t, env)}
+}
+
+func newTestService(t *testing.T) (*service, *apptest.Clock) {
+	t.Helper()
+	e := newTestApp(t)
+	return e.svc, e.clk
 }
 
 func names(list []item) string {
@@ -105,7 +103,7 @@ func TestAddMergeAndPrivacy(t *testing.T) {
 	}
 
 	// Cambiar la sección se recuerda para la próxima vez.
-	if err := svc.store.update(ctx, "ana", list[2].ID, "Lejía", "1 botella", "la de siempre", "higiene", svc.clock()); err != nil {
+	if err := svc.store.update(ctx, "ana", list[2].ID, "Lejía", "1 botella", "la de siempre", "higiene", svc.now()); err != nil {
 		t.Fatal(err)
 	}
 	it, _ := svc.store.item(ctx, "ana", list[2].ID)
@@ -122,13 +120,13 @@ func TestAddMergeAndPrivacy(t *testing.T) {
 	// Volver a la del diccionario olvida la preferencia.
 	list, _ = svc.store.items(ctx, "ana")
 	last := list[len(list)-1]
-	svc.store.update(ctx, "ana", last.ID, last.Name, "", "", "limpieza", svc.clock())
+	svc.store.update(ctx, "ana", last.ID, last.Name, "", "", "limpieza", svc.now())
 	var prefs int
 	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM section_prefs`).Scan(&prefs)
 	if prefs != 0 {
 		t.Fatalf("preferencias: %d", prefs)
 	}
-	svc.store.update(ctx, "ana", last.ID, last.Name, "", "", "higiene", svc.clock())
+	svc.store.update(ctx, "ana", last.ID, last.Name, "", "", "higiene", svc.now())
 
 	// Orden de las secciones.
 	if err := svc.store.setOrder(ctx, "ana", []string{"limpieza", "mascotas"}); err != nil {
@@ -143,32 +141,32 @@ func TestAddMergeAndPrivacy(t *testing.T) {
 
 	// Al historial y nada en claro.
 	svc.store.setDone(ctx, "ana", list[0].ID, true)
-	if n, err := svc.store.finish(ctx, "ana", svc.clock()); err != nil || n != 2 {
+	if n, err := svc.store.finish(ctx, "ana", svc.now()); err != nil || n != 2 {
 		t.Fatalf("terminar: %d %v", n, err)
 	}
 	words := []string{"yogur", "griego", "patata", "lejía", "lejia", "pueblo", "siempre", "botella", "higiene", "limpieza", "lacteos", "mascotas", "Talia"}
-	noPlain(t, svc.store.db, "items", words...)
-	noPlain(t, svc.store.db, "history", words...)
-	noPlain(t, svc.store.db, "section_prefs", words...)
-	noPlain(t, svc.store.db, "settings", words...)
+	apptest.NoPlain(t, svc.store.db, "items", words...)
+	apptest.NoPlain(t, svc.store.db, "history", words...)
+	apptest.NoPlain(t, svc.store.db, "section_prefs", words...)
+	apptest.NoPlain(t, svc.store.db, "settings", words...)
 
 	// Nadie ve ni toca lo de otro.
 	if l, _ := svc.store.items(ctx, "luis"); len(l) != 0 {
 		t.Fatal("luis ve la lista de ana")
 	}
-	if _, err := svc.store.item(ctx, "luis", list[1].ID); err != errNotFound {
+	if _, err := svc.store.item(ctx, "luis", list[1].ID); err != app.ErrNotFound {
 		t.Fatal("luis ve una cosa de ana")
 	}
-	if err := svc.store.setDone(ctx, "luis", list[1].ID, true); err != errNotFound {
+	if err := svc.store.setDone(ctx, "luis", list[1].ID, true); err != app.ErrNotFound {
 		t.Fatal("luis tacha lo de ana")
 	}
-	if err := svc.store.update(ctx, "luis", list[1].ID, "x", "", "", "otros", svc.clock()); err != errNotFound {
+	if err := svc.store.update(ctx, "luis", list[1].ID, "x", "", "", "otros", svc.now()); err != app.ErrNotFound {
 		t.Fatal("luis edita lo de ana")
 	}
-	if err := svc.store.remove(ctx, "luis", list[1].ID); err != errNotFound {
+	if err := svc.store.remove(ctx, "luis", list[1].ID); err != app.ErrNotFound {
 		t.Fatal("luis borra lo de ana")
 	}
-	if n, _ := svc.store.finish(ctx, "luis", svc.clock()); n != 0 {
+	if n, _ := svc.store.finish(ctx, "luis", svc.now()); n != 0 {
 		t.Fatal("luis termina la compra de ana")
 	}
 	if n, _ := svc.store.clear(ctx, "luis"); n != 0 {
@@ -192,7 +190,7 @@ func TestListFull(t *testing.T) {
 	for i := 0; i < maxItems; i++ {
 		list = append(list, parsed{Name: fmt.Sprintf("cosa %d", i)})
 	}
-	if _, err := svc.store.add(ctx, "ana", list, sourceWeb, svc.clock()); err != nil {
+	if _, err := svc.store.add(ctx, "ana", list, sourceWeb, svc.now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.addText(ctx, "ana", "una más distinta", sourceWeb); err != errFull {
@@ -214,7 +212,7 @@ func buy(t *testing.T, svc *service, owner, text string) {
 	for _, it := range list {
 		svc.store.setDone(ctx, owner, it.ID, true)
 	}
-	if _, err := svc.store.finish(ctx, owner, svc.clock()); err != nil {
+	if _, err := svc.store.finish(ctx, owner, svc.now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -231,13 +229,13 @@ func TestHistoryAndSuggestions(t *testing.T) {
 	svc, c := newTestService(t)
 	ctx := context.Background()
 	buy(t, svc, "ana", "leche, huevos, yogures, lejía")
-	c.days(7)
+	c.Add(days(7))
 	buy(t, svc, "ana", "leche, yogures")
-	c.days(7)
+	c.Add(days(7))
 	buy(t, svc, "ana", "Leches, yogur, 2 kg de patatas")
 	// El mismo día otra vez no cuenta como otra compra.
 	buy(t, svc, "ana", "leche")
-	c.days(1)
+	c.Add(days(1))
 	buy(t, svc, "ana", "patatas")
 
 	h, err := svc.store.history(ctx, "ana")
@@ -255,13 +253,13 @@ func TestHistoryAndSuggestions(t *testing.T) {
 	}
 
 	// Al día siguiente: las patatas (cada día) tocan ya; leche y yogur, aún no.
-	c.days(1)
+	c.Add(days(1))
 	run, usual, err := svc.suggestions(ctx, "ana", nil)
 	if err != nil || suggNames(run) != "patatas" || suggNames(usual) != "leche, yogur" {
 		t.Fatalf("sugerencias: %q %q %v", suggNames(run), suggNames(usual), err)
 	}
 	// Una semana después de la última leche: se estará acabando.
-	c.days(5)
+	c.Add(days(5))
 	run, usual, _ = svc.suggestions(ctx, "ana", nil)
 	if suggNames(run) != "patatas, leche, yogur" || suggNames(usual) != "" {
 		t.Fatalf("a la semana: %q %q", suggNames(run), suggNames(usual))
@@ -283,11 +281,11 @@ func TestHistoryAndSuggestions(t *testing.T) {
 
 	// Conservación: a los 18 meses sin comprarlo, fuera; las secciones
 	// elegidas para lo que ya no está, también.
-	svc.store.update(ctx, "ana", list[0].ID, "leche", "", "", "despensa", svc.clock())
+	svc.store.update(ctx, "ana", list[0].ID, "leche", "", "", "despensa", svc.now())
 	tx, _ := svc.store.db.Begin(ctx)
-	svc.store.setPrefTx(ctx, tx, "ana", "tinte", "higiene", svc.clock())
+	svc.store.setPrefTx(ctx, tx, "ana", "tinte", "higiene", svc.now())
 	tx.Commit(ctx)
-	if hn, pn, err := svc.store.purge(ctx, svc.clock()); err != nil || hn != 0 || pn != 0 {
+	if hn, pn, err := svc.store.purge(ctx, svc.now()); err != nil || hn != 0 || pn != 0 {
 		t.Fatalf("aún nada que borrar: %d %d %v", hn, pn, err)
 	}
 	// Lo comprado el 3 de noviembre (huevos y lejía) cumple 18 meses antes.
@@ -325,7 +323,7 @@ func TestFindByName(t *testing.T) {
 	if _, err := svc.findByName(ctx, "ana", "tomate", nil); err != nil {
 		t.Fatalf("singular: %v", err)
 	}
-	if _, err := svc.findByName(ctx, "luis", "leche", nil); err != errNotFound {
+	if _, err := svc.findByName(ctx, "luis", "leche", nil); err != app.ErrNotFound {
 		t.Fatal("luis encuentra lo de ana")
 	}
 }

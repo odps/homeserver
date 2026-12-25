@@ -4,17 +4,17 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"html/template"
-	"io/fs"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/textx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor con formularios POST: la lista, editar
@@ -25,28 +25,11 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
-// cspLista es la de la lista: deja cargar su script (de la propia app) y
-// hacer fetch solo al mismo origen. Nada en línea.
-const cspLista = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 16 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /compra detrás de la pasarela
-	Name    string
-	Tab     string // lista, secciones
-	Title   string
-	Script  bool // carga lista.js (con su CSP)
-	Flash   string
-	Error   string
+	ui.Page
 
 	// Lista
 	Sections     []sectionView
@@ -97,62 +80,52 @@ type sectionOpt struct {
 	First, Last bool
 }
 
-type web struct{ svc *service }
-
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.listPage))
-	mux.HandleFunc("POST /anadir", w.user(w.addPost))
-	mux.HandleFunc("POST /marcar", w.user(w.markPost))
-	mux.HandleFunc("GET /cosa/{id}", w.user(w.itemPage))
-	mux.HandleFunc("POST /cosa/{id}", w.user(w.itemPost))
-	mux.HandleFunc("POST /cosa/{id}/borrar", w.user(w.itemDelete))
-	mux.HandleFunc("POST /terminar", w.user(w.finishPost))
-	mux.HandleFunc("POST /vaciar", w.user(w.clearPost))
-	mux.HandleFunc("GET /secciones", w.user(w.sectionsPage))
-	mux.HandleFunc("POST /secciones", w.user(w.sectionsPost))
-	mux.HandleFunc("POST /api/marcar", w.user(w.apiMark))
+type web struct {
+	*httpx.Site
+	svc *service
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Compra",
+		Accent: ui.Accent{Light: "#2f6b45", Dark: "#7fd39c"},
+		Tabs: []ui.Tab{
+			{Key: "lista", Label: "Lista", Path: "/", Icon: `<path d="M4 7h2.2l2 9.5h9.6L20 9.5H7.2"/><circle cx="9.5" cy="19.5" r="1.2"/><circle cx="16.5" cy="19.5" r="1.2"/>`},
+			{Key: "secciones", Label: "Secciones", Path: "/secciones", Icon: `<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4 8.5l1.5-2 1.5 2M4 15.5l1.5 2 1.5-2"/>`},
+		},
+		Foot: "Tu lista, cifrada en tu servidor.",
+		Web:  webFS,
+		Flashes: map[string]string{
+			"guardado": "Guardado.", "borrada": "Quitado de la lista.", "vaciada": "Lista vaciada.",
+			"orden": "Orden guardado.", "nada-tachado": "No hay nada tachado todavía.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
 	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.listPage))
+	w.HandleFunc("POST /anadir", w.User(w.addPost))
+	w.HandleFunc("POST /marcar", w.User(w.markPost))
+	w.HandleFunc("GET /cosa/{id}", w.User(w.itemPage))
+	w.HandleFunc("POST /cosa/{id}", w.User(w.itemPost))
+	w.HandleFunc("POST /cosa/{id}/borrar", w.User(w.itemDelete))
+	w.HandleFunc("POST /terminar", w.User(w.finishPost))
+	w.HandleFunc("POST /vaciar", w.User(w.clearPost))
+	w.HandleFunc("GET /secciones", w.User(w.sectionsPage))
+	w.HandleFunc("POST /secciones", w.User(w.sectionsPost))
+	w.HandleFunc("POST /api/marcar", w.User(w.apiMark))
+	return w, nil
 }
 
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
-func (w *web) now() time.Time { return w.svc.clock().In(madrid) }
+func (w *web) now() time.Time { return w.svc.now().In(madrid) }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if d.Script {
-		rw.Header().Set("Content-Security-Policy", cspLista)
-	} else {
-		rw.Header().Set("Content-Security-Policy", csp)
-	}
-	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
 }
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("compra web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 // form lee un formulario pequeño.
 func form(rw http.ResponseWriter, r *http.Request) bool {
@@ -171,25 +144,13 @@ func pathID(r *http.Request) (int64, bool) {
 
 // ---- Avisos ----
 
-var flashes = map[string]string{
-	"guardado": "Guardado.", "borrada": "Quitado de la lista.", "vaciada": "Lista vaciada.",
-	"orden": "Orden guardado.", "nada-tachado": "No hay nada tachado todavía.",
-}
-
-var errorsText = map[string]string{
+var errorsText = map[string]app.Bad{
 	"vacio": "No he entendido nada que añadir.",
 	"llena": "La lista está llena: termina o vacía lo que sobra.",
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
-}
-
-// flash es el aviso tras volver a la lista. Tras añadir solo se cuentan las
-// cosas: los nombres no van en la URL.
+// flash es el aviso tras volver a la lista, si lleva cuentas (los demás los pone
+// httpx). Solo se cuentan las cosas: los nombres no van en la URL.
 func flash(r *http.Request) string {
 	q := r.URL.Query()
 	n := func(k string) int { v, _ := strconv.Atoi(q.Get(k)); return max(0, min(v, maxParts)) }
@@ -197,40 +158,24 @@ func flash(r *http.Request) string {
 	case "anadido":
 		var parts []string
 		if a := n("n"); a > 0 {
-			parts = append(parts, "Añadido: "+plural(a, "cosa", "cosas")+".")
+			parts = append(parts, "Añadido: "+fmtes.Plural(a, "cosa", "cosas")+".")
 		}
 		if j := n("j"); j > 0 {
-			parts = append(parts, plural(j, "ya estaba", "ya estaban")+" y se ha juntado la cantidad.")
+			parts = append(parts, fmtes.Plural(j, "ya estaba", "ya estaban")+" y se ha juntado la cantidad.")
 		}
 		if d := n("d"); d > 0 {
-			parts = append(parts, plural(d, "ya estaba", "ya estaban")+" en la lista.")
+			parts = append(parts, fmtes.Plural(d, "ya estaba", "ya estaban")+" en la lista.")
 		}
 		return strings.Join(parts, " ")
 	case "terminado":
-		return "Hecho: " + plural(n("n"), "cosa pasa", "cosas pasan") + " al historial."
+		return "Hecho: " + fmtes.Plural(n("n"), "cosa pasa", "cosas pasan") + " al historial."
 	}
-	return flashes[q.Get("ok")]
+	return ""
 }
 
 // back vuelve a una página de la app (la pasarela pone el prefijo).
 func back(rw http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(rw, r, to, http.StatusSeeOther)
-}
-
-// ---- Fechas ----
-
-var (
-	weekdays = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
-	months   = []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
-)
-
-func (w *web) longDate(t time.Time) string {
-	t = t.In(madrid)
-	s := fmt.Sprintf("%s %d de %s", weekdays[t.Weekday()], t.Day(), months[t.Month()-1])
-	if t.Year() != w.now().Year() {
-		s += fmt.Sprintf(" de %d", t.Year())
-	}
-	return s
 }
 
 // ---- La lista ----
@@ -239,20 +184,20 @@ func (w *web) listPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	ctx := r.Context()
 	list, err := w.svc.store.items(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "lista", err)
+		w.Fail(rw, r, "lista", err)
 		return
 	}
 	order, err := w.svc.store.order(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "lista", err)
+		w.Fail(rw, r, "lista", err)
 		return
 	}
 	running, usual, err := w.svc.suggestions(ctx, who.User, list)
 	if err != nil {
-		w.fail(rw, "sugerencias", err)
+		w.Fail(rw, r, "sugerencias", err)
 		return
 	}
-	d := pageData{Name: who.Name, Tab: "lista", Script: true, Flash: flash(r), Error: errorsText[r.URL.Query().Get("error")],
+	d := pageData{Page: ui.Page{Tab: "lista", Script: "lista.js", Flash: flash(r), Error: errorsText[r.URL.Query().Get("error")]},
 		ConfirmClear: r.URL.Query().Get("vaciar") == "1"}
 	d.Sections, d.Total, d.Done = groupItems(list, order)
 	d.Left = d.Total - d.Done
@@ -309,10 +254,10 @@ func suggViews(running, usual []suggestion) ([]suggView, []suggView) {
 	var r, u []suggView
 	for _, s := range running {
 		every := int(math.Round(s.AvgDays))
-		r = append(r, suggView{Name: s.Name, Meta: "Cada " + plural(every, "día", "días") + " · la última, hace " + plural(s.Since, "día", "días")})
+		r = append(r, suggView{Name: s.Name, Meta: "Cada " + fmtes.Plural(every, "día", "días") + " · la última, hace " + fmtes.Plural(s.Since, "día", "días")})
 	}
 	for _, s := range usual {
-		u = append(u, suggView{Name: s.Name, Meta: plural(s.Times, "vez", "veces")})
+		u = append(u, suggView{Name: s.Name, Meta: fmtes.Plural(s.Times, "vez", "veces")})
 	}
 	return r, u
 }
@@ -336,7 +281,7 @@ func (w *web) addPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		back(rw, r, "/?error=llena")
 		return
 	case err != nil:
-		w.fail(rw, "añadir", err)
+		w.Fail(rw, r, "añadir", err)
 		return
 	}
 	count := map[string]int{}
@@ -359,10 +304,10 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	err = w.svc.store.setDone(r.Context(), who.User, id, r.PostForm.Get("hecho") == "1")
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "tachar", err)
+		w.Fail(rw, r, "tachar", err)
 	default:
 		back(rw, r, "/#i-"+strconv.FormatInt(id, 10))
 	}
@@ -371,7 +316,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) finishPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	n, err := w.svc.store.finish(r.Context(), who.User, w.now())
 	if err != nil {
-		w.fail(rw, "terminar", err)
+		w.Fail(rw, r, "terminar", err)
 		return
 	}
 	if n == 0 {
@@ -391,7 +336,7 @@ func (w *web) clearPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	if _, err := w.svc.store.clear(r.Context(), who.User); err != nil {
-		w.fail(rw, "vaciar", err)
+		w.Fail(rw, r, "vaciar", err)
 		return
 	}
 	back(rw, r, "/?ok=vaciada")
@@ -410,24 +355,24 @@ func (w *web) sectionOptions(sel string) []sectionOpt {
 func (w *web) itemPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	it, err := w.svc.store.item(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	} else if err != nil {
-		w.fail(rw, "cosa", err)
+		w.Fail(rw, r, "cosa", err)
 		return
 	}
-	w.renderItem(rw, r, who, w.itemFormOf(it), "")
+	w.renderItem(rw, r, w.itemFormOf(it), "")
 }
 
 func (w *web) itemFormOf(it item) *itemForm {
 	f := &itemForm{ID: it.ID, Name: it.Name, Qty: it.Qty, Note: it.Note, Section: it.Section, Done: it.Done}
 	if !it.Added.IsZero() {
-		f.Added = w.longDate(it.Added)
+		f.Added = fmtes.LongDate(fmtes.Day(it.Added), fmtes.Day(w.now()))
 	}
 	switch it.Source {
 	case sourceAssistant:
@@ -441,22 +386,22 @@ func (w *web) itemFormOf(it item) *itemForm {
 	return f
 }
 
-func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, who app.Identity, f *itemForm, msg string) {
+func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, f *itemForm, msg string) {
 	f.SectionTxt = sectionLabel(f.Section)
-	w.render(rw, r, "cosa.html", pageData{Name: who.Name, Tab: "lista", Title: "Editar", Item: f, Options: w.sectionOptions(f.Section), Error: msg})
+	w.render(rw, r, "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad(msg)}, Item: f, Options: w.sectionOptions(f.Section)})
 }
 
 func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if !form(rw, r) {
 		return
 	}
 	f := r.PostForm
-	in := &itemForm{ID: id, Name: clip(f.Get("nombre"), maxName), Qty: clip(f.Get("cantidad"), maxQty), Note: clip(f.Get("nota"), maxNote), Section: f.Get("seccion")}
+	in := &itemForm{ID: id, Name: textx.Clip(f.Get("nombre"), maxName), Qty: textx.Clip(f.Get("cantidad"), maxQty), Note: textx.Clip(f.Get("nota"), maxNote), Section: f.Get("seccion")}
 	if !validSection(in.Section) {
 		http.Error(rw, "Esa sección no existe.", http.StatusBadRequest)
 		return
@@ -465,15 +410,15 @@ func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		in.Qty = q.String()
 	}
 	if in.Name == "" || nameKey(in.Name) == "" {
-		w.renderItem(rw, r, who, in, "Ponle un nombre.")
+		w.renderItem(rw, r, in, "Ponle un nombre.")
 		return
 	}
 	err := w.svc.store.update(r.Context(), who.User, id, in.Name, in.Qty, in.Note, in.Section, w.now())
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "editar", err)
+		w.Fail(rw, r, "editar", err)
 	default:
 		back(rw, r, "/?ok=guardado#i-"+strconv.FormatInt(id, 10))
 	}
@@ -482,15 +427,15 @@ func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) itemDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.store.remove(r.Context(), who.User, id)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "borrar", err)
+		w.Fail(rw, r, "borrar", err)
 	default:
 		back(rw, r, "/?ok=borrada")
 	}
@@ -509,10 +454,10 @@ func orderOptions(order []string) []sectionOpt {
 func (w *web) sectionsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	order, err := w.svc.store.order(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "secciones", err)
+		w.Fail(rw, r, "secciones", err)
 		return
 	}
-	w.render(rw, r, "secciones.html", pageData{Name: who.Name, Tab: "secciones", Order: orderOptions(order), Flash: flash(r)})
+	w.render(rw, r, "secciones.html", pageData{Page: ui.Page{Tab: "secciones", Title: "Secciones"}, Order: orderOptions(order)})
 }
 
 func (w *web) sectionsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -521,7 +466,7 @@ func (w *web) sectionsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	}
 	order, err := w.svc.store.order(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "secciones", err)
+		w.Fail(rw, r, "secciones", err)
 		return
 	}
 	f := r.PostForm
@@ -540,7 +485,7 @@ func (w *web) sectionsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	}
 	if err := w.svc.store.setOrder(r.Context(), who.User, order); err != nil {
-		w.fail(rw, "secciones", err)
+		w.Fail(rw, r, "secciones", err)
 		return
 	}
 	to := "/secciones?ok=orden"

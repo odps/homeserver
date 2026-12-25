@@ -54,10 +54,10 @@ func (w *web) apiMark(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	}
 	err := w.svc.store.setDone(r.Context(), who.User, in.ID, *in.Hecho)
 	switch {
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, app.ErrNotFound):
 		fail(http.StatusNotFound, "Ya no está en la lista.")
 	case err != nil:
-		w.svc.log.Error("compra web", "op", "api marcar", "err", err)
+		w.svc.log.Error("compra web", "op", "api marcar", "err", app.Cause(err))
 		fail(http.StatusInternalServerError, "Algo ha fallado.")
 	default:
 		reply(http.StatusOK, map[string]any{"ok": true, "id": in.ID, "hecho": *in.Hecho})

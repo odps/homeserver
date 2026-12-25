@@ -1,29 +1,35 @@
 package compra
 
 import (
-	"bytes"
 	"context"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
 // TestWebRender ejecuta cada plantilla con datos realistas (y los casos
-// límite) sin base de datos. Con COMPRA_PREVIEW_DIR escribe las páginas y lo
-// estático en esa carpeta para verlas en un navegador.
+// límite) sin base de datos. Para verlas en un navegador (en /compra/ver/<caso>):
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/compra -run TestWebRender -timeout 0
 func TestWebRender(t *testing.T) {
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
-	w := &web{svc: &service{log: slog.New(slog.DiscardHandler), now: func() time.Time { return now }}}
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
+	w, err := newWeb(env, newService(env, func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
 	added := now.Add(-50 * time.Hour)
 	mk := func(id int64, name, qty, note, sec string, done bool, src string) item {
 		return item{ID: id, Done: done, Source: src, itemData: itemData{Name: name, Qty: qty, Note: note, Section: sec, Added: added}}
@@ -61,7 +67,7 @@ func TestWebRender(t *testing.T) {
 		t.Fatalf("sugerencias: %+v %+v", running, usual)
 	}
 	listData := func(d pageData) pageData {
-		d.Tab, d.Script = "lista", true
+		d.Tab, d.Script = "lista", "lista.js"
 		return d
 	}
 	edit := w.itemFormOf(full[4])
@@ -77,16 +83,16 @@ func TestWebRender(t *testing.T) {
 		data       pageData
 	}
 	cases := []page{
-		{"lista", "lista.html", listData(pageData{Name: "Olga", Sections: secs, Total: total, Done: done, Left: total - done,
-			Flash: "Añadido: 3 cosas. 1 ya estaba en la lista.", Running: running, Usual: usual})},
+		{"lista", "lista.html", listData(pageData{Sections: secs, Total: total, Done: done, Left: total - done,
+			Page: ui.Page{Flash: "Añadido: 3 cosas. 1 ya estaba en la lista."}, Running: running, Usual: usual})},
 		{"lista-sin-sugerencias", "lista.html", listData(pageData{Sections: secs[:2], Total: 3, Done: 0, Left: 3})},
 		{"lista-vaciar", "lista.html", listData(pageData{Sections: secs, Total: total, Done: done, Left: total - done, ConfirmClear: true})},
 		{"lista-vacia", "lista.html", listData(pageData{})},
-		{"lista-sugerencias", "lista.html", listData(pageData{Running: running, Usual: usual, Flash: "Hecho: 7 cosas pasan al historial."})},
-		{"lista-error", "lista.html", listData(pageData{Error: errorsText["vacio"]})},
-		{"cosa", "cosa.html", pageData{Tab: "lista", Title: "Editar", Item: edit, Options: w.sectionOptions(edit.Section)}},
-		{"cosa-error", "cosa.html", pageData{Tab: "lista", Title: "Editar", Item: plain, Options: w.sectionOptions(plain.Section), Error: "Ponle un nombre."}},
-		{"secciones", "secciones.html", pageData{Tab: "secciones", Order: orderOptions(order), Flash: "Orden guardado."}},
+		{"lista-sugerencias", "lista.html", listData(pageData{Running: running, Usual: usual, Page: ui.Page{Flash: "Hecho: 7 cosas pasan al historial."}})},
+		{"lista-error", "lista.html", listData(pageData{Page: ui.Page{Error: errorsText["vacio"]}})},
+		{"cosa", "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar"}, Item: edit, Options: w.sectionOptions(edit.Section)}},
+		{"cosa-error", "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad("Ponle un nombre.")}, Item: plain, Options: w.sectionOptions(plain.Section)}},
+		{"secciones", "secciones.html", pageData{Page: ui.Page{Tab: "secciones", Title: "Secciones", Flash: "Orden guardado."}, Order: orderOptions(order)}},
 	}
 	wants := map[string][]string{
 		"lista": {"La lista", `<span id="quedan" class="tnum">8</span> por comprar`, "Limpieza", "Fruta y verdura", "Lácteos y huevos",
@@ -107,26 +113,23 @@ func TestWebRender(t *testing.T) {
 		"lista-vacia":           {"He terminado", "Lo de siempre", `class="lista"`},
 	}
 
-	dir := os.Getenv("COMPRA_PREVIEW_DIR")
-	base := "/compra"
-	if dir != "" {
-		base = "."
-	}
+	script := regexp.MustCompile(`<script src="/compra/static/[0-9a-f]{12}/lista\.js" defer></script>`)
 	for _, p := range cases {
+		w.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, r *http.Request) { w.render(rw, r, p.tmpl, p.data) })
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
+			r := httptest.NewRequest("GET", "/ver/"+p.file, nil)
+			r.Header.Set("X-Forwarded-Prefix", "/compra")
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			out := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d", p.tmpl, rec.Code)
 			}
-			out := buf.String()
-			// El único script: el de la lista, como fichero.
-			script := `<script src="` + base + `/static/lista.js" defer></script>`
-			if d.Script != strings.Contains(out, script) {
-				t.Errorf("%s: script = %v", p.file, !d.Script)
+			// El único script: el de la lista, como fichero, y solo donde lo deja la CSP.
+			if want := p.data.Script != ""; want != script.MatchString(out) || want != strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'; connect-src 'self'") {
+				t.Errorf("%s: script = %v", p.file, !want)
 			}
-			out = strings.Replace(out, script, "", 1)
+			out = script.ReplaceAllString(out, "")
 			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
@@ -138,55 +141,30 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg", "lista.js"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+	if os.Getenv("HS_VER") != "" {
+		apptest.See(t, "/compra", "Olga", env.Mux)
 	}
 }
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	clk *clock
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, c := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, clk: c, srv: srv}
-}
-
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
 // la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, body io.Reader, ctype string, hdr ...string) (int, string, string) {
+func (e *testApp) do(method, path, user string, body io.Reader, ctype string, hdr ...string) (int, string, string) {
 	e.t.Helper()
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
+	req, _ := http.NewRequest(method, e.url+path, body)
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
@@ -204,31 +182,30 @@ func (e *webEnv) do(method, path, user string, body io.Reader, ctype string, hdr
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	want := csp
-	if method == "GET" && (path == "/" || strings.HasPrefix(path, "/?")) {
-		want = cspLista
-	}
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != want {
+	// Solo la lista tiene script; lo demás de la CSP es de httpx.
+	list := method == "GET" && (path == "/" || strings.HasPrefix(path, "/?"))
+	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") &&
+		list != strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'; connect-src 'self'") {
 		e.t.Errorf("%s %s sin su CSP", method, path)
 	}
 	return resp.StatusCode, resp.Header.Get("Location"), string(b)
 }
 
-func (e *webEnv) get(path, user string) (int, string) {
+func (e *testApp) get(path, user string) (int, string) {
 	code, _, body := e.do("GET", path, user, nil, "")
 	return code, body
 }
 
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
 	return e.do("POST", path, user, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
 }
 
-func (e *webEnv) api(user, body string, hdr ...string) (int, string) {
+func (e *testApp) api(user, body string, hdr ...string) (int, string) {
 	code, _, b := e.do("POST", "/api/marcar", user, strings.NewReader(body), "application/json", hdr...)
 	return code, b
 }
 
-func (e *webEnv) items(owner string) []item {
+func (e *testApp) items(owner string) []item {
 	list, err := e.svc.store.items(context.Background(), owner)
 	if err != nil {
 		e.t.Fatal(err)
@@ -239,11 +216,11 @@ func (e *webEnv) items(owner string) []item {
 func id(it item) string { return strconv.FormatInt(it.ID, 10) }
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
-	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "La lista está vacía") || !strings.Contains(body, "/static/lista.js") {
+	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "La lista está vacía") || !strings.Contains(body, "/lista.js") {
 		t.Fatalf("lista vacía: %d", code)
 	}
 	for _, f := range []string{"app.css", "lista.js", "icon.svg"} {
@@ -359,19 +336,19 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Una semana después vuelve a comprar patatas: «lo de siempre».
-	e.clk.days(7)
+	e.clk.Add(days(7))
 	e.post("/anadir", "ana", url.Values{"texto": {"patatas"}})
 	l := e.items("ana")
 	e.post("/marcar", "ana", url.Values{"id": {id(l[len(l)-1])}, "hecho": {"1"}})
 	e.post("/terminar", "ana", nil)
-	e.clk.days(1)
+	e.clk.Add(days(1))
 	if _, body = e.get("/", "ana"); !strings.Contains(body, "Lo de siempre") || !strings.Contains(body, `name="nombre" value="patatas"`) || !strings.Contains(body, "2 veces") {
 		t.Fatal("sin lo de siempre")
 	}
 	if _, body = e.get("/", "bob"); strings.Contains(body, "Lo de siempre") {
 		t.Fatal("bob ve las sugerencias de ana")
 	}
-	e.clk.days(6)
+	e.clk.Add(days(6))
 	if _, body = e.get("/", "ana"); !strings.Contains(body, "Se te estará acabando") || !strings.Contains(body, "Cada 7 días · la última, hace 7 días") {
 		t.Fatal("sin se te estará acabando")
 	}
@@ -423,7 +400,7 @@ func TestWebFlows(t *testing.T) {
 }
 
 func TestAPI(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	e.post("/anadir", "ana", url.Values{"texto": {"yogur, lejía"}})
 	list := e.items("ana")
 	body := func(it item, done bool) string {
