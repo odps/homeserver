@@ -1,0 +1,218 @@
+// Package ui es el aspecto común de las apps: los colores y medidas (tokens.json), la
+// hoja de estilos, la carcasa (barra, menú de cuenta, pestañas, pie), las piezas de
+// las plantillas y los ficheros estáticos con el hash en la dirección. No sabe nada de
+// quién pide la página ni de sus rutas: de eso se ocupa platform/httpx, que es lo que
+// usan las apps.
+//
+// Una app dice cómo se llama, su acento y sus pestañas (App), y mete ui.Page en lo que
+// reciben sus plantillas, que empiezan con {{template "head" .}} y acaban con
+// {{template "foot" .}}. Las demás piezas están en layout.html, y las clases, en base.css.
+package ui
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"homeserver/platform/version"
+)
+
+//go:embed layout.html tokens.json tokens.css shell.css base.css hs.js
+var files embed.FS
+
+// App es lo que cada app dice de su web.
+type App struct {
+	Title  string        // el nombre que se ve: «Gastos»
+	Accent Accent        // su único color propio
+	Tabs   []Tab         // de 2 a 6, o ninguna
+	Foot   template.HTML // la frase del pie
+	// Web lleva la carpeta web/ de la app: web/*.html, web/static/icon.svg y, si
+	// añade algo a la hoja común, web/static/app.css.
+	Web   fs.FS
+	Funcs template.FuncMap // para sus plantillas, además de las de aquí
+	// Flashes son los avisos que puede enseñar una página después de guardar, por la
+	// clave que viaja en ?ok= (httpx.Back). El texto nunca sale de la dirección.
+	Flashes map[string]string
+	// JS añade hs.js a todas las páginas (y script-src a su CSP): no deja mandar dos
+	// veces un formulario. Nada depende de él.
+	JS bool
+	// ShellOnly es para las apps que aún no usan base.css: solo se les pone la
+	// carcasa, y su app.css, que va detrás, sigue mandando en lo demás.
+	ShellOnly bool
+}
+
+// Accent es el color de una app, en claro y en oscuro («#1f6a66»). Lo que se pone
+// encima y su versión suave se calculan (tokens.go).
+type Accent struct{ Light, Dark string }
+
+// Tab es una pestaña de la app.
+type Tab struct {
+	Key   string        // la compara con Page.Tab
+	Label string        // corta: en el móvil caben unas 12 letras
+	Path  string        // dentro de la app, con la barra: «/presupuesto»
+	Icon  template.HTML // el interior de un <svg viewBox="0 0 24 24"> de línea
+}
+
+// Page es lo común a todas las páginas. Se mete (sin nombre) en los datos de cada
+// una, y sus plantillas la usan como si fuera suya: {{.Base}}, {{.Title}}…
+type Page struct {
+	Title   string // en la pestaña del navegador, delante del nombre de la app
+	Tab     string // la pestaña que se marca
+	Tabs    []Tab  // si no son las de siempre (llevan a algo que se está viendo)
+	Flash   string // aviso de que algo ha ido bien; sin él, el de ?ok=
+	Error   error  // lo que hay que corregir, de lo que se ha escrito (app.Bad)
+	Status  int    // estado HTTP; 0 es 200
+	Script  string // un fichero de static/ que necesita esta página («lista.js»)
+	Class   string // otra clase para el <body>
+	Refresh int    // segundos hasta que se recarga sola; 0, nunca
+
+	// Esto lo pone httpx al pintarla.
+	Base    string // donde está la app: «/gastos» detrás de la pasarela
+	Name    string // el nombre visible de la persona
+	Version string
+	Confirm bool // ha pulsado «Borrar…» (?borrar=1)
+
+	kit *Kit
+}
+
+// Data es lo que recibe una plantilla: un puntero a un struct que lleva una Page.
+type Data interface{ Shell() *Page }
+
+// Shell da la Page que lleva una página.
+func (p *Page) Shell() *Page { return p }
+
+// Static es la dirección de un fichero de static/, con su hash: {{.Static "lista.js"}}.
+func (p *Page) Static(name string) string { return p.Base + p.kit.path(name) }
+
+// App es la app de la página, para la carcasa.
+func (p *Page) App() *Kit { return p.kit }
+
+// TabLink es una pestaña ya preparada para pintarla.
+type TabLink struct {
+	Tab
+	Href string
+	On   bool
+}
+
+// TabLinks son las pestañas de la página, con la suya marcada.
+func (p *Page) TabLinks() []TabLink {
+	tabs := p.Tabs
+	if tabs == nil {
+		tabs = p.kit.Tabs
+	}
+	out := make([]TabLink, 0, len(tabs))
+	for _, t := range tabs {
+		out = append(out, TabLink{t, p.Base + t.Path, t.Key == p.Tab})
+	}
+	return out
+}
+
+// Option es una opción de un <select>: {{template "options" .Categorias}}.
+type Option struct {
+	Key, Label string
+	Selected   bool
+}
+
+// Months es el mes que se ve y los enlaces al anterior y al siguiente (vacío: no se
+// pasa de este): {{template "monthnav" .Month}}.
+type Months struct{ Label, Prev, Next string }
+
+// Kit es el aspecto de una app, listo para usar.
+type Kit struct {
+	App
+	Theme     Accent // el color de la barra del navegador
+	TouchIcon bool   // tiene icon-maskable.png, que no deja esquinas transparentes
+	pages     *template.Template
+	assets    map[string]*asset
+}
+
+// own son las plantillas de la carcasa que una app no puede cambiar. «bar-extra» sí.
+var own = []string{"head", "foot", "fallo", "monthnav", "options", "empty", "confirm", "bars"}
+
+// New prepara el aspecto de una app. Si algo está mal (una plantilla, un color que no
+// se lee, un icono que falta) da un error, y la app no debe arrancar: así el updater
+// vuelve a la versión anterior, en vez de fallar al abrir la página.
+func New(a App) (*Kit, error) {
+	if a.Title == "" || a.Web == nil {
+		return nil, errors.New("ui: a la app le falta el nombre o la carpeta web")
+	}
+	k := &Kit{App: a}
+	accent, err := k.loadTheme()
+	if err != nil {
+		return nil, err
+	}
+	if err := k.loadAssets(accent); err != nil {
+		return nil, err
+	}
+	t := template.New("").Funcs(template.FuncMap{"initial": initial, "confirm": newConfirm}).Funcs(a.Funcs)
+	if t, err = t.ParseFS(files, "layout.html"); err != nil {
+		return nil, err
+	}
+	ours := map[string]any{}
+	for _, name := range own {
+		ours[name] = t.Lookup(name).Tree
+	}
+	if t, err = t.ParseFS(a.Web, "web/*.html"); err != nil {
+		return nil, err
+	}
+	for _, name := range own {
+		if ours[name] != any(t.Lookup(name).Tree) {
+			return nil, fmt.Errorf("ui: la app vuelve a definir la plantilla «%s», que es de platform/ui", name)
+		}
+	}
+	k.pages = t
+	return k, nil
+}
+
+// Execute pinta una plantilla de la app. Antes hay que llamar a Prepare.
+func (k *Kit) Execute(w io.Writer, name string, d Data) error {
+	return k.pages.ExecuteTemplate(w, name, d)
+}
+
+// Prepare completa la Page de d con lo que es igual en todas.
+func (k *Kit) Prepare(d Data, base, name string) *Page {
+	p := d.Shell()
+	p.kit, p.Base, p.Name, p.Version = k, base, name, version.Version
+	return p
+}
+
+// Fallo es la página de un error: qué ha pasado y cómo seguir. La pinta httpx.
+type Fallo struct {
+	Page
+	What, Text string
+	Again      bool // tiene sentido pedir otra vez la misma página
+}
+
+// Fallo pinta la página de un error.
+func (k *Kit) Fallo(w io.Writer, f *Fallo) error { return k.pages.ExecuteTemplate(w, "fallo", f) }
+
+// initial es la letra del botón de la cuenta.
+func initial(name string) string {
+	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(name))
+	if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		return "·"
+	}
+	return string(unicode.ToUpper(r))
+}
+
+// confirmView es lo que recibe la pieza «confirm».
+type confirmView struct {
+	Href, Ask, Title, Text, Yes string
+	On                          bool
+}
+
+// newConfirm es la función «confirm» de las plantillas:
+//
+//	{{template "confirm" (confirm . (printf "/nota/%d" .ID) "¿Ya no la quieres?" "¿Borrar esta nota?" "No se puede deshacer." "Sí, borrarla")}}
+//
+// path es la página de lo que se borra; el POST va a path + "/borrar".
+func newConfirm(d Data, path, ask, title, text, yes string) confirmView {
+	p := d.Shell()
+	return confirmView{p.Base + path, ask, title, text, yes, p.Confirm}
+}

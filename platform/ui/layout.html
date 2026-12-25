@@ -1,0 +1,114 @@
+{{- /* Lo que comparten las páginas de todas las apps. «head» y «foot» reciben la
+página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
+
+{{define "head"}}{{with .Shell}}{{$app := .App}}<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="{{$app.Theme.Light}}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="{{$app.Theme.Dark}}" media="(prefers-color-scheme: dark)">
+<meta name="referrer" content="same-origin">
+{{if gt .Refresh 0}}<meta http-equiv="refresh" content="{{.Refresh}}">
+{{end}}<title>{{with .Title}}{{.}} · {{end}}{{$app.Title}}</title>
+<link rel="stylesheet" href="{{.Static "app.css"}}">
+<link rel="icon" href="{{.Static "icon.svg"}}" type="image/svg+xml">
+{{if $app.TouchIcon}}<link rel="apple-touch-icon" href="{{.Base}}/assets/icon-maskable.png">
+{{end}}<link rel="manifest" href="{{.Base}}/manifest.webmanifest">
+{{if $app.JS}}<script src="{{.Static "hs.js"}}" defer></script>
+{{end}}{{with .Script}}<script src="{{$.Shell.Static .}}" defer></script>
+{{end}}</head>
+<body class="tab-{{.Tab}}{{with .Class}} {{.}}{{end}}">
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="{{.Base}}/" aria-label="{{$app.Title}}, inicio"><img src="{{.Static "icon.svg"}}" alt="" width="30" height="30">{{$app.Title}}</a>
+    {{with .TabLinks}}<nav class="tabs" aria-label="Secciones de {{$app.Title}}">
+      {{range .}}<a href="{{.Href}}"{{if .On}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{.Icon}}</svg><span>{{.Label}}</span></a>
+      {{end}}</nav>{{end}}
+    {{template "bar-extra" .}}
+    {{with .Name}}{{/* _cuenta y _logout son de la pasarela, que además comprueba el origen del POST */}}<details class="cuenta">
+      <summary aria-label="Cuenta de {{.}}"><span class="cuenta-yo" aria-hidden="true">{{initial .}}</span></summary>
+      <div class="cuenta-menu">
+        <p class="cuenta-quien">{{.}}</p>
+        <a href="{{$.Shell.Base}}/_cuenta">Mi cuenta</a>
+        <form method="post" action="{{$.Shell.Base}}/_logout"><button type="submit">Salir</button></form>
+      </div>
+    </details>{{end}}
+  </div>
+</header>
+<main id="contenido">
+{{with .Flash}}<p class="toast" role="status">{{.}}</p>
+{{end}}{{with .Error}}<p class="toast error" role="alert">{{.}}</p>
+{{end}}{{end}}{{end}}
+
+{{- /* Un botón de la app en la barra: se define otra vez en su layout.html. */ -}}
+{{define "bar-extra"}}{{end}}
+
+{{define "foot"}}{{with .Shell}}
+</main>
+<footer class="foot"><p>{{.App.Foot}}</p><p class="ver">{{.Version}}</p></footer>
+</body>
+</html>
+{{end}}{{end}}
+
+{{define "fallo"}}{{template "head" .}}
+<section class="fallo">
+  <p class="fallo-que">Error {{.Status}}</p>
+  <h1>{{.What}}</h1>
+  <p class="fallo-texto">{{.Text}}</p>
+  <div class="fallo-ir">
+    <a href="{{.Base}}/">Ir al inicio de {{.App.Title}}</a>
+    {{if .Again}}<a href="">Probar otra vez</a>{{end}}
+  </div>
+</section>
+{{template "foot" .}}{{end}}
+
+{{- /* El mes que se ve, con el anterior y el siguiente: recibe un ui.Months. */ -}}
+{{define "monthnav"}}<nav class="months" aria-label="Mes">
+  <h1>{{.Label}}</h1>
+  <a class="mnav" href="{{.Prev}}" rel="prev" aria-label="Mes anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+  {{if .Next}}<a class="mnav" href="{{.Next}}" rel="next" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>{{else}}<span class="mnav off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></span>{{end}}
+</nav>{{end}}
+
+{{- /* Las <option> de un <select>: recibe un []ui.Option. */ -}}
+{{define "options"}}{{range .}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}
+
+{{- /* Una lista vacía que se explica con una frase: recibe el texto. */ -}}
+{{define "empty"}}<section class="empty"><p class="big">{{.}}</p></section>{{end}}
+
+{{- /* Borrar en dos pasos y sin JavaScript. Recibe lo que da la función «confirm»;
+del otro lado está httpx.Site.Delete. */ -}}
+{{define "confirm"}}{{if .On}}<form class="dangerzone confirm" id="borrar" method="post" action="{{.Href}}/borrar">
+  <input type="hidden" name="confirmar" value="1">
+  <p><strong>{{.Title}}</strong> {{.Text}}</p>
+  <div class="actions">
+    <button class="btn danger">{{.Yes}}</button>
+    <a class="btn ghost" href="{{.Href}}">Cancelar</a>
+  </div>
+</form>{{else}}<div class="dangerzone" id="borrar">
+  <p>{{.Ask}}</p>
+  <a class="btn danger small" href="{{.Href}}?borrar=1#borrar">Borrar…</a>
+</div>{{end}}{{end}}
+
+{{- /* Barras por mes, con su leyenda y sus cifras en una tabla: recibe un *ui.BarChart. */ -}}
+{{define "bars"}}<figure class="chart">
+  <figcaption class="legend">{{range .Series}}<span><svg viewBox="0 0 12 12" aria-hidden="true"><rect class="b {{.Class}}" x="1" y="1" width="10" height="10" rx="2"/></svg>{{.Name}}</span>{{end}}{{with .Note}}<span class="muted">{{.}}</span>{{end}}</figcaption>
+  <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
+    {{$c := .}}{{range .Groups}}{{if .Now}}<rect class="band" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="{{$c.High}}" rx="6"/>{{end}}{{end}}
+    {{range .Ticks}}<line class="grid" x1="{{$c.Left}}" x2="{{$c.W}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{$c.TickX}}" y="{{.Y}}" dy=".35em" text-anchor="end">{{.Label}}</text>{{end}}
+    {{range .Groups}}<g{{if .Now}} class="now"{{end}}>{{range .Bars}}<path class="b {{.Class}}" d="{{.Path}}"/>{{end}}<text class="tick" x="{{.Mid}}" y="{{$c.LabelY}}" text-anchor="middle">{{.Label}}</text></g>{{end}}
+    <line class="axis" x1="{{.Left}}" x2="{{.W}}" y1="{{.Bottom}}" y2="{{.Bottom}}"/>
+    {{range .Groups}}<rect class="hit" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="{{$c.High}}" rx="6"><title>{{.Tip}}</title></rect>{{end}}
+  </svg>
+  <details class="fold">
+    <summary>Ver las cifras</summary>
+    <div class="scroll" tabindex="0" role="region" aria-label="{{.Label}}">
+      <table class="data">
+        <thead><tr><th scope="col">Mes</th>{{range .Series}}<th scope="col">{{.Name}}</th>{{end}}</tr></thead>
+        <tbody>{{range .Groups}}<tr><th scope="row">{{.Title}}</th>{{range .Values}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+      </table>
+    </div>
+  </details>
+</figure>{{end}}

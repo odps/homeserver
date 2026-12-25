@@ -1,0 +1,104 @@
+{{/* La hoja de componentes: todo lo de base.css y layout.html, con datos inventados. */}}
+{{define "muestra.html"}}{{template "head" .}}
+<section class="hero">
+  <p class="eyebrow">Movimientos</p>
+  {{template "monthnav" .Month}}
+  <div class="hero-meta"><span>23 movimientos</span><span>Quedan 9 días</span><a href="{{.Base}}/vacia">Ver el presupuesto</a></div>
+</section>
+
+<section class="stats" aria-label="Cuentas del mes">
+  <div class="stat"><span class="stat-label">Gastos</span><span class="stat-value tnum">1.284,50 €</span><span class="stat-meta in">−8 % frente a octubre</span></div>
+  <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">2.150,00 €</span></div>
+  <div class="stat"><span class="stat-label">Balance</span><span class="stat-value in tnum">+865,50 €</span><span class="stat-meta">ingresos menos gastos</span></div>
+</section>
+
+<details class="panel fold" open>
+  <summary>Apuntar un gasto o un ingreso</summary>
+  <form method="post" action="{{.Base}}/nota/1">
+    <fieldset class="choice"><legend class="vh">Tipo</legend>
+      <label><input type="radio" name="tipo" value="gasto" checked> Gasto</label>
+      <label><input type="radio" name="tipo" value="ingreso"> Ingreso</label>
+    </fieldset>
+    <div class="form-grid">
+      <label class="field">Importe <span class="help">en euros</span><input name="importe" inputmode="decimal" placeholder="12,50" required></label>
+      <label class="field">Fecha<input type="date" name="fecha" value="2026-11-21" required></label>
+    </div>
+    <label class="field">Concepto<input name="texto" value="{{.Text}}" maxlength="120" placeholder="Supermercado, gasolina, cena…"></label>
+    <label class="field">Categoría <span class="help">automática: la elige una regla por el concepto</span><select name="categoria">{{template "options" .Options}}</select></label>
+    <label class="field">Nota <span class="help">opcional</span><textarea name="nota"></textarea></label>
+    <label class="check-line"><input type="checkbox" name="aplicar" value="1" checked> Aplicarla también a lo ya apuntado en Otros o sin categoría</label>
+    <div class="actions"><button class="btn primary big">Apuntar</button><a class="btn ghost" href="{{.Base}}/">Cancelar</a></div>
+  </form>
+</details>
+
+<form class="add-row" method="get" action="{{.Base}}/">
+  <label class="vh" for="cat">Solo de una categoría</label>
+  <select id="cat" name="cat"><option value="">Todas las categorías</option>{{template "options" .Options}}</select>
+  <button class="btn">Ver</button>
+</form>
+<p class="note">Comida: −312,40 € en 9 movimientos · <a href="{{.Base}}/">ver todas</a></p>
+<p class="note warn">Ocio se ha pasado del presupuesto.</p>
+
+<section class="group">
+  <div class="group-head"><h2 class="label">Hoy</h2><span class="tnum">−71,95 €</span></div>
+  <ul class="rows">
+    <li class="row"><a class="row-link" href="{{.Base}}/nota/1">
+      <span class="row-main"><span class="row-title">Supermercado</span></span><span class="row-side out tnum">−54,20 €</span>
+      <span class="row-meta"><span class="chip">Comida</span> · Tarjeta</span></a></li>
+    <li class="row"><a class="row-link" href="{{.Base}}/nota/2">
+      <span class="row-main"><span class="row-title">Regalo de cumpleaños para la prima que vive fuera, con el envío urgente incluido</span></span><span class="row-side out tnum">−17,75 €</span>
+      <span class="row-meta"><span class="chip warn">Otros</span> · Bizum · <span class="by">Talia</span> · hay que preguntar si llegó</span></a></li>
+    <li class="row"><a class="row-link" href="{{.Base}}/nota/3">
+      <span class="row-main"><span class="row-title">Nómina</span></span><span class="row-side in tnum">+2.150,00 €</span>
+      <span class="row-meta"><span class="chip ok">Ingresos</span></span></a></li>
+  </ul>
+</section>
+
+<section class="group">
+  <div class="group-head"><h2 class="label">Suscripciones</h2><a class="link" href="{{.Base}}/">Cambiar</a></div>
+  <ul class="rows">
+    <li class="row late"><div class="row-body"><span class="row-main"><span class="row-title">Gimnasio</span> <span class="chip warn">sin apuntar</span></span><span class="row-side tnum">34,90 €</span><span class="row-meta">tocaba el 18 nov</span></div>
+      <div class="row-actions"><form method="post" action="{{.Base}}/nota/1"><button class="btn small">Cobrado</button></form></div></li>
+    <li class="row"><a class="row-link" href="{{.Base}}/nota/2"><span class="row-main"><span class="row-title">Seguro del coche</span> <span class="chip accent">pronto</span></span><span class="row-side tnum">412,00 €</span>
+      <svg class="meter" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8"/><rect class="fill" width="62" height="8"/></svg><span class="row-side2 tnum">62 %</span></a></li>
+  </ul>
+  <h3 class="sub">Reglas</h3>
+  <ul class="chips"><li><form method="post" action="{{.Base}}/nota/1"><button class="btn small">mercadona ×</button></form></li><li><form method="post" action="{{.Base}}/nota/1"><button class="btn small">farmacia ×</button></form></li></ul>
+</section>
+
+<section class="group">
+  <h2 class="label">Mes a mes</h2>
+  {{template "bars" .Chart}}
+</section>
+
+<form class="panel inline" method="post" action="{{.Base}}/nota/1">
+  <p>¿Ya te lo han cobrado? Se apunta como gasto con su categoría y el próximo cobro pasa al siguiente.</p>
+  <button class="btn">Registrar cobro</button>
+</form>
+{{template "confirm" (confirm . "/nota/7" "¿Ya no la quieres?" "¿Borrar esta nota?" "No se puede deshacer." "Sí, borrarla")}}
+{{template "empty" "Nada en esa categoría este mes."}}
+<p class="quiet">Aún no hay movimientos en los últimos meses.</p>
+{{template "foot" .}}{{end}}
+
+{{define "nota.html"}}{{template "head" .}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/">Notas</a></p>
+  <h1>{{.Text}}</h1>
+  <p class="lead">Una página con lo justo: el título, lo que se edita y cómo borrarlo.</p>
+</section>
+<form class="panel" method="post" action="{{.Base}}/nota/{{.ID}}">
+  <label class="field">Texto<input name="texto" value="{{.Text}}" required></label>
+  <div class="actions"><button class="btn primary big">Guardar</button><a class="btn ghost" href="{{.Base}}/">Cancelar</a></div>
+</form>
+{{template "confirm" (confirm . (printf "/nota/%d" .ID) "¿Ya no la quieres?" "¿Borrar esta nota?" "No se puede deshacer." "Sí, borrarla")}}
+{{template "foot" .}}{{end}}
+
+{{define "vacia.html"}}{{template "head" .}}
+<section class="hero"><p class="eyebrow">Presupuesto</p><h1>Noviembre</h1></section>
+<section class="empty">
+  <p class="big">Sin movimientos en noviembre.</p>
+  <p>Apunta cada gasto con su importe y su concepto: la categoría la pone una regla y la puedes cambiar en <a href="{{.Base}}/">Categorías</a>.</p>
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "rota.html"}}{{template "head" .}}<p>a medias{{.NoExiste}}</p>{{template "foot" .}}{{end}}

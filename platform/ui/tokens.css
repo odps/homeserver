@@ -1,0 +1,69 @@
+/* Generado de tokens.json: no se edita. go test ./platform/ui -run TestTokens -update */
+:root {
+  --paper: #f3f2ee;
+  --card: #fbfaf7;
+  --ink: #14161a;
+  --ink-2: #43474e;
+  --muted: #62656c;
+  --field: #87898d;
+  --rule: #d6d5cf;
+  --rule-soft: #e6e4de;
+  --danger: #b42318;
+  --danger-soft: #fbe6e3;
+  --ok: #1d7a46;
+  --ok-soft: #e0f0e6;
+  --warn: #9a5a07;
+  --warn-soft: #f8ead3;
+  --up: #1d7a46;
+  --up-soft: #e0f0e6;
+  --down: #b42318;
+  --down-soft: #fbe6e3;
+  --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --t-label: .73rem;
+  --t-small: .84rem;
+  --t-body: .94rem;
+  --t-text: 1rem;
+  --t-value: 1.25rem;
+  --t-head: 1.7rem;
+  --t-title: clamp(2.1rem, 7.5vw, 3.2rem);
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+  --s1: .35rem;
+  --s2: .6rem;
+  --s3: 1rem;
+  --s4: 1.8rem;
+  --s5: 3rem;
+  --w: 48rem;
+  --tap: 2.75rem;
+  --tabbar: 0px;
+  --r-s: 10px;
+  --r: 14px;
+  --r-l: 18px;
+  --e1: 0 1px 2px rgb(0 0 0 / .08);
+  --e2: 0 12px 32px -12px rgb(0 0 0 / .45);
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --fast: .18s;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1113;
+    --card: #181b1e;
+    --ink: #eef0f2;
+    --ink-2: #c4c8ce;
+    --muted: #959aa1;
+    --field: #656970;
+    --rule: #30343a;
+    --rule-soft: #22262a;
+    --danger: #ff8a7a;
+    --danger-soft: #331a16;
+    --ok: #6fd49a;
+    --ok-soft: #13261b;
+    --warn: #f2b45c;
+    --warn-soft: #33250f;
+    --up: #6fd49a;
+    --up-soft: #13261b;
+    --down: #ff8a7a;
+    --down-soft: #331a16;
+  }
+}
