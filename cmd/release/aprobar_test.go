@@ -105,6 +105,9 @@ type taller struct {
 }
 
 func nuevoTaller(t *testing.T) *taller {
+	reales := embebidas
+	embebidas = func() []firma.PublicKey { return nil }
+	t.Cleanup(func() { embebidas = reales })
 	if testing.Short() {
 		t.Skip("compila de verdad")
 	}

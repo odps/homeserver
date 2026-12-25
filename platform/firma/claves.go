@@ -17,8 +17,8 @@ import (
 // cree sus claves. En cuanto haya algo escrito en uno, una release sin firma no se
 // instala.
 const (
-	claveActual    = ""
-	claveSiguiente = ""
+	claveActual    = "pvpkaYdaP175NZ/NuVhFJ79hkybGc0O8VaZoKYhD6c8="
+	claveSiguiente = "Usl+wFR3Oykb7uFntu90fICUC30ImZNLe/+qfR6G21E="
 )
 
 // PublicKey es una de las claves con las que se admite una firma.

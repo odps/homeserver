@@ -343,6 +343,10 @@ func (r *revision) comprobarCommit() error {
 	return nil
 }
 
+// embebidas son las claves que lleva esta herramienta. Los tests ponen las suyas:
+// ensayan la historia desde que no había ninguna.
+var embebidas = firma.PublicKeys
+
 // comprobarClaves lee qué claves acepta la versión publicada, que es la que va a
 // comprobar la firma en el móvil, y cuáles aceptará esta.
 func (r *revision) comprobarClaves() (err error) {
@@ -354,9 +358,9 @@ func (r *revision) comprobarClaves() (err error) {
 			return err
 		}
 	} else if r.anterior != "" {
-		r.acepta = firma.PublicKeys() // no se conoce su código: se supone que son estas
+		r.acepta = embebidas() // no se conoce su código: se supone que son estas
 	}
-	if len(r.aceptara) == 0 && (len(r.acepta) > 0 || len(firma.PublicKeys()) > 0) {
+	if len(r.aceptara) == 0 && (len(r.acepta) > 0 || len(embebidas()) > 0) {
 		return fmt.Errorf("esta versión deja %s sin claves: el móvil dejaría de exigir tu firma. No se publica", rutaClaves)
 	}
 	return nil

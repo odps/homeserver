@@ -11,7 +11,7 @@ set -eu
 # Claves públicas con las que se firman las releases, separadas por un espacio: las
 # mismas que lleva el updater en platform/firma/claves.go (un test lo comprueba). Con
 # alguna, no se instala una versión sin su firma. Vacío: todavía no se exige.
-claves=""
+claves="pvpkaYdaP175NZ/NuVhFJ79hkybGc0O8VaZoKYhD6c8= Usl+wFR3Oykb7uFntu90fICUC30ImZNLe/+qfR6G21E="
 
 repo=${1:?uso: bootstrap.sh <owner/repo>}
 srv=$HOME/srv
