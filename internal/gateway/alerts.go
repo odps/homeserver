@@ -20,6 +20,7 @@ import (
 
 	"homeserver/platform/hora"
 	"homeserver/platform/seal"
+	"homeserver/platform/statefile"
 )
 
 // Avisos por Telegram, sin IA: comprobaciones programadas que mandan un
@@ -292,6 +293,11 @@ func (a *alerter) readPhone(ctx context.Context, g *gateway) phoneStatus {
 	}
 	return g.phone(ctx)
 }
+
+// guardarFichero sustituye entero o nada un fichero de estado (cuentas, tokens, sesiones,
+// ajustes, claves): vacío o a medias, tras un apagón no entraría nadie. Es una variable
+// para que los tests hagan que falle.
+var guardarFichero = statefile.Write
 
 func writeJSONFile(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")

@@ -8,18 +8,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/statefile"
 )
 
-// sincroniza cambia la espera al disco durante el test.
-func sincroniza(t *testing.T, f func(*os.File) error) {
+// guardaCon cambia la escritura en el disco durante el test.
+func guardaCon(t *testing.T, f func(string, []byte) error) {
 	t.Helper()
-	sincronizar = f
-	t.Cleanup(func() { sincronizar = (*os.File).Sync })
+	guardarFichero = f
+	t.Cleanup(func() { guardarFichero = statefile.Write })
 }
 
-// Cada fichero de estado se escribe aparte, entero, y llega al disco antes de
-// sustituir al de antes. Si no llega, queda el de antes y nada más.
-func TestEstadoEnElDiscoAntesDeSustituir(t *testing.T) {
+// Cada fichero de estado se escribe con guardarFichero, y si falla se dice y queda el de
+// antes. Que llegue al disco antes de sustituir al otro lo prueba statefile.
+func TestEstadoEnteroONada(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	users := &userStore{path: filepath.Join(dir, "u.json")}
@@ -52,75 +54,24 @@ func TestEstadoEnElDiscoAntesDeSustituir(t *testing.T) {
 		}
 
 		n++
-		var escrito []byte
-		sincroniza(t, func(f *os.File) error {
-			if f.Name() == filepath.Dir(c.path) {
-				return nil
+		guardaCon(t, func(path string, b []byte) error {
+			if path != c.path || len(b) == 0 || string(b) == string(before) {
+				t.Errorf("%s: escribe %d bytes en %s", c.name, len(b), path)
 			}
-			if escrito, _ = os.ReadFile(f.Name()); filepath.Dir(f.Name()) != filepath.Dir(c.path) {
-				t.Errorf("%s: el temporal está en otro directorio", c.name)
-			}
-			if b, _ := os.ReadFile(c.path); string(b) != string(before) {
-				t.Errorf("%s: sustituido antes de llegar al disco", c.name)
-			}
-			return nil
+			return errors.New("sin espacio")
 		})
-		if err := c.write(); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		after, _ := os.ReadFile(c.path)
-		if len(escrito) == 0 || string(escrito) != string(after) || string(after) == string(before) {
-			t.Errorf("%s: no se espera a que el contenido nuevo llegue al disco", c.name)
-		}
-
-		n++
-		sincroniza(t, func(*os.File) error { return errors.New("sin espacio") })
 		if err := c.write(); err == nil {
 			t.Errorf("%s: el fallo del disco no se ve", c.name)
 		}
-		if b, _ := os.ReadFile(c.path); string(b) != string(after) {
+		if b, _ := os.ReadFile(c.path); string(b) != string(before) {
 			t.Errorf("%s: el fallo del disco estropea lo que había", c.name)
 		}
-		sincronizar = (*os.File).Sync
+		guardarFichero = statefile.Write
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "state")} {
 		if left, _ := filepath.Glob(filepath.Join(d, "*.tmp")); len(left) > 0 {
 			t.Errorf("quedan temporales: %v", left)
 		}
-	}
-}
-
-// Lo que quedó a medias al morir el proceso se borra al arrancar; lo reciente y lo
-// que no es de guardarFichero, no.
-func TestTemporalesViejosFuera(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "claves.env")
-	var viejo string
-	sincroniza(t, func(f *os.File) error {
-		if viejo == "" {
-			viejo = f.Name()
-		}
-		return nil
-	})
-	if err := guardarFichero(path, []byte("A=1")); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	for name, age := range map[string]time.Duration{
-		viejo: time.Hour, path + ".77.tmp": time.Minute, path: time.Hour, filepath.Join(dir, "descarga.tmp"): time.Hour,
-	} {
-		if err := os.WriteFile(name, []byte("A=1"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		os.Chtimes(name, now.Add(-age), now.Add(-age))
-	}
-	limpiarTemporales(now, dir, filepath.Join(dir, "no-existe"))
-	left, _ := filepath.Glob(filepath.Join(dir, "*"))
-	for i := range left {
-		left[i] = filepath.Base(left[i])
-	}
-	if got := strings.Join(left, " "); got != "claves.env claves.env.77.tmp descarga.tmp" {
-		t.Fatalf("quedan: %s", got)
 	}
 }
 
@@ -133,7 +84,7 @@ func TestSoloUnaFormaDeGuardar(t *testing.T) {
 		"backups.go": `"copia-ahora"), nil,`,           // una marca vacía
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "fichero.go" {
+		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -152,12 +103,7 @@ func TestSoloUnaFormaDeGuardar(t *testing.T) {
 func TestGuardarLoMismoNoEscribe(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.json")
 	n := 0
-	sincroniza(t, func(f *os.File) error {
-		if strings.HasSuffix(f.Name(), ".tmp") {
-			n++
-		}
-		return nil
-	})
+	guardaCon(t, func(path string, b []byte) error { n++; return statefile.Write(path, b) })
 	for _, v := range []int{1, 1, 1, 2} {
 		if err := writeJSONFile(path, map[string]int{"a": v}); err != nil {
 			t.Fatal(err)

@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"homeserver/platform/statefile"
 )
 
 const dia = 24 * time.Hour
@@ -68,7 +70,7 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 	for name, user := range map[string]string{"gateway-sessions.json": "", "gateway-app-sessions.json": "ana"} {
 		os.WriteFile(filepath.Join(dir, name), guardada(user), 0o600)
 	}
-	sincroniza(t, func(*os.File) error { return errors.New("sin espacio") })
+	guardaCon(t, func(string, []byte) error { return errors.New("sin espacio") })
 	log := slog.New(slog.DiscardHandler)
 	panel, apps, err := openSessions(dir, "hash-1", log)
 	if err != nil {
@@ -81,7 +83,7 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 		}
 	}
 	// Al haber sitio se guardan solas con el uso.
-	sincronizar = (*os.File).Sync
+	guardarFichero = statefile.Write
 	panel.get("galleta", "", now.Add(guardarUso+time.Minute))
 	if b, _ := os.ReadFile(filepath.Join(dir, "gateway-sessions.json")); !strings.Contains(string(b), `"cred":"`) {
 		t.Error("no se vuelve a intentar guardar")

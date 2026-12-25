@@ -40,6 +40,7 @@ import (
 
 	_ "homeserver/platform/netfix" // DNS en Android: los avisos salen a api.telegram.org
 	"homeserver/platform/proxykey"
+	"homeserver/platform/statefile"
 	"homeserver/platform/version"
 )
 
@@ -108,7 +109,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	}
 	// Ya no se usa: las sesiones viven en el servidor.
 	os.Remove(filepath.Join(state, "gateway.key"))
-	limpiarTemporales(time.Now(), state, filepath.Join(srv, "env"), filepath.Join(srv, "data", assistantApp))
+	statefile.Clean(time.Now(), state, filepath.Join(srv, "env"), filepath.Join(srv, "data", assistantApp))
 	g := &gateway{
 		passwordHash: hash,
 		totp:         totp,
