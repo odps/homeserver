@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Página /analisis: el desglose del periodo que elija la persona (atajos o
@@ -80,7 +83,7 @@ func (w *web) analysisQuery(desde, hasta, by string) string {
 
 // analysisPresets son los atajos: hasta hoy, desde hace un tiempo.
 func (w *web) analysisPresets(base string, today, first time.Time, desde, hasta string) []presetLink {
-	t := isoDay(today)
+	t := fmtes.ISODay(today)
 	items := []struct {
 		label string
 		from  time.Time
@@ -99,7 +102,7 @@ func (w *web) analysisPresets(base string, today, first time.Time, desde, hasta 
 	}
 	var out []presetLink
 	for _, it := range items {
-		f := isoDay(it.from)
+		f := fmtes.ISODay(it.from)
 		out = append(out, presetLink{Label: it.label, URL: base + "/analisis?" + w.analysisQuery(f, t, ""), On: desde == f && (hasta == t || hasta == "")})
 	}
 	return out
@@ -107,7 +110,7 @@ func (w *web) analysisPresets(base string, today, first time.Time, desde, hasta 
 
 // analysisOf prepara la página a partir del desglose.
 func (w *web) analysisOf(a *analysis) *analysisPage {
-	p := &analysisPage{Desde: isoDay(a.From), Hasta: isoDay(a.To), By: a.By}
+	p := &analysisPage{Desde: fmtes.ISODay(a.From), Hasta: fmtes.ISODay(a.To), By: a.By}
 	by := "por semanas"
 	if a.By == byMonth {
 		by = "por meses"
@@ -189,7 +192,7 @@ func markText(kg float64, reps int) string {
 
 // longDay es «18 ago 2026».
 func (w *web) longDay(t time.Time) string {
-	return fmt.Sprintf("%d %s %d", t.Day(), shortMonth(t.Month()), t.Year())
+	return fmt.Sprintf("%d %s %d", t.Day(), fmtes.MonthShort(t), t.Year())
 }
 
 // loadAnalysis lee las sesiones y hace el desglose del periodo pedido.
@@ -228,7 +231,7 @@ func (w *web) loadAnalysis(r *http.Request, who app.Identity) (*analysis, time.T
 func (w *web) analysisPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	a, first, msg, err := w.loadAnalysis(r, who)
 	if err != nil {
-		w.fail(rw, "analisis", err)
+		w.fail(rw, r, "analisis", err)
 		return
 	}
 	q := r.URL.Query()
@@ -237,10 +240,10 @@ func (w *web) analysisPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 		p = &analysisPage{Desde: q.Get("desde"), Hasta: q.Get("hasta"), By: q.Get("agrupar"), Err: msg}
 	} else {
 		p = w.analysisOf(a)
-		p.CSV = base(r) + "/analisis.csv?" + w.analysisQuery(p.Desde, p.Hasta, p.By)
+		p.CSV = httpx.Base(r) + "/analisis.csv?" + w.analysisQuery(p.Desde, p.Hasta, p.By)
 	}
-	p.Presets = w.analysisPresets(base(r), dayOf(w.now()), first, p.Desde, p.Hasta)
-	w.render(rw, r, "analisis.html", pageData{Name: who.Name, Tab: "inicio", Title: "Análisis", Analysis: p})
+	p.Presets = w.analysisPresets(httpx.Base(r), dayOf(w.now()), first, p.Desde, p.Hasta)
+	w.render(rw, r, "analisis.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Análisis"}, Analysis: p})
 }
 
 // analysisCSV es el desglose para una hoja de cálculo: una fila por ejercicio
@@ -249,7 +252,7 @@ func (w *web) analysisPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 func (w *web) analysisCSV(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	a, _, msg, err := w.loadAnalysis(r, who)
 	if err != nil {
-		w.fail(rw, "analisis", err)
+		w.fail(rw, r, "analisis", err)
 		return
 	}
 	if a == nil {
@@ -258,7 +261,7 @@ func (w *web) analysisCSV(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	rw.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="entreno-%s_%s.csv"`, isoDay(a.From), isoDay(a.To)))
+	rw.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="entreno-%s_%s.csv"`, fmtes.ISODay(a.From), fmtes.ISODay(a.To)))
 	rw.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM, para que la hoja lo abra como UTF-8
 	cw := csv.NewWriter(rw)
 	cw.Comma = ';'
@@ -268,7 +271,7 @@ func (w *web) analysisCSV(rw http.ResponseWriter, r *http.Request, who app.Ident
 		for _, m := range s.Muscles {
 			groups = append(groups, muscleLabel(m))
 		}
-		cw.Write([]string{isoDay(from), isoDay(to), label, s.Name, strings.Join(groups, ", "), strconv.Itoa(c.Sessions), strconv.Itoa(c.Sets),
+		cw.Write([]string{fmtes.ISODay(from), fmtes.ISODay(to), label, s.Name, strings.Join(groups, ", "), strconv.Itoa(c.Sessions), strconv.Itoa(c.Sets),
 			strconv.Itoa(c.Reps), decComma(c.Volume), decComma(c.TopKg), decComma(c.E1RM), strconv.Itoa(c.TopReps)})
 	}
 	for _, s := range a.Exercises {

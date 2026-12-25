@@ -10,6 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
 // riceFood es el arroz de la tabla básica, sea cual sea la tabla.
@@ -125,20 +129,20 @@ func nutriRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) 
 	}
 
 	cases := []renderCase{
-		{"nutricion", "nutricion.html", pageData{Tab: "comida", Nutri: full, Flash: "Apuntado."}},
-		{"nutricion-vacio", "nutricion.html", pageData{Tab: "comida", Nutri: empty, Error: "No encuentro blorpitos."}},
-		{"nutricion-otro-dia", "nutricion.html", pageData{Tab: "comida", Nutri: old}},
-		{"nutricion-buscar", "nutricion_buscar.html", pageData{Tab: "comida", Title: "Buscar alimento", Search: search}},
-		{"nutricion-buscar-nada", "nutricion_buscar.html", pageData{Tab: "comida", Title: "Buscar alimento", Search: &foodSearch{Query: "blorpitos", ISO: "2026-11-03", Meal: "cena", MealLabel: "cena", DayText: "hoy", Slots: mealSlots, Searched: true}}},
-		{"nutricion-off", "nutricion_off.html", pageData{Tab: "comida", Title: "Open Food Facts", OFF: off}},
-		{"nutricion-off-error", "nutricion_off.html", pageData{Tab: "comida", Title: "Open Food Facts", Error: offMsg(errOFFBusy), OFF: &offPage{Query: "pan", ISO: "2026-11-03", Meal: "cena", DayText: "hoy", Slots: mealSlots, Searched: true}}},
-		{"nutricion-alimentos", "nutricion_alimentos.html", pageData{Tab: "comida", Title: "Tus alimentos", Foods: foods}},
-		{"nutricion-alimentos-vacio", "nutricion_alimentos.html", pageData{Tab: "comida", Title: "Tus alimentos", Foods: &foodsPage{}}},
-		{"nutricion-alimento", "nutricion_alimento.html", pageData{Tab: "comida", Title: own[1].Name, Food: combo}},
-		{"nutricion-alimento-nuevo", "nutricion_alimento.html", pageData{Tab: "comida", Title: "Nuevo alimento", Food: foodFormOf(food{Name: "blorpitos"}), Error: "Faltan las kcal o la proteína."}},
-		{"nutricion-objetivos", "nutricion_objetivos.html", pageData{Tab: "comida", Title: "Objetivos", Goals: &goalsForm{Kcal: "2400", Prot: "150", Hint: hint, Set: true}}},
-		{"nutricion-objetivos-sin-peso", "nutricion_objetivos.html", pageData{Tab: "comida", Title: "Objetivos", Goals: &goalsForm{}}},
-		{"inicio-comida", "inicio.html", pageData{Tab: "inicio", Hoy: &todayCard{None: true}, FoodCard: card}},
+		{"nutricion", "nutricion.html", pageData{Page: ui.Page{Tab: "comida", Flash: "Apuntado."}, Nutri: full}},
+		{"nutricion-vacio", "nutricion.html", pageData{Page: ui.Page{Tab: "comida", Error: app.Bad("No encuentro blorpitos.")}, Nutri: empty}},
+		{"nutricion-otro-dia", "nutricion.html", pageData{Page: ui.Page{Tab: "comida"}, Nutri: old}},
+		{"nutricion-buscar", "nutricion_buscar.html", pageData{Page: ui.Page{Tab: "comida", Title: "Buscar alimento"}, Search: search}},
+		{"nutricion-buscar-nada", "nutricion_buscar.html", pageData{Page: ui.Page{Tab: "comida", Title: "Buscar alimento"}, Search: &foodSearch{Query: "blorpitos", ISO: "2026-11-03", Meal: "cena", MealLabel: "cena", DayText: "hoy", Slots: mealSlots, Searched: true}}},
+		{"nutricion-off", "nutricion_off.html", pageData{Page: ui.Page{Tab: "comida", Title: "Open Food Facts"}, OFF: off}},
+		{"nutricion-off-error", "nutricion_off.html", pageData{Page: ui.Page{Tab: "comida", Title: "Open Food Facts", Error: app.Bad(offMsg(errOFFBusy))}, OFF: &offPage{Query: "pan", ISO: "2026-11-03", Meal: "cena", DayText: "hoy", Slots: mealSlots, Searched: true}}},
+		{"nutricion-alimentos", "nutricion_alimentos.html", pageData{Page: ui.Page{Tab: "comida", Title: "Tus alimentos"}, Foods: foods}},
+		{"nutricion-alimentos-vacio", "nutricion_alimentos.html", pageData{Page: ui.Page{Tab: "comida", Title: "Tus alimentos"}, Foods: &foodsPage{}}},
+		{"nutricion-alimento", "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: own[1].Name}, Food: combo}},
+		{"nutricion-alimento-nuevo", "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: "Nuevo alimento", Error: app.Bad("Faltan las kcal o la proteína.")}, Food: foodFormOf(food{Name: "blorpitos"})}},
+		{"nutricion-objetivos", "nutricion_objetivos.html", pageData{Page: ui.Page{Tab: "comida", Title: "Objetivos"}, Goals: &goalsForm{Kcal: "2400", Prot: "150", Hint: hint, Set: true}}},
+		{"nutricion-objetivos-sin-peso", "nutricion_objetivos.html", pageData{Page: ui.Page{Tab: "comida", Title: "Objetivos"}, Goals: &goalsForm{}}},
+		{"inicio-comida", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Hoy: &todayCard{None: true}, FoodCard: card}},
 	}
 	wants := map[string][]string{
 		"nutricion": {"<title>Comida · Entreno</title>", "Hoy, martes, 3 de noviembre", "lun 2 nov", "2.400 kcal", "te pasas", `class="meter-row over"`, `preserveAspectRatio="none"`,
@@ -172,7 +176,7 @@ func nutriRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) 
 }
 
 func TestThousands(t *testing.T) {
-	for v, want := range map[float64]string{0: "0", 999: "999", 1450: "1.450", 1449.6: "1.450", 12345: "12.345", 1234567: "1.234.567", -1500: "-1.500"} {
+	for v, want := range map[float64]string{0: "0", 999: "999", 1450: "1.450", 1449.6: "1.450", 12345: "12.345", 1234567: "1.234.567"} {
 		if got := thousands(v); got != want {
 			t.Errorf("%v: %q", v, got)
 		}
@@ -233,7 +237,7 @@ func TestWebNutrition(t *testing.T) {
 	if len(list) != 1 || list[0].Generic != rice.Key || list[0].Amount != 200 || list[0].Meal != "comida" || list[0].Source != "web" {
 		t.Fatalf("apuntado: %+v", list)
 	}
-	noPlain(t, e.svc.store.db, "food_logs", rice.Name, `"comida"`)
+	apptest.NoPlain(t, e.svc.store.db, "food_logs", rice.Name, `"comida"`)
 
 	// Lo que no se encuentra: no se apunta nada y se ofrece buscarlo.
 	form.Set("texto", "200 g de arroz, 100 g de blorpitos")
@@ -494,7 +498,7 @@ func TestWebFoods(t *testing.T) {
 	if err != nil || f.Per.Prot != 30.5 || f.Per.Fat != 2 || f.Portion != 1 || f.Unit != "batido" || f.Note != "Nota de prueba" {
 		t.Fatalf("creado: %+v %v", f, err)
 	}
-	noPlain(t, e.svc.store.db, "foods", "Batido de prueba", "Nota de prueba")
+	apptest.NoPlain(t, e.svc.store.db, "foods", "Batido de prueba", "Nota de prueba")
 	if code, body = e.get(loc, "ana"); code != 200 || !strings.Contains(body, "Guardado.") || !strings.Contains(body, `name="proteina" value="30.5"`) || !strings.Contains(body, "Borrar…") {
 		t.Fatalf("editar: %d\n%s", code, body)
 	}

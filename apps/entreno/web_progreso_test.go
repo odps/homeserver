@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/ui"
 )
 
 // Datos inventados: ejercicios del catálogo, uno propio («u7») y cifras
@@ -228,8 +230,8 @@ func progressRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]strin
 	}
 	empty := w.progressOf(now, nil, nil, nil, goals{}, nil)
 	cases := []renderCase{
-		{"progreso", "progreso.html", pageData{Tab: "inicio", Title: "Progreso", Progress: full}},
-		{"progreso-vacio", "progreso.html", pageData{Tab: "inicio", Title: "Progreso", Progress: empty}},
+		{"progreso", "progreso.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Progreso"}, Progress: full}},
+		{"progreso-vacio", "progreso.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Progreso"}, Progress: empty}},
 	}
 	wants := map[string][]string{
 		"progreso": {"<title>Progreso · Entreno</title>", "Sesiones de gimnasio por semana", `role="img" aria-label="Sesiones de gimnasio por semana, de la semana del 17 ago a esta: `,

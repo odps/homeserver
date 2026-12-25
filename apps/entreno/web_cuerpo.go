@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"homeserver/platform/app"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Cuerpo en la web: el peso (con su media de 7 días y la gráfica), las
@@ -99,10 +101,6 @@ type photoPage struct {
 // formErr es el texto de un error de un formulario: los escritos para la
 // persona, tal cual; cualquier otro, sin su detalle.
 func formErr(err error) string {
-	var pe photoErr
-	if errors.As(err, &pe) {
-		return string(pe)
-	}
 	if msg, ok := publicMsg(err); ok {
 		return msg
 	}
@@ -130,10 +128,10 @@ func (w *web) dayFor(f string) (time.Time, error) {
 	}
 	d, err := time.ParseInLocation("2006-01-02", f, madrid)
 	if err != nil || d.Year() < 2000 {
-		return time.Time{}, userErr("La fecha no es válida.")
+		return time.Time{}, app.Bad("La fecha no es válida.")
 	}
 	if d.After(now.AddDate(0, 0, 1)) {
-		return time.Time{}, userErr("La fecha no puede ser de después de mañana.")
+		return time.Time{}, app.Bad("La fecha no puede ser de después de mañana.")
 	}
 	return d.Add(12 * time.Hour), nil
 }
@@ -238,7 +236,7 @@ func (w *web) bodyViewOf(logs []bodyLog, photos []photo, today time.Time) *bodyV
 
 func (w *web) bodyPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	today := w.now().Format("2006-01-02")
-	w.renderBody(rw, r, who, pageData{Flash: flash(r)}, weightForm{Date: today}, photoForm{Date: today, Pose: "frente"})
+	w.renderBody(rw, r, who, pageData{}, weightForm{Date: today}, photoForm{Date: today, Pose: "frente"})
 }
 
 func (w *web) renderBody(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, wf weightForm, pf photoForm) {
@@ -246,15 +244,15 @@ func (w *web) renderBody(rw http.ResponseWriter, r *http.Request, who app.Identi
 	today := w.now()
 	logs, err := w.svc.store.bodyLogs(ctx, who.User, time.Time{}, dayOf(today).AddDate(0, 0, 1))
 	if err != nil {
-		w.fail(rw, "cuerpo", err)
+		w.fail(rw, r, "cuerpo", err)
 		return
 	}
 	photos, err := w.svc.store.photoList(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "cuerpo", err)
+		w.fail(rw, r, "cuerpo", err)
 		return
 	}
-	d.Name, d.Tab = who.Name, "cuerpo"
+	d.Tab = "cuerpo"
 	d.Body = w.bodyViewOf(logs, photos, today)
 	d.Body.Weight, d.Body.Upload = wf, pf
 	w.render(rw, r, "cuerpo.html", d)
@@ -269,7 +267,7 @@ func (w *web) weightPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	wf := weightForm{Date: strings.TrimSpace(r.PostForm.Get("fecha")), Kg: strings.TrimSpace(r.PostForm.Get("peso"))}
 	pf := photoForm{Date: w.now().Format("2006-01-02"), Pose: "frente"}
-	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Error: msg}, wf, pf) }
+	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, wf, pf) }
 	day, err := w.dayFor(wf.Date)
 	if err != nil {
 		bad(sentence(err))
@@ -286,10 +284,10 @@ func (w *web) weightPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		return
 	}
 	if _, err := w.svc.store.saveBody(r.Context(), who.User, day, upd, true); err != nil {
-		w.fail(rw, "peso", err)
+		w.fail(rw, r, "peso", err)
 		return
 	}
-	back(rw, r, "/cuerpo", "peso")
+	httpx.Back(rw, r, "/cuerpo", "peso")
 }
 
 // ---- Un día ----
@@ -315,17 +313,17 @@ func (w *web) dayFormOf(day time.Time, b bodyLog, exists bool) *bodyDayForm {
 func (w *web) bodyDayPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	day, err := w.dayFor(r.URL.Query().Get("fecha"))
 	if err != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	b, ok, err := w.svc.store.bodyOn(r.Context(), who.User, day)
 	if err != nil {
-		w.fail(rw, "cuerpo dia", err)
+		w.fail(rw, r, "cuerpo dia", err)
 		return
 	}
 	f := w.dayFormOf(day, b, ok)
 	f.Confirm = ok && r.URL.Query().Get("borrar") == "1"
-	w.render(rw, r, "cuerpo_dia.html", pageData{Name: who.Name, Tab: "cuerpo", Flash: flash(r), Day: f})
+	w.render(rw, r, "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Day: f})
 }
 
 // bodyDayPost sustituye lo apuntado ese día por lo del formulario (todo
@@ -339,7 +337,7 @@ func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	day, err := w.dayFor(r.PostForm.Get("fecha"))
 	if err != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
@@ -376,18 +374,18 @@ func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	if msg != "" {
 		_, f.Exists, _ = w.svc.store.bodyOn(ctx, who.User, day)
-		w.render(rw, r, "cuerpo_dia.html", pageData{Name: who.Name, Tab: "cuerpo", Error: msg, Day: f})
+		w.render(rw, r, "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo", Error: app.Bad(msg)}, Day: f})
 		return
 	}
 	if _, err := w.svc.store.saveBody(ctx, who.User, day, upd, false); err != nil {
-		w.fail(rw, "cuerpo dia", err)
+		w.fail(rw, r, "cuerpo dia", err)
 		return
 	}
 	if upd.empty() {
-		back(rw, r, "/cuerpo", "dia-borrado")
+		httpx.Back(rw, r, "/cuerpo", "dia-borrado")
 		return
 	}
-	back(rw, r, "/cuerpo", "guardado")
+	httpx.Back(rw, r, "/cuerpo", "guardado")
 }
 
 func (w *web) bodyDayDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -399,14 +397,14 @@ func (w *web) bodyDayDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 	f := r.PostForm.Get("fecha")
 	day, err := w.dayFor(f)
 	if f == "" || err != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err := w.svc.store.deleteBody(r.Context(), who.User, day); err != nil {
-		w.fail(rw, "cuerpo borrar", err)
+		w.fail(rw, r, "cuerpo borrar", err)
 		return
 	}
-	back(rw, r, "/cuerpo", "dia-borrado")
+	httpx.Back(rw, r, "/cuerpo", "dia-borrado")
 }
 
 // ---- Fotos ----
@@ -416,17 +414,17 @@ func (w *web) bodyDayDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 	var f photoForm
 	var raw []byte
-	tooBig := userErr("La foto pasa de 15 MB.")
+	tooBig := app.Bad("La foto pasa de 15 MB.")
 	readErr := func(err error) error {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {
 			return tooBig
 		}
-		return userErr("No se ha podido leer la foto. Prueba otra vez.")
+		return app.Bad("No se ha podido leer la foto. Prueba otra vez.")
 	}
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return f, nil, userErr("Elige una foto.")
+		return f, nil, app.Bad("Elige una foto.")
 	}
 	for n := 0; ; n++ {
 		part, err := mr.NextPart()
@@ -437,7 +435,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 			return f, nil, readErr(err)
 		}
 		if n >= maxPhotoParts {
-			return f, nil, userErr("El formulario no es válido.")
+			return f, nil, app.Bad("El formulario no es válido.")
 		}
 		switch name := part.FormName(); name {
 		case "foto":
@@ -457,7 +455,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 				return f, nil, readErr(err)
 			}
 			if len(b) > maxPhotoField || !utf8.Valid(b) {
-				return f, nil, userErr("La nota es demasiado larga.")
+				return f, nil, app.Bad("La nota es demasiado larga.")
 			}
 			v := strings.TrimSpace(string(b))
 			switch name {
@@ -472,7 +470,7 @@ func readPhotoForm(r *http.Request) (photoForm, []byte, error) {
 		part.Close()
 	}
 	if raw == nil {
-		return f, nil, userErr("Elige una foto.")
+		return f, nil, app.Bad("Elige una foto.")
 	}
 	return f, raw, nil
 }
@@ -484,7 +482,7 @@ func (w *web) photoUpload(rw http.ResponseWriter, r *http.Request, who app.Ident
 		f.Pose = "otra"
 	}
 	wf := weightForm{Date: w.now().Format("2006-01-02")}
-	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Error: msg}, wf, f) }
+	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, wf, f) }
 	if err != nil {
 		bad(sentence(err))
 		return
@@ -495,12 +493,11 @@ func (w *web) photoUpload(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	if _, err := w.svc.savePhoto(r.Context(), who.User, day, f.Pose, f.Note, raw); err != nil {
-		var pe photoErr
-		if errors.As(err, &pe) {
+		if app.IsBad(err) {
 			bad(sentence(err))
 			return
 		}
-		w.fail(rw, "foto subir", err)
+		w.fail(rw, r, "foto subir", err)
 		return
 	}
 	http.Redirect(rw, r, "/cuerpo?ok=foto#fotos", http.StatusSeeOther)
@@ -509,14 +506,14 @@ func (w *web) photoUpload(rw http.ResponseWriter, r *http.Request, who app.Ident
 func (w *web) photoView(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	p, err := w.svc.store.photoMeta(r.Context(), who.User, r.PathValue("id"))
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "foto", err)
+		w.fail(rw, r, "foto", err)
 		return
 	}
-	d := pageData{Name: who.Name, Tab: "cuerpo", Flash: flash(r), Photo: &photoPage{ID: p.ID, Date: w.longDate(p.Day), Pose: poseLabel(p.Pose),
+	d := pageData{Page: ui.Page{Tab: "cuerpo"}, Photo: &photoPage{ID: p.ID, Date: w.longDate(p.Day), Pose: poseLabel(p.Pose),
 		Note: p.Note, W: p.W, H: p.H, Confirm: r.URL.Query().Get("borrar") == "1"}}
 	w.render(rw, r, "foto.html", d)
 }
@@ -525,16 +522,16 @@ func (w *web) photoView(rw http.ResponseWriter, r *http.Request, who app.Identit
 func (w *web) photoFile(mini bool) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		if w.svc.photos == nil {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		img, err := w.svc.photoImage(r.Context(), who.User, r.PathValue("id"), mini)
 		if errors.Is(err, errNotFound) {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if err != nil {
-			w.fail(rw, "foto imagen", err)
+			w.fail(rw, r, "foto imagen", err)
 			return
 		}
 		h := rw.Header()
@@ -549,16 +546,16 @@ func (w *web) photoFile(mini bool) func(http.ResponseWriter, *http.Request, app.
 
 func (w *web) photoDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	if w.svc.photos == nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.deletePhoto(r.Context(), who.User, r.PathValue("id"))
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "foto borrar", err)
+		w.fail(rw, r, "foto borrar", err)
 		return
 	}
 	http.Redirect(rw, r, "/cuerpo?ok=foto-borrada#fotos", http.StatusSeeOther)

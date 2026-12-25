@@ -10,24 +10,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/app"
 )
 
 type service struct {
 	store   store
 	log     *slog.Logger
 	imports *imports
-	photos  *photoFiles      // fotos de progreso, cifradas en disco
-	off     *offClient       // Open Food Facts (productos envasados)
-	agenda  *agendaClient    // nil: sin agenda (tests)
-	now     func() time.Time // nil: time.Now
+	photos  *photoFiles   // fotos de progreso, cifradas en disco
+	off     *offClient    // Open Food Facts (productos envasados)
+	agenda  *agendaClient // nil: sin agenda (tests)
+	now     func() time.Time
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
+func newService(env *app.Env, now func() time.Time) *service {
+	return &service{store: store{env.DB, env.Box}, log: env.Log, imports: newImports(), photos: newPhotoFiles(env.DataDir, env.Box), now: now}
 }
+
+func (s *service) clock() time.Time { return s.now() }
 
 // recordResult es lo que se ha apuntado de un texto.
 type recordResult struct {
@@ -57,9 +58,9 @@ func (s *service) record(ctx context.Context, owner, text string, at time.Time, 
 	res.Notes = notes
 	if len(res.Saved) == 0 {
 		if len(res.Unknown) > 0 {
-			return res, userErrf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", "))
+			return res, app.Bad(fmt.Sprintf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", ")))
 		}
-		return res, userErr("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
+		return res, app.Bad("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
 	}
 	if id, ok := s.store.sessionOn(ctx, owner, at, ""); ok {
 		res.SessionID = id
@@ -124,7 +125,7 @@ func (s *service) previewImport(ctx context.Context, owner, text string) (*impor
 	}
 	sessions := chatSessions(parseChat(text, madrid), nm)
 	if len(sessions) == 0 {
-		return nil, userErr("no he encontrado entrenos en el fichero: ¿es la exportación del chat (.txt o .md)?")
+		return nil, app.Bad("no he encontrado entrenos en el fichero: ¿es la exportación del chat (.txt o .md)?")
 	}
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -147,7 +148,7 @@ func (s *service) previewImport(ctx context.Context, owner, text string) (*impor
 func (s *service) confirmImport(ctx context.Context, owner, id string, mapping map[string]string) (saved, skipped int, err error) {
 	p, ok := s.imports.get(owner, id)
 	if !ok {
-		return 0, 0, userErr("la vista previa ha caducado: vuelve a subir el fichero")
+		return 0, 0, app.Bad("la vista previa ha caducado: vuelve a subir el fichero")
 	}
 	keys := map[string]string{}
 	for name := range p.Unknown {
@@ -162,7 +163,7 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 			s.store.setAlias(ctx, owner, name, key)
 		default:
 			if _, ok := lookup(to); !ok {
-				return 0, 0, userErrf("ejercicio desconocido: %s", to)
+				return 0, 0, app.Bad(fmt.Sprintf("ejercicio desconocido: %s", to))
 			}
 			keys[name] = to
 			if err := s.store.setAlias(ctx, owner, name, to); err != nil {

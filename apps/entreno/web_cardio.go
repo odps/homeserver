@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Cardio en la web: lo de esta semana, los minutos de las últimas 8 semanas
@@ -79,7 +82,7 @@ func cardioOptions() []option {
 }
 
 // weekLabel es «27 oct» (sin año: son las últimas semanas).
-func weekLabel(t time.Time) string { return fmt.Sprintf("%d %s", t.Day(), shortMonth(t.Month())) }
+func weekLabel(t time.Time) string { return fmt.Sprintf("%d %s", t.Day(), fmtes.MonthShort(t)) }
 
 // weekBarOpts ajusta weekBars a cada gráfica.
 type weekBarOpts struct {
@@ -177,17 +180,17 @@ func (w *web) cardioPageOf(weekList, recent []cardioLog, today time.Time, f card
 }
 
 func (w *web) cardioPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Flash: flash(r)}
+	d := pageData{}
 	var confirm *cardioRow
 	if q := r.URL.Query().Get("borrar"); q != "" {
 		id, _ := strconv.ParseInt(q, 10, 64)
 		c, err := w.svc.store.cardioOne(r.Context(), who.User, id)
 		if errors.Is(err, errNotFound) || id <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if err != nil {
-			w.fail(rw, "cardio", err)
+			w.fail(rw, r, "cardio", err)
 			return
 		}
 		row := w.cardioRowOf(c)
@@ -202,15 +205,15 @@ func (w *web) renderCardio(rw http.ResponseWriter, r *http.Request, who app.Iden
 	to := dayOf(today).AddDate(0, 0, 1)
 	weekList, err := w.svc.store.cardioList(ctx, who.User, mondayOf(today).AddDate(0, 0, -7*(cardioWeeksShown-1)), to, 0)
 	if err != nil {
-		w.fail(rw, "cardio", err)
+		w.fail(rw, r, "cardio", err)
 		return
 	}
 	recent, err := w.svc.store.cardioList(ctx, who.User, time.Time{}, to, cardioRecent)
 	if err != nil {
-		w.fail(rw, "cardio", err)
+		w.fail(rw, r, "cardio", err)
 		return
 	}
-	d.Name, d.Tab, d.Title = who.Name, "inicio", "Cardio"
+	d.Tab, d.Title = "inicio", "Cardio"
 	d.Cardio = w.cardioPageOf(weekList, recent, today, f)
 	d.Cardio.Confirm = confirm
 	w.render(rw, r, "cardio.html", d)
@@ -286,30 +289,30 @@ func (w *web) cardioPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		HR: get("pulso"), Kcal: get("kcal"), RPE: get("esfuerzo"), Note: get("nota")}
 	c, msg := w.cardioFrom(f)
 	if msg != "" {
-		w.renderCardio(rw, r, who, pageData{Error: msg}, f, nil)
+		w.renderCardio(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, f, nil)
 		return
 	}
 	if _, err := w.svc.store.addCardio(r.Context(), who.User, c); err != nil {
-		w.fail(rw, "cardio", err)
+		w.fail(rw, r, "cardio", err)
 		return
 	}
-	back(rw, r, "/cardio", "cardio")
+	httpx.Back(rw, r, "/cardio", "cardio")
 }
 
 func (w *web) cardioDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.store.deleteCardio(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "cardio borrar", err)
+		w.fail(rw, r, "cardio borrar", err)
 		return
 	}
-	back(rw, r, "/cardio", "cardio-borrado")
+	httpx.Back(rw, r, "/cardio", "cardio-borrado")
 }

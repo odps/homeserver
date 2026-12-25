@@ -43,7 +43,8 @@ func TestRoutineHour(t *testing.T) {
 }
 
 func TestAgendaSyncAndToday(t *testing.T) {
-	svc := newTestService(t)
+	e := newWebEnv(t)
+	svc := e.svc
 	ctx := context.Background()
 	var sent []map[string]any
 	agenda := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,11 +104,6 @@ func TestAgendaSyncAndToday(t *testing.T) {
 	}
 
 	// Por HTTP: /interno/hoy solo desde dentro; el botón de Rutinas.
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	e := &webEnv{t: t, svc: svc, srv: srv}
 	call := func(gateway bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/interno/hoy", strings.NewReader(`{"usuario":"ana"}`))
 		r.RemoteAddr = "127.0.0.1:4000"
@@ -115,7 +111,7 @@ func TestAgendaSyncAndToday(t *testing.T) {
 			r.Header.Set("X-Forwarded-Prefix", "/entreno")
 		}
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, r)
+		e.env.Mux.ServeHTTP(rec, r)
 		return rec
 	}
 	if rec := call(true); rec.Code != http.StatusForbidden {

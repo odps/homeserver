@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/ui"
 )
 
 // Progreso: cómo van las últimas 12 semanas (de lunes a domingo, en hora de
@@ -96,8 +98,6 @@ func weekIndex(first, day time.Time, n int) int {
 	return i
 }
 
-func isoDay(t time.Time) string { return t.Format("2006-01-02") }
-
 // gymWeeks cuenta las sesiones de gimnasio de cada semana (el cardio va
 // aparte, en su página).
 func gymWeeks(list []session, first time.Time, n int) []int {
@@ -144,9 +144,9 @@ func countedSets(e exerciseLog, ex exercise) int {
 // propios) van a "" («Otros»).
 func muscleSets(list []session, from, to time.Time) map[string]int {
 	out := map[string]int{}
-	f, t := isoDay(from), isoDay(to)
+	f, t := fmtes.ISODay(from), fmtes.ISODay(to)
 	for _, x := range list {
-		if d := isoDay(x.Day); d < f || d > t {
+		if d := fmtes.ISODay(x.Day); d < f || d > t {
 			continue
 		}
 		for _, e := range x.Exercises {
@@ -238,7 +238,7 @@ type record struct {
 // anterior. Hace falta algo anterior con lo que comparar: la primera vez que
 // se hace un ejercicio no es un récord. Del más reciente al más antiguo.
 func recentRecords(list []session, today time.Time, custom map[string]string) []record {
-	from := isoDay(dayOf(today).AddDate(0, 0, -(progressRecent - 1)))
+	from := fmtes.ISODay(dayOf(today).AddDate(0, 0, -(progressRecent - 1)))
 	type acc struct {
 		name       string
 		best, prev float64
@@ -260,7 +260,7 @@ func recentRecords(list []session, today time.Time, custom map[string]string) []
 				a = &acc{}
 				by[e.Key] = a
 			}
-			if isoDay(x.Day) < from {
+			if fmtes.ISODay(x.Day) < from {
 				a.prev = math.Max(a.prev, v)
 				continue
 			}
@@ -412,10 +412,10 @@ func (w *web) progressOf(now time.Time, list []session, logs []bodyLog, meals []
 // proteinText resume la proteína de los últimos 28 días (solo los días con
 // algo apuntado) frente al objetivo. Vacío si no hay nada.
 func proteinText(meals []mealEntry, today time.Time, g goals) string {
-	from := isoDay(today.AddDate(0, 0, -(progressRecent - 1)))
+	from := fmtes.ISODay(today.AddDate(0, 0, -(progressRecent - 1)))
 	byDay := map[string]float64{}
 	for _, e := range meals {
-		if d := isoDay(e.Day); d >= from && d <= isoDay(today) {
+		if d := fmtes.ISODay(e.Day); d >= from && d <= fmtes.ISODay(today) {
 			byDay[d] += e.Prot
 		}
 	}
@@ -449,29 +449,29 @@ func (w *web) progressPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 	// Todas las sesiones: los récords comparan con todo lo anterior.
 	list, err := w.svc.store.sessions(ctx, who.User, time.Time{}, today.AddDate(0, 0, 1), 0)
 	if err != nil {
-		w.fail(rw, "progreso", err)
+		w.fail(rw, r, "progreso", err)
 		return
 	}
 	logs, err := w.svc.store.bodyLogs(ctx, who.User, first, today)
 	if err != nil {
-		w.fail(rw, "progreso", err)
+		w.fail(rw, r, "progreso", err)
 		return
 	}
 	meals, err := w.svc.store.meals(ctx, who.User, first, today)
 	if err != nil {
-		w.fail(rw, "progreso", err)
+		w.fail(rw, r, "progreso", err)
 		return
 	}
 	g, err := w.svc.store.goals(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "progreso", err)
+		w.fail(rw, r, "progreso", err)
 		return
 	}
 	custom, err := w.svc.store.customNames(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "progreso", err)
+		w.fail(rw, r, "progreso", err)
 		return
 	}
-	w.render(rw, r, "progreso.html", pageData{Name: who.Name, Tab: "inicio", Title: "Progreso",
+	w.render(rw, r, "progreso.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Progreso"},
 		Progress: w.progressOf(now, list, logs, meals, g, custom)})
 }

@@ -12,6 +12,9 @@ import (
 	"unicode/utf8"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Comida en la web: el día (totales frente a los objetivos, apuntar con
@@ -169,18 +172,7 @@ var foodBases = []option{{baseG, "por 100 g"}, {baseML, "por 100 ml"}, {baseUd, 
 // ---- Cifras ----
 
 // thousands es «1.450» (la cifra entera, con punto de miles).
-func thousands(v float64) string {
-	n := int64(math.Round(v))
-	sign := ""
-	if n < 0 {
-		sign, n = "-", -n
-	}
-	s := strconv.FormatInt(n, 10)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "." + s[i:]
-	}
-	return sign + s
-}
+func thousands(v float64) string { return fmtes.Num(math.Round(v), 0) }
 
 func gramsText(v float64) string { return trimNum(math.Round(v)) + " g" }
 
@@ -266,7 +258,7 @@ func (w *web) kcalBars(totals []float64, end time.Time, goal float64) *kcalChart
 		}
 		x := padL + slot*float64(i) + (slot-bw)/2
 		b := bar{X: f1(x), Y: f1(float64(H-padB) - h), W: f1(bw), H: f1(h), VX: f1(x + bw/2), VY: f1(float64(H-padB) - h - 6),
-			Label: fmt.Sprintf("%s %d", shortDays[day.Weekday()], day.Day()), LY: strconv.Itoa(H - 8), Now: i == len(totals)-1}
+			Label: fmt.Sprintf("%s %d", fmtes.WeekdayShort(day), day.Day()), LY: strconv.Itoa(H - 8), Now: i == len(totals)-1}
 		val := "sin apuntar"
 		if v > 0 {
 			b.Value = thousands(v)
@@ -388,7 +380,7 @@ func (w *web) nutriPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 	q := r.URL.Query()
 	day, ok := w.nutriDay(q.Get("dia"))
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	var confirm *entryRow
@@ -396,11 +388,11 @@ func (w *web) nutriPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		id, _ := strconv.ParseInt(b, 10, 64)
 		e, err := w.svc.store.mealOne(r.Context(), who.User, id)
 		if id <= 0 || errors.Is(err, errNotFound) {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if err != nil {
-			w.fail(rw, "comida", err)
+			w.fail(rw, r, "comida", err)
 			return
 		}
 		row := entryRowOf(e)
@@ -408,7 +400,7 @@ func (w *web) nutriPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		confirm = &row
 		day = dayOf(e.Day)
 	}
-	w.renderNutri(rw, r, who, pageData{Flash: flash(r)}, day, logForm{}, confirm)
+	w.renderNutri(rw, r, who, pageData{}, day, logForm{}, confirm)
 }
 
 func (w *web) renderNutri(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, day time.Time, f logForm, confirm *entryRow) {
@@ -416,25 +408,25 @@ func (w *web) renderNutri(rw http.ResponseWriter, r *http.Request, who app.Ident
 	today := dayOf(w.now())
 	week, err := w.svc.store.meals(ctx, who.User, day.AddDate(0, 0, -6), day)
 	if err != nil {
-		w.fail(rw, "comida", err)
+		w.fail(rw, r, "comida", err)
 		return
 	}
 	recent, err := w.svc.store.meals(ctx, who.User, today.AddDate(0, 0, -(nutriFreqDays-1)), today)
 	if err != nil {
-		w.fail(rw, "comida", err)
+		w.fail(rw, r, "comida", err)
 		return
 	}
 	g, err := w.svc.store.goals(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "comida", err)
+		w.fail(rw, r, "comida", err)
 		return
 	}
 	own, err := w.svc.store.foods(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "comida", err)
+		w.fail(rw, r, "comida", err)
 		return
 	}
-	d.Name, d.Tab = who.Name, "comida"
+	d.Tab = "comida"
 	d.Nutri = w.nutriPageOf(day, week, recent, own, g, f)
 	d.Nutri.Confirm = confirm
 	w.render(rw, r, "nutricion.html", d)
@@ -465,7 +457,7 @@ func formGet(r *http.Request, k string) string { return strings.TrimSpace(r.Post
 func (w *web) postDay(rw http.ResponseWriter, r *http.Request) (time.Time, bool) {
 	at, err := w.atFor(formGet(r, "dia"))
 	if err != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return time.Time{}, false
 	}
 	return at, true
@@ -486,14 +478,14 @@ func (w *web) nutriDone(rw http.ResponseWriter, r *http.Request, op string, err 
 		return true
 	}
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return false
 	}
 	if msg, ok := userMsg(err); ok {
 		bad(msg)
 		return false
 	}
-	w.fail(rw, op, err)
+	w.fail(rw, r, op, err)
 	return false
 }
 
@@ -508,7 +500,7 @@ func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	}
 	day := dayOf(at)
 	f := logForm{Text: formGet(r, "texto"), Meal: formGet(r, "comida")}
-	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Error: msg}, day, f, nil) }
+	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, day, f, nil) }
 	switch {
 	case !validMeal(f.Meal):
 		bad("Elige la comida.")
@@ -525,7 +517,7 @@ func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if !w.nutriDone(rw, r, "comida apuntar", err, bad) {
 		return
 	}
-	back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.dayPath(day), "apuntado")
 }
 
 var reFoodKey = lazyRe(`^[a-z0-9_-]{1,64}$`)
@@ -544,7 +536,7 @@ func (w *web) quickGeneric(ctx context.Context, owner string, g genericFood, amo
 		return err
 	}
 	if _, ok := measures[singular(u)]; !ok {
-		return userErr("esa unidad no vale")
+		return app.Bad("esa unidad no vale")
 	}
 	e, err := genericEntry(g, foodReq{Amount: amount, Unit: singular(u)})
 	if err != nil {
@@ -571,7 +563,9 @@ func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Id
 		http.Error(rw, "El formulario no es válido.", http.StatusBadRequest)
 		return
 	}
-	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Error: msg}, day, logForm{Meal: meal}, nil) }
+	bad := func(msg string) {
+		w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, day, logForm{Meal: meal}, nil)
+	}
 	amount, ok := amountOf(parts[2])
 	if !ok {
 		bad(badAmount)
@@ -582,14 +576,14 @@ func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Id
 	case "a":
 		id, _ := strconv.ParseInt(parts[1], 10, 64)
 		if id <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		_, err = w.svc.logFood(r.Context(), who.User, id, amount, meal, at)
 	case "g":
 		g, ok := genericByKey(parts[1])
 		if !reFoodKey().MatchString(parts[1]) || !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		err = w.quickGeneric(r.Context(), who.User, g, amount, parts[3], meal, at)
@@ -600,33 +594,33 @@ func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Id
 	if !w.nutriDone(rw, r, "comida rapido", err, bad) {
 		return
 	}
-	back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.dayPath(day), "apuntado")
 }
 
 func (w *web) nutriDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	ctx := r.Context()
 	e, err := w.svc.store.mealOne(ctx, who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "comida borrar", err)
+		w.fail(rw, r, "comida borrar", err)
 		return
 	}
 	if err := w.svc.store.deleteMeal(ctx, who.User, id); errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	} else if err != nil {
-		w.fail(rw, "comida borrar", err)
+		w.fail(rw, r, "comida borrar", err)
 		return
 	}
-	back(rw, r, w.dayPath(dayOf(e.Day)), "comida-borrada")
+	httpx.Back(rw, r, w.dayPath(dayOf(e.Day)), "comida-borrada")
 }
 
 // nutriSaveMeal guarda una comida de un día como habitual.
@@ -637,11 +631,13 @@ func (w *web) nutriSaveMeal(rw http.ResponseWriter, r *http.Request, who app.Ide
 	day, ok := w.nutriDay(formGet(r, "dia"))
 	meal := formGet(r, "comida")
 	if !ok || formGet(r, "dia") == "" || !validMeal(meal) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	name := strings.Join(strings.Fields(formGet(r, "nombre")), " ")
-	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Error: msg}, day, logForm{}, nil) }
+	bad := func(msg string) {
+		w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, day, logForm{}, nil)
+	}
 	if utf8.RuneCountInString(name) > 80 {
 		bad("El nombre pasa de 80 caracteres.")
 		return
@@ -650,7 +646,7 @@ func (w *web) nutriSaveMeal(rw http.ResponseWriter, r *http.Request, who app.Ide
 	if !w.nutriDone(rw, r, "comida guardar", err, bad) {
 		return
 	}
-	back(rw, r, w.dayPath(day), "habitual")
+	httpx.Back(rw, r, w.dayPath(day), "habitual")
 }
 
 // nutriCopy copia a hoy una comida de otro día (o el día entero).
@@ -661,16 +657,18 @@ func (w *web) nutriCopy(rw http.ResponseWriter, r *http.Request, who app.Identit
 	from, ok := w.nutriDay(formGet(r, "desde"))
 	meal := formGet(r, "comida")
 	if !ok || formGet(r, "desde") == "" || (meal != "" && !validMeal(meal)) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	now := w.now()
-	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Error: msg}, from, logForm{}, nil) }
+	bad := func(msg string) {
+		w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, from, logForm{}, nil)
+	}
 	_, err := w.svc.copyMeals(r.Context(), who.User, from, meal, "", now, "web")
 	if !w.nutriDone(rw, r, "comida copiar", err, bad) {
 		return
 	}
-	back(rw, r, "/nutricion", "copiado")
+	httpx.Back(rw, r, "/nutricion", "copiado")
 }
 
 // ---- Inicio ----
@@ -794,20 +792,20 @@ func (w *web) foodSearchPage(rw http.ResponseWriter, r *http.Request, who app.Id
 	q := r.URL.Query()
 	s := &foodSearch{Query: cutQuery(q.Get("q")), Slots: mealSlots}
 	s.ISO, s.Meal, s.DayText = w.searchDay(q.Get("dia"), q.Get("comida"))
-	w.renderSearch(rw, r, who, pageData{Flash: flash(r)}, s)
+	w.renderSearch(rw, r, who, pageData{}, s)
 }
 
 func (w *web) renderSearch(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, s *foodSearch) {
 	if s.Query != "" {
 		own, err := w.svc.store.foods(r.Context(), who.User)
 		if err != nil {
-			w.fail(rw, "buscar alimento", err)
+			w.fail(rw, r, "buscar alimento", err)
 			return
 		}
 		s.Searched, s.Results = true, foodResults(matchFoods(s.Query, own, 30, 20), own)
 	}
 	s.MealLabel = strings.ToLower(slotLabel(s.Meal))
-	d.Name, d.Tab, d.Title, d.Search = who.Name, "comida", "Buscar alimento", s
+	d.Tab, d.Title, d.Search = "comida", "Buscar alimento", s
 	w.render(rw, r, "nutricion_buscar.html", d)
 }
 
@@ -829,7 +827,7 @@ func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	s := &foodSearch{Query: cutQuery(formGet(r, "q")), Slots: mealSlots}
 	s.ISO, s.Meal, s.DayText = w.searchDay(day.Format("2006-01-02"), meal)
-	bad := func(msg string) { w.renderSearch(rw, r, who, pageData{Error: msg}, s) }
+	bad := func(msg string) { w.renderSearch(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, s) }
 	amount, ok := amountOf(formGet(r, "cantidad"))
 	if !ok {
 		bad(badAmount)
@@ -839,14 +837,14 @@ func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if id := formGet(r, "alimento"); id != "" {
 		n, _ := strconv.ParseInt(id, 10, 64)
 		if n <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		_, err = w.svc.logFood(r.Context(), who.User, n, amount, meal, at)
 	} else {
 		key, unit := formGet(r, "generico"), formGet(r, "unidad")
 		if _, ok := genericByKey(key); !reFoodKey().MatchString(key) || !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if unit != baseG && unit != baseML && unit != baseUd {
@@ -858,7 +856,7 @@ func (w *web) foodAddPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if !w.nutriDone(rw, r, "comida anadir", err, bad) {
 		return
 	}
-	back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.dayPath(day), "apuntado")
 }
 
 // genericSavePost guarda un alimento de la tabla como habitual (si ya lo
@@ -870,7 +868,7 @@ func (w *web) genericSavePost(rw http.ResponseWriter, r *http.Request, who app.I
 	key := formGet(r, "generico")
 	g, ok := genericByKey(key)
 	if !reFoodKey().MatchString(key) || !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	w.saveOrigin(rw, r, who, foodFromGeneric(g))
@@ -882,25 +880,25 @@ func (w *web) saveOrigin(rw http.ResponseWriter, r *http.Request, who app.Identi
 	ctx := r.Context()
 	own, err := w.svc.store.foods(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "guardar alimento", err)
+		w.fail(rw, r, "guardar alimento", err)
 		return
 	}
 	for _, o := range own {
 		if o.Origin == f.Origin {
-			back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", o.ID), "ya-habitual")
+			httpx.Back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", o.ID), "ya-habitual")
 			return
 		}
 	}
 	id, err := w.svc.store.saveFood(ctx, who.User, f)
 	if err != nil {
 		if msg, ok := userMsg(err); ok {
-			w.renderFoods(rw, r, who, pageData{Error: msg})
+			w.renderFoods(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}})
 			return
 		}
-		w.fail(rw, "guardar alimento", err)
+		w.fail(rw, r, "guardar alimento", err)
 		return
 	}
-	back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", id), "habitual")
+	httpx.Back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", id), "habitual")
 }
 
 // ---- Open Food Facts ----
@@ -930,7 +928,7 @@ func (w *web) offPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		p.Code = p.Code[:20]
 	}
 	p.ISO, p.Meal, p.DayText = w.searchDay(q.Get("dia"), q.Get("comida"))
-	d := pageData{Flash: flash(r)}
+	d := pageData{}
 	ctx := r.Context()
 	if p.Code != "" || p.Query != "" {
 		p.Searched = true
@@ -938,7 +936,7 @@ func (w *web) offPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		var err error
 		switch {
 		case w.svc.off == nil:
-			err = userErr("Open Food Facts no está disponible")
+			err = app.Bad("Open Food Facts no está disponible")
 		case p.Code != "":
 			var prod offProduct
 			if prod, err = w.svc.off.barcode(ctx, p.Code); err == nil {
@@ -948,11 +946,11 @@ func (w *web) offPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 			list, err = w.svc.off.search(ctx, p.Query)
 		}
 		if err != nil {
-			d.Error = offMsg(err)
+			d.Error = app.Bad(offMsg(err))
 		}
 		own, err := w.svc.store.foods(ctx, who.User)
 		if err != nil {
-			w.fail(rw, "off", err)
+			w.fail(rw, r, "off", err)
 			return
 		}
 		saved := map[string]int64{}
@@ -969,7 +967,7 @@ func (w *web) offPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 func (w *web) renderOFF(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, p *offPage) {
-	d.Name, d.Tab, d.Title, d.OFF = who.Name, "comida", "Open Food Facts", p
+	d.Tab, d.Title, d.OFF = "comida", "Open Food Facts", p
 	w.render(rw, r, "nutricion_off.html", d)
 }
 
@@ -977,7 +975,7 @@ func (w *web) renderOFF(rw http.ResponseWriter, r *http.Request, who app.Identit
 // salen del formulario.
 func (w *web) offProductFor(ctx context.Context, code string) (offProduct, error) {
 	if w.svc.off == nil {
-		return offProduct{}, userErr("Open Food Facts no está disponible")
+		return offProduct{}, app.Bad("Open Food Facts no está disponible")
 	}
 	return w.svc.off.barcode(ctx, code)
 }
@@ -1001,7 +999,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	p := &offPage{Code: code, Slots: mealSlots}
 	p.ISO, p.Meal, p.DayText = w.searchDay(day.Format("2006-01-02"), meal)
-	bad := func(msg string) { w.renderOFF(rw, r, who, pageData{Error: msg}, p) }
+	bad := func(msg string) { w.renderOFF(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, p) }
 	amount, ok := amountOf(formGet(r, "cantidad"))
 	if !ok {
 		bad(badAmount)
@@ -1009,7 +1007,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	own, err := w.svc.store.foods(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "off apuntar", err)
+		w.fail(rw, r, "off apuntar", err)
 		return
 	}
 	for _, f := range own {
@@ -1018,7 +1016,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 			if !w.nutriDone(rw, r, "off apuntar", err, bad) {
 				return
 			}
-			back(rw, r, w.dayPath(day), "apuntado")
+			httpx.Back(rw, r, w.dayPath(day), "apuntado")
 			return
 		}
 	}
@@ -1035,7 +1033,7 @@ func (w *web) offAddPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if !w.nutriDone(rw, r, "off apuntar", err, bad) {
 		return
 	}
-	back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.dayPath(day), "apuntado")
 }
 
 func (w *web) offSavePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -1051,7 +1049,7 @@ func (w *web) offSavePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if err != nil {
 		p := &offPage{Code: code, Slots: mealSlots}
 		p.ISO, p.Meal, p.DayText = w.searchDay("", "")
-		w.renderOFF(rw, r, who, pageData{Error: offMsg(err)}, p)
+		w.renderOFF(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(offMsg(err))}}, p)
 		return
 	}
 	w.saveOrigin(rw, r, who, prod.food())
@@ -1076,20 +1074,20 @@ func foodRowOf(f food) foodRow {
 }
 
 func (w *web) foodsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.renderFoods(rw, r, who, pageData{Flash: flash(r)})
+	w.renderFoods(rw, r, who, pageData{})
 }
 
 func (w *web) renderFoods(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData) {
 	own, err := w.svc.store.foods(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "alimentos", err)
+		w.fail(rw, r, "alimentos", err)
 		return
 	}
 	p := &foodsPage{}
 	for _, f := range own {
 		p.Foods = append(p.Foods, foodRowOf(f))
 	}
-	d.Name, d.Tab, d.Title, d.Foods = who.Name, "comida", "Tus alimentos", p
+	d.Tab, d.Title, d.Foods = "comida", "Tus alimentos", p
 	w.render(rw, r, "nutricion_alimentos.html", d)
 }
 
@@ -1116,27 +1114,27 @@ func (w *web) foodNew(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		name = ""
 	}
 	f := foodFormOf(food{Name: name})
-	w.render(rw, r, "nutricion_alimento.html", pageData{Name: who.Name, Tab: "comida", Title: "Nuevo alimento", Food: f})
+	w.render(rw, r, "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: "Nuevo alimento"}, Food: f})
 }
 
 func (w *web) foodEdit(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	f, err := w.svc.store.foodOne(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "alimento", err)
+		w.fail(rw, r, "alimento", err)
 		return
 	}
 	ff := foodFormOf(f)
 	ff.Confirm = r.URL.Query().Get("borrar") == "1"
-	w.render(rw, r, "nutricion_alimento.html", pageData{Name: who.Name, Tab: "comida", Title: f.Name, Flash: flash(r), Food: ff})
+	w.render(rw, r, "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: f.Name}, Food: ff})
 }
 
 // foodSave crea (id «nuevo») o cambia un habitual. Los ingredientes y el
@@ -1147,16 +1145,16 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 	if r.PathValue("id") != "nuevo" {
 		id := pathID(r)
 		if id <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		old, err := w.svc.store.foodOne(ctx, who.User, id)
 		if errors.Is(err, errNotFound) {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if err != nil {
-			w.fail(rw, "alimento", err)
+			w.fail(rw, r, "alimento", err)
 			return
 		}
 		f = old
@@ -1172,7 +1170,7 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 		if !ff.New {
 			title = f.Name
 		}
-		w.render(rw, r, "nutricion_alimento.html", pageData{Name: who.Name, Tab: "comida", Title: title, Error: msg, Food: ff})
+		w.render(rw, r, "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: title, Error: app.Bad(msg)}, Food: ff})
 	}
 	ok := true
 	read := func(s string) float64 {
@@ -1195,7 +1193,7 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	id, err := w.svc.store.saveFood(ctx, who.User, f)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
@@ -1203,28 +1201,28 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 			bad(msg)
 			return
 		}
-		w.fail(rw, "alimento", err)
+		w.fail(rw, r, "alimento", err)
 		return
 	}
-	back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", id), "guardado")
+	httpx.Back(rw, r, fmt.Sprintf("/nutricion/alimento/%d", id), "guardado")
 }
 
 func (w *web) foodDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.store.deleteFood(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "alimento borrar", err)
+		w.fail(rw, r, "alimento borrar", err)
 		return
 	}
-	back(rw, r, "/nutricion/alimentos", "alimento-borrado")
+	httpx.Back(rw, r, "/nutricion/alimentos", "alimento-borrado")
 }
 
 // ---- Objetivos ----
@@ -1258,21 +1256,21 @@ func (w *web) goalsHint(ctx context.Context, owner string) (string, error) {
 func (w *web) goalsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	g, err := w.svc.store.goals(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "objetivos", err)
+		w.fail(rw, r, "objetivos", err)
 		return
 	}
 	f := &goalsForm{Kcal: numField(g.Kcal), Prot: numField(g.Prot), Carb: numField(g.Carb), Fat: numField(g.Fat), Set: g.set()}
-	w.renderGoals(rw, r, who, pageData{Flash: flash(r)}, f)
+	w.renderGoals(rw, r, who, pageData{}, f)
 }
 
 func (w *web) renderGoals(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, f *goalsForm) {
 	hint, err := w.goalsHint(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "objetivos", err)
+		w.fail(rw, r, "objetivos", err)
 		return
 	}
 	f.Hint = hint
-	d.Name, d.Tab, d.Title, d.Goals = who.Name, "comida", "Objetivos", f
+	d.Tab, d.Title, d.Goals = "comida", "Objetivos", f
 	w.render(rw, r, "nutricion_objetivos.html", d)
 }
 
@@ -1297,12 +1295,12 @@ func (w *web) goalsPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		msg = sentence(err)
 	}
 	if msg != "" {
-		w.renderGoals(rw, r, who, pageData{Error: msg}, f)
+		w.renderGoals(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, f)
 		return
 	}
 	if err := w.svc.store.saveGoals(r.Context(), who.User, g); err != nil {
-		w.fail(rw, "objetivos", err)
+		w.fail(rw, r, "objetivos", err)
 		return
 	}
-	back(rw, r, "/nutricion", "objetivos")
+	httpx.Back(rw, r, "/nutricion", "objetivos")
 }

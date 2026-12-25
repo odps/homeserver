@@ -2,35 +2,14 @@ package entreno
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/apptest"
 )
 
-func newTestService(t *testing.T) *service {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := oneConn(t, dbtest.Migrated(t, migrations), nil)
-	return &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), imports: newImports(), photos: newPhotoFiles(t.TempDir(), box)}
-}
-
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
-	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	for _, s := range texts {
-		if strings.Contains(dump, s) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
-}
+func newTestService(t *testing.T) *service { return newWebEnv(t).svc }
 
 func TestRecordHistoryAndPrivacy(t *testing.T) {
 	svc := newTestService(t)
@@ -74,10 +53,10 @@ func TestRecordHistoryAndPrivacy(t *testing.T) {
 		t.Fatalf("estadísticas: %+v", stats)
 	}
 	// Nada en claro, y nadie ve lo de otro.
-	noPlain(t, svc.store.db, "sessions", "Molestia", "hombro")
-	noPlain(t, svc.store.db, "entries", "Lat machine", "lat_pulldown", "Face", "Pressa", "kg")
-	noPlain(t, svc.store.db, "aliases", "Maquin", "leg_press")
-	noPlain(t, svc.store.db, "custom_exercises", "Maquin")
+	apptest.NoPlain(t, svc.store.db, "sessions", "Molestia", "hombro")
+	apptest.NoPlain(t, svc.store.db, "entries", "Lat machine", "lat_pulldown", "Face", "Pressa", "kg")
+	apptest.NoPlain(t, svc.store.db, "aliases", "Maquin", "leg_press")
+	apptest.NoPlain(t, svc.store.db, "custom_exercises", "Maquin")
 	if _, err := svc.store.session(ctx, "luis", res.SessionID); err == nil {
 		t.Fatal("otro ve la sesión")
 	}

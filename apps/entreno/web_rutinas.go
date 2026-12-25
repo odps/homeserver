@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"homeserver/platform/app"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Rutinas en la web: la lista, el formulario (sin JavaScript: siempre lleva
@@ -66,6 +68,9 @@ type itemRow struct {
 // weekLabels va de lunes a domingo, con su valor (0 domingo … 6 sábado).
 var weekLabels = []dayBox{{1, "lunes", false}, {2, "martes", false}, {3, "miércoles", false}, {4, "jueves", false},
 	{5, "viernes", false}, {6, "sábado", false}, {0, "domingo", false}}
+
+// weekdays va por el número del día con que se guardan las rutinas.
+var weekdays = [...]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
 
 // daysText es «lunes, miércoles y viernes» (de lunes a domingo).
 func daysText(days []int) string {
@@ -142,11 +147,11 @@ func (w *web) routinesPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 	ctx := r.Context()
 	list, err := w.svc.store.routines(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "rutinas", err)
+		w.fail(rw, r, "rutinas", err)
 		return
 	}
 	custom, _ := w.svc.store.customNames(ctx, who.User)
-	d := pageData{Name: who.Name, Tab: "rutinas", Flash: flash(r)}
+	d := pageData{Page: ui.Page{Tab: "rutinas"}}
 	for _, x := range list {
 		d.Routines = append(d.Routines, viewRoutine(x, custom))
 	}
@@ -156,9 +161,9 @@ func (w *web) routinesPage(rw http.ResponseWriter, r *http.Request, who app.Iden
 // ---- Detectar desde el historial ----
 
 func (w *web) detectPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Name: who.Name, Tab: "rutinas"}
+	d := pageData{Page: ui.Page{Tab: "rutinas"}}
 	if err := w.fillSuggestions(r, who, &d); err != nil {
-		w.fail(rw, "detectar", err)
+		w.fail(rw, r, "detectar", err)
 		return
 	}
 	w.render(rw, r, "detectar.html", d)
@@ -190,7 +195,7 @@ func (w *web) detectSave(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	list, err := w.svc.detectRoutines(ctx, who.User, w.now())
 	if err != nil {
-		w.fail(rw, "detectar", err)
+		w.fail(rw, r, "detectar", err)
 		return
 	}
 	pick := list
@@ -198,9 +203,9 @@ func (w *web) detectSave(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if !all {
 		n, err := strconv.Atoi(r.PostForm.Get("n"))
 		if err != nil || n < 0 || n >= len(list) {
-			d := pageData{Name: who.Name, Tab: "rutinas", Error: "Esa sugerencia ya no está: mira las de ahora."}
+			d := pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("Esa sugerencia ya no está: mira las de ahora.")}}
 			if err := w.fillSuggestions(r, who, &d); err != nil {
-				w.fail(rw, "detectar", err)
+				w.fail(rw, r, "detectar", err)
 				return
 			}
 			w.render(rw, r, "detectar.html", d)
@@ -212,24 +217,24 @@ func (w *web) detectSave(rw http.ResponseWriter, r *http.Request, who app.Identi
 	for _, x := range pick {
 		if id, err = w.svc.store.saveRoutine(ctx, who.User, x); err != nil {
 			if msg := routineErr(err); msg != "" {
-				d := pageData{Name: who.Name, Tab: "rutinas", Error: "No se ha podido guardar: " + msg}
+				d := pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("No se ha podido guardar: " + msg)}}
 				if err := w.fillSuggestions(r, who, &d); err != nil {
-					w.fail(rw, "detectar", err)
+					w.fail(rw, r, "detectar", err)
 					return
 				}
 				w.render(rw, r, "detectar.html", d)
 				return
 			}
-			w.fail(rw, "detectar", err)
+			w.fail(rw, r, "detectar", err)
 			return
 		}
 	}
 	w.svc.syncAgendaQuiet(ctx, who.User)
 	if all || id == 0 {
-		back(rw, r, "/rutinas", "detectadas")
+		httpx.Back(rw, r, "/rutinas", "detectadas")
 		return
 	}
-	back(rw, r, fmt.Sprintf("/rutina/%d", id), "guardada")
+	httpx.Back(rw, r, fmt.Sprintf("/rutina/%d", id), "guardada")
 }
 
 // routineErr es el mensaje para la persona si el error es de validación
@@ -242,27 +247,27 @@ func routineErr(err error) string {
 // ---- Formulario ----
 
 func (w *web) routineNew(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.renderRoutineForm(rw, r, who, pageData{Name: who.Name, Tab: "rutinas"}, formOf(routine{}))
+	w.renderRoutineForm(rw, r, who, pageData{Page: ui.Page{Tab: "rutinas"}}, formOf(routine{}))
 }
 
 func (w *web) routineEdit(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	x, err := w.svc.store.routine(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "rutina", err)
+		w.fail(rw, r, "rutina", err)
 		return
 	}
 	f := formOf(x)
 	f.Confirm = r.URL.Query().Get("borrar") == "1"
-	w.renderRoutineForm(rw, r, who, pageData{Name: who.Name, Tab: "rutinas", Flash: flash(r)}, f)
+	w.renderRoutineForm(rw, r, who, pageData{Page: ui.Page{Tab: "rutinas"}}, f)
 }
 
 // formOf prepara el formulario de una rutina, con las filas vacías al final.
@@ -291,7 +296,7 @@ func (w *web) renderRoutineForm(rw http.ResponseWriter, r *http.Request, who app
 	}
 	custom, err := w.svc.store.customNames(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "rutina", err)
+		w.fail(rw, r, "rutina", err)
 		return
 	}
 	d.Form, d.Groups = &f, append(customGroup(custom), catalogGroups()...)
@@ -304,14 +309,14 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 	var id int64
 	if r.PathValue("id") != "0" {
 		if id = pathID(r); id <= 0 {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		if _, err := w.svc.store.routine(ctx, who.User, id); errors.Is(err, errNotFound) {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		} else if err != nil {
-			w.fail(rw, "rutina", err)
+			w.fail(rw, r, "rutina", err)
 			return
 		}
 	}
@@ -322,33 +327,33 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	custom, err := w.svc.store.customNames(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "rutina", err)
+		w.fail(rw, r, "rutina", err)
 		return
 	}
 	x, f, msg := readRoutineForm(r, id, custom)
-	d := pageData{Name: who.Name, Tab: "rutinas"}
+	d := pageData{Page: ui.Page{Tab: "rutinas"}}
 	if msg == "" {
 		id, err = w.svc.store.saveRoutine(ctx, who.User, x)
 		switch {
 		case errors.Is(err, errNotFound):
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		case err != nil:
 			if msg = routineErr(err); msg == "" {
-				w.fail(rw, "rutina", err)
+				w.fail(rw, r, "rutina", err)
 				return
 			}
 		default:
 			w.svc.syncAgendaQuiet(ctx, who.User)
 			if r.PostForm.Get("accion") == "filas" {
-				back(rw, r, fmt.Sprintf("/rutina/%d", id), "guardada")
+				httpx.Back(rw, r, fmt.Sprintf("/rutina/%d", id), "guardada")
 				return
 			}
-			back(rw, r, "/rutinas", "guardada")
+			httpx.Back(rw, r, "/rutinas", "guardada")
 			return
 		}
 	}
-	d.Error = msg
+	d.Error = app.Bad(msg)
 	w.renderRoutineForm(rw, r, who, d, f)
 }
 
@@ -446,18 +451,18 @@ func firstMsg(a, b string) string {
 func (w *web) routineDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.store.deleteRoutine(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "borrar rutina", err)
+		w.fail(rw, r, "borrar rutina", err)
 		return
 	}
 	w.svc.syncAgendaQuiet(r.Context(), who.User)
-	back(rw, r, "/rutinas", "rutina-borrada")
+	httpx.Back(rw, r, "/rutinas", "rutina-borrada")
 }

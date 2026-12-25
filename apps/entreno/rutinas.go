@@ -2,9 +2,12 @@ package entreno
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -39,7 +42,7 @@ type routine struct {
 	Position int           `json:"-"`
 }
 
-var errRoutine error = userErr("la rutina necesita un nombre y al menos un ejercicio")
+const errRoutine = app.Bad("la rutina necesita un nombre y al menos un ejercicio")
 
 // check valida y corrige lo que viene de un formulario o del asistente.
 func (r *routine) check() error {
@@ -48,7 +51,7 @@ func (r *routine) check() error {
 		return errRoutine
 	}
 	if len([]rune(r.Name)) > 60 {
-		return userErr("el nombre de la rutina es demasiado largo")
+		return app.Bad("el nombre de la rutina es demasiado largo")
 	}
 	days := r.Days[:0]
 	for _, d := range r.Days {
@@ -64,20 +67,20 @@ func (r *routine) check() error {
 	} else {
 		t, err := time.Parse("15:04", r.Hour)
 		if err != nil {
-			return userErr("la hora va en formato HH:MM")
+			return app.Bad("la hora va en formato HH:MM")
 		}
 		r.Hour = t.Format("15:04")
 		if r.Minutes == 0 {
 			r.Minutes = 75
 		}
 		if r.Minutes < 15 || r.Minutes > 300 {
-			return userErr("la duración va de 15 a 300 minutos")
+			return app.Bad("la duración va de 15 a 300 minutos")
 		}
 	}
 	for i := range r.Items {
 		it := &r.Items[i]
 		if _, ok := lookup(it.Key); !ok && !strings.HasPrefix(it.Key, "u") {
-			return userErrf("ejercicio desconocido: %s", it.Key)
+			return app.Bad(fmt.Sprintf("ejercicio desconocido: %s", it.Key))
 		}
 		it.Sets = clamp(it.Sets, 1, 10)
 		it.Min = clamp(it.Min, 1, 600)
@@ -143,7 +146,7 @@ func (s store) saveRoutine(ctx context.Context, owner string, r routine) (int64,
 	}
 	for _, it := range r.Items {
 		if _, ok := lookup(it.Key); !ok && custom[it.Key] == "" {
-			return 0, userErrf("ejercicio desconocido: %s", it.Key)
+			return 0, app.Bad(fmt.Sprintf("ejercicio desconocido: %s", it.Key))
 		}
 	}
 	sealed, err := s.box.SealJSON(sealRoutine, r)
@@ -288,10 +291,9 @@ func (s *service) detectRoutines(ctx context.Context, owner string, now time.Tim
 	for _, r := range out {
 		names[r.Name]++
 	}
-	dayNames := []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
 	for i := range out {
 		if names[out[i].Name] > 1 && len(out[i].Days) > 0 {
-			out[i].Name += " · " + dayNames[out[i].Days[0]]
+			out[i].Name += " · " + weekdays[out[i].Days[0]]
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {

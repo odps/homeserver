@@ -3,11 +3,14 @@ package entreno
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"homeserver/platform/app"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -56,22 +59,22 @@ func (b bodyLog) empty() bool {
 // check valida lo apuntado (en el servidor, venga de la web o de Talia).
 func (b *bodyLog) check() error {
 	if b.Kg != nil && (*b.Kg < 20 || *b.Kg > 400) {
-		return userErr("el peso tiene que estar entre 20 y 400 kg")
+		return app.Bad("el peso tiene que estar entre 20 y 400 kg")
 	}
 	if b.Fat != nil && (*b.Fat < 2 || *b.Fat > 70) {
-		return userErr("la grasa tiene que estar entre el 2 y el 70 %")
+		return app.Bad("la grasa tiene que estar entre el 2 y el 70 %")
 	}
 	for k, v := range b.Measures {
 		if siteLabel(k) == k {
-			return userErrf("medida desconocida: %s (usa %s)", k, siteKeys())
+			return app.Bad(fmt.Sprintf("medida desconocida: %s (usa %s)", k, siteKeys()))
 		}
 		if v < 5 || v > 300 {
-			return userErrf("la medida de %s tiene que estar entre 5 y 300 cm", strings.ToLower(siteLabel(k)))
+			return app.Bad(fmt.Sprintf("la medida de %s tiene que estar entre 5 y 300 cm", strings.ToLower(siteLabel(k))))
 		}
 	}
 	b.Note = strings.TrimSpace(b.Note)
 	if utf8.RuneCountInString(b.Note) > 300 {
-		return userErr("la nota pasa de 300 caracteres")
+		return app.Bad("la nota pasa de 300 caracteres")
 	}
 	return nil
 }

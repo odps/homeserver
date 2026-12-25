@@ -2,6 +2,7 @@ package entreno
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -10,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"homeserver/platform/app"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Cambiar de ejercicio: lo apuntado como un ejercicio era en realidad otro
@@ -182,7 +185,7 @@ func (s *service) validExercise(ctx context.Context, owner, key string) (bool, e
 // moveExercise comprueba las claves y pasa lo apuntado de un ejercicio a otro.
 func (s *service) moveExercise(ctx context.Context, owner, from, to string, names []string) (moveResult, error) {
 	if from == to {
-		return moveResult{}, userErr("elige otro ejercicio: es el mismo")
+		return moveResult{}, app.Bad("elige otro ejercicio: es el mismo")
 	}
 	for _, k := range []string{from, to} {
 		ok, err := s.validExercise(ctx, owner, k)
@@ -190,7 +193,7 @@ func (s *service) moveExercise(ctx context.Context, owner, from, to string, name
 			return moveResult{}, err
 		}
 		if !ok {
-			return moveResult{}, userErrf("el ejercicio «%s» no existe", k)
+			return moveResult{}, app.Bad(fmt.Sprintf("el ejercicio «%s» no existe", k))
 		}
 	}
 	res, err := s.store.moveExercise(ctx, owner, from, to, names)
@@ -219,21 +222,21 @@ func (w *web) renderMove(rw http.ResponseWriter, r *http.Request, who app.Identi
 	ctx := r.Context()
 	key := r.PathValue("key")
 	if !reKey().MatchString(key) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	custom, err := w.svc.store.customNames(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "cambiar ejercicio", err)
+		w.fail(rw, r, "cambiar ejercicio", err)
 		return
 	}
 	list, err := w.svc.store.history(ctx, who.User, key, 0)
 	if err != nil {
-		w.fail(rw, "cambiar ejercicio", err)
+		w.fail(rw, r, "cambiar ejercicio", err)
 		return
 	}
 	if ok, _ := w.svc.validExercise(ctx, who.User, key); !ok || len(list) == 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	v := &moveView{Key: key, Name: exerciseName(key, "", custom), Names: writtenNames(list)}
@@ -241,13 +244,13 @@ func (w *web) renderMove(rw http.ResponseWriter, r *http.Request, who app.Identi
 		g.Options = slices.DeleteFunc(slices.Clone(g.Options), func(o option) bool { return o.Key == key })
 		v.Groups = append(v.Groups, g)
 	}
-	w.render(rw, r, "ejercicio_cambiar.html", pageData{Name: who.Name, Tab: "ejercicios", Move: v, Error: msg})
+	w.render(rw, r, "ejercicio_cambiar.html", pageData{Page: ui.Page{Tab: "ejercicios", Error: app.Bad(msg)}, Move: v})
 }
 
 func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	key := r.PathValue("key")
 	if !reKey().MatchString(key) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxMoveForm)
@@ -268,7 +271,7 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	// Todas marcadas: se pasa todo (y las rutinas).
 	list, err := w.svc.store.history(r.Context(), who.User, key, 0)
 	if err != nil {
-		w.fail(rw, "cambiar ejercicio", err)
+		w.fail(rw, r, "cambiar ejercicio", err)
 		return
 	}
 	if len(names) >= len(writtenNames(list)) {
@@ -278,7 +281,7 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	if err != nil {
 		msg, ok := userMsg(err)
 		if !ok {
-			w.fail(rw, "cambiar ejercicio", err)
+			w.fail(rw, r, "cambiar ejercicio", err)
 			return
 		}
 		w.renderMove(rw, r, who, msg)
@@ -288,5 +291,5 @@ func (w *web) movePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.renderMove(rw, r, who, "No había nada que pasar.")
 		return
 	}
-	back(rw, r, "/ejercicio/"+to, "cambiado")
+	httpx.Back(rw, r, "/ejercicio/"+to, "cambiado")
 }

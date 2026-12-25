@@ -15,16 +15,13 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/ui"
 )
 
 // Modo gimnasio: la rutina de hoy con lo propuesto para cada ejercicio y una
 // fila por serie. Sin JavaScript cada serie es un formulario normal; con
 // gimnasio.js se apunta sin recargar (POST /api/serie), cuenta el descanso y
 // guarda las series en el móvil si no hay conexión.
-
-// cspGym es la única CSP que deja cargar un script: el de la propia app, y
-// fetch solo al mismo origen. Nada en línea.
-const cspGym = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const maxSetBody = 4 << 10
 
@@ -111,13 +108,13 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 
 func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	d := pageData{Name: who.Name, User: who.User, Tab: "gimnasio", Script: true, Gym: &gymView{}}
+	d := pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, User: who.User, Gym: &gymView{}}
 	if r.URL.Query().Get("error") == "serie" {
-		d.Error = "Revisa la serie: los números no son válidos."
+		d.Error = app.Bad("Revisa la serie: los números no son válidos.")
 	}
 	list, err := w.svc.store.routines(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "gimnasio", err)
+		w.fail(rw, r, "gimnasio", err)
 		return
 	}
 	q := r.URL.Query().Get("rutina")
@@ -136,14 +133,14 @@ func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 			}
 		}
 		if !found {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		d.Gym.Chosen = true
 	} else {
 		var ok bool
 		if cur, ok, err = w.svc.pickToday(ctx, who.User, list, w.now()); err != nil {
-			w.fail(rw, "gimnasio", err)
+			w.fail(rw, r, "gimnasio", err)
 			return
 		} else if !ok {
 			cur = list[0]
@@ -151,7 +148,7 @@ func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	}
 	plan, err := w.svc.plan(ctx, who.User, cur, w.now())
 	if err != nil {
-		w.fail(rw, "gimnasio", err)
+		w.fail(rw, r, "gimnasio", err)
 		return
 	}
 	g := d.Gym
@@ -369,11 +366,11 @@ func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		http.Error(rw, se.Error(), http.StatusBadRequest)
 		return
 	case err != nil:
-		w.fail(rw, "serie", err)
+		w.fail(rw, r, "serie", err)
 		return
 	}
 	if _, err := w.svc.logSet(r.Context(), who.User, in.Key, st, w.now()); err != nil {
-		w.fail(rw, "serie", err)
+		w.fail(rw, r, "serie", err)
 		return
 	}
 	http.Redirect(rw, r, to+"#ex-"+in.Key, http.StatusSeeOther)

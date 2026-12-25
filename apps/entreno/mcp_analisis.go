@@ -2,10 +2,14 @@ package entreno
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -78,48 +82,44 @@ type analysisMuscOut struct {
 	PorFranja []int   `json:"por_franja"`
 }
 
-func addAnalysisTool(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "entreno_analisis", Description: "Desglose del gimnasio en un periodo (por semanas o meses): sesiones, series de trabajo, volumen y, por ejercicio, su mejor 1RM estimado y cómo ha cambiado de la primera a la última vez, más las series por grupo muscular y la comparación con el periodo anterior. Para revisar cómo ha ido y preparar planes; da las cifras del programa sin recalcularlas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in analysisIn) (*mcp.CallToolResult, analysisOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, analysisOut{}, err
-			}
+func addAnalysisTool(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "entreno_analisis", Description: "Desglose del gimnasio en un periodo (por semanas o meses): sesiones, series de trabajo, volumen y, por ejercicio, su mejor 1RM estimado y cómo ha cambiado de la primera a la última vez, más las series por grupo muscular y la comparación con el periodo anterior. Para revisar cómo ha ido y preparar planes; da las cifras del programa sin recalcularlas"},
+		func(ctx context.Context, who app.Identity, in analysisIn) (analysisOut, error) {
 			today := dayOf(svc.clock())
 			from, to, by, err := parseRange(today, strings.TrimSpace(in.Desde), strings.TrimSpace(in.Hasta), strings.TrimSpace(in.Agrupar))
 			if err != nil {
-				return nil, analysisOut{}, err
+				return analysisOut{}, err
 			}
 			list, err := svc.store.sessions(ctx, who.User, time.Time{}, today.AddDate(0, 0, 1), 0)
 			if err != nil {
-				return nil, analysisOut{}, err
+				return analysisOut{}, err
 			}
 			custom, _ := svc.store.customNames(ctx, who.User)
 			a := analyze(list, from, to, by, custom)
 			var only string
 			if e := strings.TrimSpace(in.Ejercicio); e != "" {
 				if utf8.RuneCountInString(e) > maxExName {
-					return nil, analysisOut{}, errLongName
+					return analysisOut{}, errLongName
 				}
 				nm, err := svc.store.matcherFor(ctx, who.User)
 				if err != nil {
-					return nil, analysisOut{}, err
+					return analysisOut{}, err
 				}
 				key, ok := nm.resolve(e)
 				if !ok {
-					return nil, analysisOut{}, userErrf("no reconozco «%s»: búscalo con entreno_catalogo", e)
+					return analysisOut{}, app.Bad(fmt.Sprintf("no reconozco «%s»: búscalo con entreno_catalogo", e))
 				}
 				only = key
 			}
-			return nil, analysisToOut(a, only), nil
+			return analysisToOut(a, only), nil
 		})
 }
 
 func analysisToOut(a *analysis, only string) analysisOut {
-	out := analysisOut{Desde: isoDay(a.From), Hasta: isoDay(a.To), Agrupado: a.By, Franjas: []string{},
+	out := analysisOut{Desde: fmtes.ISODay(a.From), Hasta: fmtes.ISODay(a.To), Agrupado: a.By, Franjas: []string{},
 		Sesiones: a.Total.Sessions, PorSemana: round1(float64(a.Total.Sessions) / math.Max(a.Weeks, 1)),
 		Series: a.Total.Sets, VolumenKg: math.Round(a.Total.Volume),
-		Anterior:   analysisPrevOut{Desde: isoDay(a.PrevFrom), Hasta: isoDay(a.PrevTo), Sesiones: a.Prev.Sessions, Series: a.Prev.Sets, VolumenKg: math.Round(a.Prev.Volume)},
+		Anterior:   analysisPrevOut{Desde: fmtes.ISODay(a.PrevFrom), Hasta: fmtes.ISODay(a.PrevTo), Sesiones: a.Prev.Sessions, Series: a.Prev.Sets, VolumenKg: math.Round(a.Prev.Volume)},
 		Ejercicios: []analysisExOut{}, Musculos: []analysisMuscOut{},
 		Nota: "Series de trabajo: las de al menos el 80 % de la carga más alta del ejercicio ese día. e1RM: 1RM estimado (Epley con RIR). cambio_pct: de la primera a la última sesión del periodo."}
 	for _, s := range a.Spans {
@@ -139,8 +139,8 @@ func analysisToOut(a *analysis, only string) analysisOut {
 			e.Grupos = append(e.Grupos, muscleLabel(m))
 		}
 		if !s.FirstDay.IsZero() {
-			e.Primera = isoDay(s.FirstDay) + " " + markText(s.First, s.FirstReps)
-			e.Ultima = isoDay(s.LastDay) + " " + markText(s.Last, s.LastReps)
+			e.Primera = fmtes.ISODay(s.FirstDay) + " " + markText(s.First, s.FirstReps)
+			e.Ultima = fmtes.ISODay(s.LastDay) + " " + markText(s.Last, s.LastReps)
 		}
 		if v, ok := s.Change(); ok {
 			v = round1(v)

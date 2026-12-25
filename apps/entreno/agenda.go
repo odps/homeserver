@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/httpx"
 )
 
 // Agenda: las rutinas con días fijos van al calendario «Rutinas» de la
@@ -220,10 +221,10 @@ func (w *web) agendaPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	switch {
 	case err != nil:
 		w.svc.log.Warn("rutinas a la agenda", "err", err)
-		back(rw, r, "/rutinas", "agenda-error")
+		httpx.Back(rw, r, "/rutinas", "agenda-error")
 	case !res.Agenda:
-		back(rw, r, "/rutinas", "agenda-no")
+		httpx.Back(rw, r, "/rutinas", "agenda-no")
 	default:
-		back(rw, r, "/rutinas", "agenda")
+		httpx.Back(rw, r, "/rutinas", "agenda")
 	}
 }

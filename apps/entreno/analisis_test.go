@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/fmtes"
+	"homeserver/platform/ui"
 )
 
 // Datos inventados, como en el resto de tests.
@@ -16,8 +19,8 @@ func madDay(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0,
 func TestParseRange(t *testing.T) {
 	today := madDay(2026, 12, 8) // martes
 	from, to, by, err := parseRange(today, "", "", "")
-	if err != nil || !to.Equal(today) || isoDay(from) != "2026-09-21" || by != byWeek {
-		t.Fatalf("por defecto: %s %s %s %v", isoDay(from), isoDay(to), by, err)
+	if err != nil || !to.Equal(today) || fmtes.ISODay(from) != "2026-09-21" || by != byWeek {
+		t.Fatalf("por defecto: %s %s %s %v", fmtes.ISODay(from), fmtes.ISODay(to), by, err)
 	}
 	if _, _, by, _ := parseRange(today, "2026-01-01", "", ""); by != byMonth {
 		t.Fatalf("un año, automático: %s", by)
@@ -29,7 +32,7 @@ func TestParseRange(t *testing.T) {
 		t.Fatalf("demasiadas semanas: %s", by)
 	}
 	if _, to, _, _ := parseRange(today, "2026-12-01", "2027-01-01", ""); !to.Equal(today) {
-		t.Fatalf("hasta en el futuro: %s", isoDay(to))
+		t.Fatalf("hasta en el futuro: %s", fmtes.ISODay(to))
 	}
 	for _, c := range [][3]string{{"2026-12-05", "2026-12-01", ""}, {"ayer", "", ""}, {"", "8/12/2026", ""}, {"2015-01-01", "", ""}, {"", "", "año"}} {
 		if _, _, _, err := parseRange(today, c[0], c[1], c[2]); err == nil {
@@ -40,11 +43,11 @@ func TestParseRange(t *testing.T) {
 
 func TestPeriodsOf(t *testing.T) {
 	w := periodsOf(madDay(2026, 11, 4), madDay(2026, 11, 18), byWeek) // de miércoles a miércoles
-	if len(w) != 3 || isoDay(w[0].To) != "2026-11-08" || isoDay(w[1].From) != "2026-11-09" || isoDay(w[2].To) != "2026-11-18" || w[0].Label != "2 nov" {
+	if len(w) != 3 || fmtes.ISODay(w[0].To) != "2026-11-08" || fmtes.ISODay(w[1].From) != "2026-11-09" || fmtes.ISODay(w[2].To) != "2026-11-18" || w[0].Label != "2 nov" {
 		t.Fatalf("semanas: %+v", w)
 	}
 	m := periodsOf(madDay(2026, 10, 15), madDay(2026, 12, 8), byMonth)
-	if len(m) != 3 || isoDay(m[0].To) != "2026-10-31" || isoDay(m[2].From) != "2026-12-01" || m[1].Label != "nov 2026" {
+	if len(m) != 3 || fmtes.ISODay(m[0].To) != "2026-10-31" || fmtes.ISODay(m[2].From) != "2026-12-01" || m[1].Label != "nov 2026" {
 		t.Fatalf("meses: %+v", m)
 	}
 }
@@ -77,8 +80,8 @@ func TestAnalyze(t *testing.T) {
 	if len(a.Spans) != 4 || a.Total.Sessions != 5 || a.SpanSess[0] != 2 {
 		t.Fatalf("sesiones: %d %v", a.Total.Sessions, a.SpanSess)
 	}
-	if a.Prev.Sessions != 1 || a.Prev.Sets != 2 || isoDay(a.PrevFrom) != "2026-10-05" || isoDay(a.PrevTo) != "2026-11-01" {
-		t.Fatalf("anterior: %+v %s–%s", a.Prev, isoDay(a.PrevFrom), isoDay(a.PrevTo))
+	if a.Prev.Sessions != 1 || a.Prev.Sets != 2 || fmtes.ISODay(a.PrevFrom) != "2026-10-05" || fmtes.ISODay(a.PrevTo) != "2026-11-01" {
+		t.Fatalf("anterior: %+v %s–%s", a.Prev, fmtes.ISODay(a.PrevFrom), fmtes.ISODay(a.PrevTo))
 	}
 	by := map[string]exerciseStats{}
 	for _, s := range a.Exercises {
@@ -144,9 +147,9 @@ func analysisRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]strin
 	empty := w.analysisOf(analyze(nil, madDay(2026, 11, 2), madDay(2026, 11, 29), byWeek, nil))
 	bad := &analysisPage{Desde: "2026-12-05", Hasta: "2026-12-01", Err: "«desde» va después de «hasta»"}
 	return []renderCase{
-		{"analisis", "analisis.html", pageData{Tab: "inicio", Title: "Análisis", Analysis: p}},
-		{"analisis-vacio", "analisis.html", pageData{Tab: "inicio", Title: "Análisis", Analysis: empty}},
-		{"analisis-error", "analisis.html", pageData{Tab: "inicio", Title: "Análisis", Analysis: bad}},
+		{"analisis", "analisis.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Análisis"}, Analysis: p}},
+		{"analisis-vacio", "analisis.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Análisis"}, Analysis: empty}},
+		{"analisis-error", "analisis.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Análisis"}, Analysis: bad}},
 	}, map[string][]string{
 		"analisis":       {"Del 2 nov 2026 al 29 nov 2026 · por semanas", "Press de banca", "Blorpo propio", "30 %</strong>", "Descargar CSV", "Series por grupo muscular", "frente al periodo anterior", "23 nov"},
 		"analisis-vacio": {"No hay sesiones de gimnasio en este periodo"},

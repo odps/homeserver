@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
 )
 
 func ir(n int) *int { return &n }
@@ -129,7 +131,7 @@ func TestRoutinesDetectPlanAndLog(t *testing.T) {
 	if err := svc.store.deleteRoutine(ctx, "luis", r.ID); err == nil {
 		t.Fatal("otro borra la rutina")
 	}
-	noPlain(t, svc.store.db, "routines", "Empuje", "bench_press", "Pierna")
+	apptest.NoPlain(t, svc.store.db, "routines", "Empuje", "bench_press", "Pierna")
 	if _, err := svc.store.saveRoutine(ctx, "ana", routine{Name: "Mala", Items: []routineItem{{Key: "u999"}}}); err == nil {
 		t.Fatal("acepta un ejercicio propio que no existe")
 	}

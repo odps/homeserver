@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"homeserver/platform/apptest"
 	"homeserver/platform/version"
 )
 
@@ -264,9 +265,9 @@ func TestNutritionStoreAndPrivacy(t *testing.T) {
 	}
 
 	pool := svc.store.db
-	noPlain(t, pool, "foods", "Cuajada", "Fresquita", "batido", "Arroz con huevo")
-	noPlain(t, pool, "food_logs", "Tasca Pelayo", "arroz", "Arroz", "huevo", "merienda", "estimado")
-	noPlain(t, pool, "nutrition_goals", "proteina", "kcal")
+	apptest.NoPlain(t, pool, "foods", "Cuajada", "Fresquita", "batido", "Arroz con huevo")
+	apptest.NoPlain(t, pool, "food_logs", "Tasca Pelayo", "arroz", "Arroz", "huevo", "merienda", "estimado")
+	apptest.NoPlain(t, pool, "nutrition_goals", "proteina", "kcal")
 }
 
 func TestWeekOfFood(t *testing.T) {
@@ -302,8 +303,7 @@ func TestOpenFoodFacts(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := newOFF()
-	c.base, c.http = srv.URL, srv.Client() // el servidor de pruebas es local y por HTTP
+	c := &offClient{http: srv.Client(), base: srv.URL} // el servidor de pruebas es local y por HTTP
 	ctx := context.Background()
 	p, err := c.barcode(ctx, "8402001010484")
 	if err != nil || p.Title() != "Yogur natural proteínas (Marca)" || p.Serving != 125 || p.Per100.Prot != 9.6 || p.Liquid {

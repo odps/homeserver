@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 )
 
 // Análisis: el desglose de un periodo elegido (de un día a otro) por semanas
@@ -136,7 +139,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 	if to != "" {
 		t, err := time.ParseInLocation("2006-01-02", to, madrid)
 		if err != nil {
-			return time.Time{}, time.Time{}, "", userErr("«hasta» es una fecha AAAA-MM-DD")
+			return time.Time{}, time.Time{}, "", app.Bad("«hasta» es una fecha AAAA-MM-DD")
 		}
 		end = t
 	}
@@ -144,7 +147,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 	if from != "" {
 		t, err := time.ParseInLocation("2006-01-02", from, madrid)
 		if err != nil {
-			return time.Time{}, time.Time{}, "", userErr("«desde» es una fecha AAAA-MM-DD")
+			return time.Time{}, time.Time{}, "", app.Bad("«desde» es una fecha AAAA-MM-DD")
 		}
 		start = t
 	}
@@ -152,10 +155,10 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 		end = today
 	}
 	if start.After(end) {
-		return time.Time{}, time.Time{}, "", userErr("«desde» va después de «hasta»")
+		return time.Time{}, time.Time{}, "", app.Bad("«desde» va después de «hasta»")
 	}
 	if end.Sub(start).Hours()/24 > analysisMaxDays {
-		return time.Time{}, time.Time{}, "", userErr("el periodo puede ser de 5 años como mucho")
+		return time.Time{}, time.Time{}, "", app.Bad("el periodo puede ser de 5 años como mucho")
 	}
 	days := int(math.Round(end.Sub(start).Hours()/24)) + 1
 	switch by {
@@ -166,7 +169,7 @@ func parseRange(today time.Time, from, to, by string) (time.Time, time.Time, str
 			by = byMonth
 		}
 	default:
-		return time.Time{}, time.Time{}, "", userErr("agrupar por «semana» o por «mes»")
+		return time.Time{}, time.Time{}, "", app.Bad("agrupar por «semana» o por «mes»")
 	}
 	if by == byWeek && days/7 > analysisMaxCols {
 		by = byMonth
@@ -182,7 +185,7 @@ func periodsOf(from, to time.Time, by string) []period {
 		var label string
 		if by == byMonth {
 			e = time.Date(s.Year(), s.Month()+1, 1, 0, 0, 0, 0, madrid).AddDate(0, 0, -1)
-			label = shortMonth(s.Month()) + " " + s.Format("2006")
+			label = fmtes.MonthShort(s) + " " + s.Format("2006")
 		} else {
 			e = mondayOf(s).AddDate(0, 0, 6)
 			label = weekLabel(mondayOf(s))
@@ -206,10 +209,10 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 	a.PrevFrom = a.PrevTo.AddDate(0, 0, -(days - 1))
 	a.SpanSess = make([]int, len(a.Spans))
 	a.SpanTot = make([]cell, len(a.Spans))
-	f, t, pf, pt := isoDay(from), isoDay(to), isoDay(a.PrevFrom), isoDay(a.PrevTo)
+	f, t, pf, pt := fmtes.ISODay(from), fmtes.ISODay(to), fmtes.ISODay(a.PrevFrom), fmtes.ISODay(a.PrevTo)
 	spanOf := func(d string) int {
 		for i, s := range a.Spans {
-			if d >= isoDay(s.From) && d <= isoDay(s.To) {
+			if d >= fmtes.ISODay(s.From) && d <= fmtes.ISODay(s.To) {
 				return i
 			}
 		}
@@ -221,7 +224,7 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 	sorted := append([]session(nil), list...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Day.Before(sorted[j].Day) })
 	for _, x := range sorted {
-		d := isoDay(x.Day)
+		d := fmtes.ISODay(x.Day)
 		if d >= pf && d <= pt {
 			a.Prev.Sessions++
 			for _, e := range x.Exercises {

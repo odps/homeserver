@@ -16,27 +16,30 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/netguard"
+	"homeserver/platform/statefile"
 	"homeserver/platform/version"
 )
 
 // Imágenes de las fichas: se bajan de wger o de free-exercise-db la primera
 // vez que se ven y se guardan en el móvil (DATA_DIR/imagenes). Así la web no
 // carga nada de fuera (la CSP no lo deja) y esas webs no saben cuándo se mira
-// una ficha. Se piden con newSafeClient (red.go).
+// una ficha.
 
-var imageHosts = map[string]bool{"wger.de": true, "raw.githubusercontent.com": true}
-
-const maxImage = 3 << 20
+var imageLimits = netguard.Options{Hosts: []string{"wger.de", "raw.githubusercontent.com"}, Timeout: 20 * time.Second, MaxBody: 3 << 20}
 
 type imageCache struct {
 	dir    string
+	opts   netguard.Options
 	client *http.Client
 	mu     sync.Mutex // una descarga a la vez
 }
 
 // newImageCache las guarda en dir, la carpeta de la app.
-func newImageCache(dir string) *imageCache {
-	return &imageCache{dir: filepath.Join(dir, "imagenes"), client: newSafeClient(20 * time.Second)}
+func newImageCache(dir string) *imageCache { return newImageCacheWith(dir, imageLimits) }
+
+func newImageCacheWith(dir string, o netguard.Options) *imageCache {
+	return &imageCache{dir: filepath.Join(dir, "imagenes"), opts: o, client: netguard.Client(o)}
 }
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
@@ -44,7 +47,7 @@ var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".
 // get devuelve la ruta local de la imagen, bajándola si hace falta.
 func (c *imageCache) get(raw string) (string, string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !imageHosts[u.Host] {
+	if err != nil || c.opts.Check(u) != nil {
 		return "", "", errors.New("imagen de un sitio no permitido")
 	}
 	ext := strings.ToLower(filepath.Ext(u.Path))
@@ -66,28 +69,18 @@ func (c *imageCache) get(raw string) (string, string, error) {
 	req.Header.Set("User-Agent", version.UserAgent)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err // sin la dirección: dice qué ejercicio se estaba mirando
-		}
-		return "", "", fmt.Errorf("no se ha podido bajar la imagen: %w", err)
+		// Sin la dirección, que dice qué ejercicio se estaba mirando.
+		return "", "", fmt.Errorf("no se ha podido bajar la imagen: %w", netguard.Reason(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/") {
 		return "", "", errors.New("la imagen no está disponible")
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxImage+1))
-	if err != nil || len(b) > maxImage {
-		return "", "", errors.New("la imagen es demasiado grande")
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", "", fmt.Errorf("no se ha podido bajar la imagen: %w", netguard.Reason(err))
 	}
-	if err := os.MkdirAll(c.dir, 0o700); err != nil {
-		return "", "", err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return "", "", err
-	}
-	return path, ctype, os.Rename(tmp, path)
+	return path, ctype, statefile.Write(path, b)
 }
 
 // imagePage sirve la imagen n de la ficha de un ejercicio.
@@ -95,12 +88,12 @@ func (w *web) imagePage(rw http.ResponseWriter, r *http.Request, _ app.Identity)
 	e, ok := lookup(r.PathValue("key"))
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if !ok || err != nil || n < 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	imgs := details(e).Images
 	if n >= len(imgs) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	path, ctype, err := w.images.get(imgs[n].URL)
@@ -111,7 +104,7 @@ func (w *web) imagePage(rw http.ResponseWriter, r *http.Request, _ app.Identity)
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	defer f.Close()

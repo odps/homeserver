@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"io/fs"
 	"math"
 	"net/http"
 	"sort"
@@ -20,7 +19,9 @@ import (
 	"unicode/utf8"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor, sin JavaScript: las últimas sesiones,
@@ -31,25 +32,6 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
-		"join":   strings.Join,
-		"add":    func(a, b int) int { return a + b },
-		"lines": func(s string) []string { // un párrafo por línea
-			var out []string
-			for _, l := range strings.Split(s, "\n") {
-				if l = strings.TrimSpace(l); l != "" {
-					out = append(out, l)
-				}
-			}
-			return out
-		},
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const (
 	maxText    = 20000   // caracteres del texto a apuntar
 	maxUpload  = 5 << 20 // fichero subido
@@ -59,21 +41,14 @@ const (
 )
 
 const (
-	errLongText = userErr("El texto es demasiado largo: apunta cada sesión por separado.")
-	errLongName = userErr("El nombre del ejercicio es demasiado largo.")
+	errLongText = app.Bad("El texto es demasiado largo: apunta cada sesión por separado.")
+	errLongName = app.Bad("El nombre del ejercicio es demasiado largo.")
 )
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version  string
-	Base     string // /entreno detrás de la pasarela
-	Name     string
-	Tab      string // inicio, gimnasio, rutinas, ejercicios, cuerpo, comida, apuntar, importar
-	Title    string // título de la página si no basta con la pestaña (Cardio)
-	Script   bool   // carga gimnasio.js (con su CSP)
+	ui.Page
 	User     string // solo en el modo gimnasio: de quién es la cola sin conexión
-	Flash    string
-	Error    string
 	Today    string // AAAA-MM-DD
 	Tomorrow string // la fecha más lejana que se deja apuntar
 
@@ -105,7 +80,6 @@ type pageData struct {
 
 	// Sesión
 	Session sessionDetail
-	Confirm bool // pide confirmar el borrado
 
 	// Apuntar
 	Text      string
@@ -245,180 +219,159 @@ type nameTag struct {
 type importDone struct{ Saved, Skipped int }
 
 type web struct {
+	*httpx.Site
 	svc    *service
 	images *imageCache
 }
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.home))
-	mux.HandleFunc("GET /progreso", w.user(w.progressPage))
-	mux.HandleFunc("GET /analisis", w.user(w.analysisPage))
-	mux.HandleFunc("GET /analisis.csv", w.user(w.analysisCSV))
-	mux.HandleFunc("GET /apuntar", w.user(w.recordForm))
-	mux.HandleFunc("POST /apuntar", w.user(w.recordPost))
-	mux.HandleFunc("POST /alias", w.user(w.aliasPost))
-	mux.HandleFunc("GET /sesion/{id}", w.user(w.sessionPage))
-	mux.HandleFunc("POST /sesion/{id}/borrar", w.user(w.deleteSession))
-	mux.HandleFunc("GET /ejercicios", w.user(w.exercisesPage))
-	mux.HandleFunc("GET /ejercicio/{key}", w.user(w.exercisePage))
-	mux.HandleFunc("GET /ejercicio/{key}/cambiar", w.user(w.movePage))
-	mux.HandleFunc("POST /ejercicio/{key}/cambiar", w.user(w.movePost))
-	mux.HandleFunc("GET /img/{key}/{n}", w.user(w.imagePage))
-	mux.HandleFunc("GET /importar", w.user(w.importPage))
-	mux.HandleFunc("POST /importar", w.user(w.importUpload))
-	mux.HandleFunc("POST /importar/{id}", w.user(w.importConfirm))
-	mux.HandleFunc("GET /api/hoy/texto", w.user(w.todayText))
-	mux.HandleFunc("GET /rutinas", w.user(w.routinesPage))
-	mux.HandleFunc("GET /rutinas/nueva", w.user(w.routineNew))
-	mux.HandleFunc("GET /rutinas/detectar", w.user(w.detectPage))
-	mux.HandleFunc("POST /rutinas/detectar", w.user(w.detectSave))
-	mux.HandleFunc("GET /rutina/{id}", w.user(w.routineEdit))
-	mux.HandleFunc("POST /rutina/{id}", w.user(w.routineSave))
-	mux.HandleFunc("POST /rutina/{id}/borrar", w.user(w.routineDelete))
-	mux.HandleFunc("POST /rutinas/agenda", w.user(w.agendaPost))
-	mux.HandleFunc("POST /interno/hoy", w.internalToday)
-	mux.HandleFunc("GET /gimnasio", w.user(w.gymPage))
-	mux.HandleFunc("POST /gimnasio/serie", w.user(w.gymSetPost))
-	mux.HandleFunc("POST /api/serie", w.user(w.apiSet))
-	mux.HandleFunc("GET /cuerpo", w.user(w.bodyPage))
-	mux.HandleFunc("POST /cuerpo/peso", w.user(w.weightPost))
-	mux.HandleFunc("GET /cuerpo/dia", w.user(w.bodyDayPage))
-	mux.HandleFunc("POST /cuerpo/dia", w.user(w.bodyDayPost))
-	mux.HandleFunc("POST /cuerpo/dia/borrar", w.user(w.bodyDayDelete))
-	mux.HandleFunc("POST /fotos", w.user(w.photoUpload))
-	mux.HandleFunc("GET /fotos/{id}", w.user(w.photoView))
-	mux.HandleFunc("POST /fotos/{id}/borrar", w.user(w.photoDelete))
-	mux.HandleFunc("GET /foto/{id}", w.user(w.photoFile(false)))
-	mux.HandleFunc("GET /foto/{id}/mini", w.user(w.photoFile(true)))
-	mux.HandleFunc("GET /cardio", w.user(w.cardioPage))
-	mux.HandleFunc("POST /cardio", w.user(w.cardioPost))
-	mux.HandleFunc("POST /cardio/{id}/borrar", w.user(w.cardioDelete))
-	mux.HandleFunc("GET /nutricion", w.user(w.nutriPage))
-	mux.HandleFunc("POST /nutricion/apuntar", w.user(w.nutriLogPost))
-	mux.HandleFunc("POST /nutricion/rapido", w.user(w.nutriQuickPost))
-	mux.HandleFunc("POST /nutricion/apunte/{id}/borrar", w.user(w.nutriDelete))
-	mux.HandleFunc("POST /nutricion/guardar-comida", w.user(w.nutriSaveMeal))
-	mux.HandleFunc("POST /nutricion/copiar", w.user(w.nutriCopy))
-	mux.HandleFunc("GET /nutricion/buscar", w.user(w.foodSearchPage))
-	mux.HandleFunc("POST /nutricion/anadir", w.user(w.foodAddPost))
-	mux.HandleFunc("GET /nutricion/off", w.user(w.offPage))
-	mux.HandleFunc("POST /nutricion/off/anadir", w.user(w.offAddPost))
-	mux.HandleFunc("POST /nutricion/off/guardar", w.user(w.offSavePost))
-	mux.HandleFunc("GET /nutricion/alimentos", w.user(w.foodsPage))
-	mux.HandleFunc("POST /nutricion/alimentos/generico", w.user(w.genericSavePost))
-	mux.HandleFunc("GET /nutricion/alimento/nuevo", w.user(w.foodNew))
-	mux.HandleFunc("GET /nutricion/alimento/{id}", w.user(w.foodEdit))
-	mux.HandleFunc("POST /nutricion/alimento/{id}", w.user(w.foodSave))
-	mux.HandleFunc("POST /nutricion/alimento/{id}/borrar", w.user(w.foodDelete))
-	mux.HandleFunc("GET /nutricion/objetivos", w.user(w.goalsPage))
-	mux.HandleFunc("POST /nutricion/objetivos", w.user(w.goalsPost))
-}
-
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Entreno",
+		Accent: ui.Accent{Light: "#ad411d", Dark: "#fb7a3c"},
+		Tabs: []ui.Tab{
+			{Key: "inicio", Label: "Inicio", Path: "/", Icon: `<path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9.5 20v-5.5h5V20"/>`},
+			{Key: "gimnasio", Label: "Gimnasio", Path: "/gimnasio", Icon: `<path d="M7 12h10"/><rect x="3.5" y="8" width="3.5" height="8" rx="1"/><rect x="17" y="8" width="3.5" height="8" rx="1"/><path d="M2 11v2M22 11v2"/>`},
+			{Key: "rutinas", Label: "Rutinas", Path: "/rutinas", Icon: `<rect x="4.5" y="5.5" width="15" height="14.5" rx="2"/><path d="M8.5 3.5v4M15.5 3.5v4M4.5 10.5h15M8.5 14h3M8.5 17h6"/>`},
+			{Key: "ejercicios", Label: "Ejercicios", Path: "/ejercicios", Icon: `<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1.25"/><circle cx="4.75" cy="12" r="1.25"/><circle cx="4.75" cy="17.5" r="1.25"/>`},
+			{Key: "cuerpo", Label: "Cuerpo", Path: "/cuerpo", Icon: `<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.25 10.5a5 5 0 0 1 7.5 0"/><path d="M12 12.5l1.6-3"/>`},
+			{Key: "comida", Label: "Comida", Path: "/nutricion", Icon: `<circle cx="14.5" cy="12" r="6.5"/><circle cx="14.5" cy="12" r="3.25"/><path d="M3.5 3.5v4.75a1.75 1.75 0 0 0 3.5 0V3.5M5.25 3.5V20.5"/>`},
+		},
+		Foot: "Tus entrenos, cifrados en tu servidor.",
+		Web:  webFS,
+		Funcs: template.FuncMap{
+			"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
+			"join":   strings.Join,
+			"add":    func(a, b int) int { return a + b },
+			"lines": func(s string) []string { // un párrafo por línea
+				var out []string
+				for _, l := range strings.Split(s, "\n") {
+					if l = strings.TrimSpace(l); l != "" {
+						out = append(out, l)
+					}
+				}
+				return out
+			},
+		},
+		Flashes: map[string]string{
+			"apuntado": "Apuntado.", "borrada": "Sesión borrada.", "nada": "No se ha apuntado nada.",
+			"guardada": "Rutina guardada.", "rutina-borrada": "Rutina borrada.",
+			"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
+			"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
+			"foto": "Foto guardada.", "foto-borrada": "Foto borrada.",
+			"cardio": "Cardio apuntado.", "cardio-borrado": "Cardio borrado.",
+			"comida-borrada": "Borrado.", "copiado": "Copiado a hoy.", "habitual": "Guardado en tus alimentos.",
+			"cambiado": "Hecho: lo apuntado está ahora en este ejercicio, y lo que apuntes con esos nombres vendrá aquí.",
+			"agenda":   "Rutinas al día en la Agenda.", "agenda-no": "No usas la Agenda: pide que te la asignen en Usuarios.",
+			"agenda-error": "La Agenda no responde ahora; se intentará otra vez al guardar una rutina.",
+			"ya-habitual":  "Ya estaba en tus alimentos.", "alimento-borrado": "Alimento borrado.", "objetivos": "Objetivos guardados.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
 	}
+	w := &web{site, svc, newImageCache(env.DataDir)}
+	w.HandleFunc("GET /{$}", w.User(w.home))
+	w.HandleFunc("GET /progreso", w.User(w.progressPage))
+	w.HandleFunc("GET /analisis", w.User(w.analysisPage))
+	w.HandleFunc("GET /analisis.csv", w.User(w.analysisCSV))
+	w.HandleFunc("GET /apuntar", w.User(w.recordForm))
+	w.HandleFunc("POST /apuntar", w.User(w.recordPost))
+	w.HandleFunc("POST /alias", w.User(w.aliasPost))
+	w.HandleFunc("GET /sesion/{id}", w.User(w.sessionPage))
+	w.HandleFunc("POST /sesion/{id}/borrar", w.User(w.deleteSession))
+	w.HandleFunc("GET /ejercicios", w.User(w.exercisesPage))
+	w.HandleFunc("GET /ejercicio/{key}", w.User(w.exercisePage))
+	w.HandleFunc("GET /ejercicio/{key}/cambiar", w.User(w.movePage))
+	w.HandleFunc("POST /ejercicio/{key}/cambiar", w.User(w.movePost))
+	w.HandleFunc("GET /img/{key}/{n}", w.User(w.imagePage))
+	w.HandleFunc("GET /importar", w.User(w.importPage))
+	w.HandleFunc("POST /importar", w.User(w.importUpload))
+	w.HandleFunc("POST /importar/{id}", w.User(w.importConfirm))
+	w.HandleFunc("GET /api/hoy/texto", w.User(w.todayText))
+	w.HandleFunc("GET /rutinas", w.User(w.routinesPage))
+	w.HandleFunc("GET /rutinas/nueva", w.User(w.routineNew))
+	w.HandleFunc("GET /rutinas/detectar", w.User(w.detectPage))
+	w.HandleFunc("POST /rutinas/detectar", w.User(w.detectSave))
+	w.HandleFunc("GET /rutina/{id}", w.User(w.routineEdit))
+	w.HandleFunc("POST /rutina/{id}", w.User(w.routineSave))
+	w.HandleFunc("POST /rutina/{id}/borrar", w.User(w.routineDelete))
+	w.HandleFunc("POST /rutinas/agenda", w.User(w.agendaPost))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	w.HandleFunc("GET /gimnasio", w.User(w.gymPage))
+	w.HandleFunc("POST /gimnasio/serie", w.User(w.gymSetPost))
+	w.HandleFunc("POST /api/serie", w.User(w.apiSet))
+	w.HandleFunc("GET /cuerpo", w.User(w.bodyPage))
+	w.HandleFunc("POST /cuerpo/peso", w.User(w.weightPost))
+	w.HandleFunc("GET /cuerpo/dia", w.User(w.bodyDayPage))
+	w.HandleFunc("POST /cuerpo/dia", w.User(w.bodyDayPost))
+	w.HandleFunc("POST /cuerpo/dia/borrar", w.User(w.bodyDayDelete))
+	w.HandleFunc("POST /fotos", w.User(w.photoUpload))
+	w.HandleFunc("GET /fotos/{id}", w.User(w.photoView))
+	w.HandleFunc("POST /fotos/{id}/borrar", w.User(w.photoDelete))
+	w.HandleFunc("GET /foto/{id}", w.User(w.photoFile(false)))
+	w.HandleFunc("GET /foto/{id}/mini", w.User(w.photoFile(true)))
+	w.HandleFunc("GET /cardio", w.User(w.cardioPage))
+	w.HandleFunc("POST /cardio", w.User(w.cardioPost))
+	w.HandleFunc("POST /cardio/{id}/borrar", w.User(w.cardioDelete))
+	w.HandleFunc("GET /nutricion", w.User(w.nutriPage))
+	w.HandleFunc("POST /nutricion/apuntar", w.User(w.nutriLogPost))
+	w.HandleFunc("POST /nutricion/rapido", w.User(w.nutriQuickPost))
+	w.HandleFunc("POST /nutricion/apunte/{id}/borrar", w.User(w.nutriDelete))
+	w.HandleFunc("POST /nutricion/guardar-comida", w.User(w.nutriSaveMeal))
+	w.HandleFunc("POST /nutricion/copiar", w.User(w.nutriCopy))
+	w.HandleFunc("GET /nutricion/buscar", w.User(w.foodSearchPage))
+	w.HandleFunc("POST /nutricion/anadir", w.User(w.foodAddPost))
+	w.HandleFunc("GET /nutricion/off", w.User(w.offPage))
+	w.HandleFunc("POST /nutricion/off/anadir", w.User(w.offAddPost))
+	w.HandleFunc("POST /nutricion/off/guardar", w.User(w.offSavePost))
+	w.HandleFunc("GET /nutricion/alimentos", w.User(w.foodsPage))
+	w.HandleFunc("POST /nutricion/alimentos/generico", w.User(w.genericSavePost))
+	w.HandleFunc("GET /nutricion/alimento/nuevo", w.User(w.foodNew))
+	w.HandleFunc("GET /nutricion/alimento/{id}", w.User(w.foodEdit))
+	w.HandleFunc("POST /nutricion/alimento/{id}", w.User(w.foodSave))
+	w.HandleFunc("POST /nutricion/alimento/{id}/borrar", w.User(w.foodDelete))
+	w.HandleFunc("GET /nutricion/objetivos", w.User(w.goalsPage))
+	w.HandleFunc("POST /nutricion/objetivos", w.User(w.goalsPost))
+	return w, nil
 }
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
 
 func (w *web) now() time.Time { return w.svc.clock().In(madrid) }
 
+// tabTitles es el título de las páginas que no ponen otro.
+var tabTitles = map[string]string{"apuntar": "Apuntar", "ejercicios": "Ejercicios", "importar": "Importar",
+	"gimnasio": "Gimnasio", "rutinas": "Rutinas", "cuerpo": "Cuerpo", "comida": "Comida"}
+
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
 	d.Today = w.now().Format("2006-01-02")
 	d.Tomorrow = w.now().AddDate(0, 0, 1).Format("2006-01-02")
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if d.Script {
-		rw.Header().Set("Content-Security-Policy", cspGym)
-	} else {
-		rw.Header().Set("Content-Security-Policy", csp)
+	if d.Title == "" {
+		d.Title = tabTitles[d.Tab]
 	}
-	rw.Header().Set("Cache-Control", "no-store")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	if d.Tab == "apuntar" || d.Tab == "importar" { // no tienen pestaña: se llega desde el inicio
+		d.Tab = "inicio"
+	}
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.fail(rw, r, name, err)
 	}
 }
 
 // fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.logErr(op, err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
+func (w *web) fail(rw http.ResponseWriter, r *http.Request, op string, err error) {
+	w.Fail(rw, r, op, private(err))
 }
-
-var flashes = map[string]string{
-	"apuntado": "Apuntado.", "borrada": "Sesión borrada.", "nada": "No se ha apuntado nada.",
-	"guardada": "Rutina guardada.", "rutina-borrada": "Rutina borrada.",
-	"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
-	"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
-	"foto": "Foto guardada.", "foto-borrada": "Foto borrada.",
-	"cardio": "Cardio apuntado.", "cardio-borrado": "Cardio borrado.",
-	"comida-borrada": "Borrado.", "copiado": "Copiado a hoy.", "habitual": "Guardado en tus alimentos.",
-	"cambiado": "Hecho: lo apuntado está ahora en este ejercicio, y lo que apuntes con esos nombres vendrá aquí.",
-	"agenda":   "Rutinas al día en la Agenda.", "agenda-no": "No usas la Agenda: pide que te la asignen en Usuarios.",
-	"agenda-error": "La Agenda no responde ahora; se intentará otra vez al guardar una rutina.",
-	"ya-habitual":  "Ya estaba en tus alimentos.", "alimento-borrado": "Alimento borrado.", "objetivos": "Objetivos guardados.",
-}
-
-func flash(r *http.Request) string { return flashes[r.URL.Query().Get("ok")] }
-
-// back vuelve a una página de la app con un aviso (la pasarela pone el
-// prefijo en la redirección).
-func back(rw http.ResponseWriter, r *http.Request, to, ok string) {
-	sep := "?"
-	if strings.Contains(to, "?") {
-		sep = "&"
-	}
-	http.Redirect(rw, r, to+sep+"ok="+ok, http.StatusSeeOther)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 // ---- Fechas ----
 
-var (
-	shortDays = []string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
-	weekdays  = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
-	months    = []string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
-)
-
-func shortMonth(m time.Month) string {
-	if m == time.September {
-		return "sept"
-	}
-	return months[m-1][:3]
-}
-
 // shortDate es «mar 3 nov» (con el año si no es el actual). Los días vienen
 // de columnas date: se usan tal cual, sin cambiar de zona.
-func (w *web) shortDate(t time.Time) string {
-	s := fmt.Sprintf("%s %d %s", shortDays[t.Weekday()], t.Day(), shortMonth(t.Month()))
-	if t.Year() != w.now().Year() {
-		s += fmt.Sprintf(" %d", t.Year())
-	}
-	return s
-}
+func (w *web) shortDate(t time.Time) string { return fmtes.WeekdayShort(t) + " " + w.dayMonth(t) }
 
 // dayMonth es «3 nov» (con el año si no es el actual).
-func (w *web) dayMonth(t time.Time) string {
-	s := fmt.Sprintf("%d %s", t.Day(), shortMonth(t.Month()))
-	if t.Year() != w.now().Year() {
-		s += fmt.Sprintf(" %d", t.Year())
-	}
-	return s
-}
+func (w *web) dayMonth(t time.Time) string { return fmtes.ShortDate(t, w.now()) }
 
 func (w *web) longDate(t time.Time) string {
-	s := fmt.Sprintf("%s, %d de %s", weekdays[t.Weekday()], t.Day(), months[t.Month()-1])
+	s := fmt.Sprintf("%s, %d de %s", fmtes.Weekday(t), t.Day(), fmtes.Month(t))
 	if t.Year() != w.now().Year() {
 		s += fmt.Sprintf(" de %d", t.Year())
 	}
@@ -433,7 +386,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
 	list, err := w.svc.store.sessions(ctx, who.User, time.Time{}, w.now().AddDate(0, 0, 1), 10)
 	if err != nil {
-		w.fail(rw, "inicio", err)
+		w.fail(rw, r, "inicio", err)
 		return
 	}
 	// El cardio de las mismas fechas que las sesiones (si hay 10, desde la
@@ -444,11 +397,11 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	}
 	cardio, err := w.svc.store.cardioList(ctx, who.User, from, w.now().AddDate(0, 0, 1), limit)
 	if err != nil {
-		w.fail(rw, "inicio", err)
+		w.fail(rw, r, "inicio", err)
 		return
 	}
 	custom, _ := w.svc.store.customNames(ctx, who.User)
-	d := pageData{Name: who.Name, Tab: "inicio", Flash: flash(r)}
+	d := pageData{Page: ui.Page{Tab: "inicio"}}
 	for _, x := range list {
 		c := sessionCard{ID: x.ID, Date: w.shortDate(x.Day), Source: x.Source, Notes: x.Notes, day: x.Day.Format("2006-01-02"), at: x.Started}
 		for _, e := range x.Exercises {
@@ -500,7 +453,7 @@ func (w *web) withCardio(cards []sessionCard, cardio []cardioLog) []sessionCard 
 func (w *web) todayText(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	list, err := w.svc.store.sessions(r.Context(), who.User, time.Time{}, w.now().AddDate(0, 0, 1), 1)
 	if err != nil {
-		w.fail(rw, "hoy", err)
+		w.fail(rw, r, "hoy", err)
 		return
 	}
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -518,7 +471,7 @@ func (w *web) todayText(rw http.ResponseWriter, r *http.Request, who app.Identit
 // ---- Apuntar ----
 
 func (w *web) recordForm(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Name: who.Name, Tab: "apuntar", Flash: flash(r), Date: w.now().Format("2006-01-02")}
+	d := pageData{Page: ui.Page{Tab: "apuntar"}, Date: w.now().Format("2006-01-02")}
 	if f := r.URL.Query().Get("fecha"); f != "" {
 		if _, err := w.atFor(f); err == nil {
 			d.Date = f
@@ -539,10 +492,10 @@ func (s *service) doneAt(date string) (time.Time, error) {
 	}
 	d, err := time.ParseInLocation("2006-01-02", date, madrid)
 	if err != nil || d.Year() < 2000 {
-		return time.Time{}, userErr("La fecha no es válida.")
+		return time.Time{}, app.Bad("La fecha no es válida.")
 	}
 	if d.After(now) {
-		return time.Time{}, userErr("La fecha no puede ser futura.")
+		return time.Time{}, app.Bad("La fecha no puede ser futura.")
 	}
 	return d.Add(12 * time.Hour), nil
 }
@@ -551,7 +504,7 @@ func (s *service) doneAt(date string) (time.Time, error) {
 func (w *web) recordInput(rw http.ResponseWriter, r *http.Request, d *pageData) (time.Time, bool) {
 	r.Body = http.MaxBytesReader(rw, r.Body, 256<<10)
 	if err := r.ParseForm(); err != nil {
-		d.Error = "El texto es demasiado largo."
+		d.Error = app.Bad("El texto es demasiado largo.")
 		return time.Time{}, false
 	}
 	d.Text = strings.TrimSpace(r.PostForm.Get("texto"))
@@ -559,11 +512,11 @@ func (w *web) recordInput(rw http.ResponseWriter, r *http.Request, d *pageData) 
 	at, err := w.atFor(d.Date)
 	switch {
 	case err != nil:
-		d.Error = formErr(err)
+		d.Error = app.Bad(formErr(err))
 	case d.Text == "":
-		d.Error = "Escribe lo que has hecho, un ejercicio por línea."
+		d.Error = app.Bad("Escribe lo que has hecho, un ejercicio por línea.")
 	case utf8.RuneCountInString(d.Text) > maxText:
-		d.Error = string(errLongText)
+		d.Error = errLongText
 	default:
 		if d.Date == "" {
 			d.Date = at.Format("2006-01-02")
@@ -574,7 +527,7 @@ func (w *web) recordInput(rw http.ResponseWriter, r *http.Request, d *pageData) 
 }
 
 func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Name: who.Name, Tab: "apuntar"}
+	d := pageData{Page: ui.Page{Tab: "apuntar"}}
 	at, ok := w.recordInput(rw, r, &d)
 	if !ok {
 		w.render(rw, r, "apuntar.html", d)
@@ -584,10 +537,10 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	unknown := dedupe(res.Unknown)
 	switch {
 	case err != nil && len(res.Saved) > 0: // al guardar
-		w.fail(rw, "apuntar", err)
+		w.fail(rw, r, "apuntar", err)
 		return
 	case len(res.Saved) > 0 && len(unknown) == 0:
-		back(rw, r, fmt.Sprintf("/sesion/%d", res.SessionID), "apuntado")
+		httpx.Back(rw, r, fmt.Sprintf("/sesion/%d", res.SessionID), "apuntado")
 		return
 	case len(unknown) > 0:
 		// Lo reconocido (si lo hay) ya está apuntado; queda asignar el resto.
@@ -606,10 +559,10 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	default:
 		msg, ok := publicMsg(err) // «no he encontrado ningún ejercicio…»
 		if !ok {
-			w.fail(rw, "apuntar", err)
+			w.fail(rw, r, "apuntar", err)
 			return
 		}
-		d.Error = msg
+		d.Error = app.Bad(msg)
 	}
 	w.render(rw, r, "apuntar.html", d)
 }
@@ -619,7 +572,7 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 // (parcial), solo esos ejercicios; si no se apuntó nada, el texto entero.
 func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	d := pageData{Name: who.Name, Tab: "apuntar"}
+	d := pageData{Page: ui.Page{Tab: "apuntar"}}
 	at, ok := w.recordInput(rw, r, &d)
 	if !ok {
 		w.render(rw, r, "apuntar.html", d)
@@ -628,7 +581,7 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	partial := r.PostForm.Get("parcial") == "1"
 	custom, err := w.svc.store.customNames(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "alias", err)
+		w.fail(rw, r, "alias", err)
 		return
 	}
 	type pick struct{ name, to string }
@@ -640,12 +593,12 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 			continue
 		}
 		if utf8.RuneCountInString(name) > maxExName {
-			d.Error = string(errLongName)
+			d.Error = errLongName
 			w.render(rw, r, "apuntar.html", d)
 			return
 		}
 		if _, ok := lookup(to); !ok && to != "nuevo" && custom[to] == "" {
-			d.Error = "Ese ejercicio no existe: elige uno de la lista."
+			d.Error = app.Bad("Ese ejercicio no existe: elige uno de la lista.")
 			w.render(rw, r, "apuntar.html", d)
 			return
 		}
@@ -654,18 +607,18 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	if len(picks) == 0 {
 		if partial && r.PostForm.Get("sesion") != "" {
 			if id, err := strconv.ParseInt(r.PostForm.Get("sesion"), 10, 64); err == nil && id > 0 {
-				back(rw, r, fmt.Sprintf("/sesion/%d", id), "apuntado")
+				httpx.Back(rw, r, fmt.Sprintf("/sesion/%d", id), "apuntado")
 				return
 			}
 		}
-		back(rw, r, "/apuntar", "nada")
+		httpx.Back(rw, r, "/apuntar", "nada")
 		return
 	}
 	// Para crear un ejercicio propio con el tipo adecuado (series por
 	// tiempo o por distancia).
 	nm, err := w.svc.store.matcherFor(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "alias", err)
+		w.fail(rw, r, "alias", err)
 		return
 	}
 	parsed, _ := parseText(d.Text, nm)
@@ -674,12 +627,12 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		key := p.to
 		if key == "nuevo" {
 			if key, err = w.svc.store.addCustom(ctx, who.User, p.name, kindOf(parsed, p.name)); err != nil {
-				w.fail(rw, "alias", err)
+				w.fail(rw, r, "alias", err)
 				return
 			}
 		}
 		if err := w.svc.store.setAlias(ctx, who.User, p.name, key); err != nil {
-			w.fail(rw, "alias", err)
+			w.fail(rw, r, "alias", err)
 			return
 		}
 		names[p.name] = true
@@ -687,14 +640,14 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	if partial {
 		id, err := w.recordNames(ctx, who.User, d.Text, at, names)
 		if err != nil {
-			w.fail(rw, "alias", err)
+			w.fail(rw, r, "alias", err)
 			return
 		}
 		if id == 0 {
-			back(rw, r, "/apuntar", "nada")
+			httpx.Back(rw, r, "/apuntar", "nada")
 			return
 		}
-		back(rw, r, fmt.Sprintf("/sesion/%d", id), "apuntado")
+		httpx.Back(rw, r, fmt.Sprintf("/sesion/%d", id), "apuntado")
 		return
 	}
 	res, err := w.svc.record(ctx, who.User, d.Text, at, "web")
@@ -702,21 +655,21 @@ func (w *web) aliasPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		if err != nil && len(res.Unknown) == 0 {
 			msg, ok := publicMsg(err)
 			if !ok {
-				w.fail(rw, "alias", err)
+				w.fail(rw, r, "alias", err)
 				return
 			}
-			d.Error = msg
+			d.Error = app.Bad(msg)
 			w.render(rw, r, "apuntar.html", d)
 			return
 		}
-		back(rw, r, "/apuntar", "nada")
+		httpx.Back(rw, r, "/apuntar", "nada")
 		return
 	}
 	if err != nil {
-		w.fail(rw, "alias", err)
+		w.fail(rw, r, "alias", err)
 		return
 	}
-	back(rw, r, fmt.Sprintf("/sesion/%d", res.SessionID), "apuntado")
+	httpx.Back(rw, r, fmt.Sprintf("/sesion/%d", res.SessionID), "apuntado")
 }
 
 // recordNames apunta del texto solo los ejercicios escritos con esos nombres
@@ -853,20 +806,20 @@ func (w *web) sessionPage(rw http.ResponseWriter, r *http.Request, who app.Ident
 	ctx := r.Context()
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	x, err := w.svc.store.session(ctx, who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "sesion", err)
+		w.fail(rw, r, "sesion", err)
 		return
 	}
 	custom, _ := w.svc.store.customNames(ctx, who.User)
-	d := pageData{Name: who.Name, Tab: "inicio", Flash: flash(r), Confirm: r.URL.Query().Get("borrar") == "1",
+	d := pageData{Page: ui.Page{Tab: "inicio", Confirm: r.URL.Query().Get("borrar") == "1"},
 		Session: sessionDetail{ID: x.ID, Date: w.longDate(x.Day), Time: x.Started.In(madrid).Format("15:04"), Source: sources[x.Source], Notes: x.Notes}}
 	for _, e := range x.Exercises {
 		d.Session.Exercises = append(d.Session.Exercises, detail(e, custom))
@@ -913,19 +866,19 @@ func detail(e exerciseLog, custom map[string]string) exerciseDetail {
 func (w *web) deleteSession(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	err := w.svc.store.deleteSession(r.Context(), who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "borrar", err)
+		w.fail(rw, r, "borrar", err)
 		return
 	}
-	back(rw, r, "/", "borrada")
+	httpx.Back(rw, r, "/", "borrada")
 }
 
 // ---- Ejercicios ----
@@ -933,10 +886,10 @@ func (w *web) deleteSession(rw http.ResponseWriter, r *http.Request, who app.Ide
 func (w *web) exercisesPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	stats, err := w.svc.store.exerciseStats(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "ejercicios", err)
+		w.fail(rw, r, "ejercicios", err)
 		return
 	}
-	d := pageData{Name: who.Name, Tab: "ejercicios", Query: strings.TrimSpace(r.URL.Query().Get("q"))}
+	d := pageData{Page: ui.Page{Tab: "ejercicios"}, Query: strings.TrimSpace(r.URL.Query().Get("q"))}
 	for _, s := range stats {
 		d.Stats = append(d.Stats, statRow{Key: s.Key, Name: s.Name, Times: s.Times, Last: w.shortDate(s.Last)})
 	}
@@ -955,12 +908,12 @@ func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Iden
 	ctx := r.Context()
 	key := r.PathValue("key")
 	if !reKey().MatchString(key) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	custom, err := w.svc.store.customNames(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "ejercicio", err)
+		w.fail(rw, r, "ejercicio", err)
 		return
 	}
 	h := historyView{Key: key}
@@ -977,16 +930,16 @@ func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Iden
 	} else if n, ok := custom[key]; ok {
 		h.Name, h.Muscles = n, "Ejercicio propio"
 	} else {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	list, err := w.svc.store.history(ctx, who.User, key, 0)
 	if err != nil {
-		w.fail(rw, "ejercicio", err)
+		w.fail(rw, r, "ejercicio", err)
 		return
 	}
 	w.fillHistory(&h, list)
-	w.render(rw, r, "ejercicio.html", pageData{Name: who.Name, Tab: "ejercicios", Exercise: h, Flash: flash(r)})
+	w.render(rw, r, "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: h})
 }
 
 // metric es lo que enseña la gráfica de un ejercicio.
@@ -1177,7 +1130,7 @@ func (w *web) chart(days []time.Time, vals []float64, unit string) *chartView {
 // ---- Importar ----
 
 func (w *web) importPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Name: who.Name, Tab: "importar"}
+	d := pageData{Page: ui.Page{Tab: "importar"}}
 	q := r.URL.Query()
 	if q.Has("hechas") {
 		saved, err1 := strconv.Atoi(q.Get("hechas"))
@@ -1192,11 +1145,11 @@ func (w *web) importPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 // importUpload lee el fichero en memoria (no se guarda ni se registra) y
 // enseña la vista previa.
 func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	d := pageData{Name: who.Name, Tab: "importar"}
+	d := pageData{Page: ui.Page{Tab: "importar"}}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+64<<10)
 	text, err := readUpload(r)
 	if err != nil {
-		d.Error = formErr(err)
+		d.Error = app.Bad(formErr(err))
 		w.render(rw, r, "importar.html", d)
 		return
 	}
@@ -1204,10 +1157,10 @@ func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if err != nil {
 		msg, ok := publicMsg(err)
 		if !ok {
-			w.fail(rw, "importar", err)
+			w.fail(rw, r, "importar", err)
 			return
 		}
-		d.Error = msg
+		d.Error = app.Bad(msg)
 		w.render(rw, r, "importar.html", d)
 		return
 	}
@@ -1221,25 +1174,25 @@ func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Iden
 func readUpload(r *http.Request) (string, error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return "", userErr("Elige el fichero de la exportación.")
+		return "", app.Bad("Elige el fichero de la exportación.")
 	}
 	for {
 		part, err := mr.NextPart()
 		if err == io.EOF {
-			return "", userErr("Elige el fichero de la exportación.")
+			return "", app.Bad("Elige el fichero de la exportación.")
 		}
 		if err != nil {
-			return "", userErr("No se ha podido leer el fichero: ¿pasa de 5 MB?")
+			return "", app.Bad("No se ha podido leer el fichero: ¿pasa de 5 MB?")
 		}
 		if part.FormName() != "fichero" {
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxUpload+1))
 		if err != nil {
-			return "", userErr("No se ha podido leer el fichero: ¿pasa de 5 MB?")
+			return "", app.Bad("No se ha podido leer el fichero: ¿pasa de 5 MB?")
 		}
 		if len(b) > maxUpload {
-			return "", userErr("El fichero pasa de 5 MB: exporta el chat «Sin archivos».")
+			return "", app.Bad("El fichero pasa de 5 MB: exporta el chat «Sin archivos».")
 		}
 		return chatText(b)
 	}
@@ -1249,7 +1202,7 @@ func chatText(b []byte) (string, error) {
 	if bytes.HasPrefix(b, []byte("PK\x03\x04")) {
 		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 		if err != nil {
-			return "", userErr("El .zip está dañado.")
+			return "", app.Bad("El .zip está dañado.")
 		}
 		var found bool
 		for _, f := range zr.File {
@@ -1259,29 +1212,29 @@ func chatText(b []byte) (string, error) {
 			}
 			rc, err := f.Open()
 			if err != nil {
-				return "", userErr("El .zip está dañado.")
+				return "", app.Bad("El .zip está dañado.")
 			}
 			b, err = io.ReadAll(io.LimitReader(rc, maxUnzip+1))
 			rc.Close()
 			if err != nil {
-				return "", userErr("El .zip está dañado.")
+				return "", app.Bad("El .zip está dañado.")
 			}
 			if len(b) > maxUnzip {
-				return "", userErr("El chat del .zip es demasiado grande.")
+				return "", app.Bad("El chat del .zip es demasiado grande.")
 			}
 			found = true
 			break
 		}
 		if !found {
-			return "", userErr("El .zip no trae el chat (.txt).")
+			return "", app.Bad("El .zip no trae el chat (.txt).")
 		}
 	}
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	if len(bytes.TrimSpace(b)) == 0 {
-		return "", userErr("El fichero está vacío.")
+		return "", app.Bad("El fichero está vacío.")
 	}
 	if !utf8.Valid(b) {
-		return "", userErr("El fichero no es texto: sube la exportación del chat (.txt, .md o .zip).")
+		return "", app.Bad("El fichero no es texto: sube la exportación del chat (.txt, .md o .zip).")
 	}
 	return string(b), nil
 }
@@ -1314,16 +1267,16 @@ var reImportID = lazyRe(`^[0-9a-f]{16}$`)
 
 func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	d := pageData{Name: who.Name, Tab: "importar"}
+	d := pageData{Page: ui.Page{Tab: "importar"}}
 	id := r.PathValue("id")
 	r.Body = http.MaxBytesReader(rw, r.Body, 256<<10)
 	if !reImportID().MatchString(id) || r.ParseForm() != nil {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	p, ok := w.svc.imports.get(who.User, id)
 	if !ok {
-		d.Error = "La vista previa ha caducado: vuelve a subir el fichero."
+		d.Error = app.Bad("La vista previa ha caducado: vuelve a subir el fichero.")
 		w.render(rw, r, "importar.html", d)
 		return
 	}
@@ -1331,7 +1284,7 @@ func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Ide
 	for i, name := range sortedKeys(p.Unknown) {
 		to := r.PostForm.Get(fmt.Sprintf("m_%d", i))
 		if _, ok := lookup(to); !ok && to != "" && to != "nuevo" {
-			d.Error = "Ese ejercicio no existe: elige uno de la lista."
+			d.Error = app.Bad("Ese ejercicio no existe: elige uno de la lista.")
 			custom, _ := w.svc.store.customNames(ctx, who.User)
 			d.Preview, d.Groups = w.previewOf(p, custom), catalogGroups()
 			w.render(rw, r, "importar.html", d)
@@ -1341,7 +1294,7 @@ func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Ide
 	}
 	saved, skipped, err := w.svc.confirmImport(ctx, who.User, id, mapping)
 	if err != nil {
-		w.fail(rw, "importar", err)
+		w.fail(rw, r, "importar", err)
 		return
 	}
 	http.Redirect(rw, r, fmt.Sprintf("/importar?hechas=%d&ya=%d", saved, skipped), http.StatusSeeOther)

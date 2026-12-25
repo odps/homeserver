@@ -3,8 +3,11 @@ package entreno
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
+
+	"homeserver/platform/app"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -122,10 +125,10 @@ func (s *service) dayArg(f string) (time.Time, error) {
 	}
 	d, err := time.ParseInLocation("2006-01-02", f, madrid)
 	if err != nil {
-		return time.Time{}, userErr("la fecha va como AAAA-MM-DD")
+		return time.Time{}, app.Bad("la fecha va como AAAA-MM-DD")
 	}
 	if d.After(now.AddDate(0, 0, 1)) || d.Year() < 2000 {
-		return time.Time{}, userErr("esa fecha no vale")
+		return time.Time{}, app.Bad("esa fecha no vale")
 	}
 	return d.Add(12 * time.Hour), nil
 }
@@ -205,42 +208,30 @@ func (s *service) cardioSummary(ctx context.Context, owner string, days int) (ca
 	return out, nil
 }
 
-func addBodyTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cuerpo_registrar", Description: "Apunta el peso corporal, el % de grasa o medidas (perímetros en cm) de hoy o de una fecha. Lo que no se pase se queda como estaba ese día"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in bodyIn) (*mcp.CallToolResult, bodyDayView, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, bodyDayView{}, err
-			}
+func addBodyTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cuerpo_registrar", Description: "Apunta el peso corporal, el % de grasa o medidas (perímetros en cm) de hoy o de una fecha. Lo que no se pase se queda como estaba ese día"},
+		func(ctx context.Context, who app.Identity, in bodyIn) (bodyDayView, error) {
 			day, err := svc.dayArg(in.Fecha)
 			if err != nil {
-				return nil, bodyDayView{}, err
+				return bodyDayView{}, err
 			}
 			upd := bodyLog{Kg: optional(in.PesoKg), Fat: optional(in.Grasa), Measures: in.Medidas, Note: in.Nota}
 			if upd.empty() {
-				return nil, bodyDayView{}, userErr("no hay nada que apuntar: pasa peso_kg, grasa_pct o medidas")
+				return bodyDayView{}, app.Bad("no hay nada que apuntar: pasa peso_kg, grasa_pct o medidas")
 			}
 			b, err := svc.store.saveBody(ctx, who.User, day, upd, true)
 			if err != nil {
-				return nil, bodyDayView{}, err
+				return bodyDayView{}, err
 			}
-			return nil, bodyDay(b), nil
+			return bodyDay(b), nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cuerpo", Description: "Evolución del peso corporal (último, media de 7 días y cambio semanal y en 4 semanas, calculados por el programa), de las medidas y lo apuntado en los últimos días. Las fotos de progreso solo se ven en la web"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in bodyQueryIn) (*mcp.CallToolResult, bodyOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, bodyOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cuerpo", Description: "Evolución del peso corporal (último, media de 7 días y cambio semanal y en 4 semanas, calculados por el programa), de las medidas y lo apuntado en los últimos días. Las fotos de progreso solo se ven en la web"},
+		func(ctx context.Context, who app.Identity, in bodyQueryIn) (bodyOut, error) {
 			out, err := svc.bodySummary(ctx, who.User, in.Dias)
-			return nil, out, err
+			return out, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cardio_registrar", Description: "Apunta una sesión de cardio (correr, bici, elíptica, remo, nadar…) con su duración y, si se sabe, distancia, pulso medio, kcal y esfuerzo. El ritmo lo calcula el programa"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in cardioIn) (*mcp.CallToolResult, cardioView, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, cardioView{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cardio_registrar", Description: "Apunta una sesión de cardio (correr, bici, elíptica, remo, nadar…) con su duración y, si se sabe, distancia, pulso medio, kcal y esfuerzo. El ritmo lo calcula el programa"},
+		func(ctx context.Context, who app.Identity, in cardioIn) (cardioView, error) {
 			t, ok := cardioTypeFor(in.Tipo)
 			if !ok {
 				t, _ = cardioTypeOf("otro")
@@ -250,7 +241,7 @@ func addBodyTools(server *mcp.Server, svc *service) {
 			}
 			at, err := svc.dayArg(in.Fecha)
 			if err != nil {
-				return nil, cardioView{}, err
+				return cardioView{}, err
 			}
 			if in.Fecha == "" {
 				at = svc.clock()
@@ -259,32 +250,24 @@ func addBodyTools(server *mcp.Server, svc *service) {
 				Meters: math.Round(in.Km * 1000), HR: in.Pulso, Kcal: in.Kcal, RPE: in.Esfuerzo, Note: in.Nota}
 			id, err := svc.store.addCardio(ctx, who.User, c)
 			if err != nil {
-				return nil, cardioView{}, err
+				return cardioView{}, err
 			}
 			c.ID, c.Day = id, dayOf(at)
-			return nil, cardioViewOf(c), nil
+			return cardioViewOf(c), nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cardio", Description: "El cardio de los últimos días (con id, duración, distancia y ritmo) y los totales de las últimas 8 semanas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in cardioQueryIn) (*mcp.CallToolResult, cardioOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, cardioOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cardio", Description: "El cardio de los últimos días (con id, duración, distancia y ritmo) y los totales de las últimas 8 semanas"},
+		func(ctx context.Context, who app.Identity, in cardioQueryIn) (cardioOut, error) {
 			out, err := svc.cardioSummary(ctx, who.User, in.Dias)
-			return nil, out, err
+			return out, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cardio_borrar", Description: "Borra una sesión de cardio por su id (de entreno_cardio). Confirma antes con la persona"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, map[string]bool, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, nil, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cardio_borrar", Description: "Borra una sesión de cardio por su id (de entreno_cardio). Confirma antes con la persona"},
+		func(ctx context.Context, who app.Identity, in idIn) (map[string]bool, error) {
 			if err := svc.store.deleteCardio(ctx, who.User, in.ID); err != nil {
 				if errors.Is(err, errNotFound) {
-					return nil, nil, userErrf("no hay ninguna sesión de cardio con id %d", in.ID)
+					return nil, app.Bad(fmt.Sprintf("no hay ninguna sesión de cardio con id %d", in.ID))
 				}
-				return nil, nil, err
+				return nil, err
 			}
-			return nil, map[string]bool{"borrada": true}, nil
+			return map[string]bool{"borrada": true}, nil
 		})
 }

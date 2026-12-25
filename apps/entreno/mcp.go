@@ -13,15 +13,6 @@ import (
 	"homeserver/platform/app"
 )
 
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, userErr("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
-
 type moveIn struct {
 	Desde   string   `json:"desde" jsonschema:"clave del ejercicio con el que se apuntó (p. ej. bench_press)"`
 	A       string   `json:"a" jsonschema:"clave del ejercicio bueno (p. ej. dumbbell_bench_press)"`
@@ -115,20 +106,16 @@ func exView(e exerciseLog, custom map[string]string) exerciseView {
 	return ev
 }
 
-func addTools(server *mcp.Server, svc *service) {
-	addAnalysisTool(server, svc)
-	addTool(server, svc, &mcp.Tool{Name: "entreno_registrar", Description: "Apunta ejercicios del gimnasio en la sesión de hoy (o de la fecha), en el formato de las notas de la persona. Lo interpreta el programa, no tú: pasa el texto tal cual lo dice o lo dicta. Devuelve lo apuntado y los nombres que no reconoce (pregúntale a cuál corresponden y usa entreno_alias)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in recordIn) (*mcp.CallToolResult, recordOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, recordOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	addAnalysisTool(env, svc)
+	app.AddTool(env, &mcp.Tool{Name: "entreno_registrar", Description: "Apunta ejercicios del gimnasio en la sesión de hoy (o de la fecha), en el formato de las notas de la persona. Lo interpreta el programa, no tú: pasa el texto tal cual lo dice o lo dicta. Devuelve lo apuntado y los nombres que no reconoce (pregúntale a cuál corresponden y usa entreno_alias)"},
+		func(ctx context.Context, who app.Identity, in recordIn) (recordOut, error) {
 			if utf8.RuneCountInString(in.Texto) > maxText {
-				return nil, recordOut{}, errLongText
+				return recordOut{}, errLongText
 			}
 			at, err := svc.doneAt(in.Fecha)
 			if err != nil {
-				return nil, recordOut{}, err
+				return recordOut{}, err
 			}
 			res, err := svc.record(ctx, who.User, in.Texto, at, "asistente")
 			out := recordOut{Sesion: res.SessionID, SinReconocer: res.Unknown, Apuntados: []exerciseView{}}
@@ -136,14 +123,10 @@ func addTools(server *mcp.Server, svc *service) {
 			for _, e := range res.Saved {
 				out.Apuntados = append(out.Apuntados, exView(e, custom))
 			}
-			return nil, out, err
+			return out, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_ultimas", Description: "Las últimas sesiones de gimnasio, con cada ejercicio, sus series y el 1RM estimado"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in lastIn) (*mcp.CallToolResult, sessionsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, sessionsOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_ultimas", Description: "Las últimas sesiones de gimnasio, con cada ejercicio, sus series y el 1RM estimado"},
+		func(ctx context.Context, who app.Identity, in lastIn) (sessionsOut, error) {
 			n := in.Sesiones
 			if n <= 0 || n > 30 {
 				n = 5
@@ -154,24 +137,20 @@ func addTools(server *mcp.Server, svc *service) {
 			for _, x := range list {
 				out.Sesiones = append(out.Sesiones, viewOf(x, custom))
 			}
-			return nil, out, err
+			return out, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_historial", Description: "Cómo ha ido un ejercicio en el tiempo: cada vez que se hizo, con series, carga, RIR y 1RM estimado, y el récord"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in historyIn) (*mcp.CallToolResult, historyOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, historyOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_historial", Description: "Cómo ha ido un ejercicio en el tiempo: cada vez que se hizo, con series, carga, RIR y 1RM estimado, y el récord"},
+		func(ctx context.Context, who app.Identity, in historyIn) (historyOut, error) {
 			if utf8.RuneCountInString(in.Ejercicio) > maxExName {
-				return nil, historyOut{}, errLongName
+				return historyOut{}, errLongName
 			}
 			nm, err := svc.store.matcherFor(ctx, who.User)
 			if err != nil {
-				return nil, historyOut{}, err
+				return historyOut{}, err
 			}
 			key, ok := nm.resolve(in.Ejercicio)
 			if !ok {
-				return nil, historyOut{}, userErrf("no reconozco «%s»: búscalo con entreno_catalogo", in.Ejercicio)
+				return historyOut{}, app.Bad(fmt.Sprintf("no reconozco «%s»: búscalo con entreno_catalogo", in.Ejercicio))
 			}
 			n := in.Veces
 			if n <= 0 || n > 60 {
@@ -179,7 +158,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			list, err := svc.store.history(ctx, who.User, key, 0)
 			if err != nil {
-				return nil, historyOut{}, err
+				return historyOut{}, err
 			}
 			custom, _ := svc.store.customNames(ctx, who.User)
 			out := historyOut{Ejercicio: exerciseName(key, in.Ejercicio, custom), Veces: []historyRow{}}
@@ -198,23 +177,19 @@ func addTools(server *mcp.Server, svc *service) {
 			if record > 0 {
 				out.Record = trimNum(record) + " kg"
 			}
-			return nil, out, nil
+			return out, nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_hoy", Description: "Qué toca hoy en el gimnasio: la rutina del día (o la indicada) y, por ejercicio, lo de la última vez, lo propuesto para hoy (doble progresión con RIR, calculada por el programa) y si está estancado"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in todayIn) (*mcp.CallToolResult, todayOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, todayOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_hoy", Description: "Qué toca hoy en el gimnasio: la rutina del día (o la indicada) y, por ejercicio, lo de la última vez, lo propuesto para hoy (doble progresión con RIR, calculada por el programa) y si está estancado"},
+		func(ctx context.Context, who app.Identity, in todayIn) (todayOut, error) {
 			if utf8.RuneCountInString(in.Rutina) > maxExName {
-				return nil, todayOut{}, userErr("el nombre de la rutina es demasiado largo")
+				return todayOut{}, app.Bad("el nombre de la rutina es demasiado largo")
 			}
 			now := svc.clock()
 			var r routine
 			if in.Rutina != "" {
 				list, err := svc.store.routines(ctx, who.User)
 				if err != nil {
-					return nil, todayOut{}, err
+					return todayOut{}, err
 				}
 				for _, x := range list {
 					if strings.EqualFold(fold(x.Name), fold(in.Rutina)) || strings.Contains(fold(x.Name), fold(in.Rutina)) {
@@ -223,14 +198,15 @@ func addTools(server *mcp.Server, svc *service) {
 					}
 				}
 				if r.ID == 0 {
-					return nil, todayOut{}, userErrf("no hay ninguna rutina «%s»", in.Rutina)
+					return todayOut{}, app.Bad(fmt.Sprintf("no hay ninguna rutina «%s»", in.Rutina))
 				}
 			} else {
 				var ok bool
+				var err error
 				if r, ok, err = svc.todayRoutine(ctx, who.User, now); err != nil {
-					return nil, todayOut{}, err
+					return todayOut{}, err
 				} else if !ok {
-					return nil, todayOut{}, userErr("aún no hay rutinas: créalas en Entreno → Rutinas (pueden detectarse del historial)")
+					return todayOut{}, app.Bad("aún no hay rutinas: créalas en Entreno → Rutinas (pueden detectarse del historial)")
 				}
 			}
 			items, err := svc.plan(ctx, who.User, r, now)
@@ -238,25 +214,20 @@ func addTools(server *mcp.Server, svc *service) {
 			for _, it := range items {
 				out.HechasHoy += len(it.DoneToday)
 			}
-			return nil, out, err
+			return out, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_rutinas", Description: "Las rutinas de la persona, con sus días y ejercicios (series, rango, RIR objetivo y descanso)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, map[string]any, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, nil, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_rutinas", Description: "Las rutinas de la persona, con sus días y ejercicios (series, rango, RIR objetivo y descanso)"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (map[string]any, error) {
 			list, err := svc.store.routines(ctx, who.User)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			custom, _ := svc.store.customNames(ctx, who.User)
-			days := []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
 			var out []map[string]any
 			for _, r := range list {
 				var ds, exs []string
 				for _, d := range r.Days {
-					ds = append(ds, days[d])
+					ds = append(ds, weekdays[d])
 				}
 				for _, it := range r.Items {
 					exs = append(exs, fmt.Sprintf("%s: %d × %d–%d · RIR %d · %d s de descanso", exerciseName(it.Key, "", custom), it.Sets, it.Min, it.Max, it.RIR, it.RestSec))
@@ -270,47 +241,36 @@ func addTools(server *mcp.Server, svc *service) {
 			if out == nil {
 				out = []map[string]any{}
 			}
-			return nil, map[string]any{"rutinas": out}, nil
+			return map[string]any{"rutinas": out}, nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_ficha", Description: "Cómo se hace un ejercicio: explicación (de wger o free-exercise-db), músculos y material. Cita la fuente si la usas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in historyIn) (*mcp.CallToolResult, map[string]any, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, nil, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_ficha", Description: "Cómo se hace un ejercicio: explicación (de wger o free-exercise-db), músculos y material. Cita la fuente si la usas"},
+		func(ctx context.Context, who app.Identity, in historyIn) (map[string]any, error) {
 			if utf8.RuneCountInString(in.Ejercicio) > maxExName {
-				return nil, nil, errLongName
+				return nil, errLongName
 			}
 			nm, err := svc.store.matcherFor(ctx, who.User)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			key, ok := nm.resolve(in.Ejercicio)
 			e, found := lookup(key)
 			if !ok || !found {
-				return nil, nil, userErrf("no tengo ficha de «%s»", in.Ejercicio)
+				return nil, app.Bad(fmt.Sprintf("no tengo ficha de «%s»", in.Ejercicio))
 			}
 			d := details(e)
 			desc := d.Desc
 			if r := []rune(desc); len(r) > 1500 {
 				desc = string(r[:1500]) + "…"
 			}
-			return nil, map[string]any{"ejercicio": d.Name, "en_ingles": d.English, "como_se_hace": desc, "idioma": d.DescLang,
+			return map[string]any{"ejercicio": d.Name, "en_ingles": d.English, "como_se_hace": desc, "idioma": d.DescLang,
 				"musculos": d.Muscles, "material": d.Equipment, "fuente": d.Sources}, nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_catalogo", Description: "Busca ejercicios en el catálogo (para saber la clave al asignar un nombre que no se reconoce)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in catalogIn) (*mcp.CallToolResult, map[string][]catalogRow, error) {
-			if _, err := identity(req); err != nil {
-				return nil, nil, err
-			}
-			return nil, map[string][]catalogRow{"ejercicios": searchCatalog(cutQuery(in.Texto), 15)}, nil
+	app.AddTool(env, &mcp.Tool{Name: "entreno_catalogo", Description: "Busca ejercicios en el catálogo (para saber la clave al asignar un nombre que no se reconoce)"},
+		func(ctx context.Context, _ app.Identity, in catalogIn) (map[string][]catalogRow, error) {
+			return map[string][]catalogRow{"ejercicios": searchCatalog(cutQuery(in.Texto), 15)}, nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_cambiar_ejercicio", Description: "Pasa lo apuntado como un ejercicio a otro, cuando se reconoció mal («el press banca era con mancuernas, no con barra»): las veces apuntadas y su historial, y lo que se apunte después con esos nombres. Claves con entreno_catalogo o entreno_ultimas. Confirma antes con la persona qué se pasa y a cuál"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in moveIn) (*mcp.CallToolResult, moveResult, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, moveResult{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_cambiar_ejercicio", Description: "Pasa lo apuntado como un ejercicio a otro, cuando se reconoció mal («el press banca era con mancuernas, no con barra»): las veces apuntadas y su historial, y lo que se apunte después con esos nombres. Claves con entreno_catalogo o entreno_ultimas. Confirma antes con la persona qué se pasa y a cuál"},
+		func(ctx context.Context, who app.Identity, in moveIn) (moveResult, error) {
 			// Como el formulario: las claves con su forma y, en total, lo que
 			// cabe en él.
 			size := 0
@@ -318,51 +278,44 @@ func addTools(server *mcp.Server, svc *service) {
 				size += len(n)
 			}
 			if !reKey().MatchString(in.Desde) || !reKey().MatchString(in.A) || size > maxMoveForm {
-				return nil, moveResult{}, userErr("claves o nombres no válidos: míralos con entreno_catalogo o entreno_ultimas")
+				return moveResult{}, app.Bad("claves o nombres no válidos: míralos con entreno_catalogo o entreno_ultimas")
 			}
 			res, err := svc.moveExercise(ctx, who.User, in.Desde, in.A, in.Nombres)
 			if err == nil && res.Moved == 0 {
-				err = userErr("no había nada apuntado así en ese ejercicio")
+				err = app.Bad("no había nada apuntado así en ese ejercicio")
 			}
-			return nil, res, err
+			return res, err
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_alias", Description: "Recuerda que la persona llama así a un ejercicio («Pressa» = prensa de piernas), o crea un ejercicio propio con ese nombre («nuevo»). Después, entreno_registrar ya lo reconoce"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in aliasIn) (*mcp.CallToolResult, map[string]string, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, nil, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "entreno_alias", Description: "Recuerda que la persona llama así a un ejercicio («Pressa» = prensa de piernas), o crea un ejercicio propio con ese nombre («nuevo»). Después, entreno_registrar ya lo reconoce"},
+		func(ctx context.Context, who app.Identity, in aliasIn) (map[string]string, error) {
 			in.Nombre = strings.TrimSpace(in.Nombre)
 			switch {
 			case in.Nombre == "":
-				return nil, nil, userErr("falta el nombre del ejercicio")
+				return nil, app.Bad("falta el nombre del ejercicio")
 			case utf8.RuneCountInString(in.Nombre) > maxExName:
-				return nil, nil, errLongName
+				return nil, errLongName
 			}
 			key := in.Ejercicio
 			if key == "nuevo" {
+				var err error
 				if key, err = svc.store.addCustom(ctx, who.User, in.Nombre, "reps"); err != nil {
-					return nil, nil, err
+					return nil, err
 				}
 			} else if _, ok := lookup(key); !ok {
-				return nil, nil, userErrf("«%s» no es una clave del catálogo: búscala con entreno_catalogo", key)
+				return nil, app.Bad(fmt.Sprintf("«%s» no es una clave del catálogo: búscala con entreno_catalogo", key))
 			}
 			if err := svc.store.setAlias(ctx, who.User, in.Nombre, key); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			custom, _ := svc.store.customNames(ctx, who.User)
-			return nil, map[string]string{"nombre": in.Nombre, "ejercicio": exerciseName(key, in.Nombre, custom)}, nil
+			return map[string]string{"nombre": in.Nombre, "ejercicio": exerciseName(key, in.Nombre, custom)}, nil
 		})
-	addTool(server, svc, &mcp.Tool{Name: "entreno_borrar_sesion", Description: "Borra una sesión de gimnasio entera por su id. Confirma antes con la persona"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, map[string]bool, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, nil, err
-			}
-			return nil, map[string]bool{"borrada": true}, svc.store.deleteSession(ctx, who.User, in.ID)
+	app.AddTool(env, &mcp.Tool{Name: "entreno_borrar_sesion", Description: "Borra una sesión de gimnasio entera por su id. Confirma antes con la persona"},
+		func(ctx context.Context, who app.Identity, in idIn) (map[string]bool, error) {
+			return map[string]bool{"borrada": true}, svc.store.deleteSession(ctx, who.User, in.ID)
 		})
-	addBodyTools(server, svc)
-	addNutritionTools(server, svc)
+	addBodyTools(env, svc)
+	addNutritionTools(env, svc)
 }
 
 // searchCatalog busca en el catálogo por palabras del nombre o los alias.

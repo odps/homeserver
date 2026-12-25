@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
 type renderCase struct {
@@ -78,16 +82,16 @@ func bodyRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) {
 	}
 
 	cases := []renderCase{
-		{"cuerpo", "cuerpo.html", pageData{Tab: "cuerpo", Body: body, Flash: "Peso apuntado."}},
-		{"cuerpo-vacio", "cuerpo.html", pageData{Tab: "cuerpo", Body: empty, Error: "Escribe el peso en kg, por ejemplo 78,4."}},
-		{"cuerpo-dia", "cuerpo_dia.html", pageData{Tab: "cuerpo", Day: dayForm}},
-		{"cuerpo-dia-borrar", "cuerpo_dia.html", pageData{Tab: "cuerpo", Day: &confirmForm}},
-		{"cuerpo-dia-nuevo", "cuerpo_dia.html", pageData{Tab: "cuerpo", Day: w.dayFormOf(day(-1), bodyLog{}, false)}},
-		{"foto", "foto.html", pageData{Tab: "cuerpo", Photo: &photoPage{ID: id("a"), Date: w.longDate(day(0)), Pose: "Frente", Note: "Nota de prueba", W: 1200, H: 1600}}},
-		{"foto-borrar", "foto.html", pageData{Tab: "cuerpo", Photo: &photoPage{ID: id("a"), Date: w.longDate(day(0)), Pose: "Frente", Confirm: true}}},
-		{"cardio", "cardio.html", pageData{Tab: "inicio", Title: "Cardio", Cardio: cp, Flash: "Cardio apuntado."}},
-		{"cardio-vacio", "cardio.html", pageData{Tab: "inicio", Title: "Cardio", Cardio: cpBad, Error: "La duración no es válida."}},
-		{"inicio-cardio", "inicio.html", pageData{Tab: "inicio", Sessions: cards, Hoy: &todayCard{None: true}, BodyCard: w.bodyCardOf(trend(logs, now))}},
+		{"cuerpo", "cuerpo.html", pageData{Page: ui.Page{Tab: "cuerpo", Flash: "Peso apuntado."}, Body: body}},
+		{"cuerpo-vacio", "cuerpo.html", pageData{Page: ui.Page{Tab: "cuerpo", Error: app.Bad("Escribe el peso en kg, por ejemplo 78,4.")}, Body: empty}},
+		{"cuerpo-dia", "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Day: dayForm}},
+		{"cuerpo-dia-borrar", "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Day: &confirmForm}},
+		{"cuerpo-dia-nuevo", "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Day: w.dayFormOf(day(-1), bodyLog{}, false)}},
+		{"foto", "foto.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Photo: &photoPage{ID: id("a"), Date: w.longDate(day(0)), Pose: "Frente", Note: "Nota de prueba", W: 1200, H: 1600}}},
+		{"foto-borrar", "foto.html", pageData{Page: ui.Page{Tab: "cuerpo"}, Photo: &photoPage{ID: id("a"), Date: w.longDate(day(0)), Pose: "Frente", Confirm: true}}},
+		{"cardio", "cardio.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Cardio", Flash: "Cardio apuntado."}, Cardio: cp}},
+		{"cardio-vacio", "cardio.html", pageData{Page: ui.Page{Tab: "inicio", Title: "Cardio", Error: app.Bad("La duración no es válida.")}, Cardio: cpBad}},
+		{"inicio-cardio", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Sessions: cards, Hoy: &todayCard{None: true}, BodyCard: w.bodyCardOf(trend(logs, now))}},
 	}
 	wants := map[string][]string{
 		"cuerpo": {"<title>Cuerpo · Entreno</title>", "Media 7 días", "<polyline", "Peso de los últimos 21 pesajes", "Antes y ahora", "/entreno/foto/" + id("c") + "/mini",
@@ -119,7 +123,7 @@ func TestTemplatesNoInlineStyle(t *testing.T) {
 		if bytes.Contains(b, []byte("style=")) {
 			t.Errorf("%s tiene un style=", f)
 		}
-		if f != "web/layout.html" && bytes.Contains(b, []byte("<script")) {
+		if bytes.Contains(b, []byte("<script")) {
 			t.Errorf("%s tiene un script", f)
 		}
 	}
@@ -128,7 +132,7 @@ func TestTemplatesNoInlineStyle(t *testing.T) {
 // fetch hace un GET y devuelve la respuesta entera (para las cabeceras).
 func (e *webEnv) fetch(path, user string) (*http.Response, []byte) {
 	e.t.Helper()
-	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	req, _ := http.NewRequest("GET", e.url+path, nil)
 	if user != "" {
 		req.Header.Set("X-Auth-User", user)
 	}
@@ -420,7 +424,7 @@ func TestWebCardio(t *testing.T) {
 		list[1].Start.In(madrid).Format("15:04") != "07:15" || list[2].Start.In(madrid).Format("15:04") != "12:00" {
 		t.Fatalf("guardado: %+v", list)
 	}
-	noPlain(t, e.svc.store.db, "cardio", "Nota de prueba", "correr", `"metros"`)
+	apptest.NoPlain(t, e.svc.store.db, "cardio", "Nota de prueba", "correr", `"metros"`)
 
 	// Errores: se vuelve a enseñar lo escrito.
 	for _, c := range []struct {

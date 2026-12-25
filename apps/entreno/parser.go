@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unicode"
 
-	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 )
 
 // Intérprete del formato de las notas, sin IA:
@@ -363,5 +363,5 @@ func leadingName(text string, nm names) (name, rest string, ok bool) {
 
 // fold deja un nombre listo para comparar: minúsculas, sin tildes ni signos.
 func fold(s string) string {
-	return strings.Join(seal.Words(s), " ")
+	return strings.Join(textx.Words(s), " ")
 }

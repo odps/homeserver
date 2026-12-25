@@ -40,7 +40,7 @@ func TestFichasExternas(t *testing.T) {
 		t.Fatalf("lat machine → %s", key)
 	}
 	// Solo se bajan imágenes de los sitios permitidos.
-	c := &imageCache{dir: t.TempDir()}
+	c := newImageCache(t.TempDir())
 	for _, u := range []string{"http://wger.de/a.png", "https://evil.example/a.png", "https://wger.de/a.svg"} {
 		if _, _, err := c.get(u); err == nil {
 			t.Errorf("acepta %s", u)

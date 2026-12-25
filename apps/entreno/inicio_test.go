@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,15 +44,13 @@ func oneConn(t *testing.T, pool *pgxpool.Pool, tracer pgx.QueryTracer) *pgxpool.
 }
 
 // home pide el inicio con la identidad que pondría la pasarela.
-func home(t *testing.T, svc *service, user string) string {
+func home(t *testing.T, e *webEnv, user string) string {
 	t.Helper()
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("X-Auth-User", user)
 	r.Header.Set("X-Auth-Role", "usuario")
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, r)
+	e.env.Mux.ServeHTTP(rec, r)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("inicio: %d %s", rec.Code, rec.Body)
 	}
@@ -190,19 +189,20 @@ func planDump(t *testing.T, svc *service, r routine, now time.Time) string {
 	return b.String()
 }
 
-// El inicio y las propuestas de cada rutina son los de siempre, byte a byte.
+// El inicio y las propuestas de cada rutina son los de siempre, línea a línea.
 // El fichero salió del código que leía el historial entero (seis meses de
 // sesiones y todas las veces de cada ejercicio); con ENTRENO_DORADO=1 se
 // vuelve a escribir.
 func TestHomeGolden(t *testing.T) {
-	svc := newTestService(t)
+	env := newWebEnv(t)
+	svc := env.svc
 	monday := time.Date(2026, 11, 2, 19, 30, 0, 0, madrid)
 	routines := seedHistory(t, svc, monday)
 	var b strings.Builder
 	for d := 0; d < 4; d++ { // lunes y martes, por el día de la semana; luego, rotando
 		now := monday.AddDate(0, 0, d)
 		svc.now = func() time.Time { return now }
-		fmt.Fprintf(&b, "=== %s\n%s\n", now.Format("2006-01-02"), home(t, svc, "ana"))
+		fmt.Fprintf(&b, "=== %s\n%s\n", now.Format("2006-01-02"), home(t, env, "ana"))
 		for _, r := range routines {
 			fmt.Fprintf(&b, "--- %s\n%s", r.Name, planDump(t, svc, r, now))
 		}
@@ -218,7 +218,7 @@ func TestHomeGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, exp := strings.Split(b.String(), "\n"), strings.Split(string(want), "\n")
+	got, exp := filled(b.String()), filled(string(want))
 	for i := 0; i < max(len(got), len(exp)); i++ {
 		g, e := "(nada)", "(nada)"
 		if i < len(got) {
@@ -233,18 +233,25 @@ func TestHomeGolden(t *testing.T) {
 	}
 }
 
+// filled son las líneas de s que no están en blanco: esas las deciden las plantillas de
+// la carcasa.
+func filled(s string) []string {
+	return slices.DeleteFunc(strings.Split(s, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
+}
+
 // El inicio hace las mismas consultas tenga la rutina los ejercicios que
 // tenga, y no pide otra conexión mientras usa una.
 func TestHomeBounded(t *testing.T) {
 	count := &queryCount{}
-	svc := newTestService(t)
+	env := newWebEnv(t)
+	svc := env.svc
 	svc.store.db = oneConn(t, svc.store.db, count)
 	monday := time.Date(2026, 11, 2, 19, 30, 0, 0, madrid)
 	svc.now = func() time.Time { return monday }
 	short := seedHistory(t, svc, monday)[0]
 	queries := func() int32 {
 		count.n.Store(0)
-		home(t, svc, "ana")
+		home(t, env, "ana")
 		return count.n.Load()
 	}
 	few := queries()

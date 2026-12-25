@@ -21,7 +21,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
+	"homeserver/platform/statefile"
 )
 
 // Fotos de progreso. Son de lo más delicado de la app, así que:
@@ -63,12 +65,6 @@ func poseLabel(k string) string {
 
 var rePhotoID = lazyRe(`^[0-9a-f]{32}$`)
 
-// photoErr es un error de la foto que se puede enseñar tal cual a la persona
-// (los demás, de disco o de base de datos, no).
-type photoErr string
-
-func (e photoErr) Error() string { return string(e) }
-
 // photo es una foto (sin la imagen).
 type photo struct {
 	ID   string    `json:"-"`
@@ -104,22 +100,7 @@ func photoContext(id string, mini bool) string {
 }
 
 func (f *photoFiles) write(id string, mini bool, img []byte) error {
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(f.dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(f.box.Seal(photoContext(id, mini), img)); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), f.path(id, mini))
+	return statefile.Write(f.path(id, mini), f.box.Seal(photoContext(id, mini), img))
 }
 
 func (f *photoFiles) read(id string, mini bool) ([]byte, error) {
@@ -140,21 +121,21 @@ func (f *photoFiles) remove(id string) {
 // savePhoto procesa la imagen subida y la guarda.
 func (s *service) savePhoto(ctx context.Context, owner string, day time.Time, pose, note string, raw []byte) (string, error) {
 	if s.photos == nil {
-		return "", photoErr("las fotos no están disponibles")
+		return "", app.Bad("las fotos no están disponibles")
 	}
 	if !validPose(pose) {
 		pose = "otra"
 	}
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > 200 {
-		return "", photoErr("la nota pasa de 200 caracteres")
+		return "", app.Bad("la nota pasa de 200 caracteres")
 	}
 	var n int
 	if err := s.store.db.QueryRow(ctx, `SELECT count(*) FROM photos WHERE owner = $1 AND day = $2`, owner, day.Format("2006-01-02")).Scan(&n); err != nil {
 		return "", err
 	}
 	if n >= maxPhotoDay {
-		return "", photoErr("ya hay muchas fotos ese día: borra alguna antes")
+		return "", app.Bad("ya hay muchas fotos ese día: borra alguna antes")
 	}
 	full, thumb, w, h, err := processTurn(ctx, raw)
 	if err != nil {
@@ -285,10 +266,10 @@ func processTurn(ctx context.Context, raw []byte) (full, thumb []byte, w, h int,
 // checkSize mira las medidas que declara la foto, antes de reservar nada.
 func checkSize(w, h int) error {
 	if px := float64(w) * float64(h); px > maxPixels {
-		return photoErr(fmt.Sprintf("la foto tiene %.0f megapíxeles y el máximo son 24. Hazla con el modo normal de la cámara (sin alta resolución) o súbela recortada", px/1e6))
+		return app.Bad(fmt.Sprintf("la foto tiene %.0f megapíxeles y el máximo son 24. Hazla con el modo normal de la cámara (sin alta resolución) o súbela recortada", px/1e6))
 	}
 	if w > maxSide || h > maxSide {
-		return photoErr("la foto es demasiado larga: súbela recortada")
+		return app.Bad("la foto es demasiado larga: súbela recortada")
 	}
 	return nil
 }
@@ -296,9 +277,9 @@ func checkSize(w, h int) error {
 // processPhoto comprueba la imagen, la endereza, la reduce y la vuelve a
 // codificar en JPEG (sin metadatos). Devuelve la foto y la miniatura.
 func processPhoto(raw []byte) (full, thumb []byte, w, h int, err error) {
-	bad := photoErr("no es una foto JPEG o PNG válida")
+	bad := app.Bad("no es una foto JPEG o PNG válida")
 	if len(raw) > maxPhoto {
-		return nil, nil, 0, 0, photoErr("la foto pasa de 15 MB")
+		return nil, nil, 0, 0, app.Bad("la foto pasa de 15 MB")
 	}
 	switch http.DetectContentType(raw) {
 	case "image/jpeg", "image/png":

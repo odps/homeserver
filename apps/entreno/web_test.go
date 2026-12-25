@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -12,24 +11,29 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/ui"
 )
 
 func rirP(n int) *int { return &n }
 
 // TestWebRender ejecuta cada plantilla con datos realistas (y los casos
-// límite) sin base de datos. Con ENTRENO_PREVIEW_DIR escribe las páginas y
-// la hoja de estilos en esa carpeta para verlas en un navegador.
+// límite) sin base de datos. Para verlas en un navegador (en /entreno/ver/<caso>):
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/entreno -run TestWebRender -timeout 0
 func TestWebRender(t *testing.T) {
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
-	w := &web{svc: &service{log: slog.New(slog.DiscardHandler), now: func() time.Time { return now }}}
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux(), DataDir: t.TempDir()}
+	w, err := newWeb(env, newService(env, func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
 	day := func(d int) time.Time { return time.Date(2026, 11, 3+d, 0, 0, 0, 0, time.UTC) }
 
 	lat := exerciseLog{Key: "lat_pulldown", Name: "Lat machine", Sets: []setLog{{Reps: 10, Kg: 50, RIR: rirP(2)}, {Reps: 10, Kg: 50, RIR: rirP(2)}, {Reps: 8, Kg: 55, RIR: rirP(1)}}}
@@ -140,44 +144,44 @@ func TestWebRender(t *testing.T) {
 		data       pageData
 	}
 	cases := []page{
-		{"inicio", "inicio.html", pageData{Tab: "inicio", Name: "Olga", Sessions: cards, Flash: "Sesión borrada.",
+		{"inicio", "inicio.html", pageData{Page: ui.Page{Tab: "inicio", Flash: "Sesión borrada."}, Sessions: cards,
 			Hoy: &todayCard{ID: 5, Name: "Empuje", Count: 3, Stalled: []string{"Press de banca con barra", custom["u7"]}}}},
-		{"inicio-sin-rutinas", "inicio.html", pageData{Tab: "inicio", Sessions: cards[:1], Hoy: &todayCard{None: true}}},
-		{"inicio-vacio", "inicio.html", pageData{Tab: "inicio", Hoy: &todayCard{None: true}}},
-		{"rutinas", "rutinas.html", pageData{Tab: "rutinas", Routines: routines, Flash: "Rutina guardada."}},
-		{"rutinas-vacio", "rutinas.html", pageData{Tab: "rutinas"}},
-		{"detectar", "detectar.html", pageData{Tab: "rutinas", Suggest: suggest}},
-		{"detectar-una", "detectar.html", pageData{Tab: "rutinas", Suggest: suggest[:1], Error: "Esa sugerencia ya no está: mira las de ahora."}},
-		{"detectar-vacio", "detectar.html", pageData{Tab: "rutinas"}},
-		{"rutina-nueva", "rutina.html", pageData{Tab: "rutinas", Form: &newForm, Groups: groups}},
-		{"rutina-editar", "rutina.html", pageData{Tab: "rutinas", Form: &editForm, Groups: groups, Error: "Ponle un nombre a la rutina."}},
-		{"gimnasio", "gimnasio.html", pageData{Tab: "gimnasio", User: "olga", Script: true, Gym: gym}},
-		{"gimnasio-elegida", "gimnasio.html", pageData{Tab: "gimnasio", Script: true, Error: "Revisa la serie: los números no son válidos.",
+		{"inicio-sin-rutinas", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Sessions: cards[:1], Hoy: &todayCard{None: true}}},
+		{"inicio-vacio", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Hoy: &todayCard{None: true}}},
+		{"rutinas", "rutinas.html", pageData{Page: ui.Page{Tab: "rutinas", Flash: "Rutina guardada."}, Routines: routines}},
+		{"rutinas-vacio", "rutinas.html", pageData{Page: ui.Page{Tab: "rutinas"}}},
+		{"detectar", "detectar.html", pageData{Page: ui.Page{Tab: "rutinas"}, Suggest: suggest}},
+		{"detectar-una", "detectar.html", pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("Esa sugerencia ya no está: mira las de ahora.")}, Suggest: suggest[:1]}},
+		{"detectar-vacio", "detectar.html", pageData{Page: ui.Page{Tab: "rutinas"}}},
+		{"rutina-nueva", "rutina.html", pageData{Page: ui.Page{Tab: "rutinas"}, Form: &newForm, Groups: groups}},
+		{"rutina-editar", "rutina.html", pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("Ponle un nombre a la rutina.")}, Form: &editForm, Groups: groups}},
+		{"gimnasio", "gimnasio.html", pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, User: "olga", Gym: gym}},
+		{"gimnasio-elegida", "gimnasio.html", pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js", Error: app.Bad("Revisa la serie: los números no son válidos.")},
 			Gym: &gymView{RoutineID: 6, Name: "Pierna", Chosen: true, Others: gym.Others[:1], Items: gym.Items[2:]}}},
-		{"gimnasio-vacio", "gimnasio.html", pageData{Tab: "gimnasio", Script: true, Gym: &gymView{Empty: true}}},
-		{"apuntar", "apuntar.html", pageData{Tab: "apuntar", Date: "2026-11-03"}},
-		{"apuntar-error", "apuntar.html", pageData{Tab: "apuntar", Date: "2026-11-03", Text: "hoy nada", Error: "no he encontrado ningún ejercicio"}},
-		{"apuntar-desconocidos", "apuntar.html", pageData{Tab: "apuntar", Date: "2026-11-03", Text: "Lat machine 3x10 50kg\nBlorpo 3x12", Unknown: unknown, Groups: groups}},
-		{"apuntar-parcial", "apuntar.html", pageData{Tab: "apuntar", Date: "2026-11-03", Text: "Lat machine 3x10 50kg\nBlorpo 3x12", Unknown: unknown[:1], Groups: groups,
-			Partial: true, SessionID: 41, Saved: []string{"Jalón al pecho — 3×10 · 50 kg · RIR 2"}, Flash: "Apuntado lo que reconozco."}},
-		{"sesion", "sesion.html", pageData{Tab: "inicio", Session: sess, Flash: "Apuntado."}},
-		{"sesion-borrar", "sesion.html", pageData{Tab: "inicio", Session: sess, Confirm: true}},
-		{"sesion-vacia", "sesion.html", pageData{Tab: "inicio", Session: sessionDetail{ID: 3, Date: "lunes, 2 de noviembre"}}},
-		{"ejercicios", "ejercicios.html", pageData{Tab: "ejercicios", Stats: []statRow{{Key: "lat_pulldown", Name: "Jalón al pecho", Times: 31, Last: "mar 3 nov"}, {Key: "u7", Name: custom["u7"], Times: 1, Last: "dom 1 nov"}}}},
-		{"ejercicios-busqueda", "ejercicios.html", pageData{Tab: "ejercicios", Query: "sentadilla", Searched: true, Results: searchCatalog("sentadilla", 40)}},
-		{"ejercicios-sin-resultados", "ejercicios.html", pageData{Tab: "ejercicios", Query: "zzz", Searched: true}},
-		{"ejercicios-vacio", "ejercicios.html", pageData{Tab: "ejercicios"}},
-		{"ejercicio", "ejercicio.html", pageData{Tab: "ejercicios", Exercise: hist}},
-		{"ejercicio-cambiar", "ejercicio_cambiar.html", pageData{Tab: "ejercicios", Move: &moveView{Key: "bench_press", Name: "Press de banca con barra",
+		{"gimnasio-vacio", "gimnasio.html", pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, Gym: &gymView{Empty: true}}},
+		{"apuntar", "apuntar.html", pageData{Page: ui.Page{Tab: "apuntar"}, Date: "2026-11-03"}},
+		{"apuntar-error", "apuntar.html", pageData{Page: ui.Page{Tab: "apuntar", Error: app.Bad("no he encontrado ningún ejercicio")}, Date: "2026-11-03", Text: "hoy nada"}},
+		{"apuntar-desconocidos", "apuntar.html", pageData{Page: ui.Page{Tab: "apuntar"}, Date: "2026-11-03", Text: "Lat machine 3x10 50kg\nBlorpo 3x12", Unknown: unknown, Groups: groups}},
+		{"apuntar-parcial", "apuntar.html", pageData{Page: ui.Page{Tab: "apuntar", Flash: "Apuntado lo que reconozco."}, Date: "2026-11-03", Text: "Lat machine 3x10 50kg\nBlorpo 3x12", Unknown: unknown[:1], Groups: groups,
+			Partial: true, SessionID: 41, Saved: []string{"Jalón al pecho — 3×10 · 50 kg · RIR 2"}}},
+		{"sesion", "sesion.html", pageData{Page: ui.Page{Tab: "inicio", Flash: "Apuntado."}, Session: sess}},
+		{"sesion-borrar", "sesion.html", pageData{Page: ui.Page{Tab: "inicio", Confirm: true}, Session: sess}},
+		{"sesion-vacia", "sesion.html", pageData{Page: ui.Page{Tab: "inicio"}, Session: sessionDetail{ID: 3, Date: "lunes, 2 de noviembre"}}},
+		{"ejercicios", "ejercicios.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Stats: []statRow{{Key: "lat_pulldown", Name: "Jalón al pecho", Times: 31, Last: "mar 3 nov"}, {Key: "u7", Name: custom["u7"], Times: 1, Last: "dom 1 nov"}}}},
+		{"ejercicios-busqueda", "ejercicios.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Query: "sentadilla", Searched: true, Results: searchCatalog("sentadilla", 40)}},
+		{"ejercicios-sin-resultados", "ejercicios.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Query: "zzz", Searched: true}},
+		{"ejercicios-vacio", "ejercicios.html", pageData{Page: ui.Page{Tab: "ejercicios"}}},
+		{"ejercicio", "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: hist}},
+		{"ejercicio-cambiar", "ejercicio_cambiar.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Move: &moveView{Key: "bench_press", Name: "Press de banca con barra",
 			Names: []writtenName{{"Press banca", 41}, {"Bench press", 3}, {"Panca piana", 1}}, Groups: catalogGroups()}}},
-		{"ejercicio-tiempo", "ejercicio.html", pageData{Tab: "ejercicios", Exercise: hollowHist}},
-		{"ejercicio-carga", "ejercicio.html", pageData{Tab: "ejercicios", Exercise: farmerHist}},
-		{"ejercicio-nuevo", "ejercicio.html", pageData{Tab: "ejercicios", Exercise: historyView{Key: "deadlift", Name: "Peso muerto", Muscles: "isquiotibiales, glúteo"}}},
-		{"importar", "importar.html", pageData{Tab: "importar"}},
-		{"importar-hecho", "importar.html", pageData{Tab: "importar", Done: &importDone{Saved: 131, Skipped: 12}}},
-		{"importar-error", "importar.html", pageData{Tab: "importar", Error: "El fichero pasa de 5 MB: exporta el chat «Sin archivos»."}},
-		{"importar-vista", "importar.html", pageData{Tab: "importar", Preview: preview, Groups: catalogGroups()}},
-		{"importar-vista-sin-desconocidos", "importar.html", pageData{Tab: "importar", Preview: &previewView{ID: "0123456789abcdef", Count: 1, From: "3 nov", To: "3 nov",
+		{"ejercicio-tiempo", "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: hollowHist}},
+		{"ejercicio-carga", "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: farmerHist}},
+		{"ejercicio-nuevo", "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: historyView{Key: "deadlift", Name: "Peso muerto", Muscles: "isquiotibiales, glúteo"}}},
+		{"importar", "importar.html", pageData{Page: ui.Page{Tab: "importar"}}},
+		{"importar-hecho", "importar.html", pageData{Page: ui.Page{Tab: "importar"}, Done: &importDone{Saved: 131, Skipped: 12}}},
+		{"importar-error", "importar.html", pageData{Page: ui.Page{Tab: "importar", Error: app.Bad("El fichero pasa de 5 MB: exporta el chat «Sin archivos».")}}},
+		{"importar-vista", "importar.html", pageData{Page: ui.Page{Tab: "importar"}, Preview: preview, Groups: catalogGroups()}},
+		{"importar-vista-sin-desconocidos", "importar.html", pageData{Page: ui.Page{Tab: "importar"}, Preview: &previewView{ID: "0123456789abcdef", Count: 1, From: "3 nov", To: "3 nov",
 			Sample: []sampleRow{{Date: "mar 3 nov", Names: []nameTag{{Name: "Jalón al pecho"}}}}}}},
 	}
 
@@ -228,13 +232,11 @@ func TestWebRender(t *testing.T) {
 		wants[k] = v
 	}
 
-	dir := os.Getenv("ENTRENO_PREVIEW_DIR")
-	base := "/entreno"
-	if dir != "" {
-		base = "."
-	}
 	for _, p := range cases {
-		t.Run(p.file, func(t *testing.T) {
+		w.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, r *http.Request) {
+			if p.data.Confirm {
+				r.URL.RawQuery = "borrar=1"
+			}
 			d := p.data
 			if d.Form != nil { // renderRoutineForm añade las filas vacías
 				f := *d.Form
@@ -244,85 +246,81 @@ func TestWebRender(t *testing.T) {
 				}
 				d.Form = &f
 			}
-			d.Version, d.Base, d.Today, d.Tomorrow = "v0.0.0-test", base, "2026-11-03", "2026-11-04"
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
+			w.render(rw, r, p.tmpl, d)
+		})
+		t.Run(p.file, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/ver/"+p.file, nil)
+			r.Header.Set("X-Forwarded-Prefix", "/entreno")
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			out := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d", p.tmpl, rec.Code)
 			}
-			out := buf.String()
-			// El único script: el del modo gimnasio, como fichero.
-			script := `<script src="` + base + `/static/gimnasio.js" defer></script>`
-			if d.Script != strings.Contains(out, script) {
-				t.Errorf("%s: script = %v", p.file, !d.Script)
+			// Los únicos scripts: el del modo gimnasio y el de la carcasa, como ficheros.
+			if gym := strings.Contains(out, "/gimnasio.js\" defer></script>"); gym != (p.data.Script != "") {
+				t.Errorf("%s: script = %v", p.file, gym)
 			}
-			out = strings.Replace(out, script, "", 1)
-			if d.Form != nil && strings.Count(out, "Añadir ejercicio") != emptyRows {
+			out = reScripts.ReplaceAllString(out, "")
+			if p.data.Form != nil && strings.Count(out, "Añadir ejercicio") != emptyRows {
 				t.Errorf("%s: %d filas vacías", p.file, strings.Count(out, "Añadir ejercicio"))
 			}
-			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", " on"} {
-				if bad == " on" {
-					if regexp.MustCompile(`\son[a-z]+=`).MatchString(out) {
-						t.Errorf("%s tiene un manejador de eventos", p.file)
-					}
-					continue
-				}
+			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
 				}
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			if reInline.MatchString(out) {
+				t.Errorf("%s tiene un manejador de eventos", p.file)
+			}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
 			}
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir != "" {
-				if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg", "gimnasio.js"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+	if os.Getenv("HS_VER") != "" {
+		apptest.See(t, "/entreno", "Ana", env.Mux)
 	}
 }
+
+var (
+	reScripts = regexp.MustCompile(`<script src="/entreno/static/[0-9a-f]+/[a-z]+\.js" defer></script>`)
+	reInline  = regexp.MustCompile(`\son[a-z]+=`)
+)
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
 type webEnv struct {
-	t   *testing.T
-	svc *service
-	srv *httptest.Server
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	url  string
 }
 
+// newWebEnv es la app entera sobre una base recién migrada, el 3 de noviembre de 2026.
 func newWebEnv(t *testing.T) *webEnv {
-	box, _ := seal.Load("")
-	pool := oneConn(t, dbtest.Migrated(t, migrations), nil)
+	env, logs := apptest.NewEnv(t, Spec())
+	env.DB = oneConn(t, env.DB, nil)
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
-	svc := &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), imports: newImports(), now: func() time.Time { return now },
-		photos: newPhotoFiles(t.TempDir(), box)}
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, srv: srv}
+	svc := newService(env, func() time.Time { return now })
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
+	}
+	return &webEnv{t, env, logs, svc, apptest.Serve(t, env)}
 }
 
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
 // la redirección y el cuerpo.
 func (e *webEnv) do(method, path, user string, body io.Reader, ctype string) (int, string, string) {
 	e.t.Helper()
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
+	req, _ := http.NewRequest(method, e.url+path, body)
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
@@ -337,13 +335,6 @@ func (e *webEnv) do(method, path, user string, body io.Reader, ctype string) (in
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	want := csp
-	if method == "GET" && strings.HasPrefix(path, "/gimnasio") {
-		want = cspGym
-	}
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != want {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
 	return resp.StatusCode, resp.Header.Get("Location"), string(b)
 }
 
@@ -379,9 +370,6 @@ func TestWebFlows(t *testing.T) {
 	}
 	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Aún no hay entrenos") {
 		t.Fatalf("inicio vacío: %d", code)
-	}
-	if code, _ := e.get("/static/app.css", "ana"); code != 200 {
-		t.Fatalf("css: %d", code)
 	}
 
 	// Apuntar con un nombre que no reconoce: lo demás se apunta y pregunta.
@@ -566,7 +554,7 @@ func TestWebRoutines(t *testing.T) {
 		!strings.Contains(body, `name="filas" value="5"`) || !strings.Contains(body, `value="agarre neutro"`) || !strings.Contains(body, "Rutina guardada.") {
 		t.Fatalf("editar: %d\n%s", code, body)
 	}
-	noPlain(t, e.svc.store.db, "routines", "Empuje", "agarre neutro", "bench_press")
+	apptest.NoPlain(t, e.svc.store.db, "routines", "Empuje", "agarre neutro", "bench_press")
 
 	// Errores: se vuelve a enseñar lo escrito.
 	bad := url.Values{"nombre": {""}, "filas": {"1"}, "k_0": {"bench_press"}, "s_0": {"4"}}
@@ -635,7 +623,7 @@ func TestWebRoutines(t *testing.T) {
 // api manda una serie a /api/serie.
 func (e *webEnv) api(user, body, ctype, site string) (int, map[string]any) {
 	e.t.Helper()
-	req, _ := http.NewRequest("POST", e.srv.URL+"/api/serie", strings.NewReader(body))
+	req, _ := http.NewRequest("POST", e.url+"/api/serie", strings.NewReader(body))
 	req.Header.Set("Content-Type", ctype)
 	if site != "" {
 		req.Header.Set("Sec-Fetch-Site", site)
@@ -661,7 +649,7 @@ func TestWebGym(t *testing.T) {
 	benchName := func() string { x, _ := byKey("bench_press"); return x.Name }()
 
 	code, body := e.get("/gimnasio", "ana")
-	if code != 200 || !strings.Contains(body, "Aún no tienes rutinas") || !strings.Contains(body, "/static/gimnasio.js") {
+	if code != 200 || !strings.Contains(body, "Aún no tienes rutinas") || !strings.Contains(body, `/gimnasio.js" defer`) {
 		t.Fatalf("gimnasio vacío: %d", code)
 	}
 	if _, body = e.get("/", "ana"); strings.Contains(body, "/static/gimnasio.js") {

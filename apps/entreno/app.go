@@ -7,8 +7,10 @@ package entreno
 
 import (
 	"embed"
+	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/statefile"
 )
 
 //go:embed migrations/*.sql
@@ -23,9 +25,14 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: store{env.DB, env.Box}, log: env.Log, imports: newImports(), photos: newPhotoFiles(env.DataDir, env.Box), off: newOFF(),
-		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignInternal)}
-	(&web{svc: svc, images: newImageCache(env.DataDir)}).routes(env.Mux)
-	addTools(env.MCP, svc)
+	svc := newService(env, time.Now)
+	svc.off = newOFF()
+	svc.agenda = newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignInternal)
+	addTools(env, svc)
+	web, err := newWeb(env, svc)
+	if err != nil {
+		return err
+	}
+	statefile.Clean(time.Now(), svc.photos.dir, web.images.dir)
 	return nil
 }

@@ -1,19 +1,15 @@
 package entreno
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/crc32"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/netguard"
 )
 
 // ---- Imágenes ----
@@ -47,8 +45,7 @@ func TestPhotoSizeLimit(t *testing.T) {
 		{5712, 4284, "no es una foto"}, {4032, 3024, "no es una foto"},
 	} {
 		_, _, _, _, err := processPhoto(pngHeader(c.w, c.h))
-		var pe photoErr
-		if !errors.As(err, &pe) || !strings.Contains(string(pe), c.want) {
+		if !app.IsBad(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%dx%d: %v", c.w, c.h, err)
 		}
 	}
@@ -76,27 +73,11 @@ func TestOnePhotoAtATime(t *testing.T) {
 
 // ---- Red ----
 
-func TestSafeClient(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "100.100.100.100", "0.0.0.0", "::1", "fd12::1",
-		"fe80::1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "224.0.0.1", "240.0.0.1"} {
-		if !blockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("%s debería estar bloqueada", s)
-		}
-	}
-	for _, s := range []string{"93.184.215.14", "100.63.255.255", "172.32.0.1", "2606:4700::1111"} {
-		if blockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("%s no debería estar bloqueada", s)
-		}
-	}
-	// Los clientes de verdad de la app, contra direcciones que no valen.
+// Qué direcciones no se dejan lo prueba netguard; aquí, que cada cliente va solo a lo suyo.
+func TestClientHosts(t *testing.T) {
 	for name, c := range map[string]*http.Client{"imágenes": newImageCache(t.TempDir()).client, "Open Food Facts": newOFF().http} {
-		for raw, want := range map[string]error{
-			"https://127.0.0.1/x.png":       errBlocked,
-			"https://100.100.100.100/x.png": errBlocked,
-			"https://localhost/x.png":       errBlocked,
-			"http://example.com/x.png":      errNotHTTPS,
-			"https://example.com:8443/x":    errNotHTTPS,
-		} {
+		for raw, want := range map[string]error{"https://example.com/x.png": netguard.ErrHost, "http://wger.de/x.png": netguard.ErrURL,
+			"http://world.openfoodfacts.org/x": netguard.ErrURL, "https://127.0.0.1/x.png": netguard.ErrBlocked} {
 			resp, err := c.Get(raw)
 			if err == nil {
 				resp.Body.Close()
@@ -104,9 +85,6 @@ func TestSafeClient(t *testing.T) {
 			if !errors.Is(err, want) {
 				t.Errorf("%s, %s: %v; quería %v", name, raw, err, want)
 			}
-		}
-		if c.Timeout <= 0 || c.Timeout > 30*time.Second {
-			t.Errorf("%s sin plazo: %v", name, c.Timeout)
 		}
 	}
 }
@@ -123,40 +101,36 @@ func TestImageDownload(t *testing.T) {
 		case "/redir.png":
 			http.Redirect(rw, r, "/ok.png", http.StatusFound)
 		case "/http.png":
-			http.Redirect(rw, r, "http://example.com/ok.png", http.StatusFound)
+			http.Redirect(rw, r, "http://wger.de/ok.png", http.StatusFound)
 		case "/puerto.png":
-			http.Redirect(rw, r, "https://example.com:5432/ok.png", http.StatusFound)
+			http.Redirect(rw, r, "https://wger.de:5432/ok.png", http.StatusFound)
+		case "/otro.png":
+			http.Redirect(rw, r, "https://example.com/ok.png", http.StatusFound)
 		case "/bucle.png":
 			http.Redirect(rw, r, "/bucle.png", http.StatusFound)
 		case "/grande.png":
-			rw.Write(make([]byte, maxImage+1))
+			rw.Write(make([]byte, imageLimits.MaxBody+1))
 		case "/pagina.png":
 			rw.Header().Set("Content-Type", "text/html")
 			rw.Write([]byte("<html>"))
 		}
 	}))
 	defer srv.Close()
-	// El certificado de httptest vale para example.com.
-	imageHosts["example.com"] = true
-	defer delete(imageHosts, "example.com")
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	client := safeClient(5*time.Second, func(ctx context.Context, network, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, network, srv.Listener.Addr().String())
-	})
-	client.Transport.(httpsOnly).rt.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
-	c := &imageCache{dir: t.TempDir(), client: client}
+	limits := imageLimits
+	limits.Local, limits.TLS = []string{srv.Listener.Addr().String()}, &tls.Config{RootCAs: roots}
+	c := newImageCacheWith(t.TempDir(), limits)
 
 	for _, p := range []string{"ok", "redir"} {
-		path, ctype, err := c.get("https://example.com/" + p + ".png")
+		path, ctype, err := c.get(srv.URL + "/" + p + ".png")
 		if b, _ := os.ReadFile(path); err != nil || ctype != "image/png" || string(b) != "imagen" {
 			t.Fatalf("%s: %q %v", p, b, err)
 		}
 	}
-	for path, max := range map[string]int32{"http": 1, "puerto": 1, "bucle": maxRedirects + 1, "grande": 1, "pagina": 1} {
+	for path, max := range map[string]int32{"http": 1, "puerto": 1, "otro": 1, "bucle": netguard.MaxRedirects + 1, "grande": 1, "pagina": 1} {
 		hits.Store(0)
-		if _, _, err := c.get("https://example.com/" + path + ".png"); err == nil {
+		if _, _, err := c.get(srv.URL + "/" + path + ".png"); err == nil {
 			t.Errorf("%s: la acepta", path)
 		}
 		if n := hits.Load(); n > max {
@@ -170,45 +144,12 @@ func TestImageDownload(t *testing.T) {
 
 // ---- Tools ----
 
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("X-Auth-User", u.user)
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-// tool llama a una tool como ana y devuelve la respuesta en texto y si es un
-// error.
-func toolCaller(t *testing.T, svc *service) func(name string, args map[string]any) (string, bool) {
-	t.Helper()
-	server := mcp.NewServer(&mcp.Implementation{Name: "entreno", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	t.Cleanup(srv.Close)
-	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(),
-		&mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{"ana"}}, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sess.Close() })
-	return func(name string, args map[string]any) (string, bool) {
-		t.Helper()
-		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		b, _ := json.Marshal(res.Content)
-		return string(b), res.IsError
-	}
-}
-
 // Las tools tienen los mismos límites que los formularios (hoy es el 3 de
 // noviembre de 2026).
 func TestToolLimits(t *testing.T) {
 	e := newWebEnv(t)
-	call := toolCaller(t, e.svc)
+	sess := apptest.Session(t, e.env.MCP, "ana")
+	call := func(name string, args map[string]any) string { return apptest.Call(t, sess, name, args, nil) } // «»: ha ido bien
 	long := func(n int) string { return strings.Repeat("a", n) }
 	items := func(n int, it map[string]any) []any {
 		out := make([]any, n)
@@ -248,8 +189,8 @@ func TestToolLimits(t *testing.T) {
 		{"cardio", "entreno_cardio_registrar", map[string]any{"tipo": "correr", "minutos": 30, "km": 501}, "distancia"},
 		{"objetivos", "entreno_nutricion_objetivos", map[string]any{"kcal": 100}, "800 y 8000"},
 	} {
-		if got, isErr := call(c.tool, c.args); !isErr || !strings.Contains(got, c.want) {
-			t.Errorf("%s: falta %q (error: %v) en %.300s", c.name, c.want, isErr, got)
+		if got := call(c.tool, c.args); !strings.Contains(got, c.want) {
+			t.Errorf("%s: falta %q en %.300q", c.name, c.want, got)
 		}
 	}
 	// No ha quedado nada apuntado.
@@ -274,7 +215,7 @@ func TestToolLimits(t *testing.T) {
 		{"entreno_nutricion", map[string]any{"fecha": "2026-11-02"}},
 		{"entreno_cuerpo_registrar", map[string]any{"peso_kg": 70.5}},
 	} {
-		if got, isErr := call(c.tool, c.args); isErr {
+		if got := call(c.tool, c.args); got != "" {
 			t.Errorf("%s %v: %s", c.tool, c.args, got)
 		}
 	}
@@ -284,9 +225,7 @@ func TestToolLimits(t *testing.T) {
 
 func TestInternalErrorsStayInside(t *testing.T) {
 	e := newWebEnv(t)
-	var buf bytes.Buffer
-	e.svc.log = slog.New(slog.NewTextHandler(&buf, nil))
-	call := toolCaller(t, e.svc)
+	sess := apptest.Session(t, e.env.MCP, "ana")
 	if _, err := e.svc.record(t.Context(), "ana", "Press banca 3x10 20kg canaria", e.svc.clock(), "web"); err != nil {
 		t.Fatal(err)
 	}
@@ -305,24 +244,26 @@ func TestInternalErrorsStayInside(t *testing.T) {
 	_, _, bodies["POST /nutricion/apuntar"] = e.post("/nutricion/apuntar", "ana", map[string][]string{"texto": {"canario"}, "comida": {"cena"}})
 	for tool, args := range map[string]map[string]any{"entreno_registrar": {"texto": "Canario 3x10"}, "entreno_ultimas": {}, "entreno_historial": {"ejercicio": "Canario"},
 		"entreno_comida_registrar": {"texto": "canario"}, "entreno_cuerpo": {}, "entreno_analisis": {}} {
-		body, isErr := call(tool, args)
-		if !isErr {
-			t.Errorf("%s: no falla", tool)
-		}
-		bodies[tool] = body
+		bodies[tool] = apptest.Call(t, sess, tool, args, nil)
 	}
 	for where, body := range bodies {
-		if !strings.Contains(body, string(errInternal)) || strings.Contains(body, "SQLSTATE") || strings.Contains(body, "relation") {
+		if !strings.Contains(strings.ToLower(body), "algo ha fallado") || strings.Contains(body, "SQLSTATE") || strings.Contains(body, "relation") {
 			t.Errorf("%s: %.400s", where, body)
 		}
 	}
 	// El detalle queda en el log, sin lo que se escribió.
-	e.svc.logErr("prueba", userErrf("ejercicio desconocido: %s", "canario"))
-	out := buf.String()
+	e.svc.logErr("prueba", app.Bad(fmt.Sprintf("ejercicio desconocido: %s", "canario")))
+	out := e.logs.String()
 	if !strings.Contains(out, "SQLSTATE") || !strings.Contains(out, "dato no válido") {
 		t.Errorf("falta el detalle en el log: %s", out)
 	}
 	if strings.Contains(strings.ToLower(out), "canari") {
 		t.Errorf("el log lleva lo que se escribió: %s", out)
 	}
+}
+
+// Sin tablas: ni la portada ni ninguna tool lo cuentan.
+func TestBrokenDatabase(t *testing.T) {
+	e := newWebEnv(t)
+	apptest.BrokenDatabase(t, e.env.DB, e.url+"/", e.env.MCP, e.logs)
 }
