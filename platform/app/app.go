@@ -133,7 +133,6 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	proxyKey.Store(&key)
 
 	pool, err := connect(ctx, dsn, a.Name, a.MaxConns)
 	if err != nil {

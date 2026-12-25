@@ -172,7 +172,7 @@ var notInApps = map[string]map[string]string{
 	"net/http":                {"Handle": "env.Mux", "HandleFunc": "env.Mux", "DefaultServeMux": "env.Mux"},
 	"os/signal":               {"*": "el contexto de env.Go"},
 	"flag":                    {"*": "env.Config"},
-	"homeserver/platform/app": {"Run": "Spec, que ejecuta hs", "SignInternal": "env.SignInternal"},
+	"homeserver/platform/app": {"Run": "Spec, que ejecuta hs"},
 }
 
 // breaks dice qué normas incumple un fichero.
@@ -269,11 +269,11 @@ func TestBreaks(t *testing.T) {
 		`var x = func() int { go f(); return 1 }()`:                                         1,
 		`func init() {}`:     1,
 		`func (s) init() {}`: 0,
-		`func f() { os.ReadFile("x"); h.Must(nil, nil) }`:                             0,
-		`func f() { os.Getenv("X") }`:                                                 1,
-		`func f() { go g(context.Background()) }`:                                     1,
-		`func f(ctx context.Context) { g(context.WithoutCancel(ctx)) }`:               0,
-		`func f() { conf := os.Getenv; app.SignInternal(nil); app.Nap(0); _ = conf }`: 2,
+		`func f() { os.ReadFile("x"); h.Must(nil, nil) }`:                  0,
+		`func f() { os.Getenv("X") }`:                                      1,
+		`func f() { go g(context.Background()) }`:                          1,
+		`func f(ctx context.Context) { g(context.WithoutCancel(ctx)) }`:    0,
+		`func f() { conf := os.Getenv; app.Run(a); app.Nap(0); _ = conf }`: 2,
 	} {
 		if got := breaks(t, "x.go", []byte(head+code), true); len(got) != want {
 			t.Errorf("%s: %q, quiero %d", code, got, want)

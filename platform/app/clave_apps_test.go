@@ -5,7 +5,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,7 +22,7 @@ import (
 )
 
 // sealedApps son las apps que cifran, con las columnas cuyo contexto no es
-// «<app>/<tabla>». Está escrito aparte de los main.go a propósito: es lo que hay
+// «<app>/<tabla>». Está escrito aparte de los app.go a propósito: es lo que hay
 // en las bases de datos de verdad, y cambiarlo sin migrar deja de leerlo.
 var sealedApps = map[string]map[string]string{
 	"agenda":    {"users.prefs_sealed": "agenda/prefs", "mail_accounts.secret": mailSecret},
@@ -54,21 +53,10 @@ func TestAppsWithPreviousSchema(t *testing.T) {
 		t.Skip("compila todas las apps")
 	}
 	dsn := dbtest.Database(t)
-	// Las apps que son un paquete van en hs, y su Spec está en app.go; las que quedan
-	// tienen su propio binario.
-	bin := t.TempDir()
-	args := []string{"build", "-o", bin + string(filepath.Separator), "homeserver/cmd/hs"}
-	commands := map[string][]string{}
 	dirs, _ := filepath.Glob("../../apps/*")
 	for _, dir := range dirs {
 		name := filepath.Base(dir)
-		b, err := os.ReadFile(filepath.Join(dir, "app.go"))
-		commands[name] = []string{filepath.Join(bin, "hs"), "serve", "--apps=" + name}
-		if errors.Is(err, os.ErrNotExist) {
-			b, err = os.ReadFile(filepath.Join(dir, "main.go"))
-			commands[name] = []string{filepath.Join(bin, name)}
-			args = append(args, "homeserver/apps/"+name)
-		}
+		b, err := os.ReadFile(filepath.Join(dir, "app.go")) // donde está su Spec
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,18 +65,22 @@ func TestAppsWithPreviousSchema(t *testing.T) {
 			t.Errorf("%s: en sealedApps %v, y su código dice otra cosa", name, listed)
 		}
 	}
-	if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
+	hs := filepath.Join(t.TempDir(), "hs")
+	if runtime.GOOS == "windows" {
+		hs += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", hs, "homeserver/cmd/hs").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	for name, contexts := range sealedApps {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			testApp(t, dsn, commands[name], name, contexts)
+			testApp(t, dsn, hs, name, contexts)
 		})
 	}
 }
 
-func testApp(t *testing.T, dsn string, args []string, name string, contexts map[string]string) {
+func testApp(t *testing.T, dsn, hs, name string, contexts map[string]string) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -135,7 +127,7 @@ func testApp(t *testing.T, dsn string, args []string, name string, contexts map[
 		t.Helper()
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		cmd := command(ctx, args)
+		cmd := command(ctx, hs, name)
 		cmd.Env = append(os.Environ(), "DATABASE_URL="+dsn, "DATA_DIR="+dir, "ADDR=127.0.0.1:0", "HS_DEV=1", "HS_PROXY_KEY_FILE=")
 		out, err := cmd.CombinedOutput()
 		if err == nil || ctx.Err() != nil {
@@ -290,10 +282,6 @@ func sealMail(t *testing.T, key []byte) []byte {
 	return aead.Seal(nonce, nonce, []byte("secreto"), nil)
 }
 
-func command(ctx context.Context, args []string) *exec.Cmd {
-	bin := args[0]
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	return exec.CommandContext(ctx, bin, args[1:]...)
+func command(ctx context.Context, hs, name string) *exec.Cmd {
+	return exec.CommandContext(ctx, hs, "serve", "--apps="+name)
 }

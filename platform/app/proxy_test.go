@@ -126,29 +126,19 @@ func TestServeNeedsProxyKey(t *testing.T) {
 }
 
 func TestSignInternal(t *testing.T) {
-	old := proxyKey.Load()
-	t.Cleanup(func() { proxyKey.Store(old) })
-	sent := func(sign func(*http.Request), url string) string {
+	sent := func(key, url string) string {
 		req, _ := http.NewRequest("POST", url, nil)
-		sign(req)
+		(&Env{proxyKey: key}).SignInternal(req)
 		return req.Header.Get(proxykey.Header)
 	}
 	const inside, outside = "http://127.0.0.1:8105/interno/hoy", "https://ejemplo.com/interno/hoy"
-	other := "abcdef" + testKey[6:]
-	proxyKey.Store(&other)
-	for name, c := range map[string]struct {
-		sign func(*http.Request)
-		key  string
-	}{"la de la app": {(&Env{proxyKey: testKey}).SignInternal, testKey}, "la del proceso": {SignInternal, other}} {
-		if got := sent(c.sign, inside); got != c.key {
-			t.Errorf("%s: %q", name, got)
-		}
-		if got := sent(c.sign, outside); got != "" { // nunca fuera del móvil
-			t.Errorf("%s, hacia fuera: %q", name, got)
-		}
+	if got := sent(testKey, inside); got != testKey {
+		t.Errorf("%q", got)
 	}
-	proxyKey.Store(nil)
-	if sent(SignInternal, inside) != "" || sent((&Env{}).SignInternal, inside) != "" {
+	if got := sent(testKey, outside); got != "" { // nunca fuera del móvil
+		t.Errorf("hacia fuera: %q", got)
+	}
+	if sent("", inside) != "" {
 		t.Error("sin clave no debe mandar nada")
 	}
 }

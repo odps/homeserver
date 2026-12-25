@@ -25,7 +25,7 @@ const (
 	maxHeaderBytes = 64 << 10
 
 	// Al parar, runit mata a los 7 s a la app que siga viva (sv restart y
-	// force-restart, cmd/updater): entre las dos esperas tiene que dar tiempo a
+	// force-restart, internal/updater): entre las dos esperas tiene que dar tiempo a
 	// salir por su pie.
 	drainTime = 6 * time.Second        // acabar las peticiones a medias
 	poolClose = 500 * time.Millisecond // cerrar las conexiones a la base

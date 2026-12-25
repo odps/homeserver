@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sync/atomic"
 
 	"homeserver/platform/proxykey"
 )
@@ -43,11 +42,6 @@ const envDev = "HS_DEV"
 // entrar.
 var errNoProxyKey = errors.New("falta " + proxykey.EnvFile + ": sin la clave de la pasarela no se puede comprobar quién llama. " +
 	"En el servidor la pone el updater al reescribir el script de arranque (reinícialo); en desarrollo, " + envDev + "=1")
-
-// proxyKey es la clave cargada al arrancar, solo para las apps que aún usan la
-// función SignInternal. Es del proceso, no de cada app: cuando no quede ninguna, se
-// quitan las dos.
-var proxyKey atomic.Pointer[string]
 
 type untrustedKey struct{}
 
@@ -95,18 +89,8 @@ func untrusted(r *http.Request) bool {
 
 // SignInternal añade la clave a una petición a otra app del servidor (las
 // rutas /interno/…). Solo si va a 127.0.0.1: la clave no sale nunca del móvil.
-func (e *Env) SignInternal(req *http.Request) { signInternal(e.proxyKey, req) }
-
-// SignInternal es Env.SignInternal con la clave del proceso, para las apps que aún
-// no son un paquete importable.
-func SignInternal(req *http.Request) {
-	if key := proxyKey.Load(); key != nil {
-		signInternal(*key, req)
-	}
-}
-
-func signInternal(key string, req *http.Request) {
-	if key != "" && proxykey.Loopback(req.URL) {
-		req.Header.Set(proxykey.Header, key)
+func (e *Env) SignInternal(req *http.Request) {
+	if e.proxyKey != "" && proxykey.Loopback(req.URL) {
+		req.Header.Set(proxykey.Header, e.proxyKey)
 	}
 }

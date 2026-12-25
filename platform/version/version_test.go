@@ -31,7 +31,7 @@ func TestOnlyOneUserAgent(t *testing.T) {
 	literal := regexp.MustCompile("[\"`](homeserver-[\\w-]+/\\d|Mozilla/)|\"User-Agent\", *[\"`]")
 	pending := regexp.MustCompile(`(?m)^const comicUserAgent = .*$`)
 	root, files := filepath.Join("..", ".."), 0
-	for _, dir := range []string{"apps", "cmd", "platform"} {
+	for _, dir := range []string{"apps", "cmd", "internal", "platform"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
