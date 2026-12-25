@@ -1,23 +1,24 @@
 package series
 
 import (
-	"bytes"
-	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // sampleView son unas series de ejemplo (inventadas: el repositorio es
 // público) para ver las páginas sin base de datos.
 func sampleView(t *testing.T) *view {
 	now := at(12, 0)
-	v := &view{now: now, today: dayOf(now)}
+	v := &view{now: now, today: fmtes.Day(now)}
 	add := func(id, tvmaze int64, state string, poster bool, watched ...int64) {
 		d := sampleShow(t, tvmaze)
 		w := setOf(watched)
@@ -33,7 +34,7 @@ func sampleView(t *testing.T) *view {
 	long.Episodes = nil
 	for s := 1; s <= 4; s++ {
 		for n := 1; n <= 10; n++ {
-			long.Episodes = append(long.Episodes, episode{ID: int64(s*100 + n), Season: s, Number: n, Name: "Capítulo", Date: isoDay(day("2020-01-01").AddDate(s, 0, n*7))})
+			long.Episodes = append(long.Episodes, episode{ID: int64(s*100 + n), Season: s, Number: n, Name: "Capítulo", Date: fmtes.ISODay(apptest.Day("2020-01-01").AddDate(s, 0, n*7))})
 		}
 	}
 	lw := idSet{101: true, 102: true}
@@ -50,48 +51,51 @@ func sampleItems() []item {
 }
 
 // TestWebRender ejecuta cada plantilla con datos de ejemplo (y los casos
-// límite) sin base de datos. Con SERIES_PREVIEW_DIR escribe las páginas y lo
-// estático en esa carpeta para verlas en un navegador.
+// límite) sin base de datos. Para verlas en un navegador (en /series/ver/<caso>):
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/series -run TestWebRender -timeout 0
 func TestWebRender(t *testing.T) {
-	c := &clock{t: at(12, 0)}
-	tv := newTVmaze(defaultURLs, false)
-	tv.now = c.now
-	w := &web{svc: &service{tv: tv, log: slog.New(slog.DiscardHandler), now: c.now}}
-	who := app.Identity{User: "ana", Name: "Ana"}
+	c := apptest.NewClock(at(12, 0))
+	tv := newTVmaze(defaultURLs)
+	tv.now = c.Now
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
+	w, err := newWeb(env, newService(env, tv, c.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := sampleView(t)
 	items := sampleItems()
 
 	now := w.nowData(v, []item{items[2], {ID: 9, Kind: kindGame, itemData: itemData{Title: "Juego de Ejemplo", State: stateWatching, Platform: "Consola"}}})
-	now.Name = "Ana"
 	empty := w.nowData(&view{now: v.now, today: v.today}, nil)
 	empty.Empty = true
 
-	shows := w.showsData(who, v)
-	search := w.showsData(who, v)
+	shows := w.showsData(v)
+	search := w.showsData(v)
 	search.Query, search.Searched = "serie", true
 	search.Results = []resultRow{
 		{TVmazeID: 1001, Name: "Serie de Ejemplo", Year: "2025", Status: "En emisión", Network: "Canal de Ejemplo", Genres: "Drama", HaveID: 1},
 		{TVmazeID: 2002, Name: "Serie Nueva", Year: "2026", Status: "En desarrollo"},
 	}
-	noResults := w.showsData(who, &view{})
+	noResults := w.showsData(&view{})
 	noResults.Query, noResults.Searched = "nada", true
 	tv.fail("límite de peticiones: se espera antes de volver a pedir", true)
-	failing := w.showsData(who, &view{})
+	failing := w.showsData(&view{})
 
 	sv, _ := v.show(1)
-	ficha := w.showPageData(who, v, sv)
+	ficha := w.showPageData(v, sv)
 	sv3, _ := v.show(3)
-	fin := w.showPageData(who, v, sv3)
+	fin := w.showPageData(v, sv3)
 	fin.Confirm = true
 	sv4, _ := v.show(4)
-	long := w.showPageData(who, v, sv4)
+	long := w.showPageData(v, sv4)
 
-	pelis := itemsPageData(who, kindFilm, append([]item(nil), items...), v.today)
-	pelisErr := itemsPageData(who, kindFilm, nil, v.today)
-	pelisErr.Error, pelisErr.Form = "Ese año no es válido.", itemForm{Title: "X", Year: "1500"}
-	juegos := itemsPageData(who, kindGame, []item{{ID: 9, Kind: kindGame, itemData: itemData{Title: "Juego de Ejemplo", State: stateWatching}}}, v.today)
-	editItem := itemPageData(who, kindFilm, items[1], nil)
-	confirmItem := itemPageData(who, kindFilm, items[0], nil)
+	pelis := itemsPageData(kindFilm, append([]item(nil), items...), v.today)
+	pelisErr := itemsPageData(kindFilm, nil, v.today)
+	pelisErr.Error, pelisErr.Form = app.Bad("Ese año no es válido."), itemForm{Title: "X", Year: "1500"}
+	juegos := itemsPageData(kindGame, []item{{ID: 9, Kind: kindGame, itemData: itemData{Title: "Juego de Ejemplo", State: stateWatching}}}, v.today)
+	editItem := itemPageData(kindFilm, items[1], nil)
+	confirmItem := itemPageData(kindFilm, items[0], nil)
 	confirmItem.Confirm = true
 
 	type page struct {
@@ -143,21 +147,22 @@ func TestWebRender(t *testing.T) {
 		"series":          {"Abandonada"},
 	}
 
-	dir := os.Getenv("SERIES_PREVIEW_DIR")
-	base := "/series"
-	if dir != "" {
-		base = "."
-		os.MkdirAll(dir, 0o755)
-	}
 	for _, p := range cases {
-		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
+		w.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, r *http.Request) {
+			if p.data.Confirm {
+				r.URL.RawQuery = "borrar=1"
 			}
-			out := buf.String()
+			w.render(rw, r, p.tmpl, p.data)
+		})
+		t.Run(p.file, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/ver/"+p.file, nil)
+			r.Header.Set("X-Forwarded-Prefix", "/series")
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			out := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d", p.tmpl, rec.Code)
+			}
 			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", "NaN", "static.tvmaze.com", "api.tvmaze.com"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
@@ -169,31 +174,20 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
-		// Un cartel de ejemplo para las páginas.
-		os.MkdirAll(filepath.Join(dir, "cartel"), 0o755)
-		os.WriteFile(filepath.Join(dir, "cartel", "1"), testPNG(), 0o644)
+	if os.Getenv("HS_VER") != "" {
+		w.HandleFunc("GET /cartel/1", func(rw http.ResponseWriter, _ *http.Request) { rw.Write(testPNG()) })
+		apptest.See(t, "/series", "Ana", env.Mux)
 	}
 }

@@ -4,11 +4,14 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 func sampleShow(t *testing.T, id int64) *showData {
 	t.Helper()
-	c := &clock{t: testNow()}
+	c := apptest.NewClock(testNow())
 	tv := newTestTV(newFakeTV(t), c)
 	d, err := tv.show(context.Background(), id)
 	if err != nil {
@@ -19,10 +22,10 @@ func sampleShow(t *testing.T, id int64) *showData {
 
 func TestAirTimes(t *testing.T) {
 	d := sampleShow(t, 1001)
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	// El domingo 8 a las 21:00 en Nueva York es el lunes 9 a las 3:00 en Madrid.
 	e2, _ := d.find(2, 2)
-	if !e2.day().Equal(day("2026-11-09")) || whenText(e2, today) != "hoy, 03:00" || !e2.aired(testNow()) {
+	if !e2.day().Equal(apptest.Day("2026-11-09")) || whenText(e2, today) != "hoy, 03:00" || !e2.aired(testNow()) {
 		t.Fatalf("2x02: %v %q", e2.day(), whenText(e2, today))
 	}
 	e3, _ := d.find(2, 3)
@@ -31,7 +34,7 @@ func TestAirTimes(t *testing.T) {
 	}
 	// En verano (CEST) también: 21:00 en Nueva York (EDT) son las 3:00.
 	summer := episode{Season: 1, Number: 1, Date: "2026-07-05", At: time.Date(2026, 7, 6, 1, 0, 0, 0, time.UTC)}
-	if summer.At.In(madrid).Format("15:04") != "03:00" || !summer.day().Equal(day("2026-07-06")) {
+	if summer.At.In(madrid).Format("15:04") != "03:00" || !summer.day().Equal(apptest.Day("2026-07-06")) {
 		t.Fatalf("verano: %v", summer.At.In(madrid))
 	}
 	// Sin hora vale la fecha, y ya ha salido desde que empieza el día.
@@ -44,12 +47,12 @@ func TestAirTimes(t *testing.T) {
 	}
 	for d, want := range map[string]string{"2026-11-09": "hoy", "2026-11-10": "mañana", "2026-11-08": "ayer", "2026-11-13": "viernes 13 nov",
 		"2026-11-20": "20 nov", "2027-01-15": "15 ene 2027"} {
-		if got := dayName(day(d), today); got != want {
+		if got := dayName(apptest.Day(d), today); got != want {
 			t.Errorf("%s: %q", d, got)
 		}
 	}
-	if longDay(day("2027-01-15")) != "viernes 15 de enero" {
-		t.Error(longDay(day("2027-01-15")))
+	if longDay(apptest.Day("2027-01-15")) != "viernes 15 de enero" {
+		t.Error(longDay(apptest.Day("2027-01-15")))
 	}
 	// A las 9:00 o a su hora, si es más tarde.
 	if !noticeDue(e2).Equal(at(9, 0)) || !noticeDue(episode{Date: "2026-11-09", At: at(21, 30)}).Equal(at(21, 30)) || !noticeDue(plat).Equal(at(9, 0)) {
@@ -113,7 +116,7 @@ func TestProgressAndMark(t *testing.T) {
 	}
 
 	// La semana: el 2x02 (hoy) y el 2x03 (jueves).
-	week := between(d, dayOf(now), dayOf(now).Add(6*dayUnit))
+	week := between(d, fmtes.Day(now), fmtes.Day(now).Add(6*dayUnit))
 	if len(week) != 2 || week[0].ID != 50102 || week[1].ID != 50103 {
 		t.Fatalf("semana: %+v", week)
 	}

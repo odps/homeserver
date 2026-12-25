@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
@@ -17,21 +17,12 @@ import (
 // programa (como en la web): la IA solo los cuenta. Respuestas en JSON con
 // claves en español y las fechas y horas ya en Madrid.
 
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
-
 // findShow busca una serie seguida por id, por nombre exacto o por parte del
 // nombre.
 func findShow(v *view, s string) (showView, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return showView{}, bad("di qué serie (su nombre o su id)")
+		return showView{}, app.Bad("di qué serie (su nombre o su id)")
 	}
 	if id, err := strconv.ParseInt(s, 10, 64); err == nil {
 		if sv, ok := v.show(id); ok {
@@ -55,7 +46,7 @@ func findShow(v *view, s string) (showView, error) {
 	}
 	switch len(list) {
 	case 0:
-		return showView{}, bad("no sigues ninguna serie que se llame así: búscala con series_buscar y síguela con series_seguir")
+		return showView{}, app.Bad("no sigues ninguna serie que se llame así: búscala con series_buscar y síguela con series_seguir")
 	case 1:
 		return list[0], nil
 	}
@@ -63,7 +54,7 @@ func findShow(v *view, s string) (showView, error) {
 	for _, sv := range list {
 		names = append(names, sv.Show.Name+" ("+idStr(sv.ID)+")")
 	}
-	return showView{}, bad("hay varias que encajan: " + strings.Join(names, ", ") + ". Usa el id")
+	return showView{}, app.Bad("hay varias que encajan: " + strings.Join(names, ", ") + ". Usa el id")
 }
 
 // ---- Salidas ----
@@ -82,7 +73,7 @@ type epOut struct {
 func epOutOf(e episode, today time.Time) *epOut {
 	o := &epOut{Codigo: epCode(e), Temporada: e.Season, Numero: e.Number, Titulo: e.Name, Cuando: whenText(e, today), Estreno: premiereNote(e)}
 	if d := e.day(); !d.IsZero() {
-		o.Fecha = isoDay(d)
+		o.Fecha = fmtes.ISODay(d)
 	}
 	if e.hasTime() {
 		o.Hora = e.At.In(madrid).Format("15:04")
@@ -234,43 +225,16 @@ type listOut struct {
 
 // ---- Tools ----
 
-// addTool registra una tool. Todos sus errores pasan por toolError, así que
-// ninguna puede devolver a la IA uno interno por descuido.
-func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		res, out, err := h(ctx, req, in)
-		if err != nil {
-			err = svc.toolError(t.Name, err)
-		}
-		return res, out, err
-	})
-}
-
-// toolError deja pasar tal cual los errores escritos para la persona. Los
-// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
-func (s *service) toolError(tool string, err error) error {
-	switch {
-	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errSourceWait), errors.Is(err, errSourceBad), errors.Is(err, errNoMatch):
-		return err
-	}
-	s.log.Error("series mcp", "tool", tool, "err", err)
-	return errors.New("algo ha fallado en Series; prueba otra vez")
-}
-
-func addTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "series_buscar", Description: "Busca series en TVmaze por nombre. Devuelve su tvmaze_id (para series_seguir), año, situación (en emisión, terminada), cadena y si la persona ya la sigue"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, searchOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, searchOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "series_buscar", Description: "Busca series en TVmaze por nombre. Devuelve su tvmaze_id (para series_seguir), año, situación (en emisión, terminada), cadena y si la persona ya la sigue"},
+		func(ctx context.Context, who app.Identity, in searchIn) (searchOut, error) {
 			list, err := svc.search(ctx, in.Consulta)
 			if err != nil {
-				return nil, searchOut{}, err
+				return searchOut{}, err
 			}
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, searchOut{}, err
+				return searchOut{}, err
 			}
 			out := searchOut{Resultados: []foundOut{}, Fuente: "TVmaze (CC BY-SA)"}
 			for _, f := range list {
@@ -281,19 +245,15 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				out.Resultados = append(out.Resultados, o)
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "series_seguir", Description: "Sigue una serie (con su tvmaze_id de series_buscar) o cambia el estado, la valoración o la nota de una que ya sigue. Con dejar_de_seguir la quita (pide antes confirmación). Estados: quiero ver, viendo, en pausa, terminada, abandonada"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in followIn) (*mcp.CallToolResult, followOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, followOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "series_seguir", Description: "Sigue una serie (con su tvmaze_id de series_buscar) o cambia el estado, la valoración o la nota de una que ya sigue. Con dejar_de_seguir la quita (pide antes confirmación). Estados: quiero ver, viendo, en pausa, terminada, abandonada"},
+		func(ctx context.Context, who app.Identity, in followIn) (followOut, error) {
 			state := ""
 			if strings.TrimSpace(in.Estado) != "" {
 				if state = parseState(in.Estado); state == "" {
-					return nil, followOut{}, bad("estado no válido: quiero ver, viendo, en pausa, terminada o abandonada")
+					return followOut{}, app.Bad("estado no válido: quiero ver, viendo, en pausa, terminada o abandonada")
 				}
 			}
 			var fid int64
@@ -302,32 +262,32 @@ func addTools(server *mcp.Server, svc *service) {
 			case in.TVmazeID > 0:
 				f, ex, err := svc.followShow(ctx, who.User, in.TVmazeID, state)
 				if err != nil {
-					return nil, followOut{}, err
+					return followOut{}, err
 				}
 				fid, existed = f.ID, ex
 			case strings.TrimSpace(in.Serie) != "":
 				v, err := svc.load(ctx, who.User)
 				if err != nil {
-					return nil, followOut{}, err
+					return followOut{}, err
 				}
 				sv, err := findShow(v, in.Serie)
 				if err != nil {
-					return nil, followOut{}, err
+					return followOut{}, err
 				}
 				fid, existed = sv.ID, true
 				if in.Dejar {
 					if err := svc.unfollow(ctx, who.User, sv.ID); err != nil {
-						return nil, followOut{}, err
+						return followOut{}, err
 					}
-					return nil, followOut{showOut: showOut{ID: sv.ID, Serie: sv.Show.Name, Estado: stateLabel(kindShow, sv.State)}, Dejada: true}, nil
+					return followOut{showOut: showOut{ID: sv.ID, Serie: sv.Show.Name, Estado: stateLabel(kindShow, sv.State)}, Dejada: true}, nil
 				}
 			default:
-				return nil, followOut{}, bad("falta tvmaze_id (de series_buscar) o el nombre de una serie que ya sigue")
+				return followOut{}, app.Bad("falta tvmaze_id (de series_buscar) o el nombre de una serie que ya sigue")
 			}
 			if in.Valoracion != 0 || in.Nota != "" || (existed && state != "") {
 				f, err := svc.store.follow(ctx, who.User, fid)
 				if err != nil {
-					return nil, followOut{}, err
+					return followOut{}, err
 				}
 				st, rating, note := f.State, f.Rating, f.Note
 				if state != "" {
@@ -340,40 +300,36 @@ func addTools(server *mcp.Server, svc *service) {
 					note = in.Nota
 				}
 				if _, err := svc.setMeta(ctx, who.User, fid, st, rating, note); err != nil {
-					return nil, followOut{}, err
+					return followOut{}, err
 				}
 			}
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, followOut{}, err
+				return followOut{}, err
 			}
 			sv, ok := v.show(fid)
 			if !ok {
-				return nil, followOut{}, errNotFound
+				return followOut{}, app.ErrNotFound
 			}
-			return nil, followOut{showOut: showOutOf(sv, v.today), YaLaSeguia: existed}, nil
+			return followOut{showOut: showOutOf(sv, v.today), YaLaSeguia: existed}, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "series_visto", Description: "Marca capítulos de una serie que sigue como vistos (o los desmarca): uno (temporada y episodio), hasta uno con los anteriores (hasta=true, «voy por el 3x04»), una temporada entera (solo temporada) o, sin temporada ni episodio, el siguiente que le toca. Devuelve el progreso y el siguiente por ver"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in watchedIn) (*mcp.CallToolResult, watchedOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, watchedOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "series_visto", Description: "Marca capítulos de una serie que sigue como vistos (o los desmarca): uno (temporada y episodio), hasta uno con los anteriores (hasta=true, «voy por el 3x04»), una temporada entera (solo temporada) o, sin temporada ni episodio, el siguiente que le toca. Devuelve el progreso y el siguiente por ver"},
+		func(ctx context.Context, who app.Identity, in watchedIn) (watchedOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, watchedOut{}, err
+				return watchedOut{}, err
 			}
 			sv, err := findShow(v, in.Serie)
 			if err != nil {
-				return nil, watchedOut{}, err
+				return watchedOut{}, err
 			}
 			mode, epID, season := markOne, int64(0), 0
 			switch {
 			case in.Temporada > 0 && in.Episodio > 0:
 				e, ok := sv.Show.find(in.Temporada, in.Episodio)
 				if !ok {
-					return nil, watchedOut{}, bad("esa serie no tiene el " + strconv.Itoa(in.Temporada) + "x" + strconv.Itoa(in.Episodio))
+					return watchedOut{}, app.Bad("esa serie no tiene el " + strconv.Itoa(in.Temporada) + "x" + strconv.Itoa(in.Episodio))
 				}
 				epID = e.ID
 				if in.Hasta {
@@ -382,41 +338,37 @@ func addTools(server *mcp.Server, svc *service) {
 			case in.Temporada > 0:
 				mode, season = markSeason, in.Temporada
 			case in.Episodio > 0:
-				return nil, watchedOut{}, bad("di también la temporada")
+				return watchedOut{}, app.Bad("di también la temporada")
 			default:
 				if in.Desmarcar {
 					if sv.Prog.Last == nil {
-						return nil, watchedOut{}, bad("no tiene nada marcado como visto")
+						return watchedOut{}, app.Bad("no tiene nada marcado como visto")
 					}
 					epID = sv.Prog.Last.ID
 				} else {
 					if sv.Prog.Next == nil {
-						return nil, watchedOut{}, bad("va al día: no hay ningún capítulo emitido sin ver")
+						return watchedOut{}, app.Bad("va al día: no hay ningún capítulo emitido sin ver")
 					}
 					epID = sv.Prog.Next.ID
 				}
 			}
 			_, n, err := svc.markWatched(ctx, who.User, sv.ID, mode, epID, season, !in.Desmarcar)
 			if err != nil {
-				return nil, watchedOut{}, err
+				return watchedOut{}, err
 			}
 			v, err = svc.load(ctx, who.User)
 			if err != nil {
-				return nil, watchedOut{}, err
+				return watchedOut{}, err
 			}
 			sv, _ = v.show(sv.ID)
-			return nil, watchedOut{showOut: showOutOf(sv, v.today), Cambiados: n}, nil
+			return watchedOut{showOut: showOutOf(sv, v.today), Cambiados: n}, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "series_pendientes", Description: "Qué le toca ver: de cada serie que está viendo, el siguiente capítulo emitido sin ver y cuántos le quedan; las que lleva al día (con el próximo en salir); las que quiere ver y las que tiene en pausa"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, pendingOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, pendingOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "series_pendientes", Description: "Qué le toca ver: de cada serie que está viendo, el siguiente capítulo emitido sin ver y cuántos le quedan; las que lleva al día (con el próximo en salir); las que quiere ver y las que tiene en pausa"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (pendingOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, pendingOut{}, err
+				return pendingOut{}, err
 			}
 			out := pendingOut{TeToca: []showOut{}, AlDia: []showOut{}, QuieroVer: []showOut{}, EnPausa: []showOut{}}
 			for _, sv := range v.shows {
@@ -434,18 +386,14 @@ func addTools(server *mcp.Server, svc *service) {
 					out.EnPausa = append(out.EnPausa, o)
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "series_estrenos", Description: "Capítulos de las series que sigue que salen en los próximos días (por defecto 7), con fecha y hora en Madrid y si es estreno de temporada; y las temporadas nuevas anunciadas para más adelante (hasta 90 días)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in airingIn) (*mcp.CallToolResult, airingOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, airingOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "series_estrenos", Description: "Capítulos de las series que sigue que salen en los próximos días (por defecto 7), con fecha y hora en Madrid y si es estreno de temporada; y las temporadas nuevas anunciadas para más adelante (hasta 90 días)"},
+		func(ctx context.Context, who app.Identity, in airingIn) (airingOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, airingOut{}, err
+				return airingOut{}, err
 			}
 			days := in.Dias
 			if days <= 0 {
@@ -453,7 +401,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			days = min(days, 60)
 			to := v.today.Add(time.Duration(days-1) * dayUnit)
-			out := airingOut{Desde: isoDay(v.today), Hasta: isoDay(to), Capitulos: []airingRow{}}
+			out := airingOut{Desde: fmtes.ISODay(v.today), Hasta: fmtes.ISODay(to), Capitulos: []airingRow{}}
 			for _, a := range v.week(v.today, to) {
 				out.Capitulos = append(out.Capitulos, airingRow{Serie: a.View.Show.Name, ID: a.View.ID, epOut: *epOutOf(a.Episode, v.today), Visto: a.View.watched[a.Episode.ID]})
 			}
@@ -462,7 +410,7 @@ func addTools(server *mcp.Server, svc *service) {
 					out.Vuelven = append(out.Vuelven, airingRow{Serie: a.View.Show.Name, ID: a.View.ID, epOut: *epOutOf(a.Episode, v.today)})
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
 	for _, k := range []string{kindFilm, kindGame} {
@@ -471,41 +419,33 @@ func addTools(server *mcp.Server, svc *service) {
 		if kind == kindGame {
 			name, what, plural = "juegos", "un juego", "juegos"
 		}
-		addTool(server, svc, &mcp.Tool{Name: name + "_anadir", Description: "Apunta " + what + " en su lista (o la pone al día si ya estaba con ese título): título, año, plataforma, estado (pendiente, " +
+		app.AddTool(env, &mcp.Tool{Name: name + "_anadir", Description: "Apunta " + what + " en su lista (o la pone al día si ya estaba con ese título): título, año, plataforma, estado (pendiente, " +
 			map[string]string{kindFilm: "viendo, en pausa, vista", kindGame: "jugando, en pausa, terminado"}[kind] + " o abandonado), valoración de 1 a 5, fecha y nota. Solo lo anota"},
-			func(ctx context.Context, req *mcp.CallToolRequest, in itemIn) (*mcp.CallToolResult, itemAddOut, error) {
-				who, err := identity(req)
-				if err != nil {
-					return nil, itemAddOut{}, err
-				}
+			func(ctx context.Context, who app.Identity, in itemIn) (itemAddOut, error) {
 				state := ""
 				if strings.TrimSpace(in.Estado) != "" {
 					if state = parseState(in.Estado); state == "" {
-						return nil, itemAddOut{}, bad("estado no válido: pendiente, viendo, en pausa, terminado o abandonado")
+						return itemAddOut{}, app.Bad("estado no válido: pendiente, viendo, en pausa, terminado o abandonado")
 					}
 				}
 				it, existed, err := svc.addItem(ctx, who.User, kind, itemInput{Title: in.Titulo, Year: in.Anio, Platform: in.Plataforma, State: state,
 					Rating: in.Valoracion, Day: in.Fecha, Note: in.Nota, Origin: "asistente"}, true)
 				if err != nil {
-					return nil, itemAddOut{}, err
+					return itemAddOut{}, err
 				}
-				return nil, itemAddOut{itemOut: itemOutOf(it), Actualizado: existed}, nil
+				return itemAddOut{itemOut: itemOutOf(it), Actualizado: existed}, nil
 			})
-		addTool(server, svc, &mcp.Tool{Name: name + "_lista", Description: "Su lista de " + plural + ": lo que está en curso, lo pendiente y lo terminado (lo último primero), con valoración y nota"},
-			func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
-				who, err := identity(req)
-				if err != nil {
-					return nil, listOut{}, err
-				}
+		app.AddTool(env, &mcp.Tool{Name: name + "_lista", Description: "Su lista de " + plural + ": lo que está en curso, lo pendiente y lo terminado (lo último primero), con valoración y nota"},
+			func(ctx context.Context, who app.Identity, in listIn) (listOut, error) {
 				want := ""
 				if strings.TrimSpace(in.Estado) != "" {
 					if want = parseState(in.Estado); want == "" {
-						return nil, listOut{}, bad("estado no válido: pendiente, viendo, en pausa, terminado o abandonado")
+						return listOut{}, app.Bad("estado no válido: pendiente, viendo, en pausa, terminado o abandonado")
 					}
 				}
 				list, err := svc.store.items(ctx, who.User, kind)
 				if err != nil {
-					return nil, listOut{}, err
+					return listOut{}, err
 				}
 				sortItems(list)
 				out := listOut{Lista: []itemOut{}}
@@ -514,7 +454,7 @@ func addTools(server *mcp.Server, svc *service) {
 						out.Lista = append(out.Lista, itemOutOf(it))
 					}
 				}
-				return nil, out, nil
+				return out, nil
 			})
 	}
 }

@@ -13,10 +13,12 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
 )
 
 func TestTVmazeClient(t *testing.T) {
-	c := &clock{t: testNow()}
+	c := apptest.NewClock(testNow())
 	f := newFakeTV(t)
 	tv := newTestTV(f, c)
 	ctx := context.Background()
@@ -105,13 +107,13 @@ func TestTVmazeClient(t *testing.T) {
 	if _, err := tv.show(ctx, 1001); !errors.Is(err, errSourceWait) || f.count("/shows/1001") != n {
 		t.Fatal("insiste tras un 429")
 	}
-	if _, msg, until := tv.status(); msg == "" || !until.After(c.now()) {
+	if _, msg, until := tv.status(); msg == "" || !until.After(c.Now()) {
 		t.Fatalf("estado: %q %v", msg, until)
 	}
 	f.mu.Lock()
 	f.limited = false
 	f.mu.Unlock()
-	c.set(c.now().Add(10 * time.Minute))
+	c.Set(c.Now().Add(10 * time.Minute))
 	if _, err := tv.show(ctx, 1001); err != nil {
 		t.Fatalf("pasada la espera: %v", err)
 	}
@@ -120,36 +122,31 @@ func TestTVmazeClient(t *testing.T) {
 	}
 }
 
-// TestAllowed comprueba los sitios a los que se puede conectar de verdad.
+// TestAllowed comprueba los sitios a los que se puede conectar de verdad: la API, solo al
+// suyo, y los carteles, solo al suyo.
 func TestAllowed(t *testing.T) {
-	tv := newTVmaze(defaultURLs, false)
-	for raw, want := range map[string]bool{
-		"https://api.tvmaze.com/shows/1":                       true,
-		"https://static.tvmaze.com/uploads/images/a.jpg":       true,
-		"http://api.tvmaze.com/shows/1":                        false,
-		"https://api.tvmaze.com.evil.example/x":                false,
-		"https://evil.example/api.tvmaze.com":                  false,
-		"https://www.tvmaze.com/shows/1":                       false,
-		"https://user@api.tvmaze.com/x":                        false,
-		"https://api.tvmaze.com:8443/x":                        false,
-		"https://API.TVMAZE.COM/shows/1":                       true,
-		"https://static.tvmaze.com.evil.example/uploads/a.jpg": false,
+	tv := newTVmaze(defaultURLs)
+	for raw, want := range map[string][2]bool{
+		"https://api.tvmaze.com/shows/1":                       {true, false},
+		"https://API.TVMAZE.COM/shows/1":                       {true, false},
+		"https://static.tvmaze.com/uploads/images/a.jpg":       {false, true},
+		"http://api.tvmaze.com/shows/1":                        {},
+		"http://static.tvmaze.com/uploads/images/a.jpg":        {},
+		"https://api.tvmaze.com.evil.example/x":                {},
+		"https://evil.example/api.tvmaze.com":                  {},
+		"https://www.tvmaze.com/shows/1":                       {},
+		"https://user@api.tvmaze.com/x":                        {},
+		"https://api.tvmaze.com:8443/x":                        {},
+		"https://static.tvmaze.com.evil.example/uploads/a.jpg": {},
+		"https://127.0.0.1/x":                                  {},
 	} {
 		u, _ := url.Parse(raw)
-		if got := tv.allowed(u); got != want {
+		if got := [2]bool{tv.api.Check(u) == nil, tv.images.Check(u) == nil}; got != want {
 			t.Errorf("%s: %v", raw, got)
 		}
 	}
 	if _, err := tv.poster(context.Background(), "https://api.tvmaze.com/x.jpg"); err == nil {
 		t.Error("un cartel solo viene de static.tvmaze.com")
-	}
-	for _, a := range []string{"127.0.0.1:443", "10.0.0.2:443", "192.168.1.5:443", "100.101.102.103:443", "[::1]:443", "169.254.1.1:443"} {
-		if dialCheck(a) == nil {
-			t.Errorf("deja conectar a %s", a)
-		}
-	}
-	if dialCheck("8.8.8.8:443") != nil {
-		t.Error("no deja conectar a una IP pública")
 	}
 }
 

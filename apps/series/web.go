@@ -6,16 +6,17 @@ import (
 	"errors"
 	"html/template"
 	"io"
-	"io/fs"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/textx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
@@ -27,26 +28,12 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"add": func(a, b int) int { return a + b },
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 16 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /series detrás de la pasarela
-	Name    string
-	Tab     string // ahora, series, pelis, juegos
-	Title   string
-	Flash   string
-	Error   string
-	Source  string // TVmaze no responde, si es el caso
+	ui.Page
+	Source string // TVmaze no responde, si es el caso
 
 	// Ahora
 	Next   []nextRow
@@ -66,7 +53,6 @@ type pageData struct {
 	Seasons []seasonRow
 	States  []option
 	Ratings []option
-	Confirm bool
 
 	// Pelis y juegos
 	Kind    string // peli o juego
@@ -185,32 +171,58 @@ type itemForm struct {
 	Talia                                     bool
 }
 
-type web struct{ svc *service }
+type web struct {
+	*httpx.Site
+	svc *service
+}
 
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.nowPage))
-	mux.HandleFunc("GET /series", w.user(w.showsPage))
-	mux.HandleFunc("POST /buscar", w.user(w.searchPost))
-	mux.HandleFunc("POST /seguir", w.user(w.followPost))
-	mux.HandleFunc("GET /serie/{id}", w.user(w.showPageGet))
-	mux.HandleFunc("POST /serie/{id}", w.user(w.showPost))
-	mux.HandleFunc("POST /serie/{id}/visto", w.user(w.watchedPost))
-	mux.HandleFunc("POST /serie/{id}/borrar", w.user(w.showDelete))
-	mux.HandleFunc("GET /cartel/{id}", w.user(w.posterGet))
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Series y pelis",
+		Accent: ui.Accent{Light: "#7a3b69", Dark: "#e3a6d2"},
+		Tabs: []ui.Tab{
+			{Key: "ahora", Label: "Ahora", Path: "/", Icon: `<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/>`},
+			{Key: "series", Label: "Series", Path: "/series", Icon: `<rect x="3" y="6" width="18" height="12.5" rx="2"/><path d="M8.5 2.5L12 6l3.5-3.5"/><path d="M8 21h8"/>`},
+			{Key: "pelis", Label: "Pelis", Path: "/pelis", Icon: `<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 3.5v17M16 3.5v17M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4"/>`},
+			{Key: "juegos", Label: "Juegos", Path: "/juegos", Icon: `<path d="M7 8h10a4.5 4.5 0 0 1 4.3 5.8l-1 3.3a2.4 2.4 0 0 1-4 1L14.5 16h-5l-1.8 2.1a2.4 2.4 0 0 1-4-1l-1-3.3A4.5 4.5 0 0 1 7 8z"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="15.5" cy="11.5" r=".6"/><circle cx="17" cy="13.5" r=".6"/>`},
+		},
+		Foot: `Lo que ves, cifrado en tu servidor. Datos de series: <a href="https://www.tvmaze.com/" rel="noopener noreferrer">TVmaze</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noopener noreferrer">CC BY-SA</a>).`,
+		Web:  webFS,
+		Funcs: template.FuncMap{
+			"add": func(a, b int) int { return a + b },
+		},
+		Flashes: map[string]string{
+			"siguiendo": "Ya la sigues.", "ya-la-seguias": "Ya la seguías: aquí está.", "guardado": "Guardado.", "borrada": "Ya no la sigues.",
+			"visto": "Marcado como visto.", "no-visto": "Desmarcado.", "anadido": "Apuntado.", "actualizado": "Ya lo tenías: puesto al día.",
+			"borrado": "Borrado.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.nowPage))
+	w.HandleFunc("GET /series", w.User(w.showsPage))
+	w.HandleFunc("POST /buscar", w.User(w.searchPost))
+	w.HandleFunc("POST /seguir", w.User(w.followPost))
+	w.HandleFunc("GET /serie/{id}", w.User(w.showPageGet))
+	w.HandleFunc("POST /serie/{id}", w.User(w.showPost))
+	w.HandleFunc("POST /serie/{id}/visto", w.User(w.watchedPost))
+	w.HandleFunc("POST /serie/{id}/borrar", w.User(w.showDelete))
+	w.HandleFunc("GET /cartel/{id}", w.User(w.posterGet))
 	for _, k := range []string{kindFilm, kindGame} {
 		kind := k
 		p := "/" + kindPath(kind)
-		mux.HandleFunc("GET "+p, w.user(w.itemsPage(kind)))
-		mux.HandleFunc("POST "+p, w.user(w.itemAdd(kind)))
-		mux.HandleFunc("GET "+p+"/{id}", w.user(w.itemPage(kind)))
-		mux.HandleFunc("POST "+p+"/{id}", w.user(w.itemPost(kind)))
-		mux.HandleFunc("POST "+p+"/{id}/borrar", w.user(w.itemDelete(kind)))
+		w.HandleFunc("GET "+p, w.User(w.itemsPage(kind)))
+		w.HandleFunc("POST "+p, w.User(w.itemAdd(kind)))
+		w.HandleFunc("GET "+p+"/{id}", w.User(w.itemPage(kind)))
+		w.HandleFunc("POST "+p+"/{id}", w.User(w.itemPost(kind)))
+		w.HandleFunc("POST "+p+"/{id}/borrar", w.User(w.itemDelete(kind)))
 	}
-	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
-	mux.HandleFunc("POST /interno/hoy", w.internalToday)
+	w.HandleFunc("POST /api/avisos", w.User(w.notices))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	return w, nil
 }
 
 func kindPath(kind string) string {
@@ -220,41 +232,11 @@ func kindPath(kind string) string {
 	return "pelis"
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
-	}
-}
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
-
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	if d.Flash == "" {
-		d.Flash = flashes[r.URL.Query().Get("ok")]
-	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Referrer-Policy", "same-origin")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
 }
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("series web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 // form lee un formulario pequeño.
 func form(rw http.ResponseWriter, r *http.Request) bool {
@@ -276,12 +258,6 @@ func back(rw http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(rw, r, to, http.StatusSeeOther)
 }
 
-var flashes = map[string]string{
-	"siguiendo": "Ya la sigues.", "ya-la-seguias": "Ya la seguías: aquí está.", "guardado": "Guardado.", "borrada": "Ya no la sigues.",
-	"visto": "Marcado como visto.", "no-visto": "Desmarcado.", "anadido": "Apuntado.", "actualizado": "Ya lo tenías: puesto al día.",
-	"borrado": "Borrado.",
-}
-
 // sourceNote dice si TVmaze está fallando (sin detalles internos).
 func (w *web) sourceNote() string {
 	_, msg, until := w.svc.tv.status()
@@ -289,8 +265,8 @@ func (w *web) sourceNote() string {
 		return ""
 	}
 	s := "TVmaze no responde ahora (" + msg + ")"
-	if now := w.svc.clock(); until.After(now) {
-		s += "; se vuelve a intentar " + strings.Replace(ago(now.Add(-until.Sub(now)), now), "hace", "en", 1)
+	if now := w.svc.now(); until.After(now) {
+		s += "; se vuelve a intentar " + strings.Replace(fmtes.Ago(now.Add(-until.Sub(now)), now), "hace", "en", 1)
 	}
 	return s + "."
 }
@@ -326,7 +302,7 @@ func nextOf(sv showView, today time.Time) nextRow {
 	p := sv.Prog
 	if p.Next != nil {
 		row.Code, row.EpName, row.EpID, row.NewSeason = epCode(*p.Next), p.Next.Name, p.Next.ID, p.NextIsNew
-		row.Meta = "Te quedan " + plural(p.Left, "capítulo", "capítulos")
+		row.Meta = "Te quedan " + fmtes.Plural(p.Left, "capítulo", "capítulos")
 		if p.Left == 1 {
 			row.Meta = "Es el último que ha salido"
 		}
@@ -347,7 +323,7 @@ func nextOf(sv showView, today time.Time) nextRow {
 }
 
 func (w *web) nowData(v *view, busy []item) pageData {
-	d := pageData{Tab: "ahora"}
+	d := pageData{Page: ui.Page{Tab: "ahora"}}
 	var next []showView
 	for _, sv := range v.shows {
 		if sv.State != stateWatching {
@@ -398,14 +374,14 @@ func (w *web) nowData(v *view, busy []item) pageData {
 func (w *web) nowPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "ahora", err)
+		w.Fail(rw, r, "ahora", err)
 		return
 	}
 	var busy []item
 	for _, k := range []string{kindFilm, kindGame} {
 		list, err := w.svc.store.items(r.Context(), who.User, k)
 		if err != nil {
-			w.fail(rw, "ahora", err)
+			w.Fail(rw, r, "ahora", err)
 			return
 		}
 		for _, it := range list {
@@ -415,7 +391,6 @@ func (w *web) nowPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		}
 	}
 	d := w.nowData(v, busy)
-	d.Name = who.Name
 	d.Empty = len(v.shows) == 0 && len(busy) == 0
 	w.render(rw, r, "ahora.html", d)
 }
@@ -429,7 +404,7 @@ func showRowOf(sv showView, today time.Time) showRow {
 	case p.Total == 0:
 		row.Progress = "Aún sin capítulos"
 	case p.Watched == 0:
-		row.Progress = plural(p.Aired, "capítulo emitido", "capítulos emitidos")
+		row.Progress = fmtes.Plural(p.Aired, "capítulo emitido", "capítulos emitidos")
 	default:
 		row.Progress = strconv.Itoa(p.Watched) + " de " + strconv.Itoa(p.Aired) + " vistos"
 	}
@@ -458,17 +433,17 @@ func groupShows(v *view) []showGroup {
 	return out
 }
 
-func (w *web) showsData(who app.Identity, v *view) pageData {
-	return pageData{Name: who.Name, Tab: "series", Title: "Series", Groups: groupShows(v), Source: w.sourceNote()}
+func (w *web) showsData(v *view) pageData {
+	return pageData{Page: ui.Page{Tab: "series", Title: "Series"}, Groups: groupShows(v), Source: w.sourceNote()}
 }
 
 func (w *web) showsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "series", err)
+		w.Fail(rw, r, "series", err)
 		return
 	}
-	w.render(rw, r, "series.html", w.showsData(who, v))
+	w.render(rw, r, "series.html", w.showsData(v))
 }
 
 func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -477,19 +452,19 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "buscar", err)
+		w.Fail(rw, r, "buscar", err)
 		return
 	}
-	d := w.showsData(who, v)
-	d.Query, d.Searched = clip(r.PostForm.Get("q"), 80), true
+	d := w.showsData(v)
+	d.Query, d.Searched = textx.Clip(r.PostForm.Get("q"), 80), true
 	list, err := w.svc.search(r.Context(), d.Query)
 	switch {
-	case isInput(err):
-		d.Error, d.Searched = err.Error(), false
-	case errors.Is(err, errSourceWait), errors.Is(err, errSourceBad):
-		d.Error = "TVmaze no responde ahora; prueba más tarde."
+	case sourceDown(err):
+		d.Error = errDown
+	case app.IsBad(err):
+		d.Error, d.Searched = err, false
 	case err != nil:
-		w.fail(rw, "buscar", err)
+		w.Fail(rw, r, "buscar", err)
 		return
 	}
 	for _, f := range list {
@@ -503,6 +478,12 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	w.render(rw, r, "series.html", d)
 }
 
+const errDown = app.Bad("TVmaze no responde ahora; prueba más tarde.")
+
+func sourceDown(err error) bool {
+	return errors.Is(err, errSourceWait) || errors.Is(err, errSourceBad)
+}
+
 func (w *web) followPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	if !form(rw, r) {
 		return
@@ -511,25 +492,22 @@ func (w *web) followPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	state := r.PostForm.Get("estado")
 	f, existed, err := w.svc.followShow(r.Context(), who.User, tvID, state)
 	if err != nil {
-		msg := ""
 		switch {
-		case isInput(err):
-			msg = err.Error()
 		case errors.Is(err, errFull):
-			msg = "Has llegado al máximo de series."
-		case errors.Is(err, errSourceWait), errors.Is(err, errSourceBad):
-			msg = "TVmaze no responde ahora; prueba más tarde."
-		default:
-			w.fail(rw, "seguir", err)
+			err = app.Bad("Has llegado al máximo de series.")
+		case sourceDown(err):
+			err = errDown
+		case !app.IsBad(err):
+			w.Fail(rw, r, "seguir", err)
 			return
 		}
 		v, lerr := w.svc.load(r.Context(), who.User)
 		if lerr != nil {
-			w.fail(rw, "seguir", lerr)
+			w.Fail(rw, r, "seguir", lerr)
 			return
 		}
-		d := w.showsData(who, v)
-		d.Error = msg
+		d := w.showsData(v)
+		d.Error = err
 		w.render(rw, r, "series.html", d)
 		return
 	}
@@ -542,7 +520,7 @@ func (w *web) followPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 // ---- Ficha de una serie ----
 
-func (w *web) showPageData(who app.Identity, v *view, sv showView) pageData {
+func (w *web) showPageData(v *view, sv showView) pageData {
 	sh, p := sv.Show, sv.Prog
 	sp := &showPage{ID: sv.ID, Name: sh.Name, URL: sh.URL, Status: showStatus(sh.Status), Network: sh.Network, Genres: strings.Join(sh.Genres, ", "),
 		Language: sh.Language, Summary: sh.Summary, HasPoster: sv.HasPoster, State: sv.State, StateLabel: stateLabel(kindShow, sv.State),
@@ -571,7 +549,7 @@ func (w *web) showPageData(who app.Identity, v *view, sv showView) pageData {
 			sp.Upcoming += " (" + n + ")"
 		}
 	}
-	d := pageData{Name: who.Name, Tab: "series", Title: sh.Name, Show: sp, States: stateOptions(kindShow, sv.State), Ratings: ratingOptions(sv.Rating)}
+	d := pageData{Page: ui.Page{Tab: "series", Title: sh.Name}, Show: sp, States: stateOptions(kindShow, sv.State), Ratings: ratingOptions(sv.Rating)}
 	// Abierta: la temporada del siguiente por ver (o la última).
 	openSeason := 0
 	if p.Next != nil {
@@ -613,9 +591,9 @@ func (w *web) showPageData(who app.Identity, v *view, sv showView) pageData {
 			last = e.day()
 		}
 		if !first.IsZero() {
-			sr.Dates = shortDate(first, time.Time{})
+			sr.Dates = fmtes.ShortDate(first, time.Time{})
 			if !last.Equal(first) {
-				sr.Dates += " – " + shortDate(last, time.Time{})
+				sr.Dates += " – " + fmtes.ShortDate(last, time.Time{})
 			}
 		}
 	}
@@ -629,37 +607,36 @@ func label(name string) string {
 	return " «" + name + "»"
 }
 
-func (w *web) renderShow(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, msg string) {
+func (w *web) renderShow(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, problem error) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "ficha", err)
+		w.Fail(rw, r, "ficha", err)
 		return
 	}
 	sv, ok := v.show(id)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
-	d := w.showPageData(who, v, sv)
-	d.Error = msg
-	d.Confirm = r.URL.Query().Get("borrar") == "1"
+	d := w.showPageData(v, sv)
+	d.Error = problem
 	w.render(rw, r, "serie.html", d)
 }
 
 func (w *web) showPageGet(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
-	w.renderShow(rw, r, who, id, "")
+	w.renderShow(rw, r, who, id, nil)
 }
 
 func (w *web) showPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -667,12 +644,12 @@ func (w *web) showPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	rating, _ := strconv.Atoi(f.Get("valoracion"))
 	_, err := w.svc.setMeta(r.Context(), who.User, id, f.Get("estado"), rating, f.Get("nota"))
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
-	case isInput(err):
-		w.renderShow(rw, r, who, id, err.Error())
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
+	case app.IsBad(err):
+		w.renderShow(rw, r, who, id, err)
 	case err != nil:
-		w.fail(rw, "guardar serie", err)
+		w.Fail(rw, r, "guardar serie", err)
 	default:
 		back(rw, r, "/serie/"+idStr(id)+"?ok=guardado")
 	}
@@ -706,7 +683,7 @@ func (w *web) watchedPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -717,14 +694,14 @@ func (w *web) watchedPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	_, _, err := w.svc.markWatched(r.Context(), who.User, id, mode, epID, season, on)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 		return
-	case isInput(err):
-		w.renderShow(rw, r, who, id, err.Error())
+	case app.IsBad(err):
+		w.renderShow(rw, r, who, id, err)
 		return
 	case err != nil:
-		w.fail(rw, "marcar visto", err)
+		w.Fail(rw, r, "marcar visto", err)
 		return
 	}
 	okKey := "visto"
@@ -762,13 +739,13 @@ func (w *web) showDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
 		if _, err := w.svc.store.follow(r.Context(), who.User, id); err != nil {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		back(rw, r, "/serie/"+idStr(id)+"?borrar=1#borrar")
@@ -776,10 +753,10 @@ func (w *web) showDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	err := w.svc.unfollow(r.Context(), who.User, id)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "dejar de seguir", err)
+		w.Fail(rw, r, "dejar de seguir", err)
 	default:
 		back(rw, r, "/series?ok=borrada")
 	}
@@ -790,15 +767,15 @@ func (w *web) showDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 func (w *web) posterGet(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	img, err := w.svc.store.poster(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	} else if err != nil {
-		w.fail(rw, "cartel", err)
+		w.Fail(rw, r, "cartel", err)
 		return
 	}
 	rw.Header().Set("Content-Type", "image/jpeg")
@@ -816,8 +793,8 @@ func itemRowOf(it item, today time.Time) itemRow {
 	if it.Year > 0 {
 		row.Year = strconv.Itoa(it.Year)
 	}
-	if d, err := parseDay(it.Day); err == nil && it.Day != "" {
-		row.Day = shortDate(d, today)
+	if d, err := fmtes.ParseDay(it.Day); err == nil && it.Day != "" {
+		row.Day = fmtes.ShortDate(d, today)
 	}
 	var meta []string
 	for _, s := range []string{row.Platform, row.Day, row.Note} {
@@ -837,16 +814,16 @@ func (w *web) itemsData(r *http.Request, who app.Identity, kind string) (pageDat
 	if err != nil {
 		return pageData{}, err
 	}
-	return itemsPageData(who, kind, list, dayOf(w.svc.clock())), nil
+	return itemsPageData(kind, list, fmtes.Day(w.svc.now())), nil
 }
 
 // itemsPageData es la lista de pelis o juegos, por estados.
-func itemsPageData(who app.Identity, kind string, list []item, today time.Time) pageData {
+func itemsPageData(kind string, list []item, today time.Time) pageData {
 	title := "Pelis"
 	if kind == kindGame {
 		title = "Juegos"
 	}
-	d := pageData{Name: who.Name, Tab: kindPath(kind), Title: title, Kind: kind, Path: kindPath(kind), States: stateOptions(kind, statePending),
+	d := pageData{Page: ui.Page{Tab: kindPath(kind), Title: title}, Kind: kind, Path: kindPath(kind), States: stateOptions(kind, statePending),
 		Ratings: ratingOptions(0), Form: itemForm{State: statePending}}
 	sortItems(list)
 	for _, st := range states {
@@ -867,7 +844,7 @@ func (w *web) itemsPage(kind string) func(http.ResponseWriter, *http.Request, ap
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		d, err := w.itemsData(r, who, kind)
 		if err != nil {
-			w.fail(rw, "lista", err)
+			w.Fail(rw, r, "lista", err)
 			return
 		}
 		w.render(rw, r, "items.html", d)
@@ -883,7 +860,7 @@ func readItem(r *http.Request) (itemForm, itemInput, error) {
 	if fm.Year != "" {
 		y, err := strconv.Atoi(fm.Year)
 		if err != nil {
-			return fm, in, bad("El año va con cuatro cifras.")
+			return fm, in, app.Bad("El año va con cuatro cifras.")
 		}
 		in.Year = y
 	}
@@ -907,18 +884,18 @@ func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.
 				return
 			}
 		}
-		if !isInput(err) && !errors.Is(err, errFull) {
-			w.fail(rw, "apuntar", err)
+		if !app.IsBad(err) {
+			w.Fail(rw, r, "apuntar", err)
 			return
 		}
 		d, lerr := w.itemsData(r, who, kind)
 		if lerr != nil {
-			w.fail(rw, "apuntar", lerr)
+			w.Fail(rw, r, "apuntar", lerr)
 			return
 		}
-		d.Error = err.Error()
+		d.Error = err
 		if errors.Is(err, errFull) {
-			d.Error = "Has llegado al máximo."
+			d.Error = app.Bad("Has llegado al máximo.")
 		}
 		d.Form = fm
 		rating, _ := strconv.Atoi(fm.Rating)
@@ -927,15 +904,15 @@ func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.
 	}
 }
 
-func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, who app.Identity, kind string, it item, fm *itemForm, msg string) {
-	d := itemPageData(who, kind, it, fm)
-	d.Error, d.Confirm = msg, r.URL.Query().Get("borrar") == "1"
+func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, kind string, it item, fm *itemForm, problem error) {
+	d := itemPageData(kind, it, fm)
+	d.Error = problem
 	w.render(rw, r, "item.html", d)
 }
 
 // itemPageData es la ficha de una peli o un juego (con lo escrito, si hay
 // un error).
-func itemPageData(who app.Identity, kind string, it item, fm *itemForm) pageData {
+func itemPageData(kind string, it item, fm *itemForm) pageData {
 	if fm == nil {
 		fm = &itemForm{ID: it.ID, Title: it.Title, Platform: it.Platform, State: it.State, Day: it.Day, Note: it.Note, Talia: it.Origin == "asistente"}
 		if it.Year > 0 {
@@ -948,7 +925,7 @@ func itemPageData(who app.Identity, kind string, it item, fm *itemForm) pageData
 	if title == "" {
 		title = fm.Title
 	}
-	return pageData{Name: who.Name, Tab: kindPath(kind), Title: title, Kind: kind, Path: kindPath(kind), Form: *fm, Editing: true,
+	return pageData{Page: ui.Page{Tab: kindPath(kind), Title: title}, Kind: kind, Path: kindPath(kind), Form: *fm, Editing: true,
 		States: stateOptions(kind, fm.State), Ratings: ratingOptions(rating)}
 }
 
@@ -956,16 +933,16 @@ func itemPageData(who app.Identity, kind string, it item, fm *itemForm) pageData
 func (w *web) ownItem(rw http.ResponseWriter, r *http.Request, who app.Identity, kind string) (item, bool) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return item{}, false
 	}
 	it, err := w.svc.store.item(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) || (err == nil && it.Kind != kind) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) || (err == nil && it.Kind != kind) {
+		w.NotFound(rw, r)
 		return item{}, false
 	}
 	if err != nil {
-		w.fail(rw, "ficha", err)
+		w.Fail(rw, r, "ficha", err)
 		return item{}, false
 	}
 	return it, true
@@ -977,7 +954,7 @@ func (w *web) itemPage(kind string) func(http.ResponseWriter, *http.Request, app
 		if !ok {
 			return
 		}
-		w.renderItem(rw, r, who, kind, it, nil, "")
+		w.renderItem(rw, r, kind, it, nil, nil)
 	}
 }
 
@@ -995,16 +972,16 @@ func (w *web) itemPost(kind string) func(http.ResponseWriter, *http.Request, app
 				return
 			}
 		}
-		if errors.Is(err, errNotFound) {
-			notFound(rw)
+		if errors.Is(err, app.ErrNotFound) {
+			w.NotFound(rw, r)
 			return
 		}
-		if !isInput(err) {
-			w.fail(rw, "guardar", err)
+		if !app.IsBad(err) {
+			w.Fail(rw, r, "guardar", err)
 			return
 		}
 		fm.ID, fm.Talia = it.ID, it.Origin == "asistente"
-		w.renderItem(rw, r, who, kind, it, &fm, err.Error())
+		w.renderItem(rw, r, kind, it, &fm, err)
 	}
 }
 
@@ -1020,7 +997,7 @@ func (w *web) itemDelete(kind string) func(http.ResponseWriter, *http.Request, a
 			return
 		}
 		if err := w.svc.store.deleteItem(r.Context(), who.User, it.ID); err != nil {
-			w.fail(rw, "borrar", err)
+			w.Fail(rw, r, "borrar", err)
 			return
 		}
 		back(rw, r, "/"+kindPath(kind)+"?ok=borrado")
@@ -1033,9 +1010,9 @@ func (w *web) itemDelete(kind string) func(http.ResponseWriter, *http.Request, a
 // los da por entregados. No es un GET porque pedirlo los gasta: un enlace o
 // una imagen de otra página no deben poder hacerlo.
 func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.clock())
+	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.now())
 	if err != nil {
-		w.svc.log.Warn("avisos", "err", err)
+		w.svc.log.Warn("avisos", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}
@@ -1061,7 +1038,7 @@ func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
 	}
 	lines, err := w.svc.todayLines(r.Context(), in.User)
 	if err != nil {
-		w.svc.log.Warn("resumen de hoy", "err", err)
+		w.svc.log.Warn("resumen de hoy", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}

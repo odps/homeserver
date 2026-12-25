@@ -21,9 +21,9 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: store{env.DB, env.Box}, tv: newTVmaze(defaultURLs, false), log: env.Log, now: time.Now}
-	env.Go("estrenos y avisos", svc.run)
-	(&web{svc: svc}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	svc := newService(env, newTVmaze(defaultURLs), time.Now)
+	env.Go("estrenos y avisos", svc.tasks.Run)
+	addTools(env, svc)
+	_, err := newWeb(env, svc)
+	return err
 }

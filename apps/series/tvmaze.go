@@ -5,13 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html"
 	"image"
 	"image/jpeg"
 	_ "image/png" // algunos carteles vienen en PNG
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,9 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/netguard"
+	"homeserver/platform/textx"
 	"homeserver/platform/version"
 )
 
@@ -56,18 +57,20 @@ const (
 	maxSide   = 6000
 )
 
-var (
-	errSourceWait = errors.New("TVmaze no responde ahora; se volverá a intentar más tarde")
-	errSourceBad  = errors.New("TVmaze ha respondido algo que no se entiende")
-	errNoMatch    = errors.New("no se ha encontrado")
+const (
+	errSourceWait = app.Bad("TVmaze no responde ahora; se volverá a intentar más tarde")
+	errSourceBad  = app.Bad("TVmaze ha respondido algo que no se entiende")
+	errNoMatch    = app.Bad("no se ha encontrado")
 )
 
 type tvmaze struct {
-	urls      tvURLs
-	http      *http.Client
-	allowHTTP bool          // solo en los tests: servidores locales por HTTP
-	gap       time.Duration // pausa mínima entre peticiones (0 en los tests)
-	now       func() time.Time
+	urls   tvURLs
+	api    netguard.Options // de la API y de los carteles: cada uno, solo de su sitio
+	images netguard.Options
+	http   *http.Client
+	img    *http.Client
+	gap    time.Duration // pausa mínima entre peticiones (0 en los tests)
+	now    func() time.Time
 
 	mu     sync.Mutex
 	last   time.Time // última petición
@@ -79,55 +82,15 @@ type tvmaze struct {
 	slot sync.Mutex // de una en una, para respetar el límite
 }
 
-func newTVmaze(urls tvURLs, allowPrivate bool) *tvmaze {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	t := &tvmaze{urls: urls, allowHTTP: allowPrivate, gap: 600 * time.Millisecond, now: time.Now}
-	if !allowPrivate {
-		// Aunque un dominio permitido resolviera a una dirección interna, no
-		// se conecta a la red local ni al propio móvil.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error { return dialCheck(address) }
+// newTVmaze prepara el cliente. local, solo en los tests: los servidores de este equipo a
+// los que se puede conectar.
+func newTVmaze(urls tvURLs, local ...string) *tvmaze {
+	only := func(base string, limit int64) netguard.Options {
+		return netguard.Options{Hosts: []string{strings.TrimPrefix(base, "https://")}, MaxBody: limit, Local: local}
 	}
-	t.http = &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("demasiadas redirecciones")
-			}
-			if !t.allowed(req.URL) {
-				return errors.New("redirección a un sitio no permitido")
-			}
-			return nil
-		},
-	}
+	t := &tvmaze{urls: urls, api: only(urls.API, maxJSON), images: only(urls.Images, maxImage), gap: 600 * time.Millisecond, now: time.Now}
+	t.http, t.img = netguard.Client(t.api), netguard.Client(t.images)
 	return t
-}
-
-// dialCheck rechaza las direcciones de la red local, del propio móvil y de
-// Tailscale.
-func dialCheck(address string) error {
-	host, _, _ := net.SplitHostPort(address)
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-		return fmt.Errorf("dirección no permitida: %s", host)
-	}
-	return nil
-}
-
-// allowed dice si se puede pedir esa URL: solo HTTPS (HTTP en los tests) y
-// solo a la API o a los carteles.
-func (t *tvmaze) allowed(u *url.URL) bool {
-	return t.isHost(u, t.urls.API) || t.isHost(u, t.urls.Images)
-}
-
-func (t *tvmaze) isHost(u *url.URL, base string) bool {
-	b, err := url.Parse(base)
-	if err != nil || u.User != nil || u.Scheme != b.Scheme || !strings.EqualFold(u.Host, b.Host) {
-		return false
-	}
-	return u.Scheme == "https" || (t.allowHTTP && u.Scheme == "http")
 }
 
 // ready dice si se le puede pedir algo ahora.
@@ -189,15 +152,11 @@ func (t *tvmaze) wait(ctx context.Context) error {
 	return nil
 }
 
-// get hace una petición a TVmaze (o a sus carteles) y devuelve el cuerpo, con
-// límite de tamaño. Un 404 es «no existe» y no cuenta como fallo.
-func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]byte, string, error) {
+// get hace una petición a TVmaze (o a sus carteles) y devuelve el cuerpo. Un 404
+// es «no existe» y no cuenta como fallo.
+func (t *tvmaze) get(ctx context.Context, client *http.Client, raw, accept string) ([]byte, string, error) {
 	if !t.ready() {
 		return nil, "", errSourceWait
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !t.allowed(u) {
-		return nil, "", errors.New("sitio no permitido")
 	}
 	t.slot.Lock()
 	defer t.slot.Unlock()
@@ -214,7 +173,7 @@ func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]by
 	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", accept)
-	resp, err := t.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// ctx.Err() y no err: el de net/http lleva la URL, con lo que se
@@ -236,8 +195,8 @@ func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]by
 		t.fail("error "+strconv.Itoa(resp.StatusCode), false)
 		return nil, "", errSourceWait
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(b)) > limit {
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
 		t.fail("respuesta no válida", false)
 		return nil, "", errSourceBad
 	}
@@ -246,7 +205,7 @@ func (t *tvmaze) get(ctx context.Context, raw, accept string, limit int64) ([]by
 }
 
 func (t *tvmaze) getJSON(ctx context.Context, path string, v any) error {
-	b, _, err := t.get(ctx, t.urls.API+path, "application/json", maxJSON)
+	b, _, err := t.get(ctx, t.http, t.urls.API+path, "application/json")
 	if err != nil {
 		return err
 	}
@@ -362,22 +321,22 @@ var (
 // plainText quita el HTML de los resúmenes de TVmaze.
 func plainText(s string, n int) string {
 	s = reTag().ReplaceAllString(strings.ReplaceAll(s, "</p>", " "), "")
-	return clip(reSpace().ReplaceAllString(html.UnescapeString(s), " "), n)
+	return textx.Clip(reSpace().ReplaceAllString(html.UnescapeString(s), " "), n)
 }
 
 func channelName(sh tvShow) string {
 	switch {
 	case sh.Network != nil && sh.Network.Name != "":
-		return clip(sh.Network.Name, 60)
+		return textx.Clip(sh.Network.Name, 60)
 	case sh.WebChannel != nil && sh.WebChannel.Name != "":
-		return clip(sh.WebChannel.Name, 60)
+		return textx.Clip(sh.WebChannel.Name, 60)
 	}
 	return ""
 }
 
 func validDate(s string) string {
 	if reDate().MatchString(s) {
-		if _, err := parseDay(s); err == nil {
+		if _, err := fmtes.ParseDay(s); err == nil {
 			return s
 		}
 	}
@@ -398,12 +357,12 @@ func convert(sh tvShow) (showData, error) {
 	if sh.ID <= 0 || strings.TrimSpace(sh.Name) == "" {
 		return showData{}, errSourceBad
 	}
-	d := showData{TVmazeID: sh.ID, Name: clip(sh.Name, 120), URL: tvmazeLink(sh.URL), Status: clip(sh.Status, 30), Network: channelName(sh),
-		Language: clip(sh.Language, 30), Premiered: validDate(sh.Premiered), Ended: validDate(sh.Ended),
+	d := showData{TVmazeID: sh.ID, Name: textx.Clip(sh.Name, 120), URL: tvmazeLink(sh.URL), Status: textx.Clip(sh.Status, 30), Network: channelName(sh),
+		Language: textx.Clip(sh.Language, 30), Premiered: validDate(sh.Premiered), Ended: validDate(sh.Ended),
 		Summary: plainText(sh.Summary, 700), Updated: sh.Updated, Episodes: []episode{}}
 	for _, g := range sh.Genres {
 		if len(d.Genres) < 6 {
-			d.Genres = append(d.Genres, clip(g, 30))
+			d.Genres = append(d.Genres, textx.Clip(g, 30))
 		}
 	}
 	switch {
@@ -423,7 +382,7 @@ func convert(sh tvShow) (showData, error) {
 				continue
 			}
 			seen[e.ID] = true
-			ep := episode{ID: e.ID, Season: e.Season, Number: *e.Number, Name: clip(e.Name, 120), Date: validDate(e.Airdate)}
+			ep := episode{ID: e.ID, Season: e.Season, Number: *e.Number, Name: textx.Clip(e.Name, 120), Date: validDate(e.Airdate)}
 			if e.Runtime != nil && *e.Runtime > 0 {
 				ep.Runtime = *e.Runtime
 			}
@@ -461,14 +420,14 @@ func (t *tvmaze) search(ctx context.Context, q string) ([]found, error) {
 		if sh.ID <= 0 || strings.TrimSpace(sh.Name) == "" {
 			continue
 		}
-		f := found{TVmazeID: sh.ID, Name: clip(sh.Name, 120), Status: clip(sh.Status, 30), Network: channelName(sh), Language: clip(sh.Language, 30),
+		f := found{TVmazeID: sh.ID, Name: textx.Clip(sh.Name, 120), Status: textx.Clip(sh.Status, 30), Network: channelName(sh), Language: textx.Clip(sh.Language, 30),
 			HasPoster: sh.Image != nil && sh.Image.Medium != ""}
 		if p := validDate(sh.Premiered); p != "" {
 			f.Year = p[:4]
 		}
 		for _, g := range sh.Genres {
 			if len(f.Genres) < 3 {
-				f.Genres = append(f.Genres, clip(g, 30))
+				f.Genres = append(f.Genres, textx.Clip(g, 30))
 			}
 		}
 		out = append(out, f)
@@ -512,10 +471,10 @@ func (t *tvmaze) updates(ctx context.Context, since string) (map[int64]int64, er
 // tal cual llegan.
 func (t *tvmaze) poster(ctx context.Context, raw string) ([]byte, error) {
 	u, err := url.Parse(raw)
-	if err != nil || !t.isHost(u, t.urls.Images) {
+	if err != nil || t.images.Check(u) != nil {
 		return nil, errors.New("cartel no permitido")
 	}
-	b, ctype, err := t.get(ctx, raw, "image/jpeg, image/png", maxImage)
+	b, ctype, err := t.get(ctx, t.img, raw, "image/jpeg, image/png")
 	if err != nil {
 		return nil, err
 	}

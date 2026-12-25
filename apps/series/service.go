@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/jobs"
+	"homeserver/platform/textx"
 )
 
 type service struct {
@@ -19,37 +22,32 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	mu       sync.Mutex
-	cache    map[int64]cachedShow // series ya descifradas, por id
-	dailyOn  time.Time            // día de la última puesta al día
-	noticeAt time.Time            // próxima revisión de avisos
-	kickOnce sync.Once
-	kickC    chan struct{}
+	tasks            *jobs.Loop
+	refresh, notices *jobs.Job
+
+	mu    sync.Mutex
+	cache map[int64]cachedShow // series ya descifradas, por id
+}
+
+func newService(env *app.Env, tv *tvmaze, now func() time.Time) *service {
+	s := &service{store: store{env.DB, env.Box}, tv: tv, log: env.Log, now: now}
+	// La puesta al día, desde las 6:00; los avisos, desde las 9:00 (o a la hora del
+	// capítulo) y con lo que traiga la puesta al día.
+	s.refresh = &jobs.Job{Name: "puesta al día", Do: s.daily, From: 6 * time.Hour, Timeout: 20 * time.Minute}
+	s.notices = &jobs.Job{Name: "avisos", Do: func(ctx context.Context) error {
+		n, err := s.checkNotices(ctx)
+		if n > 0 {
+			s.log.Info("series: avisos", "avisos", n)
+		}
+		return err
+	}, From: noticeHour, Retry: noticeDelay}
+	s.tasks = jobs.New(env.Log, now, s.refresh, s.notices)
+	return s
 }
 
 type cachedShow struct {
 	ver int64     // versión de la fila
 	d   *showData // solo lectura: la comparten todas las peticiones
-}
-
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
-}
-
-// inputError es un error de lo que ha escrito la persona: se le puede
-// enseñar tal cual. Los demás errores no salen de la app.
-type inputError struct{ msg string }
-
-func (e inputError) Error() string { return e.msg }
-
-func bad(msg string) error { return inputError{msg} }
-
-func isInput(err error) bool {
-	var ie inputError
-	return errors.As(err, &ie)
 }
 
 // ---- Series descifradas, con caché ----
@@ -120,8 +118,8 @@ type view struct {
 }
 
 func (s *service) load(ctx context.Context, owner string) (*view, error) {
-	now := s.clock()
-	v := &view{now: now, today: dayOf(now)}
+	now := s.now()
+	v := &view{now: now, today: fmtes.Day(now)}
 	follows, err := s.store.follows(ctx, owner)
 	if err != nil {
 		return nil, err
@@ -202,9 +200,9 @@ func (v *view) week(from, to time.Time) []airing {
 // ---- Buscar y seguir ----
 
 func (s *service) search(ctx context.Context, q string) ([]found, error) {
-	q = clip(q, 80)
+	q = textx.Clip(q, 80)
 	if q == "" {
-		return nil, bad("Escribe el nombre de la serie.")
+		return nil, app.Bad("Escribe el nombre de la serie.")
 	}
 	return s.tv.search(ctx, q)
 }
@@ -216,12 +214,12 @@ const freshFor = 12 * time.Hour
 func (s *service) fetchShow(ctx context.Context, tvmazeID int64) (int64, *showData, error) {
 	d, err := s.tv.show(ctx, tvmazeID)
 	if errors.Is(err, errNoMatch) {
-		return 0, nil, bad("TVmaze no tiene esa serie.")
+		return 0, nil, app.Bad("TVmaze no tiene esa serie.")
 	}
 	if err != nil {
 		return 0, nil, err
 	}
-	id, err := s.store.saveShow(ctx, d, s.clock())
+	id, err := s.store.saveShow(ctx, d, s.now())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -243,8 +241,8 @@ func (s *service) fetchPoster(ctx context.Context, showID int64, d *showData) {
 	if err != nil {
 		return
 	}
-	if err := s.store.setPoster(ctx, showID, d.Image, img, s.clock()); err != nil {
-		s.log.Warn("series: guardar cartel", "err", err)
+	if err := s.store.setPoster(ctx, showID, d.Image, img, s.now()); err != nil {
+		s.log.Warn("series: guardar cartel", "err", app.Cause(err))
 	}
 }
 
@@ -253,16 +251,16 @@ func (s *service) fetchPoster(ctx context.Context, showID int64, d *showData) {
 // pone el estado, si se da).
 func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, state string) (follow, bool, error) {
 	if tvmazeID <= 0 || tvmazeID > 1e9 {
-		return follow{}, false, bad("Esa serie no es válida.")
+		return follow{}, false, app.Bad("Esa serie no es válida.")
 	}
 	if state != "" && !validState(state) {
-		return follow{}, false, bad("Ese estado no es válido.")
+		return follow{}, false, app.Bad("Ese estado no es válido.")
 	}
-	now := s.clock()
+	now := s.now()
 	id, checked, err := s.store.showByTVmaze(ctx, tvmazeID)
 	var d *showData
 	switch {
-	case errors.Is(err, errNotFound) || (err == nil && now.Sub(checked) > freshFor):
+	case errors.Is(err, app.ErrNotFound) || (err == nil && now.Sub(checked) > freshFor):
 		id, d, err = s.fetchShow(ctx, tvmazeID)
 		if err != nil {
 			return follow{}, false, err
@@ -275,7 +273,7 @@ func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, 
 			return follow{}, false, err
 		}
 		if d = got[id]; d == nil {
-			return follow{}, false, errNotFound
+			return follow{}, false, app.ErrNotFound
 		}
 	}
 	fd := followData{State: state}
@@ -284,7 +282,7 @@ func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, 
 	}
 	// Lo que ya se sabe al seguirla no se avisa: la vuelta ya anunciada y lo
 	// que ha salido hoy antes de seguirla.
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	for _, e := range d.Episodes {
 		if e.premiere() && e.Season > 1 && e.day().After(today) {
 			fd.Announced = append(fd.Announced, e.Season)
@@ -293,7 +291,7 @@ func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, 
 			fd.Notified = append(fd.Notified, e.ID)
 		}
 	}
-	defer s.kick()
+	defer s.notices.Soon(noticeDelay)
 	f, existed, err := s.store.addFollow(ctx, owner, id, fd)
 	if err != nil || !existed || state == "" || f.State == state {
 		return f, existed, err
@@ -333,17 +331,17 @@ func (s *service) markWatched(ctx context.Context, owner string, id int64, mode 
 	}
 	d := got[f.ShowID]
 	if d == nil {
-		return f, 0, errNotFound
+		return f, 0, app.ErrNotFound
 	}
-	now := s.clock()
+	now := s.now()
 	n := 0
-	defer s.kick()
+	defer s.notices.Soon(noticeDelay)
 	f, err = s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
 		w := setOf(f.Watched)
 		var ok bool
 		n, ok = mark(d, w, mode, epID, season, on, now)
 		if !ok {
-			return false, bad("Ese capítulo no es de esta serie.")
+			return false, app.Bad("Ese capítulo no es de esta serie.")
 		}
 		if n == 0 {
 			return false, nil
@@ -360,14 +358,14 @@ func (s *service) markWatched(ctx context.Context, owner string, id int64, mode 
 // setMeta guarda el estado, la valoración y la nota de una serie.
 func (s *service) setMeta(ctx context.Context, owner string, id int64, state string, rating int, note string) (follow, error) {
 	if !validState(state) {
-		return follow{}, bad("Ese estado no es válido.")
+		return follow{}, app.Bad("Ese estado no es válido.")
 	}
 	if rating < 0 || rating > 5 {
-		return follow{}, bad("La valoración va de 1 a 5.")
+		return follow{}, app.Bad("La valoración va de 1 a 5.")
 	}
-	defer s.kick()
+	defer s.notices.Soon(noticeDelay)
 	return s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
-		f.State, f.Rating, f.Note = state, rating, clip(note, 300)
+		f.State, f.Rating, f.Note = state, rating, textx.Clip(note, 300)
 		return true, nil
 	})
 }
@@ -384,36 +382,36 @@ func validKind(k string) bool { return k == kindFilm || k == kindGame }
 
 // buildItem valida una peli o un juego.
 func (s *service) buildItem(in itemInput) (itemData, error) {
-	today := dayOf(s.clock())
-	d := itemData{Title: clip(in.Title, 120), Year: in.Year, Platform: clip(in.Platform, 40), State: in.State, Rating: in.Rating,
-		Note: clip(in.Note, 300), Source: "manual", Origin: in.Origin}
+	today := fmtes.Day(s.now())
+	d := itemData{Title: textx.Clip(in.Title, 120), Year: in.Year, Platform: textx.Clip(in.Platform, 40), State: in.State, Rating: in.Rating,
+		Note: textx.Clip(in.Note, 300), Source: "manual", Origin: in.Origin}
 	switch {
 	case d.Title == "":
-		return d, bad("Falta el título.")
+		return d, app.Bad("Falta el título.")
 	case d.Year != 0 && (d.Year < 1870 || d.Year > today.Year()+5):
-		return d, bad("Ese año no es válido.")
+		return d, app.Bad("Ese año no es válido.")
 	case d.Rating < 0 || d.Rating > 5:
-		return d, bad("La valoración va de 1 a 5.")
+		return d, app.Bad("La valoración va de 1 a 5.")
 	}
 	if d.State == "" {
 		d.State = statePending
 	}
 	if !validState(d.State) {
-		return d, bad("Ese estado no es válido.")
+		return d, app.Bad("Ese estado no es válido.")
 	}
 	if t := strings.TrimSpace(in.Day); t != "" {
-		day, err := parseDay(t)
+		day, err := fmtes.ParseDay(t)
 		switch {
 		case err != nil:
-			return d, bad("La fecha va como 2026-11-09.")
+			return d, app.Bad("La fecha va como 2026-11-09.")
 		case day.After(today):
-			return d, bad("La fecha no puede ser futura.")
+			return d, app.Bad("La fecha no puede ser futura.")
 		case day.Year() < 1900:
-			return d, bad("Esa fecha es demasiado antigua.")
+			return d, app.Bad("Esa fecha es demasiado antigua.")
 		}
-		d.Day = isoDay(day)
+		d.Day = fmtes.ISODay(day)
 	} else if d.State == stateDone {
-		d.Day = isoDay(today)
+		d.Day = fmtes.ISODay(today)
 	}
 	return d, nil
 }
@@ -422,7 +420,7 @@ func (s *service) buildItem(in itemInput) (itemData, error) {
 // da, año), lo pone al día con lo que venga.
 func (s *service) addItem(ctx context.Context, owner, kind string, in itemInput, merge bool) (item, bool, error) {
 	if !validKind(kind) {
-		return item{}, false, bad("Tipo no válido.")
+		return item{}, false, app.Bad("Tipo no válido.")
 	}
 	d, err := s.buildItem(in)
 	if err != nil {
@@ -462,7 +460,7 @@ func (s *service) addItem(ctx context.Context, owner, kind string, in itemInput,
 		}
 	}
 	id, err := s.store.addItem(ctx, owner, kind, d)
-	return item{ID: id, Kind: kind, Created: s.clock(), itemData: d}, false, err
+	return item{ID: id, Kind: kind, Created: s.now(), itemData: d}, false, err
 }
 
 func (s *service) updateItem(ctx context.Context, owner string, id int64, in itemInput) (item, error) {
@@ -544,113 +542,32 @@ func premiereNote(e episode) string {
 // ---- Tarea de fondo ----
 
 const (
-	refreshHour  = 6                  // la puesta al día diaria, desde las 6:00
-	noticeHour   = 9                  // los avisos de capítulos, desde las 9:00 (o a su hora)
+	noticeHour   = 9 * time.Hour      // los avisos de capítulos, desde las 9:00 (o a su hora)
 	noticeDelay  = 5 * time.Minute    // tras cambiar algo de una serie, o si algo falla
 	recheckAfter = 6 * 24 * time.Hour // aunque TVmaze no diga que ha cambiado
 	keepNotified = 200
 )
 
-// kick adelanta la revisión de los avisos: ha cambiado lo que alguien sigue.
-func (s *service) kick() {
-	s.mu.Lock()
-	if at := s.clock().Add(noticeDelay); at.Before(s.noticeAt) {
-		s.noticeAt = at
+// daily es la puesta al día. Si TVmaze no responde, se sigue cuando se le pueda volver a
+// pedir.
+func (s *service) daily(ctx context.Context) error {
+	err := s.updateShows(ctx)
+	s.notices.Soon(0) // puede haber fechas nuevas
+	if errors.Is(err, errSourceWait) {
+		at := s.now().Add(time.Minute)
+		if until := s.tv.waitUntil(); until.After(at) {
+			at = until
+		}
+		s.refresh.At(at)
+		return nil
 	}
-	s.mu.Unlock()
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	select {
-	case s.kickC <- struct{}{}:
-	default:
-	}
+	return err
 }
 
-// run pone al día las series una vez al día y prepara los avisos a la hora de
-// cada capítulo.
-func (s *service) run(ctx context.Context) {
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	// Arranca otra vez si entra en pánico (Env.Go): que repita la revisión de avisos a
-	// medias en vez de esperar. La puesta al día solo se apunta cuando ha acabado.
-	s.mu.Lock()
-	s.noticeAt = time.Time{}
-	s.mu.Unlock()
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
-		s.round(rctx)
-		cancel()
-		now := s.clock()
-		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wait.C:
-		case <-s.kickC:
-			wait.Stop()
-		}
-	}
-}
-
-// madridHour es una hora en punto de un día en Madrid.
-func madridHour(day time.Time, h int) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, madrid)
-}
-
-// nextRound es cuándo toca la siguiente pasada: la puesta al día o los avisos.
-func (s *service) nextRound(now time.Time) time.Time {
-	until := s.tv.waitUntil()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	today := dayOf(now)
-	next := madridHour(today.AddDate(0, 0, 1), refreshHour)
-	if !today.Equal(s.dailyOn) {
-		next = madridHour(today, refreshHour)
-		if until.After(next) {
-			next = until
-		}
-	}
-	if s.noticeAt.Before(next) {
-		next = s.noticeAt
-	}
-	return next
-}
-
-// round es una pasada: la puesta al día (si toca) y los avisos.
-func (s *service) round(ctx context.Context) {
-	now := s.clock()
-	s.mu.Lock()
-	daily := !dayOf(now).Equal(s.dailyOn) && now.In(madrid).Hour() >= refreshHour
-	s.mu.Unlock()
-	if daily && s.tv.ready() {
-		err := s.refresh(ctx)
-		if err == nil || !errors.Is(err, errSourceWait) {
-			s.mu.Lock()
-			s.dailyOn = dayOf(now)
-			s.mu.Unlock()
-		}
-		if err != nil && !errors.Is(err, errSourceWait) {
-			s.log.Warn("series: puesta al día", "err", err)
-		}
-		s.mu.Lock()
-		s.noticeAt = time.Time{} // puede haber fechas nuevas
-		s.mu.Unlock()
-	}
-	s.mu.Lock()
-	notices := !now.Before(s.noticeAt)
-	s.mu.Unlock()
-	if notices {
-		if n, err := s.checkNotices(ctx); err != nil {
-			s.log.Warn("series: avisos", "err", err)
-		} else if n > 0 {
-			s.log.Info("series: avisos", "avisos", n)
-		}
-	}
-}
-
-// refresh vuelve a pedir a TVmaze las series seguidas que han cambiado (según
+// updateShows vuelve a pedir a TVmaze las series seguidas que han cambiado (según
 // /updates/shows) o que llevan días sin mirarse, completa los carteles que
 // falten y borra las que ya no sigue nadie.
-func (s *service) refresh(ctx context.Context) error {
+func (s *service) updateShows(ctx context.Context) error {
 	gone, err := s.store.gcShows(ctx)
 	if err != nil {
 		return err
@@ -673,7 +590,7 @@ func (s *service) refresh(ctx context.Context) error {
 	if errors.Is(uerr, errSourceWait) {
 		return uerr
 	}
-	now := s.clock()
+	now := s.now()
 	for _, id := range ids {
 		d, st := data[id], stamps[id]
 		if d == nil {
@@ -710,34 +627,13 @@ func (s *service) refresh(ctx context.Context) error {
 // checkNotices prepara los avisos de todas las personas: el capítulo de hoy
 // de cada serie seguida (una vez, a partir de las 9:00 o a su hora si es más
 // tarde) y la vuelta de una serie cuando se anuncia la fecha de su nueva
-// temporada.
+// temporada. Al acabar dice cuándo sale el siguiente capítulo de hoy.
 func (s *service) checkNotices(ctx context.Context) (int, error) {
-	now := s.clock()
-	today := dayOf(now)
-	s.mu.Lock()
-	planned := now.Add(noticeDelay) // por si algo falla
-	s.noticeAt = planned
-	s.mu.Unlock()
-	next := madridHour(today.AddDate(0, 0, 1), noticeHour)
-	done := func() {
-		s.mu.Lock()
-		if s.noticeAt.Equal(planned) { // si no, ha habido un cambio mientras tanto
-			s.noticeAt = next
-		}
-		s.mu.Unlock()
-	}
-	if nine := madridHour(today, noticeHour); now.Before(nine) {
-		next = nine
-		done()
-		return 0, nil
-	}
+	now := s.now()
+	var next time.Time
 	all, err := s.store.allFollows(ctx)
 	if err != nil {
 		return 0, err
-	}
-	if len(all) == 0 {
-		done()
-		return 0, nil
 	}
 	ids := make([]int64, 0, len(all))
 	for _, f := range all {
@@ -753,7 +649,7 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 		if d == nil {
 			continue
 		}
-		if at := f.nextNotice(d, now); !at.IsZero() && at.Before(next) {
+		if at := f.nextNotice(d, now); !at.IsZero() && (next.IsZero() || at.Before(next)) {
 			next = at
 		}
 		// Casi siempre no hay nada: se mira sin bloquear la fila.
@@ -767,7 +663,7 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 			texts = dueNotices(f, d, now)
 			return len(texts) > 0, nil
 		})
-		if errors.Is(err, errNotFound) {
+		if errors.Is(err, app.ErrNotFound) {
 			continue // la ha dejado de seguir mientras tanto
 		}
 		if err != nil {
@@ -780,7 +676,7 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 			sent++
 		}
 	}
-	done()
+	s.notices.At(next)
 	return sent, nil
 }
 
@@ -792,7 +688,7 @@ func (f follow) nextNotice(d *showData, now time.Time) time.Time {
 	if f.State == stateAbandoned {
 		return next
 	}
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	notified, watched := setOf(f.Notified), setOf(f.Watched)
 	for _, e := range d.Episodes {
 		if !e.day().Equal(today) || notified[e.ID] || watched[e.ID] {
@@ -812,7 +708,7 @@ func dueNotices(f *follow, d *showData, now time.Time) []string {
 	if f.State == stateAbandoned {
 		return nil
 	}
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	var texts []string
 	notified, watched := setOf(f.Notified), setOf(f.Watched)
 	announced := map[int]bool{}
@@ -844,8 +740,7 @@ func dueNotices(f *follow, d *showData, now time.Time) []string {
 // noticeDue es cuándo se avisa de un capítulo: a las 9:00 de su día o a su
 // hora, si es más tarde.
 func noticeDue(e episode) time.Time {
-	d := e.day()
-	due := time.Date(d.Year(), d.Month(), d.Day(), noticeHour, 0, 0, 0, madrid)
+	due := jobs.Hour(e.day(), noticeHour)
 	if e.hasTime() && e.At.After(due) {
 		return e.At
 	}

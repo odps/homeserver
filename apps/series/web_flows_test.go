@@ -3,69 +3,32 @@ package series
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+
+	"homeserver/platform/apptest"
 )
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	tv  *fakeTV
-	c   *clock
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, f, c := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, tv: f, c: c, srv: srv}
-}
-
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
-// la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string, http.Header) {
+// la redirección, el cuerpo y las cabeceras.
+func (e *testApp) do(method, path, user string, form url.Values) (int, string, string, http.Header) {
 	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b), resp.Header
+	code, h, body := apptest.Do(e.t, method, e.url+path, user, form)
+	return code, h.Get("Location"), body, h
 }
 
-func (e *webEnv) get(path, user string) (int, string) {
+func (e *testApp) get(path, user string) (int, string) {
 	code, _, body, _ := e.do("GET", path, user, nil)
 	return code, body
 }
 
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
 	if form == nil {
 		form = url.Values{}
 	}
@@ -74,7 +37,7 @@ func (e *webEnv) post(path, user string, form url.Values) (int, string, string) 
 }
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
@@ -216,7 +179,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// La pasarela recoge los avisos (una vez); la Agenda, las líneas de hoy.
-	e.c.set(at(9, 10))
+	e.c.Set(at(9, 10))
 	if n, err := e.svc.checkNotices(context.Background()); err != nil || n != 1 {
 		t.Fatalf("avisos: %d %v", n, err)
 	}

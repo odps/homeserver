@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
@@ -15,9 +16,9 @@ import (
 // instante convertido; sin ella, la fecha que da TVmaze.
 func (e episode) day() time.Time {
 	if e.hasTime() {
-		return dayOf(e.At)
+		return fmtes.Day(e.At)
 	}
-	if d, err := parseDay(e.Date); err == nil && e.Date != "" {
+	if d, err := fmtes.ParseDay(e.Date); err == nil && e.Date != "" {
 		return d
 	}
 	return time.Time{}
@@ -31,7 +32,7 @@ func (e episode) aired(now time.Time) bool {
 		return !e.At.After(now)
 	}
 	d := e.day()
-	return !d.IsZero() && !d.After(dayOf(now))
+	return !d.IsZero() && !d.After(fmtes.Day(now))
 }
 
 // premiere dice si abre temporada.

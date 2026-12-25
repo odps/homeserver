@@ -2,13 +2,10 @@ package series
 
 import (
 	"bytes"
-	"context"
-	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,40 +14,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): tres series
 // inventadas con el formato real de TVmaze (testdata/). Nunca se llama a la
 // red real.
 
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) set(t time.Time) {
-	c.mu.Lock()
-	c.t = t
-	c.mu.Unlock()
-}
-
 // El lunes 9 de noviembre de 2026 a las 8:30 en Madrid.
 func testNow() time.Time { return time.Date(2026, 11, 9, 8, 30, 0, 0, madrid) }
 
 func at(h, m int) time.Time { return time.Date(2026, 11, 9, h, m, 0, 0, madrid) }
-
-func day(s string) time.Time {
-	d, err := parseDay(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
 
 // fakeTV hace de TVmaze (API y carteles).
 type fakeTV struct {
@@ -166,38 +141,38 @@ func (f *fakeTV) serve(w http.ResponseWriter, r *http.Request) {
 
 func testURLs(f *fakeTV) tvURLs { return tvURLs{API: f.URL, Images: f.URL} }
 
-func newTestTV(f *fakeTV, c *clock) *tvmaze {
-	tv := newTVmaze(testURLs(f), true)
-	tv.gap, tv.now = 0, c.now
+func newTestTV(f *fakeTV, c *apptest.Clock) *tvmaze {
+	tv := newTVmaze(testURLs(f), f.Listener.Addr().String())
+	tv.gap, tv.now = 0, c.Now
 	return tv
 }
 
-// newTestService da un servicio con base de datos de pruebas y TVmaze falso.
-func newTestService(t *testing.T) (*service, *fakeTV, *clock) {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	f := newFakeTV(t)
-	return &service{store: store{pool, box}, tv: newTestTV(f, c), log: slog.New(slog.DiscardHandler), now: c.now}, f, c
+// testApp es la app montada con la base de datos de pruebas, un TVmaze falso y un reloj
+// parado en testNow.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	tv   *fakeTV
+	c    *apptest.Clock
+	url  string
 }
 
-// noPlain falla si algún texto aparece en claro en la tabla: tal cual (en
-// columnas de texto) o dentro de un bytea (que se vuelca en hexadecimal).
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c, f := apptest.NewClock(testNow()), newFakeTV(t)
+	svc := newService(env, newTestTV(f, c), c.Now)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	low := strings.ToLower(dump)
-	for _, s := range texts {
-		// Lo que solo tiene cifras hexadecimales saldría por azar en los
-		// volcados de bytea: de eso solo se busca su forma en hexadecimal.
-		plain := strings.Trim(strings.ToLower(s), "0123456789abcdef") != "" && strings.Contains(low, strings.ToLower(s))
-		if plain || strings.Contains(low, hex.EncodeToString([]byte(s))) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
+	return &testApp{t, env, logs, svc, f, c, apptest.Serve(t, env)}
+}
+
+func newTestService(t *testing.T) (*service, *fakeTV, *apptest.Clock) {
+	t.Helper()
+	e := newTestApp(t)
+	return e.svc, e.tv, e.c
 }

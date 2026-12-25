@@ -11,13 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("has llegado al máximo")
-)
+const errFull = app.Bad("has llegado al máximo")
 
 const (
 	maxFollows = 300
@@ -74,7 +72,7 @@ func (s store) showByTVmaze(ctx context.Context, tvmazeID int64) (int64, time.Ti
 	var at time.Time
 	err := s.db.QueryRow(ctx, `SELECT id, checked_at FROM shows WHERE key_token = $1`, s.showToken(tvmazeID)).Scan(&id, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, at, errNotFound
+		return 0, at, app.ErrNotFound
 	}
 	return id, at, err
 }
@@ -152,7 +150,7 @@ func (s store) poster(ctx context.Context, owner string, followID int64) ([]byte
 	err := s.db.QueryRow(ctx, `SELECT p.show_id, p.sealed FROM posters p JOIN follows f ON f.show_id = p.show_id
 		WHERE f.owner = $1 AND f.id = $2`, owner, followID).Scan(&showID, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errNotFound
+		return nil, app.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -205,7 +203,7 @@ func (s store) follow(ctx context.Context, owner string, id int64) (follow, erro
 		return follow{}, err
 	}
 	if len(list) == 0 {
-		return follow{}, errNotFound
+		return follow{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -263,7 +261,7 @@ func (s store) updateFollow(ctx context.Context, owner string, id int64, fn func
 			return err
 		}
 		if len(list) == 0 {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		out = list[0]
 		save, err := fn(&out)
@@ -287,7 +285,7 @@ func (s store) deleteFollow(ctx context.Context, owner string, id int64) error {
 		var showID int64
 		err := tx.QueryRow(ctx, `DELETE FROM follows WHERE owner = $1 AND id = $2 RETURNING show_id`, owner, id).Scan(&showID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		if err != nil {
 			return err
@@ -346,7 +344,7 @@ func (s store) item(ctx context.Context, owner string, id int64) (item, error) {
 		return item{}, err
 	}
 	if len(list) == 0 {
-		return item{}, errNotFound
+		return item{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -377,7 +375,7 @@ func (s store) updateItem(ctx context.Context, owner string, it item) error {
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE items SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, it.ID, sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -385,7 +383,7 @@ func (s store) updateItem(ctx context.Context, owner string, it item) error {
 func (s store) deleteItem(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM items WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
