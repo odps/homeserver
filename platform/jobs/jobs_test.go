@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/hora"
 )
@@ -130,6 +133,17 @@ func TestRetry(t *testing.T) {
 }
 
 // Si se le acaba el tiempo no está hecho, aunque no devuelva el error.
+// Un error de la base de datos lleva dentro el valor que no le ha gustado.
+func TestErrorWithoutData(t *testing.T) {
+	r := newRig("2026-11-03 10:00")
+	New(r.logger(), r.now, &Job{Name: "avisos", Do: func(context.Context) error {
+		return errors.Join(fmt.Errorf("avisos: %w", &pgconn.PgError{Code: "22P02", Message: `invalid input: "Farmacia"`}))
+	}}).Pass(t.Context())
+	if out := r.log.String(); !strings.Contains(out, "avisos: SQLSTATE 22P02") || strings.Contains(out, "Farmacia") {
+		t.Errorf("registro: %s", out)
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	r := newRig("2026-11-03 10:00")
 	j := &Job{Name: "lenta", Timeout: time.Millisecond, Retry: time.Minute, Do: func(ctx context.Context) error { <-ctx.Done(); return nil }}

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"homeserver/platform/app"
 	"homeserver/platform/hora"
 )
 
@@ -39,8 +40,8 @@ const (
 // Job es un trabajo que se repite. Se usa en un solo Loop.
 type Job struct {
 	Name string // para el registro
-	// Do hace el trabajo. Su error se registra: que no lleve datos de nadie ni
-	// direcciones (netguard.Reason).
+	// Do hace el trabajo. Su error se registra, sin los valores que app.Cause sabe
+	// quitar: que no lleve otros datos de nadie ni direcciones (netguard.Reason).
 	Do func(context.Context) error
 	// Every es cada cuánto. 0: una vez al día.
 	Every time.Duration
@@ -165,7 +166,7 @@ func (l *Loop) do(ctx context.Context, j *Job) {
 	}
 	// Si se le ha acabado el tiempo, no está hecho aunque diga que sí.
 	if err = errors.Join(err, jctx.Err()); err != nil {
-		l.log.Warn("tarea: no ha salido bien, se repetirá", "tarea", j.Name, "err", err)
+		l.log.Warn("tarea: no ha salido bien, se repetirá", "tarea", j.Name, "err", app.Cause(err))
 	}
 
 	l.mu.Lock()
