@@ -7,9 +7,3 @@
 # usa; nada de eso lo elige un visitante. Revisada el 24-12-2026. Ninguna versión de
 # Tailscale la arregla todavía (hasta v1.106.8): quitarla cuando suba x/net a 0.64.0.
 GO-2026-7051
-
-# klauspost/compress: panic con ciertos datos zstd. Tailscale lo usa con lo que
-# manda su servidor de control y al comprimir su propio log, no con las peticiones
-# que llegan por Funnel; en el peor caso tailscaled muere y runit lo levanta.
-# Revisada el 24-12-2026. Arreglada en Tailscale v1.106.8: quitarla al actualizar.
-GO-2026-6865
