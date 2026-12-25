@@ -6,16 +6,16 @@ import (
 	"errors"
 	"html/template"
 	"io"
-	"io/fs"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
@@ -28,26 +28,12 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").Funcs(template.FuncMap{
-		"add": func(a, b int) int { return a + b },
-	}).ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 16 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /leer detrás de la pasarela
-	Name    string
-	Tab     string // pendientes, favoritos, archivo, ajustes
-	Title   string
-	Flash   string
-	Error   string
-	Size    string // tamaño de letra del lector: s, m, l, xl
+	ui.Page
+	Size string // tamaño de letra del lector: s, m, l, xl
 
 	// Listas
 	List     string
@@ -64,9 +50,8 @@ type pageData struct {
 	FormTags string
 
 	// Lector
-	Art     *artView
-	Confirm bool
-	Sizes   []option
+	Art   *artView
+	Sizes []option
 
 	// Ajustes
 	Prefs prefs
@@ -109,73 +94,75 @@ type artView struct {
 	Lang                     string // idioma del texto (para partir palabras)
 }
 
-type web struct{ svc *service }
-
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.listPage(listPending)))
-	mux.HandleFunc("GET /favoritos", w.user(w.listPage(listFavorite)))
-	mux.HandleFunc("GET /archivo", w.user(w.listPage(listArchive)))
-	mux.HandleFunc("POST /buscar", w.user(w.searchPost))
-	mux.HandleFunc("POST /guardar", w.user(w.savePost))
-	mux.HandleFunc("GET /articulo/{id}", w.user(w.articlePage))
-	mux.HandleFunc("POST /articulo/{id}/marcar", w.user(w.markPost))
-	mux.HandleFunc("POST /articulo/{id}/etiquetas", w.user(w.tagsPost))
-	mux.HandleFunc("POST /articulo/{id}/reintentar", w.user(w.retryPost))
-	mux.HandleFunc("POST /articulo/{id}/borrar", w.user(w.deletePost))
-	mux.HandleFunc("GET /ajustes", w.user(w.prefsPage))
-	mux.HandleFunc("POST /ajustes", w.user(w.prefsPost))
-	mux.HandleFunc("POST /tamano", w.user(w.sizePost))
-	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
-	mux.HandleFunc("POST /interno/hoy", w.internalToday)
+type web struct {
+	*httpx.Site
+	svc *service
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Leer después",
+		Accent: ui.Accent{Light: "#a0441f", Dark: "#f0a27f"},
+		Tabs: []ui.Tab{
+			{Key: "pendientes", Label: "Pendientes", Path: "/", Icon: `<path d="M6.5 4.5h11v15.5L12 16l-5.5 4z"/>`},
+			{Key: "favoritos", Label: "Favoritos", Path: "/favoritos", Icon: `<path d="M12 4.5l2.3 4.8 5.2.7-3.8 3.6.9 5.2L12 16.3l-4.6 2.5.9-5.2-3.8-3.6 5.2-.7z"/>`},
+			{Key: "archivo", Label: "Archivo", Path: "/archivo", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},
+			{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>`},
+		},
+		Foot: "Tus lecturas, cifradas en tu servidor. Solo se guarda el texto: sin anuncios, sin rastreadores.",
+		Web:  webFS,
+		Funcs: template.FuncMap{
+			"add": func(a, b int) int { return a + b },
+		},
+		Flashes: map[string]string{
+			"guardado":    "Guardado.",
+			"ya-estaba":   "Ya lo tenías guardado: está arriba del todo en pendientes si lo habías archivado.",
+			"sin-texto":   "Guardado, pero no se ha podido leer la página: lo tienes con su enlace y puedes reintentarlo.",
+			"leido":       "Marcado como leído.",
+			"no-leido":    "Marcado como no leído.",
+			"favorito":    "En favoritos.",
+			"no-favorito": "Quitado de favoritos.",
+			"archivado":   "Archivado.",
+			"devuelto":    "Ha vuelto a pendientes.",
+			"etiquetas":   "Etiquetas guardadas.",
+			"reintentado": "Descargado de nuevo.",
+			"sigue-mal":   "Sigue sin poder leerse.",
+			"borrado":     "Borrado.",
+			"ajustes":     "Ajustes guardados.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
 	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.listPage(listPending)))
+	w.HandleFunc("GET /favoritos", w.User(w.listPage(listFavorite)))
+	w.HandleFunc("GET /archivo", w.User(w.listPage(listArchive)))
+	w.HandleFunc("POST /buscar", w.User(w.searchPost))
+	w.HandleFunc("POST /guardar", w.User(w.savePost))
+	w.HandleFunc("GET /articulo/{id}", w.User(w.articlePage))
+	w.HandleFunc("POST /articulo/{id}/marcar", w.User(w.markPost))
+	w.HandleFunc("POST /articulo/{id}/etiquetas", w.User(w.tagsPost))
+	w.HandleFunc("POST /articulo/{id}/reintentar", w.User(w.retryPost))
+	w.HandleFunc("POST /articulo/{id}/borrar", w.User(w.deletePost))
+	w.HandleFunc("GET /ajustes", w.User(w.prefsPage))
+	w.HandleFunc("POST /ajustes", w.User(w.prefsPost))
+	w.HandleFunc("POST /tamano", w.User(w.sizePost))
+	w.HandleFunc("POST /api/avisos", w.User(w.notices))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	return w, nil
 }
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	w.renderCode(rw, r, name, d, http.StatusOK)
-}
-
-// renderCode es render con otro estado HTTP (422 si hay que corregir algo).
-func (w *web) renderCode(rw http.ResponseWriter, r *http.Request, name string, d pageData, code int) {
-	d.Version, d.Base = version.Version, base(r)
-	if d.Flash == "" {
-		d.Flash = flashes[r.URL.Query().Get("ok")]
-	}
 	if d.Size == "" {
 		d.Size = "m"
 	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Referrer-Policy", "same-origin")
-	rw.WriteHeader(code)
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	d.Class = "size-" + d.Size
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
 }
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("leer web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 func badRequest(rw http.ResponseWriter) {
 	http.Error(rw, "Petición no válida.", http.StatusBadRequest)
@@ -214,59 +201,24 @@ func backTo(volver string, id int64) string {
 	return "/"
 }
 
-var flashes = map[string]string{
-	"guardado":    "Guardado.",
-	"ya-estaba":   "Ya lo tenías guardado: está arriba del todo en pendientes si lo habías archivado.",
-	"sin-texto":   "Guardado, pero no se ha podido leer la página: lo tienes con su enlace y puedes reintentarlo.",
-	"leido":       "Marcado como leído.",
-	"no-leido":    "Marcado como no leído.",
-	"favorito":    "En favoritos.",
-	"no-favorito": "Quitado de favoritos.",
-	"archivado":   "Archivado.",
-	"devuelto":    "Ha vuelto a pendientes.",
-	"etiquetas":   "Etiquetas guardadas.",
-	"reintentado": "Descargado de nuevo.",
-	"sigue-mal":   "Sigue sin poder leerse.",
-	"borrado":     "Borrado.",
-	"ajustes":     "Ajustes guardados.",
-}
-
 // ---- Fechas ----
-
-var months = []string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"}
-
-func dateES(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return strconv.Itoa(t.Day()) + " " + months[t.Month()-1] + " " + strconv.Itoa(t.Year())
-}
 
 // savedES dice cuándo se guardó: hoy, ayer o la fecha.
 func savedES(t, now time.Time) string {
-	t = t.In(now.Location())
-	y1, m1, d1 := t.Date()
-	y2, m2, d2 := now.Date()
-	a := time.Date(y1, m1, d1, 0, 0, 0, 0, time.UTC)
-	b := time.Date(y2, m2, d2, 0, 0, 0, 0, time.UTC)
-	switch b.Sub(a) / (24 * time.Hour) {
-	case 0:
-		return "hoy"
-	case 1:
-		return "ayer"
+	d, today := fmtes.Day(t), fmtes.Day(now)
+	if n := fmtes.DaysBetween(today, d); n == 0 || n == -1 {
+		return fmtes.InDays(n)
 	}
-	if y1 == y2 {
-		return strconv.Itoa(d1) + " " + months[m1-1]
-	}
-	return dateES(t)
+	return fmtes.ShortDate(d, today)
 }
 
+// publishedES lleva siempre el año.
 func publishedES(iso string) string {
-	t, err := time.Parse("2006-01-02", iso)
+	d, err := fmtes.ParseDay(iso)
 	if err != nil {
 		return ""
 	}
-	return dateES(t)
+	return fmtes.ShortDate(d, time.Time{})
 }
 
 // ---- Listas ----
@@ -291,7 +243,7 @@ func (w *web) listData(r *http.Request, who app.Identity, list, query, tag strin
 	if list == listAll {
 		tab = ""
 	}
-	d := pageData{Name: who.Name, Tab: tab, List: list, Heading: headings[list], Query: query, Tag: tag,
+	d := pageData{Page: ui.Page{Tab: tab}, List: list, Heading: headings[list], Query: query, Tag: tag,
 		Searched: query != "" || tag != ""}
 	if list != listPending {
 		d.Title = d.Heading
@@ -318,30 +270,23 @@ func (w *web) listData(r *http.Request, who app.Identity, list, query, tag strin
 	}
 	switch {
 	case d.Searched:
-		d.Lead = plural(total, "artículo encontrado", "artículos encontrados")
+		d.Lead = fmtes.Plural(total, "artículo encontrado", "artículos encontrados")
 	case list == listPending:
-		d.Lead = plural(d.Counts.Unread, "por leer", "por leer")
+		d.Lead = fmtes.Plural(d.Counts.Unread, "por leer", "por leer")
 		if d.Counts.Unread == 0 && d.Counts.Pending > 0 {
 			d.Lead = "Todo leído."
 		}
 	default:
-		d.Lead = plural(total, "artículo", "artículos")
+		d.Lead = fmtes.Plural(total, "artículo", "artículos")
 	}
 	return d, nil
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
 }
 
 func (w *web) listPage(list string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		d, err := w.listData(r, who, list, "", "")
 		if err != nil {
-			w.fail(rw, "lista", err)
+			w.Fail(rw, r, "lista", err)
 			return
 		}
 		w.render(rw, r, "lista.html", d)
@@ -367,7 +312,7 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	d, err := w.listData(r, who, list, q, tag)
 	if err != nil {
-		w.fail(rw, "buscar", err)
+		w.Fail(rw, r, "buscar", err)
 		return
 	}
 	d.Tab = from
@@ -381,16 +326,17 @@ func (w *web) savePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	raw, tags := r.PostForm.Get("url"), r.PostForm.Get("etiquetas")
 	a, existed, err := w.svc.save(r.Context(), who.User, raw, []string{tags}, "web")
 	switch {
-	case isInput(err):
+	case app.IsBad(err):
 		d, lerr := w.listData(r, who, listPending, "", "")
 		if lerr != nil {
-			w.fail(rw, "guardar", lerr)
+			w.Fail(rw, r, "guardar", lerr)
 			return
 		}
-		d.Error, d.FormURL, d.FormTags = err.Error(), oneLine(raw, maxURL), oneLine(tags, 400)
-		w.renderCode(rw, r, "lista.html", d, http.StatusUnprocessableEntity)
+		d.Error, d.Status = err, http.StatusUnprocessableEntity
+		d.FormURL, d.FormTags = oneLine(raw, maxURL), oneLine(tags, 400)
+		w.render(rw, r, "lista.html", d)
 	case err != nil:
-		w.fail(rw, "guardar", err)
+		w.Fail(rw, r, "guardar", err)
 	case existed:
 		back(rw, r, "/?ok=ya-estaba")
 	case a.State != stateOK:
@@ -435,25 +381,25 @@ func sizeOptions(sel string) []option {
 	return out
 }
 
-func (w *web) renderArticle(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, msg string, tagsText *string) {
+func (w *web) renderArticle(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, problem error, tagsText *string) {
 	ctx := r.Context()
 	a, err := w.svc.store.get(ctx, who.User, id)
 	if errors.Is(err, errNotFound) {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	if err != nil {
-		w.fail(rw, "articulo", err)
+		w.Fail(rw, r, "articulo", err)
 		return
 	}
 	blocks, err := w.svc.store.body(ctx, who.User, id)
 	if err != nil {
-		w.fail(rw, "articulo", err)
+		w.Fail(rw, r, "articulo", err)
 		return
 	}
 	p, err := w.svc.store.prefs(ctx, who.User)
 	if err != nil {
-		w.fail(rw, "articulo", err)
+		w.Fail(rw, r, "articulo", err)
 		return
 	}
 	v := w.artViewOf(a, blocks)
@@ -464,29 +410,27 @@ func (w *web) renderArticle(rw http.ResponseWriter, r *http.Request, who app.Ide
 	if a.Archived {
 		tab = listArchive
 	}
-	d := pageData{Name: who.Name, Tab: tab, Title: v.Title, Art: v, Size: p.Size, Sizes: sizeOptions(p.Size), Error: msg,
-		Confirm: r.URL.Query().Get("borrar") == "1"}
-	code := http.StatusOK
-	if msg != "" {
-		code = http.StatusUnprocessableEntity
+	d := pageData{Page: ui.Page{Tab: tab, Title: v.Title, Error: problem}, Art: v, Size: p.Size, Sizes: sizeOptions(p.Size)}
+	if problem != nil {
+		d.Status = http.StatusUnprocessableEntity
 	}
-	w.renderCode(rw, r, "articulo.html", d, code)
+	w.render(rw, r, "articulo.html", d)
 }
 
 func (w *web) articlePage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
-	w.renderArticle(rw, r, who, id, "", nil)
+	w.renderArticle(rw, r, who, id, nil, nil)
 }
 
 func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -507,9 +451,9 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	_, err := w.svc.mark(r.Context(), who.User, id, f)
 	switch {
 	case errors.Is(err, errNotFound):
-		notFound(rw)
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "marcar", err)
+		w.Fail(rw, r, "marcar", err)
 	default:
 		back(rw, r, backTo(r.PostForm.Get("volver"), id)+"?ok="+flash)
 	}
@@ -519,7 +463,7 @@ func (w *web) tagsPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -527,12 +471,12 @@ func (w *web) tagsPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	_, err := w.svc.setTags(r.Context(), who.User, id, []string{raw})
 	switch {
 	case errors.Is(err, errNotFound):
-		notFound(rw)
-	case isInput(err):
+		w.NotFound(rw, r)
+	case app.IsBad(err):
 		text := oneLine(raw, 400)
-		w.renderArticle(rw, r, who, id, err.Error(), &text)
+		w.renderArticle(rw, r, who, id, err, &text)
 	case err != nil:
-		w.fail(rw, "etiquetas", err)
+		w.Fail(rw, r, "etiquetas", err)
 	default:
 		back(rw, r, "/articulo/"+strconv.FormatInt(id, 10)+"?ok=etiquetas")
 	}
@@ -541,15 +485,15 @@ func (w *web) tagsPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) retryPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
 	a, err := w.svc.retry(r.Context(), who.User, id)
 	switch {
 	case errors.Is(err, errNotFound):
-		notFound(rw)
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "reintentar", err)
+		w.Fail(rw, r, "reintentar", err)
 	case a.State == stateOK:
 		back(rw, r, "/articulo/"+strconv.FormatInt(id, 10)+"?ok=reintentado")
 	default:
@@ -561,7 +505,7 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -575,9 +519,9 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	switch {
 	case errors.Is(err, errNotFound):
-		notFound(rw)
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "borrar", err)
+		w.Fail(rw, r, "borrar", err)
 	case a.Archived:
 		back(rw, r, "/archivo?ok=borrado")
 	default:
@@ -590,10 +534,10 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 func (w *web) prefsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	p, err := w.svc.store.prefs(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "ajustes", err)
+		w.Fail(rw, r, "ajustes", err)
 		return
 	}
-	w.render(rw, r, "ajustes.html", pageData{Name: who.Name, Tab: "ajustes", Title: "Ajustes", Prefs: p, Size: p.Size, Sizes: sizeOptions(p.Size)})
+	w.render(rw, r, "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes"}, Prefs: p, Size: p.Size, Sizes: sizeOptions(p.Size)})
 }
 
 func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -606,7 +550,7 @@ func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	if err := w.svc.setPrefs(r.Context(), who.User, p); err != nil {
-		w.fail(rw, "ajustes", err)
+		w.Fail(rw, r, "ajustes", err)
 		return
 	}
 	back(rw, r, "/ajustes?ok=ajustes")
@@ -628,7 +572,7 @@ func (w *web) sizePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		err = w.svc.setPrefs(r.Context(), who.User, p)
 	}
 	if err != nil {
-		w.fail(rw, "tamano", err)
+		w.Fail(rw, r, "tamano", err)
 		return
 	}
 	if id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64); err == nil && id > 0 {
@@ -646,7 +590,7 @@ func (w *web) sizePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.clock())
 	if err != nil {
-		w.svc.log.Warn("avisos", "err", err)
+		w.svc.log.Warn("avisos", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}
@@ -672,7 +616,7 @@ func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
 	}
 	lines, err := w.svc.todayLines(r.Context(), in.User)
 	if err != nil {
-		w.svc.log.Warn("resumen de hoy", "err", err)
+		w.svc.log.Warn("resumen de hoy", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}

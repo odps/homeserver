@@ -2,39 +2,30 @@ package leer
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/netguard"
 	"homeserver/platform/version"
 )
 
 // Descarga de páginas. Las direcciones las escribe la persona o se las pasa
 // Talia, así que nada de fiarse:
-//   - solo se habla HTTPS (un enlace http:// se pide por https://), también
-//     tras las redirecciones, y nunca se desactiva la verificación del
-//     certificado;
-//   - nunca con la red local, el propio móvil, Tailscale ni direcciones
-//     especiales: se comprueba la IP a la que de verdad se conecta (después
-//     de resolver el nombre y en cada redirección);
-//   - solo los puertos de siempre, un máximo de 5 MB, 25 segundos y 5
-//     redirecciones;
+//   - se piden con platform/netguard: solo por HTTPS (un enlace http:// se pide por
+//     https://) y nunca a la red local, al propio móvil ni a Tailscale;
+//   - un máximo de 5 MB y 25 segundos;
 //   - sin cookies, sin ejecutar nada y con un User-Agent propio y honesto.
 
 const (
-	maxPage      = 5 << 20
-	maxRedirects = 5
-	maxURL       = 2048
+	maxPage = 5 << 20
+	maxURL  = 2048
 )
 
 // fetchError es un fallo que se le puede contar a la persona tal cual (sin
@@ -45,6 +36,8 @@ type fetchError struct {
 }
 
 func (e *fetchError) Error() string { return e.msg }
+
+func (e *fetchError) Unwrap() error { return app.Bad(e.msg) }
 
 var (
 	errBadURL   = &fetchError{"La dirección debe ser de una página web: https://… (o http://…).", true}
@@ -73,165 +66,49 @@ func asFetchError(err error) *fetchError {
 		return nil
 	case errors.As(err, &fe):
 		return fe
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
-		return errTimeout
 	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return errTimeout
-	}
-	var ce *tls.CertificateVerificationError
-	if errors.As(err, &ce) {
+	switch netguard.Reason(err) {
+	case netguard.ErrURL:
+		return errBadURL
+	case netguard.ErrBlocked:
+		return errBlocked
+	case netguard.ErrPort:
+		return errPort
+	case netguard.ErrRedirects:
+		return errTooMany
+	case netguard.ErrTooBig:
+		return errTooBig
+	case netguard.ErrCert:
 		return errNoHTTPS
+	case netguard.ErrTimeout, context.Canceled:
+		return errTimeout
 	}
 	return errNoAnswer
 }
 
-// fetcher descarga páginas con esas reglas. allowURL, allowDial y fakeDNS
-// son solo para los tests (servidores locales): direcciones host:puerto que
-// se dejan pasar a pesar de ser locales, y nombres que «resuelven» a una IP
-// sin preguntar al DNS.
+// fetcher descarga páginas con esas reglas.
 type fetcher struct {
-	http      *http.Client
-	allowURL  map[string]bool
-	allowDial map[string]bool
-	fakeDNS   map[string]string
+	opts netguard.Options
+	http *http.Client
 }
 
-func newFetcher() *fetcher { return newFetcherWith(nil, 25*time.Second) }
+func newFetcher() *fetcher { return newFetcherWith(netguard.Options{Timeout: 25 * time.Second}) }
 
-func newFetcherWith(roots *x509.CertPool, timeout time.Duration) *fetcher {
-	f := &fetcher{allowURL: map[string]bool{}, allowDial: map[string]bool{}, fakeDNS: map[string]string{}}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error { return f.dialCheck(address) }}
-	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-		if host, port, err := net.SplitHostPort(address); err == nil && f.fakeDNS[host] != "" {
-			address = net.JoinHostPort(f.fakeDNS[host], port)
-		}
-		return dialer.DialContext(ctx, network, address)
-	}
-	tr := &http.Transport{
-		Proxy:                  nil,
-		DialContext:            dial,
-		TLSClientConfig:        &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:    10 * time.Second,
-		ResponseHeaderTimeout:  20 * time.Second,
-		MaxIdleConns:           4,
-		IdleConnTimeout:        60 * time.Second,
-		MaxResponseHeaderBytes: 64 << 10,
-	}
-	f.http = &http.Client{
-		Timeout:   timeout,
-		Transport: httpsOnly{tr},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return errTooMany
-			}
-			return f.target(req.URL)
-		},
-	}
-	return f
+func newFetcherWith(o netguard.Options) *fetcher {
+	o.MaxBody, o.UpgradeHTTP = maxPage, true
+	return &fetcher{o, netguard.Client(o)}
 }
 
-// httpsOnly no deja salir nada que no sea HTTPS.
-type httpsOnly struct{ rt http.RoundTripper }
-
-func (h httpsOnly) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Scheme != "https" {
-		return nil, errNoHTTPS
-	}
-	return h.rt.RoundTrip(r)
-}
-
-// Rangos a los que nunca se conecta, además de los que ya marca netip
-// (privados, loopback, enlace local, multicast).
-var blockedNets = func() []netip.Prefix {
-	var out []netip.Prefix
-	for _, s := range []string{
-		"0.0.0.0/8",       // «esta red»
-		"100.64.0.0/10",   // CGNAT: Tailscale y otros dispositivos
-		"192.0.0.0/24",    // asignaciones especiales
-		"192.0.2.0/24",    // documentación
-		"198.18.0.0/15",   // pruebas de red
-		"198.51.100.0/24", // documentación
-		"203.0.113.0/24",  // documentación
-		"240.0.0.0/4",     // reservada (y difusión)
-		"64:ff9b::/96",    // NAT64: llevaría a cualquier IPv4
-		"64:ff9b:1::/48",
-		"2001:db8::/32", // documentación
-		"2002::/16",     // 6to4
-		"fec0::/10",     // site-local antigua
-	} {
-		out = append(out, netip.MustParsePrefix(s))
-	}
-	return out
-}()
-
-// blockedIP dice si una IP es de la red local, del propio equipo o especial.
-func blockedIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	for _, p := range blockedNets {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// dialCheck mira la IP a la que se va a conectar de verdad, ya resuelto el
-// nombre: así no vale un dominio que apunte a la red local.
-func (f *fetcher) dialCheck(address string) error {
-	if f.allowDial[address] {
-		return nil
-	}
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil || blockedIP(ap.Addr()) {
-		return errBlocked
-	}
-	return nil
-}
-
-// Nombres que solo existen en la red local.
-var localSuffixes = []string{".localhost", ".local", ".lan", ".home", ".internal", ".intranet", ".corp", ".home.arpa", ".onion", ".ts.net"}
-
-// target comprueba una dirección antes de pedirla (también las de las
-// redirecciones) y pasa http:// a https://.
+// target comprueba una dirección antes de pedirla y pasa http:// a https://.
 func (f *fetcher) target(u *url.URL) error {
 	if u.Scheme == "http" {
 		u.Scheme = "https"
-		if u.Port() == "80" {
-			u.Host = strings.TrimSuffix(u.Host, ":80")
-		}
+		u.Host = strings.TrimSuffix(u.Host, ":80")
 	}
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" {
-		return errBadURL
+	if err := f.opts.Check(u); err != nil {
+		return asFetchError(err)
 	}
-	if f.allowURL[u.Host] {
-		return nil
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if blockedIP(ip) {
-			return errBlocked
-		}
-	} else {
-		if host == "localhost" || !strings.Contains(host, ".") {
-			return errBlocked
-		}
-		for _, s := range localSuffixes {
-			if strings.HasSuffix(host, s) {
-				return errBlocked
-			}
-		}
-	}
-	switch u.Port() {
-	case "", "443":
-		return nil
-	}
-	return errPort
+	return nil
 }
 
 // Parámetros de seguimiento que se quitan al guardar un enlace: no hacen
@@ -330,12 +207,9 @@ func (f *fetcher) get(ctx context.Context, raw string) (*page, error) {
 	if resp.ContentLength > maxPage {
 		return nil, errTooBig
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPage+1))
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, asFetchError(err)
-	}
-	if len(body) > maxPage {
-		return nil, errTooBig
 	}
 	if ct == "" && !strings.Contains(strings.ToLower(http.DetectContentType(body)), "text/html") {
 		return nil, errNotHTML

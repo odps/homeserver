@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("has llegado al máximo de artículos guardados: borra alguno antiguo")
+const (
+	errNotFound = app.Bad("ese artículo no existe")
+	errFull     = app.Bad("has llegado al máximo de artículos guardados: borra alguno antiguo")
 )
 
 const (

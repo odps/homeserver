@@ -2,7 +2,6 @@ package leer
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,15 +18,6 @@ const (
 	toolLimit   = 20
 	toolMax     = 100
 )
-
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, inputError("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
 
 // ---- Salidas ----
 
@@ -154,98 +144,54 @@ func listName(l, def string) (string, error) {
 	case "todo", "todos":
 		return listAll, nil
 	}
-	return "", inputError("la lista es pendientes, favoritos, archivo o todos")
+	return "", app.Bad("la lista es pendientes, favoritos, archivo o todos")
 }
 
-// addTool registra una tool. Todos sus errores pasan por toolError, así que
-// ninguna puede devolver a la IA uno interno por descuido.
-func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		res, out, err := h(ctx, req, in)
-		if err != nil {
-			err = svc.toolError(t.Name, err)
-		}
-		return res, out, err
-	})
-}
-
-// toolError deja pasar tal cual los errores escritos para la persona. Los
-// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
-func (s *service) toolError(tool string, err error) error {
-	if errors.Is(err, errNotFound) {
-		return inputError("ese artículo no existe")
-	}
-	if isInput(err) {
-		return err
-	}
-	s.log.Error("leer mcp", "tool", tool, "err", err)
-	return errors.New("algo ha fallado en Leer después; prueba otra vez")
-}
-
-func addTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace en «Leer después» para leerlo más tarde. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in saveIn) (*mcp.CallToolResult, saveOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, saveOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace en «Leer después» para leerlo más tarde. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
+		func(ctx context.Context, who app.Identity, in saveIn) (saveOut, error) {
 			a, existed, err := svc.save(ctx, who.User, in.URL, in.Etiquetas, "asistente")
 			if err != nil {
-				return nil, saveOut{}, err
+				return saveOut{}, err
 			}
 			out := saveOut{ID: a.ID, YaEstaba: existed, Titulo: a.title(), Sitio: a.site(), Minutos: a.Minutes, Etiquetas: a.Tags, URL: a.URL,
 				Leido: a.State == stateOK}
 			if a.State == stateError {
 				out.Error = a.Err
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "leer_lista", Description: "Los artículos guardados en «Leer después» de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, listOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "leer_lista", Description: "Los artículos guardados en «Leer después» de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
+		func(ctx context.Context, who app.Identity, in listIn) (listOut, error) {
 			list, err := listName(in.Lista, listPending)
 			if err != nil {
-				return nil, listOut{}, err
+				return listOut{}, err
 			}
 			return listResult(ctx, svc, who.User, list, filter{List: list, Tag: in.Etiqueta, Limit: limitOf(in.Limite)}, true)
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Leer después» por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, listOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, listOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Leer después» por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
+		func(ctx context.Context, who app.Identity, in searchIn) (listOut, error) {
 			if strings.TrimSpace(in.Texto) == "" {
-				return nil, listOut{}, inputError("di qué buscar")
+				return listOut{}, app.Bad("di qué buscar")
 			}
 			list, err := listName(in.Lista, listAll)
 			if err != nil {
-				return nil, listOut{}, err
+				return listOut{}, err
 			}
 			return listResult(ctx, svc, who.User, list, filter{List: list, Query: in.Texto, Limit: limitOf(in.Limite)}, true)
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "leer_articulo", Description: "El texto limpio de un artículo guardado (recortado a 20.000 letras), con su título, sitio, autor, fecha y dirección: para resumirlo o responder preguntas sobre él. No lo marca como leído"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in articleIn) (*mcp.CallToolResult, articleOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, articleOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "leer_articulo", Description: "El texto limpio de un artículo guardado (recortado a 20.000 letras), con su título, sitio, autor, fecha y dirección: para resumirlo o responder preguntas sobre él. No lo marca como leído"},
+		func(ctx context.Context, who app.Identity, in articleIn) (articleOut, error) {
 			a, err := svc.store.get(ctx, who.User, in.ID)
-			if errors.Is(err, errNotFound) {
-				return nil, articleOut{}, inputError("ese artículo no existe")
-			}
 			if err != nil {
-				return nil, articleOut{}, err
+				return articleOut{}, err
 			}
 			blocks, err := svc.store.body(ctx, who.User, a.ID)
 			if err != nil {
-				return nil, articleOut{}, err
+				return articleOut{}, err
 			}
 			max := in.MaxCaracter
 			if max <= 0 || max > maxToolText {
@@ -260,55 +206,47 @@ func addTools(server *mcp.Server, svc *service) {
 			if out.Texto == "" {
 				out.Texto = "(no hay texto: la página no se pudo leer)"
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "leer_marcar", Description: "Marca un artículo como leído o no leído, lo archiva o lo devuelve a pendientes, lo pone o quita de favoritos, o cambia sus etiquetas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in markIn) (*mcp.CallToolResult, itemOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, itemOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "leer_marcar", Description: "Marca un artículo como leído o no leído, lo archiva o lo devuelve a pendientes, lo pone o quita de favoritos, o cambia sus etiquetas"},
+		func(ctx context.Context, who app.Identity, in markIn) (itemOut, error) {
 			if in.Leido == nil && in.Archivado == nil && in.Favorito == nil && in.Etiquetas == nil {
-				return nil, itemOut{}, inputError("di qué cambiar: leido, archivado, favorito o etiquetas")
+				return itemOut{}, app.Bad("di qué cambiar: leido, archivado, favorito o etiquetas")
 			}
 			if in.Etiquetas != nil {
 				if _, err := svc.setTags(ctx, who.User, in.ID, *in.Etiquetas); err != nil {
-					return nil, itemOut{}, err
+					return itemOut{}, err
 				}
 			}
 			a, err := svc.mark(ctx, who.User, in.ID, flags{Read: in.Leido, Archived: in.Archivado, Favorite: in.Favorito})
 			if err != nil {
-				return nil, itemOut{}, err
+				return itemOut{}, err
 			}
-			return nil, itemOf(a, false), nil
+			return itemOf(a, false), nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "leer_borrar", Description: "Borra un artículo guardado por su id. Pide antes confirmación a la persona (para quitarlo de pendientes sin borrarlo, mejor archivarlo con leer_marcar)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, deleteOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, deleteOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "leer_borrar", Description: "Borra un artículo guardado por su id. Pide antes confirmación a la persona (para quitarlo de pendientes sin borrarlo, mejor archivarlo con leer_marcar)"},
+		func(ctx context.Context, who app.Identity, in idIn) (deleteOut, error) {
 			a, err := svc.store.get(ctx, who.User, in.ID)
 			if err == nil {
 				err = svc.delete(ctx, who.User, in.ID)
 			}
 			if err != nil {
-				return nil, deleteOut{}, err
+				return deleteOut{}, err
 			}
-			return nil, deleteOut{Borrado: itemOf(a, false)}, nil
+			return deleteOut{Borrado: itemOf(a, false)}, nil
 		})
 }
 
-func listResult(ctx context.Context, svc *service, owner, name string, f filter, excerpt bool) (*mcp.CallToolResult, listOut, error) {
+func listResult(ctx context.Context, svc *service, owner, name string, f filter, excerpt bool) (listOut, error) {
 	list, total, err := svc.store.list(ctx, owner, f)
 	if err != nil {
-		return nil, listOut{}, err
+		return listOut{}, err
 	}
 	c, err := svc.store.counts(ctx, owner)
 	if err != nil {
-		return nil, listOut{}, err
+		return listOut{}, err
 	}
 	out := listOut{Lista: name, Total: total, PorLeer: c.Unread, Articulos: []itemOut{}, Recortados: total > len(list)}
 	for _, a := range list {
@@ -317,7 +255,7 @@ func listResult(ctx context.Context, svc *service, owner, name string, f filter,
 	if f.Query == "" && f.Tag == "" {
 		tags, err := svc.allTags(ctx, owner)
 		if err != nil {
-			return nil, listOut{}, err
+			return listOut{}, err
 		}
 		for i, t := range tags {
 			if i == 30 {
@@ -326,5 +264,5 @@ func listResult(ctx context.Context, svc *service, owner, name string, f filter,
 			out.Etiquetas = append(out.Etiquetas, t.Name)
 		}
 	}
-	return nil, out, nil
+	return out, nil
 }

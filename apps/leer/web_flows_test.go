@@ -5,69 +5,30 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+
+	"homeserver/platform/apptest"
 )
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t    *testing.T
-	svc  *service
-	site *site
-	srv  *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, s, _ := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, site: s, srv: srv}
-}
-
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
 // la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values, header ...string) (int, string, string) {
+func (e *testApp) do(method, path, user string, form url.Values, header ...string) (int, string, string) {
 	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	for i := 0; i+1 < len(header); i += 2 {
-		req.Header.Set(header[i], header[i+1])
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
+	code, h, body := apptest.Do(e.t, method, e.url+path, user, form, header...)
+	return code, h.Get("Location"), body
 }
 
-func (e *webEnv) get(path, user string) (int, string) {
+func (e *testApp) get(path, user string) (int, string) {
 	code, _, body := e.do("GET", path, user, nil)
 	return code, body
 }
 
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
 	if form == nil {
 		form = url.Values{}
 	}
@@ -75,7 +36,7 @@ func (e *webEnv) post(path, user string, form url.Values) (int, string, string) 
 }
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
@@ -235,7 +196,7 @@ func TestWebFlows(t *testing.T) {
 }
 
 func TestNoticesAndToday(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	e.svc.store.addNotice(ctx, "ana", "📚 Tienes 2 artículos pendientes en Leer después.", e.svc.clock())
 	code, _, body := e.post("/api/avisos", "ana", nil)
@@ -253,7 +214,7 @@ func TestNoticesAndToday(t *testing.T) {
 	e.svc.save(ctx, "ana", e.site.url("/articulo/tomates"), nil, "web")
 	call := func(user string, header ...string) (int, string) {
 		b, _ := json.Marshal(map[string]string{"usuario": user})
-		req, _ := http.NewRequest("POST", e.srv.URL+"/interno/hoy", strings.NewReader(string(b)))
+		req, _ := http.NewRequest("POST", e.url+"/interno/hoy", strings.NewReader(string(b)))
 		for i := 0; i+1 < len(header); i += 2 {
 			req.Header.Set(header[i], header[i+1])
 		}

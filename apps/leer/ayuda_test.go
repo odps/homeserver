@@ -2,25 +2,23 @@ package leer
 
 import (
 	"bytes"
-	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/text/encoding/charmap"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/netguard"
 
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // Ayudas de los tests. Nada sale a la red: las páginas las sirve un
@@ -31,23 +29,6 @@ import (
 // testNow es un domingo a las 10:30 en Madrid (para el aviso semanal), pero dicho
 // en otra zona, como si el móvil la tuviera cambiada.
 func testNow() time.Time { return time.Date(2026, 11, 8, 9, 30, 0, 0, time.UTC) }
-
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
 
 // articleHTML es una página de ejemplo con su artículo, rodeada de lo que
 // suele haber alrededor (menú, scripts, anuncios, pie) y de trampas que no
@@ -176,39 +157,40 @@ func (s *site) url(path string) string { return "https://" + s.addr() + path }
 // local).
 func testFetcher(sites ...*site) *fetcher {
 	roots := x509.NewCertPool()
+	o := netguard.Options{Timeout: 5 * time.Second, TLS: &tls.Config{RootCAs: roots}}
 	for _, s := range sites {
 		roots.AddCert(s.Certificate())
+		o.Local = append(o.Local, s.addr())
 	}
-	f := newFetcherWith(roots, 5*time.Second)
-	for _, s := range sites {
-		f.allowURL[s.addr()] = true
-		f.allowDial[s.addr()] = true
-	}
-	return f
+	return newFetcherWith(o)
 }
 
-// newTestService da un servicio con la base de datos de pruebas y el
-// servidor de páginas de ejemplo.
-func newTestService(t *testing.T) (*service, *site, *clock) {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	s := newSite(t)
-	return newService(store{pool, box}, testFetcher(s), slog.New(slog.DiscardHandler), c.now), s, c
+// testApp es la app montada con la base de datos de pruebas, el servidor de páginas de
+// ejemplo y un reloj parado en testNow.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	site *site
+	c    *apptest.Clock
+	url  string
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c, s := apptest.NewClock(testNow()), newSite(t)
+	svc := newService(env, testFetcher(s), c.Now)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
+	return &testApp{t, env, logs, svc, s, c, apptest.Serve(t, env)}
+}
+
+func newTestService(t *testing.T) (*service, *site, *apptest.Clock) {
+	t.Helper()
+	e := newTestApp(t)
+	return e.svc, e.site, e.c
 }

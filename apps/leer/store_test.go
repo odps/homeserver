@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 // TestFlowAndPrivacy recorre lo principal con la base de datos de pruebas y
@@ -51,7 +54,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 	// Lo que no es una dirección válida no se guarda.
 	for _, bad := range []string{"", "javascript:alert(1)", "https://192.168.1.1/", "file:///etc/passwd"} {
-		if _, _, err := svc.save(ctx, "ana", bad, nil, "web"); !isInput(err) {
+		if _, _, err := svc.save(ctx, "ana", bad, nil, "web"); !app.IsBad(err) {
 			t.Errorf("acepta %q: %v", bad, err)
 		}
 	}
@@ -146,13 +149,13 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Reintentos: el pasajero, a la hora; el permanente, no.
-	svc.round(ctx)
+	svc.retryFailed(ctx)
 	if a, _ := svc.store.get(ctx, "ana", flaky.ID); a.State != stateError || a.Attempts != 1 {
 		t.Fatalf("antes de la hora: %+v", a)
 	}
-	c.add(61 * time.Minute)
+	c.Add(61 * time.Minute)
 	hits := s.hits.Load()
-	svc.round(ctx)
+	svc.retryFailed(ctx)
 	if a, _ := svc.store.get(ctx, "ana", flaky.ID); a.State != stateOK || a.Attempts != 0 || a.Err != "" || a.Title != "Página que se arregla" {
 		t.Fatalf("reintento: %+v", a)
 	}
@@ -164,16 +167,16 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatalf("reintentar: %+v %v", a, err)
 	}
 	// Uno que se quedó a medias (la app se paró descargando) se recoge.
-	stuck, _, err := svc.store.add(ctx, "ana", meta{URL: s.url("/latin1"), Origin: "web"}, c.now())
+	stuck, _, err := svc.store.add(ctx, "ana", meta{URL: s.url("/latin1"), Origin: "web"}, c.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.round(ctx)
+	svc.retryFailed(ctx)
 	if a, _ := svc.store.get(ctx, "ana", stuck.ID); a.State != stateQueued {
 		t.Fatalf("recién guardado: %+v", a)
 	}
-	c.add(11 * time.Minute)
-	svc.round(ctx)
+	c.Add(11 * time.Minute)
+	svc.retryFailed(ctx)
 	if a, _ := svc.store.get(ctx, "ana", stuck.ID); a.State != stateOK || a.Title != "Canción de otoño" {
 		t.Fatalf("a medias: %+v", a)
 	}
@@ -216,16 +219,16 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err := svc.store.setPrefs(ctx, "ana", prefs{Size: "l", Summary: true, Weekly: true}); err != nil {
 		t.Fatal(err)
 	}
-	svc.round(ctx)
-	svc.round(ctx) // una vez por día
-	n, err := svc.store.takeNotices(ctx, "ana", c.now())
+	svc.weekly(ctx)
+	svc.weekly(ctx) // una vez por día
+	n, err := svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(n) != 1 || n[0].Kind != "leer" || !strings.Contains(n[0].Text, "artículos pendientes") {
 		t.Fatalf("aviso semanal: %+v %v", n, err)
 	}
-	if n, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(n) != 0 {
 		t.Fatal("el aviso se entrega dos veces")
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis recibe los avisos de ana")
 	}
 	if p, _ := svc.store.prefs(ctx, "luis"); p != defaultPrefs() {
@@ -233,11 +236,11 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Nada de lo de ana en claro, en ninguna tabla.
-	svc.store.addNotice(ctx, "ana", "📚 Tienes 3 artículos pendientes en Leer después.", c.now())
+	svc.store.addNotice(ctx, "ana", "📚 Tienes 3 artículos pendientes en Leer después.", c.Now())
 	words := []string{"tomates", "balcón", "balcon", "Huerto de Ejemplo", "masa madre", "Ana Ejemplo", "127.0.0.1", "articulo/", "https://",
 		"huerto", "Verano", "jardín", "deporte", "paciencia", "Solo un título", "Canción", "pendientes"}
 	for _, tb := range []string{"articles", "notices"} {
-		noPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db, tb, words...)
 	}
 
 	// Borrar se lleva el texto.
@@ -249,10 +252,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Los avisos viejos se borran.
-	svc.store.addNotice(ctx, "ana", "viejo", c.now().Add(-8*24*time.Hour))
-	svc.store.takeNotices(ctx, "ana", c.now())
+	svc.store.addNotice(ctx, "ana", "viejo", c.Now().Add(-8*24*time.Hour))
+	svc.store.takeNotices(ctx, "ana", c.Now())
 	var left int
-	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.now().Add(-7*24*time.Hour)).Scan(&left)
+	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-7*24*time.Hour)).Scan(&left)
 	if left != 0 {
 		t.Fatalf("quedan %d avisos viejos", left)
 	}
@@ -268,7 +271,7 @@ func TestLimit(t *testing.T) {
 		SELECT 'ana', g, '\x00'::bytea FROM generate_series(1, $1) g`, maxArticles); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.save(ctx, "ana", s.url("/articulo/pan"), nil, "web"); !errors.Is(err, errFull) || !isInput(err) {
+	if _, _, err := svc.save(ctx, "ana", s.url("/articulo/pan"), nil, "web"); !errors.Is(err, errFull) || !app.IsBad(err) {
 		t.Fatalf("al máximo: %v", err)
 	}
 }
@@ -294,7 +297,7 @@ func TestTodayLines(t *testing.T) {
 			t.Fatalf("línea: %q %v", lines, err)
 		}
 		seen[lines[0]] = true
-		c.add(24 * time.Hour)
+		c.Add(24 * time.Hour)
 	}
 	// Cada día otro de los cortos.
 	if len(seen) < 2 {

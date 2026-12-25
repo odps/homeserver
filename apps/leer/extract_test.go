@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"homeserver/platform/app"
 )
 
 func pageOf(t *testing.T, body, ct string) *page {
@@ -115,10 +117,10 @@ func TestCleanTags(t *testing.T) {
 	if err != nil || strings.Join(got, "|") != "Cocina|viajes|largo plazo" {
 		t.Fatalf("etiquetas: %q %v", got, err)
 	}
-	if _, err := cleanTags([]string{strings.Repeat("x", 31)}); !isInput(err) {
+	if _, err := cleanTags([]string{strings.Repeat("x", 31)}); !app.IsBad(err) {
 		t.Fatal("etiqueta larga")
 	}
-	if _, err := cleanTags([]string{"a,b,c,d,e,f,g,h,i,j,k"}); !isInput(err) {
+	if _, err := cleanTags([]string{"a,b,c,d,e,f,g,h,i,j,k"}); !app.IsBad(err) {
 		t.Fatal("demasiadas etiquetas")
 	}
 	if got, changed := mergeTags([]string{"Cocina"}, []string{"cocina", "Pan"}); !changed || strings.Join(got, "|") != "Cocina|Pan" {

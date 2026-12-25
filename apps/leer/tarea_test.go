@@ -6,62 +6,65 @@ import (
 	"time"
 )
 
-// TestNextRound: sin nada que reintentar se duerme hasta el domingo; si algo
-// falla, hasta que toque volver a pedirlo.
+// TestNextRound: los reintentos duermen hasta que toque volver a pedir algo; el aviso, hasta
+// las 10:00 de cada día (y solo el domingo mira nada).
 func TestNextRound(t *testing.T) {
 	svc, s, c := newTestService(t)
-	ctx := context.Background()
-	if got, want := svc.round(ctx), time.Date(2026, 11, 15, 10, 0, 0, 0, madrid); !got.Equal(want) {
-		t.Fatalf("sin nada: %v, quería %v", got, want)
+	ctx := t.Context()
+	next := func(what string, want time.Time) {
+		t.Helper()
+		if got := svc.tasks.Next(); !got.Equal(want) {
+			t.Fatalf("%s: %v, quería %v", what, got, want)
+		}
 	}
+	tomorrow := time.Date(2026, 11, 9, 10, 0, 0, 0, madrid)
+	next("recién arrancada, sin prisa", c.Now().Add(roundGap))
+	c.Add(roundGap)
+	svc.tasks.Pass(ctx)
+	next("sin nada", tomorrow)
 	s.flaky.Store(1)
 	flaky, _, err := svc.save(ctx, "ana", s.url("/cambia"), nil, "web")
 	if err != nil || flaky.State != stateError {
 		t.Fatalf("la que falla: %+v %v", flaky, err)
 	}
-	if len(svc.kickC) != 1 {
-		t.Fatal("una descarga fallida no despierta a la tarea")
-	}
-	<-svc.kickC
-	if got, want := svc.round(ctx), c.now().Add(time.Hour); !got.Equal(want) {
-		t.Fatalf("tras fallar: %v, quería %v", got, want)
-	}
-	if len(svc.kickC) != 0 {
-		t.Fatal("la tarea se despierta a sí misma")
-	}
+	next("una descarga fallida despierta a la tarea", c.Now())
+	svc.tasks.Pass(ctx)
+	next("tras fallar", c.Now().Add(time.Hour))
 	s.flaky.Store(1)
-	c.add(61 * time.Minute)
-	if got, want := svc.round(ctx), c.now().Add(4*time.Hour); !got.Equal(want) || len(svc.kickC) != 0 {
-		t.Fatalf("al fallar el reintento: %v, quería %v; la tarea se despierta a sí misma: %v", got, want, len(svc.kickC) != 0)
-	}
+	c.Add(61 * time.Minute)
+	svc.tasks.Pass(ctx)
+	next("al fallar el reintento", c.Now().Add(4*time.Hour))
 	// Uno que se queda a medias, a los 10 minutos.
-	if _, _, err := svc.store.add(ctx, "ana", meta{URL: s.url("/latin1"), Origin: "web"}, c.now()); err != nil {
+	if _, _, err := svc.store.add(ctx, "ana", meta{URL: s.url("/latin1"), Origin: "web"}, c.Now()); err != nil {
 		t.Fatal(err)
 	}
-	c.add(3 * time.Minute)
-	if got := svc.round(ctx).Sub(c.now()); got != roundGap {
-		t.Fatalf("a medias: %v", got) // le faltan 7, pero no se mira más a menudo
-	}
+	c.Add(3 * time.Minute)
+	svc.retries.Soon(0)
+	svc.tasks.Pass(ctx)
+	next("a medias", c.Now().Add(roundGap)) // le faltan 7, pero no se mira más a menudo
+	c.Add(roundGap)
 	if _, err := svc.store.db.Exec(ctx, `DROP TABLE articles CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	if got := svc.round(ctx).Sub(c.now()); got != roundGap {
-		t.Fatalf("con la base rota: %v", got)
-	}
+	svc.tasks.Pass(ctx)
+	next("con la base rota", c.Now().Add(roundGap))
 }
 
-func TestNextWeekly(t *testing.T) {
-	for now, want := range map[string]string{
-		"2026-11-09 08:00": "2026-11-15 10:00", // lunes
-		"2026-11-15 09:59": "2026-11-15 10:00",
-		"2026-11-15 10:00": "2026-11-22 10:00",
-		"2026-11-14 23:00": "2026-11-15 10:00",
-		"2026-10-24 23:00": "2026-10-25 10:00", // esa noche cambia la hora
-	} {
-		at, _ := time.ParseInLocation("2006-01-02 15:04", now, madrid)
-		if got := nextWeekly(at).Format("2006-01-02 15:04"); got != want {
-			t.Errorf("desde %s: %s, quería %s", now, got, want)
-		}
+// TestWeeklySoon: a quien enciende el aviso en domingo le llega ese mismo día.
+func TestWeeklySoon(t *testing.T) {
+	svc, _, c := newTestService(t)
+	ctx := t.Context()
+	c.Add(roundGap)
+	svc.tasks.Pass(ctx)
+	if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.setPrefs(ctx, "ana", prefs{Size: "m", Weekly: true}); err != nil {
+		t.Fatal(err)
+	}
+	svc.tasks.Pass(ctx)
+	if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != 1 {
+		t.Fatalf("%+v %v", n, err)
 	}
 }
 
@@ -77,7 +80,7 @@ func TestWeeklyRetries(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.now()); err != nil {
+		if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.Now()); err != nil {
 			t.Fatal(err)
 		}
 		for _, o := range []string{"ana", "luis"} { // luis, sin nada pendiente
@@ -86,26 +89,26 @@ func TestWeeklyRetries(t *testing.T) {
 			}
 		}
 		exec(`ALTER TABLE ` + table + ` RENAME TO rota`)
-		if svc.weekly(ctx) {
+		if svc.weekly(ctx) == nil {
 			t.Fatalf("sin %s: el aviso se da por bueno", table)
 		}
 		exec(`ALTER TABLE rota RENAME TO ` + table)
 		for range 2 {
-			if !svc.weekly(ctx) {
-				t.Fatalf("sin %s: no se recupera", table)
+			if err := svc.weekly(ctx); err != nil {
+				t.Fatalf("sin %s: no se recupera: %v", table, err)
 			}
 		}
-		if n, err := svc.store.takeNotices(ctx, "ana", c.now()); err != nil || len(n) != 1 || n[0].Text != "📚 Tienes 1 artículo pendiente en Leer después." {
+		if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != 1 || n[0].Text != "📚 Tienes 1 artículo pendiente en Leer después." {
 			t.Fatalf("sin %s: %+v %v", table, n, err)
 		}
 		// A quien no tenía nada no le llega más tarde ese día.
-		if _, _, err := svc.store.add(ctx, "luis", meta{URL: "https://ejemplo.org/2"}, c.now()); err != nil {
+		if _, _, err := svc.store.add(ctx, "luis", meta{URL: "https://ejemplo.org/2"}, c.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if !svc.weekly(ctx) {
-			t.Fatal("no se recupera")
+		if err := svc.weekly(ctx); err != nil {
+			t.Fatal(err)
 		}
-		if n, err := svc.store.takeNotices(ctx, "luis", c.now()); err != nil || len(n) != 0 {
+		if n, err := svc.store.takeNotices(ctx, "luis", c.Now()); err != nil || len(n) != 0 {
 			t.Fatalf("aviso sin pendientes: %+v %v", n, err)
 		}
 	}
@@ -116,7 +119,7 @@ func TestWeeklyRetries(t *testing.T) {
 func TestWeeklyInMadrid(t *testing.T) {
 	svc, _, c := newTestService(t)
 	ctx := context.Background()
-	if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.now()); err != nil {
+	if _, _, err := svc.store.add(ctx, "ana", meta{URL: "https://ejemplo.org/1"}, c.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for at, want := range map[string]int{
@@ -131,9 +134,7 @@ func TestWeeklyInMadrid(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.mu.Lock()
-		c.t = now // con su zona
-		c.mu.Unlock()
+		c.Set(now) // con su zona
 		if _, err := svc.store.db.Exec(ctx, `DELETE FROM prefs`); err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +142,7 @@ func TestWeeklyInMadrid(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc.weekly(ctx)
-		if n, err := svc.store.takeNotices(ctx, "ana", c.now()); err != nil || len(n) != want {
+		if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != want {
 			t.Errorf("%s: %d avisos, quería %d (%v)", at, len(n), want, err)
 		}
 	}
@@ -210,7 +211,7 @@ func TestListTotal(t *testing.T) {
 	svc, _, c := newTestService(t)
 	ctx := context.Background()
 	for _, u := range []string{"https://ejemplo.org/1", "https://ejemplo.org/2", "https://ejemplo.org/3"} {
-		if _, _, err := svc.store.add(ctx, "ana", meta{URL: u}, c.now()); err != nil {
+		if _, _, err := svc.store.add(ctx, "ana", meta{URL: u}, c.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}

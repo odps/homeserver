@@ -13,6 +13,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/hora"
+	"homeserver/platform/jobs"
 	"homeserver/platform/seal"
 )
 
@@ -24,7 +25,9 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	sem   chan struct{} // descargas a la vez: el móvil no da para más
-	kickC chan struct{} // despierta a la tarea de fondo
+
+	tasks           *jobs.Loop
+	retries, sunday *jobs.Job
 
 	// Etiquetas de cada persona, ya contadas: salen en todas las listas y
 	// contarlas es descifrar todos sus artículos.
@@ -33,9 +36,14 @@ type service struct {
 	tagsGen int // cambia al tirar lo guardado
 }
 
-func newService(st store, f *fetcher, log *slog.Logger, now func() time.Time) *service {
-	return &service{store: st, fetch: f, log: log, now: now, sem: make(chan struct{}, 3), kickC: make(chan struct{}, 1),
-		tags: map[string][]tagCount{}}
+func newService(env *app.Env, f *fetcher, now func() time.Time) *service {
+	s := &service{store: store{env.DB, env.Box}, fetch: f, log: env.Log, now: now, sem: make(chan struct{}, 3), tags: map[string][]tagCount{}}
+	// Recién arrancada, sin prisa. Los reintentos se hacen cuando le toca al siguiente
+	// (At); sin ninguno, se miran una vez por semana. El aviso solo sale en domingo.
+	s.retries = &jobs.Job{Name: "reintentos", Do: s.retryFailed, Every: 7 * 24 * time.Hour, Delay: roundGap, Timeout: 9 * time.Minute}
+	s.sunday = &jobs.Job{Name: "aviso semanal", Do: s.weekly, From: weeklyHour * time.Hour, Delay: roundGap}
+	s.tasks = jobs.New(env.Log, now, s.retries, s.sunday)
+	return s
 }
 
 // madrid es la hora de las personas que usan la app: la del móvil puede ser otra.
@@ -44,19 +52,6 @@ var madrid = hora.Madrid
 // clock es la hora, siempre en Madrid: de ella salen el domingo a las 10:00 y el
 // «hoy» y «ayer» de las listas.
 func (s *service) clock() time.Time { return s.now().In(madrid) }
-
-// inputError es un error de lo que ha escrito la persona: se le cuenta tal
-// cual.
-type inputError string
-
-func (e inputError) Error() string { return string(e) }
-
-// isInput dice si el error se le puede enseñar a la persona.
-func isInput(err error) bool {
-	var ie inputError
-	var fe *fetchError
-	return errors.As(err, &ie) || errors.As(err, &fe) || errors.Is(err, errFull)
-}
 
 const (
 	maxTags   = 10
@@ -75,7 +70,7 @@ func cleanTags(in []string) ([]string, error) {
 				continue
 			}
 			if utf8.RuneCountInString(t) > maxTagLen {
-				return nil, inputError(fmt.Sprintf("Las etiquetas son de como mucho %d letras.", maxTagLen))
+				return nil, app.Bad(fmt.Sprintf("Las etiquetas son de como mucho %d letras.", maxTagLen))
 			}
 			if k := seal.Fold(t); !seen[k] {
 				seen[k] = true
@@ -84,7 +79,7 @@ func cleanTags(in []string) ([]string, error) {
 		}
 	}
 	if len(out) > maxTags {
-		return nil, inputError(fmt.Sprintf("Como mucho %d etiquetas por artículo.", maxTags))
+		return nil, app.Bad(fmt.Sprintf("Como mucho %d etiquetas por artículo.", maxTags))
 	}
 	return out, nil
 }
@@ -153,9 +148,9 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 func (s *service) download(ctx context.Context, owner string, a *article, manual bool) {
 	failed := true
 	defer func() {
-		// Habrá que reintentarlo. Las de la tarea ya las cuenta ella (round).
+		// Habrá que reintentarlo. Las de la tarea ya las cuenta ella (retryFailed).
 		if manual && failed {
-			s.kick()
+			s.retries.Soon(0)
 		}
 	}()
 	select {
@@ -199,7 +194,7 @@ func (s *service) download(ctx context.Context, owner string, a *article, manual
 	}
 	a.Fetched = now
 	if err := s.store.saveFetch(context.WithoutCancel(ctx), owner, *a, blocks, now); err != nil && !errors.Is(err, errNotFound) {
-		s.log.Error("guardar descarga", "err", err)
+		s.log.Error("guardar descarga", "err", app.Cause(err))
 		return // se ha quedado a medias
 	}
 	failed = a.State != stateOK
@@ -254,7 +249,7 @@ func (s *service) delete(ctx context.Context, owner string, id int64) error {
 // toque hoy.
 func (s *service) setPrefs(ctx context.Context, owner string, p prefs) error {
 	err := s.store.setPrefs(ctx, owner, p)
-	s.kick()
+	s.sunday.Soon(0)
 	return err
 }
 
@@ -369,108 +364,61 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 
 // ---- Tarea de fondo ----
 
+// roundGap es lo que pasa como poco entre dos reintentos, aunque haya un artículo que no
+// se deje guardar.
 const roundGap = 10 * time.Minute
 
-func (s *service) kick() {
-	select {
-	case s.kickC <- struct{}{}:
-	default:
-	}
-}
-
-// run reintenta las descargas que fallaron por algo pasajero y manda el
-// aviso semanal a quien lo tenga puesto.
-func (s *service) run(ctx context.Context) {
-	next := s.clock().Add(roundGap) // recién arrancada, sin prisa
-	for {
-		wait := time.NewTimer(app.Nap(next.Sub(s.clock())))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wait.C:
-			if s.clock().Before(next) {
-				continue
-			}
-		case <-s.kickC:
-			wait.Stop()
-		}
-		rctx, cancel := context.WithTimeout(ctx, 9*time.Minute)
-		next = s.round(rctx)
-		cancel()
-	}
-}
-
-// round hace una pasada y devuelve cuándo toca la siguiente: el próximo
-// reintento o el aviso semanal.
-func (s *service) round(ctx context.Context) time.Time {
-	soon := s.clock().Add(roundGap) // si algo falla
+// retryFailed repite las descargas que fallaron por algo pasajero y dice cuándo toca la
+// siguiente.
+func (s *service) retryFailed(ctx context.Context) error {
 	items, err := s.store.toRetry(ctx, s.clock(), 20)
 	if err != nil {
-		s.log.Warn("reintentos", "err", err)
+		return err
 	}
 	for _, it := range items {
 		if ctx.Err() != nil {
-			return soon
+			return ctx.Err()
 		}
 		a := it.article
 		s.download(ctx, it.Owner, &a, false)
 	}
-	if !s.weekly(ctx) || err != nil {
-		return soon
-	}
-	next := nextWeekly(s.clock())
 	at, err := s.store.nextRetry(ctx)
-	if err != nil {
-		s.log.Warn("reintentos", "err", err)
-		return soon
+	if err != nil || at.IsZero() {
+		return err
 	}
-	if at.IsZero() || !at.Before(next) {
-		return next
+	if soon := s.clock().Add(roundGap); at.Before(soon) {
+		at = soon
 	}
-	if at.Before(soon) {
-		at = soon // no más a menudo, ni aunque haya uno que no se deje guardar
-	}
-	return at
+	s.retries.At(at)
+	return nil
 }
 
 // weeklyHour es desde qué hora del domingo se manda el aviso semanal.
 const weeklyHour = 10
 
-// nextWeekly es el próximo domingo a las 10:00, después de now.
-func nextWeekly(now time.Time) time.Time {
-	at := time.Date(now.Year(), now.Month(), now.Day()+(7-int(now.Weekday()))%7, weeklyHour, 0, 0, 0, now.Location())
-	if !at.After(now) {
-		at = at.AddDate(0, 0, 7)
-	}
-	return at
-}
-
 // weekly manda los domingos desde las 10:00 «tienes N pendientes» a quien
-// tenga puesto el aviso (por defecto, apagado) y tenga algo sin leer. Devuelve
-// false si con alguien no ha podido: no queda apuntado y se vuelve a intentar.
-func (s *service) weekly(ctx context.Context) bool {
+// tenga puesto el aviso (por defecto, apagado) y tenga algo sin leer. Si con
+// alguien no puede, da el error: no queda apuntado y se vuelve a intentar.
+func (s *service) weekly(ctx context.Context) error {
 	now := s.clock()
 	if now.Weekday() != time.Sunday || now.Hour() < weeklyHour {
-		return true
+		return nil
 	}
 	owners, err := s.store.weeklyOwners(ctx, now)
 	if err != nil {
-		s.log.Warn("aviso semanal", "err", err)
-		return false
+		return err
 	}
-	ok := true
+	var failed error
 	for _, o := range owners {
 		c, err := s.store.counts(ctx, o)
 		if err == nil {
 			err = s.store.addWeekly(ctx, o, weeklyText(c.Unread), now)
 		}
 		if err != nil {
-			s.log.Warn("aviso semanal", "err", err)
-			ok = false
+			failed = err
 		}
 	}
-	return ok
+	return failed
 }
 
 // weeklyText es el aviso con n artículos sin leer; vacío si no hay ninguno.
