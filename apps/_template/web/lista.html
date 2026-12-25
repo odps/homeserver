@@ -1,0 +1,33 @@
+{{define "lista.html"}}{{template "head" .}}
+<section class="hero">
+  <p class="eyebrow">{{plural (len .Items) "apunte" "apuntes"}}</p>
+  <h1>Plantilla</h1>
+  <p class="lead">Lo que apuntes aquí solo lo ves tú.</p>
+</section>
+
+<form class="panel" method="post" action="{{.Base}}/nuevo">
+  {{template "campos" .Form}}
+  <div class="actions"><button class="btn primary big">Apuntar</button></div>
+</form>
+
+{{if .Items}}
+<section class="group">
+  <h2 class="label">Apuntes</h2>
+  <ul class="rows">
+    {{range .Items}}
+    <li class="row"><a class="row-link" href="{{$.Base}}/apunte/{{.ID}}">
+      <span class="row-main row-title">{{.Title}}</span>
+      <span class="row-side muted">{{ago .Created}}</span>
+      {{with .Note}}<span class="row-meta">{{.}}</span>{{end}}
+    </a></li>
+    {{end}}
+  </ul>
+</section>
+{{else}}{{template "empty" "Aún no hay nada apuntado."}}{{end}}
+{{template "foot" .}}{{end}}
+
+{{- /* Los campos de un apunte: recibe su itemData. */ -}}
+{{define "campos"}}
+<label class="field">Título<input name="titulo" value="{{.Title}}" maxlength="120" autocomplete="off" required></label>
+<label class="field">Nota <span class="help">opcional</span><textarea name="nota" rows="3" maxlength="2000">{{.Note}}</textarea></label>
+{{end}}

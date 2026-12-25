@@ -110,6 +110,7 @@ input:is([type=checkbox], [type=radio]):focus { outline: 2px solid var(--accent)
 .row-side { max-width: 11rem; font-weight: 650; text-align: right; }
 .row-meta { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--muted); font-size: var(--t-small); }
 .row-meta:last-child { grid-column: 1 / -1; }
+.row-side.muted { font-size: var(--t-small); font-weight: 500; }
 .row-side2 { font-size: var(--t-small); text-align: right; white-space: nowrap; }
 .row-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem .8rem .5rem 0; }
 :is(.row-actions, .chips) form, form.row-actions { margin: 0; }

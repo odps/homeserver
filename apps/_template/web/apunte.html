@@ -1,0 +1,16 @@
+{{define "apunte.html"}}{{template "head" .}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/">Plantilla</a></p>
+  <h1>{{.Item.Title}}</h1>
+  <p class="hero-meta">Apuntado {{ago .Item.Created}}</p>
+</section>
+
+<form class="panel" method="post" action="{{.Base}}/apunte/{{.Item.ID}}">
+  {{template "campos" .Form}}
+  <div class="actions">
+    <button class="btn primary big">Guardar</button>
+    <a class="btn ghost" href="{{.Base}}/">Cancelar</a>
+  </div>
+</form>
+{{template "confirm" (confirm . (printf "/apunte/%d" .Item.ID) "¿Ya no te hace falta?" "¿Borrar este apunte?" "No se puede deshacer." "Sí, borrarlo")}}
+{{template "foot" .}}{{end}}
