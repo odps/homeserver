@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"archive/tar"
@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"homeserver/platform/builds"
 	"homeserver/platform/firma"
 	"homeserver/platform/version"
 )
@@ -25,14 +26,24 @@ import (
 // volver solo, y nadie lo comprobaría: el que despliega sale para dejarle el sitio.
 // Por eso, antes de cambiar de versión, se ejecuta el de la nueva con «comprobar»,
 // que hace en una carpeta temporal lo que Android podría no dejarle: cerrojo, disco
-// y extraer un paquete. No toca nada de lo que está en marcha, así que también se
-// puede lanzar a mano.
+// y extraer un paquete. También arranca, sin que hagan nada, todos los programas de su
+// release: van en el mismo binario, y lo que rompiera uno al inicializarse los rompería
+// todos a la vez (compruebaProgramas). No toca nada de lo que está en marcha, así que
+// también se puede lanzar a mano.
 //
 // Si aun así deja de funcionar, la señal de cada vuelta (señal) se queda vieja y avisa
-// la pasarela (cmd/gateway/updater.go).
+// la pasarela (internal/gateway/updater.go).
 
-// plazoComprobar es holgado: son décimas, pero el móvil puede estar cargado.
-const plazoComprobar = 2 * time.Minute
+// plazoComprobar es holgado: son un par de segundos, pero el móvil puede estar cargado.
+// plazoPrograma es el de cada programa.
+const (
+	plazoComprobar = 2 * time.Minute
+	plazoPrograma  = 20 * time.Second
+)
+
+// Autotest, como único argumento, hace que un programa de hs diga su nombre y su
+// versión y termine, sin leer nada ni abrir ningún puerto (cmd/hs).
+const Autotest = "--arranca"
 
 // comprobarUpdater ejecuta «comprobar» con el updater bin. REPO va como argumento y
 // no en el entorno: uno anterior a esta orden no la entiende y arrancaría como
@@ -60,8 +71,8 @@ func (u *updater) compruebaUpdater(ctx context.Context, tag string) error {
 	return rechaza("updater", "su updater no funciona en este móvil: %w: %s", err, text[max(0, len(text)-500):])
 }
 
-// comprobarCmd es «updater comprobar [repo]».
-func comprobarCmd(args []string, out io.Writer) error {
+// comprobarCmd es «updater comprobar [repo]», ejecutado por exe.
+func comprobarCmd(args []string, exe string, out io.Writer) error {
 	if len(args) > 0 {
 		os.Setenv("REPO", args[0])
 	}
@@ -82,7 +93,78 @@ func comprobarCmd(args []string, out io.Writer) error {
 	if err := comprobar(cfg.SrvDir); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Este updater funciona aquí:", version.Version)
+	names, err := compruebaProgramas(exe, out)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Este updater funciona aquí: %s. Arrancan: %s\n", version.Version, strings.Join(names, ", "))
+	return nil
+}
+
+// binarioServicio es el binario de los servicios que no son de hs.
+var binarioServicio = map[string]string{"tailscale_web": "tailscaled"}
+
+// compruebaProgramas mira que la release a la que pertenece exe trae todo lo que se le
+// va a pedir: arranca cada app y cada servicio por su enlace, como hará runit, con
+// Autotest. También que saben su versión: con otra, ninguna app pasaría la comprobación
+// después de cambiar.
+func compruebaProgramas(exe string, out io.Writer) ([]string, error) {
+	exe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return nil, err
+	}
+	bin := filepath.Dir(exe)
+	dir := filepath.Dir(bin)
+	tag := filepath.Base(dir)
+	if filepath.Base(exe) != hsBin || version.Version != tag {
+		return nil, fmt.Errorf("%s no es el hs de la release %s (dice ser la versión %s)", exe, tag, version.Version)
+	}
+	m, err := leeManifiesto(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{"updater"}
+	for _, a := range m.Apps {
+		if a.Kind != kindNode {
+			names = append(names, a.Name)
+		}
+	}
+	for _, s := range m.Services {
+		b, suelto := binarioServicio[s]
+		if !suelto {
+			names = append(names, s)
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(bin, b)); err != nil || !info.Mode().IsRegular() || info.Mode()&0o100 == 0 {
+			return nil, fmt.Errorf("falta %s, o no se puede ejecutar: %v", b, err)
+		}
+	}
+	for _, name := range names {
+		if err := arrancaPrograma(filepath.Join(bin, name), name+" "+tag); err != nil {
+			return nil, fmt.Errorf("%s no arranca: %w", name, err)
+		}
+	}
+	// Sin huellas funciona igual, pero cada versión lo reiniciaría todo.
+	if _, err := builds.Read(dir); err != nil {
+		fmt.Fprintln(out, "Aviso: no se sabrá qué cambia en cada versión:", err)
+	}
+	return names, nil
+}
+
+// arrancaPrograma ejecuta bin con Autotest: tiene que decir quiere, y nada más.
+func arrancaPrograma(bin, quiere string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), plazoPrograma)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, Autotest)
+	cmd.WaitDelay = time.Second
+	b, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(b))
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, text[max(0, len(text)-300):])
+	}
+	if text != quiere {
+		return fmt.Errorf("dice %.300q en vez de %q", text, quiere)
+	}
 	return nil
 }
 

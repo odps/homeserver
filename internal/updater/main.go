@@ -1,9 +1,9 @@
-// updater mantiene el servidor al día: consulta la última Release de GitHub,
+// Package updater mantiene el servidor al día: consulta la última Release de GitHub,
 // comprueba que lleva la firma de quien aprueba los despliegues (platform/firma),
 // la descarga, aprovisiona las apps nuevas (rol, schema y servicio runit), hace una
-// copia de la base de datos, cambia de versión, reinicia y comprueba la pasarela,
-// cada app y los demás servicios (restart.go). Si algo falla, vuelve a la versión
-// anterior y la comprueba igual.
+// copia de la base de datos, cambia de versión, reinicia lo que ha cambiado
+// (seleccion.go) y comprueba la pasarela, cada app y los demás servicios (restart.go).
+// Si algo falla, vuelve a la versión anterior y la comprueba igual.
 //
 //	updater                         el servicio
 //	updater volver [tag [motivo]]   vuelve a mano a una versión instalada (volver.go)
@@ -21,7 +21,8 @@
 //
 // Estructura de SRV_DIR:
 //
-//	releases/<tag>/   bin/, apps.json, VERSION
+//	releases/<tag>/   bin/ (hs, y un enlace a él por cada app y servicio), apps.json,
+//	                  VERSION, builds.json (platform/builds)
 //	current           enlace a la release activa
 //	env/<app>.env     DATABASE_URL de cada app (permisos 600)
 //	env/proxy.key     clave entre la pasarela y las apps (600, platform/proxykey)
@@ -33,7 +34,7 @@
 //	state/updater.json  lo que recuerda el updater (estado.go)
 //	state/updater-vivo.json  cuándo dio la última vuelta, para la pasarela (comprobar.go)
 //	state/deploys.jsonl  historial de despliegues que lee el panel (y .1, el anterior)
-package main
+package updater
 
 import (
 	"context"
@@ -43,6 +44,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -94,29 +97,33 @@ func env(key, def string) string {
 
 func logger() *slog.Logger { return slog.New(slog.NewTextHandler(os.Stderr, nil)) }
 
-func main() {
-	if len(os.Args) > 1 {
+// Main es el programa, para cmd/hs: args va sin su nombre. Devuelve el código de salida.
+func Main(args []string) int {
+	if len(args) > 0 {
 		var err error
-		switch os.Args[1] {
+		switch args[0] {
 		case "volver":
-			err = volverCmd(context.Background(), os.Args[2:], os.Stdout)
+			err = volverCmd(context.Background(), args[1:], os.Stdout)
 		case "comprobar":
-			err = comprobarCmd(os.Args[2:], os.Stdout)
+			var exe string
+			if exe, err = os.Executable(); err == nil {
+				err = comprobarCmd(args[1:], exe, os.Stdout)
+			}
 		default:
 			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]] | comprobar]")
-			os.Exit(2)
+			return 2
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "updater %s: %v\n", os.Args[1], err)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "updater %s: %v\n", args[0], err)
+			return 1
 		}
-		return
+		return 0
 	}
 	log := logger()
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Error("configuración", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -141,13 +148,19 @@ func main() {
 		}
 		if restart {
 			log.Info("la versión activa trae otro updater; salgo para que runit lo arranque")
-			return
+			return 0
 		}
 		u.maybeOffsite(ctx, time.Now())
 		select {
 		case <-ctx.Done():
-			return
+			return 0
 		case <-time.After(cfg.Interval):
 		}
 	}
+}
+
+// patron compila una expresión regular la primera vez que se usa: hs lleva el updater en
+// todos los procesos, y entre todas ocupan más de 500 KB.
+func patron(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
 }

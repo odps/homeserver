@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"archive/tar"
@@ -19,12 +19,17 @@ import (
 )
 
 // tgz hace un .tar.gz con estos ficheros.
+// tgz hace un paquete. Lo que empieza por «-> » es un enlace.
 func tgz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for name, body := range files {
+		if to, ok := strings.CutPrefix(body, "-> "); ok {
+			tw.WriteHeader(&tar.Header{Name: name, Linkname: to, Typeflag: tar.TypeSymlink})
+			continue
+		}
 		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		tw.Write([]byte(body))
 	}

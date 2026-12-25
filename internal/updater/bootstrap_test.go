@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"crypto/ed25519"
@@ -57,8 +57,11 @@ func TestBootstrap(t *testing.T) {
 	}
 	const paquete = "homeserver_android_arm64.tar.gz"
 	k1, k2, otra := nuevaClave("actual"), nuevaClave("siguiente"), nuevaClave("actual")
-	pkg := tgz(t, map[string]string{"VERSION": tag1 + "\n", "apps.json": "{}", "bin/updater": "x"})
-	alterado := tgz(t, map[string]string{"VERSION": tag1 + "\n", "apps.json": "{}", "bin/updater": "y"})
+	// Como los de build.sh: un binario y los demás, enlaces a él.
+	paqueteCon := func(hs string) []byte {
+		return tgz(t, map[string]string{"VERSION": tag1 + "\n", "apps.json": "{}", "builds.json": "{}", "bin/hs": hs, "bin/updater": "-> hs", "bin/gateway": "-> hs"})
+	}
+	pkg, alterado := paqueteCon("x"), paqueteCon("y")
 	suma := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 	lista, err := (&firma.Manifest{Format: firma.Format, Tag: tag1, Commit: strings.Repeat("a", 40), Created: time.Now(),
 		Artifacts: []firma.Artifact{
@@ -135,6 +138,14 @@ func TestBootstrap(t *testing.T) {
 			}
 			if r := u.recibo(tag1); u.currentTag() != tag1 || r.Por != c.por || r.SHA256 != suma(pkg) {
 				t.Fatalf("activa %q, recibo %+v\n%s", u.currentTag(), r, out)
+			}
+			// El servicio ejecuta current/bin/updater.
+			link := u.path("current", "bin", "updater")
+			if b, err := os.ReadFile(link); err != nil || string(b) != "x" {
+				t.Fatalf("%s: %q %v", link, b, err)
+			}
+			if to, err := os.Readlink(link); err != nil || to != "hs" {
+				t.Fatalf("no es un enlace a hs: %q %v", to, err)
 			}
 		})
 	}

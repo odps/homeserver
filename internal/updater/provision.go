@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -19,7 +18,7 @@ import (
 
 // validName limita los nombres de app a identificadores seguros para usarlos
 // como schema, rol, servicio y fichero.
-var validName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
+var validName = patron(`^[a-z][a-z0-9_]{0,30}$`)
 
 // ensureApps aprovisiona las apps que aún no lo están y deja su servicio runit
 // escrito. Es idempotente. Devuelve las apps cuyo script de arranque cambió,

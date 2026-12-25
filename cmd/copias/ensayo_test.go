@@ -85,7 +85,7 @@ func volcadoDePrueba(t *testing.T) (dump, roles, recuento string) {
 
 // El ensayo completo con la forma de la copia de emergencia: volcado, roles y
 // recuentos sueltos, sin manifiesto. El de las copias nuevas, hechas con el código
-// de verdad, está en cmd/updater (TestCopiaIdaYVuelta).
+// de verdad, está en internal/updater (TestCopiaIdaYVuelta).
 func TestEnsayoEmergencia(t *testing.T) {
 	conDocker(t)
 	antes := contenedores(t)

@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"archive/tar"
@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"homeserver/cmd/copias/formato"
-	"homeserver/platform/version"
 )
 
 // Lo que entra en la copia, relativo a SRV_DIR. releases/ se baja de GitHub
@@ -47,6 +46,7 @@ const smallFile = 1 << 20
 // archive es de lo que se hace una copia.
 type archive struct {
 	srv, dump, roles string
+	version          string // la activa
 	tables           map[string]int64
 	books            []formato.Libro // van en sus objetos: aquí solo se apuntan
 	now              time.Time
@@ -54,7 +54,7 @@ type archive struct {
 
 // writeArchive escribe en w el tar.gz de la copia, con el manifiesto al final.
 func writeArchive(ctx context.Context, w io.Writer, a archive) error {
-	m := formato.Manifiesto{Formato: formato.Formato, Creada: a.now.UTC(), Version: version.Version, Tablas: a.tables,
+	m := formato.Manifiesto{Formato: formato.Formato, Creada: a.now.UTC(), Version: a.version, Tablas: a.tables,
 		Claves: map[string]string{}, Ficheros: map[string]formato.Suma{}, Libros: a.books, Omitido: []formato.Omitido{}}
 	inObject := map[string]bool{}
 	for _, b := range a.books {
@@ -77,7 +77,7 @@ func writeArchive(ctx context.Context, w io.Writer, a archive) error {
 		"Los libros van aparte, en objetos/; %s dice cuál es cada uno.\n"+
 		"«copias -extraer» lo junta todo y «copias ensayo» prueba a restaurarla.\n"+
 		"Cómo restaurar: RUNBOOK.md, apartado «Copias de seguridad».\n\nNo va en la copia:\n%s",
-		a.now.In(madrid).Format("2006-01-02 15:04"), version.Version, formato.NombreDump, formato.NombreRoles, formato.NombreManifiesto, skipped.String())
+		a.now.In(madrid).Format("2006-01-02 15:04"), a.version, formato.NombreDump, formato.NombreRoles, formato.NombreManifiesto, skipped.String())
 	if err := t.bytes("LEEME.txt", []byte(readme), 0o600, a.now); err != nil {
 		return err
 	}

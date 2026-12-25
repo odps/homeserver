@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -31,7 +30,7 @@ import (
 
 const booksDir = "data/libros/books"
 
-var bookName = regexp.MustCompile(`^([0-9a-f]{64})\.[a-z0-9]{1,8}$`)
+var bookName = patron(`^([0-9a-f]{64})\.[a-z0-9]{1,8}$`)
 
 // sealedBook es una línea de objetos.json.
 type sealedBook struct {
@@ -73,7 +72,7 @@ func (u *updater) sealBooks(ctx context.Context, c offsiteConfig, rcpts []age.Re
 	current := map[string]bool{}
 	damaged, wrong := 0, 0
 	for _, e := range entries {
-		name := bookName.FindStringSubmatch(e.Name())
+		name := bookName().FindStringSubmatch(e.Name())
 		if name == nil || !e.Type().IsRegular() {
 			continue // lo que no sea un libro va en la copia, como todo
 		}

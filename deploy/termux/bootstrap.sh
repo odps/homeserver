@@ -117,9 +117,11 @@ if [ ! -e "$srv/current" ]; then
 		(cd "$tmp" && grep "$paquete" checksums.txt | sed "s/$paquete/pkg.tar.gz/" | sha256sum -c -)
 		por=checksums
 	fi
+	# Dentro, casi todo bin/ son enlaces a bin/hs, el único programa de Go: relativos, así
+	# que valen también después de mover la carpeta.
 	mkdir "$tmp/x" && tar -xzf "$tmp/pkg.tar.gz" -C "$tmp/x"
 	tag=$(cat "$tmp/x/VERSION")
-	# Lo que lee «updater volver» para decir cómo se comprobó (cmd/updater/github.go).
+	# Lo que lee «updater volver» para decir cómo se comprobó (internal/updater/github.go).
 	printf '{"por":"%s","sha256":"%s"}' "$por" "$(sha256sum "$tmp/pkg.tar.gz" | cut -d ' ' -f 1)" > "$tmp/x/verificada.json"
 	rm -rf "$srv/releases/$tag"
 	mv "$tmp/x" "$srv/releases/$tag"
@@ -140,12 +142,12 @@ service homeserver-updater "set -a; . $srv/env/updater.env; set +a
 exec $srv/current/bin/updater"
 
 echo "== Vigilante de red"
-# Reinicia la wifi si el móvil deja de llegar al router (ver cmd/netwatch).
+# Reinicia la wifi si el móvil deja de llegar al router (ver internal/netwatch).
 service netwatch "exec $srv/current/bin/netwatch"
 
 echo "== Acceso público"
 # Tailscale en modo userspace como nodo aparte («xperia-web») para Funnel, y la
-# pasarela con login (cmd/gateway) a la que Funnel envía el tráfico. Tras el
+# pasarela con login (internal/gateway) a la que Funnel envía el tráfico. Tras el
 # primer arranque hay que autorizar el nodo, activar Funnel y fijar la
 # contraseña: ver el runbook.
 mkdir -p "$srv/tailscale" && chmod 700 "$srv/tailscale"

@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -440,7 +440,7 @@ func TestPrune(t *testing.T) {
 	escribe(t, u.path("releases", tag2+".tmp", "medio"), "")
 	u.anota(func(s *estado) { s.Anterior = tag0 })
 	u.descarta("v20260701.000000-aaaaaaa")
-	u.prune()
+	u.prune(context.Background())
 	if got, want := u.instaladas(), []string{tag4, tag1, tag0}; !slices.Equal(got, want) {
 		t.Fatalf("quedan %q, quiero %q", got, want)
 	}

@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -26,21 +25,21 @@ type vendorSpec struct {
 }
 
 var (
-	validRepo  = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
-	validPart  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	validSHA   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	validRepo  = patron(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
+	validPart  = patron(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	validSHA   = patron(`^[0-9a-f]{64}$`)
 	vendorBase = "https://github.com" // en los tests, un servidor local
 )
 
 func (v *vendorSpec) valid() error {
 	switch {
-	case !validRepo.MatchString(v.Repo):
+	case !validRepo().MatchString(v.Repo):
 		return fmt.Errorf("repo no válido %q", v.Repo)
-	case !validPart.MatchString(v.Tag) || !validPart.MatchString(v.Asset):
+	case !validPart().MatchString(v.Tag) || !validPart().MatchString(v.Asset):
 		return fmt.Errorf("release o paquete no válidos %q %q", v.Tag, v.Asset)
-	case !validSHA.MatchString(v.SHA256):
+	case !validSHA().MatchString(v.SHA256):
 		return fmt.Errorf("sha256 no válido %q", v.SHA256)
-	case !validName.MatchString(v.Dir):
+	case !validName().MatchString(v.Dir):
 		return fmt.Errorf("carpeta no válida %q", v.Dir)
 	}
 	return nil

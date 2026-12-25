@@ -26,9 +26,15 @@ import (
 	"strings"
 
 	"homeserver/platform/app"
+	"homeserver/platform/version"
 )
 
 const self = "hs"
+
+// autotest es updater.Autotest (lo vigila autotest_test.go). No se importa de allí: lo que
+// importa este fichero cuenta en la huella de todos los programas (cmd/release/builds.go),
+// y cada cambio del updater reiniciaría todas las apps.
+const autotest = "--arranca"
 
 func main() {
 	start, err := choose(os.Args)
@@ -81,13 +87,31 @@ func choose(args []string) (start func() int, err error) {
 
 // program es la app o el servicio que se llama así. Las apps no miran los argumentos.
 func program(name string, args []string) (func() int, error) {
-	if spec := apps[name]; spec != nil {
+	spec, run := apps[name], services[name]
+	if (spec != nil || run != nil) && len(args) == 1 && args[0] == autotest {
+		return func() int { return selfTest(name, spec) }, nil
+	}
+	if spec != nil {
 		return func() int { app.Run(spec()); return 0 }, nil
 	}
-	if run := services[name]; run != nil {
+	if run != nil {
 		return func() int { return run(args) }, nil
 	}
 	return nil, fmt.Errorf("no hay ninguna app ni servicio %q", name)
+}
+
+// selfTest dice que el programa arranca, y qué versión es, sin hacer nada más: ni lee la
+// configuración ni abre puertos. Con esto «updater comprobar» prueba en el móvil todos
+// los de una release antes de pasar a ella.
+func selfTest(name string, spec func() app.App) int {
+	if spec != nil {
+		if a := spec(); a.Name != name || a.Setup == nil {
+			fmt.Fprintf(os.Stderr, "hs: la app %s dice ser %q\n", name, a.Name)
+			return 1
+		}
+	}
+	fmt.Println(name, version.Version)
+	return 0
 }
 
 func usage(w io.Writer) {

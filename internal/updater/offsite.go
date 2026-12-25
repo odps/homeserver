@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"homeserver/cmd/copias/formato"
+	"homeserver/platform/hora"
 )
 
 // Copias completas para sacar del móvil: base de datos entera (pg_dump),
@@ -59,12 +60,7 @@ type offsiteStatus struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 func (u *updater) offsiteConfig() (offsiteConfig, bool) {
 	c := offsiteConfig{Hour: 4, KeepDaily: 7, KeepWeekly: 4}
@@ -193,7 +189,7 @@ func (u *updater) offsite(ctx context.Context, c offsiteConfig, now time.Time) (
 	tmp := final + ".tmp"
 	defer os.Remove(tmp)
 	sum, err := sealFile(tmp, rcpts, func(w io.Writer) error {
-		return writeArchive(ctx, w, archive{srv: u.cfg.SrvDir, dump: dump, roles: roles, tables: tables, books: books, now: now})
+		return writeArchive(ctx, w, archive{srv: u.cfg.SrvDir, version: u.currentTag(), dump: dump, roles: roles, tables: tables, books: books, now: now})
 	})
 	if err != nil {
 		return fail(err)

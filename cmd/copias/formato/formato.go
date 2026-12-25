@@ -1,5 +1,5 @@
 // Package formato es lo que comparten quien hace las copias en el móvil
-// (cmd/updater) y quien las comprueba en el PC (cmd/copias).
+// (internal/updater) y quien las comprueba en el PC (cmd/copias).
 //
 // Una copia son tres cosas, en backups/copias:
 //

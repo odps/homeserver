@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -45,6 +45,9 @@ type runitFalso struct {
 	// binario es el fichero de la release que ejecuta cada servicio.
 	binario map[string]string
 	pids    int
+	antes   func(servicio, tag string) // antes de arrancar uno
+	secs    map[string]int             // lo que dice llevar en marcha cada servicio; 60 si no está
+	mal     map[string]bool            // responden 503
 	// versionPasarela hace que /healthz dé su versión, como podría hacer algún día.
 	versionPasarela func(tag string) string
 }
@@ -53,6 +56,8 @@ type proceso struct {
 	tag  string
 	pid  string
 	exe  []byte // el binario con el que arrancó, aunque luego se borre
+	ruta string
+	info os.FileInfo
 	rota bool
 	srvs []*http.Server
 	ls   []net.Listener
@@ -83,7 +88,10 @@ func (f *runitFalso) exec(ctx context.Context, name string, args ...string) ([]b
 		if p == nil {
 			return fmt.Appendf(nil, "down: %s: 3s, normally up; run: log: (pid 9) 60s\n", args[1]), nil
 		}
-		secs := 60
+		secs, ok := f.secs[names[0]]
+		if !ok {
+			secs = 60
+		}
 		if p.rota {
 			secs = 0
 		}
@@ -149,15 +157,39 @@ func (f *runitFalso) arranca(name string) {
 	if f.marcha[name] != nil {
 		return
 	}
+	if f.antes != nil {
+		f.antes(name, f.tag())
+	}
 	f.pids++
 	p := &proceso{tag: f.tag(), pid: fmt.Sprint(1000 + f.pids)}
-	p.exe, _ = os.ReadFile(f.u.path("releases", p.tag, "bin", f.binario[name]))
+	p.ruta = f.u.path("releases", p.tag, "bin", f.binario[name])
+	if exe, err := os.Open(p.ruta); err == nil {
+		p.info, _ = exe.Stat()
+		p.exe, _ = io.ReadAll(exe)
+		if runtime.GOOS == "windows" {
+			exe.Close() // allí, abierto, no se podría borrar
+		} else {
+			// Como un proceso de verdad: mientras viva, nadie más tiene su inodo.
+			f.t.Cleanup(func() { exe.Close() })
+		}
+	}
+	// Arranca un rato después de que se escribiera lo que lee, y lleva 60 s en marcha.
+	antes := time.Now().Add(-2 * time.Minute)
+	for _, c := range []string{filepath.Join(f.u.cfg.SvDir, name, "run"), f.u.path("env", name+".env"), f.u.proxyKeyPath()} {
+		os.Chtimes(c, antes, antes)
+	}
 	f.marcha[name] = p
 	if p.rota = f.rota != nil && f.rota(name, p.tag); p.rota {
 		return
 	}
 	mux := http.NewServeMux()
 	salud := func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		mal := f.mal[name]
+		f.mu.Unlock()
+		if mal {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 		if name != gatewayService {
 			json.NewEncoder(w).Encode(map[string]string{"version": p.tag, "db": "ok"})
 		} else if f.versionPasarela != nil {
@@ -185,15 +217,15 @@ func (f *runitFalso) arranca(name string) {
 }
 
 // running hace de /proc/<pid>/exe.
-func (f *runitFalso) running(pid string) (string, io.ReadCloser, error) {
+func (f *runitFalso) running(pid string) (*binarioVivo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for name, p := range f.marcha {
+	for _, p := range f.marcha {
 		if p.pid == pid && p.exe != nil {
-			return f.binario[name], io.NopCloser(bytes.NewReader(p.exe)), nil
+			return &binarioVivo{p.ruta, p.info, io.NopCloser(bytes.NewReader(p.exe))}, nil
 		}
 	}
-	return "", nil, os.ErrNotExist
+	return nil, os.ErrNotExist
 }
 
 func (f *runitFalso) version(name string) string {
@@ -271,6 +303,7 @@ func servidorFalso(t *testing.T) (*updater, *runitFalso, manifest) {
 		t.Fatal(err)
 	}
 	f := &runitFalso{t: t, u: u, tag: func() string { return "v1" }, marcha: map[string]*proceso{}, atiende: map[string]http.HandlerFunc{},
+		secs: map[string]int{}, mal: map[string]bool{},
 		binario: map[string]string{"netwatch": "netwatch", "tailscale_web": "tailscaled"},
 		puertos: map[string][]string{"aa": {aAddr}, "bb": {bAddr}, gatewayService: {pasarela, sitio}}}
 	u.exec, u.running = f.exec, f.running
@@ -300,7 +333,7 @@ func escribe(t *testing.T, path, body string) {
 func TestRestartOrder(t *testing.T) {
 	u, f, m := servidorFalso(t)
 	f.tag = func() string { return "v2" }
-	if err := u.restartAndCheck(context.Background(), m, "v2"); err != nil {
+	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"force-stop gateway", "force-restart aa bb", "restart netwatch tailscale_web", "start gateway"}
@@ -351,7 +384,7 @@ func TestRestartKeepsSameBinary(t *testing.T) {
 				c.prepara(u, f)
 			}
 			f.tag = func() string { return "v2" }
-			err := u.restartAndCheck(context.Background(), m, "v2")
+			err := u.restartAndCheck(context.Background(), m, "v2", "")
 			if c.falla == "" && err != nil || c.falla != "" && (err == nil || !strings.Contains(err.Error(), c.falla)) {
 				t.Fatalf("%v, quiero %q", err, c.falla)
 			}
@@ -393,13 +426,13 @@ func TestRunningBinaryAfterPrune(t *testing.T) {
 	if err := os.Remove(bin); err != nil {
 		t.Fatal(err)
 	}
-	name, f, err := runningBinary(strconv.Itoa(cmd.Process.Pid))
+	f, err := runningBinary(strconv.Itoa(cmd.Process.Pid))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if name != "servicio" || !sameContent(f, bytes.NewReader(want)) {
-		t.Fatalf("binario %q, o con otro contenido", name)
+	if f.ruta != bin || !sameContent(f, bytes.NewReader(want)) {
+		t.Fatalf("binario %q, o con otro contenido", f.ruta)
 	}
 }
 
@@ -444,7 +477,7 @@ func TestRestartDrainsBeforeApps(t *testing.T) {
 		t.Fatalf("la petición no llega a la app: %q", got)
 	}
 	f.tag = func() string { return "v2" }
-	if err := u.restartAndCheck(context.Background(), m, "v2"); err != nil {
+	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-res; got != "entera" {
@@ -465,7 +498,7 @@ func TestRestartNeverLeavesGatewayDown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u, f, m := servidorFalso(t)
 			f.falla = falla
-			if err := u.restart(context.Background(), m, "v2"); err == nil && name != "no arranca a la primera" {
+			if _, err := u.restart(context.Background(), m, "v2", ""); err == nil && name != "no arranca a la primera" {
 				t.Error("el fallo de sv no se devuelve")
 			}
 			if f.version(gatewayService) == "" {
@@ -485,7 +518,7 @@ func TestRestartNeverLeavesGatewayDown(t *testing.T) {
 			return false
 		}
 		f.tag = func() string { return "v2" }
-		if err := u.restart(ctx, m, "v2"); err != nil {
+		if _, err := u.restart(ctx, m, "v2", ""); err != nil {
 			t.Fatal(err)
 		}
 		if f.version(gatewayService) != "v2" || f.version("aa") != "v2" {
@@ -506,7 +539,7 @@ func TestRestartKilledAppIsNotAFailure(t *testing.T) {
 		}
 		return out, err
 	}
-	if err := u.restartAndCheck(context.Background(), m, "v2"); err != nil {
+	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -557,7 +590,7 @@ func TestCheckAllGateway(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u, f, m := servidorFalso(t)
 			c.prepara(u, f)
-			err := u.checkAll(context.Background(), m, "v1")
+			err := u.checkAll(context.Background(), m, "v1", seleccion{})
 			if c.quiere == "" && err != nil || c.quiere != "" && (err == nil || !strings.Contains(err.Error(), c.quiere)) {
 				t.Fatalf("%v, quiero %q", err, c.quiere)
 			}

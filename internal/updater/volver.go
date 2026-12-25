@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bufio"
@@ -133,7 +133,7 @@ func cargaEnv(path string) error {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if !ok || !validEnvKey.MatchString(k) || os.Getenv(k) != "" {
+		if !ok || !validEnvKey().MatchString(k) || os.Getenv(k) != "" {
 			continue
 		}
 		if n := len(v); n >= 2 && (v[0] == '\'' || v[0] == '"') && v[n-1] == v[0] {

@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +25,7 @@ import (
 const gatewayService = "gateway"
 
 // siteHealth es la comprobación de la pasarela en el puerto propio de una app
-// (cmd/gateway/site.go).
+// (internal/gateway/site.go).
 const siteHealth = "/_hs/healthz"
 
 // waits son los plazos de las comprobaciones; los tests los acortan. Van holgados:
@@ -51,22 +50,26 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
-func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) error {
-	svErr := u.restart(ctx, m, tag)
-	if err := u.checkAll(ctx, m, tag); err != nil {
+// restartAndCheck deja en marcha la versión tag, sin nada de evita (elige), y lo
+// comprueba.
+func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag, evita string) error {
+	s, svErr := u.restart(ctx, m, tag, evita)
+	if err := u.checkAll(ctx, m, tag, s); err != nil {
 		return errors.Join(err, svErr)
 	}
 	return nil
 }
 
 // restart pone en marcha la versión tag, que es la de current y cuyo manifiesto
-// es m, en este orden:
+// es m. Solo toca lo que hace falta (elige), y dice qué ha sido, en este orden:
 //
 //  1. Para la pasarela: deja de aceptar y espera a las peticiones en curso, con
 //     las apps y Tailscale todavía en marcha para que puedan acabar.
-//  2. Reinicia las apps, todas a la vez, y luego los demás servicios, salvo los
-//     que ya ejecutan el binario de esta versión (runsBinaryOf).
+//  2. Reinicia las apps, todas a la vez, y luego los demás servicios.
 //  3. Arranca la pasarela.
+//
+// Si la pasarela no cambia, no se para: mientras una app se reinicia, unos segundos,
+// solo falla esa, y lo que la app tenga a medias lo acaba ella (platform/app).
 //
 // Sin peticiones a medias el corte es de unos 2 a 4 s; con alguna larga se suman
 // los hasta 30 s que la pasarela la espera. Las apps de Go se paran ellas solas
@@ -75,7 +78,7 @@ func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag string) e
 //
 // Un fallo de sv no lo detiene y no es un veredicto: sv también da error cuando
 // tiene que matar una app que no se para. Decide checkAll.
-func (u *updater) restart(ctx context.Context, m manifest, tag string) error {
+func (u *updater) restart(ctx context.Context, m manifest, tag, evita string) (seleccion, error) {
 	// Con la pasarela parada no se sale a medias, aunque al updater le llegue TERM.
 	ctx = context.WithoutCancel(ctx)
 	var errs []error
@@ -85,25 +88,12 @@ func (u *updater) restart(ctx context.Context, m manifest, tag string) error {
 			errs = append(errs, err)
 		}
 	}
-	var apps, others []string
-	for _, a := range m.Apps {
-		apps = append(apps, a.Name)
-	}
-	for _, s := range m.Services {
-		if s == gatewayService || !u.enabled(s) {
-			continue
-		}
-		if u.runsBinaryOf(ctx, s, tag) {
-			u.log.Info("no se reinicia: su binario es el mismo", "servicio", s)
-			continue
-		}
-		others = append(others, s)
-	}
+	s := u.elige(ctx, m, tag, evita)
 
 	// Las apps nuevas tardan unos segundos en tener supervisor: se espera aquí,
 	// con la pasarela todavía atendiendo.
-	u.waitSupervised(apps...)
-	if u.hasGateway(m) {
+	u.waitSupervised(s.apps...)
+	if s.pasarela {
 		start := time.Now()
 		// defer: pase lo que pase después, la pasarela se vuelve a arrancar.
 		defer func() {
@@ -112,58 +102,9 @@ func (u *updater) restart(ctx context.Context, m manifest, tag string) error {
 		}()
 		sv("force-stop", gatewayService)
 	}
-	sv("force-restart", apps...)
-	sv("restart", others...)
-	return errors.Join(errs...)
-}
-
-// runsBinaryOf dice si el servicio está en marcha con el mismo binario, byte a
-// byte, que trae la versión tag. Entonces no hay por qué reiniciarlo: tailscaled
-// lleva las conexiones de todos los que están usando el servidor.
-//
-// Mira lo que está corriendo, no lo que traía la versión anterior: si un
-// reinicio falló o el updater murió a medias, no son lo mismo. Ante cualquier
-// duda dice que no, y se reinicia.
-//
-// El proceso puede quedarse meses en una versión que prune ya ha borrado. No le
-// falta nada: Linux conserva el fichero de un programa en marcha hasta que
-// termina, y si runit lo vuelve a arrancar usa el de current, que es igual.
-func (u *updater) runsBinaryOf(ctx context.Context, service, tag string) bool {
-	out, err := u.exec(ctx, "sv", svArgs("status", filepath.Join(u.cfg.SvDir, service))...)
-	if err != nil {
-		return false
-	}
-	pid, _, ok := svRunning(string(out))
-	if !ok {
-		return false
-	}
-	name, running, err := u.running(pid)
-	if err != nil {
-		u.log.Warn("no se puede leer el binario en marcha", "servicio", service, "err", err)
-		return false
-	}
-	defer running.Close()
-	next, err := os.Open(u.path("releases", tag, "bin", name))
-	if err != nil {
-		return false
-	}
-	defer next.Close()
-	return sameContent(running, next)
-}
-
-// runningBinary abre el binario que ejecuta un proceso y dice cómo se llama su
-// fichero (el del servicio tailscale_web es tailscaled).
-func runningBinary(pid string) (string, io.ReadCloser, error) {
-	exe := filepath.Join("/proc", pid, "exe")
-	target, err := os.Readlink(exe)
-	if err != nil {
-		return "", nil, err
-	}
-	f, err := os.Open(exe) // vale aunque el fichero ya no exista
-	if err != nil {
-		return "", nil, err
-	}
-	return strings.TrimSuffix(filepath.Base(target), " (deleted)"), f, nil
+	sv("force-restart", s.apps...)
+	sv("restart", s.otros...)
+	return s, errors.Join(errs...)
 }
 
 func sameContent(a, b io.Reader) bool {
@@ -210,16 +151,16 @@ func (u *updater) hasGateway(m manifest) bool {
 	return slices.Contains(m.Services, gatewayService) && u.enabled(gatewayService)
 }
 
-// checkAll comprueba que la versión tag ha vuelto entera. La pasarela va
-// primero y corta: sin ella no entra nadie, y esperar a lo demás solo
-// retrasaría la vuelta atrás.
-func (u *updater) checkAll(ctx context.Context, m manifest, tag string) error {
-	if err := u.checkGateway(ctx, m, tag); err != nil {
+// checkAll comprueba que la versión tag ha vuelto entera: lo reiniciado y lo que se
+// ha quedado como estaba. La pasarela va primero y corta: sin ella no entra nadie, y
+// esperar a lo demás solo retrasaría la vuelta atrás.
+func (u *updater) checkAll(ctx context.Context, m manifest, tag string, reiniciado seleccion) error {
+	if err := u.checkGateway(ctx, m, tag, reiniciado, u.waits.gateway); err != nil {
 		return fmt.Errorf("pasarela: %w", err)
 	}
 	var errs []error
 	for _, a := range m.Apps {
-		if err := u.waitHealthy(ctx, a, tag); err != nil {
+		if err := u.waitHealthy(ctx, a, tag, reiniciado); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name, err))
 		}
 	}
@@ -236,8 +177,8 @@ func (u *updater) checkAll(ctx context.Context, m manifest, tag string) error {
 }
 
 // checkGateway espera a que la pasarela responda en su puerto y en el de cada
-// app que tiene uno propio.
-func (u *updater) checkGateway(ctx context.Context, m manifest, tag string) error {
+// app que tiene uno propio. Con wait 0 lo mira una sola vez.
+func (u *updater) checkGateway(ctx context.Context, m manifest, tag string, reiniciado seleccion, wait time.Duration) error {
 	if !u.hasGateway(m) {
 		return nil
 	}
@@ -253,8 +194,8 @@ func (u *updater) checkGateway(ctx context.Context, m manifest, tag string) erro
 	}
 	for _, url := range urls {
 		// Hoy responde «ok» sin versión; si algún día la da (JSON con version,
-		// como las apps), tiene que ser la nueva.
-		if err := u.waitURL(ctx, url, u.waits.gateway, func(v string) bool { return v == "" || v == tag }); err != nil {
+		// como las apps), tiene que ser la que le toca.
+		if err := u.waitURL(ctx, url, wait, func(v string) bool { return v == "" || u.vale(gatewayService, v, tag, reiniciado) }); err != nil {
 			return err
 		}
 	}
@@ -276,13 +217,21 @@ func (u *updater) gatewayConfigured() bool {
 	return false
 }
 
-// waitHealthy espera a que la app responda 200 con la versión tag. Las apps de
-// Node (Dossier) tienen su propia comprobación, sin la versión del homeserver.
-func (u *updater) waitHealthy(ctx context.Context, a appSpec, tag string) error {
+// waitHealthy espera a que la app responda 200 con la versión que le toca (vale). Las
+// apps de Node (Dossier) tienen su propia comprobación, sin la versión del homeserver.
+func (u *updater) waitHealthy(ctx context.Context, a appSpec, tag string, reiniciado seleccion) error {
 	if a.Kind == kindNode {
-		return u.waitURL(ctx, fmt.Sprintf("http://127.0.0.1:%d/api/health", a.Port), u.waits.node, func(string) bool { return true })
+		return u.waitURL(ctx, u.healthURL(a), u.waits.node, func(string) bool { return true })
 	}
-	return u.waitURL(ctx, fmt.Sprintf("http://127.0.0.1:%d/health", a.Port), u.waits.app, func(v string) bool { return v == tag })
+	return u.waitURL(ctx, u.healthURL(a), u.waits.app, func(v string) bool { return u.vale(a.Name, v, tag, reiniciado) })
+}
+
+func (u *updater) healthURL(a appSpec) string {
+	path := "/health"
+	if a.Kind == kindNode {
+		path = "/api/health"
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d%s", a.Port, path)
 }
 
 // waitURL insiste hasta que url responde 200 con una versión que vale.
@@ -333,12 +282,12 @@ func (u *updater) retry(ctx context.Context, wait time.Duration, check func() er
 // «;» es su log:
 //
 //	run: /ruta/netwatch: (pid 123) 45s, got TERM; run: log: (pid 122) 45s
-var svRun = regexp.MustCompile(`^run: [^;]*: \(pid (\d+)\) (\d+)s([^;\n]*)`)
+var svRun = patron(`^run: [^;]*: \(pid (\d+)\) (\d+)s([^;\n]*)`)
 
 // svRunning saca de «sv status» el proceso del servicio y cuánto lleva, si está
 // en marcha y nadie lo está parando.
 func svRunning(status string) (pid string, up time.Duration, ok bool) {
-	m := svRun.FindStringSubmatch(status)
+	m := svRun().FindStringSubmatch(status)
 	if m == nil || strings.Contains(m[3], "got TERM") || strings.Contains(m[3], "want down") {
 		return "", 0, false
 	}
@@ -384,7 +333,7 @@ func getHealth(ctx context.Context, url string) (healthResp, error) {
 // se para en el plazo: 7 s para una app (las de Go terminan en 6 lo que tengan a
 // medias; Next.js espera a que se cierren las conexiones abiertas, como el stream
 // de un cliente MCP), y 35 para la pasarela, que espera hasta 30 a lo que esté a
-// medias (cmd/gateway/servir.go).
+// medias (internal/gateway/servir.go).
 func svArgs(cmd string, dirs ...string) []string {
 	args := append([]string{cmd}, dirs...)
 	if cmd == "force-stop" {

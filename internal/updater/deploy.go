@@ -1,18 +1,16 @@
-package main
+package updater
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -27,8 +25,8 @@ type manifest struct {
 	Apps []appSpec `json:"apps"`
 	// Services son los demás binarios, sin base de datos: la pasarela, netwatch,
 	// Tailscale. Su servicio runit lo crea bootstrap.sh solo donde hace falta; el
-	// updater los comprueba en cada despliegue si existen, y los reinicia si su
-	// binario ha cambiado (restart.go).
+	// updater los comprueba en cada despliegue si existen, y los reinicia si han
+	// cambiado (seleccion.go).
 	Services []string `json:"services"`
 }
 
@@ -66,14 +64,14 @@ type envFrom struct {
 	Vars map[string]string `json:"vars"` // variable de la app → variable del fichero
 }
 
-var validEnvFile = regexp.MustCompile(`^data/[a-z][a-z0-9_]*/[a-z][a-z0-9_.-]*\.env$`)
+var validEnvFile = patron(`^data/[a-z][a-z0-9_]*/[a-z][a-z0-9_.-]*\.env$`)
 
 const kindNode = "node"
 
 var (
-	validEnvKey   = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	validEnvValue = regexp.MustCompile(`^[A-Za-z0-9 ._,:/=+@%{}$-]{0,256}$`)
-	validMain     = regexp.MustCompile(`^[a-z][a-z0-9_]*/[A-Za-z0-9._-]+\.m?js$`)
+	validEnvKey   = patron(`^[A-Z][A-Z0-9_]{0,63}$`)
+	validEnvValue = patron(`^[A-Za-z0-9 ._,:/=+@%{}$-]{0,256}$`)
+	validMain     = patron(`^[a-z][a-z0-9_]*/[A-Za-z0-9._-]+\.m?js$`)
 )
 
 type updater struct {
@@ -84,14 +82,14 @@ type updater struct {
 	last *release
 
 	// inicio es la release activa cuando arrancó este proceso: si ya es otra
-	// («updater volver»), tiene que seguir el updater de esa.
+	// («updater volver»), puede que tenga que seguir el updater de esa.
 	inicio string
 
 	// Sustituibles en los tests.
 	claves  []firma.PublicKey // vacía: no se exige firma
 	libre   func(path string) (int64, error)
 	exec    func(ctx context.Context, name string, args ...string) ([]byte, error)
-	running func(pid string) (name string, binary io.ReadCloser, err error)
+	running func(pid string) (*binarioVivo, error)
 	prueba  func(ctx context.Context, bin, repo string) ([]byte, error) // comprobarUpdater
 	waits   waits
 }
@@ -146,7 +144,7 @@ func (u *updater) tick(ctx context.Context) (bool, error) {
 	if n := (*noArranca)(nil); err != nil && !errors.As(err, &n) && ctx.Err() == nil {
 		u.aplaza(r, prev, err)
 	}
-	u.prune()
+	u.prune(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +176,7 @@ func (u *updater) event(kind, tag, prev, detail string) {
 
 func (u *updater) deploy(ctx context.Context, r *release) error {
 	// Es el nombre de su carpeta en releases/, que se borra y se vuelve a crear.
-	if !validPart.MatchString(r.Tag) || strings.HasSuffix(r.Tag, ".tmp") {
+	if !validPart().MatchString(r.Tag) || strings.HasSuffix(r.Tag, ".tmp") {
 		return rechaza("tag", "tag no válido: %q", r.Tag)
 	}
 	if err := u.fetch(ctx, r); err != nil {
@@ -251,7 +249,12 @@ func (u *updater) cambia(ctx context.Context, c cambio) error {
 			u.log.Error("manifiesto de la versión anterior", "err", err)
 		}
 	}
-	if err := u.arranca(ctx, dem, m, c.A); err != nil {
+	// Quien cambia a mano es porque la que hay no va bien: no se deja nada de ella.
+	evita := ""
+	if c.Mano {
+		evita = c.De
+	}
+	if err := u.arranca(ctx, dem, m, c.A, evita); err != nil {
 		return u.deshace(ctx, c, m, err)
 	}
 	u.hecho(c)
@@ -259,8 +262,9 @@ func (u *updater) cambia(ctx context.Context, c cambio) error {
 }
 
 // arranca pone en marcha la versión tag, a la que ya apunta current y cuyo
-// manifiesto es m, viniendo de la de manifiesto de, y comprueba que responde.
-func (u *updater) arranca(ctx context.Context, de, m manifest, tag string) error {
+// manifiesto es m, viniendo de la de manifiesto de, y comprueba que responde. Nada
+// sigue ejecutando la versión evita.
+func (u *updater) arranca(ctx context.Context, de, m manifest, tag, evita string) error {
 	// Las apps que esta versión no trae se paran: sin su binario, runit las
 	// reiniciaría sin fin. Con el fichero down tampoco vuelven tras un reinicio del
 	// móvil; writeService lo quita cuando la app vuelve a estar.
@@ -282,7 +286,7 @@ func (u *updater) arranca(ctx context.Context, de, m manifest, tag string) error
 			u.log.Error("script de arranque", "app", a.Name, "err", err)
 		}
 	}
-	return u.restartAndCheck(ctx, m, tag)
+	return u.restartAndCheck(ctx, m, tag, evita)
 }
 
 // hecho apunta que c ha ido bien.
@@ -338,7 +342,7 @@ func (u *updater) deshace(ctx context.Context, c cambio, m manifest, motivo erro
 	err := motivo
 	if c.De != "" {
 		u.log.Error("la versión nueva falla; vuelvo a la anterior", "tag", c.A, "anterior", c.De, "err", motivo)
-		if rerr := u.regresa(ctx, m, c.De); rerr != nil {
+		if rerr := u.regresa(ctx, m, c.A, c.De); rerr != nil {
 			// Lo primero del texto, lo más grave: el aviso de Telegram lo recorta.
 			err = fmt.Errorf("ATENCIÓN: tras volver a %s algo sigue sin responder: %w\nMotivo de la vuelta atrás%s: %w", c.De, rerr, plan, motivo)
 		} else {
@@ -388,7 +392,7 @@ func (u *updater) plan(tag string) string {
 
 // regresa vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
 // comprueba que responde.
-func (u *updater) regresa(ctx context.Context, m manifest, prev string) error {
+func (u *updater) regresa(ctx context.Context, m manifest, fallida, prev string) error {
 	if err := u.switchTo(prev); err != nil {
 		return err
 	}
@@ -398,7 +402,7 @@ func (u *updater) regresa(ctx context.Context, m manifest, prev string) error {
 		// marcha pase a los binarios de prev.
 		pm = m
 	}
-	return errors.Join(err, u.arranca(ctx, m, pm, prev))
+	return errors.Join(err, u.arranca(ctx, m, pm, prev, fallida))
 }
 
 // retoma termina un cambio de versión que se quedó a medias porque el updater
@@ -468,8 +472,8 @@ func (u *updater) reconcile(ctx context.Context) error {
 	}
 	if keyNew {
 		// Clave nueva (la primera vez, o porque se borró): las apps y la pasarela
-		// tienen que leer la misma.
-		return u.restartAndCheck(ctx, m, tag)
+		// tienen que leer la misma. Se reinician las que arrancaron antes que ella.
+		return u.restartAndCheck(ctx, m, tag, "")
 	}
 	for _, a := range m.Apps {
 		u.waitSupervised(a.Name)
@@ -485,15 +489,21 @@ func (u *updater) reconcile(ctx context.Context) error {
 			svErrs = append(svErrs, err)
 		}
 	}
-	if err := u.checkAll(ctx, m, tag); err != nil {
+	if err := u.checkAll(ctx, m, tag, seleccion{}); err != nil {
 		return errors.Join(err, errors.Join(svErrs...))
 	}
 	return nil
 }
 
 func (u *updater) manifest(tag string) (manifest, error) {
+	return leeManifiesto(u.path("releases", tag))
+}
+
+// leeManifiesto lee y comprueba el apps.json de la release que está en dir.
+func leeManifiesto(dir string) (manifest, error) {
 	var m manifest
-	b, err := os.ReadFile(u.path("releases", tag, "apps.json"))
+	tag := filepath.Base(dir)
+	b, err := os.ReadFile(filepath.Join(dir, "apps.json"))
 	if err != nil {
 		return m, err
 	}
@@ -501,7 +511,7 @@ func (u *updater) manifest(tag string) (manifest, error) {
 		return m, fmt.Errorf("apps.json de %s: %w", tag, err)
 	}
 	for _, a := range m.Apps {
-		if !validName.MatchString(a.Name) || a.Port < 1024 || a.Port > 65535 {
+		if !validName().MatchString(a.Name) || a.Port < 1024 || a.Port > 65535 {
 			return m, fmt.Errorf("apps.json de %s: app no válida %+v", tag, a)
 		}
 		if a.Kind != "" && a.Kind != kindNode || (a.Kind == kindNode) != (a.Vendor != nil) {
@@ -517,32 +527,32 @@ func (u *updater) manifest(tag string) (manifest, error) {
 				return m, fmt.Errorf("apps.json de %s: %s: %w", tag, a.Name, err)
 			}
 		}
-		if a.Kind == kindNode && !validMain.MatchString(a.Main) {
+		if a.Kind == kindNode && !validMain().MatchString(a.Main) {
 			return m, fmt.Errorf("apps.json de %s: %s: main no válido %q", tag, a.Name, a.Main)
 		}
 		for _, ef := range a.EnvFrom {
-			if a.Kind != kindNode || !validEnvFile.MatchString(ef.File) || len(ef.Vars) == 0 {
+			if a.Kind != kindNode || !validEnvFile().MatchString(ef.File) || len(ef.Vars) == 0 {
 				return m, fmt.Errorf("apps.json de %s: %s: env_from no válido %q", tag, a.Name, ef.File)
 			}
 			for k, v := range ef.Vars {
-				if !validEnvKey.MatchString(k) || !validEnvKey.MatchString(v) {
+				if !validEnvKey().MatchString(k) || !validEnvKey().MatchString(v) {
 					return m, fmt.Errorf("apps.json de %s: %s: variable no válida %q", tag, a.Name, k)
 				}
 			}
 		}
 		for k, v := range a.Env {
-			if !validEnvKey.MatchString(k) || !validEnvValue.MatchString(v) {
+			if !validEnvKey().MatchString(k) || !validEnvValue().MatchString(v) {
 				return m, fmt.Errorf("apps.json de %s: %s: variable no válida %q", tag, a.Name, k)
 			}
 		}
 		for _, e := range a.Extensions {
-			if !validName.MatchString(e) {
+			if !validName().MatchString(e) {
 				return m, fmt.Errorf("apps.json de %s: %s: extensión no válida %q", tag, a.Name, e)
 			}
 		}
 	}
 	for _, s := range m.Services {
-		if !validName.MatchString(s) {
+		if !validName().MatchString(s) {
 			return m, fmt.Errorf("apps.json de %s: servicio no válido %q", tag, s)
 		}
 	}
@@ -614,18 +624,6 @@ func (u *updater) pruneBackups() {
 	}
 }
 
-// updaterChanged indica si el updater de la versión activa no es el binario
-// que está corriendo.
-func (u *updater) updaterChanged() bool {
-	self, err1 := os.Executable()
-	next, err2 := filepath.EvalSymlinks(u.path("current", "bin", "updater"))
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	self, _ = filepath.EvalSymlinks(self)
-	return self != next
-}
-
 // instaladas son las releases que hay en el móvil, de la más nueva a la más vieja.
 func (u *updater) instaladas() []string {
 	entries, _ := os.ReadDir(u.path("releases"))
@@ -640,10 +638,11 @@ func (u *updater) instaladas() []string {
 	return tags
 }
 
-// prune deja la release activa, la anterior y las más nuevas hasta keepReleases,
-// antes las que funcionaron que las descartadas. La activa y la anterior no se
-// borran nunca.
-func (u *updater) prune() {
+// prune deja la release activa, la anterior, las que alguien sigue ejecutando
+// (maxViejas como mucho) y las más nuevas hasta keepReleases, antes las que
+// funcionaron que las descartadas. La activa y la anterior no se borran nunca. A quien
+// ejecute una que se borra no le pasa nada: se reinicia con la siguiente versión.
+func (u *updater) prune(ctx context.Context) {
 	restos, _ := filepath.Glob(u.path("releases", "*.tmp"))
 	for _, d := range restos {
 		os.RemoveAll(d)
@@ -655,6 +654,14 @@ func (u *updater) prune() {
 	keep := []string{cur}
 	if a := u.estado().Anterior; a != "" && a != cur {
 		keep = append(keep, a)
+	}
+	viejas := 0
+	// Aunque llegue TERM: sin preguntar a sv, parecería que no las usa nadie.
+	for _, t := range u.enUso(context.WithoutCancel(ctx)) {
+		if viejas < maxViejas && !slices.Contains(keep, t) {
+			keep = append(keep, t)
+			viejas++
+		}
 	}
 	bad := u.descartados()
 	var buenas, malas []string
