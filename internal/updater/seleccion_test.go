@@ -642,6 +642,31 @@ func TestRetomaEnCadaPaso(t *testing.T) {
 	}
 }
 
+// Si murió con current ya en la versión nueva y las apps todavía en la anterior, lo
+// primero al arrancar es terminar el cambio: esperar a que las apps digan la nueva sin
+// haberlas reiniciado son 45 s por cada una, con el cerrojo echado.
+func TestReconcileTerminaElCambio(t *testing.T) {
+	u, f, g, pkg := hsConGitHub(t)
+	cambios := []string{"aa=b", "bb=b", "gateway=b", "netwatch=b"}
+	g.publica(tag2, pkg(tag2, cambios...))
+	r, err := u.latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(u.fetch(context.Background(), r), u.anota(func(s *estado) { s.EnCurso = &cambio{De: tag1, A: tag2, Veces: 1} }), u.switchTo(tag2)); err != nil {
+		t.Fatal(err)
+	}
+	f.para(gatewayService)
+	f.ponUpdater()
+	if err := u.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	versiones(t, u, f, tag2, nil)
+	if u.estado().EnCurso != nil || len(eventos(t, u)) != 1 {
+		t.Fatalf("%+v, historial %v", u.estado(), eventos(t, u))
+	}
+}
+
 // cambiaScript deja el script de aa como lo escribiría un updater anterior: el cambio de
 // versión lo reescribe, y hay que reiniciarla aunque su código sea el mismo.
 func cambiaScript(t *testing.T, u *updater, f *runitFalso) {

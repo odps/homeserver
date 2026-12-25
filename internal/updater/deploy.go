@@ -451,6 +451,12 @@ func (u *updater) reconcile(ctx context.Context) error {
 			u.log.Error("arrancar la pasarela", "err", err)
 		}
 	}
+	// Si murió a mitad de un cambio de versión, lo primero es terminarlo: las apps que no
+	// llegó a reiniciar responden todavía la anterior, y esperar abajo a que digan la nueva
+	// son 45 s por cada una con el cerrojo echado.
+	if err := u.retoma(ctx); err != nil {
+		u.log.Error("terminar el cambio que estaba a medias", "err", err)
+	}
 	tag := u.currentTag()
 	if tag == "" {
 		return nil
