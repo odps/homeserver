@@ -10,11 +10,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/jobs"
 	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 )
 
 type service struct {
@@ -22,35 +25,25 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	mu        sync.Mutex
-	lastPurge time.Time
-	kickOnce  sync.Once
-	kickC     chan struct{}
-
-	next time.Time // cuándo toca el siguiente aviso (solo la tarea periódica)
+	tasks     *jobs.Loop
+	reminders *jobs.Job
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
+func newService(env *app.Env, now func() time.Time) *service {
+	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now}
+	s.reminders = &jobs.Job{Name: "recordatorios", Do: func(ctx context.Context) error {
+		n, err := s.remind(ctx)
+		if n > 0 {
+			s.log.Info("habitos: avisos", "avisos", n)
+		}
+		return err
+	}, Retry: time.Minute, Timeout: 50 * time.Second}
+	s.tasks = jobs.New(env.Log, now, s.reminders,
+		&jobs.Job{Name: "borrar avisos viejos", Do: func(ctx context.Context) error { return s.store.purgeNotices(ctx, s.now()) }})
+	return s
 }
 
-func (s *service) today() time.Time { return dayOf(s.clock()) }
-
-// inputError es un error de lo que ha escrito la persona: se le puede
-// enseñar tal cual. Los demás errores no salen de la app.
-type inputError struct{ msg string }
-
-func (e inputError) Error() string { return e.msg }
-
-func bad(msg string) error { return inputError{msg} }
-
-func isInput(err error) bool {
-	var ie inputError
-	return errors.As(err, &ie)
-}
+func (s *service) today() time.Time { return fmtes.Day(s.now()) }
 
 // Límites de lo que se escribe.
 const (
@@ -97,15 +90,6 @@ func (v *view) active() []habit {
 	return slices.DeleteFunc(slices.Clone(v.habits), func(h habit) bool { return h.Archived })
 }
 
-func (v *view) habit(id int64) (habit, bool) {
-	for _, h := range v.habits {
-		if h.ID == id {
-			return h, true
-		}
-	}
-	return habit{}, false
-}
-
 // ---- Crear y editar hábitos ----
 
 // habitInput es lo que llega de la web o de Talia para crear o editar.
@@ -119,23 +103,23 @@ type habitInput struct {
 
 // checkHabit valida y deja limpio lo que se va a guardar.
 func checkHabit(in habitInput) (habitData, error) {
-	d := habitData{Name: clip(in.Name, maxName), Emoji: strings.TrimSpace(in.Emoji), Kind: in.Kind, Unit: clip(in.Unit, maxUnit)}
+	d := habitData{Name: textx.Clip(in.Name, maxName), Emoji: strings.TrimSpace(in.Emoji), Kind: in.Kind, Unit: textx.Clip(in.Unit, maxUnit)}
 	if d.Name == "" || len(seal.Words(d.Name)) == 0 {
-		return d, bad("Ponle un nombre.")
+		return d, app.Bad("Ponle un nombre.")
 	}
 	if len(d.Emoji) > maxEmoji || strings.IndexFunc(d.Emoji, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) }) >= 0 {
-		return d, bad("El emoji, uno solo y sin letras.")
+		return d, app.Bad("El emoji, uno solo y sin letras.")
 	}
 	switch d.Kind {
 	case "", kindYesNo:
 		d.Kind, d.Unit = kindYesNo, ""
 	case kindAmount:
 		if in.Target <= 0 || in.Target > maxTarget || math.IsNaN(in.Target) {
-			return d, bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")
+			return d, app.Bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")
 		}
 		d.Target = in.Target
 	default:
-		return d, bad("El tipo es «sí o no» o «cantidad».")
+		return d, app.Bad("El tipo es «sí o no» o «cantidad».")
 	}
 	f := in.Freq
 	switch f.Kind {
@@ -151,7 +135,7 @@ func checkHabit(in habitInput) (habitData, error) {
 		sort.Ints(days)
 		switch len(days) {
 		case 0:
-			return d, bad("Elige qué días de la semana.")
+			return d, app.Bad("Elige qué días de la semana.")
 		case 7:
 			d.Freq = freq{Kind: freqDaily}
 		default:
@@ -159,19 +143,19 @@ func checkHabit(in habitInput) (habitData, error) {
 		}
 	case freqWeekly:
 		if f.Times < 1 || f.Times > 7 {
-			return d, bad("Las veces por semana van de 1 a 7.")
+			return d, app.Bad("Las veces por semana van de 1 a 7.")
 		}
 		d.Freq = freq{Kind: freqWeekly, Times: f.Times}
 		if f.Times == 7 {
 			d.Freq = freq{Kind: freqDaily}
 		}
 	default:
-		return d, bad("La frecuencia es diaria, unos días de la semana o unas veces por semana.")
+		return d, app.Bad("La frecuencia es diaria, unos días de la semana o unas veces por semana.")
 	}
 	if r := strings.TrimSpace(in.Remind); r != "" {
 		m, err := parseHour(r)
 		if err != nil {
-			return d, bad("La hora del recordatorio va como 09:30.")
+			return d, app.Bad("La hora del recordatorio va como 09:30.")
 		}
 		d.Remind = hourText(m)
 	}
@@ -183,14 +167,14 @@ func (s *service) createHabit(ctx context.Context, owner string, in habitInput) 
 	if err != nil {
 		return habit{}, err
 	}
-	h, err := s.store.addHabit(ctx, owner, d, s.clock())
+	h, err := s.store.addHabit(ctx, owner, d, s.now())
 	switch {
 	case errors.Is(err, errDuplicate):
-		return h, bad("Ya tienes un hábito que se llama así.")
+		return h, app.Bad("Ya tienes un hábito que se llama así.")
 	case errors.Is(err, errFull):
-		return h, bad("Has llegado al máximo de hábitos (" + strconv.Itoa(maxHabits) + "). Borra alguno archivado.")
+		return h, app.Bad("Has llegado al máximo de hábitos (" + strconv.Itoa(maxHabits) + "). Borra alguno archivado.")
 	}
-	s.kick()
+	s.reminders.Soon(0)
 	return h, err
 }
 
@@ -206,21 +190,21 @@ func (s *service) editHabit(ctx context.Context, owner string, id int64, in habi
 	h.habitData = d
 	err = s.store.updateHabit(ctx, owner, h)
 	if errors.Is(err, errDuplicate) {
-		return h, bad("Ya tienes un hábito que se llama así.")
+		return h, app.Bad("Ya tienes un hábito que se llama así.")
 	}
-	s.kick()
+	s.reminders.Soon(0)
 	return h, err
 }
 
 func (s *service) setArchived(ctx context.Context, owner string, id int64, on bool) error {
 	err := s.store.setArchived(ctx, owner, id, on)
-	s.kick()
+	s.reminders.Soon(0)
 	return err
 }
 
 func (s *service) saveSettings(ctx context.Context, owner string, d settingsData) error {
 	err := s.store.saveSettings(ctx, owner, d)
-	s.kick()
+	s.reminders.Soon(0)
 	return err
 }
 
@@ -230,7 +214,7 @@ func (s *service) saveSettings(ctx context.Context, owner string, d settingsData
 func findHabit(list []habit, q string) (habit, error) {
 	want := strings.Join(seal.Words(q), " ")
 	if want == "" {
-		return habit{}, bad("Di qué hábito (su nombre).")
+		return habit{}, app.Bad("Di qué hábito (su nombre).")
 	}
 	var exact, prefix, partial []habit
 	for _, h := range list {
@@ -256,7 +240,7 @@ func findHabit(list []habit, q string) (habit, error) {
 		for _, h := range l {
 			names = append(names, "«"+h.Name+"»")
 		}
-		return habit{}, bad("Hay varios que encajan: " + strings.Join(names, ", ") + ". Di cuál.")
+		return habit{}, app.Bad("Hay varios que encajan: " + strings.Join(names, ", ") + ". Di cuál.")
 	}
 	var names []string
 	for _, h := range list {
@@ -265,9 +249,9 @@ func findHabit(list []habit, q string) (habit, error) {
 		}
 	}
 	if len(names) == 0 {
-		return habit{}, bad("No hay ningún hábito con ese nombre (aún no tienes ninguno).")
+		return habit{}, app.Bad("No hay ningún hábito con ese nombre (aún no tienes ninguno).")
 	}
-	return habit{}, bad("No hay ningún hábito con ese nombre. Tienes: " + strings.Join(names, ", ") + ".")
+	return habit{}, app.Bad("No hay ningún hábito con ese nombre. Tienes: " + strings.Join(names, ", ") + ".")
 }
 
 // ---- Marcar ----
@@ -277,9 +261,9 @@ func findHabit(list []habit, q string) (habit, error) {
 func (s *service) checkDay(d time.Time) error {
 	switch {
 	case d.After(s.today()):
-		return bad("Ese día aún no ha llegado.")
+		return app.Bad("Ese día aún no ha llegado.")
 	case d.Year() < firstYear:
-		return bad("Esa fecha es demasiado antigua.")
+		return app.Bad("Esa fecha es demasiado antigua.")
 	}
 	return nil
 }
@@ -299,7 +283,7 @@ func (s *service) changeAmount(ctx context.Context, owner string, h habit, day t
 	return s.store.changeMark(ctx, owner, h.ID, day, origin, func(cur float64) (float64, error) {
 		amount := change(cur)
 		if math.IsNaN(amount) || amount < 0 || amount > maxTarget*10 {
-			return 0, bad("Esa cantidad no tiene sentido.")
+			return 0, app.Bad("Esa cantidad no tiene sentido.")
 		}
 		if h.Kind != kindAmount && amount > 0 {
 			amount = 1
@@ -316,7 +300,7 @@ func cleanTags(list []string) []string {
 	seen := map[string]bool{}
 	for _, raw := range list {
 		for _, t := range strings.Split(raw, ",") {
-			t = clip(strings.TrimLeft(strings.TrimSpace(t), "#"), maxTag)
+			t = textx.Clip(strings.TrimLeft(strings.TrimSpace(t), "#"), maxTag)
 			k := seal.Fold(t)
 			if t == "" || seen[k] {
 				continue
@@ -331,13 +315,13 @@ func cleanTags(list []string) []string {
 // checkEntry valida una entrada del diario.
 func checkEntry(d *entryData) error {
 	if d.Mood < 0 || d.Mood > 5 {
-		return bad("El ánimo va de 1 a 5.")
+		return app.Bad("El ánimo va de 1 a 5.")
 	}
 	if d.Energy < 0 || d.Energy > 5 {
-		return bad("La energía va de 1 a 5.")
+		return app.Bad("La energía va de 1 a 5.")
 	}
 	if d.Sleep != nil && (*d.Sleep < 0 || *d.Sleep > 24 || math.IsNaN(*d.Sleep)) {
-		return bad("Las horas de sueño van de 0 a 24.")
+		return app.Bad("Las horas de sueño van de 0 a 24.")
 	}
 	if d.Sleep != nil {
 		v := math.Round(*d.Sleep*100) / 100
@@ -345,11 +329,11 @@ func checkEntry(d *entryData) error {
 	}
 	d.Note = strings.TrimSpace(strings.ReplaceAll(d.Note, "\r\n", "\n"))
 	if len([]rune(d.Note)) > maxNote {
-		return bad("La nota es demasiado larga (como mucho " + strconv.Itoa(maxNote) + " letras).")
+		return app.Bad("La nota es demasiado larga (como mucho " + strconv.Itoa(maxNote) + " letras).")
 	}
 	d.Tags = cleanTags(d.Tags)
 	if len(d.Tags) > maxTags {
-		return bad("Como mucho " + strconv.Itoa(maxTags) + " etiquetas.")
+		return app.Bad("Como mucho " + strconv.Itoa(maxTags) + " etiquetas.")
 	}
 	return nil
 }
@@ -361,7 +345,7 @@ func (s *service) saveEntry(ctx context.Context, owner string, day time.Time, d 
 	if err := checkEntry(&d); err != nil {
 		return err
 	}
-	return s.store.saveEntry(ctx, owner, day, d, s.clock())
+	return s.store.saveEntry(ctx, owner, day, d, s.now())
 }
 
 // ---- Resumen de la mañana ----
@@ -440,56 +424,13 @@ func inWindow(hhmm string, minute int) bool {
 	return err == nil && minute >= t && minute < t+remindWindow
 }
 
-// kick avisa a la tarea de que puede haber cambiado la hora de algún aviso.
-func (s *service) kick() {
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	select {
-	case s.kickC <- struct{}{}:
-	default:
-	}
-}
-
-// run avisa a la hora de cada recordatorio.
-func (s *service) run(ctx context.Context) {
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias en
-	// vez de darla por hecha.
-	s.next = time.Time{}
-	s.mu.Lock()
-	s.lastPurge = time.Time{}
-	s.mu.Unlock()
-	for {
-		if !s.clock().Before(s.next) {
-			rctx, cancel := context.WithTimeout(ctx, 50*time.Second)
-			if n, err := s.remind(rctx); err != nil {
-				s.log.Warn("habitos: avisos", "err", err)
-			} else if n > 0 {
-				s.log.Info("habitos: avisos", "avisos", n)
-			}
-			cancel()
-		}
-		// Como mucho 15 minutos, por si el móvil se suspende o cambia de hora
-		// mientras tanto. Si al despertar no toca nada, no se lee la base de datos.
-		wait := time.NewTimer(min(max(s.next.Sub(s.clock()), time.Second), 15*time.Minute))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wait.C:
-		case <-s.kickC:
-			wait.Stop()
-			s.next = time.Time{}
-		}
-	}
-}
-
 // remindAt es la próxima vez que serán las hhmm en Madrid, después de now.
 func remindAt(hhmm string, now time.Time) (time.Time, bool) {
 	m, err := parseHour(hhmm)
 	if err != nil {
 		return time.Time{}, false
 	}
-	d := dayOf(now)
+	d := fmtes.Day(now)
 	at := time.Date(d.Year(), d.Month(), d.Day(), 0, m, 0, 0, madrid)
 	if !at.After(now) {
 		at = time.Date(d.Year(), d.Month(), d.Day()+1, 0, m, 0, 0, madrid)
@@ -499,13 +440,13 @@ func remindAt(hhmm string, now time.Time) (time.Time, bool) {
 
 // remind prepara los avisos que tocan ahora: el recordatorio de cada hábito
 // que no está hecho (una vez al día) y, a quien lo tenga encendido, el de
-// escribir el diario. Devuelve cuántos ha preparado y deja en next cuándo toca
-// el siguiente: lo que ya ha llegado a su hora queda visto en esta pasada.
+// escribir el diario. Devuelve cuántos ha preparado y dice cuándo toca el
+// siguiente: lo que ya ha llegado a su hora queda visto en esta pasada. Si
+// cambia una hora, se adelanta (Soon).
 func (s *service) remind(ctx context.Context) (int, error) {
-	now := s.clock()
-	today, minute := dayOf(now), minuteOf(now)
+	now := s.now()
+	today, minute := fmtes.Day(now), minuteOf(now)
 	sent := 0
-	s.next = now.Add(time.Minute) // por si algo falla
 	next, _ := remindAt("00:00", now)
 	sooner := func(hhmm string) {
 		if at, ok := remindAt(hhmm, now); ok && at.Before(next) {
@@ -513,21 +454,9 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		}
 	}
 
-	s.mu.Lock()
-	purge := now.Sub(s.lastPurge) >= time.Hour
-	if purge {
-		s.lastPurge = now
-	}
-	s.mu.Unlock()
-	if purge {
-		if err := s.store.purgeNotices(ctx, now); err != nil {
-			return 0, err
-		}
-	}
-
 	all, err := s.store.allHabits(ctx)
 	if err != nil {
-		return 0, err
+		return sent, err
 	}
 	loaded := map[string]map[int64]marks{}
 	for _, h := range all {
@@ -591,7 +520,7 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		}
 		sent++
 	}
-	s.next = next
+	s.reminders.At(next)
 	return sent, nil
 }
 

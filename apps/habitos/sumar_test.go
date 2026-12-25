@@ -6,18 +6,20 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+
+	"homeserver/platform/fmtes"
 )
 
 // TestConcurrentAdd: muchos «+1» a la vez (dobles toques, la web y Talia)
 // cuentan todos, también los primeros del día, y ninguno se pierde.
 func TestConcurrentAdd(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	h, err := e.svc.createHabit(ctx, "ana", habitInput{Name: "Beber agua", Kind: kindAmount, Target: 8, Unit: "vasos"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	day := isoDay(e.svc.today())
+	day := fmtes.ISODay(e.svc.today())
 	const n = 24
 	var wg sync.WaitGroup
 	start := make(chan struct{})

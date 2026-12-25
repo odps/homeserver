@@ -4,20 +4,19 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"io"
-	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"homeserver/platform/app"
-	"homeserver/platform/version"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
@@ -28,23 +27,11 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("").ParseFS(webFS, "web/*.html"))
-})
-
-const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
 const maxForm = 32 << 10
 
 // pageData es lo que reciben las plantillas. Cada página usa su parte.
 type pageData struct {
-	Version string
-	Base    string // /habitos detrás de la pasarela
-	Name    string
-	Tab     string // hoy, habitos, diario, datos
-	Title   string
-	Flash   string
-	Error   string
+	ui.Page
 
 	// Hoy y lista de hábitos
 	Day      *dayNav
@@ -54,11 +41,10 @@ type pageData struct {
 	Journal  *journalState
 
 	// Ficha y formulario de un hábito
-	Habit   *habitRow
-	Heat    *heatmap
-	Edit    *dayEdit
-	Form    *habitForm
-	Confirm bool
+	Habit *habitRow
+	Heat  *heatmap
+	Edit  *dayEdit
+	Form  *habitForm
 
 	// Diario
 	Entry     *entryForm
@@ -182,65 +168,58 @@ var moodLabels = []string{"", "😣 Muy mal", "🙁 Mal", "😐 Normal", "🙂 B
 var moodIcons = []string{"", "😣", "🙁", "😐", "🙂", "😄"}
 var energyLabels = []string{"", "Agotado", "Baja", "Normal", "Alta", "A tope"}
 
-type web struct{ svc *service }
-
-func (w *web) routes(mux *http.ServeMux) {
-	pages() // si una plantilla está mal, que no arranque
-	static, _ := fs.Sub(webFS, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
-	mux.HandleFunc("GET /{$}", w.user(w.todayPage))
-	mux.HandleFunc("POST /marcar", w.user(w.markPost))
-	mux.HandleFunc("GET /habitos", w.user(w.habitsPage))
-	mux.HandleFunc("GET /habito/nuevo", w.user(w.newHabitPage))
-	mux.HandleFunc("POST /habito/nuevo", w.user(w.newHabitPost))
-	mux.HandleFunc("GET /habito/{id}", w.user(w.habitPage))
-	mux.HandleFunc("POST /habito/{id}", w.user(w.habitPost))
-	mux.HandleFunc("POST /habito/{id}/archivar", w.user(w.archivePost))
-	mux.HandleFunc("POST /habito/{id}/borrar", w.user(w.deletePost))
-	mux.HandleFunc("GET /diario", w.user(w.journalPage))
-	mux.HandleFunc("POST /diario", w.user(w.journalPost))
-	mux.HandleFunc("POST /diario/borrar", w.user(w.journalDelete))
-	mux.HandleFunc("POST /ajustes", w.user(w.settingsPost))
-	mux.HandleFunc("GET /datos", w.user(w.dataPage))
-	mux.HandleFunc("POST /api/avisos", w.user(w.notices))
-	mux.HandleFunc("POST /interno/hoy", w.internalToday)
+type web struct {
+	*httpx.Site
+	svc *service
 }
 
-// user exige la identidad que pone la pasarela.
-func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		who := app.User(r)
-		if !who.IsUser() {
-			http.Error(rw, "entra desde la pasarela", http.StatusUnauthorized)
-			return
-		}
-		h(rw, r, who)
+func newWeb(env *app.Env, svc *service) (*web, error) {
+	site, err := httpx.New(env, ui.App{
+		Title:  "Hábitos",
+		Accent: ui.Accent{Light: "#2e7253", Dark: "#7fd0a6"},
+		Tabs: []ui.Tab{
+			{Key: "hoy", Label: "Hoy", Path: "/", Icon: `<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.8 2.8L16.2 9.5"/>`},
+			{Key: "habitos", Label: "Hábitos", Path: "/habitos", Icon: `<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><path d="M14 17l2 2 4-4.5"/>`},
+			{Key: "diario", Label: "Diario", Path: "/diario", Icon: `<path d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z"/><path d="M6 3.5v17"/><path d="M10 8h5M10 11.5h5"/>`},
+			{Key: "datos", Label: "Datos", Path: "/datos", Icon: `<path d="M4 19.5h16"/><path d="M7 16v-5M12 16V7M17 16v-8"/>`},
+		},
+		Foot: "Tus hábitos y tu diario, cifrados en tu servidor.",
+		Web:  webFS,
+		Flashes: map[string]string{
+			"creado": "Hábito creado.", "guardado": "Guardado.", "borrado": "Borrado.", "archivado": "Archivado: ya no sale en Hoy.",
+			"recuperado": "Vuelve a salir en Hoy.", "diario": "Apuntado en el diario.", "diario-borrado": "Día del diario borrado.",
+			"ajustes": "Aviso guardado.",
+		},
+		ShellOnly: true,
+	})
+	if err != nil {
+		return nil, err
 	}
+	w := &web{site, svc}
+	w.HandleFunc("GET /{$}", w.User(w.todayPage))
+	w.HandleFunc("POST /marcar", w.User(w.markPost))
+	w.HandleFunc("GET /habitos", w.User(w.habitsPage))
+	w.HandleFunc("GET /habito/nuevo", w.User(w.newHabitPage))
+	w.HandleFunc("POST /habito/nuevo", w.User(w.newHabitPost))
+	w.HandleFunc("GET /habito/{id}", w.User(w.habitPage))
+	w.HandleFunc("POST /habito/{id}", w.User(w.habitPost))
+	w.HandleFunc("POST /habito/{id}/archivar", w.User(w.archivePost))
+	w.HandleFunc("POST /habito/{id}/borrar", w.User(w.deletePost))
+	w.HandleFunc("GET /diario", w.User(w.journalPage))
+	w.HandleFunc("POST /diario", w.User(w.journalPost))
+	w.HandleFunc("POST /diario/borrar", w.User(w.journalDelete))
+	w.HandleFunc("POST /ajustes", w.User(w.settingsPost))
+	w.HandleFunc("GET /datos", w.User(w.dataPage))
+	w.HandleFunc("POST /api/avisos", w.User(w.notices))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	return w, nil
 }
-
-func base(r *http.Request) string { return strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/") }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Version, d.Base = version.Version, base(r)
-	if d.Flash == "" {
-		d.Flash = flashes[r.URL.Query().Get("ok")]
-	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", csp)
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Referrer-Policy", "same-origin")
-	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
-		w.svc.log.Error("plantilla", "pagina", name, "err", err)
+	if err := w.Render(rw, r, name, &d); err != nil {
+		w.Fail(rw, r, name, err)
 	}
 }
-
-// fail registra un error interno (sin datos de la persona) y lo dice.
-func (w *web) fail(rw http.ResponseWriter, op string, err error) {
-	w.svc.log.Error("habitos web", "op", op, "err", err)
-	http.Error(rw, "Algo ha fallado. Prueba otra vez.", http.StatusInternalServerError)
-}
-
-func notFound(rw http.ResponseWriter) { http.Error(rw, "No existe.", http.StatusNotFound) }
 
 // form lee un formulario pequeño.
 func form(rw http.ResponseWriter, r *http.Request) bool {
@@ -261,14 +240,8 @@ func back(rw http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(rw, r, to, http.StatusSeeOther)
 }
 
-var flashes = map[string]string{
-	"creado": "Hábito creado.", "guardado": "Guardado.", "borrado": "Borrado.", "archivado": "Archivado: ya no sale en Hoy.",
-	"recuperado": "Vuelve a salir en Hoy.", "diario": "Apuntado en el diario.", "diario-borrado": "Día del diario borrado.",
-	"ajustes": "Aviso guardado.",
-}
-
 // problems son los errores que llegan en ?mal= tras una redirección.
-var problems = map[string]string{
+var problems = map[string]app.Bad{
 	"numero": "Esa cantidad no es válida.", "dia": "Ese día aún no ha llegado.", "hora": "La hora del aviso va como 21:30.",
 }
 
@@ -277,7 +250,7 @@ func idStr(id int64) string { return strconv.FormatInt(id, 10) }
 // pickDay lee ?dia= (por defecto, hoy). Nunca en el futuro.
 func (w *web) pickDay(s string) time.Time {
 	today := w.svc.today()
-	d, err := parseDay(s)
+	d, err := fmtes.ParseDay(s)
 	if err != nil || d.After(today) || d.Year() < firstYear {
 		return today
 	}
@@ -294,13 +267,13 @@ func capFirst(s string) string {
 }
 
 func navOf(d, today time.Time) *dayNav {
-	n := &dayNav{ISO: isoDay(d), Label: relDay(d, today), Prev: isoDay(d.Add(-dayUnit)), IsToday: d.Equal(today)}
+	n := &dayNav{ISO: fmtes.ISODay(d), Label: relDay(d, today), Prev: fmtes.ISODay(d.Add(-dayUnit)), IsToday: d.Equal(today)}
 	if n.Label == "hoy" || n.Label == "ayer" {
-		n.Label += ", " + longDate(d, today)
+		n.Label += ", " + fmtes.LongDate(d, today)
 	}
 	n.Label = capFirst(n.Label)
 	if d.Before(today) {
-		n.Next = isoDay(d.Add(dayUnit))
+		n.Next = fmtes.ISODay(d.Add(dayUnit))
 	}
 	return n
 }
@@ -320,7 +293,7 @@ func quickStep(target float64) float64 {
 
 func pctOr(r ratio) string {
 	if p, ok := r.pct(); ok {
-		return pctText(p)
+		return fmtes.Pct(p)
 	}
 	return "—"
 }
@@ -330,7 +303,7 @@ func rowOf(h habit, m marks, today, day time.Time) habitRow {
 	st := statsOf(h, m, today)
 	row := habitRow{ID: h.ID, Label: h.label(), Name: h.Name, Emoji: h.Emoji, Freq: freqText(h.Freq), Goal: h.goalText(), Unit: h.Unit,
 		Amount: h.Kind == kindAmount, Done: h.done(m, day), Remind: h.Remind, Archived: h.Archived, Weekly: h.weekly(),
-		StreakN: st.Current, Month: pctOr(st.Month), Last30: pctOr(st.Last30), Created: shortDate(dayOf(h.Created), today)}
+		StreakN: st.Current, Month: pctOr(st.Month), Last30: pctOr(st.Last30), Created: fmtes.ShortDate(fmtes.Day(h.Created), today)}
 	if st.Current > 0 {
 		row.Streak = h.streakUnit(st.Current)
 	}
@@ -348,7 +321,7 @@ func rowOf(h habit, m marks, today, day time.Time) habitRow {
 		row.Scheduled = h.weekly() || h.scheduled(day)
 	}
 	if h.Kind == kindAmount {
-		v := m[isoDay(day)]
+		v := m[fmtes.ISODay(day)]
 		row.Value = trimNum(v, 2)
 		step := quickStep(h.target())
 		row.Step = trimNum(step, 2)
@@ -363,21 +336,21 @@ func rowOf(h habit, m marks, today, day time.Time) habitRow {
 func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "hoy", err)
+		w.Fail(rw, r, "hoy", err)
 		return
 	}
 	day := w.pickDay(r.URL.Query().Get("dia"))
-	d := pageData{Name: who.Name, Tab: "hoy", Day: navOf(day, v.today)}
+	d := pageData{Page: ui.Page{Tab: "hoy"}, Day: navOf(day, v.today)}
 	if !d.Day.IsToday {
 		d.Title = d.Day.Label
 	}
 	d.Error = problems[r.URL.Query().Get("mal")]
 	for _, h := range v.active() {
-		if day.Before(dayOf(h.Created)) && len(v.m(h)) == 0 {
+		if day.Before(fmtes.Day(h.Created)) && len(v.m(h)) == 0 {
 			continue
 		}
 		row := rowOf(h, v.m(h), v.today, day)
-		row.Base, row.DayISO = base(r), isoDay(day)
+		row.Base, row.DayISO = httpx.Base(r), fmtes.ISODay(day)
 		if row.Scheduled || row.Done {
 			d.Items = append(d.Items, row)
 		} else {
@@ -386,7 +359,7 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	written, err := w.svc.store.hasEntry(r.Context(), who.User, day)
 	if err != nil {
-		w.fail(rw, "hoy", err)
+		w.Fail(rw, r, "hoy", err)
 		return
 	}
 	d.Journal = &journalState{Written: written, Today: d.Day.IsToday}
@@ -402,20 +375,20 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	f := r.PostForm
 	id, err := strconv.ParseInt(f.Get("habito"), 10, 64)
 	if err != nil || id <= 0 {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
-	day, err := parseDay(f.Get("dia"))
+	day, err := fmtes.ParseDay(f.Get("dia"))
 	if err != nil {
 		http.Error(rw, "Fecha no válida.", http.StatusBadRequest)
 		return
 	}
 	h, err := w.svc.store.habit(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	} else if err != nil {
-		w.fail(rw, "marcar", err)
+		w.Fail(rw, r, "marcar", err)
 		return
 	}
 	var amount float64
@@ -426,7 +399,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	case "deshacer":
 		amount = 0
 	case "sumar":
-		step, err := parseNum(f.Get("cantidad"))
+		step, err := fmtes.ParseNum(f.Get("cantidad"))
 		if err != nil {
 			step = 1
 		}
@@ -434,7 +407,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	case "fijar":
 		v := strings.TrimSpace(f.Get("cantidad"))
 		if v != "" {
-			if amount, err = parseNum(v); err != nil {
+			if amount, err = fmtes.ParseNum(v); err != nil {
 				w.markBack(rw, r, h.ID, day, "numero")
 				return
 			}
@@ -444,7 +417,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		return
 	}
 	if err := w.svc.changeAmount(r.Context(), who.User, h, day, "web", change); err != nil {
-		if isInput(err) {
+		if app.IsBad(err) {
 			problem := "numero"
 			if day.After(w.svc.today()) {
 				problem = "dia"
@@ -452,7 +425,7 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 			w.markBack(rw, r, h.ID, day, problem)
 			return
 		}
-		w.fail(rw, "marcar", err)
+		w.Fail(rw, r, "marcar", err)
 		return
 	}
 	w.markBack(rw, r, h.ID, day, "")
@@ -463,7 +436,7 @@ func (w *web) markBack(rw http.ResponseWriter, r *http.Request, id int64, day ti
 	fromHabit := r.PostForm.Get("desde") == "ficha"
 	v := url.Values{}
 	if fromHabit || !day.Equal(w.svc.today()) {
-		v.Set("dia", isoDay(day))
+		v.Set("dia", fmtes.ISODay(day))
 	}
 	if problem != "" {
 		v.Set("mal", problem)
@@ -484,10 +457,10 @@ func (w *web) markBack(rw http.ResponseWriter, r *http.Request, id int64, day ti
 func (w *web) habitsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "habitos", err)
+		w.Fail(rw, r, "habitos", err)
 		return
 	}
-	d := pageData{Name: who.Name, Tab: "habitos", Title: "Hábitos"}
+	d := pageData{Page: ui.Page{Tab: "habitos", Title: "Hábitos"}}
 	for _, h := range v.habits {
 		row := rowOf(h, v.m(h), v.today, v.today)
 		if h.Archived {
@@ -535,14 +508,14 @@ func readHabit(r *http.Request) (*habitForm, habitInput, error) {
 	if f.FreqKind == freqWeekly {
 		n, err := strconv.Atoi(strings.TrimSpace(f.Times))
 		if err != nil {
-			return f, in, bad("Las veces por semana van de 1 a 7.")
+			return f, in, app.Bad("Las veces por semana van de 1 a 7.")
 		}
 		in.Freq.Times = n
 	}
 	if f.Kind == kindAmount {
-		t, err := parseNum(f.Target)
+		t, err := fmtes.ParseNum(f.Target)
 		if err != nil {
-			return f, in, bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")
+			return f, in, app.Bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")
 		}
 		in.Target = t
 	}
@@ -551,7 +524,7 @@ func readHabit(r *http.Request) (*habitForm, habitInput, error) {
 
 func (w *web) newHabitPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	f := &habitForm{Kind: kindYesNo, FreqKind: freqDaily, Times: "3", Days: dayOpts(nil)}
-	w.render(rw, r, "habito-form.html", pageData{Name: who.Name, Tab: "habitos", Title: "Nuevo hábito", Form: f})
+	w.render(rw, r, "habito-form.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito"}, Form: f})
 }
 
 func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -563,11 +536,11 @@ func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if err == nil {
 		h, err = w.svc.createHabit(r.Context(), who.User, in)
 	}
-	if isInput(err) {
-		w.render(rw, r, "habito-form.html", pageData{Name: who.Name, Tab: "habitos", Title: "Nuevo hábito", Form: f, Error: err.Error()})
+	if app.IsBad(err) {
+		w.render(rw, r, "habito-form.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito", Error: err}, Form: f})
 		return
 	} else if err != nil {
-		w.fail(rw, "crear hábito", err)
+		w.Fail(rw, r, "crear hábito", err)
 		return
 	}
 	back(rw, r, "/habito/"+idStr(h.ID)+"?ok=creado")
@@ -576,24 +549,24 @@ func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 func (w *web) habitPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id, ok := pathID(r)
 	if !ok {
-		notFound(rw)
+		w.NotFound(rw, r)
 		return
 	}
-	w.renderHabit(rw, r, who, id, nil, "")
+	w.renderHabit(rw, r, who, id, nil, problems[r.URL.Query().Get("mal")])
 }
 
-func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, f *habitForm, msg string) {
+func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, f *habitForm, problem error) {
 	h, err := w.svc.store.habit(r.Context(), who.User, id)
-	if errors.Is(err, errNotFound) {
-		notFound(rw)
+	if errors.Is(err, app.ErrNotFound) {
+		w.NotFound(rw, r)
 		return
 	} else if err != nil {
-		w.fail(rw, "hábito", err)
+		w.Fail(rw, r, "hábito", err)
 		return
 	}
 	m, err := w.svc.store.habitMarks(r.Context(), who.User, id)
 	if err != nil {
-		w.fail(rw, "hábito", err)
+		w.Fail(rw, r, "hábito", err)
 		return
 	}
 	today := w.svc.today()
@@ -602,12 +575,9 @@ func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if f == nil {
 		f = formOf(h)
 	}
-	d := pageData{Name: who.Name, Tab: "habitos", Title: h.Name, Habit: &row, Form: f, Error: msg,
-		Heat: buildHeatmap(h, m, today, day, 26), Confirm: r.URL.Query().Get("borrar") == "1",
-		Edit: &dayEdit{ISO: isoDay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[isoDay(day)], 3)}}
-	if d.Error == "" {
-		d.Error = problems[r.URL.Query().Get("mal")]
-	}
+	d := pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Error: problem}, Habit: &row, Form: f,
+		Heat: buildHeatmap(h, m, today, day, 26),
+		Edit: &dayEdit{ISO: fmtes.ISODay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[fmtes.ISODay(day)], 3)}}
 	w.render(rw, r, "habito.html", d)
 }
 
@@ -615,7 +585,7 @@ func (w *web) habitPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
@@ -625,12 +595,12 @@ func (w *web) habitPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		_, err = w.svc.editHabit(r.Context(), who.User, id, in)
 	}
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
-	case isInput(err):
-		w.renderHabit(rw, r, who, id, f, err.Error())
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
+	case app.IsBad(err):
+		w.renderHabit(rw, r, who, id, f, err)
 	case err != nil:
-		w.fail(rw, "editar hábito", err)
+		w.Fail(rw, r, "editar hábito", err)
 	default:
 		back(rw, r, "/habito/"+idStr(id)+"?ok=guardado")
 	}
@@ -640,17 +610,17 @@ func (w *web) archivePost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
 	on := r.PostForm.Get("on") == "1"
 	err := w.svc.setArchived(r.Context(), who.User, id, on)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "archivar", err)
+		w.Fail(rw, r, "archivar", err)
 	case on:
 		back(rw, r, "/habito/"+idStr(id)+"?ok=archivado")
 	default:
@@ -662,13 +632,13 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	id, ok := pathID(r)
 	if !ok || !form(rw, r) {
 		if !ok {
-			notFound(rw)
+			w.NotFound(rw, r)
 		}
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
 		if _, err := w.svc.store.habit(r.Context(), who.User, id); err != nil {
-			notFound(rw)
+			w.NotFound(rw, r)
 			return
 		}
 		back(rw, r, "/habito/"+idStr(id)+"?borrar=1#borrar")
@@ -676,10 +646,10 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	err := w.svc.store.deleteHabit(r.Context(), who.User, id)
 	switch {
-	case errors.Is(err, errNotFound):
-		notFound(rw)
+	case errors.Is(err, app.ErrNotFound):
+		w.NotFound(rw, r)
 	case err != nil:
-		w.fail(rw, "borrar hábito", err)
+		w.Fail(rw, r, "borrar hábito", err)
 	default:
 		back(rw, r, "/habitos?ok=borrado")
 	}
@@ -696,16 +666,16 @@ func options(labels []string, sel int) []option {
 }
 
 func entryFormOf(e entry, exists bool, today time.Time) *entryForm {
-	f := &entryForm{ISO: isoDay(e.Day), Label: capFirst(relDay(e.Day, today)), Prev: isoDay(e.Day.Add(-dayUnit)), IsToday: e.Day.Equal(today), Exists: exists,
+	f := &entryForm{ISO: fmtes.ISODay(e.Day), Label: capFirst(relDay(e.Day, today)), Prev: fmtes.ISODay(e.Day.Add(-dayUnit)), IsToday: e.Day.Equal(today), Exists: exists,
 		Mood: options(moodLabels, e.Mood), Energy: options(energyLabels, e.Energy), Note: e.Note, Tags: strings.Join(e.Tags, ", "), Origin: e.Origin}
 	if e.Day.Before(today) {
-		f.Next = isoDay(e.Day.Add(dayUnit))
+		f.Next = fmtes.ISODay(e.Day.Add(dayUnit))
 	}
 	if e.Sleep != nil {
 		f.Sleep = trimNum(*e.Sleep, 2)
 	}
 	if exists && !e.Updated.IsZero() {
-		f.Updated = shortDate(dayOf(e.Updated), today) + " a las " + e.Updated.In(madrid).Format("15:04")
+		f.Updated = fmtes.ShortDate(fmtes.Day(e.Updated), today) + " a las " + e.Updated.In(madrid).Format("15:04")
 	}
 	return f
 }
@@ -715,43 +685,40 @@ func pickMonth(s string, day time.Time) time.Time {
 	if t, err := time.Parse("2006-01", strings.TrimSpace(s)); err == nil && t.Year() >= firstYear {
 		return t
 	}
-	return monthStart(day)
+	return fmtes.MonthOf(day)
 }
 
 func (w *web) journalPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	day := w.pickDay(r.URL.Query().Get("dia"))
 	e, exists, err := w.svc.store.entry(r.Context(), who.User, day)
 	if err != nil {
-		w.fail(rw, "diario", err)
+		w.Fail(rw, r, "diario", err)
 		return
 	}
-	w.renderJournal(rw, r, who, entryFormOf(e, exists, w.svc.today()), "")
+	w.renderJournal(rw, r, who, entryFormOf(e, exists, w.svc.today()), problems[r.URL.Query().Get("mal")])
 }
 
-func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Identity, f *entryForm, msg string) {
+func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Identity, f *entryForm, problem error) {
 	today := w.svc.today()
-	day, _ := parseDay(f.ISO)
+	day, _ := fmtes.ParseDay(f.ISO)
 	month := pickMonth(r.URL.Query().Get("mes"), day)
-	if month.After(monthStart(today)) {
-		month = monthStart(today)
+	if month.After(fmtes.MonthOf(today)) {
+		month = fmtes.MonthOf(today)
 	}
 	list, err := w.svc.store.entries(r.Context(), who.User, month, month.AddDate(0, 1, -1))
 	if err != nil {
-		w.fail(rw, "diario", err)
+		w.Fail(rw, r, "diario", err)
 		return
 	}
 	prefs, err := w.svc.store.settings(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "diario", err)
+		w.Fail(rw, r, "diario", err)
 		return
 	}
-	if msg == "" {
-		msg = problems[r.URL.Query().Get("mal")]
-	}
-	d := pageData{Name: who.Name, Tab: "diario", Title: "Diario", Entry: f, Error: msg, Chart: buildMoodChart(list, month),
-		Nudge: prefs, NudgeTime: prefs.nudgeTime(), MonthAvg: monthAverages(list), Confirm: r.URL.Query().Get("borrar") == "1"}
+	d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Error: problem}, Entry: f, Chart: buildMoodChart(list, month),
+		Nudge: prefs, NudgeTime: prefs.nudgeTime(), MonthAvg: monthAverages(list)}
 	nav := &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: month.AddDate(0, -1, 0).Format("2006-01")}
-	if month.Before(monthStart(today)) {
+	if month.Before(fmtes.MonthOf(today)) {
 		nav.Next = month.AddDate(0, 1, 0).Format("2006-01")
 	}
 	d.Month = nav
@@ -762,7 +729,7 @@ func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Ide
 }
 
 func entryRowOf(e entry, today time.Time) entryRow {
-	row := entryRow{ISO: isoDay(e.Day), Label: longDate(e.Day, today), Note: e.Note, Tags: e.Tags}
+	row := entryRow{ISO: fmtes.ISODay(e.Day), Label: fmtes.LongDate(e.Day, today), Note: e.Note, Tags: e.Tags}
 	if e.Mood > 0 {
 		row.Mood, row.MoodIcon = moodLabels[e.Mood], moodIcons[e.Mood]
 	}
@@ -801,13 +768,13 @@ func monthAverages(list []entry) *monthAvg {
 	}
 	a := &monthAvg{Days: len(list)}
 	if v, ok := mood.value(); ok {
-		a.Mood, a.HasMood = num(v, 1), true
+		a.Mood, a.HasMood = fmtes.Num(v, 1), true
 	}
 	if v, ok := energy.value(); ok {
-		a.Energy, a.HasEnergy = num(v, 1), true
+		a.Energy, a.HasEnergy = fmtes.Num(v, 1), true
 	}
 	if v, ok := sleep.value(); ok {
-		a.Sleep, a.HasSleep = num(v, 1)+" h", true
+		a.Sleep, a.HasSleep = fmtes.Num(v, 1)+" h", true
 	}
 	best, bestV := "", 0.0
 	for t, x := range tags {
@@ -816,7 +783,7 @@ func monthAverages(list []entry) *monthAvg {
 		}
 	}
 	if best != "" {
-		a.BestTag, a.BestTagMood = best, num(bestV, 1)
+		a.BestTag, a.BestTagMood = best, fmtes.Num(bestV, 1)
 	}
 	return a
 }
@@ -833,9 +800,9 @@ func readEntry(r *http.Request) (*entryForm, entryData, error) {
 	f := &entryForm{ISO: p.Get("dia"), Mood: options(moodLabels, d.Mood), Energy: options(energyLabels, d.Energy), Sleep: p.Get("sueno"),
 		Note: d.Note, Tags: p.Get("etiquetas"), Exists: true}
 	if s := strings.TrimSpace(f.Sleep); s != "" {
-		v, err := parseNum(strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(s, "h")), " "))
+		v, err := fmtes.ParseNum(strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(s, "h")), " "))
 		if err != nil {
-			return f, d, bad("Las horas de sueño, con un número: 7 o 7,5.")
+			return f, d, app.Bad("Las horas de sueño, con un número: 7 o 7,5.")
 		}
 		d.Sleep = &v
 	}
@@ -846,7 +813,7 @@ func (w *web) journalPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if !form(rw, r) {
 		return
 	}
-	day, err := parseDay(r.PostForm.Get("dia"))
+	day, err := fmtes.ParseDay(r.PostForm.Get("dia"))
 	if err != nil {
 		http.Error(rw, "Fecha no válida.", http.StatusBadRequest)
 		return
@@ -855,21 +822,21 @@ func (w *web) journalPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if err == nil {
 		err = w.svc.saveEntry(r.Context(), who.User, day, d)
 	}
-	if isInput(err) {
+	if app.IsBad(err) {
 		today := w.svc.today()
-		f.Label, f.IsToday, f.Prev = capFirst(relDay(day, today)), day.Equal(today), isoDay(day.Add(-dayUnit))
+		f.Label, f.IsToday, f.Prev = capFirst(relDay(day, today)), day.Equal(today), fmtes.ISODay(day.Add(-dayUnit))
 		if day.Before(today) {
-			f.Next = isoDay(day.Add(dayUnit))
+			f.Next = fmtes.ISODay(day.Add(dayUnit))
 		}
-		w.renderJournal(rw, r, who, f, err.Error())
+		w.renderJournal(rw, r, who, f, err)
 		return
 	} else if err != nil {
-		w.fail(rw, "diario", err)
+		w.Fail(rw, r, "diario", err)
 		return
 	}
 	q := "?ok=diario"
 	if !day.Equal(w.svc.today()) {
-		q = "?dia=" + isoDay(day) + "&ok=diario"
+		q = "?dia=" + fmtes.ISODay(day) + "&ok=diario"
 	}
 	back(rw, r, "/diario"+q)
 }
@@ -878,20 +845,20 @@ func (w *web) journalDelete(rw http.ResponseWriter, r *http.Request, who app.Ide
 	if !form(rw, r) {
 		return
 	}
-	day, err := parseDay(r.PostForm.Get("dia"))
+	day, err := fmtes.ParseDay(r.PostForm.Get("dia"))
 	if err != nil {
 		http.Error(rw, "Fecha no válida.", http.StatusBadRequest)
 		return
 	}
 	if r.PostForm.Get("confirmar") != "1" {
-		back(rw, r, "/diario?dia="+isoDay(day)+"&borrar=1#borrar")
+		back(rw, r, "/diario?dia="+fmtes.ISODay(day)+"&borrar=1#borrar")
 		return
 	}
 	if err := w.svc.store.deleteEntry(r.Context(), who.User, day); err != nil {
-		w.fail(rw, "borrar diario", err)
+		w.Fail(rw, r, "borrar diario", err)
 		return
 	}
-	back(rw, r, "/diario?dia="+isoDay(day)+"&ok=diario-borrado")
+	back(rw, r, "/diario?dia="+fmtes.ISODay(day)+"&ok=diario-borrado")
 }
 
 func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -908,7 +875,7 @@ func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		d.NudgeTime = hourText(m)
 	}
 	if err := w.svc.saveSettings(r.Context(), who.User, d); err != nil {
-		w.fail(rw, "ajustes", err)
+		w.Fail(rw, r, "ajustes", err)
 		return
 	}
 	back(rw, r, "/diario?ok=ajustes#aviso")
@@ -930,7 +897,7 @@ func corrRowOf(c corr) corrRow {
 		if !ok1 || !ok2 {
 			return ""
 		}
-		return num(x, dec) + unit + " cuando lo haces y " + num(y, dec) + unit + " cuando no"
+		return fmtes.Num(x, dec) + unit + " cuando lo haces y " + fmtes.Num(y, dec) + unit + " cuando no"
 	}
 	row.Mood = pair(c.MoodDone, c.MoodOther, 1, "")
 	row.Energy = pair(c.EnergyDone, c.EnergyOther, 1, "")
@@ -944,16 +911,16 @@ func corrRowOf(c corr) corrRow {
 func (w *web) dataPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
-		w.fail(rw, "datos", err)
+		w.Fail(rw, r, "datos", err)
 		return
 	}
 	from := v.today.Add(-(corrDays - 1) * dayUnit)
 	list, err := w.svc.store.entries(r.Context(), who.User, from, v.today)
 	if err != nil {
-		w.fail(rw, "datos", err)
+		w.Fail(rw, r, "datos", err)
 		return
 	}
-	d := pageData{Name: who.Name, Tab: "datos", Title: "Datos", Range: strconv.Itoa(corrDays)}
+	d := pageData{Page: ui.Page{Tab: "datos", Title: "Datos"}, Range: strconv.Itoa(corrDays)}
 	for _, h := range v.active() {
 		d.Stats = append(d.Stats, rowOf(h, v.m(h), v.today, v.today))
 	}
@@ -973,8 +940,8 @@ func sleepCorrText(list []entry, from time.Time) string {
 	if !ok1 || !ok2 || enough.N < minCorrDays || little.N < minCorrDays {
 		return ""
 	}
-	return "Ánimo medio de " + num(x, 1) + " los días que duermes 7 h o más (" + plural(enough.N, "día", "días") + ") y de " +
-		num(y, 1) + " los que duermes menos (" + plural(little.N, "día", "días") + ")."
+	return "Ánimo medio de " + fmtes.Num(x, 1) + " los días que duermes 7 h o más (" + fmtes.Plural(enough.N, "día", "días") + ") y de " +
+		fmtes.Num(y, 1) + " los que duermes menos (" + fmtes.Plural(little.N, "día", "días") + ")."
 }
 
 // ---- Para la pasarela y la Agenda ----
@@ -983,9 +950,9 @@ func sleepCorrText(list []entry, from time.Time) string {
 // los da por entregados. No es un GET porque pedirlo los gasta: un enlace o
 // una imagen de otra página no deben poder hacerlo.
 func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.clock())
+	list, err := w.svc.store.takeNotices(r.Context(), who.User, w.svc.now())
 	if err != nil {
-		w.svc.log.Warn("avisos", "err", err)
+		w.svc.log.Warn("avisos", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}
@@ -1011,7 +978,7 @@ func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
 	}
 	lines, err := w.svc.todayLines(r.Context(), in.User)
 	if err != nil {
-		w.svc.log.Warn("resumen de hoy", "err", err)
+		w.svc.log.Warn("resumen de hoy", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)
 		return
 	}

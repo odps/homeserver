@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Gráficas en SVG hechas en el servidor (como en Cartera y Entreno): la
@@ -54,10 +56,10 @@ func buildHeatmap(h habit, m marks, today, selected time.Time, weeks int) *heatm
 		for row := range 7 {
 			d := first.Add(time.Duration(col*7+row) * dayUnit)
 			c := heatCell{X: heatLeft + col*heatStep, Y: heatTop + row*heatStep, On: d.Equal(selected)}
-			v, marked := m[isoDay(d)]
-			when := shortDate(d, today)
+			v, marked := m[fmtes.ISODay(d)]
+			when := fmtes.ShortDate(d, today)
 			if d.Day() == 1 && col-lastLabel >= 3 {
-				hm.Months = append(hm.Months, svgText{X: strconv.Itoa(c.X), Y: "11", Text: months[d.Month()-1][:3], Anchor: "start"})
+				hm.Months = append(hm.Months, svgText{X: strconv.Itoa(c.X), Y: "11", Text: fmtes.MonthShort(d), Anchor: "start"})
 				lastLabel = col
 			}
 			switch {
@@ -84,7 +86,7 @@ func buildHeatmap(h habit, m marks, today, selected time.Time, weeks int) *heatm
 			default:
 				c.Class, c.Title = "c-miss", when+": sin hacer"
 			}
-			c.Day = isoDay(d)
+			c.Day = fmtes.ISODay(d)
 			hm.Cells = append(hm.Cells, c)
 		}
 	}

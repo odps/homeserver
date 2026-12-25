@@ -1,14 +1,19 @@
 package habitos
 
 import (
-	"bytes"
-	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/ui"
 )
 
 // sample son hábitos y un diario de ejemplo (genéricos: el repositorio es
@@ -32,7 +37,7 @@ func sample() ([]habit, map[int64]marks, []entry) {
 		all[h.ID] = marks{}
 	}
 	for n := 1; n <= 120; n++ {
-		d := isoDay(ago(n))
+		d := fmtes.ISODay(ago(n))
 		switch {
 		case n%7 != 3:
 			all[1][d] = 8
@@ -55,8 +60,8 @@ func sample() ([]habit, map[int64]marks, []entry) {
 			all[6][d] = 1
 		}
 	}
-	all[1][isoDay(ago(0))] = 3
-	all[3][isoDay(ago(0))] = 1
+	all[1][fmtes.ISODay(ago(0))] = 3
+	all[3][fmtes.ISODay(ago(0))] = 1
 
 	f := func(v float64) *float64 { return &v }
 	var entries []entry
@@ -78,26 +83,26 @@ func sample() ([]habit, map[int64]marks, []entry) {
 }
 
 // TestWebRender ejecuta cada plantilla con datos de ejemplo (y los casos
-// límite) sin base de datos. Con HABITOS_PREVIEW_DIR escribe las páginas y
-// lo estático en esa carpeta para verlas en un navegador.
+// límite) sin base de datos. Para verlas en un navegador (en /habitos/ver/<caso>):
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/habitos -run TestWebRender -timeout 0
 func TestWebRender(t *testing.T) {
 	habits, all, entries := sample()
-	today := dayOf(testNow())
-	dir := os.Getenv("HABITOS_PREVIEW_DIR")
-	base := "/habitos"
-	if dir != "" {
-		base = "."
-		os.MkdirAll(dir, 0o755)
+	today := fmtes.Day(testNow())
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
+	w, err := newWeb(env, newService(env, testNow))
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	hoy := func(day time.Time) pageData {
-		d := pageData{Name: "Ana", Tab: "hoy", Day: navOf(day, today), Journal: &journalState{Written: day.Before(today), Today: day.Equal(today)}}
+		d := pageData{Page: ui.Page{Tab: "hoy"}, Day: navOf(day, today), Journal: &journalState{Written: day.Before(today), Today: day.Equal(today)}}
 		for _, h := range habits {
 			if h.Archived {
 				continue
 			}
 			row := rowOf(h, all[h.ID], today, day)
-			row.Base, row.DayISO = base, isoDay(day)
+			row.Base, row.DayISO = "/habitos", fmtes.ISODay(day)
 			if row.Scheduled || row.Done {
 				d.Items = append(d.Items, row)
 			} else {
@@ -106,7 +111,7 @@ func TestWebRender(t *testing.T) {
 		}
 		return d
 	}
-	list := pageData{Name: "Ana", Tab: "habitos", Title: "Hábitos"}
+	list := pageData{Page: ui.Page{Tab: "habitos", Title: "Hábitos"}}
 	for _, h := range habits {
 		if h.Archived {
 			list.Archived = append(list.Archived, rowOf(h, all[h.ID], today, today))
@@ -117,8 +122,8 @@ func TestWebRender(t *testing.T) {
 	ficha := func(h habit, day time.Time, confirm bool, msg string) pageData {
 		m := all[h.ID]
 		row := rowOf(h, m, today, day)
-		return pageData{Name: "Ana", Tab: "habitos", Title: h.Name, Habit: &row, Form: formOf(h), Heat: buildHeatmap(h, m, today, day, 26), Confirm: confirm, Error: msg,
-			Edit: &dayEdit{ISO: isoDay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[isoDay(day)], 3)}}
+		return pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Confirm: confirm, Error: app.Bad(msg)}, Habit: &row, Form: formOf(h), Heat: buildHeatmap(h, m, today, day, 26),
+			Edit: &dayEdit{ISO: fmtes.ISODay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[fmtes.ISODay(day)], 3)}}
 	}
 	diario := func(day time.Time, list []entry, month time.Time, confirm bool, msg string) pageData {
 		var e entry
@@ -133,19 +138,19 @@ func TestWebRender(t *testing.T) {
 		}
 		var mine []entry
 		for _, x := range list {
-			if monthStart(x.Day).Equal(month) {
+			if fmtes.MonthOf(x.Day).Equal(month) {
 				mine = append(mine, x)
 			}
 		}
-		d := pageData{Name: "Ana", Tab: "diario", Title: "Diario", Entry: entryFormOf(e, exists, today), Chart: buildMoodChart(mine, month),
-			MonthAvg: monthAverages(mine), Nudge: settingsData{Nudge: true}, NudgeTime: defaultNudge, Confirm: confirm, Error: msg,
+		d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Confirm: confirm, Error: app.Bad(msg)}, Entry: entryFormOf(e, exists, today), Chart: buildMoodChart(mine, month),
+			MonthAvg: monthAverages(mine), Nudge: settingsData{Nudge: true}, NudgeTime: defaultNudge,
 			Month: &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: month.AddDate(0, -1, 0).Format("2006-01")}}
 		for i := len(mine) - 1; i >= 0; i-- {
 			d.Entries = append(d.Entries, entryRowOf(mine[i], today))
 		}
 		return d
 	}
-	datos := pageData{Name: "Ana", Tab: "datos", Title: "Datos", Range: "90"}
+	datos := pageData{Page: ui.Page{Tab: "datos", Title: "Datos"}, Range: "90"}
 	var active []habit
 	for _, h := range habits {
 		if !h.Archived {
@@ -159,10 +164,10 @@ func TestWebRender(t *testing.T) {
 	datos.SleepCorr = sleepCorrText(entries, ago(89))
 	errForm := formOf(habits[4])
 	errForm.Times = "9"
-	newForm := pageData{Name: "Ana", Tab: "habitos", Title: "Nuevo hábito", Form: &habitForm{Kind: kindYesNo, FreqKind: freqDaily, Times: "3", Days: dayOpts(nil)}}
-	newErr := pageData{Name: "Ana", Tab: "habitos", Title: "Nuevo hábito", Error: "Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).",
+	newForm := pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito"}, Form: &habitForm{Kind: kindYesNo, FreqKind: freqDaily, Times: "3", Days: dayOpts(nil)}}
+	newErr := pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito", Error: app.Bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")},
 		Form: &habitForm{Name: "Beber agua", Kind: kindAmount, Unit: "vasos", FreqKind: freqDays, Times: "3", Days: dayOpts([]int{1, 2})}}
-	month := monthStart(today)
+	month := fmtes.MonthOf(today)
 
 	type page struct {
 		file, tmpl string
@@ -171,9 +176,9 @@ func TestWebRender(t *testing.T) {
 	cases := []page{
 		{"hoy", "hoy.html", hoy(today)},
 		{"hoy-otro-dia", "hoy.html", hoy(ago(3))},
-		{"hoy-vacio", "hoy.html", pageData{Name: "Ana", Tab: "hoy", Day: navOf(today, today), Journal: &journalState{Today: true}}},
+		{"hoy-vacio", "hoy.html", pageData{Page: ui.Page{Tab: "hoy"}, Day: navOf(today, today), Journal: &journalState{Today: true}}},
 		{"habitos", "habitos.html", list},
-		{"habitos-vacio", "habitos.html", pageData{Name: "Ana", Tab: "habitos", Title: "Hábitos"}},
+		{"habitos-vacio", "habitos.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Hábitos"}}},
 		{"habito", "habito.html", ficha(habits[0], today, false, "")},
 		{"habito-dias", "habito.html", ficha(habits[3], ago(2), true, "")},
 		{"habito-semanal", "habito.html", ficha(habits[4], ago(1), false, "")},
@@ -184,9 +189,9 @@ func TestWebRender(t *testing.T) {
 		{"diario-mes-anterior", "diario.html", diario(ago(5), entries, month.AddDate(0, -1, 0), true, "")},
 		{"diario-vacio", "diario.html", diario(today, nil, month, false, "Las horas de sueño, con un número: 7 o 7,5.")},
 		{"datos", "datos.html", datos},
-		{"datos-vacio", "datos.html", pageData{Name: "Ana", Tab: "datos", Title: "Datos", Range: "90"}},
+		{"datos-vacio", "datos.html", pageData{Page: ui.Page{Tab: "datos", Title: "Datos"}, Range: "90"}},
 	}
-	cases[7].data.Error, cases[7].data.Form = "Las veces por semana van de 1 a 7.", errForm
+	cases[7].data.Error, cases[7].data.Form = app.Bad("Las veces por semana van de 1 a 7."), errForm
 
 	wants := map[string][]string{
 		"hoy": {"Hoy, jueves 12 de noviembre", "Para hoy", "Beber agua", "3 de 8 vasos", `action="/habitos/marcar"`, `name="accion" value="sumar"`,
@@ -218,14 +223,21 @@ func TestWebRender(t *testing.T) {
 	}
 
 	for _, p := range cases {
-		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
+		w.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, r *http.Request) {
+			if p.data.Confirm {
+				r.URL.RawQuery = "borrar=1"
 			}
-			out := buf.String()
+			w.render(rw, r, p.tmpl, p.data)
+		})
+		t.Run(p.file, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/ver/"+p.file, nil)
+			r.Header.Set("X-Forwarded-Prefix", "/habitos")
+			rec := httptest.NewRecorder()
+			env.Mux.ServeHTTP(rec, r)
+			out := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d", p.tmpl, rec.Code)
+			}
 			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
@@ -237,28 +249,19 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+	if os.Getenv("HS_VER") != "" {
+		apptest.See(t, "/habitos", "Ana", env.Mux)
 	}
 }

@@ -1,33 +1,16 @@
 package habitos
 
 import (
-	"context"
-	"log/slog"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): hábitos corrientes
 // y notas inventadas.
-
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) set(t time.Time) {
-	c.mu.Lock()
-	c.t = t
-	c.mu.Unlock()
-}
 
 // El jueves 12 de noviembre de 2026 a mediodía (hora de Madrid).
 func testNow() time.Time { return time.Date(2026, 11, 12, 12, 0, 0, 0, madrid) }
@@ -38,39 +21,35 @@ func at(hh, mm int) time.Time {
 	return time.Date(n.Year(), n.Month(), n.Day(), hh, mm, 0, 0, madrid)
 }
 
-func day(s string) time.Time {
-	d, err := parseDay(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
-
 // ago es el día de hace n días (respecto a testNow).
-func ago(n int) time.Time { return dayOf(testNow()).Add(-time.Duration(n) * dayUnit) }
+func ago(n int) time.Time { return fmtes.Day(testNow()).Add(-time.Duration(n) * dayUnit) }
 
-// newTestService da un servicio con base de datos de pruebas y reloj fijo.
-func newTestService(t *testing.T) (*service, *clock) {
-	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	return &service{store: store{pool, box}, log: slog.New(slog.DiscardHandler), now: c.now}, c
+// testApp es la app montada con la base de datos de pruebas y un reloj parado en testNow.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	c    *apptest.Clock
+	url  string
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c := apptest.NewClock(testNow())
+	svc := newService(env, c.Now)
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
-	}
+	return &testApp{t, env, logs, svc, c, apptest.Serve(t, env)}
+}
+
+func newTestService(t *testing.T) (*service, *apptest.Clock) {
+	t.Helper()
+	e := newTestApp(t)
+	return e.svc, e.c
 }
 
 // mk es un hábito de ejemplo creado hace created días.
@@ -82,7 +61,7 @@ func mk(id int64, name, kind string, target float64, f freq, created int) habit 
 func marked(days ...int) marks {
 	m := marks{}
 	for _, n := range days {
-		m[isoDay(ago(n))] = 1
+		m[fmtes.ISODay(ago(n))] = 1
 	}
 	return m
 }

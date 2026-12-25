@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // TestFlowAndPrivacy recorre lo principal con la base de datos de pruebas:
@@ -14,7 +18,7 @@ import (
 func TestFlowAndPrivacy(t *testing.T) {
 	svc, c := newTestService(t)
 	ctx := context.Background()
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 
 	med, err := svc.createHabit(ctx, "ana", habitInput{Name: "Meditar", Emoji: "🧘", Remind: "09:00"})
 	if err != nil {
@@ -28,10 +32,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.createHabit(ctx, "ana", habitInput{Name: "  meditar "}); !isInput(err) || !strings.Contains(err.Error(), "Ya tienes") {
+	if _, err := svc.createHabit(ctx, "ana", habitInput{Name: "  meditar "}); !app.IsBad(err) || !strings.Contains(err.Error(), "Ya tienes") {
 		t.Fatalf("repetido: %v", err)
 	}
-	if _, err := svc.createHabit(ctx, "ana", habitInput{Name: "Agua", Kind: kindAmount}); !isInput(err) {
+	if _, err := svc.createHabit(ctx, "ana", habitInput{Name: "Agua", Kind: kindAmount}); !app.IsBad(err) {
 		t.Fatalf("sin objetivo: %v", err)
 	}
 	if _, err := svc.createHabit(ctx, "luis", habitInput{Name: "Meditar"}); err != nil {
@@ -47,10 +51,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err := svc.setAmount(ctx, "ana", water, today, 3, "web"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.setAmount(ctx, "ana", med, today.Add(dayUnit), 1, "web"); !isInput(err) {
+	if err := svc.setAmount(ctx, "ana", med, today.Add(dayUnit), 1, "web"); !app.IsBad(err) {
 		t.Fatalf("mañana: %v", err)
 	}
-	if err := svc.setAmount(ctx, "ana", water, today, -2, "web"); !isInput(err) {
+	if err := svc.setAmount(ctx, "ana", water, today, -2, "web"); !app.IsBad(err) {
 		t.Fatalf("negativa: %v", err)
 	}
 	v, err := svc.load(ctx, "ana")
@@ -77,7 +81,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err != nil || edited.Freq.Times != 2 {
 		t.Fatalf("editar: %+v %v", edited, err)
 	}
-	if _, err := svc.editHabit(ctx, "ana", run.ID, habitInput{Name: "Meditar"}); !isInput(err) {
+	if _, err := svc.editHabit(ctx, "ana", run.ID, habitInput{Name: "Meditar"}); !app.IsBad(err) {
 		t.Fatalf("editar a un nombre que ya existe: %v", err)
 	}
 
@@ -87,10 +91,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 		Tags: []string{"trabajo, familia"}, Origin: "web"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.saveEntry(ctx, "ana", ago(1), entryData{Mood: 9}); !isInput(err) {
+	if err := svc.saveEntry(ctx, "ana", ago(1), entryData{Mood: 9}); !app.IsBad(err) {
 		t.Fatalf("ánimo raro: %v", err)
 	}
-	if err := svc.saveEntry(ctx, "ana", today.Add(dayUnit), entryData{Mood: 3}); !isInput(err) {
+	if err := svc.saveEntry(ctx, "ana", today.Add(dayUnit), entryData{Mood: 3}); !app.IsBad(err) {
 		t.Fatalf("diario del futuro: %v", err)
 	}
 	e, ok, err := svc.store.entry(ctx, "ana", ago(1))
@@ -110,7 +114,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Avisos. A las 9:05, Meditar (no está hecho hoy); el agua aún no.
-	c.set(at(9, 5))
+	c.Set(at(9, 5))
 	if n, err := svc.remind(ctx); err != nil || n != 1 {
 		t.Fatalf("avisos de las 9: %d %v", n, err)
 	}
@@ -118,43 +122,43 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatal("el mismo aviso dos veces")
 	}
 	// A las 10:30, el agua (3 de 8). La pasarela los recoge cada minuto.
-	c.set(at(10, 30))
+	c.Set(at(10, 30))
 	if n, _ := svc.remind(ctx); n != 1 {
 		t.Fatalf("aviso del agua: %d", n)
 	}
-	got, err := svc.store.takeNotices(ctx, "ana", c.now())
+	got, err := svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 2 || got[0].Kind != "habitos" || got[0].Text != "⏰ 🧘 Meditar: aún no lo has marcado hoy. Racha: 3 días." ||
 		got[1].Text != "⏰ 💧 Beber agua: llevas 3 de 8 vasos hoy." {
 		t.Fatalf("avisos: %+v %v", got, err)
 	}
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatal("los avisos se entregan una sola vez")
 	}
 	// A las 18:10, Correr: se hace antes y ya no avisa.
 	svc.setAmount(ctx, "ana", run, today, 1, "web")
 	svc.setAmount(ctx, "ana", run, ago(1), 1, "web")
-	c.set(at(18, 10))
+	c.Set(at(18, 10))
 	if n, _ := svc.remind(ctx); n != 0 {
 		t.Fatalf("aviso de algo ya cumplido: %d", n)
 	}
 	// El del diario a las 21:30, porque hoy no hay nada escrito.
-	c.set(at(21, 40))
+	c.Set(at(21, 40))
 	if n, _ := svc.remind(ctx); n != 1 {
 		t.Fatalf("aviso del diario: %d", n)
 	}
 	// Uno que no se recoge en 3 horas ya no se manda.
 	svc.store.addNotice(ctx, "ana", "atrasado", at(17, 0))
-	got, err = svc.store.takeNotices(ctx, "ana", c.now())
+	got, err = svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 1 || !strings.HasPrefix(got[0].Text, "📓 ") {
 		t.Fatalf("aviso del diario: %+v %v", got, err)
 	}
 	// Al día siguiente vuelven a tocar, pero fuera de su ventana no salen
 	// (el servidor estaba parado a las 9).
-	c.set(at(9, 0).Add(24*time.Hour + 3*time.Hour))
+	c.Set(at(9, 0).Add(24*time.Hour + 3*time.Hour))
 	if n, _ := svc.remind(ctx); n != 0 {
 		t.Fatalf("fuera de la ventana de dos horas: %d", n)
 	}
-	c.set(at(9, 30).Add(48 * time.Hour))
+	c.Set(at(9, 30).Add(48 * time.Hour))
 	if n, _ := svc.remind(ctx); n != 1 {
 		t.Fatalf("otro día, otra vez: %d", n)
 	}
@@ -162,24 +166,24 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err := svc.store.setArchived(ctx, "ana", med.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	c.set(at(9, 30).Add(72 * time.Hour))
+	c.Set(at(9, 30).Add(72 * time.Hour))
 	if n, _ := svc.remind(ctx); n != 0 {
 		t.Fatalf("archivado: %d", n)
 	}
 	svc.store.setArchived(ctx, "ana", med.ID, false)
-	c.set(testNow())
+	c.Set(testNow())
 
 	// Lo de ana, ni lo ve ni lo toca luis.
 	if l, _ := svc.store.habits(ctx, "luis"); len(l) != 1 || l[0].Name != "Meditar" || l[0].ID == med.ID {
 		t.Fatalf("luis ve: %+v", l)
 	}
-	if _, err := svc.store.habit(ctx, "luis", med.ID); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.habit(ctx, "luis", med.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis ve un hábito de ana")
 	}
-	if err := svc.setAmount(ctx, "luis", med, today, 1, "web"); !errors.Is(err, errNotFound) {
+	if err := svc.setAmount(ctx, "luis", med, today, 1, "web"); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis marca un hábito de ana: %v", err)
 	}
-	if err := svc.setAmount(ctx, "luis", med, ago(1), 0, "web"); !errors.Is(err, errNotFound) {
+	if err := svc.setAmount(ctx, "luis", med, ago(1), 0, "web"); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis desmarca un hábito de ana: %v", err)
 	}
 	if m, _ := svc.store.habitMarks(ctx, "ana", med.ID); len(m) != 3 {
@@ -188,13 +192,13 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if m, _ := svc.store.marks(ctx, "luis"); len(m) != 0 {
 		t.Fatal("luis ve marcas de ana")
 	}
-	if err := svc.store.updateHabit(ctx, "luis", habit{ID: water.ID, habitData: habitData{Name: "Robado", Kind: kindYesNo}}); !errors.Is(err, errNotFound) {
+	if err := svc.store.updateHabit(ctx, "luis", habit{ID: water.ID, habitData: habitData{Name: "Robado", Kind: kindYesNo}}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis edita un hábito de ana: %v", err)
 	}
-	if err := svc.store.setArchived(ctx, "luis", water.ID, true); !errors.Is(err, errNotFound) {
+	if err := svc.store.setArchived(ctx, "luis", water.ID, true); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis archiva un hábito de ana")
 	}
-	if err := svc.store.deleteHabit(ctx, "luis", water.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteHabit(ctx, "luis", water.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra un hábito de ana")
 	}
 	if l, _ := svc.store.entries(ctx, "luis", ago(30), today); len(l) != 0 {
@@ -207,7 +211,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if p, _ := svc.store.settings(ctx, "luis"); p.Nudge {
 		t.Fatal("luis tiene los ajustes de ana")
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis recibe los avisos de ana")
 	}
 	if lines, err := svc.todayLines(ctx, "nadie"); err != nil || len(lines) != 0 {
@@ -218,7 +222,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"Meditar", "Beber agua", "agua", "vasos", "correr", "proyecto secreto", "nota inventada", "trabajo", "familia",
 		"09:00", "10:00", "21:30", "Racha", "diario", "\"animo\"", "cantidad", "si_no"}
 	for _, tb := range []string{"habits", "checkins", "journal", "settings", "notices"} {
-		noPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db, tb, words...)
 	}
 
 	// Borrar un hábito se lleva sus marcas.
@@ -232,10 +236,10 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Los avisos viejos se borran.
-	svc.store.addNotice(ctx, "ana", "viejo", c.now().Add(-8*24*time.Hour))
-	svc.store.takeNotices(ctx, "ana", c.now())
+	svc.store.addNotice(ctx, "ana", "viejo", c.Now().Add(-8*24*time.Hour))
+	svc.store.takeNotices(ctx, "ana", c.Now())
 	var n int
-	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.now().Add(-keepNotice)).Scan(&n)
+	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-keepNotice)).Scan(&n)
 	if n != 0 {
 		t.Fatalf("avisos viejos guardados: %d", n)
 	}
@@ -244,7 +248,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 func TestTodayLines(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	if lines, _ := svc.todayLines(ctx, "ana"); len(lines) != 0 {
 		t.Fatalf("sin hábitos, sin líneas: %v", lines)
 	}

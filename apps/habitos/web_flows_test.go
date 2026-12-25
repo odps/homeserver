@@ -3,67 +3,32 @@ package habitos
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 )
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	c   *clock
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, c := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, c: c, srv: srv}
-}
-
 // do hace una petición como user ("" sin identidad) y devuelve el estado,
 // la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string) {
+func (e *testApp) do(method, path, user string, form url.Values) (int, string, string) {
 	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
+	code, h, body := apptest.Do(e.t, method, e.url+path, user, form)
+	return code, h.Get("Location"), body
 }
 
-func (e *webEnv) get(path, user string) (int, string) {
+func (e *testApp) get(path, user string) (int, string) {
 	code, _, body := e.do("GET", path, user, nil)
 	return code, body
 }
 
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
 	if form == nil {
 		form = url.Values{}
 	}
@@ -71,9 +36,9 @@ func (e *webEnv) post(path, user string, form url.Values) (int, string, string) 
 }
 
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
-	today := isoDay(dayOf(testNow()))
+	today := fmtes.ISODay(fmtes.Day(testNow()))
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
@@ -139,16 +104,16 @@ func TestWebFlows(t *testing.T) {
 	}
 	mark(stretch, "deshacer", "", "")
 	// Un día de antes, y nunca el futuro.
-	if code, _, _ := e.post("/marcar", "ana", url.Values{"habito": {stretch}, "dia": {isoDay(ago(3))}, "accion": {"hecho"}}); code != http.StatusSeeOther {
+	if code, _, _ := e.post("/marcar", "ana", url.Values{"habito": {stretch}, "dia": {fmtes.ISODay(ago(3))}, "accion": {"hecho"}}); code != http.StatusSeeOther {
 		t.Fatalf("día de antes: %d", code)
 	}
-	if _, loc, _ := e.post("/marcar", "ana", url.Values{"habito": {stretch}, "dia": {isoDay(ago(-1))}, "accion": {"hecho"}}); !strings.Contains(loc, "mal=dia") {
+	if _, loc, _ := e.post("/marcar", "ana", url.Values{"habito": {stretch}, "dia": {fmtes.ISODay(ago(-1))}, "accion": {"hecho"}}); !strings.Contains(loc, "mal=dia") {
 		t.Fatalf("mañana: %q", loc)
 	}
-	if code, body := e.get("/?dia="+isoDay(ago(3)), "ana"); code != 200 || !strings.Contains(body, "Lunes 9 de noviembre") || !strings.Contains(body, `name="dia" value="`+isoDay(ago(3))+`"`) {
+	if code, body := e.get("/?dia="+fmtes.ISODay(ago(3)), "ana"); code != 200 || !strings.Contains(body, "Lunes 9 de noviembre") || !strings.Contains(body, `name="dia" value="`+fmtes.ISODay(ago(3))+`"`) {
 		t.Fatalf("hoy de otro día: %d", code)
 	}
-	if code, body := e.get("/habito/"+stretch+"?dia="+isoDay(ago(3)), "ana"); code != 200 || !strings.Contains(body, "hecho ✓") || !strings.Contains(body, `class="c-done on"`) {
+	if code, body := e.get("/habito/"+stretch+"?dia="+fmtes.ISODay(ago(3)), "ana"); code != 200 || !strings.Contains(body, "hecho ✓") || !strings.Contains(body, `class="c-done on"`) {
 		t.Fatalf("ficha de otro día: %d", code)
 	}
 
@@ -226,7 +191,7 @@ func TestWebFlows(t *testing.T) {
 		}
 	}
 	e.post("/diario/borrar", "bob", url.Values{"dia": {today}, "confirmar": {"1"}})
-	if _, ok, _ := e.svc.store.entry(ctx, "ana", dayOf(testNow())); !ok {
+	if _, ok, _ := e.svc.store.entry(ctx, "ana", fmtes.Day(testNow())); !ok {
 		t.Fatal("bob borra el diario de ana")
 	}
 	if m, _ := e.svc.store.marks(ctx, "ana"); m[mustID(water)][today] != 8 {
@@ -234,8 +199,8 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// La pasarela recoge los avisos (una vez); la Agenda, las líneas de hoy.
-	e.c.set(at(10, 5))
-	e.svc.setAmount(ctx, "ana", mustHabit(t, e.svc, water), dayOf(testNow()), 3, "web")
+	e.c.Set(at(10, 5))
+	e.svc.setAmount(ctx, "ana", mustHabit(t, e.svc, water), fmtes.Day(testNow()), 3, "web")
 	e.svc.remind(ctx)
 	code, _, body := e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice

@@ -11,13 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound  = errors.New("no existe")
-	errFull      = errors.New("has llegado al máximo")
-	errDuplicate = errors.New("ya hay uno con ese nombre")
+const (
+	errFull      = app.Bad("has llegado al máximo")
+	errDuplicate = app.Bad("ya hay uno con ese nombre")
 )
 
 const (
@@ -100,7 +101,7 @@ func (s store) habit(ctx context.Context, owner string, id int64) (habit, error)
 		return habit{}, err
 	}
 	if len(list) == 0 {
-		return habit{}, errNotFound
+		return habit{}, app.ErrNotFound
 	}
 	return list[0].habit, nil
 }
@@ -155,7 +156,7 @@ func (s store) updateHabit(ctx context.Context, owner string, h habit) error {
 	case isUnique(err):
 		return errDuplicate
 	case err == nil && tag.RowsAffected() == 0:
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -163,7 +164,7 @@ func (s store) updateHabit(ctx context.Context, owner string, h habit) error {
 func (s store) setArchived(ctx context.Context, owner string, id int64, on bool) error {
 	tag, err := s.db.Exec(ctx, `UPDATE habits SET archived = $3 WHERE owner = $1 AND id = $2`, owner, id, on)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -172,7 +173,7 @@ func (s store) setArchived(ctx context.Context, owner string, id int64, on bool)
 func (s store) deleteHabit(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM habits WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -181,7 +182,7 @@ func (s store) deleteHabit(ctx context.Context, owner string, id int64) error {
 // ya estaba (así un aviso no sale dos veces).
 func (s store) claimReminder(ctx context.Context, owner string, id int64, day time.Time) (bool, error) {
 	tag, err := s.db.Exec(ctx, `UPDATE habits SET reminded_on = $3 WHERE owner = $1 AND id = $2 AND reminded_on IS DISTINCT FROM $3::date`,
-		owner, id, isoDay(day))
+		owner, id, fmtes.ISODay(day))
 	return err == nil && tag.RowsAffected() > 0, err
 }
 
@@ -224,7 +225,7 @@ func (s store) collectMarks(rows pgx.Rows) (map[int64]marks, error) {
 		if out[id] == nil {
 			out[id] = marks{}
 		}
-		out[id][isoDay(day)] = c.Amount
+		out[id][fmtes.ISODay(day)] = c.Amount
 		return nil
 	})
 	return out, err
@@ -240,13 +241,13 @@ func (s store) changeMark(ctx context.Context, owner string, habitID int64, day 
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM habits WHERE owner = $1 AND id = $2 FOR NO KEY UPDATE`, owner, habitID).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return app.ErrNotFound
 		} else if err != nil {
 			return err
 		}
 		var cur checkinData
 		var sealed []byte
-		err = tx.QueryRow(ctx, `SELECT sealed FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, isoDay(day)).Scan(&sealed)
+		err = tx.QueryRow(ctx, `SELECT sealed FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day)).Scan(&sealed)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
@@ -261,7 +262,7 @@ func (s store) changeMark(ctx context.Context, owner string, habitID int64, day 
 			return err
 		}
 		if amount <= eps {
-			_, err := tx.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, isoDay(day))
+			_, err := tx.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day))
 			return err
 		}
 		if sealed, err = s.box.SealJSON(sealCheckin, checkinData{Amount: amount, Origin: origin}); err != nil {
@@ -269,7 +270,7 @@ func (s store) changeMark(ctx context.Context, owner string, habitID int64, day 
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO checkins (habit_id, owner, day, updated_at, sealed) VALUES ($1, $2, $3, now(), $4)
 			ON CONFLICT (habit_id, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
-			habitID, owner, isoDay(day), sealed)
+			habitID, owner, fmtes.ISODay(day), sealed)
 		return err
 	})
 }
@@ -292,7 +293,7 @@ func (s store) scanEntries(rows pgx.Rows) ([]entry, error) {
 // entries son las entradas del diario entre dos días (incluidos), en orden.
 func (s store) entries(ctx context.Context, owner string, from, to time.Time) ([]entry, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+entryCols+` FROM journal WHERE owner = $1 AND day BETWEEN $2 AND $3 ORDER BY day`,
-		owner, isoDay(from), isoDay(to))
+		owner, fmtes.ISODay(from), fmtes.ISODay(to))
 	return s.scanEntries(rows)
 }
 
@@ -316,19 +317,19 @@ func (s store) saveEntry(ctx context.Context, owner string, day time.Time, d ent
 	}
 	_, err = s.db.Exec(ctx, `INSERT INTO journal (owner, day, updated_at, sealed) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (owner, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
-		owner, isoDay(day), now, sealed)
+		owner, fmtes.ISODay(day), now, sealed)
 	return err
 }
 
 func (s store) deleteEntry(ctx context.Context, owner string, day time.Time) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM journal WHERE owner = $1 AND day = $2`, owner, isoDay(day))
+	_, err := s.db.Exec(ctx, `DELETE FROM journal WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(day))
 	return err
 }
 
 // hasEntry dice si hay algo escrito ese día (sin descifrarlo).
 func (s store) hasEntry(ctx context.Context, owner string, day time.Time) (bool, error) {
 	var ok bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM journal WHERE owner = $1 AND day = $2)`, owner, isoDay(day)).Scan(&ok)
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM journal WHERE owner = $1 AND day = $2)`, owner, fmtes.ISODay(day)).Scan(&ok)
 	return ok, err
 }
 
@@ -400,7 +401,7 @@ func (s store) allSettings(ctx context.Context) ([]ownedSettings, error) {
 // claimNudge apunta que hoy ya se ha avisado de escribir el diario; false
 // si ya estaba.
 func (s store) claimNudge(ctx context.Context, owner string, day time.Time) (bool, error) {
-	tag, err := s.db.Exec(ctx, `UPDATE settings SET nudged_on = $2 WHERE owner = $1 AND nudged_on IS DISTINCT FROM $2::date`, owner, isoDay(day))
+	tag, err := s.db.Exec(ctx, `UPDATE settings SET nudged_on = $2 WHERE owner = $1 AND nudged_on IS DISTINCT FROM $2::date`, owner, fmtes.ISODay(day))
 	return err == nil && tag.RowsAffected() > 0, err
 }
 

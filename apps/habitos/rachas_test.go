@@ -5,25 +5,28 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 )
 
 // Hoy es el jueves 12 de noviembre de 2026: ago(1) es el miércoles 11,
 // ago(3) el lunes 9 (empieza la semana) y ago(10) el lunes 2.
 
 func TestWeekdays(t *testing.T) {
-	if d := dayOf(testNow()); d.Weekday().String() != "Thursday" || weekStart(d) != ago(3) || weekStart(ago(4)) != ago(10) {
+	if d := fmtes.Day(testNow()); d.Weekday().String() != "Thursday" || weekStart(d) != ago(3) || weekStart(ago(4)) != ago(10) {
 		t.Fatalf("calendario de la prueba: %v %v", d.Weekday(), weekStart(d))
 	}
 }
 
 func TestStreakDaily(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	h := mk(1, "Leer", kindYesNo, 0, freq{Kind: freqDaily}, 30)
 	m := marked(1, 2, 3, 4, 5, 8, 9, 10, 20)
 	if cur, best := streaks(h, m, today); cur != 5 || best != 5 {
 		t.Fatalf("hoy aún sin hacer no corta la racha: %d %d", cur, best)
 	}
-	m[isoDay(today)] = 1
+	m[fmtes.ISODay(today)] = 1
 	if cur, best := streaks(h, m, today); cur != 6 || best != 6 {
 		t.Fatalf("con hoy: %d %d", cur, best)
 	}
@@ -45,7 +48,7 @@ func TestStreakDaily(t *testing.T) {
 }
 
 func TestStreakDays(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	// Lunes, miércoles y viernes: hoy (jueves) no toca.
 	h := mk(1, "Estirar", kindYesNo, 0, freq{Kind: freqDays, Days: []int{1, 3, 5}}, 40)
 	m := marked(1, 3, 6, 10, 2) // el martes (2) no toca: ni suma ni corta
@@ -65,7 +68,7 @@ func TestStreakDays(t *testing.T) {
 	if st := statsOf(h2, m2, today); !st.DueToday {
 		t.Fatal("hoy toca")
 	}
-	m2[isoDay(today)] = 1
+	m2[fmtes.ISODay(today)] = 1
 	if cur, _ := streaks(h2, m2, today); cur != 4 {
 		t.Fatalf("hecho hoy: %d", cur)
 	}
@@ -76,7 +79,7 @@ func TestStreakDays(t *testing.T) {
 }
 
 func TestStreakWeekly(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	h := mk(1, "Correr", kindYesNo, 0, freq{Kind: freqWeekly, Times: 3}, 50)
 	m := marked(
 		45, 43, 41, // 28 sep – 4 oct: cumplida
@@ -98,8 +101,8 @@ func TestStreakWeekly(t *testing.T) {
 	if st.Month != (ratio{6, 6}) || st.Last30 != (ratio{11, 12}) {
 		t.Fatalf("cumplimiento: mes %+v, 30 días %+v", st.Month, st.Last30)
 	}
-	m[isoDay(ago(1))] = 1
-	m[isoDay(today)] = 1
+	m[fmtes.ISODay(ago(1))] = 1
+	m[fmtes.ISODay(today)] = 1
 	if cur, best := streaks(h, m, today); cur != 3 || best != 3 {
 		t.Fatalf("semana cumplida: %d %d", cur, best)
 	}
@@ -108,17 +111,17 @@ func TestStreakWeekly(t *testing.T) {
 		t.Fatalf("cumplida: %+v", st)
 	}
 	// Cumplida sin hacer hoy: ya no toca.
-	delete(m, isoDay(today))
-	m[isoDay(ago(3))] = 1
+	delete(m, fmtes.ISODay(today))
+	m[fmtes.ISODay(ago(3))] = 1
 	if st := statsOf(h, m, today); st.ScheduledToday || st.DueToday {
 		t.Fatalf("ya cumplida esta semana: %+v", st)
 	}
 }
 
 func TestStreakAmount(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	h := mk(1, "Agua", kindAmount, 8, freq{Kind: freqDaily}, 10)
-	m := marks{isoDay(ago(1)): 8, isoDay(ago(2)): 10, isoDay(ago(3)): 5, isoDay(ago(4)): 8, isoDay(today): 3}
+	m := marks{fmtes.ISODay(ago(1)): 8, fmtes.ISODay(ago(2)): 10, fmtes.ISODay(ago(3)): 5, fmtes.ISODay(ago(4)): 8, fmtes.ISODay(today): 3}
 	if cur, best := streaks(h, m, today); cur != 2 || best != 2 {
 		t.Fatalf("cantidad: %d %d", cur, best)
 	}
@@ -135,7 +138,7 @@ func TestStreakAmount(t *testing.T) {
 }
 
 func TestStartDayBackfill(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	// Creado hace 5 días, pero con días de antes apuntados.
 	h := mk(1, "Meditar", kindYesNo, 0, freq{Kind: freqDaily}, 5)
 	m := marked(9, 8, 7, 6, 4, 3, 2, 1)
@@ -145,7 +148,7 @@ func TestStartDayBackfill(t *testing.T) {
 	if cur, best := streaks(h, m, today); cur != 4 || best != 4 {
 		t.Fatalf("con días de antes: %d %d", cur, best)
 	}
-	m[isoDay(ago(5))] = 1
+	m[fmtes.ISODay(ago(5))] = 1
 	if cur, _ := streaks(h, m, today); cur != 9 {
 		t.Fatalf("seguidos: %d", cur)
 	}
@@ -172,7 +175,7 @@ func TestFreqText(t *testing.T) {
 }
 
 func TestCorrelations(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	h := mk(1, "Pasear", kindYesNo, 0, freq{Kind: freqDaily}, 20)
 	m := map[int64]marks{1: marked(1, 2, 3)}
 	f := func(v float64) *float64 { return &v }
@@ -249,7 +252,7 @@ func TestCheckHabit(t *testing.T) {
 		{Name: "Leer", Emoji: "abc"},
 	}
 	for _, in := range bad {
-		if _, err := checkHabit(in); !isInput(err) {
+		if _, err := checkHabit(in); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", in, err)
 		}
 	}
@@ -268,7 +271,7 @@ func TestFindHabit(t *testing.T) {
 		}
 	}
 	for _, q := range []string{"le", "corr", "nadar", ""} {
-		if _, err := findHabit(list, q); !isInput(err) {
+		if _, err := findHabit(list, q); !app.IsBad(err) {
 			t.Errorf("%q: %v", q, err)
 		}
 	}
@@ -288,13 +291,13 @@ func TestParsers(t *testing.T) {
 			t.Errorf("hora %q aceptada", s)
 		}
 	}
-	for s, want := range map[string]float64{"7,5": 7.5, "8": 8, " 2.25 ": 2.25} {
-		if got, err := parseNum(s); err != nil || got != want {
+	for s, want := range map[string]float64{"7,5": 7.5, "8": 8, " 2.25 ": 2.25, "1.000,5": 1000.5, trimNum(10000, 2): 10000} {
+		if got, err := fmtes.ParseNum(s); err != nil || got != want {
 			t.Errorf("número %q: %v %v", s, got, err)
 		}
 	}
-	for _, s := range []string{"", "1,2,3", "x", "1.000,5"} {
-		if _, err := parseNum(s); err == nil {
+	for _, s := range []string{"", "1,2,3", "x", "1e3", "1 5"} {
+		if _, err := fmtes.ParseNum(s); err == nil {
 			t.Errorf("número %q aceptado", s)
 		}
 	}
@@ -307,20 +310,20 @@ func TestParsers(t *testing.T) {
 	if got, err := parseWeekdays([]string{"mie, X"}); err != nil || !slices.Equal(got, []int{3, 3}) {
 		t.Errorf("días cortos: %v %v", got, err)
 	}
-	if _, err := parseWeekdays([]string{"festivos"}); !isInput(err) {
+	if _, err := parseWeekdays([]string{"festivos"}); !app.IsBad(err) {
 		t.Errorf("día raro: %v", err)
 	}
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	for s, want := range map[string]int{"": 0, "hoy": 0, "Ayer": 1, "anteayer": 2, "2026-11-01": 11} {
 		if d, err := parseWhen(s, today); err != nil || !d.Equal(ago(want)) {
 			t.Errorf("fecha %q: %v %v", s, d, err)
 		}
 	}
-	if _, err := parseWhen("mañana", today); !isInput(err) {
+	if _, err := parseWhen("mañana", today); !app.IsBad(err) {
 		t.Error("acepta «mañana»")
 	}
-	if num(-0.04, 1) != "0,0" || trimNum(2.50, 2) != "2,5" || pctText(72.7) != "73 %" {
-		t.Errorf("formato: %q %q %q", num(-0.04, 1), trimNum(2.5, 2), pctText(72.7))
+	if fmtes.Num(-0.04, 1) != "0,0" || trimNum(2.50, 2) != "2,5" || fmtes.Pct(62.5) != "63 %" {
+		t.Errorf("formato: %q %q %q", fmtes.Num(-0.04, 1), trimNum(2.5, 2), fmtes.Pct(62.5))
 	}
 	if relDay(today, today) != "hoy" || relDay(ago(1), today) != "ayer" || relDay(ago(3), today) != "lunes 9 de noviembre" {
 		t.Errorf("días: %q %q", relDay(ago(1), today), relDay(ago(3), today))
@@ -328,10 +331,10 @@ func TestParsers(t *testing.T) {
 }
 
 func TestReminderText(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	water := mk(1, "Beber agua", kindAmount, 8, freq{Kind: freqDaily}, 10)
 	water.Emoji, water.Unit = "💧", "vasos"
-	m := marks{isoDay(ago(1)): 8, isoDay(ago(2)): 8, isoDay(today): 3}
+	m := marks{fmtes.ISODay(ago(1)): 8, fmtes.ISODay(ago(2)): 8, fmtes.ISODay(today): 3}
 	if got := reminderText(water, statsOf(water, m, today)); got != "⏰ 💧 Beber agua: llevas 3 de 8 vasos hoy. Racha: 2 días." {
 		t.Errorf("cantidad: %q", got)
 	}
@@ -346,9 +349,9 @@ func TestReminderText(t *testing.T) {
 }
 
 func TestCharts(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	h := mk(1, "Agua", kindAmount, 8, freq{Kind: freqDays, Days: []int{1, 2, 3, 4, 5}}, 60)
-	m := marks{isoDay(ago(1)): 8, isoDay(ago(2)): 4}
+	m := marks{fmtes.ISODay(ago(1)): 8, fmtes.ISODay(ago(2)): 4}
 	hm := buildHeatmap(h, m, today, ago(2), 26)
 	if len(hm.Cells) != 26*7 || hm.W != heatLeft+26*heatStep {
 		t.Fatalf("calendario: %d celdas", len(hm.Cells))
@@ -360,7 +363,7 @@ func TestCharts(t *testing.T) {
 		if c.Day != "" {
 			links++
 		}
-		if c.On && c.Day != isoDay(ago(2)) {
+		if c.On && c.Day != fmtes.ISODay(ago(2)) {
 			t.Errorf("día elegido: %+v", c)
 		}
 	}
@@ -373,7 +376,7 @@ func TestCharts(t *testing.T) {
 	}
 
 	f := func(v float64) *float64 { return &v }
-	month := monthStart(today)
+	month := fmtes.MonthOf(today)
 	entries := []entry{
 		{Day: month, entryData: entryData{Mood: 3, Energy: 2, Sleep: f(6.5)}},
 		{Day: month.Add(dayUnit), entryData: entryData{Mood: 4, Sleep: f(7)}},

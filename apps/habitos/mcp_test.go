@@ -1,68 +1,31 @@
 package habitos
 
 import (
-	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// asUser añade la identidad que pondría la pasarela.
-type asUser struct{ user string }
-
-func (u asUser) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	if u.user != "" {
-		r.Header.Set("X-Auth-User", u.user)
-	}
-	return http.DefaultTransport.RoundTrip(r)
-}
-
 func TestTools(t *testing.T) {
-	svc, _ := newTestService(t)
-	ctx := context.Background()
-	server := mcp.NewServer(&mcp.Implementation{Name: "habitos", Version: "test"}, nil)
-	addTools(server, svc)
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	defer srv.Close()
-	connect := func(user string) *mcp.ClientSession {
-		client := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil)
-		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: &http.Client{Transport: asUser{user}}, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { sess.Close() })
-		return sess
-	}
-	// call devuelve el texto del error si la tool falla; raw, el JSON tal cual.
-	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) (string, string) {
+	e := newTestApp(t)
+	svc, ctx := e.svc, t.Context()
+	// call devuelve el texto del error si la tool falla y, si no, lo que responde, en JSON.
+	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) (msg, raw string) {
 		t.Helper()
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if res.IsError {
-			var b strings.Builder
-			for _, c := range res.Content {
-				if tc, ok := c.(*mcp.TextContent); ok {
-					b.WriteString(tc.Text)
-				}
-			}
-			return "error: " + b.String(), ""
-		}
-		b, _ := json.Marshal(res.StructuredContent)
-		if out != nil {
-			if err := json.Unmarshal(b, out); err != nil {
+		var res json.RawMessage
+		if msg = apptest.Call(t, sess, name, args, &res); msg == "" && out != nil {
+			if err := json.Unmarshal(res, out); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 		}
-		return "", string(b)
+		return msg, string(res)
 	}
-	ana, luis, nadie := connect("ana"), connect("luis"), connect("")
+	ana, luis, nadie := apptest.Session(t, e.env.MCP, "ana"), apptest.Session(t, e.env.MCP, "luis"), apptest.Session(t, e.env.MCP, "")
 
 	tools, err := ana.ListTools(ctx, nil)
 	if err != nil {
@@ -156,7 +119,7 @@ func TestTools(t *testing.T) {
 	if jo.Animo != 4 || jo.Energia != 2 || len(jo.Etiquetas) != 2 || strings.Contains(raw, "frase") {
 		t.Fatalf("apuntar más: %s", raw)
 	}
-	if e, _, _ := svc.store.entry(ctx, "ana", dayOf(testNow())); e.Note != "Una nota inventada muy personal\nY otra frase" || e.Origin != "asistente" {
+	if e, _, _ := svc.store.entry(ctx, "ana", fmtes.Day(testNow())); e.Note != "Una nota inventada muy personal\nY otra frase" || e.Origin != "asistente" {
 		t.Fatalf("nota guardada: %+v", e)
 	}
 	if msg, _ := call(ana, "diario_apuntar", map[string]any{"animo": 7}, nil); !strings.Contains(msg, "de 1 a 5") {

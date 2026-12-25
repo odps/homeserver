@@ -2,7 +2,6 @@ package habitos
 
 import (
 	"context"
-	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
@@ -18,15 +18,6 @@ import (
 // programa (como en la web): la IA solo los cuenta. Respuestas en JSON con
 // claves en español. La nota del diario es muy personal: solo sale con
 // diario_ver, cuando se pide expresamente para unas fechas.
-
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
 
 func r2(v float64) float64 { return math.Round(v*100) / 100 }
 
@@ -41,9 +32,9 @@ func parseWhen(s string, today time.Time) (time.Time, error) {
 	case "anteayer":
 		return today.Add(-2 * dayUnit), nil
 	}
-	d, err := parseDay(s)
+	d, err := fmtes.ParseDay(s)
 	if err != nil {
-		return d, bad("La fecha va como AAAA-MM-DD (o «hoy», «ayer»).")
+		return d, app.Bad("La fecha va como AAAA-MM-DD (o «hoy», «ayer»).")
 	}
 	return d, nil
 }
@@ -69,7 +60,7 @@ func parseWeekdays(list []string) ([]int, error) {
 				}
 			}
 			if found < 0 {
-				return nil, bad("No entiendo el día «" + w + "»: usa lunes, martes, miércoles…")
+				return nil, app.Bad("No entiendo el día «" + w + "»: usa lunes, martes, miércoles…")
 			}
 			out = append(out, found)
 		}
@@ -102,7 +93,7 @@ type habitOut struct {
 func habitOutOf(h habit, m marks, today, day time.Time) habitOut {
 	st := statsOf(h, m, today)
 	o := habitOut{ID: h.ID, Nombre: h.Name, Emoji: h.Emoji, Tipo: "sí o no", Unidad: h.Unit, Frecuencia: freqText(h.Freq),
-		Hecho: h.done(m, day), Cantidad: r2(m[isoDay(day)]), Racha: st.Current, RachaMejor: st.Best, RachaEn: "días",
+		Hecho: h.done(m, day), Cantidad: r2(m[fmtes.ISODay(day)]), Racha: st.Current, RachaMejor: st.Best, RachaEn: "días",
 		Recordatorio: h.Remind, Archivado: h.Archived}
 	if h.Kind == kindAmount {
 		o.Tipo, o.Objetivo = "cantidad", h.Target
@@ -259,77 +250,46 @@ func pctPtr(r ratio) *float64 {
 }
 
 func entryOut(day time.Time, d entryData) journalOut {
-	return journalOut{Fecha: isoDay(day), Animo: d.Mood, Energia: d.Energy, Sueno: d.Sleep, Etiquetas: d.Tags, TieneNota: d.Note != ""}
+	return journalOut{Fecha: fmtes.ISODay(day), Animo: d.Mood, Energia: d.Energy, Sueno: d.Sleep, Etiquetas: d.Tags, TieneNota: d.Note != ""}
 }
 
-// addTool registra una tool. Todos sus errores pasan por toolError, así que
-// ninguna puede devolver a la IA uno interno por descuido.
-func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		res, out, err := h(ctx, req, in)
-		if err != nil {
-			err = svc.toolError(t.Name, err)
-		}
-		return res, out, err
-	})
-}
-
-// toolError deja pasar tal cual los errores escritos para la persona. Los
-// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
-func (s *service) toolError(tool string, err error) error {
-	switch {
-	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errDuplicate):
-		return err
-	}
-	s.log.Error("habitos mcp", "tool", tool, "err", err)
-	return errors.New("algo ha fallado en Hábitos; prueba otra vez")
-}
-
-func addTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "habitos_hoy", Description: "Los hábitos de la persona para hoy (u otro día): cuáles tocan, si están hechos, la cantidad apuntada, la racha actual y la mejor (calculadas por el programa) y si ha escrito el diario (sin su contenido)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in todayIn) (*mcp.CallToolResult, todayOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, todayOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "habitos_hoy", Description: "Los hábitos de la persona para hoy (u otro día): cuáles tocan, si están hechos, la cantidad apuntada, la racha actual y la mejor (calculadas por el programa) y si ha escrito el diario (sin su contenido)"},
+		func(ctx context.Context, who app.Identity, in todayIn) (todayOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, todayOut{}, err
+				return todayOut{}, err
 			}
 			day, err := parseWhen(in.Fecha, v.today)
 			if err == nil {
 				err = svc.checkDay(day)
 			}
 			if err != nil {
-				return nil, todayOut{}, err
+				return todayOut{}, err
 			}
-			out := todayOut{Fecha: isoDay(day), Habitos: []habitOut{}}
+			out := todayOut{Fecha: fmtes.ISODay(day), Habitos: []habitOut{}}
 			for _, h := range v.active() {
 				out.Habitos = append(out.Habitos, habitOutOf(h, v.m(h), v.today, day))
 			}
 			if out.DiarioEscrito, err = svc.store.hasEntry(ctx, who.User, day); err != nil {
-				return nil, todayOut{}, err
+				return todayOut{}, err
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "habitos_marcar", Description: "Marca un hábito como hecho (hoy u otro día), suma o fija la cantidad en los de cantidad, o lo desmarca. Devuelve cómo queda y su racha"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in markIn) (*mcp.CallToolResult, markOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, markOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "habitos_marcar", Description: "Marca un hábito como hecho (hoy u otro día), suma o fija la cantidad en los de cantidad, o lo desmarca. Devuelve cómo queda y su racha"},
+		func(ctx context.Context, who app.Identity, in markIn) (markOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, markOut{}, err
+				return markOut{}, err
 			}
 			h, err := findHabit(v.habits, in.Nombre)
 			if err != nil {
-				return nil, markOut{}, err
+				return markOut{}, err
 			}
 			day, err := parseWhen(in.Fecha, v.today)
 			if err != nil {
-				return nil, markOut{}, err
+				return markOut{}, err
 			}
 			change := func(cur float64) float64 {
 				switch {
@@ -345,24 +305,20 @@ func addTools(server *mcp.Server, svc *service) {
 				return cur + *in.Cantidad
 			}
 			if err := svc.changeAmount(ctx, who.User, h, day, "asistente", change); err != nil {
-				return nil, markOut{}, err
+				return markOut{}, err
 			}
 			m, err := svc.store.habitMarks(ctx, who.User, h.ID)
 			if err != nil {
-				return nil, markOut{}, err
+				return markOut{}, err
 			}
-			return nil, markOut{Fecha: isoDay(day), Habito: habitOutOf(h, m, v.today, day)}, nil
+			return markOut{Fecha: fmtes.ISODay(day), Habito: habitOutOf(h, m, v.today, day)}, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "habitos_crear", Description: "Crea un hábito: de sí o no o de cantidad con objetivo diario (8 vasos de agua, 20 min de lectura); diario, unos días de la semana o N veces por semana; con recordatorio opcional. Los entrenamientos del gimnasio van en Entreno, no aquí"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, habitOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, habitOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "habitos_crear", Description: "Crea un hábito: de sí o no o de cantidad con objetivo diario (8 vasos de agua, 20 min de lectura); diario, unos días de la semana o N veces por semana; con recordatorio opcional. Los entrenamientos del gimnasio van en Entreno, no aquí"},
+		func(ctx context.Context, who app.Identity, in createIn) (habitOut, error) {
 			days, err := parseWeekdays(in.Dias)
 			if err != nil {
-				return nil, habitOut{}, err
+				return habitOut{}, err
 			}
 			kind := in.Tipo
 			if kind == "" && in.Objetivo > 0 {
@@ -377,36 +333,32 @@ func addTools(server *mcp.Server, svc *service) {
 			h, err := svc.createHabit(ctx, who.User, habitInput{Name: in.Nombre, Emoji: in.Emoji, Kind: kind, Target: in.Objetivo, Unit: in.Unidad,
 				Freq: freq{Kind: fk, Days: days, Times: in.Veces}, Remind: in.Recordatorio})
 			if err != nil {
-				return nil, habitOut{}, err
+				return habitOut{}, err
 			}
 			today := svc.today()
-			return nil, habitOutOf(h, marks{}, today, today), nil
+			return habitOutOf(h, marks{}, today, today), nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "habitos_estadisticas", Description: "Rachas y porcentaje cumplido (esta semana, este mes, últimos 30 días) de cada hábito, y medias de ánimo, energía y sueño del diario los días que se hizo y los que no (últimos 90 días). Son medias simples calculadas por el programa: no prueban causas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in statsIn) (*mcp.CallToolResult, statsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, statsOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "habitos_estadisticas", Description: "Rachas y porcentaje cumplido (esta semana, este mes, últimos 30 días) de cada hábito, y medias de ánimo, energía y sueño del diario los días que se hizo y los que no (últimos 90 días). Son medias simples calculadas por el programa: no prueban causas"},
+		func(ctx context.Context, who app.Identity, in statsIn) (statsOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, statsOut{}, err
+				return statsOut{}, err
 			}
 			list := v.active()
 			if strings.TrimSpace(in.Nombre) != "" {
 				h, err := findHabit(v.habits, in.Nombre)
 				if err != nil {
-					return nil, statsOut{}, err
+					return statsOut{}, err
 				}
 				list = []habit{h}
 			}
 			from := v.today.Add(-(corrDays - 1) * dayUnit)
 			entries, err := svc.store.entries(ctx, who.User, from, v.today)
 			if err != nil {
-				return nil, statsOut{}, err
+				return statsOut{}, err
 			}
-			out := statsOut{Habitos: []statOut{}, Periodo: isoDay(from) + " a " + isoDay(v.today),
+			out := statsOut{Habitos: []statOut{}, Periodo: fmtes.ISODay(from) + " a " + fmtes.ISODay(v.today),
 				Explicacion: "Racha: días seguidos hechos de los que tocan (en los semanales, semanas seguidas cumplidas); hoy sin hacer no la corta. Porcentajes: lo hecho de lo previsto; hoy y la semana en curso solo cuentan si ya están cumplidos."}
 			corrs := correlations(list, v.marks, entries, from, v.today)
 			for i, h := range list {
@@ -430,25 +382,21 @@ func addTools(server *mcp.Server, svc *service) {
 				out.Habitos = append(out.Habitos, o)
 			}
 			out.SuenoAnimo = sleepCorrText(entries, from)
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "diario_apuntar", Description: "Apunta en el diario de un día (hoy por defecto) el ánimo (1–5), la energía (1–5), las horas de sueño, una nota y etiquetas. Lo que no se pasa se queda como estaba; la nota se añade a la que hubiera. No devuelve la nota"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in journalIn) (*mcp.CallToolResult, journalOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, journalOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "diario_apuntar", Description: "Apunta en el diario de un día (hoy por defecto) el ánimo (1–5), la energía (1–5), las horas de sueño, una nota y etiquetas. Lo que no se pasa se queda como estaba; la nota se añade a la que hubiera. No devuelve la nota"},
+		func(ctx context.Context, who app.Identity, in journalIn) (journalOut, error) {
 			day, err := parseWhen(in.Fecha, svc.today())
 			if err == nil {
 				err = svc.checkDay(day)
 			}
 			if err != nil {
-				return nil, journalOut{}, err
+				return journalOut{}, err
 			}
 			e, _, err := svc.store.entry(ctx, who.User, day)
 			if err != nil {
-				return nil, journalOut{}, err
+				return journalOut{}, err
 			}
 			d := e.entryData
 			if in.Animo != nil {
@@ -471,52 +419,48 @@ func addTools(server *mcp.Server, svc *service) {
 			d.Tags = append(d.Tags, in.Etiquetas...)
 			d.Origin = "asistente"
 			if d.empty() {
-				return nil, journalOut{}, bad("Di qué apuntar: ánimo, energía, sueño, una nota o etiquetas.")
+				return journalOut{}, app.Bad("Di qué apuntar: ánimo, energía, sueño, una nota o etiquetas.")
 			}
 			if err := svc.saveEntry(ctx, who.User, day, d); err != nil {
-				return nil, journalOut{}, err
+				return journalOut{}, err
 			}
 			saved, _, err := svc.store.entry(ctx, who.User, day)
 			if err != nil {
-				return nil, journalOut{}, err
+				return journalOut{}, err
 			}
-			return nil, entryOut(day, saved.entryData), nil
+			return entryOut(day, saved.entryData), nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "diario_ver", Description: "El diario entre dos fechas (como mucho 93 días): ánimo, energía, sueño y etiquetas de cada día, con las medias. La nota de cada día es muy personal: pide incluir_notas solo si la persona quiere saber lo que escribió esos días"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in viewIn) (*mcp.CallToolResult, viewOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, viewOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "diario_ver", Description: "El diario entre dos fechas (como mucho 93 días): ánimo, energía, sueño y etiquetas de cada día, con las medias. La nota de cada día es muy personal: pide incluir_notas solo si la persona quiere saber lo que escribió esos días"},
+		func(ctx context.Context, who app.Identity, in viewIn) (viewOut, error) {
 			today := svc.today()
 			if strings.TrimSpace(in.Desde) == "" {
-				return nil, viewOut{}, bad("Di desde qué fecha (AAAA-MM-DD).")
+				return viewOut{}, app.Bad("Di desde qué fecha (AAAA-MM-DD).")
 			}
 			from, err := parseWhen(in.Desde, today)
 			if err != nil {
-				return nil, viewOut{}, err
+				return viewOut{}, err
 			}
 			to := from
 			if strings.TrimSpace(in.Hasta) != "" {
 				if to, err = parseWhen(in.Hasta, today); err != nil {
-					return nil, viewOut{}, err
+					return viewOut{}, err
 				}
 			}
 			if to.Before(from) {
 				from, to = to, from
 			}
 			if to.Sub(from) >= maxViewDays*dayUnit {
-				return nil, viewOut{}, bad("Como mucho 93 días de una vez.")
+				return viewOut{}, app.Bad("Como mucho 93 días de una vez.")
 			}
 			list, err := svc.store.entries(ctx, who.User, from, to)
 			if err != nil {
-				return nil, viewOut{}, err
+				return viewOut{}, err
 			}
-			out := viewOut{Desde: isoDay(from), Hasta: isoDay(to), Dias: []dayOut{}}
+			out := viewOut{Desde: fmtes.ISODay(from), Hasta: fmtes.ISODay(to), Dias: []dayOut{}}
 			var mood, energy, sleep avg
 			for _, e := range list {
-				o := dayOut{Fecha: isoDay(e.Day), Animo: e.Mood, Energia: e.Energy, Sueno: e.Sleep, Etiquetas: e.Tags, TieneNota: e.Note != ""}
+				o := dayOut{Fecha: fmtes.ISODay(e.Day), Animo: e.Mood, Energia: e.Energy, Sueno: e.Sleep, Etiquetas: e.Tags, TieneNota: e.Note != ""}
 				if in.IncluirNotas {
 					o.Nota = e.Note
 				}
@@ -532,6 +476,6 @@ func addTools(server *mcp.Server, svc *service) {
 				out.Dias = append(out.Dias, o)
 			}
 			out.AnimoMedio, out.EnergiaMedia, out.SuenoMedio = avgPtr(mood), avgPtr(energy), avgPtr(sleep)
-			return nil, out, nil
+			return out, nil
 		})
 }

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Las cuentas de los hábitos, sin base de datos: qué días tocan, cuándo un
@@ -65,7 +67,7 @@ func (h habit) target() float64 {
 }
 
 func (h habit) done(m marks, d time.Time) bool {
-	v, ok := m[isoDay(d)]
+	v, ok := m[fmtes.ISODay(d)]
 	return ok && v >= h.target()-eps
 }
 
@@ -85,9 +87,9 @@ func (h habit) times() int { return max(h.Freq.Times, 1) }
 // startDay es desde cuándo cuenta: el día en que se creó o el de la marca
 // más antigua, si se apuntaron días de antes.
 func (h habit) startDay(m marks) time.Time {
-	start := dayOf(h.Created)
+	start := fmtes.Day(h.Created)
 	for k := range m {
-		if d, err := parseDay(k); err == nil && d.Before(start) {
+		if d, err := fmtes.ParseDay(k); err == nil && d.Before(start) {
 			start = d
 		}
 	}
@@ -97,9 +99,9 @@ func (h habit) startDay(m marks) time.Time {
 // streakUnit es en qué se cuenta la racha.
 func (h habit) streakUnit(n int) string {
 	if h.weekly() {
-		return plural(n, "semana", "semanas")
+		return fmtes.Plural(n, "semana", "semanas")
 	}
-	return plural(n, "día", "días")
+	return fmtes.Plural(n, "día", "días")
 }
 
 // weekCount son los días hechos de la semana que empieza en w, hasta today.
@@ -217,7 +219,7 @@ type habitStats struct {
 }
 
 func statsOf(h habit, m marks, today time.Time) habitStats {
-	s := habitStats{Today: m[isoDay(today)], DoneToday: h.done(m, today)}
+	s := habitStats{Today: m[fmtes.ISODay(today)], DoneToday: h.done(m, today)}
 	s.Current, s.Best = streaks(h, m, today)
 	w := weekStart(today)
 	if h.weekly() {
@@ -236,7 +238,7 @@ func statsOf(h habit, m marks, today time.Time) habitStats {
 		s.ScheduledToday = h.scheduled(today)
 	}
 	s.DueToday = s.ScheduledToday && !s.DoneToday
-	s.Month = completion(h, m, monthStart(today), today, today)
+	s.Month = completion(h, m, fmtes.MonthOf(today), today, today)
 	s.Last30 = completion(h, m, today.Add(-29*dayUnit), today, today)
 	return s
 }
