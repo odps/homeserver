@@ -77,7 +77,7 @@ func leerIdentidades(ruta string, frase pedirFrase) ([]age.Identity, error) {
 	ids, err := age.ParseIdentities(bytes.NewReader(b))
 	if err != nil {
 		// Sin el detalle: puede llevar un trozo de la línea que no entiende.
-		return nil, errors.New("la clave no es válida: no es una clave de age (AGE-SECRET-KEY-1…) ni una clave SSH")
+		return nil, errors.New("la clave no es válida: no es una clave de age (AGE-SECRET-KEY-…) ni una clave SSH")
 	}
 	return ids, nil
 }

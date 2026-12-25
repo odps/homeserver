@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"context"
 	"encoding/json"
@@ -11,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,12 +42,12 @@ func TestBackupsPanel(t *testing.T) {
 
 	// La clave privada sale una vez en la página y no se guarda en ningún sitio.
 	page := body(t, post(url.Values{"action": {"generate"}}))
-	secret := regexp.MustCompile(`AGE-SECRET-KEY-1[0-9A-Z]+`).FindString(page)
+	secret := regexp.MustCompile(`AGE-SECRET-KEY-PQ-1[0-9A-Z]+`).FindString(page)
 	if secret == "" {
 		t.Fatalf("no se muestra la clave privada: %s", page)
 	}
 	cfg := h.g.backupConfig()
-	if !strings.HasPrefix(cfg.Recipient, "age1") {
+	if !strings.HasPrefix(cfg.Recipient, "age1pq1") {
 		t.Fatalf("clave pública: %+v", cfg)
 	}
 	filepath.Walk(h.g.srvDir, func(p string, info os.FileInfo, err error) error {
@@ -66,7 +65,7 @@ func TestBackupsPanel(t *testing.T) {
 	if resp := post(url.Values{"action": {"save"}, "hour": {"3"}, "keep_daily": {"10"}, "keep_weekly": {"6"}}); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("guardar: %d", resp.StatusCode)
 	}
-	if cfg := h.g.backupConfig(); cfg.Hour != 3 || cfg.KeepDaily != 10 || cfg.KeepWeekly != 6 || !strings.HasPrefix(cfg.Recipient, "age1") {
+	if cfg := h.g.backupConfig(); cfg.Hour != 3 || cfg.KeepDaily != 10 || cfg.KeepWeekly != 6 || !strings.HasPrefix(cfg.Recipient, "age1pq1") {
 		t.Fatalf("configuración: %+v", cfg)
 	}
 	if resp := post(url.Values{"action": {"save"}, "hour": {"24"}, "keep_daily": {"7"}, "keep_weekly": {"4"}}); resp.StatusCode != http.StatusBadRequest {
@@ -210,9 +209,12 @@ func TestBackupKeys(t *testing.T) {
 	c := h.client()
 	h.login(t, c)
 	s := h.g.sessions.list(time.Now())[0]
-	post := func(action, key string) int {
+	post := func(action, key string, more ...string) int {
 		t.Helper()
 		form := url.Values{"csrf": {s.CSRF}, "action": {action}, "key": {key}}
+		for _, m := range more {
+			form.Set(m, "1")
+		}
 		req, _ := http.NewRequest("POST", h.gw.URL+"/panel/copias", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", h.gw.URL)
@@ -223,7 +225,7 @@ func TestBackupKeys(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	newKey := func() *age.X25519Identity { id, _ := age.GenerateX25519Identity(); return id }
+	newKey := func() *age.HybridIdentity { id, _ := age.GenerateHybridIdentity(); return id }
 	a, b := newKey(), newKey()
 	asked := h.g.backupPath("state", "copia-ahora")
 
@@ -253,6 +255,47 @@ func TestBackupKeys(t *testing.T) {
 	}
 	if post("remove_key", b.Recipient().String()) != http.StatusBadRequest {
 		t.Fatal("se puede quitar la única clave")
+	}
+
+	// Con una de las de antes puesta: sigue, pero no se mezcla con las nuevas ni se
+	// quita sin decirlo.
+	//lint:ignore SA1019 es la que había antes de las poscuánticas
+	id, _ := age.GenerateX25519Identity()
+	old, ra, rb := id.Recipient().String(), a.Recipient().String(), b.Recipient().String()
+	if post("add_key", old) != http.StatusBadRequest {
+		t.Fatal("se añade una clave de las antiguas")
+	}
+	frag := func() string {
+		return body(t, func() *http.Response { r, _ := c.Get(h.gw.URL + "/panel/frag/copias"); return r }())
+	}
+	if strings.Contains(frag(), `name="replace"`) {
+		t.Fatal("ofrece sustituir claves antiguas y no hay")
+	}
+	path := h.g.backupPath("state", "copias.json")
+	writeJSONFile(path, backupConfig{Recipient: old, Hour: 4, KeepDaily: 7})
+	if p := frag(); !strings.Contains(p, old) || !strings.Contains(p, `name="replace"`) {
+		t.Fatal("el panel no dice que la clave es de las antiguas")
+	}
+	if post("add_key", ra) != http.StatusBadRequest || h.g.backupConfig().Recipient != old {
+		t.Fatal("quita la clave antigua sin decirlo")
+	}
+	// Partida en líneas, como sale de una terminal.
+	if code := post("add_key", ra[:80]+"\r\n"+ra[80:], "replace"); code != http.StatusSeeOther {
+		t.Fatalf("sustituir: %d", code)
+	}
+	if cfg := h.g.backupConfig(); !slices.Equal(cfg.Keys(), []string{ra}) || cfg.Hour != 4 {
+		t.Fatalf("%+v", cfg)
+	}
+	if p := frag(); strings.Contains(p, ">"+ra) || !strings.Contains(p, shortKey(ra)) {
+		t.Fatal("la clave nueva no sale acortada")
+	}
+	// Crear una aquí cambia la primera y quita las antiguas; las demás nuevas siguen.
+	writeJSONFile(path, backupConfig{Recipient: ra, Recipients: []string{old, rb}})
+	if post("generate", "") != http.StatusOK {
+		t.Fatal("crear la clave")
+	}
+	if keys := h.g.backupConfig().Keys(); len(keys) != 2 || keys[0] == ra || !hybridKey(keys[0]) || keys[1] != rb {
+		t.Fatalf("%q", keys)
 	}
 }
 

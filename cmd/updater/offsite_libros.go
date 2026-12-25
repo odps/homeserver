@@ -58,14 +58,25 @@ func (u *updater) bookIndex() map[string]sealedBook {
 	return out
 }
 
+// recipientsPrint resume las claves con las que se cifra de verdad, no las de la
+// configuración: con una que esta versión no entendiera, la siguiente daría por
+// buenos unos libros que esa clave no abre.
+func recipientsPrint(rcpts []age.Recipient) string {
+	keys := make([]string, len(rcpts))
+	for i, r := range rcpts {
+		keys[i] = fmt.Sprint(r)
+	}
+	h := sha256.Sum256([]byte(strings.Join(keys, "\n")))
+	return hex.EncodeToString(h[:8])
+}
+
 // sealBooks cifra los libros que aún no tienen objeto y devuelve todos.
-func (u *updater) sealBooks(ctx context.Context, c offsiteConfig, rcpts []age.Recipient) (books []formato.Libro, warnings []string, err error) {
+func (u *updater) sealBooks(ctx context.Context, rcpts []age.Recipient) (books []formato.Libro, warnings []string, err error) {
 	entries, err := os.ReadDir(u.path(filepath.FromSlash(booksDir)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, err
 	}
-	h := sha256.Sum256([]byte(strings.Join(c.keys(), "\n")))
-	keys := hex.EncodeToString(h[:8])
+	keys := recipientsPrint(rcpts)
 	index := u.bookIndex()
 	// También si se corta a medias: lo ya cifrado vale para la próxima vez.
 	defer func() { err = errors.Join(err, u.saveBookIndex(index)) }()

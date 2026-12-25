@@ -27,6 +27,9 @@ const uso = `Uso, desde la carpeta del repositorio:
   go run ./cmd/release ensayo-claves       comprueba que las claves y la frase funcionan
   go run ./cmd/release claves              crea las claves (una sola vez)
   go run ./cmd/release claves -rotar       cambia la clave de firma por la siguiente
+  go run ./cmd/release claves -rotar-copias
+                                           cambia la clave de las copias de seguridad;
+                                           las de antes se siguen abriendo
   go run ./cmd/release instalar            guarda con las claves una copia de esta
                                            herramienta: cuando la hay, lo que pide la
                                            frase se hace con ella y no con «go run»
@@ -78,16 +81,20 @@ func run(args []string, c *consola) error {
 		return manifiesto(c, o)
 	case "claves":
 		rotar := fs.Bool("rotar", false, "")
-		if pos, err := parse(fs, args); err != nil || len(pos) > 0 {
+		rotarCopias := fs.Bool("rotar-copias", false, "")
+		if pos, err := parse(fs, args); err != nil || len(pos) > 0 || *rotar && *rotarCopias {
 			return usoMal(err)
 		}
 		a, err := almacenPropio()
 		if err != nil {
 			return err
 		}
-		if *rotar {
+		if *rotar || *rotarCopias {
 			if err := conLaGuardada(a, todo); err != nil {
 				return err
+			}
+			if *rotarCopias {
+				return a.rotarCopias(c)
 			}
 			return a.rotar(c)
 		}

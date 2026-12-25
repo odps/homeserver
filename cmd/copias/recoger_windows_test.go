@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"bufio"
 	"encoding/json"
@@ -72,7 +70,7 @@ func sftpFalso() int {
 type pcFalso struct {
 	t               *testing.T
 	movil, pc, bins string
-	id              *age.X25519Identity
+	id              *age.HybridIdentity
 }
 
 func nuevoPC(t *testing.T) *pcFalso {
@@ -83,7 +81,7 @@ func nuevoPC(t *testing.T) *pcFalso {
 	// Con espacios y tildes, como puede ser la carpeta de cualquiera.
 	raiz := filepath.Join(t.TempDir(), "José Ñ")
 	p := &pcFalso{t: t, movil: filepath.Join(raiz, "movil"), pc: filepath.Join(raiz, "mis copias"), bins: filepath.Join(raiz, "bin")}
-	p.id, _ = age.GenerateX25519Identity()
+	p.id, _ = age.GenerateHybridIdentity()
 	self, _ := os.ReadFile(os.Args[0])
 	for _, n := range []string{"ssh.exe", "sftp.exe"} {
 		guardar(t, filepath.Join(p.bins, n), self)

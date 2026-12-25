@@ -38,9 +38,9 @@ import (
 // y están en él todas las tablas, contadas en la misma instantánea.
 
 type offsiteConfig struct {
-	// Recipient es la clave pública (age1…) que crea el panel; Recipients, las
-	// demás. Se puede abrir la copia con cualquiera de las privadas. Van en dos
-	// campos porque una versión anterior solo conoce el primero.
+	// Recipient es la primera clave pública (age1pq1…) y Recipients, las demás. Se
+	// puede abrir la copia con cualquiera de las privadas. Van en dos campos porque
+	// una versión anterior solo conoce el primero.
 	Recipient  string   `json:"recipient"`
 	Recipients []string `json:"recipients,omitempty"`
 	Hour       int      `json:"hour"` // hora (Madrid) a partir de la que se hace la del día
@@ -87,26 +87,41 @@ func (c offsiteConfig) keys() []string {
 	return slices.Compact(out)
 }
 
-// recipients son las claves que valen. Con una mal escrita se sigue con las
-// demás y se avisa: sin copia se está peor. Sin ninguna, es un error.
+// recipients son las claves para las que se cifra. Con una mal escrita se sigue
+// con las demás y se avisa: sin copia se está peor. Sin ninguna, es un error.
+//
+// Las poscuánticas (age1pq1…) y las de antes (age1…, X25519) no se pueden usar en el
+// mismo fichero: age se niega, porque quien rompiera la de antes lo abriría igual. El
+// panel no deja juntarlas, pero pueden acabar así tras volver a una versión anterior.
+// Entonces mandan las poscuánticas, y se avisa.
 func (c offsiteConfig) recipients() ([]age.Recipient, []string, error) {
-	var out []age.Recipient
+	var hybrid, classic []age.Recipient
 	var warnings []string
 	var errs []error
 	for i, k := range c.keys() {
-		//lint:ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-		r, err := age.ParseX25519Recipient(k)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("clave pública %d no válida: %w", i+1, err))
-			warnings = append(warnings, fmt.Sprintf("Una de las claves públicas (%.12s…) no es válida y con ella no se podrá abrir la copia.", k))
+		if r, err := age.ParseHybridRecipient(k); err == nil {
+			hybrid = append(hybrid, r)
 			continue
 		}
-		out = append(out, r)
+		//lint:ignore SA1019 la clave que ya estaba puesta tiene que seguir valiendo: sin ella no habría copias
+		if r, err := age.ParseX25519Recipient(k); err == nil {
+			classic = append(classic, r)
+			continue
+		}
+		// Sin el error de age, que repite la clave entera (la nueva tiene casi 2000 letras).
+		errs = append(errs, fmt.Errorf("la clave pública %d (%.12s…) no es válida", i+1, k))
+		warnings = append(warnings, fmt.Sprintf("Una de las claves públicas (%.12s…) no es válida y con ella no se podrá abrir la copia.", k))
 	}
-	if len(out) == 0 {
-		return nil, nil, errors.Join(errs...)
+	switch {
+	case len(hybrid) > 0 && len(classic) > 0:
+		warnings = append(warnings, "Hay claves públicas de las antiguas junto a las nuevas (age1pq1…) y no se pueden usar a la vez: la copia solo se abre con las nuevas. Quita las antiguas de la lista.")
+		return hybrid, warnings, nil
+	case len(hybrid) > 0:
+		return hybrid, warnings, nil
+	case len(classic) > 0:
+		return classic, warnings, nil
 	}
-	return out, warnings, nil
+	return nil, nil, errors.Join(errs...)
 }
 
 func (u *updater) offsiteStatus() offsiteStatus {
@@ -184,7 +199,7 @@ func (u *updater) offsite(ctx context.Context, c offsiteConfig, now time.Time) (
 	if err != nil {
 		return fail(err)
 	}
-	books, bookWarnings, err := u.sealBooks(ctx, c, rcpts)
+	books, bookWarnings, err := u.sealBooks(ctx, rcpts)
 	if err != nil {
 		return fail(fmt.Errorf("libros: %w", err))
 	}

@@ -1,7 +1,5 @@
 package main
 
-//lint:file-ignore SA1019 X25519 a propósito: es la clave que hay hoy; pasar a las poscuánticas se decide aparte
-
 import (
 	"bytes"
 	"context"
@@ -480,7 +478,7 @@ func TestRotacionDeCopias(t *testing.T) {
 // tampoco los que ya había.
 func TestCopiaDeAntesCifrada(t *testing.T) {
 	u, _, _, _ := conGitHub(t)
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

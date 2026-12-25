@@ -541,10 +541,10 @@
 {{if not $b.Config.Keys}}
 <div class="empty setup">
   <p class="empty-title">Pega la clave pública de las copias</p>
-  <p>La crea <code>release claves</code> en el PC y empieza por <code>age1</code>. La primera copia se hace en cuanto la guardes.</p>
+  <p>La crea <code>release claves</code> en el PC, empieza por <code>age1pq1</code> y es muy larga: cópiala entera. La primera copia se hace en cuanto la guardes.</p>
   <form method="post" action="/panel/copias" class="form">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_key">
-    <label class="field"><span class="field-label">Clave pública</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1…"></label>
+    <label class="field"><span class="field-label">Clave pública</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1pq1…"></label>
     <div class="form-actions"><button class="primary">Guardar y hacer la primera copia</button></div>
   </form>
   <p>¿No la tienes? Se puede crear una aquí: la privada se muestra una sola vez para que la guardes.</p>
@@ -577,17 +577,19 @@
     <div class="form-actions"><button class="primary">Guardar</button></div>
   </form>
   <h3 class="sub">Claves que pueden abrirlas</h3>
-  <ul class="list compact">{{$varias := gt (len $b.Config.Keys) 1}}{{range $b.Config.Keys}}<li><span class="grow mono small break">{{.}}</span>
+  <ul class="list compact">{{$varias := gt (len $b.Config.Keys) 1}}{{range $b.Config.Keys}}<li><span class="grow mono small break">{{clave .}}</span>
     {{if $varias}}<form method="post" action="/panel/copias" data-confirm="Las copias nuevas ya no se podrán abrir con esa clave; las de antes, sí. ¿Quitarla?">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="remove_key"><input type="hidden" name="key" value="{{.}}">
       <button class="danger-ghost small">Quitar</button></form>{{end}}</li>{{end}}</ul>
   <form method="post" action="/panel/copias" class="form">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_key">
-    <label class="field"><span class="field-label">Añadir otra clave pública</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1…"><span class="hint">Cualquiera de las privadas abre las copias. Al guardarla se hace una copia nueva.</span></label>
-    <div class="form-actions"><button class="primary">Añadir</button></div>
+    {{if $b.Config.OldKeys}}<p class="hint">Las que no empiezan por <code>age1pq1</code> son de las antiguas. Siguen valiendo, pero un ordenador cuántico podría abrir algún día las copias hechas con ellas. En el PC, <code>release claves -rotar-copias</code> crea la nueva.</p>{{end}}
+    <label class="field"><span class="field-label">{{if $b.Config.OldKeys}}Poner la clave pública nueva{{else}}Añadir otra clave pública{{end}}</span><input name="key" class="mono" required autocomplete="off" spellcheck="false" placeholder="age1pq1…"><span class="hint">{{if not $b.Config.OldKeys}}Cualquiera de las privadas abre las copias. {{end}}Al guardarla se hace una copia nueva.</span></label>
+    {{if $b.Config.OldKeys}}<label class="switch"><input type="checkbox" name="replace" value="1" required><span>Sustituir las antiguas: las copias nuevas solo se abrirán con la clave nueva. Para las de antes sigue haciendo falta la antigua.</span></label>{{end}}
+    <div class="form-actions"><button class="primary">{{if $b.Config.OldKeys}}Sustituir{{else}}Añadir{{end}}</button></div>
   </form>
   <div class="danger-zone">
-    <div><p class="danger-title">Crear otra clave aquí</p><p class="hint">Sustituye a la primera de la lista.</p></div>
+    <div><p class="danger-title">Crear otra clave aquí</p><p class="hint">Sustituye a {{if $b.Config.OldKeys}}las antiguas y a {{end}}la primera de la lista.</p></div>
     <form method="post" action="/panel/copias" data-confirm="Las copias nuevas usarán la clave nueva; para abrir las anteriores seguirás necesitando la clave antigua. ¿Seguir?">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="generate">
       <button class="danger-ghost small">Cambiar la clave</button>

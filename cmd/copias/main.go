@@ -10,9 +10,9 @@
 //	copias -extraer dir x.dump.age     descifra un volcado de los que se hacen
 //	                                   antes de desplegar (backups/*.dump.age)
 //
-// La clave privada se da con -clave: el fichero con la clave de age
-// (AGE-SECRET-KEY-1…), el que crea «release claves» (pide la frase de paso) o una
-// clave SSH ed25519. Sin -clave, se usa %USERPROFILE%\.homeserver\copias.age.
+// La clave privada se da con -clave: el fichero con la clave de age (la poscuántica,
+// AGE-SECRET-KEY-PQ-1…, o una de las de antes, AGE-SECRET-KEY-1…), el que crea
+// «release claves» (pide la frase de paso) o una clave SSH ed25519. Sin -clave, se usa %USERPROFILE%\.homeserver\copias.age.
 //
 // Se lanza con «go run ./cmd/copias …» o, si va a pedir la frase de paso, con la
 // copia que deja «release instalar» junto a las claves (copias.exe): lo que haya en la
