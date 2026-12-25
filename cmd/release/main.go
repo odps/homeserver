@@ -31,8 +31,15 @@ const uso = `Uso, desde la carpeta del repositorio:
                                            herramienta: cuando la hay, lo que pide la
                                            frase se hace con ella y no con «go run»
 
+Las usan deploy/build.sh y CI:
+
+  go run ./cmd/release paquete -tag T -bin <binarios> -dir dist
+                                           hace el paquete del móvil
   go run ./cmd/release manifiesto -tag T -commit C -dir dist
-                                           escribe release.json (lo usa CI)
+                                           escribe release.json
+  go run ./cmd/release builds [-detalle <programa>]
+                                           enseña builds.json, la huella del código de
+                                           cada programa, o lo que entra en la de uno
 
 Más detalles: docs/despliegue.md
 `
@@ -76,6 +83,22 @@ func run(args []string, c *consola) error {
 			return usoMal(err)
 		}
 		return manifiesto(c, o)
+	case "paquete":
+		o := opcionesPaquete{}
+		fs.StringVar(&o.tag, "tag", "", "")
+		fs.StringVar(&o.bin, "bin", "", "")
+		fs.StringVar(&o.dir, "dir", "dist", "")
+		fs.StringVar(&o.raiz, "raiz", ".", "")
+		if pos, err := parse(fs, args); err != nil || len(pos) > 0 || o.tag == "" || o.bin == "" {
+			return usoMal(err)
+		}
+		return empaquetar(c, ejecutar, o)
+	case "builds":
+		raiz, detalle := fs.String("raiz", ".", ""), fs.String("detalle", "", "")
+		if pos, err := parse(fs, args); err != nil || len(pos) > 0 {
+			return usoMal(err)
+		}
+		return enseñarBuilds(c, ejecutar, *raiz, *detalle)
 	case "claves":
 		rotar := fs.Bool("rotar", false, "")
 		if pos, err := parse(fs, args); err != nil || len(pos) > 0 {

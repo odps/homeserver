@@ -56,8 +56,10 @@ jobs:
           sc="go run honnef.co/go/tools/cmd/staticcheck@v0.8.2"
           $sc -checks "inherit,-S1011,-S1016,-SA4000,-SA4006,-ST1005,-ST1013,-ST1018,-U1000" ./...
           $sc -checks "SA4000,SA4006" -tests=false ./...
-      # Los binarios del móvil: que un cambio que no compila para Android se vea
-      # aquí (también en las pull requests) y no al hacer la release.
+      # El paquete del móvil entero: que un cambio que no compila para Android, que deja
+      # una app fuera de hs o que lo hace engordar de más (los límites, en
+      # cmd/release/empaquetar.go) se vea aquí, también en las pull requests, y no al
+      # hacer la release.
       - run: bash deploy/build.sh --comprobar android/arm64
       # Ya no se publican paquetes de Linux, pero el código tiene que seguir valiendo
       # para una Raspberry Pi (amd64 ya lo compilan los tests).
@@ -118,7 +120,8 @@ jobs:
       - run: bash deploy/build.sh "$TAG"
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-      # Lo que lleva la release, con sus hashes: es lo que se firma.
+      # Lo que lleva la release, con sus hashes: es lo que se firma. Antes mira que el
+      # paquete lleve lo que tiene que llevar, y nada más.
       - run: go run ./cmd/release manifiesto -tag "$TAG" -commit "$GITHUB_SHA" -dir dist
         env:
           TAG: ${{ steps.tag.outputs.tag }}

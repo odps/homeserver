@@ -21,104 +21,56 @@ import (
 // que compila. Si las opciones de aquí dejaran de ser las de build.sh, los binarios
 // no cuadrarían; TestComoBuildSh avisa antes.
 
-const (
-	ldflagsVersion    = "-s -w -X homeserver/platform/version.Version="
-	ldflagsSinVersion = "-s -w"
-)
+const ldflags = "-s -w"
 
-// Lo que se compila sin la versión y las etiquetas de Tailscale se leen de build.sh.
+// Las etiquetas de Tailscale se leen de build.sh.
 var (
-	reSinVersion = regexp.MustCompile(`(?m)^sin_version=\(([a-z/ ]*)\)$`)
-	reTailscale  = regexp.MustCompile(`(?m)^TAILSCALE_TAGS=([a-z_,]+)$`)
-	reToolchain  = regexp.MustCompile(`(?m)^toolchain (go[0-9][0-9a-z.]*)\s*$`)
-	reGo         = regexp.MustCompile(`(?m)^go ([0-9][0-9a-z.]*)\s*$`)
+	reTailscale = regexp.MustCompile(`(?m)^TAILSCALE_TAGS=([a-z_,]+)\r?$`)
+	reToolchain = regexp.MustCompile(`(?m)^toolchain (go[0-9][0-9a-z.]*)\s*$`)
+	reGo        = regexp.MustCompile(`(?m)^go ([0-9][0-9a-z.]*)\s*$`)
 )
 
-// soloPC no va al móvil.
-const soloPC = "cmd/release"
-
-// binarios son los de apps/ y cmd/ que compila build.sh: nombre → carpeta.
-func binarios(raiz string) (map[string]string, error) {
-	m := map[string]string{}
-	for _, padre := range []string{"apps", "cmd"} {
-		entries, err := os.ReadDir(filepath.Join(raiz, padre))
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range entries {
-			dir := padre + "/" + e.Name()
-			if !e.IsDir() || dir == soloPC || enHs(filepath.Join(raiz, dir)) {
-				continue
-			}
-			if m[e.Name()] != "" {
-				return nil, fmt.Errorf("%s y %s darían el mismo binario", m[e.Name()], dir)
-			}
-			m[e.Name()] = dir
-		}
-	}
-	return m, nil
-}
-
-// enHs dice si la carpeta es de una app que ya es un paquete importable, que va dentro
-// de cmd/hs y no tiene binario propio.
-func enHs(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "app.go"))
-	return err == nil
-}
-
+// tailscale son sus dos programas; el servicio tailscale_web ejecuta tailscaled.
 var tailscale = []string{"tailscale", "tailscaled"}
 
-// compilar deja en salida los binarios de units para android/arm64, como build.sh.
-// Los que no salen de este código no los compila: se ve al comparar.
-func compilar(run ejecutor, raiz, tag, salida string, units []string) error {
+const paqueteTailscale = "tailscale.com/cmd/"
+
+// binarios son los del paquete del móvil. Las apps y los demás servicios son enlaces a
+// hs.
+var binarios = append([]string{"hs"}, tailscale...)
+
+func opcionesTailscale(raiz string) (opcionesGo, error) {
 	build, err := os.ReadFile(filepath.Join(raiz, "deploy", "build.sh"))
 	if err != nil {
-		return err
+		return opcionesGo{}, err
 	}
-	sin := reSinVersion.FindSubmatch(build)
-	if sin == nil {
-		return errors.New("deploy/build.sh ha cambiado y esta herramienta no lo entiende: hay que actualizar cmd/release/compilar.go")
+	tags := reTailscale.FindSubmatch(build)
+	if tags == nil {
+		return opcionesGo{}, errors.New("deploy/build.sh no dice cómo compilar Tailscale: hay que actualizar cmd/release/compilar.go")
 	}
-	dirs, err := binarios(raiz)
-	if err != nil {
-		return err
-	}
+	return opcionesGo{ldflags: ldflags, tags: string(tags[1])}, nil
+}
+
+// compilar deja en salida los binarios del móvil, para android/arm64, como build.sh.
+func compilar(run ejecutor, raiz, salida string) error {
 	env, err := entornoGo(run, raiz)
 	if err != nil {
 		return err
 	}
-	var con, sinVersion []string
-	for _, u := range units {
-		switch dir := dirs[u]; {
-		case dir == "":
-		case slices.Contains(strings.Fields(string(sin[1])), dir):
-			sinVersion = append(sinVersion, "./"+dir)
-		default:
-			con = append(con, "./"+dir)
-		}
+	o, err := opcionesTailscale(raiz)
+	if err != nil {
+		return err
 	}
-	for _, g := range []struct {
-		ldflags string
-		dirs    []string
-	}{{ldflagsVersion + tag, con}, {ldflagsSinVersion, sinVersion}} {
-		if len(g.dirs) == 0 {
-			continue
-		}
-		args := append([]string{"build", "-trimpath", "-buildvcs=false", "-ldflags", g.ldflags, "-o", salida + string(filepath.Separator)}, g.dirs...)
-		if _, err := run(raiz, env, "go", args...); err != nil {
-			return err
-		}
+	build := func(dir string, o opcionesGo, name, pkg string) error {
+		args := append([]string{"build"}, o.args()...)
+		_, err := run(dir, env, "go", append(args, "-o", filepath.Join(salida, name), pkg)...)
+		return err
 	}
-	for _, u := range units {
-		if !slices.Contains(tailscale, u) {
-			continue
-		}
-		tags := reTailscale.FindSubmatch(build)
-		if tags == nil {
-			return errors.New("deploy/build.sh no dice cómo compilar Tailscale: hay que actualizar cmd/release/compilar.go")
-		}
-		if _, err := run(filepath.Join(raiz, "tools", "tailscale"), env, "go", "build", "-trimpath", "-buildvcs=false",
-			"-tags", string(tags[1]), "-ldflags", ldflagsSinVersion, "-o", filepath.Join(salida, u), "tailscale.com/cmd/"+u); err != nil {
+	if err := build(raiz, opcionesHs, "hs", "./"+dirHs); err != nil {
+		return err
+	}
+	for _, name := range tailscale {
+		if err := build(filepath.Join(raiz, "tools", "tailscale"), o, name, paqueteTailscale+name); err != nil {
 			return err
 		}
 	}
@@ -165,28 +117,15 @@ func sinVariables(env []string, prefijos ...string) []string {
 
 // comparar mira que los binarios compilados aquí, en dir, sean los de release.json,
 // y devuelve una explicación por cada uno que no. ci es la carpeta con los de CI.
-func comparar(units map[string]string, raiz, dir, ci string) ([]string, error) {
-	dirs, err := binarios(raiz)
-	if err != nil {
-		return nil, err
-	}
+func comparar(units map[string]string, dir, ci string) ([]string, error) {
 	var difs []string
-	for _, u := range slices.Sorted(maps.Keys(units)) {
-		if dirs[u] == "" && !slices.Contains(tailscale, u) {
-			difs = append(difs, fmt.Sprintf("%s: va en el paquete, pero no sale de este código", u))
-			continue
-		}
+	for _, u := range binarios {
 		sum, _, err := huella(filepath.Join(dir, u))
 		if err != nil {
 			return nil, err
 		}
 		if sum != units[u] {
 			difs = append(difs, fmt.Sprintf("%s: el de CI no es el que sale de este código. %s", u, porQue(filepath.Join(ci, u), filepath.Join(dir, u))))
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(dirs)) {
-		if units[name] == "" {
-			difs = append(difs, fmt.Sprintf("%s: está en %s, pero falta en el paquete", name, dirs[name]))
 		}
 	}
 	return difs, nil

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	ruta "path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"golang.org/x/term"
 
+	"homeserver/platform/builds"
 	"homeserver/platform/firma"
 )
 
@@ -41,12 +43,13 @@ type revision struct {
 	arbol         string // el código de ese commit
 
 	m         *firma.Manifest
-	bytes     []byte // release.json tal cual
-	antes     string // commit de la publicada; vacío si no se conoce
+	p         *paquete // el del móvil
+	bytes     []byte   // release.json tal cual
+	antes     string   // commit de la publicada; vacío si no se conoce
 	acepta    []firma.PublicKey
 	aceptara  []firma.PublicKey
-	noCuadran []string
-	propia    bool // cambia esta herramienta o la de las copias
+	noCuadran []string // binarios o huellas que no salen de este código
+	propia    bool     // cambia esta herramienta o la de las copias
 }
 
 const (
@@ -97,16 +100,16 @@ func aprobar(c *consola, run ejecutor, a *almacen, o opcionesAprobar) error {
 	}
 
 	if len(r.noCuadran) > 0 {
-		c.printf("\nLO COMPILADO AQUÍ NO ES LO QUE COMPILÓ CI:\n")
+		c.printf("\nLO QUE SALE AQUÍ NO ES LO QUE HIZO CI:\n")
 		for _, d := range r.noCuadran {
 			c.printf("  - %s\n", d)
 		}
 		if o.motivo == "" {
-			return errors.New(`los binarios del borrador no salen de este código. No lo publiques sin saber por qué. Si lo sabes y es inofensivo: go run ./cmd/release aprobar ` + r.tag + ` -aunque-no-cuadre "el motivo"`)
+			return errors.New(`el borrador no sale de este código. No lo publiques sin saber por qué. Si lo sabes y es inofensivo: go run ./cmd/release aprobar ` + r.tag + ` -aunque-no-cuadre "el motivo"`)
 		}
 		c.printf("  Se sigue porque has dicho: %s\n", o.motivo)
 	} else {
-		c.printf("\nTodo cuadra: los %d binarios son, byte a byte, los que salen de este código.\n", len(r.m.Units))
+		c.printf("\nTodo cuadra: los %d binarios son, byte a byte, los que salen de este código, y %s también.\n", len(r.m.Units), builds.FileName)
 	}
 	if o.soloComprobar {
 		c.printf("\nSolo era una comprobación: no se ha firmado ni publicado nada.\n")
@@ -321,18 +324,13 @@ func (r *revision) comprobarCommit() error {
 	if err != nil {
 		return err
 	}
-	apps, err := os.ReadFile(filepath.Join(r.arbol, "deploy", "apps.json"))
-	if err != nil {
+	if err := p.comprobar(r.tag, r.arbol); err != nil {
 		return err
 	}
-	switch {
-	case p.version != r.tag:
-		return fmt.Errorf("el paquete dice que es la versión %q", limpio(p.version))
-	case !bytes.Equal(p.apps, apps):
-		return errors.New("el apps.json del paquete no es el de ese commit")
-	case !maps.Equal(p.units, r.m.Units):
+	if !maps.Equal(p.units, r.m.Units) {
 		return fmt.Errorf("los binarios del paquete no son los que dice %s", firma.ManifestName)
 	}
+	r.p = p
 	if r.anterior != "" {
 		corto := r.anterior[strings.LastIndexByte(r.anterior, '-')+1:]
 		if _, ok := firma.TagTime(r.anterior); ok {
@@ -479,12 +477,23 @@ func (r *revision) recompilar() error {
 	if err := os.Mkdir(pc, 0o700); err != nil {
 		return err
 	}
-	if err := compilar(r.run, r.arbol, r.tag, pc, slices.Sorted(maps.Keys(r.m.Units))); err != nil {
+	if err := compilar(r.run, r.arbol, pc); err != nil {
 		return fmt.Errorf("no se ha podido compilar aquí, así que no se puede comparar: %w", err)
 	}
 	var err error
-	r.noCuadran, err = comparar(r.m.Units, r.arbol, pc, filepath.Join(r.tmp, "ci"))
-	return err
+	if r.noCuadran, err = comparar(r.m.Units, pc, filepath.Join(r.tmp, "ci")); err != nil {
+		return err
+	}
+	// Una huella falsa haría que el móvil siguiera con un programa viejo, creyendo que no
+	// ha cambiado, o que reiniciara de más.
+	ids, err := huellas(r.run, r.arbol)
+	if err != nil {
+		return fmt.Errorf("no se ha podido calcular %s: %w", builds.FileName, err)
+	}
+	if d := builds.Changed(r.p.builds, builds.New(ids)); len(d) > 0 {
+		r.noCuadran = append(r.noCuadran, fmt.Sprintf("%s: la huella de %s no es la que sale de este código. Si esta versión cambia cmd/release, puede ser que esta copia de la herramienta sea más antigua y las calcule de otra manera", builds.FileName, strings.Join(d, ", ")))
+	}
+	return nil
 }
 
 const maxCommits = 40
@@ -574,15 +583,9 @@ func (r *revision) resumenCambios() error {
 	}
 	c.printf("\n== Base de datos\n")
 	var delicadas, hay bool
-	var maquinaria []string
 	for line := range strings.Lines(out) {
 		estado, path, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		for _, p := range []string{".github/", "deploy/", "cmd/updater/", "cmd/release/", "platform/firma/", "tools/", "go.mod", "go.sum"} {
-			if strings.HasPrefix(path, p) {
-				maquinaria = append(maquinaria, limpio(path))
-			}
-		}
-		for _, p := range []string{"cmd/release/", "cmd/copias/", "platform/firma/"} {
+		for _, p := range []string{"cmd/release/", "cmd/copias/", "platform/firma/", "platform/builds/"} {
 			r.propia = r.propia || strings.HasPrefix(path, p) && path != rutaClaves
 		}
 		p := reMigracion.FindStringSubmatch(path)
@@ -646,48 +649,180 @@ func (r *revision) resumenCambios() error {
 			}
 		}
 	}
-	if len(maquinaria) > 0 {
-		c.printf("\n== Cambia lo que hace los despliegues o las dependencias\n")
-		for _, f := range maquinaria[:min(len(maquinaria), 15)] {
-			c.printf("  %s\n", f)
-		}
-		if n := len(maquinaria) - 15; n > 0 {
-			c.printf("  … y %d más\n", n)
+	return r.resumenMaquinaria()
+}
+
+// maquinaria es lo que decide qué llega al móvil y cómo se instala. Con las carpetas de
+// antes, para que se vea también lo que sale de ellas.
+var maquinaria = []string{
+	".github/", "deploy/", "tools/", "go.mod", "go.sum", "cmd/release/", "cmd/hs/",
+	"internal/updater/", "cmd/updater/", "platform/firma/", "platform/builds/", "platform/version/",
+}
+
+const maxMaquinaria = 60
+
+func (r *revision) resumenMaquinaria() error {
+	c := r.c
+	// Con los cambios de sitio: un fichero movido y cambiado, visto como uno que sale y
+	// otro que entra, no dejaría ver el cambio.
+	out, err := r.git("diff", "--name-status", "-M", "-l10000", r.antes, r.m.Commit)
+	if err != nil {
+		return err
+	}
+	es := func(path string) bool {
+		return slices.ContainsFunc(maquinaria, func(p string) bool { return strings.HasPrefix(path, p) })
+	}
+	var cambian []string
+	movidos := map[string]int{}
+	for line := range strings.Lines(out) {
+		f := strings.Split(limpio(strings.TrimSpace(line)), "\t")
+		path := f[len(f)-1]
+		switch estado := f[0]; {
+		case len(f) == 2 && !es(path) || len(f) == 3 && !es(path) && !es(f[1]):
+		case estado == "R100":
+			movidos[ruta.Dir(f[1])+"/ → "+ruta.Dir(path)+"/"]++
+		case estado == "A":
+			cambian = append(cambian, path+" (nuevo)")
+		case estado == "D":
+			cambian = append(cambian, path+" (borrado)")
+		case len(f) == 3:
+			cambian = append(cambian, path+" (estaba en "+f[1]+")")
+		default:
+			cambian = append(cambian, path)
 		}
 	}
+	if len(cambian)+len(movidos) == 0 {
+		return nil
+	}
+	c.printf("\n== Cambia lo que hace los despliegues o las dependencias\n")
+	for _, f := range cambian[:min(len(cambian), maxMaquinaria)] {
+		c.printf("  %s\n", f)
+	}
+	if n := len(cambian) - maxMaquinaria; n > 0 {
+		c.printf("  … y %d más\n", n)
+	}
+	for _, m := range slices.Sorted(maps.Keys(movidos)) {
+		c.printf("  Solo cambian de sitio, sin tocarlos: %d de %s\n", movidos[m], m)
+	}
+	c.printf("  Para verlo: git diff -M %s %s -- <fichero>\n", r.antes[:12], r.m.Commit[:12])
 	return nil
 }
 
-// reinicios compara los binarios con los de la release publicada.
+// reinicios dice qué programas cambian respecto a la publicada, que son los que el móvil
+// reinicia (internal/updater/seleccion.go). Allí se reinicia también lo que no esté en
+// marcha, lo que lleve muchas versiones sin hacerlo y lo que no se sepa qué es.
 func (r *revision) reinicios() string {
 	if r.anterior == "" {
 		return "Todo: es la primera."
 	}
+	antes, por := r.paqueteAnterior()
+	if por != "" {
+		return por
+	}
+	cambian := builds.Changed(antes.builds, r.p.builds)
+	// Lo que dice apps.json de una app va a su script de arranque, y la pasarela lo lee.
+	// Las de otros repositorios (Dossier) se reinician siempre.
+	apps, err1 := fichas(r.p.apps)
+	viejas, err2 := fichas(antes.apps)
+	if err := errors.Join(err1, err2); err != nil {
+		return "No entiendo apps.json: " + limpio(err.Error())
+	}
+	if !bytes.Equal(r.p.apps, antes.apps) {
+		cambian = append(cambian, "gateway")
+	}
+	for name, f := range apps {
+		if f.kind != "" || viejas[name] != f {
+			cambian = append(cambian, limpio(name))
+		}
+	}
+	slices.Sort(cambian)
+	cambian = slices.Compact(cambian)
+	var siguen, quitan []string
+	for _, name := range slices.Sorted(maps.Keys(r.p.builds.Units)) {
+		if !slices.Contains(cambian, name) {
+			siguen = append(siguen, name)
+		}
+	}
+	cambian = slices.DeleteFunc(cambian, func(name string) bool {
+		if r.p.builds.ID(name) != "" || apps[name] != (ficha{}) {
+			return false
+		}
+		quitan = append(quitan, name)
+		return true
+	})
+	s := "Nada: ningún programa cambia."
+	if len(cambian) > 0 {
+		s = "Cambian y se reinician: " + strings.Join(cambian, ", ") + "."
+	}
+	if len(quitan) > 0 {
+		s += "\n  Ya no están: " + strings.Join(quitan, ", ") + "."
+	}
+	if len(siguen) > 0 {
+		s += "\n  Siguen iguales: " + strings.Join(siguen, ", ") + "."
+	}
+	return s
+}
+
+// paqueteAnterior lee el paquete de la publicada. Si no se puede comparar con él,
+// devuelve por qué.
+func (r *revision) paqueteAnterior() (*paquete, string) {
+	const todo = " Como en cada despliegue hasta ahora, se reinicia todo."
 	dir := filepath.Join(r.tmp, "anterior")
 	if _, err := r.gh("release", "download", r.anterior, "--pattern", firma.ManifestName, "--dir", dir); err != nil {
-		return "La publicada no tiene " + firma.ManifestName + ", así que no puedo decirlo binario a binario. Como en cada despliegue, todas las apps y la pasarela."
+		return nil, "La publicada no tiene " + firma.ManifestName + ": no puedo decirlo programa a programa." + todo
 	}
 	b, err := leerTope(filepath.Join(dir, firma.ManifestName), firma.MaxManifest)
 	if err != nil {
-		return "No he podido leer la lista de la publicada: " + err.Error()
+		return nil, "No he podido leer la lista de la publicada: " + limpio(err.Error())
 	}
 	m, err := firma.Parse(b)
 	if err != nil {
-		return "No he podido leer la lista de la publicada: " + limpio(err.Error())
+		return nil, "No he podido leer la lista de la publicada: " + limpio(err.Error())
 	}
-	var cambian, iguales []string
-	for _, u := range slices.Sorted(maps.Keys(r.m.Units)) {
-		if m.Units[u] == r.m.Units[u] {
-			iguales = append(iguales, u)
-		} else {
-			cambian = append(cambian, u)
+	if m.Units["hs"] == "" {
+		return nil, fmt.Sprintf("Todo: la publicada lleva %d binarios, uno por programa, y desde esta van todos en uno, hs.", len(m.Units))
+	}
+	if _, err := r.gh("release", "download", r.anterior, "--pattern", paqueteMovil, "--dir", dir); err != nil {
+		return nil, "No he podido descargar el paquete de la publicada para compararlo: " + limpio(err.Error())
+	}
+	file := filepath.Join(dir, paqueteMovil)
+	sum, size, err := huella(file)
+	if err == nil {
+		err = m.Check(paqueteMovil, size, sum)
+	}
+	var p *paquete
+	if err == nil {
+		p, err = abrirPaquete(file, "")
+	}
+	if err == nil && p.builds == nil {
+		err = fmt.Errorf("no lleva %s", builds.FileName)
+	}
+	if err != nil {
+		return nil, "No puedo comparar con el paquete de la publicada: " + limpio(err.Error()) + "." + todo
+	}
+	return p, ""
+}
+
+// ficha es lo que dice apps.json de una app.
+type ficha struct{ kind, texto string }
+
+func fichas(apps []byte) (map[string]ficha, error) {
+	var a struct {
+		Apps []json.RawMessage `json:"apps"`
+	}
+	if err := json.Unmarshal(apps, &a); err != nil {
+		return nil, err
+	}
+	m := map[string]ficha{}
+	for _, raw := range a.Apps {
+		var f struct{ Name, Kind string }
+		var b bytes.Buffer
+		if err := errors.Join(json.Unmarshal(raw, &f), json.Compact(&b, raw)); err != nil {
+			return nil, err
 		}
+		m[f.Name] = ficha{f.Kind, b.String()}
 	}
-	s := "Cambian: " + strings.Join(cambian, ", ") + "."
-	if len(iguales) > 0 {
-		s += "\n  Siguen iguales: " + strings.Join(iguales, ", ") + "."
-	}
-	return s
+	return m, nil
 }
 
 // publicar firma y publica. Quien comprueba la firma es la versión que ya está en el

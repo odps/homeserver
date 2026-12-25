@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,13 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"homeserver/platform/builds"
 	"homeserver/platform/firma"
 )
 
@@ -49,8 +53,8 @@ func manifiesto(c *consola, o opcionesManifiesto) error {
 	if err != nil {
 		return err
 	}
-	if p.version != o.tag {
-		return fmt.Errorf("el paquete es de la versión %q, no de %s", p.version, o.tag)
+	if err := p.comprobar(o.tag, o.raiz); err != nil {
+		return err
 	}
 	m.Units = p.units
 	if err := delCodigo(m, o.raiz); err != nil {
@@ -63,8 +67,8 @@ func manifiesto(c *consola, o opcionesManifiesto) error {
 	if err := os.WriteFile(filepath.Join(o.dir, firma.ManifestName), b, 0o644); err != nil {
 		return err
 	}
-	c.printf("%s: %d ficheros, %d binarios, migraciones de %d apps, %d paquetes de fuera.\n",
-		firma.ManifestName, len(m.Artifacts), len(m.Units), len(m.Migrations), len(m.Vendor))
+	c.printf("%s: %d ficheros, %d binarios, %d apps y servicios, migraciones de %d apps, %d paquetes de fuera.\n",
+		firma.ManifestName, len(m.Artifacts), len(m.Units), len(p.enlaces), len(m.Migrations), len(m.Vendor))
 	return nil
 }
 
@@ -86,6 +90,7 @@ func delCodigo(m *firma.Manifest, raiz string) error {
 type appsJSON struct {
 	Apps []struct {
 		Name   string `json:"name"`
+		Kind   string `json:"kind"` // vacío, una app de Go
 		Vendor *struct {
 			Repo   string `json:"repo"`
 			Tag    string `json:"tag"`
@@ -152,16 +157,19 @@ func clase(sql string) (string, error) {
 // paquete es lo que lleva el .tar.gz del móvil.
 type paquete struct {
 	units   map[string]string // binario → SHA-256
+	enlaces []string          // los de bin/ que llevan a hs, por orden
 	version string
-	apps    []byte // apps.json
+	apps    []byte         // apps.json
+	builds  *builds.Builds // nil en las releases de antes de que todo fuera en hs
 }
 
-// maxTexto es lo que se lee de apps.json y de VERSION.
+// maxTexto es lo que se lee de apps.json, de builds.json y de VERSION.
 const maxTexto = 1 << 20
 
-// abrirPaquete lee el paquete del móvil. Solo admite lo que pone build.sh: bin/*,
-// apps.json y VERSION. Cualquier otra cosa llegaría al móvil sin que nadie la haya
-// mirado. Si dir no está vacío, deja ahí los binarios.
+// abrirPaquete lee el paquete del móvil. Solo admite lo que pone build.sh: los
+// binarios y los enlaces a hs de bin/, apps.json, builds.json y VERSION. Cualquier otra
+// cosa llegaría al móvil sin que nadie la haya mirado. Si dir no está vacío, deja ahí
+// los binarios. Que no falte nada ni sobre un enlace lo mira comprobar.
 func abrirPaquete(file, dir string) (*paquete, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -189,19 +197,33 @@ func abrirPaquete(file, dir string) (*paquete, error) {
 		}
 		unit := strings.TrimPrefix(name, "bin/")
 		esBin := unit != name && reUnidad.MatchString(unit)
-		if h.Typeflag != tar.TypeReg || seen[name] || !esBin && name != "apps.json" && name != "VERSION" {
+		texto := name == "apps.json" || name == builds.FileName || name == "VERSION"
+		enlace := esBin && h.Typeflag == tar.TypeSymlink && h.Linkname == "hs"
+		if seen[name] || !enlace && (h.Typeflag != tar.TypeReg || !esBin && !texto) {
+			if h.Typeflag == tar.TypeSymlink {
+				return nil, fmt.Errorf("el paquete del móvil lleva un enlace que no debería: %s -> %s", limpio(h.Name), limpio(h.Linkname))
+			}
 			return nil, fmt.Errorf("el paquete del móvil lleva algo que no debería: %s", limpio(h.Name))
 		}
 		seen[name] = true
-		if !esBin {
+		if enlace {
+			p.enlaces = append(p.enlaces, unit)
+			continue
+		}
+		if texto {
 			b, err := io.ReadAll(io.LimitReader(tr, maxTexto+1))
 			if err != nil || len(b) > maxTexto {
 				return nil, fmt.Errorf("%s del paquete: ilegible o demasiado grande (%v)", name, err)
 			}
-			if name == "VERSION" {
+			switch name {
+			case "VERSION":
 				p.version = strings.TrimSpace(string(b))
-			} else {
+			case "apps.json":
 				p.apps = b
+			default:
+				if p.builds, err = builds.Parse(b); err != nil {
+					return nil, errors.New(limpio(err.Error()))
+				}
 			}
 			continue
 		}
@@ -226,7 +248,80 @@ func abrirPaquete(file, dir string) (*paquete, error) {
 	if len(p.units) == 0 || p.apps == nil || p.version == "" {
 		return nil, errors.New("al paquete del móvil le faltan los binarios, apps.json o VERSION")
 	}
+	slices.Sort(p.enlaces)
 	return p, nil
+}
+
+// comprobar mira que el paquete sea el de la versión tag del código de raiz: esos
+// binarios, un enlace por app y por servicio, y ninguno más. Lo que dicen los binarios y
+// builds.json por dentro se comprueba aparte, volviendo a hacerlos.
+func (p *paquete) comprobar(tag, raiz string) error {
+	if p.version != tag {
+		return fmt.Errorf("el paquete dice que es la versión %q, no %s", limpio(p.version), tag)
+	}
+	apps, err := os.ReadFile(filepath.Join(raiz, "deploy", "apps.json"))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(p.apps, apps) {
+		return errors.New("el apps.json del paquete no es el de ese commit")
+	}
+	enlaces, err := enlacesDe(raiz)
+	if err != nil {
+		return err
+	}
+	if d := diferencia(p.enlaces, enlaces); d != "" {
+		return fmt.Errorf("los enlaces a hs del paquete no son los de %s: %s", dirHs, d)
+	}
+	if d := diferencia(slices.Sorted(maps.Keys(p.units)), binarios); d != "" {
+		return fmt.Errorf("los binarios del paquete no son los que tienen que ser: %s", d)
+	}
+	if p.builds == nil {
+		return fmt.Errorf("el paquete no lleva %s", builds.FileName)
+	}
+	if d := diferencia(slices.Sorted(maps.Keys(p.builds.Units)), slices.Concat(enlaces, tailscale)); d != "" {
+		return fmt.Errorf("los programas de %s no son los del paquete: %s", builds.FileName, d)
+	}
+	return nil
+}
+
+// enlacesDe son los nombres de los enlaces a hs: los de las apps y los servicios de
+// cmd/hs. Sin el de una app de apps.json el móvil no podría arrancarla.
+func enlacesDe(raiz string) ([]string, error) {
+	progs, _, err := programas(raiz)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(raiz, "deploy", "apps.json"))
+	if err != nil {
+		return nil, err
+	}
+	var a appsJSON
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, fmt.Errorf("deploy/apps.json: %w", err)
+	}
+	for _, app := range a.Apps {
+		if app.Kind == "" && progs[app.Name].lista != "apps" {
+			return nil, fmt.Errorf("%s está en deploy/apps.json y no en %s/%s", limpio(app.Name), dirHs, listaApps)
+		}
+	}
+	return slices.Sorted(maps.Keys(progs)), nil
+}
+
+// diferencia dice qué falta y qué sobra, o nada si son los mismos.
+func diferencia(hay, quiere []string) string {
+	var d []string
+	for _, n := range quiere {
+		if !slices.Contains(hay, n) {
+			d = append(d, "falta "+n)
+		}
+	}
+	for _, n := range hay {
+		if !slices.Contains(quiere, n) {
+			d = append(d, "sobra "+limpio(n))
+		}
+	}
+	return strings.Join(d, ", ")
 }
 
 var reUnidad = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
