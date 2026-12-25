@@ -75,7 +75,7 @@ func (t *tokens) css() string {
 
 // Cuánto acento lleva su versión suave, que es el fondo de un distintivo o de la
 // pestaña marcada, sobre el papel de cada tema.
-const softLight, softDark = 0.13, 0.17
+const softLight, softDark = 0.13, 0.14
 
 // loadTheme comprueba el acento y da sus reglas. El contraste se mira aquí, al arrancar,
 // porque depende de cada app: 4,5:1, el del texto (WCAG 1.4.3).
@@ -87,7 +87,8 @@ func (k *Kit) loadTheme() (string, error) {
 	k.Theme.Light, k.Theme.Dark = t.color("paper")
 	cardLight, cardDark := t.color("card")
 	ruleLight, ruleDark := t.color("rule-soft")
-	mode := func(accent, inkOnIt, paper, card, rule string, soft float64) (string, error) {
+	mutedLight, mutedDark := t.color("muted")
+	mode := func(accent, inkOnIt, paper, card, rule, muted string, soft float64) (string, error) {
 		c, err := parseColor(accent)
 		if err != nil {
 			return "", fmt.Errorf("ui: el acento de %s: %w", k.Title, err)
@@ -96,15 +97,15 @@ func (k *Kit) loadTheme() (string, error) {
 		for _, x := range []struct {
 			fg, bg rgb
 			where  string
-		}{{c, mustColor(paper), "el fondo"}, {c, mustColor(card), "una tarjeta"}, {c, mustColor(rule), "una fila señalada"}, {c, s, "su versión suave"}, {mustColor(inkOnIt), c, "el acento, el texto"}} {
+		}{{c, mustColor(paper), "el fondo"}, {c, mustColor(card), "una tarjeta"}, {c, mustColor(rule), "una fila señalada"}, {c, s, "su versión suave"}, {mustColor(muted), s, "su versión suave, el texto apagado"}, {mustColor(inkOnIt), c, "el acento, el texto"}} {
 			if r := contrast(x.fg, x.bg); r < 4.5 {
 				return "", fmt.Errorf("ui: el acento %s de %s no se lee: %.2f:1 sobre %s, y hace falta 4,5:1", accent, k.Title, r, x.where)
 			}
 		}
 		return fmt.Sprintf("--accent: %s; --accent-ink: %s; --accent-soft: %s;", accent, inkOnIt, s), nil
 	}
-	light, err1 := mode(k.Accent.Light, "#ffffff", k.Theme.Light, cardLight, ruleLight, softLight)
-	dark, err2 := mode(k.Accent.Dark, "#0b0d0f", k.Theme.Dark, cardDark, ruleDark, softDark)
+	light, err1 := mode(k.Accent.Light, "#ffffff", k.Theme.Light, cardLight, ruleLight, mutedLight, softLight)
+	dark, err2 := mode(k.Accent.Dark, "#0b0d0f", k.Theme.Dark, cardDark, ruleDark, mutedDark, softDark)
 	if err := errors.Join(err1, err2); err != nil {
 		return "", err
 	}

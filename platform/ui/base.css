@@ -127,7 +127,7 @@ input:is([type=checkbox], [type=radio]):focus { outline: 2px solid var(--accent)
 .stat-label { font-size: .78rem; font-weight: 600; color: var(--muted); }
 .stat-value { font-size: var(--t-value); font-weight: 650; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere; }
 /* Con una cifra principal, las demás van a su lado sin caja */
-.stats:has(.main) > .stat { padding: .1rem 0 .1rem .95rem; background: none; border-width: 0 0 0 1px; border-color: var(--rule); border-radius: 0; align-self: end; }
+.stats:has(.main) > .stat { padding: .1rem 0 .1rem .95rem; background: none; border-width: 0 0 0 1px; border-color: var(--rule); border-radius: 0; }
 .stats > .stat.main { grid-column: span 2; padding-left: 0; border: 0; }
 .stat.main .stat-value { font: 600 clamp(2.2rem, 9vw, 3.1rem)/1.08 var(--serif); letter-spacing: -.03em; }
 .stat-meta { font-size: .8rem; color: var(--muted); }
