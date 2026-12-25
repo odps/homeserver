@@ -1,0 +1,45 @@
+{{define "accounts"}}<datalist id="cuentas">{{range .}}<option value="{{.}}"></option>{{end}}</datalist>{{end}}
+
+{{- /* Los campos de un movimiento: recibe su movForm. */ -}}
+{{define "movfields"}}
+<fieldset class="choice">
+  <legend class="vh">Tipo</legend>
+  <label><input type="radio" name="tipo" value="gasto"{{if ne .Kind "ingreso"}} checked{{end}}> Gasto</label>
+  <label><input type="radio" name="tipo" value="ingreso"{{if eq .Kind "ingreso"}} checked{{end}}> Ingreso</label>
+</fieldset>
+<div class="form-grid">
+  <label class="field">Importe <span class="help">en euros</span><input name="importe" value="{{.Amount}}" inputmode="decimal" autocomplete="off" placeholder="12,50" required></label>
+  <label class="field">Fecha<input type="date" name="fecha" value="{{.Day}}" required></label>
+</div>
+<label class="field">Concepto<input name="concepto" value="{{.Concept}}" maxlength="120" autocomplete="off" placeholder="Supermercado, gasolina, cena…" required></label>
+<label class="field">Categoría <span class="help">automática: la elige una regla por el concepto</span><select name="categoria"><option value="0">Automática (por las reglas)</option>{{template "options" .Cats}}</select></label>
+<details class="fold"{{if or .Account .Note}} open{{end}}>
+  <summary>Cuenta y nota</summary>
+  <div class="form-grid">
+    <label class="field">Cuenta o medio <span class="help">opcional</span><input name="cuenta" value="{{.Account}}" list="cuentas" maxlength="40" autocomplete="off" placeholder="Tarjeta"></label>
+    <label class="field">Nota <span class="help">opcional</span><input name="nota" value="{{.Note}}" maxlength="300" autocomplete="off"></label>
+  </div>
+</details>
+{{template "accounts" .Accounts}}{{end}}
+
+{{- /* Los de una suscripción: recibe su subForm. */ -}}
+{{define "subfields"}}
+<div class="form-grid">
+  <label class="field">Nombre<input name="nombre" value="{{.Name}}" maxlength="60" autocomplete="off" placeholder="Netflix, gimnasio, seguro del coche…" required></label>
+  <label class="field">Importe <span class="help">de cada cobro</span><input name="importe" value="{{.Amount}}" inputmode="decimal" autocomplete="off" placeholder="12,99" required></label>
+</div>
+<div class="form-grid">
+  <label class="field">Cada cuánto<select name="periodicidad">{{template "options" .Periods}}</select></label>
+  <label class="field">Próximo cobro<input type="date" name="proximo" value="{{.Next}}" required></label>
+</div>
+<label class="field">Avisar <span class="help">días antes; 0 el mismo día; vacío, sin aviso</span><input name="aviso" value="{{.Notice}}" inputmode="numeric" autocomplete="off" maxlength="2"></label>
+<div class="form-grid">
+  <label class="field">Categoría<select name="categoria">{{template "options" .Cats}}</select></label>
+  <label class="field">Cuenta o medio <span class="help">opcional</span><input name="cuenta" value="{{.Account}}" list="cuentas" maxlength="40" autocomplete="off"></label>
+</div>
+<label class="field">Nota <span class="help">opcional</span><input name="nota" value="{{.Note}}" maxlength="300" autocomplete="off"></label>
+{{template "accounts" .Accounts}}{{end}}
+
+{{define "rulechips"}}<ul class="chips">{{range .Rules}}<li><form method="post" action="{{$.Base}}/regla/{{.ID}}/borrar">{{if $.Cat}}<input type="hidden" name="categoria" value="{{$.Cat}}">{{end}}<button class="btn small" aria-label="Borrar la regla «{{.Text}}»">{{.Text}} <span class="muted" aria-hidden="true">×</span></button></form></li>{{end}}</ul>{{end}}
+
+{{define "meter"}}<svg class="meter{{if .Over}} over{{end}}{{if .Plain}} plain{{end}}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8"/><rect class="fill" width="{{.W}}" height="8"/>{{with .Mark}}<rect class="limit" x="{{.}}" width=".7" height="8"/>{{end}}</svg>{{end}}

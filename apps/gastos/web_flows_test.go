@@ -3,7 +3,6 @@ package gastos
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,76 +14,14 @@ import (
 
 // ---- Flujos por HTTP con la base de datos de pruebas ----
 
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	c   *clock
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, c := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, c: c, srv: srv}
-}
-
-// do hace una petición como user ("" sin identidad) y devuelve el estado,
-// la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string) {
-	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
-}
-
-func (e *webEnv) get(path, user string) (int, string) {
-	code, _, body := e.do("GET", path, user, nil)
-	return code, body
-}
-
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
-	if form == nil {
-		form = url.Values{}
-	}
-	return e.do("POST", path, user, form)
-}
-
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
 	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Sin movimientos en Noviembre 2026") {
 		t.Fatalf("lista vacía: %d", code)
-	}
-	for _, f := range []string{"app.css", "icon.svg"} {
-		if code, _ := e.get("/static/"+f, "ana"); code != 200 {
-			t.Fatalf("%s: %d", f, code)
-		}
 	}
 	c, _ := e.svc.loadCats(ctx, "ana")
 	comida := idStr(c.byKey["comida"].ID)
@@ -150,7 +87,7 @@ func TestWebFlows(t *testing.T) {
 		t.Fatalf("presupuesto malo: %d", code)
 	}
 	e.post("/movimiento/nuevo", "ana", url.Values{"fecha": {"2026-11-05"}, "importe": {"25"}, "concepto": {"Veterinario"}})
-	if _, loc, _ = e.post("/reglas/nueva", "ana", url.Values{"texto": {"veterinario"}, "categoria": {idStr(pets.ID)}, "aplicar": {"1"}}); loc != "/categorias?ok=regla&cambiados=1#reglas" {
+	if _, loc, _ = e.post("/reglas/nueva", "ana", url.Values{"texto": {"veterinario"}, "categoria": {idStr(pets.ID)}, "aplicar": {"1"}}); loc != "/categorias?cambiados=1&ok=regla#reglas" {
 		t.Fatalf("regla: %q", loc)
 	}
 	if _, body := e.get("/categorias?ok=regla&cambiados=1", "ana"); !strings.Contains(body, "Regla guardada y aplicada a 1 movimiento ya apuntado.") || !strings.Contains(body, "veterinario") {
@@ -230,7 +167,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _, _ := e.post("/reglas/nueva", "bob", url.Values{"texto": {"x"}, "categoria": {comida}}); code != 200 {
 		t.Errorf("bob pone una regla en una categoría de ana: %d", code)
 	}
-	if code, _, body := e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body := e.post("/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos de ana: %s", body)
 	}
 	if after, _ := e.svc.store.rules(ctx, "ana"); len(after) != len(rules) {
@@ -239,13 +176,13 @@ func TestWebFlows(t *testing.T) {
 
 	// Pasarse del presupuesto avisa (una vez), y la pasarela lo recoge.
 	e.post("/movimiento/nuevo", "ana", url.Values{"fecha": {"2026-11-06"}, "importe": {"320"}, "concepto": {"Supermercado grande"}})
-	code, _, body := e.do("POST", "/api/avisos", "ana", nil)
+	code, _, body := e.post("/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "gastos" || !strings.Contains(list[0].Text, "presupuesto de Comida") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 
@@ -257,7 +194,7 @@ func TestWebFlows(t *testing.T) {
 			req.Header.Set("X-Forwarded-Prefix", "/gastos")
 		}
 		rec := httptest.NewRecorder()
-		(&web{svc: e.svc}).internalToday(rec, req)
+		e.env.Mux.ServeHTTP(rec, req)
 		return rec
 	}
 	if rec := call(true, "ana"); rec.Code != http.StatusForbidden {

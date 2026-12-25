@@ -1,64 +1,61 @@
+{{define "left"}}{{if lt . 0.0}}<strong class="out">te has pasado {{euros (neg .)}}</strong>{{else}}<strong class="in">quedan {{euros .}}</strong>{{end}}{{end}}
+
 {{define "presupuesto.html"}}{{template "head" .}}
-{{$b := .Budget}}{{$s := .Stats}}
-<section class="hero compact">
+{{$s := .Sum}}
+<section class="hero">
   <p class="eyebrow">Presupuesto</p>
-  {{template "monthnav" .}}
+  {{template "monthnav" .Month}}
 </section>
 
-{{if $b.HasBudget}}
-<section class="panel summary" aria-label="Presupuesto del mes">
-  <p class="budget-head"><span class="tnum"><strong class="big-num">{{$b.BSpent}}</strong> de {{$b.Budget}}</span><span class="{{$b.LeftClass}} tnum">{{$b.Left}}</span></p>
-  {{template "meter" $b.Meter}}
-  <p class="help tnum">{{$b.Pct}} de lo presupuestado{{if .Month.Current}} · quedan {{.Month.DaysLeft}} días del mes{{end}}. En total, {{$b.Spent}} en gastos{{if $b.Unbudgeted}} ({{$b.Unbudgeted}} en categorías sin presupuesto){{end}}.</p>
+{{if $s.Budget}}
+<section class="budget-now" aria-label="Presupuesto del mes">
+  <p class="figure tnum">{{euros $s.BudgetSpent}} <span>de {{euros $s.Budget}}</span></p>
+  {{template "meter" (meter $s.BudgetSpent $s.Budget 0.0)}}
+  <p class="hero-meta">{{template "left" .Left}}<span>{{pct $s.Used}} de lo presupuestado</span>{{if .Month.Current}}<span>quedan {{plural .Month.DaysLeft "día" "días"}} del mes</span>{{end}}</p>
+  <p class="help">En total, {{euros $s.Expenses}} en gastos{{if .Loose}} ({{euros .Loose}} en categorías sin presupuesto){{end}}.</p>
 </section>
 {{else}}
 <section class="stats" aria-label="Cuentas del mes">
-  <div class="stat"><span class="stat-label">Gastos</span><span class="stat-value tnum">{{$s.Expenses}}</span></div>
-  <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">{{$s.Income}}</span></div>
+  <div class="stat main"><span class="stat-label">Gastos</span><span class="stat-value tnum">{{euros $s.Expenses}}</span></div>
+  <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">{{euros $s.Income}}</span></div>
 </section>
 <p class="note">Aún no tienes presupuestos: ponle a cada categoría lo que quieres gastar al mes en <a href="{{.Base}}/categorias#presupuestos">Categorías</a> y aquí verás cuánto llevas.</p>
 {{end}}
 
-{{if $b.Rows}}
+{{if .Rows}}
 <section class="group">
-  <div class="group-head"><h2 class="label">Por categoría</h2><a class="link-small" href="{{.Base}}/categorias#presupuestos">Cambiar presupuestos</a></div>
-  <ul class="rows budget">
-    {{range $b.Rows}}
+  <div class="group-head"><h2 class="label">Por categoría</h2><a class="link" href="{{.Base}}/categorias#presupuestos">Cambiar presupuestos</a></div>
+  <ul class="rows">
+    {{range .Rows}}
     <li class="row"><a class="row-link" href="{{$.Base}}/?mes={{$.Month.Key}}&amp;cat={{.ID}}">
-      <span class="row-main"><span class="row-title">{{.Name}}</span>{{if .Over}} <span class="chip warn">pasado</span>{{end}}</span>
-      <span class="row-side tnum">{{.Spent}}{{if .HasBudget}} <span class="muted">de {{.Budget}}</span>{{end}}</span>
-      <span class="meter-row">{{template "meter" .Meter}}</span>
-      <span class="row-meta tnum">{{if .HasBudget}}{{.Pct}} · <span class="{{if .Over}}out{{else}}in{{end}}">{{.Left}}</span>{{else}}sin presupuesto{{end}} · {{.Count}} mov.</span>
+      <span class="row-main row-title">{{.Name}}{{if .Over}} <span class="chip warn">pasado</span>{{end}}</span>
+      <span class="row-side tnum">{{euros .Spent}}{{if .Budget}} <span class="muted">de {{euros .Budget}}</span>{{end}}</span>
+      {{template "meter" (meter .Spent .Budget $.Most)}}
+      <span class="row-meta tnum">{{if .Budget}}{{pct .Used}} · {{template "left" .Left}}{{else}}sin presupuesto{{end}} · {{.Count}} mov.</span>
     </a></li>
     {{end}}
   </ul>
 </section>
-{{else}}
-<section class="empty"><p class="big">Nada gastado en {{.Month.Label}}.</p></section>
-{{end}}
+{{else}}{{template "empty" (printf "Nada gastado en %s." .Month.Label)}}{{end}}
 
 <section class="group">
   <h2 class="label">Mes a mes</h2>
-  {{with .Chart}}
-  <figure class="chart">
-    <figcaption class="legend"><span class="key exp"></span>Gastos <span class="key inc"></span>Ingresos{{with $s.PrevNote}} · <span class="tnum">{{.}}</span>{{end}}</figcaption>
-    {{template "bars" .}}
-  </figure>
-  {{else}}
-  <p class="quiet">Aún no hay movimientos en los últimos meses.</p>
-  {{end}}
-  {{if $b.Compare}}
-  <h3 class="sub">Frente a {{$b.PrevLabel}}</h3>
-  <ul class="rows compact compare">
-    {{range $b.Compare}}
-    <li class="row"><div class="row-body cols">
+  {{with .Chart}}{{template "bars" .}}{{else}}<p class="quiet">Aún no hay movimientos en los últimos meses.</p>{{end}}
+</section>
+
+{{if .Versus}}
+<section class="group">
+  <h2 class="label">Frente a {{.Prev}}</h2>
+  <ul class="rows plain">
+    {{range .Versus}}
+    <li class="row"><div class="row-body">
       <span class="row-main">{{.Name}}</span>
-      <span class="row-side tnum">{{.Now}}</span>
-      <span class="row-meta tnum">antes {{.Prev}}</span>
-      <span class="row-side2 tnum {{.DiffClass}}">{{.Diff}}</span>
+      <span class="row-side tnum">{{euros .Spent}}</span>
+      <span class="row-meta tnum">antes {{euros .Prev}}</span>
+      <span class="row-side2 tnum {{.DiffClass}}">{{signed .Diff}}{{if .Prev}} ({{signedpct .DiffPct}}){{end}}</span>
     </div></li>
     {{end}}
   </ul>
-  {{end}}
 </section>
+{{end}}
 {{template "foot" .}}{{end}}

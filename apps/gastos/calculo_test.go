@@ -2,9 +2,11 @@ package gastos
 
 import (
 	"testing"
+
+	"homeserver/platform/fmtes"
 )
 
-// Pruebas sin base de datos: reglas, fechas, importes, resúmenes y gráficas.
+// Pruebas sin base de datos: reglas, fechas, importes, resúmenes y barras.
 
 func TestRuleMatch(t *testing.T) {
 	for _, c := range []struct {
@@ -69,7 +71,7 @@ func TestDates(t *testing.T) {
 		{"2026-11-15", 12, 0, "2027-11-15", "un año"},
 		{"2026-12-10", 2, 10, "2027-02-10", "cambia de año"},
 	} {
-		if got := isoDay(addMonths(day(c.from), c.n, c.anch)); got != c.want {
+		if got := fmtes.ISODay(fmtes.AddMonths(day(c.from), c.n, c.anch)); got != c.want {
 			t.Errorf("%s: %s + %d meses = %s, quiero %s", c.describe, c.from, c.n, got, c.want)
 		}
 	}
@@ -82,7 +84,7 @@ func TestDates(t *testing.T) {
 		amount float64
 		month  float64
 	}{{"semanal", 7, 30.44}, {"mensual", 12.99, 12.99}, {"bimestral", 30, 15}, {"trimestral", 30, 10}, {"semestral", 60, 10}, {"anual", 120, 10}} {
-		if got := (subData{Period: c.period, Amount: c.amount}).monthly(); !near(got, c.month) {
+		if got := (subData{Period: c.period, Amount: c.amount}).Monthly(); !near(got, c.month) {
 			t.Errorf("%s de %v: %v al mes", c.period, c.amount, got)
 		}
 	}
@@ -95,31 +97,6 @@ func TestDates(t *testing.T) {
 		if got := whenDay(day(d), today); got != want {
 			t.Errorf("whenDay(%s) = %q", d, got)
 		}
-	}
-	if inDays(day("2026-11-12"), today) != "en 3 días" || inDays(day("2026-11-07"), today) != "hace 2 días" {
-		t.Fatal("inDays")
-	}
-}
-
-func TestNumbers(t *testing.T) {
-	for in, want := range map[string]float64{"12,50": 12.5, "12.5": 12.5, "1.200": 1200, "1.234,56": 1234.56, "1234.56": 1234.56, "7 €": 7, "0,99": 0.99} {
-		if got, err := parseMoney(in); err != nil || !near(got, want) {
-			t.Errorf("parseMoney(%q) = %v %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"", "abc", "1,2,3"} {
-		if _, err := parseMoney(in); err == nil {
-			t.Errorf("parseMoney(%q) sin error", in)
-		}
-	}
-	if euros(1234.5) != "1.234,50 €" || signedEuros(3) != "+3,00 €" || signedEuros(-3) != "−3,00 €" || pct(104.4) != "104 %" {
-		t.Fatal("formato de importes")
-	}
-	if moneyInput(1200) != "1200" || moneyInput(12.5) != "12,5" || moneyInput(0) != "" {
-		t.Fatalf("moneyInput: %q %q", moneyInput(1200), moneyInput(12.5))
-	}
-	if clip("  hola   que  tal ", 7) != "hola qu" {
-		t.Fatal("clip")
 	}
 }
 
@@ -143,7 +120,7 @@ func TestSummarize(t *testing.T) {
 		t.Fatalf("presupuesto: %v %v %d", sum.Budget, sum.BudgetSpent, len(sum.Movs))
 	}
 	first := sum.ByCat[0]
-	if first.Name != "Comida" || !near(first.Spent, 110.5) || !first.over() || !near(first.Prev, 80) || first.Count != 2 {
+	if first.Name != "Comida" || !near(first.Spent, 110.5) || !first.Over() || !near(first.Prev, 80) || first.Count != 2 {
 		t.Fatalf("comida: %+v", first)
 	}
 	var ropa, sin catSpend
@@ -155,7 +132,7 @@ func TestSummarize(t *testing.T) {
 			sin = cs
 		}
 	}
-	if ropa.Budget != 50 || ropa.Spent != 0 || ropa.over() || !near(sin.Spent, 5) {
+	if ropa.Budget != 50 || ropa.Spent != 0 || ropa.Over() || !near(sin.Spent, 5) {
 		t.Fatalf("ropa %+v, sin categoría %+v", ropa, sin)
 	}
 	if len(sum.History) != 6 || !sum.History[0].Month.Equal(day("2026-06-01")) || !near(sum.History[0].Expenses, 10) ||
@@ -163,21 +140,14 @@ func TestSummarize(t *testing.T) {
 		t.Fatalf("últimos meses: %+v", sum.History)
 	}
 
-	ch := monthsChart(sum.History, day("2026-11-01"), day("2026-11-09"))
-	if ch == nil || len(ch.Bars) != 5 || ch.Bars[4].Class != "inc now" || len(ch.XTicks) != 6 || ch.XTicks[5].Label != "nov" || ch.XTicks[0].Label != "jun" {
-		t.Fatalf("gráfica: %+v", ch)
-	}
-	if monthsChart([]monthTotal{{Month: day("2026-11-01")}}, day("2026-11-01"), day("2026-11-09")) != nil {
-		t.Fatal("gráfica sin nada")
-	}
 	for _, c := range []struct {
 		spent, budget, max float64
 		want               meter
 	}{
-		{50, 100, 0, meter{W: "50", Mark: "100"}},
-		{125, 100, 0, meter{W: "100", Mark: "80", Over: true}},
-		{30, 0, 60, meter{W: "50", Plain: true}},
-		{0, 0, 0, meter{W: "0", Plain: true}},
+		{50, 100, 0, meter{W: 50}},
+		{125, 100, 0, meter{W: 100, Mark: 80, Over: true}},
+		{30, 0, 60, meter{W: 50, Plain: true}},
+		{0, 0, 0, meter{W: 0, Plain: true}},
 	} {
 		if got := newMeter(c.spent, c.budget, c.max); got != c.want {
 			t.Errorf("newMeter(%v, %v, %v) = %+v", c.spent, c.budget, c.max, got)

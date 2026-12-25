@@ -11,14 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 )
 
-var (
-	errNotFound  = errors.New("no existe")
-	errFull      = errors.New("has llegado al máximo")
-	errDuplicate = errors.New("ya existe")
-)
+const errDuplicate = app.Bad("Ya tienes una categoría con ese nombre.")
 
 const (
 	maxCategories = 60
@@ -54,9 +53,32 @@ func nullID(id int64) *int64 {
 	return &id
 }
 
-func isUnique(err error) bool {
+// unique dice con errDuplicate que esa categoría ya está.
+func unique(err error) error {
 	var pe *pgconn.PgError
-	return errors.As(err, &pe) && pe.Code == "23505"
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		return errDuplicate
+	}
+	return err
+}
+
+// one ejecuta algo que tiene que cambiar una fila de la persona.
+func (s store) one(ctx context.Context, sql string, args ...any) error {
+	tag, err := s.db.Exec(ctx, sql, args...)
+	if err == nil && tag.RowsAffected() == 0 {
+		return app.ErrNotFound
+	}
+	return err
+}
+
+// room da un error si la persona ya tiene limit filas en la tabla. what es cómo se llaman.
+func room(ctx context.Context, tx pgx.Tx, table, owner string, limit int, what string) error {
+	var n int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE owner = $1`, owner).Scan(&n)
+	if err == nil && n >= limit {
+		return app.Bad("Has llegado al máximo de " + what + ".")
+	}
+	return err
 }
 
 // ownCat es la condición «la categoría $3 es de $1 (o no hay)».
@@ -148,7 +170,7 @@ type category struct {
 }
 
 func (s store) catToken(name string) int64 {
-	return s.box.Token("categoria", strings.Join(seal.Words(name), " "))
+	return s.box.Token("categoria", strings.Join(textx.Words(name), " "))
 }
 
 // sortCats las ordena por nombre, con Ingresos y Otros al final.
@@ -166,7 +188,7 @@ func sortCats(list []category) {
 		if ri, rj := rank(list[i]), rank(list[j]); ri != rj {
 			return ri < rj
 		}
-		return seal.Fold(list[i].Name) < seal.Fold(list[j].Name)
+		return textx.Fold(list[i].Name) < textx.Fold(list[j].Name)
 	})
 }
 
@@ -191,20 +213,13 @@ func (s store) addCategory(ctx context.Context, owner string, d catData) (int64,
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM categories WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := room(ctx, tx, "categories", owner, maxCategories, "categorías"); err != nil {
 			return err
-		}
-		if n >= maxCategories {
-			return errFull
 		}
 		return tx.QueryRow(ctx, `INSERT INTO categories (owner, name_token, sealed) VALUES ($1, $2, $3) RETURNING id`,
 			owner, s.catToken(d.Name), sealed).Scan(&id)
 	})
-	if isUnique(err) {
-		return 0, errDuplicate
-	}
-	return id, err
+	return id, unique(err)
 }
 
 func (s store) updateCategory(ctx context.Context, owner string, c category) error {
@@ -212,25 +227,14 @@ func (s store) updateCategory(ctx context.Context, owner string, c category) err
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE categories SET name_token = $3, sealed = $4 WHERE owner = $1 AND id = $2`,
-		owner, c.ID, s.catToken(c.Name), sealed)
-	if isUnique(err) {
-		return errDuplicate
-	}
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return unique(s.one(ctx, `UPDATE categories SET name_token = $3, sealed = $4 WHERE owner = $1 AND id = $2`,
+		owner, c.ID, s.catToken(c.Name), sealed))
 }
 
 // deleteCategory la borra con sus reglas; sus movimientos y suscripciones
 // quedan sin categoría.
 func (s store) deleteCategory(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM categories WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM categories WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Reglas ----
@@ -265,17 +269,13 @@ func (s store) addRule(ctx context.Context, owner string, r rule) (int64, error)
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM rules WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := room(ctx, tx, "rules", owner, maxRules, "reglas"); err != nil {
 			return err
-		}
-		if n >= maxRules {
-			return errFull
 		}
 		err := tx.QueryRow(ctx, `INSERT INTO rules (owner, category_id, sealed)
 			SELECT $1, id, $3 FROM categories WHERE owner = $1 AND id = $2 RETURNING id`, owner, r.CatID, sealed).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		return err
 	})
@@ -283,11 +283,7 @@ func (s store) addRule(ctx context.Context, owner string, r rule) (int64, error)
 }
 
 func (s store) deleteRule(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM rules WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM rules WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Movimientos ----
@@ -322,8 +318,8 @@ type movement struct {
 	movData
 }
 
-// signed es el importe con signo: los gastos en negativo.
-func (m movement) signed() float64 {
+// Signed es el importe con signo: los gastos en negativo.
+func (m movement) Signed() float64 {
 	if m.Kind == kindIncome {
 		return m.Amount
 	}
@@ -372,25 +368,21 @@ func (s store) movement(ctx context.Context, owner string, id int64) (movement, 
 		return movement{}, err
 	}
 	if len(list) == 0 {
-		return movement{}, errNotFound
+		return movement{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
 
 func insertMov(ctx context.Context, tx pgx.Tx, owner string, m movement, sealed []byte) (int64, error) {
-	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM movements WHERE owner = $1`, owner).Scan(&n); err != nil {
+	if err := room(ctx, tx, "movements", owner, maxMovements, "movimientos"); err != nil {
 		return 0, err
-	}
-	if n >= maxMovements {
-		return 0, errFull
 	}
 	var id int64
 	err := tx.QueryRow(ctx, `INSERT INTO movements (owner, day, category_id, sealed)
 		SELECT $1::text, $2::date, $3::bigint, $4::bytea WHERE `+ownCat+` RETURNING id`,
 		owner, m.Day, nullID(m.CatID), sealed).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, errNotFound
+		return 0, app.ErrNotFound
 	}
 	return id, err
 }
@@ -415,12 +407,8 @@ func (s store) updateMovement(ctx context.Context, owner string, m movement) err
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE movements SET category_id = $3, day = $4, sealed = $5
+	return s.one(ctx, `UPDATE movements SET category_id = $3, day = $4, sealed = $5
 		WHERE owner = $1 AND id = $2 AND `+ownCat, owner, m.ID, nullID(m.CatID), m.Day, sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
 }
 
 // setCategory cambia la categoría de varios movimientos (al aplicar una
@@ -434,41 +422,30 @@ func (s store) setCategory(ctx context.Context, owner string, ids []int64, cat i
 }
 
 func (s store) deleteMovement(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM movements WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM movements WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Suscripciones ----
 
-// Periodicidades: cuántos meses (o días, la semanal) hay entre cobros.
-var periods = []struct {
-	Key, Label string
-	Months     int
-	Days       int
-}{
+// period es cada cuánto se cobra algo: cuántos meses (o días, la semanal) van de un
+// cobro a otro.
+type period struct {
+	Key, Label   string
+	Months, Days int
+}
+
+var periods = []period{
 	{"semanal", "Semanal", 0, 7}, {"mensual", "Mensual", 1, 0}, {"bimestral", "Cada 2 meses", 2, 0},
 	{"trimestral", "Trimestral", 3, 0}, {"semestral", "Semestral", 6, 0}, {"anual", "Anual", 12, 0},
 }
 
-func validPeriod(k string) bool {
+func periodOf(k string) (p period, ok bool) {
 	for _, p := range periods {
 		if p.Key == k {
-			return true
+			return p, true
 		}
 	}
-	return false
-}
-
-func periodLabel(k string) string {
-	for _, p := range periods {
-		if p.Key == k {
-			return p.Label
-		}
-	}
-	return k
+	return p, false
 }
 
 type subData struct {
@@ -489,30 +466,28 @@ type subscription struct {
 	subData
 }
 
-// monthly es lo que cuesta al mes, de media.
-func (x subData) monthly() float64 {
-	for _, p := range periods {
-		if p.Key == x.Period {
-			if p.Days > 0 {
-				return x.Amount * 365.25 / 12 / float64(p.Days)
-			}
-			return x.Amount / float64(p.Months)
-		}
+// Monthly es lo que cuesta al mes, de media.
+func (x subData) Monthly() float64 {
+	p, ok := periodOf(x.Period)
+	switch {
+	case !ok:
+		return 0
+	case p.Days > 0:
+		return x.Amount * 365.25 / 12 / float64(p.Days)
 	}
-	return 0
+	return x.Amount / float64(p.Months)
 }
 
 // after es el cobro siguiente a d.
 func (x subData) after(d time.Time) time.Time {
-	for _, p := range periods {
-		if p.Key == x.Period {
-			if p.Days > 0 {
-				return d.AddDate(0, 0, p.Days)
-			}
-			return addMonths(d, p.Months, x.Anchor)
-		}
+	p, ok := periodOf(x.Period)
+	switch {
+	case !ok:
+		return d.AddDate(0, 1, 0)
+	case p.Days > 0:
+		return d.AddDate(0, 0, p.Days)
 	}
-	return d.AddDate(0, 1, 0)
+	return fmtes.AddMonths(d, p.Months, x.Anchor)
 }
 
 func (s store) scanSubs(rows pgx.Rows) ([]subscription, error) {
@@ -532,7 +507,7 @@ func (s store) scanSubs(rows pgx.Rows) ([]subscription, error) {
 		if !list[i].Next.Equal(list[j].Next) {
 			return list[i].Next.Before(list[j].Next)
 		}
-		return seal.Fold(list[i].Name) < seal.Fold(list[j].Name)
+		return textx.Fold(list[i].Name) < textx.Fold(list[j].Name)
 	})
 	return list, err
 }
@@ -550,7 +525,7 @@ func (s store) subscription(ctx context.Context, owner string, id int64) (subscr
 		return subscription{}, err
 	}
 	if len(list) == 0 {
-		return subscription{}, errNotFound
+		return subscription{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -562,17 +537,13 @@ func (s store) addSub(ctx context.Context, owner string, x subscription) (int64,
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := room(ctx, tx, "subscriptions", owner, maxSubs, "suscripciones"); err != nil {
 			return err
-		}
-		if n >= maxSubs {
-			return errFull
 		}
 		err := tx.QueryRow(ctx, `INSERT INTO subscriptions (owner, category_id, sealed) SELECT $1::text, $3::bigint, $2::bytea WHERE `+
 			ownCat+` RETURNING id`, owner, sealed, nullID(x.CatID)).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		return err
 	})
@@ -584,20 +555,12 @@ func (s store) updateSub(ctx context.Context, owner string, x subscription) erro
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE subscriptions SET category_id = $3, sealed = $4 WHERE owner = $1 AND id = $2 AND `+ownCat,
+	return s.one(ctx, `UPDATE subscriptions SET category_id = $3, sealed = $4 WHERE owner = $1 AND id = $2 AND `+ownCat,
 		owner, x.ID, nullID(x.CatID), sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
 }
 
 func (s store) deleteSub(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM subscriptions WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM subscriptions WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // charge registra un cobro: apunta el movimiento y guarda la suscripción con
@@ -618,7 +581,7 @@ func (s store) charge(ctx context.Context, owner string, x subscription, m movem
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return errNotFound
+			return app.ErrNotFound
 		}
 		id, err = insertMov(ctx, tx, owner, m, ms)
 		return err
@@ -676,6 +639,6 @@ func (s store) purge(ctx context.Context, now time.Time) (int64, error) {
 	if _, err := s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1`, now.Add(-keepNotice)); err != nil {
 		return 0, err
 	}
-	tag, err := s.db.Exec(ctx, `DELETE FROM movements WHERE day < $1`, monthOf(dayOf(now)).AddDate(-keepYears, 0, 0))
+	tag, err := s.db.Exec(ctx, `DELETE FROM movements WHERE day < $1`, fmtes.MonthOf(fmtes.Day(now)).AddDate(-keepYears, 0, 0))
 	return tag.RowsAffected(), err
 }

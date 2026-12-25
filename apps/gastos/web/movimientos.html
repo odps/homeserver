@@ -1,59 +1,51 @@
 {{define "movimientos.html"}}{{template "head" .}}
-{{$s := .Stats}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow">Movimientos</p>
-  {{template "monthnav" .}}
+  {{template "monthnav" .Month}}
 </section>
 
 <section class="stats" aria-label="Cuentas del mes">
-  <div class="stat"><span class="stat-label">Gastos</span><span class="stat-value tnum">{{$s.Expenses}}</span><span class="stat-meta {{$s.PrevClass}}">{{with $s.PrevNote}}{{.}}{{else}}{{$s.Count}} movimiento{{if ne $s.Count 1}}s{{end}}{{end}}</span></div>
-  <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">{{$s.Income}}</span></div>
-  <div class="stat"><span class="stat-label">Balance</span><span class="stat-value {{$s.BalanceClass}} tnum">{{$s.Balance}}</span><span class="stat-meta">ingresos menos gastos</span></div>
+  <div class="stat main"><span class="stat-label">Gastos</span><span class="stat-value tnum">{{euros .Sum.Expenses}}</span><span class="stat-meta {{.Trend.Class}}">{{or .Trend.Text (plural (len .Sum.Movs) "movimiento" "movimientos")}}</span></div>
+  <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">{{euros .Sum.Income}}</span></div>
+  <div class="stat"><span class="stat-label">Balance</span><span class="stat-value tnum{{if gt .Sum.Balance 0.0}} in{{else if lt .Sum.Balance 0.0}} out{{end}}">{{signed .Sum.Balance}}</span><span class="stat-meta">ingresos menos gastos</span></div>
 </section>
 
-<details class="panel fold add" id="apuntar"{{if or .MovForm.Open .Error}} open{{end}}>
-  <summary>+ Apuntar un gasto o un ingreso</summary>
+<details class="panel fold" id="apuntar"{{if .Form.Open}} open{{end}}>
+  <summary>Apuntar un gasto o un ingreso</summary>
   <form method="post" action="{{.Base}}/movimiento/nuevo">
-    {{with .Month}}<input type="hidden" name="mes" value="{{.Key}}">{{end}}
-    {{template "movfields" .}}
+    <input type="hidden" name="mes" value="{{.Month.Key}}">
+    {{template "movfields" .Form}}
     <div class="actions"><button class="btn primary big">Apuntar</button></div>
   </form>
 </details>
 
-{{if .Stats.Count}}
-<form class="filter" method="get" action="{{.Base}}/">
-  {{with .Month}}<input type="hidden" name="mes" value="{{.Key}}">{{end}}
-  <label class="vh" for="cat">Solo de una categoría</label>
-  <div class="add-row">
-    <select id="cat" name="cat"><option value="">Todas las categorías</option>{{range .CatOpts}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}<option value="0"{{if eq .CatFilter "0"}} selected{{end}}>Sin categoría</option></select>
-    <button class="btn">Ver</button>
-  </div>
+{{if .Sum.Movs}}
+<form class="add-row" method="get" action="{{.Base}}/">
+  <input type="hidden" name="mes" value="{{.Month.Key}}">
+  <select name="cat" aria-label="Solo de una categoría"><option value="">Todas las categorías</option>{{template "options" .Cats}}<option value="0"{{if eq .Cat "0"}} selected{{end}}>Sin categoría</option></select>
+  <button class="btn">Ver</button>
 </form>
 {{end}}
-{{with .Filtered}}<p class="note">{{.}} · <a href="{{$.Base}}/?mes={{$.Month.Key}}">ver todas</a></p>{{end}}
+{{if .Cat}}<p class="note">{{.Only}}: {{signed .Total}} en {{plural .Count "movimiento" "movimientos"}} · <a href="{{.Base}}/?mes={{.Month.Key}}">ver todas</a></p>{{end}}
 
-{{if .Days}}
 {{range .Days}}
-<section class="group day">
-  <div class="group-head"><h2 class="label">{{.Label}}</h2>{{with .Total}}<span class="day-total tnum">{{.}}</span>{{end}}</div>
-  <ul class="rows">
+<section class="day">
+  <div class="day-head"><h2>{{.Label}}</h2>{{if .Spent}}<p class="tnum">−{{euros .Spent}}</p>{{end}}</div>
+  <ul class="rows plain">
     {{range .Rows}}
     <li class="row"><a class="row-link" href="{{$.Base}}/movimiento/{{.ID}}">
-      <span class="row-main"><span class="row-title">{{.Concept}}</span></span>
-      <span class="row-side tnum {{.Class}}">{{.Amount}}</span>
-      <span class="row-meta"><span class="chip">{{.Cat}}</span>{{with .Account}} · {{.}}{{end}}{{if .FromSub}} · suscripción{{end}}{{if .Talia}} · <span class="by">Talia</span>{{end}}{{with .Note}} · {{.}}{{end}}</span>
+      <span class="row-main row-title">{{.Concept}}</span>
+      <span class="row-side tnum{{if eq .Kind "ingreso"}} in{{end}}">{{signed .Signed}}</span>
+      <span class="row-meta"><span class="chip">{{.Cat}}</span>{{with .Account}} · {{.}}{{end}}{{if eq .Origin "suscripcion"}} · suscripción{{else if eq .Origin "asistente"}} · <span class="by">Talia</span>{{end}}{{with .Note}} · {{.}}{{end}}</span>
     </a></li>
     {{end}}
   </ul>
 </section>
-{{end}}
-{{else if .CatFilter}}
-<section class="empty"><p class="big">Nada en esa categoría este mes.</p></section>
-{{else}}
+{{else}}{{if .Cat}}{{template "empty" "Nada en esa categoría este mes."}}{{else}}
 <section class="empty">
   <p class="big">Sin movimientos en {{.Month.Label}}.</p>
   <p>Apunta cada gasto con su importe y su concepto: la categoría la pone una regla («mercadona» → Comida) y las puedes cambiar en <a href="{{.Base}}/categorias">Categorías</a>. Los cobros que se repiten van en <a href="{{.Base}}/suscripciones">Suscripciones</a>.</p>
   <p>Talia también puede apuntar («he gastado 23 € en gasolina») y decirte cómo vas.</p>
 </section>
-{{end}}
+{{end}}{{end}}
 {{template "foot" .}}{{end}}

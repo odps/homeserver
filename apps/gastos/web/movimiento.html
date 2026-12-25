@@ -1,32 +1,16 @@
 {{define "movimiento.html"}}{{template "head" .}}
-{{$f := .MovForm}}
-<section class="hero compact">
-  <p class="eyebrow"><a href="{{.Base}}/{{with .Month}}?mes={{.Key}}{{end}}">{{with .Month}}{{.Label}}{{else}}Movimientos{{end}}</a></p>
-  <h1 class="date">Editar movimiento</h1>
-  {{if eq $f.Origin "asistente"}}<div class="hero-meta"><span>Apuntado por Talia</span></div>{{else if eq $f.Origin "suscripcion"}}<div class="hero-meta"><span>Cobro registrado de una suscripción</span></div>{{end}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/?mes={{.Month.Key}}">{{.Month.Label}}</a></p>
+  <h1>Editar movimiento</h1>
+  {{if eq .Form.Origin "asistente"}}<p class="hero-meta">Apuntado por Talia</p>{{else if eq .Form.Origin "suscripcion"}}<p class="hero-meta">Cobro registrado de una suscripción</p>{{end}}
 </section>
 
-<form class="panel form" method="post" action="{{.Base}}/movimiento/{{$f.ID}}">
-  {{template "movfields" .}}
+<form class="panel" method="post" action="{{.Base}}/movimiento/{{.Form.ID}}">
+  {{template "movfields" .Form}}
   <div class="actions">
     <button class="btn primary big">Guardar</button>
-    <a class="btn ghost" href="{{.Base}}/{{with .Month}}?mes={{.Key}}{{end}}">Cancelar</a>
+    <a class="btn ghost" href="{{.Base}}/?mes={{.Month.Key}}">Cancelar</a>
   </div>
 </form>
-
-{{if .Confirm}}
-<form class="dangerzone confirm" id="borrar" method="post" action="{{.Base}}/movimiento/{{$f.ID}}/borrar">
-  <input type="hidden" name="confirmar" value="1">
-  <p><strong>¿Borrar este movimiento?</strong> No se puede deshacer.</p>
-  <div class="actions tight">
-    <button class="btn danger">Sí, borrarlo</button>
-    <a class="btn ghost" href="{{.Base}}/movimiento/{{$f.ID}}">Cancelar</a>
-  </div>
-</form>
-{{else}}
-<div class="dangerzone" id="borrar">
-  <p>¿Está mal o sobra?</p>
-  <a class="btn danger small" href="{{.Base}}/movimiento/{{$f.ID}}?borrar=1#borrar">Borrar…</a>
-</div>
-{{end}}
+{{template "confirm" (confirm . (printf "/movimiento/%d" .Form.ID) "¿Está mal o sobra?" "¿Borrar este movimiento?" "No se puede deshacer." "Sí, borrarlo")}}
 {{template "foot" .}}{{end}}

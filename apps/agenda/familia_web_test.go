@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// Lo que comparten las 12 apps de formularios, copiado en cada una hasta que la
-// fase 2 lo saque a una hoja común: el menú de cuenta, los tokens de color y las
+// Lo que comparten las apps de formularios que aún lo llevan copiado (las que no están en
+// platform/ui; al pasar una, se quita de la lista): el menú de cuenta, los colores y las
 // pestañas. Está aquí por ser la primera de la lista; lee los ficheros de todas.
 
-var familia = []string{"agenda", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "leer", "noticias", "papeles", "series"}
+var familia = []string{"agenda", "cartera", "casa", "coche", "compra", "entreno", "habitos", "leer", "noticias", "papeles", "series"}
 
 func ficheroWeb(t *testing.T, app, name string) string {
 	t.Helper()

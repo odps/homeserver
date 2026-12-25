@@ -3,47 +3,40 @@ package gastos
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/app"
-	"homeserver/platform/seal"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/textx"
 )
 
 // Tools de Talia. Las cuentas las hace el programa (como en la web): la IA
 // solo las cuenta. Respuestas en JSON con claves en español e importes en
 // euros. Solo datos: nada de consejos sobre qué hacer con el dinero.
 
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
-
 // toolMonth lee «AAAA-MM» (vacío: el mes de hoy).
 func toolMonth(s string, today time.Time) (time.Time, error) {
 	if strings.TrimSpace(s) == "" {
-		return monthOf(today), nil
+		return fmtes.MonthOf(today), nil
 	}
 	m, err := parseMonth(s)
 	if err != nil {
-		return m, bad("el mes va como AAAA-MM")
+		return m, app.Bad("el mes va como AAAA-MM")
 	}
 	return m, nil
 }
 
-// toolCat busca una categoría por su nombre; error con las que hay si no.
-func toolCat(c cats, name string) (category, error) {
+// toolCat busca una categoría por su nombre; error con las que hay si no. Sin nombre, 0.
+func toolCat(c cats, name string) (int64, error) {
 	x, ok := c.find(name)
-	if !ok {
-		return x, bad("no hay ninguna categoría «" + clip(name, 40) + "»; las que hay: " + c.names())
+	if !ok && strings.TrimSpace(name) != "" {
+		return 0, app.Bad("no hay ninguna categoría «" + textx.Line(name, 40) + "»; las que hay: " + c.names())
 	}
-	return x, nil
+	return x.ID, nil
 }
 
 // ---- Salidas ----
@@ -61,7 +54,7 @@ type movOut struct {
 }
 
 func movOutOf(c cats, m movement) movOut {
-	return movOut{ID: m.ID, Fecha: isoDay(m.Day), Tipo: m.Kind, Importe: m.Amount, Concepto: m.Concept, Categoria: c.name(m.CatID),
+	return movOut{ID: m.ID, Fecha: fmtes.ISODay(m.Day), Tipo: m.Kind, Importe: m.Amount, Concepto: m.Concept, Categoria: c.name(m.CatID),
 		Cuenta: m.Account, Nota: m.Note, Origen: m.Origin}
 }
 
@@ -75,10 +68,9 @@ type budgetLine struct {
 }
 
 func budgetLineOf(cs catSpend) budgetLine {
-	b := budgetLine{Categoria: cs.Name, Gastado: cs.Spent, Presupuesto: cs.Budget, Pasado: cs.over()}
+	b := budgetLine{Categoria: cs.Name, Gastado: cs.Spent, Presupuesto: cs.Budget, Pasado: cs.Over()}
 	if cs.Budget > 0 {
-		left, p := round2(cs.Budget-cs.Spent), round2(cs.Spent/cs.Budget*100)
-		b.Quedan, b.Pct = &left, &p
+		b.Quedan, b.Pct = new(round2(cs.Left())), new(round2(cs.Used()))
 	}
 	return b
 }
@@ -98,11 +90,10 @@ type subOut struct {
 }
 
 func subOutOf(c cats, x subscription, today time.Time) subOut {
-	o := subOut{ID: x.ID, Nombre: x.Name, Importe: x.Amount, Periodo: x.Period, Proximo: isoDay(x.Next), SinRegistro: x.Next.Before(today),
-		AlMes: round2(x.monthly()), Categoria: c.name(x.CatID), Cuenta: x.Account, Nota: x.Note}
+	o := subOut{ID: x.ID, Nombre: x.Name, Importe: x.Amount, Periodo: x.Period, Proximo: fmtes.ISODay(x.Next), SinRegistro: x.Next.Before(today),
+		AlMes: round2(x.Monthly()), Categoria: c.name(x.CatID), Cuenta: x.Account, Nota: x.Note}
 	if x.Notice >= 0 {
-		n := x.Notice
-		o.Aviso = &n
+		o.Aviso = new(x.Notice)
 	}
 	return o
 }
@@ -224,115 +215,70 @@ type delOut struct {
 	Descripcion string `json:"descripcion"`
 }
 
-// addTool registra una tool. Todos sus errores pasan por toolError, así que
-// ninguna puede devolver a la IA uno interno por descuido.
-func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		res, out, err := h(ctx, req, in)
-		if err != nil {
-			err = svc.toolError(t.Name, err)
-		}
-		return res, out, err
-	})
-}
-
-// toolError deja pasar tal cual los errores escritos para la persona. Los
-// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
-func (s *service) toolError(tool string, err error) error {
-	if isInput(err) || errors.Is(err, errNotFound) {
-		return err
-	}
-	s.log.Error("gastos mcp", "tool", tool, "err", err)
-	return errors.New("algo ha fallado en Gastos; prueba otra vez")
-}
-
-func addTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "gastos_apuntar", Description: "Apunta un gasto o un ingreso de la persona: importe en euros, concepto y, si los dice, fecha, categoría, cuenta o nota. La categoría, si no la dice, la eligen sus reglas por el concepto. Devuelve lo apuntado y cómo va el presupuesto de esa categoría este mes. Solo anota: no mueve dinero"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, addOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, addOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "gastos_apuntar", Description: "Apunta un gasto o un ingreso de la persona: importe en euros, concepto y, si los dice, fecha, categoría, cuenta o nota. La categoría, si no la dice, la eligen sus reglas por el concepto. Devuelve lo apuntado y cómo va el presupuesto de esa categoría este mes. Solo anota: no mueve dinero"},
+		func(ctx context.Context, who app.Identity, in addIn) (out addOut, err error) {
 			today := svc.today()
 			day := today
 			if strings.TrimSpace(in.Fecha) != "" {
-				if day, err = parseDay(in.Fecha); err != nil {
-					return nil, addOut{}, bad("la fecha va como AAAA-MM-DD")
+				if day, err = fmtes.ParseDay(in.Fecha); err != nil {
+					return out, app.Bad("la fecha va como AAAA-MM-DD")
 				}
 			}
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, addOut{}, err
+				return out, err
 			}
-			mi := movInput{Kind: in.Tipo, Day: day, Amount: in.Importe, Concept: in.Concepto, Account: in.Cuenta, Note: in.Nota, Origin: originAssistant}
-			if strings.TrimSpace(in.Categoria) != "" {
-				x, err := toolCat(c, in.Categoria)
-				if err != nil {
-					return nil, addOut{}, err
-				}
-				mi.CatID = x.ID
-			}
-			if in.Importe < 0 {
-				mi.Amount = -in.Importe
-			}
-			m, err := svc.addMovement(ctx, who.User, mi)
+			cat, err := toolCat(c, in.Categoria)
 			if err != nil {
-				return nil, addOut{}, err
+				return out, err
 			}
-			out := addOut{Apuntado: movOutOf(c, m)}
+			m, err := svc.addMovement(ctx, who.User, movInput{Kind: in.Tipo, Day: day, Amount: math.Abs(in.Importe), Concept: in.Concepto,
+				CatID: cat, Account: in.Cuenta, Note: in.Nota, Origin: originAssistant})
+			if err != nil {
+				return out, err
+			}
+			out = addOut{Apuntado: movOutOf(c, m)}
 			if m.Kind == kindExpense {
 				sum, _, err := svc.monthSummary(ctx, who.User, m.Day)
 				if err != nil {
-					return nil, out, err
+					return out, err
 				}
 				for _, cs := range sum.ByCat {
-					if cs.ID == m.CatID && cs.Budget > 0 && monthOf(m.Day).Equal(monthOf(today)) {
-						b := budgetLineOf(cs)
-						out.Presupuesto = &b
+					if cs.ID == m.CatID && cs.Budget > 0 && fmtes.MonthOf(m.Day).Equal(fmtes.MonthOf(today)) {
+						out.Presupuesto = new(budgetLineOf(cs))
 					}
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "gastos_lista", Description: "Los gastos e ingresos apuntados de un mes (por defecto, este), del más reciente al más antiguo, con su id, fecha, importe, concepto y categoría; se pueden filtrar por categoría o por un texto del concepto. También da lo que suman"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, listOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "gastos_lista", Description: "Los gastos e ingresos apuntados de un mes (por defecto, este), del más reciente al más antiguo, con su id, fecha, importe, concepto y categoría; se pueden filtrar por categoría o por un texto del concepto. También da lo que suman"},
+		func(ctx context.Context, who app.Identity, in listIn) (out listOut, err error) {
 			month, err := toolMonth(in.Mes, svc.today())
 			if err != nil {
-				return nil, listOut{}, err
+				return out, err
 			}
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, listOut{}, err
+				return out, err
 			}
-			only := int64(-1)
-			if strings.TrimSpace(in.Categoria) != "" {
-				x, err := toolCat(c, in.Categoria)
-				if err != nil {
-					return nil, listOut{}, err
-				}
-				only = x.ID
+			only, err := toolCat(c, in.Categoria)
+			if err != nil {
+				return out, err
 			}
 			movs, err := svc.store.movements(ctx, who.User, month, month.AddDate(0, 1, 0))
 			if err != nil {
-				return nil, listOut{}, err
+				return out, err
 			}
-			limit := in.Limite
-			if limit <= 0 {
-				limit = 50
+			limit := 50
+			if in.Limite > 0 {
+				limit = min(in.Limite, 300)
 			}
-			limit = min(limit, 300)
-			text := strings.Join(seal.Words(in.Texto), " ")
-			out := listOut{Mes: isoMonth(month), Movimientos: []movOut{}}
+			text := plain(in.Texto)
+			out = listOut{Mes: isoMonth(month), Movimientos: []movOut{}}
 			for _, m := range movs {
-				if only >= 0 && m.CatID != only {
-					continue
-				}
-				if text != "" && !strings.Contains(strings.Join(seal.Words(m.Concept+" "+m.Note), " "), text) {
+				if only != 0 && m.CatID != only || !strings.Contains(plain(m.Concept+" "+m.Note), text) {
 					continue
 				}
 				out.Total++
@@ -346,34 +292,29 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 			}
 			out.Gastos, out.Ingresos = round2(out.Gastos), round2(out.Ingresos)
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "gastos_resumen", Description: "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; lo gastado por categoría con su presupuesto y lo del mes anterior; la variación frente al mes anterior; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in monthIn) (*mcp.CallToolResult, summaryOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, summaryOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "gastos_resumen", Description: "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; lo gastado por categoría con su presupuesto y lo del mes anterior; la variación frente al mes anterior; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa"},
+		func(ctx context.Context, who app.Identity, in monthIn) (out summaryOut, err error) {
 			month, err := toolMonth(in.Mes, svc.today())
 			if err != nil {
-				return nil, summaryOut{}, err
+				return out, err
 			}
 			sum, _, err := svc.monthSummary(ctx, who.User, month)
 			if err != nil {
-				return nil, summaryOut{}, err
+				return out, err
 			}
 			subs, err := svc.store.subscriptions(ctx, who.User)
 			if err != nil {
-				return nil, summaryOut{}, err
+				return out, err
 			}
 			mo, _ := subsCost(subs)
-			out := summaryOut{Mes: isoMonth(month), Gastos: sum.Expenses, Ingresos: sum.Income, Balance: sum.Balance,
+			out = summaryOut{Mes: isoMonth(month), Gastos: sum.Expenses, Ingresos: sum.Income, Balance: sum.Balance,
 				MesAnterior:  monthOut{Mes: isoMonth(month.AddDate(0, -1, 0)), Gastos: sum.PrevExpenses, Ingresos: sum.PrevIncome},
 				PorCategoria: []catSumOut{}, UltimosMeses: []monthOut{}, Suscripciones: round2(mo)}
 			if sum.PrevExpenses > 0 {
-				v := round2((sum.Expenses/sum.PrevExpenses - 1) * 100)
-				out.VariacionGastos = &v
+				out.VariacionGastos = new(round2((sum.Expenses/sum.PrevExpenses - 1) * 100))
 			}
 			for _, cs := range sum.ByCat {
 				if cs.Spent <= 0 && cs.Income <= 0 && cs.Prev <= 0 {
@@ -381,159 +322,138 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				out.PorCategoria = append(out.PorCategoria, catSumOut{Categoria: cs.Name, Gastado: cs.Spent, Ingresos: cs.Income, Presupuesto: cs.Budget,
 					MesAnterior: cs.Prev, Movs: cs.Count})
-				if cs.over() {
+				if cs.Over() {
 					out.CategoriasPasada = append(out.CategoriasPasada, cs.Name)
 				}
 			}
 			for _, h := range sum.History {
 				out.UltimosMeses = append(out.UltimosMeses, monthOut{Mes: isoMonth(h.Month), Gastos: h.Expenses, Ingresos: h.Income})
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "gastos_presupuesto", Description: "Cómo va el presupuesto mensual de un mes (por defecto, este): por categoría, lo presupuestado, lo gastado, lo que queda y si se ha pasado, y los días que quedan del mes. Con «categoria» y «presupuesto» cambia el presupuesto al mes de esa categoría (0 lo quita), solo si la persona lo pide"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in budgetIn) (*mcp.CallToolResult, budgetOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, budgetOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "gastos_presupuesto", Description: "Cómo va el presupuesto mensual de un mes (por defecto, este): por categoría, lo presupuestado, lo gastado, lo que queda y si se ha pasado, y los días que quedan del mes. Con «categoria» y «presupuesto» cambia el presupuesto al mes de esa categoría (0 lo quita), solo si la persona lo pide"},
+		func(ctx context.Context, who app.Identity, in budgetIn) (out budgetOut, err error) {
 			today := svc.today()
 			month, err := toolMonth(in.Mes, today)
 			if err != nil {
-				return nil, budgetOut{}, err
+				return out, err
 			}
-			out := budgetOut{Mes: isoMonth(month), Categorias: []budgetLine{}}
+			out = budgetOut{Mes: isoMonth(month), Categorias: []budgetLine{}}
 			if in.Presupuesto != nil {
 				c, err := svc.loadCats(ctx, who.User)
 				if err != nil {
-					return nil, out, err
+					return out, err
 				}
 				if strings.TrimSpace(in.Categoria) == "" {
-					return nil, out, bad("di de qué categoría es el presupuesto")
+					return out, app.Bad("di de qué categoría es el presupuesto")
 				}
-				x, err := toolCat(c, in.Categoria)
+				cat, err := toolCat(c, in.Categoria)
 				if err != nil {
-					return nil, out, err
+					return out, err
 				}
-				v := *in.Presupuesto
-				if v < 0 {
-					v = 0
+				v := max(*in.Presupuesto, 0)
+				if err := svc.setBudgets(ctx, who.User, map[int64]float64{cat: v}); err != nil {
+					return out, err
 				}
-				if err := svc.setBudgets(ctx, who.User, map[int64]float64{x.ID: v}); err != nil {
-					return nil, out, err
-				}
-				out.Cambiado = x.Name + ": " + euros(round2(v)) + " al mes"
+				out.Cambiado = c.name(cat) + ": " + fmtes.Euros(round2(v)) + " al mes"
 				if v == 0 {
-					out.Cambiado = x.Name + ": sin presupuesto"
+					out.Cambiado = c.name(cat) + ": sin presupuesto"
 				}
 			}
 			sum, _, err := svc.monthSummary(ctx, who.User, month)
 			if err != nil {
-				return nil, out, err
+				return out, err
 			}
 			out.Presupuesto, out.Gastado, out.Quedan, out.GastosTotal = sum.Budget, sum.BudgetSpent, round2(sum.Budget-sum.BudgetSpent), sum.Expenses
 			out.SinPresupues = sum.Budget == 0
-			if monthOf(today).Equal(month) {
-				n := daysIn(month) - today.Day()
-				out.DiasQuedan = &n
+			if fmtes.MonthOf(today).Equal(month) {
+				out.DiasQuedan = new(daysLeft(today))
 			}
 			for _, cs := range sum.ByCat {
 				if cs.Budget > 0 || cs.Spent > 0 {
 					out.Categorias = append(out.Categorias, budgetLineOf(cs))
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "gastos_suscripciones", Description: "Las suscripciones y cargos que se repiten (Netflix, gimnasio, seguros…): importe, periodicidad, próximo cobro, si hay alguno sin registrar, y lo que cuestan en total al mes y al año. Con «nueva» añade una; con «registrar_cobro» (su id) apunta el cobro como gasto y pasa al siguiente"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in subsIn) (*mcp.CallToolResult, subsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, subsOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "gastos_suscripciones", Description: "Las suscripciones y cargos que se repiten (Netflix, gimnasio, seguros…): importe, periodicidad, próximo cobro, si hay alguno sin registrar, y lo que cuestan en total al mes y al año. Con «nueva» añade una; con «registrar_cobro» (su id) apunta el cobro como gasto y pasa al siguiente"},
+		func(ctx context.Context, who app.Identity, in subsIn) (out subsOut, err error) {
 			c, err := svc.loadCats(ctx, who.User)
 			if err != nil {
-				return nil, subsOut{}, err
+				return out, err
 			}
 			today := svc.today()
-			out := subsOut{Suscripciones: []subOut{}}
+			out = subsOut{Suscripciones: []subOut{}}
 			if n := in.Nueva; n != nil {
 				si := subInput{Name: n.Nombre, Amount: n.Importe, Period: n.Periodo, Notice: 3, Account: n.Cuenta, Note: n.Nota}
 				if n.Aviso != nil {
 					si.Notice = max(*n.Aviso, -1)
 				}
 				if strings.TrimSpace(n.Proximo) == "" {
-					return nil, out, bad("falta la fecha del próximo cobro: pregúntasela")
+					return out, app.Bad("falta la fecha del próximo cobro: pregúntasela")
 				}
-				if si.Next, err = parseDay(n.Proximo); err != nil {
-					return nil, out, bad("proximo_cobro va como AAAA-MM-DD")
+				if si.Next, err = fmtes.ParseDay(n.Proximo); err != nil {
+					return out, app.Bad("proximo_cobro va como AAAA-MM-DD")
 				}
-				if strings.TrimSpace(n.Categoria) != "" {
-					x, err := toolCat(c, n.Categoria)
-					if err != nil {
-						return nil, out, err
-					}
-					si.CatID = x.ID
+				if si.CatID, err = toolCat(c, n.Categoria); err != nil {
+					return out, err
 				}
 				x, err := svc.addSub(ctx, who.User, si)
 				if err != nil {
-					return nil, out, err
+					return out, err
 				}
-				o := subOutOf(c, x, today)
-				out.Creada = &o
+				out.Creada = new(subOutOf(c, x, today))
 			}
 			if in.RegistrarCobro != 0 {
 				m, _, err := svc.chargeSub(ctx, who.User, in.RegistrarCobro)
-				if errors.Is(err, errNotFound) {
-					return nil, out, bad("no hay ninguna suscripción con ese id: míralo en la lista")
+				if errors.Is(err, app.ErrNotFound) {
+					return out, app.Bad("no hay ninguna suscripción con ese id: míralo en la lista")
 				} else if err != nil {
-					return nil, out, err
+					return out, err
 				}
-				o := movOutOf(c, m)
-				out.Registrado = &o
+				out.Registrado = new(movOutOf(c, m))
 			}
 			list, err := svc.store.subscriptions(ctx, who.User)
 			if err != nil {
-				return nil, out, err
+				return out, err
 			}
 			for _, x := range list {
 				out.Suscripciones = append(out.Suscripciones, subOutOf(c, x, today))
 			}
 			mo, yr := subsCost(list)
 			out.AlMes, out.AlAno = round2(mo), round2(yr)
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "gastos_borrar", Description: "Borra un movimiento (por su id, de gastos_lista) o una suscripción (que=suscripcion, id de gastos_suscripciones). No se puede deshacer: antes de llamarla, di qué es (concepto, importe y fecha) y espera a que la persona lo confirme de forma explícita"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in delIn) (*mcp.CallToolResult, delOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, delOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "gastos_borrar", Description: "Borra un movimiento (por su id, de gastos_lista) o una suscripción (que=suscripcion, id de gastos_suscripciones). No se puede deshacer: antes de llamarla, di qué es (concepto, importe y fecha) y espera a que la persona lo confirme de forma explícita"},
+		func(ctx context.Context, who app.Identity, in delIn) (out delOut, err error) {
 			switch strings.ToLower(strings.TrimSpace(in.Que)) {
 			case "", "movimiento", "gasto", "ingreso":
 				m, err := svc.store.movement(ctx, who.User, in.ID)
 				if err == nil {
 					err = svc.store.deleteMovement(ctx, who.User, in.ID)
 				}
-				if errors.Is(err, errNotFound) {
-					return nil, delOut{}, bad("no existe ese movimiento: búscalo con gastos_lista")
+				if errors.Is(err, app.ErrNotFound) {
+					return out, app.Bad("no existe ese movimiento: búscalo con gastos_lista")
 				} else if err != nil {
-					return nil, delOut{}, err
+					return out, err
 				}
-				return nil, delOut{Borrado: true, Que: "movimiento", Descripcion: m.Kind + " de " + euros(m.Amount) + " · " + m.Concept + " · " + isoDay(m.Day)}, nil
+				return delOut{Borrado: true, Que: "movimiento", Descripcion: m.Kind + " de " + fmtes.Euros(m.Amount) + " · " + m.Concept + " · " + fmtes.ISODay(m.Day)}, nil
 			case "suscripcion", "suscripción":
 				x, err := svc.store.subscription(ctx, who.User, in.ID)
 				if err == nil {
 					err = svc.store.deleteSub(ctx, who.User, in.ID)
 				}
-				if errors.Is(err, errNotFound) {
-					return nil, delOut{}, bad("no existe esa suscripción: búscala con gastos_suscripciones")
+				if errors.Is(err, app.ErrNotFound) {
+					return out, app.Bad("no existe esa suscripción: búscala con gastos_suscripciones")
 				} else if err != nil {
-					return nil, delOut{}, err
+					return out, err
 				}
-				return nil, delOut{Borrado: true, Que: "suscripcion", Descripcion: x.Name + " · " + euros(x.Amount) + " " + strings.ToLower(periodLabel(x.Period))}, nil
+				p, _ := periodOf(x.Period)
+				return delOut{Borrado: true, Que: "suscripcion", Descripcion: x.Name + " · " + fmtes.Euros(x.Amount) + " " + strings.ToLower(p.Label)}, nil
 			}
-			return nil, delOut{}, bad("«que» es movimiento o suscripcion")
+			return out, app.Bad("«que» es movimiento o suscripcion")
 		})
 }

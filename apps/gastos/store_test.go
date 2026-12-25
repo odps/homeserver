@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
 )
 
 // TestFlowAndPrivacy recorre lo principal con la base de datos de pruebas:
@@ -13,7 +16,8 @@ import (
 // sus avisos, el resumen de la mañana, que nadie vea lo de otro y que nada
 // quede en claro.
 func TestFlowAndPrivacy(t *testing.T) {
-	svc, c := newTestService(t)
+	e := newTestApp(t)
+	svc, c := e.svc, e.c
 	ctx := context.Background()
 
 	// Lo de serie, una sola vez (también con otra instancia del servicio).
@@ -21,7 +25,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err != nil || len(cs.list) != len(defaultCats) {
 		t.Fatalf("categorías de serie: %d %v", len(cs.list), err)
 	}
-	other := &service{store: svc.store, log: svc.log, now: svc.now}
+	other := newService(e.env, c.Now)
 	if again, _ := other.loadCats(ctx, "ana"); len(again.list) != len(defaultCats) {
 		t.Fatalf("se repiten las de serie: %d", len(again.list))
 	}
@@ -67,12 +71,12 @@ func TestFlowAndPrivacy(t *testing.T) {
 		{Amount: 3, Concept: "sin fecha"},
 		{Day: day("2026-11-02"), Amount: 3, Concept: "de otro", CatID: lc.list[0].ID},
 	} {
-		if _, err := svc.addMovement(ctx, "ana", bad); !isInput(err) {
+		if _, err := svc.addMovement(ctx, "ana", bad); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", bad, err)
 		}
 	}
 	// La base de datos tampoco deja usar una categoría de otro.
-	if _, err := svc.store.addMovement(ctx, "ana", movement{Day: day("2026-11-02"), CatID: lc.list[0].ID, movData: movData{Kind: kindExpense, Amount: 1, Concept: "x"}}); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.addMovement(ctx, "ana", movement{Day: day("2026-11-02"), CatID: lc.list[0].ID, movData: movData{Kind: kindExpense, Amount: 1, Concept: "x"}}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("categoría de luis en la base de datos: %v", err)
 	}
 
@@ -80,21 +84,21 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if err := svc.setBudgets(ctx, "ana", map[int64]float64{comida.ID: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(n) != 0 {
 		t.Fatalf("avisa sin pasarse: %+v", n)
 	}
 	apunta(movInput{Day: day("2026-11-05"), Amount: 60, Concept: "Supermercado del barrio"})
 	apunta(movInput{Day: day("2026-11-06"), Amount: 5, Concept: "Panadería"})
-	got, err := svc.store.takeNotices(ctx, "ana", c.now())
+	got, err := svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 1 || got[0].Kind != "gastos" || got[0].Text != "⚠️ Has pasado el presupuesto de Comida de noviembre: llevas 114,30 € de 100,00 € (114 %)." {
 		t.Fatalf("aviso de presupuesto: %+v %v", got, err)
 	}
-	if again, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(again) != 0 {
+	if again, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(again) != 0 {
 		t.Fatal("los avisos se entregan una sola vez")
 	}
 	// Si cambia el presupuesto, puede volver a avisar.
 	svc.setBudgets(ctx, "ana", map[int64]float64{comida.ID: 110})
-	if got, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(got) != 1 || !strings.Contains(got[0].Text, "de 110,00 €") {
+	if got, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(got) != 1 || !strings.Contains(got[0].Text, "de 110,00 €") {
 		t.Fatalf("tras cambiar el presupuesto: %+v", got)
 	}
 
@@ -106,13 +110,13 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if m, _ := svc.store.movement(ctx, "ana", m3.ID); m.CatID != ocio.ID {
 		t.Fatal("no se ha aplicado")
 	}
-	if _, err := svc.addRule(ctx, "ana", "Regalo  RARO", comida.ID, false); !isInput(err) {
+	if _, err := svc.addRule(ctx, "ana", "Regalo  RARO", comida.ID, false); !app.IsBad(err) {
 		t.Fatalf("regla repetida: %v", err)
 	}
-	if _, err := svc.addRule(ctx, "ana", "algo", lc.list[0].ID, false); !isInput(err) {
+	if _, err := svc.addRule(ctx, "ana", "algo", lc.list[0].ID, false); !app.IsBad(err) {
 		t.Fatalf("regla con una categoría de luis: %v", err)
 	}
-	if _, err := svc.addCategory(ctx, "ana", "comida", 0); !isInput(err) {
+	if _, err := svc.addCategory(ctx, "ana", "comida", 0); !app.IsBad(err) {
 		t.Fatalf("categoría repetida: %v", err)
 	}
 	mascotas, err := svc.addCategory(ctx, "ana", "Mascotas", 30)
@@ -138,7 +142,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		{Name: "x", Amount: 1, Period: "mensual"},
 		{Name: "x", Amount: 1, Period: "mensual", Next: day("2026-12-01"), Notice: 90},
 	} {
-		if _, err := svc.addSub(ctx, "ana", bad); !isInput(err) {
+		if _, err := svc.addSub(ctx, "ana", bad); !app.IsBad(err) {
 			t.Errorf("acepta %+v: %v", bad, err)
 		}
 	}
@@ -151,19 +155,23 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Aviso del cobro: a partir de 3 días antes, una vez.
-	c.set(time.Date(2026, 11, 7, 12, 0, 0, 0, madrid))
-	if n, _ := svc.subNotices(ctx, "ana"); n != 0 {
-		t.Fatal("avisa antes de tiempo")
+	c.Set(at(12, 0).AddDate(0, 0, -2))
+	remind := func(want int) []notice {
+		t.Helper()
+		if err := svc.subNotices(ctx, "ana"); err != nil {
+			t.Fatal(err)
+		}
+		n, err := svc.store.takeNotices(ctx, "ana", c.Now())
+		if err != nil || len(n) != want {
+			t.Fatalf("avisos de cobros: %+v %v, quería %d", n, err, want)
+		}
+		return n
 	}
-	c.set(testNow())
-	if n, err := svc.subNotices(ctx, "ana"); err != nil || n != 1 {
-		t.Fatalf("aviso del cobro: %d %v", n, err)
-	}
-	if n, _ := svc.subNotices(ctx, "ana"); n != 0 {
-		t.Fatal("repite el aviso")
-	}
-	got, _ = svc.store.takeNotices(ctx, "ana", c.now())
-	if len(got) != 1 || got[0].Text != "🔔 Plataforma de ejemplo: cobro de 12,99 € el miércoles 11." {
+	remind(0) // aún es pronto
+	c.Set(at(12, 0))
+	got = remind(1)
+	remind(0)
+	if got[0].Text != "🔔 Plataforma de ejemplo: cobro de 12,99 € el miércoles 11." {
 		t.Fatalf("aviso: %+v", got)
 	}
 
@@ -197,40 +205,40 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if l, _ := svc.store.movements(ctx, "luis", time.Time{}, time.Time{}); len(l) != 0 {
 		t.Fatal("luis ve los movimientos de ana")
 	}
-	if _, err := svc.store.movement(ctx, "luis", m1.ID); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.movement(ctx, "luis", m1.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis ve un movimiento de ana")
 	}
-	if _, err := svc.updateMovement(ctx, "luis", m1.ID, movInput{Day: day("2026-11-02"), Amount: 1, Concept: "robado"}); !errors.Is(err, errNotFound) {
+	if _, err := svc.updateMovement(ctx, "luis", m1.ID, movInput{Day: day("2026-11-02"), Amount: 1, Concept: "robado"}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis cambia un movimiento de ana: %v", err)
 	}
-	if err := svc.store.deleteMovement(ctx, "luis", m1.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteMovement(ctx, "luis", m1.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra un movimiento de ana")
 	}
-	if _, err := svc.store.subscription(ctx, "luis", sub.ID); !errors.Is(err, errNotFound) {
+	if _, err := svc.store.subscription(ctx, "luis", sub.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis ve una suscripción de ana")
 	}
-	if _, _, err := svc.chargeSub(ctx, "luis", sub.ID); !errors.Is(err, errNotFound) {
+	if _, _, err := svc.chargeSub(ctx, "luis", sub.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis registra un cobro de ana")
 	}
-	if err := svc.store.deleteSub(ctx, "luis", sub.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteSub(ctx, "luis", sub.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra una suscripción de ana")
 	}
-	if err := svc.store.deleteCategory(ctx, "luis", comida.ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteCategory(ctx, "luis", comida.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra una categoría de ana")
 	}
-	if err := svc.updateCategory(ctx, "luis", comida.ID, "robada", 1); !errors.Is(err, errNotFound) {
+	if err := svc.updateCategory(ctx, "luis", comida.ID, "robada", 1); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis cambia una categoría de ana")
 	}
-	if err := svc.setBudgets(ctx, "luis", map[int64]float64{comida.ID: 1}); !errors.Is(err, errNotFound) {
+	if err := svc.setBudgets(ctx, "luis", map[int64]float64{comida.ID: 1}); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis cambia un presupuesto de ana")
 	}
-	if err := svc.store.deleteRule(ctx, "luis", rules[0].ID); !errors.Is(err, errNotFound) {
+	if err := svc.store.deleteRule(ctx, "luis", rules[0].ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis borra una regla de ana")
 	}
 	if l, _ := svc.store.subscriptions(ctx, "luis"); len(l) != 0 {
 		t.Fatal("luis ve las suscripciones de ana")
 	}
-	if n, _ := svc.store.takeNotices(ctx, "luis", c.now()); len(n) != 0 {
+	if n, _ := svc.store.takeNotices(ctx, "luis", c.Now()); len(n) != 0 {
 		t.Fatal("luis recibe los avisos de ana")
 	}
 	if lines, err := svc.todayLines(ctx, "luis"); err != nil || len(lines) != 0 {
@@ -248,7 +256,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		"Pendiente", "Comida", "Vivienda", "Mascotas", "Supermercado", "Panadería", "netflix", "presupuesto", "mensual", "anual", "gasto", "ingreso",
 		"importe", "concepto", "suscripcion"}
 	for _, tb := range []string{"owners", "categories", "rules", "movements", "subscriptions", "notices"} {
-		noPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db, tb, words...)
 	}
 
 	// Borrar una categoría: sus reglas se van y sus movimientos y
@@ -264,19 +272,19 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Lo viejo se borra: avisos de más de 7 días y movimientos de más de 5 años.
-	svc.store.addNotice(ctx, "ana", "viejo", c.now().Add(-8*24*time.Hour))
+	svc.store.addNotice(ctx, "ana", "viejo", c.Now().Add(-8*24*time.Hour))
 	if _, err := svc.store.addMovement(ctx, "ana", movement{Day: day("2021-10-31"), movData: movData{Kind: kindExpense, Amount: 1, Concept: "muy viejo"}}); err != nil {
 		t.Fatal(err)
 	}
 	keep, _ := svc.store.addMovement(ctx, "ana", movement{Day: day("2021-11-01"), movData: movData{Kind: kindExpense, Amount: 1, Concept: "viejo pero no tanto"}})
-	if n, err := svc.store.purge(ctx, c.now()); err != nil || n != 1 {
+	if n, err := svc.store.purge(ctx, c.Now()); err != nil || n != 1 {
 		t.Fatalf("borrar lo viejo: %d %v", n, err)
 	}
 	if _, err := svc.store.movement(ctx, "ana", keep); err != nil {
 		t.Fatal("borra de más")
 	}
 	var notices int
-	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.now().Add(-keepNotice)).Scan(&notices)
+	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-keepNotice)).Scan(&notices)
 	if notices != 0 {
 		t.Fatal("quedan avisos viejos")
 	}
@@ -285,19 +293,20 @@ func TestFlowAndPrivacy(t *testing.T) {
 // TestRound comprueba la tarea periódica: de madrugada no avisa de los
 // cobros; desde las 9, sí.
 func TestRound(t *testing.T) {
-	svc, c := newTestService(t)
+	e := newTestApp(t)
+	svc, c := e.svc, e.c
 	ctx := context.Background()
 	if _, err := svc.addSub(ctx, "ana", subInput{Name: "Plataforma de ejemplo", Amount: 9.99, Period: "mensual", Next: day("2026-11-10"), Notice: 1}); err != nil {
 		t.Fatal(err)
 	}
-	c.set(time.Date(2026, 11, 9, 7, 0, 0, 0, madrid))
-	svc.round(ctx)
-	if n, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(n) != 0 {
+	c.Set(at(7, 0))
+	svc.tasks.Pass(ctx)
+	if n, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(n) != 0 {
 		t.Fatalf("avisa de madrugada: %+v", n)
 	}
-	c.set(time.Date(2026, 11, 9, 9, 5, 0, 0, madrid))
-	svc.round(ctx)
-	if n, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(n) != 1 || n[0].Text != "🔔 Plataforma de ejemplo: cobro de 9,99 € mañana (10 nov)." {
+	c.Set(at(9, 5))
+	svc.tasks.Pass(ctx)
+	if n, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(n) != 1 || n[0].Text != "🔔 Plataforma de ejemplo: cobro de 9,99 € mañana (10 nov)." {
 		t.Fatalf("aviso: %+v", n)
 	}
 }
