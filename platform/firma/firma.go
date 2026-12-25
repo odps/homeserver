@@ -21,6 +21,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -84,12 +85,18 @@ type Manifest struct {
 }
 
 var (
-	validTag    = regexp.MustCompile(`^v([0-9]{8}\.[0-9]{6})-([0-9a-f]{7,40})$`)
-	validCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	validSHA    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	validFile   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	validVendor = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){3}$`)
+	validTag    = patron(`^v([0-9]{8}\.[0-9]{6})-([0-9a-f]{7,40})$`)
+	validCommit = patron(`^[0-9a-f]{40}$`)
+	validSHA    = patron(`^[0-9a-f]{64}$`)
+	validFile   = patron(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	validVendor = patron(`^[A-Za-z0-9-]{1,39}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){3}$`)
 )
+
+// patron compila una expresión regular la primera vez que se usa: este paquete va en hs,
+// que se inicializa entero en cada proceso del móvil, y solo el updater las necesita.
+func patron(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // VendorName es el nombre en Vendor del paquete asset de la release tag de repo.
 func VendorName(repo, tag, asset string) string { return repo + "/" + tag + "/" + asset }
@@ -161,7 +168,7 @@ func (m *Manifest) valid() error {
 		return fmt.Errorf("tag %q", m.Tag)
 	}
 	// El tag acaba en el commit: que no digan cosas distintas.
-	if !validCommit.MatchString(m.Commit) || !strings.HasPrefix(m.Commit, m.Tag[strings.LastIndexByte(m.Tag, '-')+1:]) {
+	if !validCommit().MatchString(m.Commit) || !strings.HasPrefix(m.Commit, m.Tag[strings.LastIndexByte(m.Tag, '-')+1:]) {
 		return fmt.Errorf("el commit %q no es el del tag %s", m.Commit, m.Tag)
 	}
 	if m.Created.IsZero() {
@@ -175,28 +182,28 @@ func (m *Manifest) valid() error {
 	}
 	seen := map[string]bool{}
 	for _, a := range m.Artifacts {
-		if !validFile.MatchString(a.Name) || !validSHA.MatchString(a.SHA256) || a.Size <= 0 || seen[a.Name] {
+		if !validFile().MatchString(a.Name) || !validSHA().MatchString(a.SHA256) || a.Size <= 0 || seen[a.Name] {
 			return fmt.Errorf("fichero %q", a.Name)
 		}
 		seen[a.Name] = true
 	}
 	for name, sum := range m.Units {
-		if !validFile.MatchString(name) || !validSHA.MatchString(sum) {
+		if !validFile().MatchString(name) || !validSHA().MatchString(sum) {
 			return fmt.Errorf("binario %q", name)
 		}
 	}
 	for app, list := range m.Migrations {
-		if !validFile.MatchString(app) {
+		if !validFile().MatchString(app) {
 			return fmt.Errorf("migraciones de %q", app)
 		}
 		for _, mg := range list {
-			if !validFile.MatchString(mg.File) || !validSHA.MatchString(mg.SHA256) || !ValidClass(mg.Class) {
+			if !validFile().MatchString(mg.File) || !validSHA().MatchString(mg.SHA256) || !ValidClass(mg.Class) {
 				return fmt.Errorf("migración %q de %s", mg.File, app)
 			}
 		}
 	}
 	for _, a := range m.Vendor {
-		if !validVendor.MatchString(a.Name) || !validSHA.MatchString(a.SHA256) || a.Size < 0 || seen[a.Name] {
+		if !validVendor().MatchString(a.Name) || !validSHA().MatchString(a.SHA256) || a.Size < 0 || seen[a.Name] {
 			return fmt.Errorf("paquete %q", a.Name)
 		}
 		seen[a.Name] = true
@@ -230,7 +237,7 @@ func (m *Manifest) Check(name string, size int64, sha256 string) error {
 // TagTime es la fecha de un tag de CI, vAAAAMMDD.HHMMSS-commit, en UTC. ok es
 // falso si no tiene esa forma.
 func TagTime(tag string) (t time.Time, ok bool) {
-	p := validTag.FindStringSubmatch(tag)
+	p := validTag().FindStringSubmatch(tag)
 	if p == nil {
 		return t, false
 	}
