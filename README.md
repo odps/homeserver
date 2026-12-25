@@ -2,7 +2,7 @@
 
 Apps personales pequeñas con tools MCP para un agente de IA, pensadas para correr 24/7 en un móvil con Termux y migrables a una Raspberry Pi o un VPS (el código compila y se prueba en Linux; ver [Compilación](#compilación)).
 
-- **Go**: un proceso por app, binarios estáticos (`CGO_ENABLED=0`).
+- **Go**: un solo binario estático (`CGO_ENABLED=0`), `hs`, con todas las apps y los servicios. Cada uno corre en su proceso.
 - **PostgreSQL**: una sola base de datos, con un schema y un rol por app.
 - **Despliegue pull**: cada push a `main` que cambie algo más que documentación pasa los tests y deja una Release en borrador, que no se despliega hasta que una persona la aprueba en su PC (`go run ./cmd/release aprobar`; ver [Releases](#releases)). El updater del servidor descarga la última publicada, la verifica, hace un `pg_dump`, cambia de versión, reinicia y comprueba que todo ha vuelto; si algo falla, vuelve a la versión anterior y la comprueba igual (ver [Reinicio y vuelta atrás](#reinicio-y-vuelta-atrás)).
 
@@ -15,20 +15,21 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `platform/dbtest` | Schema temporal por test |
 | `platform/version` | Versión de la release desde la que se ejecuta (su fichero `VERSION`) y el `User-Agent` con el que las apps se presentan fuera |
 | `platform/hora` | La hora de Madrid |
-| `cmd/hs` | El binario del móvil: elige qué app ser por el nombre con el que se le llama |
-| `apps/<app>` | Cada app: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
+| `platform/builds` | `builds.json`: la huella del código de cada programa, con la que el updater sabe cuáles cambian |
+| `cmd/hs` | El binario del móvil: elige qué app o servicio ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Las listas, en `apps.go` y `servicios.go` |
+| `apps/<app>` | Cada app es un paquete que exporta `Spec`: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
 | `apps/libros` | Biblioteca y lector (EPUB, PDF, MOBI, AZW3, FB2, FBZ, CBZ) con progreso sincronizado entre dispositivos, PWA sin conexión y búsqueda en bibliotecas públicas legales (Project Gutenberg, Wikisource e Internet Archive con licencia libre); lector basado en [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT), incluido en `web/vendor/foliate` |
 | `apps/asistente` | Bot de Telegram privado: consulta las apps por MCP (libros, cómics), busca en internet (Brave Search), lee páginas y guarda notas. Modelo por API compatible con OpenAI (Groq, Gemini, OpenRouter); las claves se ponen en el panel (sección Asistente) |
 | Las demás de `apps/` | Noticias, agenda y correo, entreno, papeles, compra, cartera, gastos, casa, coche, hábitos, leer después y series |
-| `cmd/updater` | Updater pull con vuelta atrás |
-| `cmd/release` | Herramienta del PC: comprueba, firma y publica los borradores. En CI escribe `release.json`. No va al móvil |
+| `cmd/release` | Herramienta del PC: comprueba, firma y publica los borradores. En CI hace el paquete y escribe `release.json`. No va al móvil |
 | `platform/firma` | Formato de `release.json`, su firma y las claves públicas que se admiten |
 | `platform/netfix` | DNS en Android (ver [DNS](#dns)) |
-| `cmd/copias` | En el PC: comprueba, ensaya y descifra las copias de seguridad (`go run ./cmd/copias`) |
-| `cmd/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
-| `cmd/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
-| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios auxiliares que se comprueban en cada despliegue y se reinician si cambia su binario |
-| `deploy/build.sh` | Compilación del paquete del móvil (android/arm64) |
+| `cmd/copias` | En el PC: comprueba, ensaya y descifra las copias de seguridad (`go run ./cmd/copias`). Tampoco va al móvil |
+| `internal/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
+| `internal/updater` | Updater pull con vuelta atrás |
+| `internal/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
+| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios que se comprueban en cada despliegue |
+| `deploy/build.sh` | Compilación del paquete del móvil (android/arm64): `hs` y Tailscale |
 | `tools/tailscale` | La versión de Tailscale que se compila para el móvil, en un módulo de Go aparte |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
 | `deploy/termux/ajustar-postgres.sh` | Sube `max_connections` a 40 en una instalación anterior (reinicia PostgreSQL). Lo prueba en el CI `ajustar-postgres_test.sh`, que necesita Docker |
@@ -39,13 +40,13 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 2. Añadirla a `deploy/apps.json` con un puerto libre (8101, 8102…).
 3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 
-Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `cmd/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba).
+Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba).
 
 Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
 
 Las que piden algo a un servicio de fuera se presentan todas igual, con `version.UserAgent`: un cliente automático personal, sin decir de quién ni hacerse pasar por un navegador (de momento, salvo las series de cómic de Libros).
 
-Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia el binario, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`, cifrado si las copias tienen clave.
+Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia los programas, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`, cifrado si las copias tienen clave.
 
 La primera línea de una migración nueva dice su clase: `-- clase: expand` (añade), `data` (reescribe datos) o `contract` (borra o restringe). Sale en el resumen antes de aprobar una release. Una migración ya desplegada no se toca: cada schema guarda en `platform_meta` la suma de las aplicadas, y la app avisa en el log si el fichero ha cambiado.
 
@@ -66,14 +67,20 @@ CI (`.github/workflows/ci.yml`), en cada push a `main`:
 2. si desde la última ejecución buena ha cambiado algo más que documentación (`docs/` y los `.md`), compila el paquete en un job sin permiso para escribir;
 3. y otro job crea el borrador con tres ficheros: `homeserver_android_arm64.tar.gz`, `checksums.txt` y `release.json`, que dice el commit y los hashes de los ficheros, de cada binario y de cada migración.
 
-En el PC, `go run ./cmd/release aprobar` comprueba el borrador, vuelve a compilar los binarios y mira que sean los mismos, enseña lo que cambia, lo firma y lo publica. Mientras no haya claves en `platform/firma/claves.go`, lo publica sin firma y el updater solo comprueba `checksums.txt`; cuando las haya, no instala nada que no lleve la firma, y la frase de paso solo se escribe en la copia de la herramienta que se guarda con las claves (`release instalar`), no con `go run`. Para tener otro borrador sin cambiar nada, `gh workflow run ci.yml`.
+El paquete lleva `bin/hs`, `bin/tailscale` y `bin/tailscaled`, un enlace a `hs` por app y por servicio, `apps.json`, `VERSION` y `builds.json`. Si `hs` o el paquete pasan de 45 MB, CI falla: el límite está en `cmd/release/empaquetar.go` y se sube a propósito.
+
+En el PC, `go run ./cmd/release aprobar` comprueba el borrador, mira que el paquete lleve justo lo que tiene que llevar, vuelve a compilar los binarios y a calcular `builds.json` y mira que sean los mismos, enseña lo que cambia y qué se reinicia, lo firma y lo publica. Mientras no haya claves en `platform/firma/claves.go`, lo publica sin firma y el updater solo comprueba `checksums.txt`; cuando las haya, no instala nada que no lleve la firma, y la frase de paso solo se escribe en la copia de la herramienta que se guarda con las claves (`release instalar`), no con `go run`. Para tener otro borrador sin cambiar nada, `gh workflow run ci.yml`.
 
 ### Compilación
 
-`deploy/build.sh <tag>` deja el paquete en `dist/`, y `deploy/build.sh --binarios <tag> <dir>`, solo los binarios. Son reproducibles: con el mismo commit y el mismo tag salen iguales, byte a byte, en Linux y en Windows. Por eso:
+`deploy/build.sh <tag>` deja el paquete en `dist/`, y `deploy/build.sh --binarios <dir>`, solo los binarios. Son reproducibles: con el mismo commit salen iguales, byte a byte, en Linux y en Windows. Por eso:
 - se usa el Go exacto de `go.mod`, que se descarga si falta, y se ignora la configuración de Go de la máquina;
-- no llevan datos de git, solo el tag;
+- no llevan datos de git ni la versión: `hs` lee el tag del fichero `VERSION` de su release;
 - todo el texto va con LF (`.gitattributes`). Si queda algún fichero con finales de línea de Windows, el script para y lo dice: git no lo enseña como cambiado, pero el binario saldría distinto.
+
+El paquete lo hace `cmd/release` y no `tar`: en Windows, `ln -s` copia el fichero en vez de enlazarlo.
+
+`builds.json` dice, por cada programa, el hash de todo lo que entra en él: sus ficheros y los de los paquetes que importa, los módulos de fuera con su versión, Go, las opciones de compilar y lo que `cmd/hs` ejecuta siempre. Un cambio en `apps/gastos` solo cambia la huella de `gastos`; uno en `platform/app`, las de todos los que van en `hs`. Se calcula sin compilar ni ejecutar nada (`cmd/release/builds.go`). `go run ./cmd/release builds` lo enseña y, con `-detalle gastos`, lo que entra en la de uno.
 
 Solo se compila para el móvil. Para una Raspberry Pi o un VPS habría que volver a añadir su plataforma a `deploy/build.sh`: el updater busca `homeserver_<os>_<arch>.tar.gz`. CI comprueba que el código sigue compilando para Linux.
 
@@ -85,15 +92,17 @@ Android no tiene `/etc/resolv.conf`, así que en el móvil las apps, la pasarela
 
 ### Reinicio y vuelta atrás
 
-Antes de tocar nada, el updater ejecuta el de la versión nueva con `comprobar` (`cmd/updater/comprobar.go`): si en el móvil no funciona, esa versión no se instala, porque después no quedaría quien volviera atrás. Y en cada vuelta deja una señal en `~/srv/state/updater-vivo.json`; si se queda vieja, avisan el panel y Telegram.
+Antes de tocar nada, el updater ejecuta el de la versión nueva con `comprobar` (`internal/updater/comprobar.go`): si en el móvil no funciona, esa versión no se instala, porque después no quedaría quien volviera atrás. Y en cada vuelta deja una señal en `~/srv/state/updater-vivo.json`; si se queda vieja, avisan el panel y Telegram.
 
-El updater (`cmd/updater/restart.go`) reinicia en este orden: para la pasarela, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios cuyo binario haya cambiado; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+Solo reinicia lo que en la versión nueva es distinto (`internal/updater/seleccion.go`): si ha cambiado su huella en `builds.json`, su script o sus variables, si no está en marcha o no responde, o si no puede saberlo. Lo demás sigue con el `hs` de una versión anterior, así que las apps pueden decir versiones distintas; las releases que alguien ejecuta no se borran, y lo que se queda demasiado atrás se reinicia con la siguiente. Dossier se reinicia siempre.
 
-`tailscale_web` y `netwatch` solo se reinician si el binario que ejecutan no es, byte a byte, el de la versión nueva: reiniciar `tailscaled` corta las conexiones de todo el mundo. Por eso `deploy/build.sh` compila `netwatch` sin la versión, y CI falla si aun así cambia. Siguen en marcha aunque se borre la versión con la que arrancaron. Sus scripts los escribe `bootstrap.sh`: si se cambian a mano, hay que hacer `sv restart <servicio>`.
+El orden (`internal/updater/restart.go`): si cambia la pasarela, la para, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+
+`tailscale_web` solo se reinicia si el `tailscaled` que ejecuta no es, byte a byte, el de la versión nueva: reiniciarlo corta las conexiones de todo el mundo. Sigue en marcha aunque se borre la versión con la que arrancó. Su script y el de `netwatch` los escribe `bootstrap.sh`: si se cambian a mano, hay que hacer `sv restart <servicio>`.
 
 Una versión se da por buena cuando:
 - la pasarela responde en `/healthz` y, en el puerto propio de cada app que lo tiene (`site.listen`), en `/_hs/healthz`;
-- cada app responde en `/health` con la versión nueva (Dossier, en `/api/health` y sin versión);
+- cada app responde en `/health` con la versión nueva o, si no se ha reiniciado, con otra en la que era igual (Dossier, en `/api/health` y sin versión);
 - `sv status` da por estables los servicios de `services` que existan en ese servidor (`netwatch`, `tailscale_web`…).
 
 Si no, se vuelve a la anterior, con sus scripts de arranque, y se comprueba igual. El resultado queda en el log del updater y en `~/srv/state/deploys.jsonl`, que es lo que enseña el panel y de donde sale el aviso por Telegram; si la anterior tampoco responde, el texto empieza por «ATENCIÓN». Una versión que no responde se descarta (`~/srv/state/bad`) y se prueba otra vez pasada una hora; si vuelve a fallar, no se reintenta más: hay que publicar otra. Para volver a mano a una versión que ya está en el móvil, `~/srv/current/bin/updater volver`, que sin más enseña cuáles hay. Con claves de firma, publicar otra vez una versión antigua no sirve: el móvil no instala nada anterior a lo que tiene. Los pasos, en [docs/despliegue.md](docs/despliegue.md).
@@ -143,7 +152,7 @@ Cada sección se refresca sola.
 ```bash
 go vet ./...
 TEST_DATABASE_URL=postgres://... go test ./...   # sin la variable, los tests de base de datos se saltan
-bash deploy/build.sh --comprobar                 # que compila para el móvil, también Tailscale
+bash deploy/build.sh --comprobar                 # el paquete del móvil, con Tailscale, sin dejar nada
 ```
 
 Para arrancar una app en local, sin pasarela ni updater:

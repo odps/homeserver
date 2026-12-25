@@ -15,12 +15,12 @@ go run ./cmd/release aprobar
 Coge el último borrador y:
 
 1. lo descarga y mira que los ficheros sean los que dice `release.json`;
-2. comprueba que el commit está en `main` y que el paquete no lleva nada de más;
-3. vuelve a compilar los programas en tu PC y compara: tienen que salir idénticos;
+2. comprueba que el commit está en `main` y que el paquete lleva justo lo que tiene que llevar;
+3. vuelve a compilar los programas en tu PC y a calcular qué código lleva cada uno (`builds.json`), y compara: tienen que salir idénticos;
 4. te enseña qué cambia: commits, base de datos, qué se reinicia;
 5. te pide la frase de paso y un «sí», y publica.
 
-El móvil la instala en unos minutos y, si algo no responde, vuelve solo a la anterior. El resultado sale en el panel, en Despliegues.
+El móvil la instala en unos minutos y, si algo no responde, vuelve solo a la anterior. El resultado sale en el panel, en Despliegues. Solo se corta lo que cambia ([Qué se reinicia en el móvil](#qué-se-reinicia-en-el-móvil)).
 
 Para mirar sin publicar: `go run ./cmd/release aprobar -solo-comprobar`. Para un borrador concreto, añade su nombre: `aprobar v20260102.030405-abcdef0`.
 
@@ -35,13 +35,25 @@ Para mirar sin publicar: `go run ./cmd/release aprobar -solo-comprobar`. Para un
 
 ### Si no cuadra
 
-- **«Los binarios del borrador no salen de este código».** CI ha compilado otra cosa. No lo publiques: pide otro borrador con `gh workflow run ci.yml` y, si vuelve a pasar, hay que averiguar por qué. La opción `-aunque-no-cuadre "el motivo"` existe para cuando ya se sabe la causa y es inofensiva; el motivo queda apuntado en `%USERPROFILE%\.homeserver\aprobaciones.log`.
+- **«El paquete del móvil lleva algo que no debería: ./builds.json».** Tu copia guardada de la herramienta es de antes de que todo fuera en un solo programa y no entiende el paquete nuevo. No pasa nada y no ha publicado nada: ponla al día con los pasos de [La copia de la herramienta](#la-copia-de-la-herramienta) y repite. Si después de eso dice que el paquete lleva **otra cosa** que no debería, o que falta o sobra algo, no lo publiques.
+- **«El borrador no sale de este código».** CI ha compilado otra cosa. Si lo único que no cuadra es `builds.json` y esa versión cambia `cmd/release`, puede ser que tu copia de la herramienta sea más antigua: ponla al día y repite. Si no, no lo publiques: pide otro borrador con `gh workflow run ci.yml` y, si vuelve a pasar, hay que averiguar por qué. La opción `-aunque-no-cuadre "el motivo"` existe para cuando ya se sabe la causa y es inofensiva; el motivo queda apuntado en `%USERPROFILE%\.homeserver\aprobaciones.log`.
 - **«No se ha podido compilar aquí».** Suele ser que no hay conexión para bajar Go o una dependencia. Repite la orden.
 - **«El borrador no tiene release.json».** Es de antes de que hubiera firmas, o CI no terminó. Pide otro con `gh workflow run ci.yml`. (Un commit que solo cambie documentación, o vacío, no crea borrador.)
 - **«Lleva el campo … que la versión que hay en el móvil no conoce».** Si se publicara, el móvil rechazaría esa versión y todas las siguientes. Primero hay que desplegar un updater que entienda ese campo, y después lo que lo usa.
 - **Se publicó a mano, sin firma.** El móvil no la instala. Devuélvela a borrador con `gh release edit <tag> --draft=true` y apruébala.
 
 Para comprobar una versión ya publicada: `go run ./cmd/release verificar <tag>`.
+
+## Qué se reinicia en el móvil
+
+Todas las apps y la pasarela son un mismo programa, `hs`, pero al instalar una versión solo se reinicia lo que en ella es distinto: su código, su puerto o sus variables. Lo demás sigue en marcha, y puede pasar meses con el `hs` de una versión anterior: **no es un error que una app diga una versión más vieja que la activa**.
+
+- Se reinicia todo si cambia algo común (`platform/`, una dependencia, Go) o si el móvil no puede saber qué ha cambiado. La primera versión con `hs` también lo reinicia todo.
+- Dossier se reinicia siempre. Tailscale, solo si cambia su programa.
+- También se reinicia lo que estaba parado o no respondía, y lo que lleve demasiadas versiones sin tocarse: el móvil no guarda más de cuatro.
+- El motivo de cada reinicio está en el log del updater: `grep reinicia $PREFIX/var/log/sv/homeserver-updater/current`.
+
+Para reiniciar una app a mano: `sv restart $PREFIX/var/service/<app>`.
 
 ## Volver atrás
 
@@ -53,7 +65,7 @@ Para comprobar una versión ya publicada: `go run ./cmd/release verificar <tag>`
   ~/srv/current/bin/updater volver <tag> el motivo    # vuelve a esa
   ```
 
-  Solo valen las que ya están en el móvil. No instalará nada más hasta que publiques una versión más nueva.
+  Solo valen las que ya están en el móvil. No instalará nada más hasta que publiques una versión más nueva. Nada se queda ejecutando la que dejas.
 - **Sin prisa, o la versión buena ya no está en el móvil:** deshaz el cambio y despliega como siempre:
 
   ```
@@ -90,7 +102,7 @@ El panel dice «El updater no da señales» o «El updater falla en todas las vu
    for s in $(ls ~/srv/current/bin) dossier homeserver-updater; do [ -d $s ] && sv restart ./$s; done
    ```
 
-Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla.
+Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla. Arranca también, sin que hagan nada, todas las apps y servicios de esa versión, y dice cuál falla.
 
 ## Las claves
 
@@ -127,6 +139,17 @@ Mientras `claves.go` esté vacío, todo funciona igual, pero se publica sin firm
 ```
 
 No se actualizan solas. Cuando una versión que has aprobado cambie estas herramientas, `aprobar` lo dice al acabar: mira esos cambios y, si están bien, `go run ./cmd/release instalar`.
+
+**Antes de aprobar la primera versión con un solo programa (`hs`) hay que actualizarla**, porque la de antes no entiende el paquete y lo rechaza:
+
+```
+git pull
+git log -p -- cmd/release cmd/copias platform/firma platform/builds    # mira qué cambia
+go run ./cmd/release instalar
+& "$HOME\.homeserver\release.exe" aprobar -solo-comprobar
+```
+
+Al revés pasa lo mismo: para aprobar una versión que vuelva al código de antes de `hs`, `instalar` desde ese código.
 
 **Lo que esto no evita:** si creas las claves o instalas la copia desde un código que ya era malicioso, no sirve de nada. Hazlo con la carpeta al día y sabiendo qué hay en ella.
 
@@ -195,4 +218,5 @@ Las copias de seguridad hechas con la clave perdida no se pueden abrir. Haz una 
 
   `expand` añade y la versión anterior sigue funcionando; `data` reescribe datos; `contract` borra o restringe. Una migración ya desplegada no se toca, ni para ponerle la clase.
 - **`release.json`** lo escribe CI con `go run ./cmd/release manifiesto`; el formato está en `platform/firma`. Un campo desconocido se rechaza, así que para añadir uno hay que desplegar antes un updater que lo entienda; `aprobar` no deja publicarlo si no.
+- **`builds.json`** va dentro del paquete y lo calcula `cmd/release/builds.go`. Si cambias lo que entra en una huella, cambia también `recetaBuilds`: con la siguiente versión se reinicia todo, y para aprobarla hay que actualizar antes la copia de la herramienta. Si CI y tu PC no dan lo mismo, compara `go run ./cmd/release builds -detalle <programa>` en los dos.
 - **Compilación.** `cmd/release/compilar.go` repite las opciones de `deploy/build.sh` en vez de llamarlo, para no ejecutar en el PC nada del commit que se está comprobando. Si cambian en un sitio, hay que cambiarlas en el otro; un test avisa.
