@@ -165,11 +165,15 @@ var notInInit = map[string][]string{
 	"os":   {"*"}, "os/exec": {"*"}, "net": {"Listen", "Dial"}, "mime": {"AddExtensionType"}, "expvar": {"*"},
 }
 
+// outbound es con qué se pide algo a otro servidor.
+const outbound = "platform/netguard o, a un servicio fijo, un http.Client con plazo"
+
 // notInApps es lo que una app no usa en ningún sitio, y lo que se usa en su lugar.
 var notInApps = map[string]map[string]string{
-	"os":                      {"Getenv": "env.Config", "LookupEnv": "env.Config", "Environ": "env.Config", "ExpandEnv": "env.Config", "Setenv": "env.Config", "Exit": "un error", "Chdir": "env.DataDir"},
-	"context":                 {"Background": "env.Go o env.Once, o context.WithoutCancel", "TODO": "env.Go o env.Once"},
-	"net/http":                {"Handle": "env.Mux", "HandleFunc": "env.Mux", "DefaultServeMux": "env.Mux"},
+	"os":      {"Getenv": "env.Config", "LookupEnv": "env.Config", "Environ": "env.Config", "ExpandEnv": "env.Config", "Setenv": "env.Config", "Exit": "un error", "Chdir": "env.DataDir"},
+	"context": {"Background": "env.Go o env.Once, o context.WithoutCancel", "TODO": "env.Go o env.Once"},
+	"net/http": {"Handle": "env.Mux", "HandleFunc": "env.Mux", "DefaultServeMux": "env.Mux",
+		"Get": outbound, "Head": outbound, "Post": outbound, "PostForm": outbound, "DefaultClient": outbound},
 	"os/signal":               {"*": "el contexto de env.Go"},
 	"flag":                    {"*": "env.Config"},
 	"homeserver/platform/app": {"Run": "Spec, que ejecuta hs"},
@@ -273,6 +277,7 @@ func TestBreaks(t *testing.T) {
 		`func f() { os.Getenv("X") }`:                                      1,
 		`func f() { go g(context.Background()) }`:                          1,
 		`func f(ctx context.Context) { g(context.WithoutCancel(ctx)) }`:    0,
+		`func f() { w.Get("/", h); g := c.Get }`:                           0,
 		`func f() { conf := os.Getenv; app.Run(a); app.Nap(0); _ = conf }`: 2,
 	} {
 		if got := breaks(t, "x.go", []byte(head+code), true); len(got) != want {
