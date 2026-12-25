@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Gráficas en SVG hechas en el servidor (como en Entreno): la plantilla solo
@@ -90,7 +92,7 @@ func tickLabel(v, step float64) string {
 	if step < 1 {
 		dec = min(int(math.Ceil(-math.Log10(step))), 8)
 	}
-	return num(v, dec)
+	return fmtes.Num(v, dec)
 }
 
 // buildChart dibuja una línea (y, si hay, la del coste) con sus ejes y las
@@ -142,7 +144,7 @@ func buildChart(points, cost []pt, marks []markIn, label string, today time.Time
 	if points[0].V > 0 {
 		c.Change = pct((last.V/points[0].V-1)*100) + " en el periodo"
 	}
-	c.From = shortDate(t0, today)
+	c.From = fmtes.ShortDate(t0, today)
 	for v := lo; v <= hi+step/2; v += step {
 		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(padL - 6), Y: fx2(y(v)), Label: tickLabel(v, step), Anchor: "end"})
 	}
@@ -150,9 +152,9 @@ func buildChart(points, cost []pt, marks []markIn, label string, today time.Time
 	n := 4
 	for i := 0; i < n; i++ {
 		t := t0.Add(time.Duration(float64(t1.Sub(t0)) * float64(i) / float64(n-1)))
-		lbl := shortDate(t, today)
+		lbl := fmtes.ShortDate(t, today)
 		if days > 200 {
-			lbl = months[t.Month()-1][:3] + " " + strconv.Itoa(t.Year())
+			lbl = fmtes.MonthShort(t) + " " + strconv.Itoa(t.Year())
 		}
 		anchor := "middle"
 		switch i {
@@ -199,7 +201,7 @@ type shareRow struct {
 func shareRows(list []share) []shareRow {
 	var out []shareRow
 	for _, s := range list {
-		out = append(out, shareRow{Name: s.Key, Pct: num(s.Pct, 1) + " %", Value: euros(s.Value), W: fx2(math.Max(s.Pct, 0.5))})
+		out = append(out, shareRow{Name: s.Key, Pct: fmtes.Num(s.Pct, 1) + " %", Value: fmtes.Euros(s.Value), W: fx2(math.Max(s.Pct, 0.5))})
 	}
 	return out
 }

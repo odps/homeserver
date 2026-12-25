@@ -3,16 +3,20 @@ package cartera
 import (
 	"context"
 	"errors"
-	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
+	"homeserver/platform/netguard"
 )
 
 func TestSources(t *testing.T) {
-	c := &clock{t: testNow()}
-	fm := newFakeMarket(t, c.now)
-	m := newMarket(testURLs(fm), true)
-	m.now = c.now
+	c := apptest.NewClock(testNow())
+	fm := newFakeMarket(t, c.Now)
+	m := newMarket(testURLs(fm), fm.Listener.Addr().String())
+	m.now = c.Now
 	ctx := context.Background()
 
 	// Kraken: BTC es XBT; solo pares en euros.
@@ -74,11 +78,11 @@ func TestSources(t *testing.T) {
 		t.Fatal("tras un 429 se vuelve a pedir enseguida")
 	}
 	st := m.statuses()[sourceYahoo]
-	if st.Err == "" || st.Until.Sub(c.now()) < 14*time.Minute {
+	if st.Err == "" || st.Until.Sub(c.Now()) < 14*time.Minute {
 		t.Fatalf("estado tras el 429: %+v", st)
 	}
 	fm.set(func(f *fakeMarket) { f.yahoo429 = false })
-	c.add(16 * time.Minute)
+	c.Add(16 * time.Minute)
 	if _, err := m.yahooChart(ctx, "ACME", "5d"); err != nil || m.statuses()[sourceYahoo].Err != "" {
 		t.Fatalf("pasada la espera vuelve: %v", err)
 	}
@@ -101,30 +105,20 @@ func TestSources(t *testing.T) {
 	}
 }
 
+// En producción, solo por HTTPS a las fuentes, y nunca a la red local.
 func TestAllowedHosts(t *testing.T) {
-	m := newMarket(defaultURLs, false)
-	for raw, ok := range map[string]bool{
-		"https://api.kraken.com/0/public/Ticker": true, "https://query1.finance.yahoo.com/v8/finance/chart/X": true,
-		"https://api.coingecko.com/api/v3/search": true, "https://api.frankfurter.dev/v1/latest": true,
-		"http://api.kraken.com/0/public/Ticker": false, "https://evil.example/x": false, "https://api.kraken.com.evil.example/": false,
-		"https://127.0.0.1/": false,
+	m := newMarket(defaultURLs)
+	for raw, want := range map[string]error{
+		"http://api.kraken.com/0/public/Ticker": netguard.ErrURL, "https://evil.example/x": netguard.ErrHost, "https://api.kraken.com.evil.example/": netguard.ErrHost,
+		"https://localhost:1/x": netguard.ErrBlocked, "https://127.0.0.1/": netguard.ErrBlocked, "https://100.101.102.103/": netguard.ErrBlocked,
 	} {
-		u, _ := url.Parse(raw)
-		if m.allowed(u) != ok {
-			t.Errorf("%s: %v", raw, !ok)
+		if _, err := m.http.Get(raw); !errors.Is(netguard.Reason(err), want) {
+			t.Errorf("%s: %v", raw, err)
 		}
 	}
-	// Ni a otro sitio ni a la red local, aunque se lo pidan.
-	if err := m.getJSON(context.Background(), sourceKraken, "https://localhost:1/x", &struct{}{}); err == nil {
-		t.Fatal("se conecta a localhost")
-	}
-	if err := m.dialCheck("127.0.0.1:443"); err == nil {
-		t.Fatal("el control de la conexión deja pasar 127.0.0.1")
-	}
-	if err := m.dialCheck("100.101.102.103:443"); err == nil {
-		t.Fatal("el control de la conexión deja pasar Tailscale")
-	}
-	if err := m.dialCheck("104.16.0.1:443"); err != nil {
-		t.Fatalf("una dirección pública: %v", err)
+	for _, u := range []string{defaultURLs.Kraken, defaultURLs.Gecko, defaultURLs.Yahoo, defaultURLs.FX} {
+		if !slices.Contains(marketHosts, "."+strings.TrimPrefix(u, "https://")) {
+			t.Errorf("%s no está entre las permitidas", u)
+		}
 	}
 }

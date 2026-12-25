@@ -6,6 +6,9 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 )
 
 // Alertas: se evalúan con código tras cada actualización de precios y lo que
@@ -33,18 +36,18 @@ func validAlertKind(k string, portfolio bool) bool {
 // checkAlert valida una alerta nueva.
 func checkAlert(a *alert) error {
 	if a.Kind == alertDrop && a.AssetID == 0 {
-		return bad("la caída desde el máximo solo vale para un activo")
+		return app.Bad("la caída desde el máximo solo vale para un activo")
 	}
 	if !validAlertKind(a.Kind, a.AssetID == 0) {
-		return bad("tipo de alerta no válido")
+		return app.Bad("tipo de alerta no válido")
 	}
 	if a.Threshold <= 0 || math.IsInf(a.Threshold, 0) {
-		return bad("pon un umbral mayor que cero")
+		return app.Bad("pon un umbral mayor que cero")
 	}
 	switch a.Kind {
 	case alertDay, alertDrop:
 		if a.Threshold >= 100 && a.Kind == alertDrop || a.Threshold > 1000 {
-			return bad("ese porcentaje no tiene sentido")
+			return app.Bad("ese porcentaje no tiene sentido")
 		}
 	}
 	if a.Kind == alertDrop {
@@ -52,7 +55,7 @@ func checkAlert(a *alert) error {
 			a.Days = 30
 		}
 		if a.Days < 2 || a.Days > maxDropDay {
-			return bad("los días van de 2 a 3650")
+			return app.Bad("los días van de 2 a 3650")
 		}
 	} else {
 		a.Days = 0
@@ -77,9 +80,9 @@ func alertDesc(a alert, symbol, cur string) string {
 	case alertBelow:
 		return who + " por debajo de " + price(a.Threshold, cur) + rep
 	case alertDay:
-		return who + ": se mueve un " + trimNum(a.Threshold, 2) + " % o más en el día" + rep
+		return who + ": se mueve un " + fmtes.Trim(a.Threshold, 2) + " % o más en el día" + rep
 	case alertDrop:
-		return fmt.Sprintf("%s: cae un %s %% o más desde el máximo de %d días%s", who, trimNum(a.Threshold, 2), a.Days, rep)
+		return fmt.Sprintf("%s: cae un %s %% o más desde el máximo de %d días%s", who, fmtes.Trim(a.Threshold, 2), a.Days, rep)
 	}
 	return who
 }
@@ -108,7 +111,7 @@ func evalAsset(a alert, p *position, h series, now time.Time) alertState {
 		cur = p.Asset.Currency
 	}
 	ch, chOK := p.Quote.change(), p.Quote.Prev > 0
-	if chOK && !dayOf(p.Quote.At).Equal(dayOf(now)) && p.Asset.Kind != "cripto" {
+	if chOK && !fmtes.Day(p.Quote.At).Equal(fmtes.Day(now)) && p.Asset.Kind != "cripto" {
 		ch, chOK = 0, false // la bolsa no ha abierto hoy
 	}
 	th := a.Threshold
@@ -128,15 +131,15 @@ func evalAsset(a alert, p *position, h series, now time.Time) alertState {
 			icon, verb = "📉 ", " cae un "
 		}
 		return alertState{ok: true, cond: math.Abs(ch) >= th, rearm: math.Abs(ch) < math.Max(0, th-rearmPct),
-			text: icon + sym + verb + num(math.Abs(ch), 1) + " % hoy: ahora " + price(px, cur)}
+			text: icon + sym + verb + fmtes.Num(math.Abs(ch), 1) + " % hoy: ahora " + price(px, cur)}
 	case alertDrop:
 		top := px
-		for _, c := range h.since(dayOf(now).Add(-time.Duration(a.Days) * dayUnit)).Closes {
+		for _, c := range h.since(fmtes.Day(now).Add(-time.Duration(a.Days) * dayUnit)).Closes {
 			top = math.Max(top, c)
 		}
 		dd := (top - px) / top * 100
 		return alertState{ok: true, cond: dd >= th, rearm: dd < math.Max(0, th-rearmPct*2),
-			text: fmt.Sprintf("📉 %s ha caído un %s %% desde su máximo de %d días (%s): ahora %s", sym, num(dd, 1), a.Days, price(top, cur), price(px, cur))}
+			text: fmt.Sprintf("📉 %s ha caído un %s %% desde su máximo de %d días (%s): ahora %s", sym, fmtes.Num(dd, 1), a.Days, price(top, cur), price(px, cur))}
 	}
 	return alertState{}
 }
@@ -150,10 +153,10 @@ func evalPortfolio(a alert, pf *portfolio) alertState {
 	switch a.Kind {
 	case alertAbove:
 		return alertState{ok: true, cond: v >= th, rearm: v < th*(1-rearmPrice),
-			text: "💰 Tu cartera ha superado " + eurosRound(th) + ": ahora " + eurosRound(v) + note}
+			text: "💰 Tu cartera ha superado " + fmtes.EurosRound(th) + ": ahora " + fmtes.EurosRound(v) + note}
 	case alertBelow:
 		return alertState{ok: true, cond: v <= th, rearm: v > th*(1+rearmPrice),
-			text: "💰 Tu cartera ha bajado de " + eurosRound(th) + ": ahora " + eurosRound(v) + note}
+			text: "💰 Tu cartera ha bajado de " + fmtes.EurosRound(th) + ": ahora " + fmtes.EurosRound(v) + note}
 	case alertDay:
 		ch := pf.DayPct
 		verb := " sube un "
@@ -161,7 +164,7 @@ func evalPortfolio(a alert, pf *portfolio) alertState {
 			verb = " cae un "
 		}
 		return alertState{ok: true, cond: math.Abs(ch) >= th, rearm: math.Abs(ch) < math.Max(0, th-rearmPct),
-			text: "💰 Tu cartera" + verb + num(math.Abs(ch), 1) + " % hoy (" + signed(eurosRound(pf.DayChange), pf.DayChange) + "): ahora " + eurosRound(v)}
+			text: "💰 Tu cartera" + verb + fmtes.Num(math.Abs(ch), 1) + " % hoy (" + signed(fmtes.EurosRound(pf.DayChange), pf.DayChange) + "): ahora " + fmtes.EurosRound(v)}
 	}
 	return alertState{}
 }

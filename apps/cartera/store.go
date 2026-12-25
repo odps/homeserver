@@ -11,13 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
-var (
-	errNotFound = errors.New("no existe")
-	errFull     = errors.New("has llegado al máximo")
-)
+var errFull = app.Bad("has llegado al máximo")
 
 const (
 	maxAssets  = 300
@@ -130,7 +129,7 @@ func (s store) asset(ctx context.Context, owner string, id int64) (asset, error)
 		return asset{}, err
 	}
 	if len(list) == 0 {
-		return asset{}, errNotFound
+		return asset{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -191,7 +190,7 @@ func (s store) updateAsset(ctx context.Context, owner string, a asset) error {
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE assets SET sealed = $3, watch = $4 WHERE owner = $1 AND id = $2`, owner, a.ID, sealed, a.Watch)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -199,7 +198,7 @@ func (s store) updateAsset(ctx context.Context, owner string, a asset) error {
 func (s store) setWatch(ctx context.Context, owner string, id int64, watch bool) error {
 	tag, err := s.db.Exec(ctx, `UPDATE assets SET watch = $3 WHERE owner = $1 AND id = $2`, owner, id, watch)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -208,7 +207,7 @@ func (s store) setWatch(ctx context.Context, owner string, id int64, watch bool)
 func (s store) deleteAsset(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM assets WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -309,7 +308,7 @@ func (s store) op(ctx context.Context, owner string, id int64) (operation, error
 		return operation{}, err
 	}
 	if len(list) == 0 {
-		return operation{}, errNotFound
+		return operation{}, app.ErrNotFound
 	}
 	return list[0], nil
 }
@@ -335,7 +334,7 @@ func (s store) addOp(ctx context.Context, owner string, o operation) (int64, err
 				return err
 			}
 			if !ok {
-				return errNotFound
+				return app.ErrNotFound
 			}
 		}
 		var n int
@@ -346,7 +345,7 @@ func (s store) addOp(ctx context.Context, owner string, o operation) (int64, err
 			return errFull
 		}
 		return tx.QueryRow(ctx, `INSERT INTO operations (owner, asset_id, day, sealed) VALUES ($1, $2, $3, $4) RETURNING id`,
-			owner, nullID(o.AssetID), isoDay(o.Day), sealed).Scan(&id)
+			owner, nullID(o.AssetID), fmtes.ISODay(o.Day), sealed).Scan(&id)
 	})
 	return id, err
 }
@@ -358,9 +357,9 @@ func (s store) updateOp(ctx context.Context, owner string, o operation) error {
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE operations SET asset_id = $3, day = $4, sealed = $5
 		WHERE owner = $1 AND id = $2 AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM assets WHERE owner = $1 AND id = $3))`,
-		owner, o.ID, nullID(o.AssetID), isoDay(o.Day), sealed)
+		owner, o.ID, nullID(o.AssetID), fmtes.ISODay(o.Day), sealed)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -368,7 +367,7 @@ func (s store) updateOp(ctx context.Context, owner string, o operation) error {
 func (s store) deleteOp(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM operations WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -500,7 +499,7 @@ func (s store) setHistory(ctx context.Context, owner string, assetID int64, h se
 	_, err = s.db.Exec(ctx, `INSERT INTO history (asset_id, owner, updated_on, sealed)
 		SELECT id, owner, $3::date, $4::bytea FROM assets WHERE owner = $1 AND id = $2
 		ON CONFLICT (asset_id) DO UPDATE SET updated_on = excluded.updated_on, sealed = excluded.sealed`,
-		owner, assetID, isoDay(today), sealed)
+		owner, assetID, fmtes.ISODay(today), sealed)
 	return err
 }
 
@@ -615,7 +614,7 @@ func (s store) addAlert(ctx context.Context, owner string, a alert) (int64, erro
 				return err
 			}
 			if !ok {
-				return errNotFound
+				return app.ErrNotFound
 			}
 		}
 		var n int
@@ -636,7 +635,7 @@ func (s store) setAlertActive(ctx context.Context, owner string, id int64, on bo
 	tag, err := s.db.Exec(ctx, `UPDATE alerts SET active = $3, crossed = CASE WHEN $3 THEN false ELSE crossed END
 		WHERE owner = $1 AND id = $2`, owner, id, on)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -659,7 +658,7 @@ func (s store) saveAlertState(ctx context.Context, owner string, a alert) error 
 func (s store) deleteAlert(ctx context.Context, owner string, id int64) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM alerts WHERE owner = $1 AND id = $2`, owner, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return app.ErrNotFound
 	}
 	return err
 }

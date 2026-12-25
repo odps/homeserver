@@ -1,21 +1,19 @@
 package cartera
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"homeserver/platform/dbtest"
-	"homeserver/platform/seal"
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/version"
 )
 
@@ -23,28 +21,10 @@ import (
 // Kraken, una moneda inventada en CoinGecko y dos valores inventados en
 // Yahoo. Nunca se llama a la red real.
 
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
 // El viernes 6 de noviembre de 2026 a mediodía.
 func testNow() time.Time { return time.Date(2026, 11, 6, 12, 0, 0, 0, madrid) }
 
-func day(s string) time.Time {
-	d, err := parseDay(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
+var day = apptest.Day
 
 // fakeMarket hace de Kraken, CoinGecko, Yahoo y Frankfurter a la vez.
 type fakeMarket struct {
@@ -76,7 +56,7 @@ func (f *fakeMarket) set(fn func(f *fakeMarket)) { f.mu.Lock(); fn(f); f.mu.Unlo
 
 // closes son n cierres diarios hasta ayer, subiendo desde base.
 func (f *fakeMarket) closes(n int, base, step float64) ([]int64, []float64) {
-	today := dayOf(f.now())
+	today := fmtes.Day(f.now())
 	var ts []int64
 	var cs []float64
 	for i := n; i >= 1; i-- {
@@ -197,19 +177,19 @@ func (f *fakeMarket) serve(w http.ResponseWriter, r *http.Request) {
 			"timestamp": ts, "indicators": map[string]any{"quote": []any{map[string]any{"close": closes}}},
 		}}}})
 	case p == "/v1/latest":
-		js(map[string]any{"base": "EUR", "date": isoDay(dayOf(f.now())), "rates": map[string]float64{"USD": f.usd, "GBP": 0.85}})
+		js(map[string]any{"base": "EUR", "date": fmtes.ISODay(fmtes.Day(f.now())), "rates": map[string]float64{"USD": f.usd, "GBP": 0.85}})
 	case strings.HasPrefix(p, "/v1/") && strings.HasSuffix(p, ".."):
-		from, err := parseDay(strings.TrimSuffix(strings.TrimPrefix(p, "/v1/"), ".."))
+		from, err := fmtes.ParseDay(strings.TrimSuffix(strings.TrimPrefix(p, "/v1/"), ".."))
 		if err != nil {
 			http.Error(w, "fecha", 422)
 			return
 		}
 		rates := map[string]map[string]float64{}
-		for d := from; !d.After(dayOf(f.now())); d = d.Add(dayUnit) {
+		for d := from; !d.After(fmtes.Day(f.now())); d = d.Add(dayUnit) {
 			if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
 				continue
 			}
-			rates[isoDay(d)] = map[string]float64{"USD": f.usd, "GBP": 0.85}
+			rates[fmtes.ISODay(d)] = map[string]float64{"USD": f.usd, "GBP": 0.85}
 		}
 		js(map[string]any{"base": "EUR", "rates": rates})
 	default:
@@ -221,30 +201,50 @@ func testURLs(f *fakeMarket) sourceURLs {
 	return sourceURLs{Kraken: f.URL, Gecko: f.URL, Yahoo: f.URL, FX: f.URL}
 }
 
-// newTestService da un servicio con base de datos de pruebas y el mercado
-// falso.
-func newTestService(t *testing.T) (*service, *fakeMarket, *clock) {
+func newTestService(t *testing.T) (*service, *fakeMarket, *apptest.Clock) {
 	t.Helper()
-	box, _ := seal.Load("")
-	pool := dbtest.Migrated(t, migrations)
-	c := &clock{t: testNow()}
-	fm := newFakeMarket(t, c.now)
-	m := newMarket(testURLs(fm), true)
-	m.now = c.now
-	return &service{store: store{pool, box}, market: m, log: slog.New(slog.DiscardHandler), now: c.now}, fm, c
+	e := newTestApp(t)
+	return e.svc, e.fm, e.c
 }
 
-// noPlain falla si algún byte de la tabla contiene el texto en claro.
-func noPlain(t *testing.T, pool *pgxpool.Pool, table string, texts ...string) {
+// testApp es la app montada con la base de datos de pruebas y las fuentes falsas.
+type testApp struct {
+	t    *testing.T
+	env  *app.Env
+	logs *apptest.Log
+	svc  *service
+	fm   *fakeMarket
+	c    *apptest.Clock
+	url  string
+}
+
+func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	var dump string
-	pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, ' '), '') FROM `+table+` x`).Scan(&dump)
-	if dump == "" {
-		t.Errorf("%s está vacía: la prueba no comprueba nada", table)
+	env, logs := apptest.NewEnv(t, Spec())
+	c := apptest.NewClock(testNow())
+	fm := newFakeMarket(t, c.Now)
+	m := newMarket(testURLs(fm), fm.Listener.Addr().String())
+	m.now = c.Now
+	svc := newService(store{env.DB, env.Box}, m, env.Log, c.Now)
+	svc.yahooGap = 0
+	addTools(env, svc)
+	if _, err := newWeb(env, svc); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range texts {
-		if strings.Contains(strings.ToLower(dump), strings.ToLower(s)) {
-			t.Errorf("%s guarda «%s» en claro", table, s)
-		}
+	return &testApp{t, env, logs, svc, fm, c, apptest.Serve(t, env)}
+}
+
+func (e *testApp) get(path, user string) (int, string) {
+	e.t.Helper()
+	code, _, body := apptest.Do(e.t, "GET", e.url+path, user, nil)
+	return code, body
+}
+
+func (e *testApp) post(path, user string, form url.Values) (int, string, string) {
+	e.t.Helper()
+	if form == nil {
+		form = url.Values{}
 	}
+	code, h, body := apptest.Do(e.t, "POST", e.url+path, user, form)
+	return code, h.Get("Location"), body
 }

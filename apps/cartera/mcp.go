@@ -11,20 +11,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 )
 
 // Tools de Talia. Los valores los calcula el programa (como en la web): la
 // IA solo los cuenta. Respuestas en JSON con claves en español y los
 // importes ya en euros. Nada de recomendaciones: solo datos.
-
-func identity(req *mcp.CallToolRequest) (app.Identity, error) {
-	if req.Extra != nil {
-		if who := app.UserFrom(req.Extra.Header); who.IsUser() {
-			return who, nil
-		}
-	}
-	return app.Identity{}, bad("este token no está asociado a ninguna persona: créalo «en nombre de» un usuario en el panel")
-}
 
 func r2(v float64) float64 { return math.Round(v*100) / 100 }
 
@@ -48,7 +40,7 @@ func rq(v float64) float64 { return math.Round(v*1e8) / 1e8 }
 func findAsset(v *view, s string) (asset, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return asset{}, bad("di qué activo (su símbolo, nombre o id)")
+		return asset{}, app.Bad("di qué activo (su símbolo, nombre o id)")
 	}
 	if id, err := strconv.ParseInt(s, 10, 64); err == nil {
 		if a, ok := v.asset(id); ok {
@@ -62,7 +54,7 @@ func findAsset(v *view, s string) (asset, error) {
 				return a, nil
 			}
 		}
-		return asset{}, errNotFound
+		return asset{}, app.ErrNotFound
 	}
 	var exact, partial []asset
 	q := strings.ToLower(s)
@@ -80,7 +72,7 @@ func findAsset(v *view, s string) (asset, error) {
 	}
 	switch len(list) {
 	case 0:
-		return asset{}, errNotFound
+		return asset{}, app.ErrNotFound
 	case 1:
 		return list[0], nil
 	}
@@ -88,10 +80,10 @@ func findAsset(v *view, s string) (asset, error) {
 	for _, a := range list {
 		names = append(names, a.Symbol+" ("+strconv.FormatInt(a.ID, 10)+", "+sourceName(a.Source)+")")
 	}
-	return asset{}, bad("hay varios que encajan: " + strings.Join(names, ", ") + ". Usa el id")
+	return asset{}, app.Bad("hay varios que encajan: " + strings.Join(names, ", ") + ". Usa el id")
 }
 
-var errNotInPortfolio = bad("ese activo no está en la cartera: búscalo con cartera_precio y usa su «ref» para añadirlo")
+var errNotInPortfolio = app.Bad("ese activo no está en la cartera: búscalo con cartera_precio y usa su «ref» para añadirlo")
 
 // ---- Salidas ----
 
@@ -191,7 +183,7 @@ type opOut struct {
 }
 
 func opOutOf(v *view, o operation) opOut {
-	out := opOut{ID: o.ID, Fecha: isoDay(o.Day), Hora: o.Time, Tipo: o.Kind, ActivoID: o.AssetID, Cantidad: rq(o.Qty), Precio: rp(o.Price),
+	out := opOut{ID: o.ID, Fecha: fmtes.ISODay(o.Day), Hora: o.Time, Tipo: o.Kind, ActivoID: o.AssetID, Cantidad: rq(o.Qty), Precio: rp(o.Price),
 		Importe: r2(o.Amount), Comision: r2(o.Fee), Moneda: o.Currency, Plataforma: o.Platform, Destino: o.To, Nota: o.Note}
 	if o.Kind == opBuy || o.Kind == opSell || o.Kind == opReward {
 		out.Importe = r2(o.Qty * o.Price)
@@ -345,46 +337,19 @@ type okOut struct {
 	Borrada alertOut `json:"borrada"`
 }
 
-// addTool registra una tool. Todos sus errores pasan por toolError, así que
-// ninguna puede devolver a la IA uno interno por descuido.
-func addTool[In, Out any](server *mcp.Server, svc *service, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		res, out, err := h(ctx, req, in)
-		if err != nil {
-			err = svc.toolError(t.Name, err)
-		}
-		return res, out, err
-	})
-}
-
-// toolError deja pasar tal cual los errores escritos para la persona. Los
-// demás (base de datos, red) se quedan en el log, sin lo que se pedía.
-func (s *service) toolError(tool string, err error) error {
-	switch {
-	case isInput(err), errors.Is(err, errNotFound), errors.Is(err, errFull), errors.Is(err, errSourceWait), errors.Is(err, errSourceBad), errors.Is(err, errNoMatch):
-		return err
-	}
-	s.log.Error("cartera mcp", "tool", tool, "err", err)
-	return errors.New("algo ha fallado en la app Cartera; prueba otra vez")
-}
-
-func addTools(server *mcp.Server, svc *service) {
-	addTool(server, svc, &mcp.Tool{Name: "cartera_resumen", Description: "La cartera de inversión de la persona: valor en euros, lo invertido, ganancia no realizada, realizada (FIFO), dividendos y recompensas, variación de hoy y de 7 días, cada posición (cantidad, precio, valor, ganancia, plataformas) y el reparto por tipo, plataforma y moneda. Todo calculado por el programa"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, summaryOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, summaryOut{}, err
-			}
+func addTools(env *app.Env, svc *service) {
+	app.AddTool(env, &mcp.Tool{Name: "cartera_resumen", Description: "La cartera de inversión de la persona: valor en euros, lo invertido, ganancia no realizada, realizada (FIFO), dividendos y recompensas, variación de hoy y de 7 días, cada posición (cantidad, precio, valor, ganancia, plataformas) y el reparto por tipo, plataforma y moneda. Todo calculado por el programa"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (summaryOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, summaryOut{}, err
+				return summaryOut{}, err
 			}
 			pf := v.pf
 			out := summaryOut{ValorEUR: r2(pf.Value), InvertidoEUR: r2(pf.Cost), NoRealizadaEUR: r2(pf.Unrealized), NoRealizadaPct: r2(pf.UnrealPct),
 				RealizadaEUR: r2(pf.Realized), Rendimientos: r2(pf.Income), Comisiones: r2(pf.Fees), TotalEUR: r2(pf.Total),
 				HoyEUR: r2(pf.DayChange), HoyPct: r2(pf.DayPct), Posiciones: []posOut{}, Avisos: pf.Warnings,
 				Reparto: map[string][]shareOut{"tipo": sharesOut(pf.ByKind), "plataforma": sharesOut(pf.ByPlatform), "moneda": sharesOut(pf.ByCurrency)}}
-			if d, p, ok := change(v.series(dayOf(v.now).Add(-8*dayUnit)), 7); ok {
+			if d, p, ok := change(v.series(fmtes.Day(v.now).Add(-8*dayUnit)), 7); ok {
 				d, p = r2(d), r2(p)
 				out.SemanaEUR, out.SemanaPct = &d, &p
 			}
@@ -398,24 +363,20 @@ func addTools(server *mcp.Server, svc *service) {
 					out.FuentesConFallo = append(out.FuentesConFallo, sourceName(name)+": "+st.Err)
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_activo", Description: "Detalle de un activo de la cartera: posición, precio medio, ganancias, plataformas, cierres diarios recientes, sus operaciones y sus alertas"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in assetIn) (*mcp.CallToolResult, assetOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, assetOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_activo", Description: "Detalle de un activo de la cartera: posición, precio medio, ganancias, plataformas, cierres diarios recientes, sus operaciones y sus alertas"},
+		func(ctx context.Context, who app.Identity, in assetIn) (assetOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, assetOut{}, err
+				return assetOut{}, err
 			}
 			a, err := findAsset(v, in.Activo)
-			if errors.Is(err, errNotFound) {
-				return nil, assetOut{}, errNotInPortfolio
+			if errors.Is(err, app.ErrNotFound) {
+				return assetOut{}, errNotInPortfolio
 			} else if err != nil {
-				return nil, assetOut{}, err
+				return assetOut{}, err
 			}
 			p := v.pf.pos(a.ID)
 			out := assetOut{Posicion: posOf(p), Fuente: sourceName(a.Source), ISIN: a.ISIN, Seguimiento: a.Watch,
@@ -428,13 +389,13 @@ func addTools(server *mcp.Server, svc *service) {
 				days = 30
 			}
 			days = min(days, 365)
-			h := v.hist[a.ID].since(dayOf(v.now).Add(-time.Duration(days) * dayUnit))
+			h := v.hist[a.ID].since(fmtes.Day(v.now).Add(-time.Duration(days) * dayUnit))
 			step := 1
 			if h.len() > 60 {
 				step = (h.len() + 59) / 60 // como mucho unos 60 puntos
 			}
 			for i := 0; i < h.len(); i += step {
-				out.Historico = append(out.Historico, histOut{Fecha: isoDay(fromEpoch(h.Days[i])), Cierre: rp(h.Closes[i])})
+				out.Historico = append(out.Historico, histOut{Fecha: fmtes.ISODay(fromEpoch(h.Days[i])), Cierre: rp(h.Closes[i])})
 			}
 			for i := len(v.ops) - 1; i >= 0; i-- {
 				if v.ops[i].AssetID == a.ID {
@@ -443,7 +404,7 @@ func addTools(server *mcp.Server, svc *service) {
 			}
 			alerts, err := svc.store.alerts(ctx, who.User)
 			if err != nil {
-				return nil, assetOut{}, err
+				return assetOut{}, err
 			}
 			var mine []alert
 			for _, x := range alerts {
@@ -452,33 +413,29 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 			}
 			out.Alertas = alertsOut(v, mine)
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_operaciones", Description: "Las operaciones apuntadas (compras, ventas, dividendos, recompensas, traspasos, comisiones), de la más reciente a la más antigua"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in opsIn) (*mcp.CallToolResult, opsOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, opsOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_operaciones", Description: "Las operaciones apuntadas (compras, ventas, dividendos, recompensas, traspasos, comisiones), de la más reciente a la más antigua"},
+		func(ctx context.Context, who app.Identity, in opsIn) (opsOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, opsOut{}, err
+				return opsOut{}, err
 			}
 			var only int64
 			if strings.TrimSpace(in.Activo) != "" {
 				a, err := findAsset(v, in.Activo)
-				if errors.Is(err, errNotFound) {
-					return nil, opsOut{}, errNotInPortfolio
+				if errors.Is(err, app.ErrNotFound) {
+					return opsOut{}, errNotInPortfolio
 				} else if err != nil {
-					return nil, opsOut{}, err
+					return opsOut{}, err
 				}
 				only = a.ID
 			}
 			var from time.Time
 			if in.Desde != "" {
-				if from, err = parseDay(in.Desde); err != nil {
-					return nil, opsOut{}, bad("desde va como AAAA-MM-DD")
+				if from, err = fmtes.ParseDay(in.Desde); err != nil {
+					return opsOut{}, app.Bad("desde va como AAAA-MM-DD")
 				}
 			}
 			limit := in.Limite
@@ -497,37 +454,33 @@ func addTools(server *mcp.Server, svc *service) {
 					out.Operaciones = append(out.Operaciones, opOutOf(v, o))
 				}
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_apuntar", Description: "Apunta una operación en la cartera: compra, venta, dividendo, recompensa (staking), traspaso entre plataformas o comisión. Hace falta la fecha y, según el tipo, la cantidad y el precio (o el importe): si la persona no los dice, pregúntalos antes. En una recompensa sin precio, el programa pone su valor de mercado de ese día. No opera en ningún sitio: solo lo anota"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in addOpIn) (*mcp.CallToolResult, addOpOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, addOpOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_apuntar", Description: "Apunta una operación en la cartera: compra, venta, dividendo, recompensa (staking), traspaso entre plataformas o comisión. Hace falta la fecha y, según el tipo, la cantidad y el precio (o el importe): si la persona no los dice, pregúntalos antes. En una recompensa sin precio, el programa pone su valor de mercado de ese día. No opera en ningún sitio: solo lo anota"},
+		func(ctx context.Context, who app.Identity, in addOpIn) (addOpOut, error) {
 			if strings.TrimSpace(in.Fecha) == "" {
-				return nil, addOpOut{}, bad("falta la fecha: pregúntasela")
+				return addOpOut{}, app.Bad("falta la fecha: pregúntasela")
 			}
-			day, err := parseDay(in.Fecha)
+			day, err := fmtes.ParseDay(in.Fecha)
 			if err != nil {
-				return nil, addOpOut{}, bad("la fecha va como AAAA-MM-DD")
+				return addOpOut{}, app.Bad("la fecha va como AAAA-MM-DD")
 			}
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, addOpOut{}, err
+				return addOpOut{}, err
 			}
 			var aid int64
 			if strings.TrimSpace(in.Activo) != "" {
 				a, err := findAsset(v, in.Activo)
-				if errors.Is(err, errNotFound) {
+				if errors.Is(err, app.ErrNotFound) {
 					if _, _, ok := parseRef(in.Activo); !ok {
-						return nil, addOpOut{}, errNotInPortfolio
+						return addOpOut{}, errNotInPortfolio
 					}
 					a, _, err = svc.addFound(ctx, who.User, in.Activo, "", "", false)
 				}
 				if err != nil {
-					return nil, addOpOut{}, err
+					return addOpOut{}, err
 				}
 				aid = a.ID
 			}
@@ -535,37 +488,33 @@ func addTools(server *mcp.Server, svc *service) {
 				Qty: in.Cantidad, Price: in.Precio, Total: in.Importe, Fee: in.Comision, Currency: in.Moneda, Platform: in.Plataforma,
 				To: in.Destino, Note: in.Nota, Origin: originAssistant})
 			if err != nil {
-				return nil, addOpOut{}, err
+				return addOpOut{}, err
 			}
 			v, err = svc.load(ctx, who.User)
 			if err != nil {
-				return nil, addOpOut{}, err
+				return addOpOut{}, err
 			}
 			out := addOpOut{Apuntada: opOutOf(v, o)}
 			if p := v.pf.pos(aid); p != nil {
 				out.Posicion = posOf(p)
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_precio", Description: "Cotización actual de cualquier activo por símbolo, nombre o ISIN, aunque no esté en la cartera (cripto en Kraken o CoinGecko; acciones, ETF y fondos en Yahoo Finance). Devuelve su «ref» para añadirlo con cartera_apuntar o cartera_seguimiento"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in lookupIn) (*mcp.CallToolResult, lookupOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, lookupOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_precio", Description: "Cotización actual de cualquier activo por símbolo, nombre o ISIN, aunque no esté en la cartera (cripto en Kraken o CoinGecko; acciones, ETF y fondos en Yahoo Finance). Devuelve su «ref» para añadirlo con cartera_apuntar o cartera_seguimiento"},
+		func(ctx context.Context, who app.Identity, in lookupIn) (lookupOut, error) {
 			list, err := svc.lookup(ctx, in.Consulta)
 			out := lookupOut{Resultados: []pricedOut{}}
 			if len(list) == 0 {
 				if err != nil && !errors.Is(err, errNoMatch) {
-					return nil, out, bad("las fuentes de precios no responden ahora; prueba más tarde")
+					return out, app.Bad("las fuentes de precios no responden ahora; prueba más tarde")
 				}
 				out.Nota = "no se ha encontrado"
-				return nil, out, nil
+				return out, nil
 			}
 			v, lerr := svc.load(ctx, who.User)
 			if lerr != nil {
-				return nil, out, lerr
+				return out, lerr
 			}
 			for _, p := range list {
 				po := pricedOut{Ref: p.ref(), Simbolo: p.Symbol, Nombre: p.Name, Tipo: kindLabel(p.Kind), Mercado: p.Market, Fuente: sourceName(p.Source),
@@ -583,52 +532,48 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				out.Resultados = append(out.Resultados, po)
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_seguimiento", Description: "Los activos que la persona sigue (los tenga o no) con su precio y su variación de hoy y de 30 días. Con «anadir» pone uno en seguimiento (con su «ref» de cartera_precio si aún no está en la cartera); con «quitar», lo deja de seguir"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in watchIn) (*mcp.CallToolResult, watchOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, watchOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_seguimiento", Description: "Los activos que la persona sigue (los tenga o no) con su precio y su variación de hoy y de 30 días. Con «anadir» pone uno en seguimiento (con su «ref» de cartera_precio si aún no está en la cartera); con «quitar», lo deja de seguir"},
+		func(ctx context.Context, who app.Identity, in watchIn) (watchOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, watchOut{}, err
+				return watchOut{}, err
 			}
 			if s := strings.TrimSpace(in.Anadir); s != "" {
 				a, err := findAsset(v, s)
 				switch {
-				case errors.Is(err, errNotFound):
+				case errors.Is(err, app.ErrNotFound):
 					if _, _, ok := parseRef(s); !ok {
-						return nil, watchOut{}, errNotInPortfolio
+						return watchOut{}, errNotInPortfolio
 					}
 					_, _, err = svc.addFound(ctx, who.User, s, "", "", true)
 				case err == nil:
 					err = svc.setWatch(ctx, who.User, a.ID, true)
 				}
 				if err != nil {
-					return nil, watchOut{}, err
+					return watchOut{}, err
 				}
 			}
 			if s := strings.TrimSpace(in.Quitar); s != "" {
 				a, err := findAsset(v, s)
-				if errors.Is(err, errNotFound) {
-					return nil, watchOut{}, bad("no lo sigue")
+				if errors.Is(err, app.ErrNotFound) {
+					return watchOut{}, app.Bad("no lo sigue")
 				} else if err != nil {
-					return nil, watchOut{}, err
+					return watchOut{}, err
 				}
 				if err := svc.setWatch(ctx, who.User, a.ID, false); err != nil {
-					return nil, watchOut{}, err
+					return watchOut{}, err
 				}
 			}
 			if in.Anadir != "" || in.Quitar != "" {
 				if v, err = svc.load(ctx, who.User); err != nil {
-					return nil, watchOut{}, err
+					return watchOut{}, err
 				}
 			}
 			out := watchOut{Seguimiento: []watchItem{}}
-			today := dayOf(v.now)
+			today := fmtes.Day(v.now)
 			for _, p := range v.pf.Positions {
 				if !p.Asset.Watch {
 					continue
@@ -645,79 +590,67 @@ func addTools(server *mcp.Server, svc *service) {
 				}
 				out.Seguimiento = append(out.Seguimiento, it)
 			}
-			return nil, out, nil
+			return out, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_alertas", Description: "Las alertas de precio y de la cartera que tiene la persona (avisan por Telegram)"},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, alertsListOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, alertsListOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_alertas", Description: "Las alertas de precio y de la cartera que tiene la persona (avisan por Telegram)"},
+		func(ctx context.Context, who app.Identity, _ struct{}) (alertsListOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, alertsListOut{}, err
+				return alertsListOut{}, err
 			}
 			list, err := svc.store.alerts(ctx, who.User)
 			if err != nil {
-				return nil, alertsListOut{}, err
+				return alertsListOut{}, err
 			}
-			return nil, alertsListOut{Alertas: alertsOut(v, list)}, nil
+			return alertsListOut{Alertas: alertsOut(v, list)}, nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_alerta_crear", Description: "Crea una alerta que avisa por Telegram: precio de un activo por encima o por debajo de un valor, variación del día de ± X % o más, caída de X % desde el máximo de N días, o valor total de la cartera por encima o por debajo (sin activo). Una vez (por defecto) o cada vez que vuelva a cruzar"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in alertIn) (*mcp.CallToolResult, alertOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, alertOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_alerta_crear", Description: "Crea una alerta que avisa por Telegram: precio de un activo por encima o por debajo de un valor, variación del día de ± X % o más, caída de X % desde el máximo de N días, o valor total de la cartera por encima o por debajo (sin activo). Una vez (por defecto) o cada vez que vuelva a cruzar"},
+		func(ctx context.Context, who app.Identity, in alertIn) (alertOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, alertOut{}, err
+				return alertOut{}, err
 			}
 			a := alert{Active: true, alertData: alertData{Kind: strings.ToLower(strings.TrimSpace(in.Tipo)), Threshold: math.Abs(in.Umbral), Days: in.Dias, Repeat: in.Repetir}}
 			if strings.TrimSpace(in.Activo) != "" {
 				x, err := findAsset(v, in.Activo)
-				if errors.Is(err, errNotFound) {
-					return nil, alertOut{}, errNotInPortfolio
+				if errors.Is(err, app.ErrNotFound) {
+					return alertOut{}, errNotInPortfolio
 				} else if err != nil {
-					return nil, alertOut{}, err
+					return alertOut{}, err
 				}
 				a.AssetID = x.ID
 			}
 			if err := checkAlert(&a); err != nil {
-				return nil, alertOut{}, err
+				return alertOut{}, err
 			}
 			if a.ID, err = svc.store.addAlert(ctx, who.User, a); err != nil {
-				return nil, alertOut{}, err
+				return alertOut{}, err
 			}
 			svc.checkAlerts(ctx, who.User)
-			return nil, alertsOut(v, []alert{a})[0], nil
+			return alertsOut(v, []alert{a})[0], nil
 		})
 
-	addTool(server, svc, &mcp.Tool{Name: "cartera_alerta_borrar", Description: "Borra una alerta por su id (de cartera_alertas). Pide antes confirmación a la persona"},
-		func(ctx context.Context, req *mcp.CallToolRequest, in alertDelIn) (*mcp.CallToolResult, okOut, error) {
-			who, err := identity(req)
-			if err != nil {
-				return nil, okOut{}, err
-			}
+	app.AddTool(env, &mcp.Tool{Name: "cartera_alerta_borrar", Description: "Borra una alerta por su id (de cartera_alertas). Pide antes confirmación a la persona"},
+		func(ctx context.Context, who app.Identity, in alertDelIn) (okOut, error) {
 			v, err := svc.load(ctx, who.User)
 			if err != nil {
-				return nil, okOut{}, err
+				return okOut{}, err
 			}
 			list, err := svc.store.alerts(ctx, who.User)
 			if err != nil {
-				return nil, okOut{}, err
+				return okOut{}, err
 			}
 			for _, a := range list {
 				if a.ID != in.ID {
 					continue
 				}
 				if err := svc.store.deleteAlert(ctx, who.User, a.ID); err != nil {
-					return nil, okOut{}, err
+					return okOut{}, err
 				}
-				return nil, okOut{Borrada: alertsOut(v, []alert{a})[0]}, nil
+				return okOut{Borrada: alertsOut(v, []alert{a})[0]}, nil
 			}
-			return nil, okOut{}, bad("esa alerta no existe")
+			return okOut{}, app.Bad("esa alerta no existe")
 		})
 }

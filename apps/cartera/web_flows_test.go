@@ -3,7 +3,6 @@ package cartera
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,67 +11,8 @@ import (
 	"testing"
 )
 
-// ---- Flujos por HTTP con la base de datos de pruebas ----
-
-type webEnv struct {
-	t   *testing.T
-	svc *service
-	fm  *fakeMarket
-	srv *httptest.Server
-}
-
-func newWebEnv(t *testing.T) *webEnv {
-	svc, fm, _ := newTestService(t)
-	mux := http.NewServeMux()
-	(&web{svc: svc}).routes(mux)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &webEnv{t: t, svc: svc, fm: fm, srv: srv}
-}
-
-// do hace una petición como user ("" sin identidad) y devuelve el estado,
-// la redirección y el cuerpo.
-func (e *webEnv) do(method, path, user string, form url.Values) (int, string, string) {
-	e.t.Helper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	if user != "" {
-		req.Header.Set("X-Auth-User", user)
-		req.Header.Set("X-Auth-Name", user)
-	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.Header.Get("Content-Security-Policy") != csp {
-		e.t.Errorf("%s %s sin su CSP", method, path)
-	}
-	return resp.StatusCode, resp.Header.Get("Location"), string(b)
-}
-
-func (e *webEnv) get(path, user string) (int, string) {
-	code, _, body := e.do("GET", path, user, nil)
-	return code, body
-}
-
-func (e *webEnv) post(path, user string, form url.Values) (int, string, string) {
-	if form == nil {
-		form = url.Values{}
-	}
-	return e.do("POST", path, user, form)
-}
-
 func TestWebFlows(t *testing.T) {
-	e := newWebEnv(t)
+	e := newTestApp(t)
 	ctx := context.Background()
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
@@ -179,7 +119,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _, _ = e.post("/operacion/nueva", "bob", url.Values{"tipo": {"compra"}, "activo": {btc}, "fecha": {"2026-10-01"}, "cantidad": {"1"}, "precio": {"1"}}); code != 200 {
 		t.Errorf("bob apunta en un activo de ana: %d", code)
 	}
-	if code, _, body = e.do("POST", "/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
+	if code, _, body = e.post("/api/avisos", "bob", nil); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("bob recibe avisos de ana: %s", body)
 	}
 	if ops, _ := e.svc.store.ops(ctx, "ana"); len(ops) != 1 {
@@ -206,13 +146,13 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// La pasarela recoge los avisos (una vez); la Agenda, las líneas de hoy.
-	code, _, body = e.do("POST", "/api/avisos", "ana", nil)
+	code, _, body = e.post("/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)
 	if code != 200 || len(list) != 1 || list[0].Kind != "cartera" || !strings.Contains(list[0].Text, "BTC ha superado 65.000 €") {
 		t.Fatalf("avisos: %d %s", code, body)
 	}
-	if _, _, body = e.do("POST", "/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
+	if _, _, body = e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
 	call := func(gateway bool) *httptest.ResponseRecorder {

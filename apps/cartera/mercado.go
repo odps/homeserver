@@ -3,6 +3,8 @@ package cartera
 import (
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Cuándo merece la pena pedir a Yahoo el precio de un activo: con su bolsa
@@ -115,5 +117,5 @@ const quoteHeartbeat = 30 * time.Minute
 // precio, otro día (de él depende la variación de hoy) o media hora más.
 func (old quote) worthSaving(q quote) bool {
 	return q.Price != old.Price || q.Prev != old.Prev || q.Currency != old.Currency ||
-		!dayOf(q.At).Equal(dayOf(old.At)) || q.At.Sub(old.At) >= quoteHeartbeat
+		!fmtes.Day(q.At).Equal(fmtes.Day(old.At)) || q.At.Sub(old.At) >= quoteHeartbeat
 }

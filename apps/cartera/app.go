@@ -8,6 +8,7 @@ package cartera
 
 import (
 	"embed"
+	"time"
 
 	"homeserver/platform/app"
 )
@@ -21,9 +22,9 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := newService(store{env.DB, env.Box}, newMarket(defaultURLs, false), env.Log)
-	env.Go("precios y alertas", svc.run)
-	(&web{svc: svc}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	svc := newService(store{env.DB, env.Box}, newMarket(defaultURLs), env.Log, time.Now)
+	env.Go("precios y alertas", svc.tasks.Run)
+	addTools(env, svc)
+	_, err := newWeb(env, svc)
+	return err
 }

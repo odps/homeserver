@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/jobs"
+	"homeserver/platform/textx"
 )
 
 type service struct {
@@ -24,42 +27,32 @@ type service struct {
 	// Solo las usa la tarea periódica.
 	yahooLast  time.Time            // última petición a Yahoo de la tarea
 	yahooAsked map[string]time.Time // última respuesta de Yahoo por símbolo
+	unfinished bool                 // hay una pasada a medias
 
-	mu       sync.Mutex
-	last     map[string]time.Time // última pasada de cada fuente
-	using    map[string]bool      // fuentes con algún activo que mirar; nil, sin saberlo
-	dailyOn  time.Time            // día de la última pasada diaria
-	kickOnce sync.Once
-	kickC    chan struct{}
+	tasks    *jobs.Loop
+	exchange *jobs.Job // los cambios de divisas
+	prices   *jobs.Job // cotizaciones, históricos y alertas
+
+	mu      sync.Mutex
+	last    map[string]time.Time // última pasada de cada fuente
+	using   map[string]bool      // fuentes con algún activo que mirar; nil, sin saberlo
+	dailyOn time.Time            // día de los últimos históricos
 }
 
 // yahooPause separa las peticiones seguidas de la tarea: Yahoo no es oficial y
 // a las ráfagas responde con un 429, que son 15 minutos o más sin precios.
 const yahooPause = time.Second
 
-func newService(st store, m *market, log *slog.Logger) *service {
-	return &service{store: st, market: m, log: log, now: time.Now, yahooGap: yahooPause}
+func newService(st store, m *market, log *slog.Logger, now func() time.Time) *service {
+	s := &service{store: st, market: m, log: log, now: now, yahooGap: yahooPause}
+	// Los cambios, antes: las alertas de lo que está en otra moneda dependen de ellos.
+	s.exchange = &jobs.Job{Name: "cambios de divisas", Do: s.syncFX, Retry: time.Hour}
+	s.prices = &jobs.Job{Name: "precios y alertas", Do: s.round, Retry: time.Minute, Timeout: 10 * time.Minute}
+	s.tasks = jobs.New(log, now, s.exchange, s.prices)
+	return s
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
-}
-
-// inputError es un error de lo que ha escrito la persona: se le puede
-// enseñar tal cual. Los demás errores no salen de la app.
-type inputError struct{ msg string }
-
-func (e inputError) Error() string { return e.msg }
-
-func bad(msg string) error { return inputError{msg} }
-
-func isInput(err error) bool {
-	var ie inputError
-	return errors.As(err, &ie)
-}
+func (s *service) clock() time.Time { return s.now() }
 
 // ---- Lo de una persona, ya calculado ----
 
@@ -115,7 +108,7 @@ func (v *view) series(from time.Time) []valuePoint {
 // Yahoo (acciones, ETF y fondos; también por ISIN) y CoinGecko. Lo que falle
 // se dice aparte, sin detalles.
 func (s *service) search(ctx context.Context, q string) ([]found, []string) {
-	q = clip(q, 60)
+	q = textx.Clip(q, 60)
 	if q == "" {
 		return nil, nil
 	}
@@ -144,7 +137,7 @@ func (s *service) search(ctx context.Context, q string) ([]found, []string) {
 func (s *service) resolve(ctx context.Context, ref string) (assetData, *quote, series, error) {
 	source, id, ok := parseRef(ref)
 	if !ok {
-		return assetData{}, nil, series{}, bad("Ese activo no es válido.")
+		return assetData{}, nil, series{}, app.Bad("Ese activo no es válido.")
 	}
 	switch source {
 	case sourceKraken:
@@ -188,7 +181,7 @@ func (s *service) resolve(ctx context.Context, ref string) (assetData, *quote, s
 func (s *service) addFound(ctx context.Context, owner, ref, kind, isin string, watch bool) (asset, bool, error) {
 	d, q, h, err := s.resolve(ctx, ref)
 	if errors.Is(err, errNoMatch) {
-		return asset{}, false, bad("La fuente no tiene ese activo.")
+		return asset{}, false, app.Bad("La fuente no tiene ese activo.")
 	}
 	if err != nil {
 		return asset{}, false, err
@@ -224,7 +217,7 @@ func (s *service) addFound(ctx context.Context, owner, ref, kind, isin string, w
 		h, _ = s.fetchHistory(ctx, a.assetData, true)
 	}
 	if h.len() > 0 {
-		if err := s.store.setHistory(ctx, owner, a.ID, h, dayOf(s.clock())); err != nil {
+		if err := s.store.setHistory(ctx, owner, a.ID, h, fmtes.Day(s.clock())); err != nil {
 			s.log.Warn("histórico de un activo nuevo", "err", err)
 		}
 	}
@@ -236,23 +229,23 @@ var reCurrency = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // manualAsset es un activo sin fuente: el precio se pone a mano.
 func (s *service) addManual(ctx context.Context, owner, symbol, name, kind, cur string, px float64, watch bool) (asset, bool, error) {
-	symbol, name, cur = clip(symbol, 20), clip(name, 80), strings.ToUpper(strings.TrimSpace(cur))
+	symbol, name, cur = textx.Clip(symbol, 20), textx.Clip(name, 80), strings.ToUpper(strings.TrimSpace(cur))
 	if cur == "" {
 		cur = "EUR"
 	}
 	switch {
 	case symbol == "" && name == "":
-		return asset{}, false, bad("Ponle al menos un nombre o un símbolo.")
+		return asset{}, false, app.Bad("Ponle al menos un nombre o un símbolo.")
 	case !reCurrency.MatchString(cur):
-		return asset{}, false, bad("La moneda va con su código de tres letras: EUR, USD…")
+		return asset{}, false, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
 	case !validKind(kind):
 		kind = "otro"
 	}
 	if px < 0 || math.IsInf(px, 0) {
-		return asset{}, false, bad("El precio no es válido.")
+		return asset{}, false, app.Bad("El precio no es válido.")
 	}
 	if symbol == "" {
-		symbol = strings.ToUpper(clip(name, 12))
+		symbol = strings.ToUpper(textx.Clip(name, 12))
 	}
 	if name == "" {
 		name = symbol
@@ -276,9 +269,9 @@ type priced struct {
 // Kraken si es una cripto que tenga en euros; si no, en Yahoo y, por
 // último, en CoinGecko. Pocas peticiones: un resultado por fuente.
 func (s *service) lookup(ctx context.Context, q string) ([]priced, error) {
-	q = clip(q, 60)
+	q = textx.Clip(q, 60)
 	if q == "" {
-		return nil, bad("Di qué activo quieres cotizar.")
+		return nil, app.Bad("Di qué activo quieres cotizar.")
 	}
 	var out []priced
 	var lastErr error
@@ -368,7 +361,7 @@ func platforms(ops []operation) []string {
 // canonPlatform escribe una plataforma como ya se conocía («kraken» →
 // «Kraken»), para que no salgan dos veces en el reparto.
 func canonPlatform(p string, known []string) string {
-	p = clip(p, 40)
+	p = textx.Clip(p, 40)
 	for _, k := range known {
 		if strings.EqualFold(k, p) {
 			return k
@@ -379,32 +372,32 @@ func canonPlatform(p string, known []string) string {
 
 // buildOp valida una operación y la deja lista para guardar.
 func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput) (operation, error) {
-	o := operation{AssetID: in.AssetID, Day: in.Day, opData: opData{Kind: in.Kind, Note: clip(in.Note, 300), Origin: in.Origin}}
+	o := operation{AssetID: in.AssetID, Day: in.Day, opData: opData{Kind: in.Kind, Note: textx.Clip(in.Note, 300), Origin: in.Origin}}
 	var a asset
 	if in.AssetID != 0 {
 		var ok bool
 		if a, ok = v.asset(in.AssetID); !ok {
-			return o, errNotFound
+			return o, app.ErrNotFound
 		}
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.clock())
 	switch {
 	case o.Day.IsZero():
-		return o, bad("Falta la fecha.")
+		return o, app.Bad("Falta la fecha.")
 	case o.Day.After(today):
-		return o, bad("La fecha no puede ser futura.")
+		return o, app.Bad("La fecha no puede ser futura.")
 	case o.Day.Year() < 1990:
-		return o, bad("Esa fecha es demasiado antigua.")
+		return o, app.Bad("Esa fecha es demasiado antigua.")
 	}
 	if t := strings.TrimSpace(in.Time); t != "" {
 		if !reClock.MatchString(t) {
-			return o, bad("La hora va como 09:30.")
+			return o, app.Bad("La hora va como 09:30.")
 		}
 		o.Time = t
 	}
 	for _, x := range []float64{in.Qty, in.Price, in.Total, in.Fee} {
 		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) || x > 1e12 {
-			return o, bad("Los números no pueden ser negativos.")
+			return o, app.Bad("Los números no pueden ser negativos.")
 		}
 	}
 	o.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
@@ -415,28 +408,28 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 		}
 	}
 	if !reCurrency.MatchString(o.Currency) {
-		return o, bad("La moneda va con su código de tres letras: EUR, USD…")
+		return o, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
 	}
 	known := platforms(v.ops)
 	o.Platform, o.To = canonPlatform(in.Platform, known), canonPlatform(in.To, known)
 	o.Qty, o.Price, o.Fee = in.Qty, in.Price, in.Fee
 	if in.AssetID == 0 && o.Kind != opFee {
-		return o, bad("Elige el activo.")
+		return o, app.Bad("Elige el activo.")
 	}
 	switch o.Kind {
 	case opBuy, opSell:
 		if o.Qty <= 0 {
-			return o, bad("Falta la cantidad.")
+			return o, app.Bad("Falta la cantidad.")
 		}
 		if o.Price <= 0 && in.Total > 0 {
 			o.Price = in.Total / o.Qty
 		}
 		if o.Price <= 0 {
-			return o, bad("Falta el precio (por unidad o el total).")
+			return o, app.Bad("Falta el precio (por unidad o el total).")
 		}
 	case opReward:
 		if o.Qty <= 0 {
-			return o, bad("Falta la cantidad recibida.")
+			return o, app.Bad("Falta la cantidad recibida.")
 		}
 		if o.Price <= 0 && in.Total > 0 {
 			o.Price = in.Total / o.Qty
@@ -452,7 +445,7 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 				}
 			}
 			if !ok || px <= 0 {
-				return o, bad("No sé lo que valía ese día: pon el precio por unidad.")
+				return o, app.Bad("No sé lo que valía ese día: pon el precio por unidad.")
 			}
 			o.Price, o.Currency = px, a.Currency
 		}
@@ -462,7 +455,7 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 			o.Amount = o.Qty * o.Price
 		}
 		if o.Amount <= 0 {
-			return o, bad("Falta el importe bruto del dividendo.")
+			return o, app.Bad("Falta el importe bruto del dividendo.")
 		}
 	case opFee:
 		o.Amount, o.Price = in.Total+in.Fee, 0
@@ -471,18 +464,18 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 			o.Qty = 0
 		}
 		if o.Amount <= 0 && o.Qty <= 0 {
-			return o, bad("Falta el importe de la comisión (o las unidades que se cobró).")
+			return o, app.Bad("Falta el importe de la comisión (o las unidades que se cobró).")
 		}
 	case opTransfer:
 		if o.Qty <= 0 {
-			return o, bad("Falta la cantidad traspasada.")
+			return o, app.Bad("Falta la cantidad traspasada.")
 		}
 		if o.Platform == "" || o.To == "" || strings.EqualFold(o.Platform, o.To) {
-			return o, bad("Un traspaso va de una plataforma a otra distinta.")
+			return o, app.Bad("Un traspaso va de una plataforma a otra distinta.")
 		}
 		o.Price = 0
 	default:
-		return o, bad("Tipo de operación no válido.")
+		return o, app.Bad("Tipo de operación no válido.")
 	}
 	if o.Kind != opTransfer {
 		o.To = ""
@@ -587,6 +580,7 @@ func (s *service) kick() {
 	s.mu.Lock()
 	s.dailyOn = time.Time{}
 	s.mu.Unlock()
+	s.exchange.Soon(0)
 	s.nudge()
 }
 
@@ -596,37 +590,7 @@ func (s *service) nudge() {
 	s.mu.Lock()
 	s.using = nil
 	s.mu.Unlock()
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	select {
-	case s.kickC <- struct{}{}:
-	default:
-	}
-}
-
-// run actualiza precios, cambios e históricos y evalúa las alertas.
-func (s *service) run(ctx context.Context) {
-	s.kickOnce.Do(func() { s.kickC = make(chan struct{}, 1) })
-	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias (los
-	// precios, lo diario y las alertas) en vez de darla por hecha.
-	s.mu.Lock()
-	s.last, s.using, s.dailyOn = nil, nil, time.Time{}
-	s.mu.Unlock()
-	s.yahooAsked = nil
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		s.round(rctx)
-		cancel()
-		now := s.clock()
-		wait := time.NewTimer(app.Nap(s.nextRound(now).Sub(now)))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wait.C:
-		case <-s.kickC:
-			wait.Stop()
-		}
-	}
+	s.prices.At(s.nextRound(s.clock()))
 }
 
 // idleCheck es cada cuánto se mira si hay activos nuevos de una fuente que no
@@ -638,7 +602,7 @@ const idleCheck = time.Hour
 func (s *service) nextRound(now time.Time) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	if !today.Equal(s.dailyOn) {
 		return now
 	}
@@ -691,14 +655,17 @@ func (s *service) live(ctx context.Context) ([]asset, error) {
 	return out, nil
 }
 
-// round es una pasada: las fuentes a las que les toca y, una vez al día,
-// los cambios y los históricos.
-func (s *service) round(ctx context.Context) {
+// round es una pasada: las fuentes a las que les toca, una vez al día los históricos,
+// y las alertas de lo que haya cambiado.
+func (s *service) round(ctx context.Context) error {
 	now := s.clock()
-	// Casi siempre no toca nada: entonces ni se lee la base de datos.
-	if now.Before(s.nextRound(now)) {
-		return
+	if s.unfinished { // entró en pánico: se repite entera, no se da por hecha
+		s.mu.Lock()
+		s.last, s.using, s.dailyOn = nil, nil, time.Time{}
+		s.mu.Unlock()
+		s.yahooAsked = nil
 	}
+	s.unfinished = true
 	// Antes de leer: si mientras tanto alguien añade algo, using vuelve a nil.
 	s.mu.Lock()
 	s.using = map[string]bool{}
@@ -706,11 +673,11 @@ func (s *service) round(ctx context.Context) {
 	s.mu.Unlock()
 	assets, err := s.live(ctx)
 	if err != nil {
-		s.log.Warn("cartera: activos", "err", err)
 		s.mu.Lock()
 		s.using = nil
 		s.mu.Unlock()
-		return
+		s.unfinished = false
+		return err
 	}
 	touched := map[string]bool{}
 	for _, src := range []string{sourceKraken, sourceGecko, sourceYahoo} {
@@ -757,15 +724,12 @@ func (s *service) round(ctx context.Context) {
 	}
 
 	s.mu.Lock()
-	daily := !dayOf(now).Equal(s.dailyOn)
+	daily := !fmtes.Day(now).Equal(s.dailyOn)
 	if daily {
-		s.dailyOn = dayOf(now)
+		s.dailyOn = fmtes.Day(now)
 	}
 	s.mu.Unlock()
 	if daily {
-		if err := s.syncFX(ctx); err != nil && !errors.Is(err, errSourceWait) {
-			s.log.Warn("cartera: cambios de divisas", "err", err)
-		}
 		for _, owner := range s.refreshHistories(ctx, assets) {
 			touched[owner] = true
 		}
@@ -778,6 +742,9 @@ func (s *service) round(ctx context.Context) {
 			s.log.Info("cartera: alertas", "avisos", n)
 		}
 	}
+	s.unfinished = false
+	s.prices.At(s.nextRound(s.clock()))
+	return nil
 }
 
 // refreshQuotes pide las cotizaciones de una fuente (una llamada para todas
@@ -901,7 +868,7 @@ func (s *service) refreshHistories(ctx context.Context, list []asset) []string {
 		s.log.Warn("cartera: históricos", "err", err)
 		return nil
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.clock())
 	cache := map[string]series{}
 	owners := map[string]bool{}
 	for _, a := range list {
@@ -953,7 +920,7 @@ func (s *service) syncFX(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	today := dayOf(s.clock())
+	today := fmtes.Day(s.clock())
 	need := today.AddDate(-1, 0, -10)
 	first, err := s.store.firstOpDay(ctx)
 	if err != nil {

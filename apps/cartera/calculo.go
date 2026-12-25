@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Las cuentas de la cartera, todas en euros: cada operación se pasa con el
@@ -298,7 +300,7 @@ func compute(assets []asset, ops []operation, quotes map[int64]quote, hist map[i
 
 func (e *engine) value(quotes map[int64]quote, hist map[int64]series, fx fxTable, now time.Time) *portfolio {
 	pf := &portfolio{Fees: e.looseFees}
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	kind, plat, curr := map[string]float64{}, map[string]float64{}, map[string]float64{}
 	var prevValue float64
 	for _, p := range e.pos {
@@ -336,7 +338,7 @@ func (e *engine) value(quotes map[int64]quote, hist map[int64]series, fx fxTable
 		if p.Cost > eps {
 			p.UnrealPct = p.Unrealized / p.Cost * 100
 		}
-		if p.Quote.Prev > 0 && dayOf(p.Quote.At).Equal(today) || p.Quote.Prev > 0 && p.Asset.Kind == "cripto" {
+		if p.Quote.Prev > 0 && fmtes.Day(p.Quote.At).Equal(today) || p.Quote.Prev > 0 && p.Asset.Kind == "cripto" {
 			p.DayChange = p.Qty * (p.Price - p.Quote.Prev) / r
 			p.DayPct = p.Quote.change()
 		}
@@ -428,7 +430,7 @@ func valueSeries(assets []asset, ops []operation, quotes map[int64]quote, hist m
 		return nil
 	}
 	sortOps(ops)
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	if first := ops[0].Day; from.Before(first) {
 		from = first
 	}

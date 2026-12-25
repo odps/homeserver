@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-func (c *clock) set(t time.Time) { c.add(t.Sub(c.now())) }
-
 func madridAt(s string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02 15:04", s, madrid)
 	if err != nil {
@@ -76,12 +74,12 @@ func TestClosedMarket(t *testing.T) {
 	if _, _, err := svc.addFound(ctx, "luis", "kraken:XBTEUR", "", "", true); err != nil {
 		t.Fatal(err)
 	}
-	c.set(madridAt("2026-11-07 00:05")) // sábado: Nueva York ya ha cerrado
-	svc.round(ctx)                      // el cierre y los históricos
+	c.Set(madridAt("2026-11-07 00:05")) // sábado: Nueva York ya ha cerrado
+	svc.tasks.Pass(ctx)                 // el cierre y los históricos
 	charts, tickers := fm.count(chart), fm.count(ticker)
 	for range 8 {
-		c.add(15 * time.Minute)
-		svc.round(ctx)
+		c.Add(15 * time.Minute)
+		svc.tasks.Pass(ctx)
 	}
 	if n := fm.count(chart) - charts; n != 0 {
 		t.Fatalf("pide %d veces a Yahoo con la bolsa cerrada", n)
@@ -94,9 +92,9 @@ func TestClosedMarket(t *testing.T) {
 	if _, err := svc.store.addAlert(ctx, "ana", alert{AssetID: acme.ID, alertData: alertData{Kind: alertAbove, Threshold: 100}}); err != nil {
 		t.Fatal(err)
 	}
-	c.add(15 * time.Minute)
-	svc.round(ctx)
-	if got, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(got) != 1 || !strings.Contains(got[0].Text, "ACME ha superado 100") {
+	c.Add(15 * time.Minute)
+	svc.tasks.Pass(ctx)
+	if got, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(got) != 1 || !strings.Contains(got[0].Text, "ACME ha superado 100") {
 		t.Fatalf("alerta con la bolsa cerrada: %+v", got)
 	}
 	// …y una de un precio nuevo, en la primera pasada del lunes con la bolsa abierta.
@@ -104,15 +102,15 @@ func TestClosedMarket(t *testing.T) {
 		t.Fatal(err)
 	}
 	fm.set(func(f *fakeMarket) { f.yahoo["ACME"] = [3]float64{90, 110} })
-	c.set(madridAt("2026-11-09 12:00"))
-	svc.round(ctx)
+	c.Set(madridAt("2026-11-09 12:00"))
+	svc.tasks.Pass(ctx)
 	charts = fm.count(chart)
-	c.set(madridAt("2026-11-09 15:20"))
-	svc.round(ctx)
+	c.Set(madridAt("2026-11-09 15:20"))
+	svc.tasks.Pass(ctx)
 	if n := fm.count(chart) - charts; n != 1 {
 		t.Fatalf("al abrir: %d peticiones", n)
 	}
-	if got, _ := svc.store.takeNotices(ctx, "ana", c.now()); len(got) != 1 || !strings.Contains(got[0].Text, "ACME ha bajado de 95") {
+	if got, _ := svc.store.takeNotices(ctx, "ana", c.Now()); len(got) != 1 || !strings.Contains(got[0].Text, "ACME ha bajado de 95") {
 		t.Fatalf("alerta al abrir: %+v", got)
 	}
 }
@@ -124,7 +122,7 @@ func TestQuoteWrites(t *testing.T) {
 	if _, _, err := svc.addFound(ctx, "ana", "kraken:XBTEUR", "", "", true); err != nil {
 		t.Fatal(err)
 	}
-	svc.round(ctx)
+	svc.tasks.Pass(ctx)
 	// xmin cambia con cada escritura de la fila.
 	version := func() (v string) {
 		if err := svc.store.db.QueryRow(ctx, `SELECT xmin::text FROM quotes`).Scan(&v); err != nil {
@@ -134,8 +132,8 @@ func TestQuoteWrites(t *testing.T) {
 	}
 	last, writes := version(), 0
 	step := func() {
-		c.add(5 * time.Minute)
-		svc.round(ctx)
+		c.Add(5 * time.Minute)
+		svc.tasks.Pass(ctx)
 		if v := version(); v != last {
 			last = v
 			writes++
@@ -181,7 +179,7 @@ func TestWorthSaving(t *testing.T) {
 // TestYahooPause: en producción la tarea separa las peticiones a Yahoo,
 // también entre las cotizaciones y los históricos.
 func TestYahooPause(t *testing.T) {
-	if s := newService(store{}, nil, slog.New(slog.DiscardHandler)); s.yahooGap <= 0 {
+	if s := newService(store{}, nil, slog.New(slog.DiscardHandler), time.Now); s.yahooGap <= 0 {
 		t.Fatal("la pausa entre peticiones a Yahoo está apagada")
 	}
 	svc, fm, c := newTestService(t)
@@ -194,7 +192,10 @@ func TestYahooPause(t *testing.T) {
 		fm.serve(w, r)
 	}))
 	t.Cleanup(proxy.Close)
-	svc.market.urls.Yahoo = proxy.URL
+	urls := testURLs(fm)
+	urls.Yahoo = proxy.URL
+	svc.market = newMarket(urls, fm.Listener.Addr().String(), proxy.Listener.Addr().String())
+	svc.market.now = c.Now
 	ctx := context.Background()
 	for _, ref := range []string{"yahoo:ACME", "yahoo:EJEM.AS"} {
 		if _, _, err := svc.addFound(ctx, "ana", ref, "", "", true); err != nil {
@@ -205,8 +206,8 @@ func TestYahooPause(t *testing.T) {
 	times = nil
 	mu.Unlock()
 	svc.yahooGap = 60 * time.Millisecond
-	c.set(madridAt("2026-11-09 16:00"))
-	svc.round(ctx)
+	c.Set(madridAt("2026-11-09 16:00"))
+	svc.tasks.Pass(ctx)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(times) != 4 {
@@ -220,16 +221,15 @@ func TestYahooPause(t *testing.T) {
 }
 
 // TestNextRound: se duerme hasta lo siguiente, y lo que se empieza a seguir
-// despierta a la tarea.
+// adelanta la pasada.
 func TestNextRound(t *testing.T) {
 	svc, _, c := newTestService(t)
 	ctx := context.Background()
-	svc.kickOnce.Do(func() { svc.kickC = make(chan struct{}, 1) })
-	in := func() time.Duration { return svc.nextRound(c.now()).Sub(c.now()) }
+	in := func() time.Duration { return svc.tasks.Next().Sub(c.Now()) }
 	if in() != 0 {
 		t.Fatal("la primera pasada es ya")
 	}
-	svc.round(ctx)
+	svc.tasks.Pass(ctx)
 	if d := in(); d != idleCheck {
 		t.Fatalf("sin ningún activo: %v", d)
 	}
@@ -237,72 +237,88 @@ func TestNextRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(svc.kickC) != 1 || in() != 0 {
-		t.Fatal("un activo nuevo no despierta a la tarea")
+	if in() != 0 {
+		t.Fatal("un activo nuevo no adelanta la pasada")
 	}
-	<-svc.kickC
-	c.add(time.Hour)
-	svc.round(ctx)
+	c.Add(time.Hour)
+	svc.tasks.Pass(ctx)
 	if d := in(); d != idleCheck {
 		t.Fatalf("un activo que ni se tiene ni se sigue: %v", d)
 	}
 	if err := svc.setWatch(ctx, "ana", a.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(svc.kickC) != 1 || in() > 5*time.Minute {
+	if in() > 5*time.Minute {
 		t.Fatalf("al seguirlo: %v", in())
 	}
-	c.add(15 * time.Minute)
-	svc.round(ctx)
+	c.Add(15 * time.Minute)
+	svc.tasks.Pass(ctx)
 	if d := in(); d != every[sourceYahoo] {
 		t.Fatalf("solo con Yahoo: %v", d)
 	}
-	c.set(madridAt("2026-11-06 23:55"))
-	svc.round(ctx)
+	c.Set(madridAt("2026-11-06 23:55"))
+	svc.tasks.Pass(ctx)
 	if d := in(); d != 5*time.Minute {
 		t.Fatalf("lo diario, a medianoche: %v", d)
 	}
 }
 
-// runUntil ejecuta la tarea de fondo hasta que ok, o falla a los 5 segundos.
-func runUntil(t *testing.T, svc *service, what string, ok func() bool) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); svc.run(ctx) }()
-	defer func() { cancel(); <-done }()
-	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal(what)
-		}
-	}
-}
-
-// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
-// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
-func TestRunRepeatsUnfinishedRound(t *testing.T) {
+// TestUnfinishedRound: si la pasada entra en pánico a medias, se repite entera, no se
+// da por hecha.
+func TestUnfinishedRound(t *testing.T) {
 	svc, fm, c := newTestService(t)
 	ctx := context.Background()
 	btc, _, err := svc.addFound(ctx, "ana", "kraken:XBTEUR", "", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.round(ctx) // apuntada como hecha
-	if _, err := svc.store.db.Exec(ctx, `DELETE FROM fx`); err != nil {
-		t.Fatal(err)
-	}
+	svc.tasks.Pass(ctx)
 	fm.set(func(f *fakeMarket) { f.kraken["XBTEUR"] = [2]float64{70000, 58000} })
 	if _, err := svc.store.addAlert(ctx, "ana", alert{AssetID: btc.ID, alertData: alertData{Kind: alertAbove, Threshold: 65000}}); err != nil {
 		t.Fatal(err)
 	}
-	runUntil(t, svc, "no repite la pasada", func() bool {
-		n, err := svc.store.takeNotices(ctx, "ana", c.now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(n) == 1
-	})
-	if fx, err := svc.store.fx(ctx); err != nil || fx.last().IsZero() { // va antes que las alertas
-		t.Fatalf("no repite lo diario: %v", err)
+	c.Add(5 * time.Minute)
+	good := svc.market
+	svc.market = nil // entra en pánico con lo de Kraken ya apuntado como pedido
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("la prueba no comprueba nada")
+			}
+		}()
+		svc.tasks.Pass(ctx)
+	}()
+	svc.market = good
+	svc.tasks.Pass(ctx)
+	if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != 1 {
+		t.Fatalf("no repite la pasada: %+v %v", n, err)
+	}
+}
+
+// TestExchangeRetry: si no se consiguen los cambios de divisas, se vuelven a pedir ese
+// mismo día, y mientras los precios siguen a su ritmo.
+func TestExchangeRetry(t *testing.T) {
+	svc, fm, c := newTestService(t)
+	ctx := context.Background()
+	if _, _, err := svc.addFound(ctx, "ana", "kraken:XBTEUR", "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	fx := svc.market.urls.FX
+	svc.market.urls.FX = "http://127.0.0.1:1" // no responde nadie
+	svc.tasks.Pass(ctx)
+	if got, _ := svc.store.fx(ctx); !got.last().IsZero() {
+		t.Fatal("la prueba no comprueba nada")
+	}
+	svc.market.urls.FX = fx
+	tickers := fm.count("/0/public/Ticker")
+	for range 12 {
+		c.Add(5 * time.Minute)
+		svc.tasks.Pass(ctx)
+	}
+	if n := fm.count("/0/public/Ticker") - tickers; n != 12 {
+		t.Errorf("%d peticiones a Kraken en una hora", n)
+	}
+	if got, _ := svc.store.fx(ctx); got.last().IsZero() {
+		t.Error("no vuelve a pedir los cambios")
 	}
 }

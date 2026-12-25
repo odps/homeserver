@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 0.005 }
@@ -15,9 +17,9 @@ func TestFormat(t *testing.T) {
 	}{
 		{price(70250.4, "EUR"), "70.250 €"}, {price(70000, "EUR"), "70.000 €"}, {price(123.456, "USD"), "123,46 $"},
 		{price(0.123456, "EUR"), "0,1235 €"}, {price(0.00012346, "EUR"), "0,0001235 €"}, {price(1.5, "CHF"), "1,50 CHF"},
-		{pct(3.14), "+3,1 %"}, {pct(-2), "−2,0 %"}, {pct(0), "0,0 %"}, {euros(-1234.5), "−1.234,50 €"},
-		{eurosRound(12345.6), "12.346 €"}, {eurosRound(999.5), "999,50 €"}, {qty(0.01250000), "0,0125"}, {qty(3), "3"},
-		{signed(euros(10), 10), "+10,00 €"}, {num(1234567.891, 2), "1.234.567,89"}, {num(-0.001, 2), "0,00"},
+		{pct(3.14), "+3,1 %"}, {pct(-2), "−2,0 %"}, {pct(0), "0,0 %"}, {fmtes.Euros(-1234.5), "−1.234,50 €"},
+		{fmtes.EurosRound(12345.6), "12.346 €"}, {fmtes.EurosRound(999.5), "999,50 €"}, {qty(0.01250000), "0,0125"}, {qty(3), "3"},
+		{signed(fmtes.Euros(10), 10), "+10,00 €"}, {fmtes.Num(1234567.891, 2), "1.234.567,89"}, {fmtes.Num(-0.001, 2), "0,00"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%q, quería %q", c.got, c.want)
@@ -133,7 +135,7 @@ func TestFIFO(t *testing.T) {
 
 func TestValueSeries(t *testing.T) {
 	btc := asset{ID: 1, assetData: assetData{Symbol: "BTC", Kind: "cripto", Source: sourceKraken, Currency: "EUR"}}
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	var h series
 	for i := 10; i >= 1; i-- {
 		h.Days = append(h.Days, epochDay(today.Add(-time.Duration(i)*dayUnit)))
@@ -224,7 +226,7 @@ func TestAlertSteps(t *testing.T) {
 		st.text != "📉 BTC cae un 13,4 % hoy: ahora 59.000 €" {
 		t.Fatalf("día: %q", st.text)
 	}
-	h := series{Days: []int32{epochDay(dayOf(now).Add(-40 * dayUnit)), epochDay(dayOf(now).Add(-10 * dayUnit))}, Closes: []float64{90000, 70000}}
+	h := series{Days: []int32{epochDay(fmtes.Day(now).Add(-40 * dayUnit)), epochDay(fmtes.Day(now).Add(-10 * dayUnit))}, Closes: []float64{90000, 70000}}
 	st = evalAsset(alert{AssetID: 1, alertData: alertData{Kind: alertDrop, Threshold: 15, Days: 30}}, p, h, now)
 	if !st.cond || st.text != "📉 BTC ha caído un 15,7 % desde su máximo de 30 días (70.000 €): ahora 59.000 €" {
 		t.Fatalf("caída: %q", st.text)
@@ -264,7 +266,7 @@ func TestAlertSteps(t *testing.T) {
 }
 
 func TestChart(t *testing.T) {
-	today := dayOf(testNow())
+	today := fmtes.Day(testNow())
 	var ps []pt
 	for i := 500; i >= 0; i-- {
 		ps = append(ps, pt{today.Add(-time.Duration(i) * dayUnit), 100 + float64(i%17)})

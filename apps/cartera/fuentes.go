@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/netguard"
+	"homeserver/platform/textx"
 	"homeserver/platform/version"
 )
 
@@ -57,8 +58,8 @@ var defaultURLs = sourceURLs{
 	FX:     "https://api.frankfurter.dev",
 }
 
-// Dominios a los que se puede conectar (y sus subdominios).
-var marketHosts = []string{"api.kraken.com", "api.coingecko.com", "query1.finance.yahoo.com", "query2.finance.yahoo.com", "api.frankfurter.dev"}
+// Los únicos dominios a los que se conecta (y sus subdominios).
+var marketHosts = []string{".api.kraken.com", ".api.coingecko.com", ".query1.finance.yahoo.com", ".query2.finance.yahoo.com", ".api.frankfurter.dev"}
 
 // sourceStatus es cómo va cada fuente. El error es genérico: nada de URLs
 // ni de lo que se pedía.
@@ -71,10 +72,9 @@ type sourceStatus struct {
 }
 
 type market struct {
-	urls      sourceURLs
-	http      *http.Client
-	allowHTTP bool // solo en los tests: servidores locales por HTTP
-	now       func() time.Time
+	urls sourceURLs
+	http *http.Client
+	now  func() time.Time
 
 	mu      sync.Mutex
 	status  map[string]*sourceStatus
@@ -82,63 +82,17 @@ type market struct {
 	pairsAt time.Time
 }
 
-func newMarket(urls sourceURLs, allowPrivate bool) *market {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	m := &market{urls: urls, allowHTTP: allowPrivate, now: time.Now, status: map[string]*sourceStatus{}}
-	if !allowPrivate {
-		// Aunque un dominio permitido resolviera a una dirección interna, no
-		// se conecta a la red local ni al propio móvil.
-		dialer.Control = func(_, address string, _ syscall.RawConn) error { return m.dialCheck(address) }
-	}
-	m.http = &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: 20 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("demasiadas redirecciones")
-			}
-			if !m.allowed(req.URL) {
-				return errors.New("redirección a un sitio no permitido")
-			}
-			return nil
-		},
-	}
-	return m
+// newMarket prepara las fuentes. local son direcciones de este equipo, solo para los tests.
+func newMarket(urls sourceURLs, local ...string) *market {
+	return &market{urls: urls, now: time.Now, status: map[string]*sourceStatus{},
+		http: netguard.Client(netguard.Options{Hosts: marketHosts, Local: local})}
 }
 
-// dialCheck rechaza las direcciones de la red local, del propio móvil y de
-// Tailscale.
-func (m *market) dialCheck(address string) error {
-	host, _, _ := net.SplitHostPort(address)
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		(ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) { // CGNAT: Tailscale
-		return fmt.Errorf("dirección no permitida: %s", host)
-	}
-	return nil
-}
-
-func (m *market) allowed(u *url.URL) bool {
-	if m.allowHTTP {
-		return u.Scheme == "http" || u.Scheme == "https"
-	}
-	if u.Scheme != "https" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	for _, h := range marketHosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
-			return true
-		}
-	}
-	return false
-}
-
-var (
-	errSourceWait = errors.New("la fuente de precios no responde ahora; se volverá a intentar más tarde")
-	errSourceBad  = errors.New("la fuente de precios ha respondido algo que no se entiende")
-	errNoMatch    = errors.New("no se ha encontrado")
+// Lo que puede leer la persona de una fuente que falla.
+const (
+	errSourceWait = app.Bad("la fuente de precios no responde ahora; se volverá a intentar más tarde")
+	errSourceBad  = app.Bad("la fuente de precios ha respondido algo que no se entiende")
+	errNoMatch    = app.Bad("no se ha encontrado")
 )
 
 // Esperas tras un error: Yahoo, que no es oficial, más larga y creciente.
@@ -200,13 +154,12 @@ func (m *market) getJSON(ctx context.Context, source, raw string, v any) error {
 	if !m.ready(source) {
 		return errSourceWait
 	}
-	u, err := url.Parse(raw)
-	if err != nil || !m.allowed(u) {
-		return errors.New("sitio no permitido")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if err != nil {
+		return errors.New("dirección no válida")
+	}
 	req.Header.Set("User-Agent", version.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	resp, err := m.http.Do(req)
@@ -231,7 +184,7 @@ func (m *market) getJSON(ctx context.Context, source, raw string, v any) error {
 		m.fail(source, "error "+strconv.Itoa(resp.StatusCode), false)
 		return errSourceWait
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(v); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		m.fail(source, "respuesta no válida", false)
 		return errSourceBad
 	}
@@ -490,7 +443,7 @@ func (m *market) searchGecko(ctx context.Context, q string) ([]found, error) {
 		if c.ID == "" || len(out) == 5 {
 			continue
 		}
-		out = append(out, found{Source: sourceGecko, SourceID: c.ID, Symbol: strings.ToUpper(clip(c.Symbol, 12)), Name: clip(c.Name, 80),
+		out = append(out, found{Source: sourceGecko, SourceID: c.ID, Symbol: strings.ToUpper(textx.Clip(c.Symbol, 12)), Name: textx.Clip(c.Name, 80),
 			Kind: "cripto", Currency: "EUR"})
 	}
 	return out, nil
@@ -539,7 +492,7 @@ func (m *market) geckoHistory(ctx context.Context, id string, days int) (series,
 			continue
 		}
 		// El último punto es «ahora»: cuenta como el día de hoy.
-		h.Days = append(h.Days, epochDay(dayOf(time.UnixMilli(int64(p[0])))))
+		h.Days = append(h.Days, epochDay(fmtes.Day(time.UnixMilli(int64(p[0])))))
 		h.Closes = append(h.Closes, p[1])
 	}
 	return series{}.merge(h), nil
@@ -582,8 +535,8 @@ func (m *market) searchYahoo(ctx context.Context, q string) ([]found, error) {
 		if name == "" {
 			name = x.Short
 		}
-		out = append(out, found{Source: sourceYahoo, SourceID: clip(x.Symbol, 30), Symbol: clip(x.Symbol, 30), Name: clip(name, 80),
-			Kind: kind, Market: clip(x.Exchange, 40), ISIN: isin})
+		out = append(out, found{Source: sourceYahoo, SourceID: textx.Clip(x.Symbol, 30), Symbol: textx.Clip(x.Symbol, 30), Name: textx.Clip(name, 80),
+			Kind: kind, Market: textx.Clip(x.Exchange, 40), ISIN: isin})
 	}
 	return out, nil
 }
@@ -662,9 +615,9 @@ func (m *market) yahooChart(ctx context.Context, symbol, rng string) (yahooInfo,
 	if cur == "" || x.Meta.Price <= 0 {
 		return yahooInfo{}, errNoMatch
 	}
-	info := yahooInfo{Name: clip(x.Meta.LongName, 80), Kind: yahooKinds[x.Meta.InstrumentTyp]}
+	info := yahooInfo{Name: textx.Clip(x.Meta.LongName, 80), Kind: yahooKinds[x.Meta.InstrumentTyp]}
 	if info.Name == "" {
-		info.Name = clip(x.Meta.ShortName, 80)
+		info.Name = textx.Clip(x.Meta.ShortName, 80)
 	}
 	var closes []*float64
 	if len(x.Indicators.Quote) > 0 {
@@ -709,11 +662,11 @@ func (m *market) fxSeries(ctx context.Context, from time.Time) (map[string]map[s
 	var r struct {
 		Rates map[string]map[string]float64 `json:"rates"`
 	}
-	if err := m.getJSON(ctx, sourceFX, m.urls.FX+"/v1/"+isoDay(from)+"..?base=EUR", &r); err != nil {
+	if err := m.getJSON(ctx, sourceFX, m.urls.FX+"/v1/"+fmtes.ISODay(from)+"..?base=EUR", &r); err != nil {
 		return nil, err
 	}
 	for d := range r.Rates {
-		if _, err := parseDay(d); err != nil {
+		if _, err := fmtes.ParseDay(d); err != nil {
 			return nil, errSourceBad
 		}
 	}
@@ -728,7 +681,7 @@ func (m *market) fxLatest(ctx context.Context) (map[string]map[string]float64, e
 	if err := m.getJSON(ctx, sourceFX, m.urls.FX+"/v1/latest?base=EUR", &r); err != nil {
 		return nil, err
 	}
-	if _, err := parseDay(r.Date); err != nil || len(r.Rates) == 0 {
+	if _, err := fmtes.ParseDay(r.Date); err != nil || len(r.Rates) == 0 {
 		return nil, errSourceBad
 	}
 	return map[string]map[string]float64{r.Date: r.Rates}, nil

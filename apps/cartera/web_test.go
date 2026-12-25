@@ -1,23 +1,27 @@
 package cartera
 
 import (
-	"bytes"
-	"io/fs"
+	"io"
 	"log/slog"
 	"math"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/apptest"
+	"homeserver/platform/fmtes"
+	"homeserver/platform/ui"
 )
 
 // sampleView es una cartera de ejemplo (genérica: el repositorio es
 // público) para ver las páginas sin base de datos.
 func sampleView() *view {
 	now := testNow()
-	today := dayOf(now)
+	today := fmtes.Day(now)
 	mk := func(id int64, sym, name, kind, src, sid, cur string, watch bool) asset {
 		return asset{ID: id, Watch: watch, assetData: assetData{Symbol: sym, Name: name, Kind: kind, Source: src, SourceID: sid, Currency: cur}}
 	}
@@ -81,30 +85,53 @@ func sampleView() *view {
 	return v
 }
 
-// TestWebRender ejecuta cada plantilla con datos de ejemplo (y los casos
-// límite) sin base de datos. Con CARTERA_PREVIEW_DIR escribe las páginas y
-// lo estático en esa carpeta para verlas en un navegador.
-func TestWebRender(t *testing.T) {
-	c := &clock{t: testNow()}
-	m := newMarket(defaultURLs, false)
-	m.now = c.now
+// samplePage es una página con datos de ejemplo.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+}
+
+// get la pide como lo haría la pasarela.
+func (p samplePage) get(w *web) string {
+	r := httptest.NewRequest("GET", "/", nil)
+	if p.data.Confirm {
+		r.URL.RawQuery = "borrar=1"
+	}
+	r.Header.Set("X-Auth-User", "ana")
+	r.Header.Set("X-Auth-Name", "Ana")
+	r.Header.Set("X-Forwarded-Prefix", "/cartera")
+	rec := httptest.NewRecorder()
+	w.render(rec, r, p.tmpl, p.data)
+	return rec.Body.String()
+}
+
+// samplePages son todas las páginas y sus casos límite, sin base de datos, con lo que
+// tiene que decir cada una y lo que no.
+func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[string][]string) {
+	t.Helper()
+	c := apptest.NewClock(testNow())
+	m := newMarket(defaultURLs)
+	m.now = c.Now
 	m.status[sourceKraken] = &sourceStatus{OK: testNow().Add(-3 * time.Minute)}
 	m.status[sourceYahoo] = &sourceStatus{OK: testNow().Add(-2 * time.Hour), ErrAt: testNow().Add(-10 * time.Minute), Err: "límite de peticiones: se espera antes de volver a pedir", Until: testNow().Add(20 * time.Minute)}
-	w := &web{svc: &service{market: m, log: slog.New(slog.DiscardHandler), now: c.now}}
+	w, err := newWeb(&app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}, &service{market: m, log: slog.New(slog.DiscardHandler), now: c.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := sampleView()
-	today := dayOf(v.now)
+	today := fmtes.Day(v.now)
 	if v.pf.Held != 5 || len(v.pf.Warnings) != 0 {
 		t.Fatalf("cartera de ejemplo: %d activos, avisos %v", v.pf.Held, v.pf.Warnings)
 	}
 
 	sum := func(r string) pageData {
 		_, from, opts := pickRange(r, today)
-		d := pageData{Name: "Ana", Tab: "resumen", Sum: summaryOf(v.pf), Ranges: opts, Sources: w.sourcesView(v.assets), Chart: valueChart(v.series(from), today)}
+		d := pageData{Tab: "resumen", Sum: summaryOf(v.pf), Ranges: opts, Sources: w.sourcesView(v.assets), Chart: valueChart(v.series(from), today)}
 		d.Positions, _ = posRows(v.pf)
 		return d
 	}
 	assetsData := func() pageData {
-		d := pageData{Name: "Ana", Tab: "activos", Title: "Activos", AssetKinds: kindOptions("otro"), Manual: manualForm{Currency: "EUR", Kind: "otro"}}
+		d := pageData{Tab: "activos", Title: "Activos", AssetKinds: kindOptions("otro"), Manual: manualForm{Currency: "EUR", Kind: "otro"}}
 		d.Positions, d.Closed = posRows(v.pf)
 		return d
 	}
@@ -116,14 +143,14 @@ func TestWebRender(t *testing.T) {
 	}
 	search.Failed = "Kraken no responde ahora; prueba más tarde."
 	manualErr := assetsData()
-	manualErr.Manual, manualErr.Error = manualForm{Symbol: "X", Currency: "EURO", Price: "12,5"}, "La moneda va con su código de tres letras: EUR, USD…"
+	manualErr.Manual, manualErr.Error = manualForm{Symbol: "X", Currency: "EURO", Price: "12,5"}, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
 	noResults := assetsData()
 	noResults.Query, noResults.Searched = "nada", true
 
 	ficha := func(id int64, r string, confirm bool) pageData {
 		p := v.pf.pos(id)
 		_, from, opts := pickRange(r, today)
-		d := pageData{Name: "Ana", Tab: "activos", Title: p.Asset.Symbol, Asset: w.assetViewOf(v, p), Ranges: opts, AssetKinds: kindOptions(p.Asset.Kind),
+		d := pageData{Tab: "activos", Title: p.Asset.Symbol, Asset: w.assetViewOf(v, p), Ranges: opts, AssetKinds: kindOptions(p.Asset.Kind),
 			Confirm: confirm, AlertKinds: alertKindOptions(alertAbove, false), AForm: alertForm{AssetID: id, Kind: alertAbove, Days: "30", Currency: curSymbol(p.Quote.Currency)}}
 		var mine []operation
 		var marks []markIn
@@ -146,10 +173,10 @@ func TestWebRender(t *testing.T) {
 		d.Chart = buildChart(ps, nil, marks, "Precio", today)
 		return d
 	}
-	opsData := pageData{Name: "Ana", Tab: "operaciones", Title: "Operaciones", AssetOpts: assetOptions(v.assets, 0, false), Ops: w.opRows(v, v.ops)}
+	opsData := pageData{Tab: "operaciones", Title: "Operaciones", AssetOpts: assetOptions(v.assets, 0, false), Ops: w.opRows(v, v.ops)}
 	formPage := func(f *opForm, msg string, confirm bool) pageData {
-		d := pageData{Name: "Ana", Tab: "operaciones", Title: "Nueva operación", OpForm: f, OpKinds: opKindOptions(f.Kind), AssetOpts: opAssetOptions(v.assets, f),
-			Platforms: platforms(v.ops), Error: msg, Confirm: confirm}
+		d := pageData{Tab: "operaciones", Title: "Nueva operación", OpForm: f, OpKinds: opKindOptions(f.Kind), AssetOpts: opAssetOptions(v.assets, f),
+			Platforms: platforms(v.ops), Error: app.Bad(msg), Confirm: confirm}
 		if f.ID != 0 {
 			d.Title = "Editar operación"
 		}
@@ -158,25 +185,21 @@ func TestWebRender(t *testing.T) {
 		}
 		return d
 	}
-	alertsData := pageData{Name: "Ana", Tab: "alertas", Title: "Alertas", Alerts: w.alertRows(v, sampleAlerts(), 0), AForm: alertForm{Kind: alertAbove, Days: "30"},
+	alertsData := pageData{Tab: "alertas", Title: "Alertas", Alerts: w.alertRows(v, sampleAlerts(), 0), AForm: alertForm{Kind: alertAbove, Days: "30"},
 		AlertKinds: alertKindOptions(alertAbove, false)}
-	alertsData.AssetOpts = append([]option{{Key: "0", Label: "Toda la cartera", Selected: true}}, assetOptions(v.assets, 0, false)...)
+	alertsData.AssetOpts = append([]ui.Option{{Key: "0", Label: "Toda la cartera", Selected: true}}, assetOptions(v.assets, 0, false)...)
 	alertsEmpty := alertsData
 	alertsEmpty.Alerts = nil
 	alertsEmpty.AlertKinds = alertKindOptions(alertDrop, false)
-	alertsEmpty.Error, alertsEmpty.AForm = "La caída desde el máximo solo vale para un activo.", alertForm{Kind: alertDrop, Threshold: "10", Days: "30"}
-	watch := pageData{Name: "Ana", Tab: "seguimiento", Title: "Seguimiento", Watch: w.watchRows(v), Flash: "En seguimiento."}
+	alertsEmpty.Error, alertsEmpty.AForm = app.Bad("La caída desde el máximo solo vale para un activo."), alertForm{Kind: alertDrop, Threshold: "10", Days: "30"}
+	watch := pageData{Tab: "seguimiento", Title: "Seguimiento", Watch: w.watchRows(v), Flash: "En seguimiento."}
 	watchSearch := watch
 	watchSearch.Query, watchSearch.Searched, watchSearch.Results = "ejc", true, search.Results[1:]
 
-	type page struct {
-		file, tmpl string
-		data       pageData
-	}
-	cases := []page{
+	cases = []samplePage{
 		{"resumen", "resumen.html", sum("90")},
 		{"resumen-todo", "resumen.html", sum("todo")},
-		{"resumen-vacio", "resumen.html", pageData{Name: "Ana", Tab: "resumen", Sum: summaryOf(&portfolio{}), Ranges: sum("").Ranges}},
+		{"resumen-vacio", "resumen.html", pageData{Tab: "resumen", Sum: summaryOf(&portfolio{}), Ranges: sum("").Ranges}},
 		{"activos", "activos.html", assetsData()},
 		{"activos-busqueda", "activos.html", search},
 		{"activos-sin-resultados", "activos.html", noResults},
@@ -186,16 +209,16 @@ func TestWebRender(t *testing.T) {
 		{"activo-manual", "activo.html", ficha(5, "90", true)},
 		{"activo-seguimiento", "activo.html", ficha(6, "30", false)},
 		{"operaciones", "operaciones.html", opsData},
-		{"operaciones-vacio", "operaciones.html", pageData{Name: "Ana", Tab: "operaciones", Filter: "6", AssetOpts: assetOptions(v.assets, 6, false)}},
-		{"operacion-nueva", "operacion.html", formPage(&opForm{Kind: opBuy, Day: isoDay(today), AssetID: 1, Currency: "EUR", Platform: "Kraken"}, "", false)},
-		{"operacion-editar", "operacion.html", formPage(&opForm{ID: 5, AssetID: 1, Kind: opReward, Day: isoDay(today.Add(-10 * dayUnit)), Qty: "0,0004", Price: "66000", Origin: "asistente"}, "", true)},
-		{"operacion-error", "operacion.html", formPage(&opForm{Kind: opSell, Day: isoDay(today), AssetID: 3, Qty: "5"}, "Falta el precio (por unidad o el total).", false)},
+		{"operaciones-vacio", "operaciones.html", pageData{Tab: "operaciones", Filter: "6", AssetOpts: assetOptions(v.assets, 6, false)}},
+		{"operacion-nueva", "operacion.html", formPage(&opForm{Kind: opBuy, Day: fmtes.ISODay(today), AssetID: 1, Currency: "EUR", Platform: "Kraken"}, "", false)},
+		{"operacion-editar", "operacion.html", formPage(&opForm{ID: 5, AssetID: 1, Kind: opReward, Day: fmtes.ISODay(today.Add(-10 * dayUnit)), Qty: "0,0004", Price: "66000", Origin: "asistente"}, "", true)},
+		{"operacion-error", "operacion.html", formPage(&opForm{Kind: opSell, Day: fmtes.ISODay(today), AssetID: 3, Qty: "5"}, "Falta el precio (por unidad o el total).", false)},
 		{"alertas", "alertas.html", alertsData},
 		{"alertas-vacio", "alertas.html", alertsEmpty},
 		{"seguimiento", "seguimiento.html", watch},
 		{"seguimiento-busqueda", "seguimiento.html", watchSearch},
 	}
-	wants := map[string][]string{
+	wants = map[string][]string{
 		"resumen": {"Posiciones", "Reparto", "Por plataforma", "DEGIRO", "Kraken", "Realizada (FIFO)", `class="chart`, `<polyline class="line"`, `<polyline class="cost"`,
 			`href="/cartera/activo/1"`, "Fuentes de precios", "Falla: límite de peticiones", "se vuelve a intentar en 20 min", `aria-current="true">90 d`},
 		"resumen-vacio":          {"Aún no hay nada en la cartera", `href="/cartera/activos"`},
@@ -219,29 +242,21 @@ func TestWebRender(t *testing.T) {
 		"seguimiento":          {"BTC", "EJC", "lo tienes", "30 d", "Quitar", `name="seguir" value="0"`},
 		"seguimiento-busqueda": {"Resultados para «ejc»", `name="seguir" value="1"`, "Seguir", `name="desde" value="seguimiento"`},
 	}
-	nots := map[string][]string{
+	nots = map[string][]string{
 		"resumen-vacio":    {"Posiciones", "Reparto"},
 		"activo-manual":    {"Recompensa</a>"},
 		"activos-busqueda": {`name="seguir"`},
 		"operacion-nueva":  {"¿Borrar esta operación?", "Borrar…"},
 	}
+	return w, cases, wants, nots
+}
 
-	dir := os.Getenv("CARTERA_PREVIEW_DIR")
-	base := "/cartera"
-	if dir != "" {
-		base = "."
-		os.MkdirAll(dir, 0o755)
-	}
+func TestWebRender(t *testing.T) {
+	w, cases, wants, nots := samplePages(t)
 	for _, p := range cases {
 		t.Run(p.file, func(t *testing.T) {
-			d := p.data
-			d.Version, d.Base = "v0.0.0-test", base
-			var buf bytes.Buffer
-			if err := pages().ExecuteTemplate(&buf, p.tmpl, d); err != nil {
-				t.Fatalf("%s: %v", p.tmpl, err)
-			}
-			out := buf.String()
-			for _, bad := range []string{"ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf"} {
+			out := p.get(w)
+			for _, bad := range []string{"Error 500", "ZgotmplZ", "<no value>", "style=", "<script", "NaN", "Inf", "%!"} {
 				if strings.Contains(out, bad) {
 					t.Errorf("%s contiene %q", p.file, bad)
 				}
@@ -252,30 +267,29 @@ func TestWebRender(t *testing.T) {
 			if !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
-			if dir == "" {
-				for _, want := range wants[p.file] {
-					if !strings.Contains(out, want) {
-						t.Errorf("%s: falta %q", p.file, want)
-					}
+			for _, want := range wants[p.file] {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: falta %q", p.file, want)
 				}
-				for _, not := range nots[p.file] {
-					if strings.Contains(out, not) {
-						t.Errorf("%s: sobra %q", p.file, not)
-					}
+			}
+			for _, not := range nots[p.file] {
+				if strings.Contains(out, not) {
+					t.Errorf("%s: sobra %q", p.file, not)
 				}
-			} else if err := os.WriteFile(filepath.Join(dir, p.file+".html"), buf.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
-	if dir != "" {
-		static, _ := fs.Sub(webFS, "web/static")
-		os.MkdirAll(filepath.Join(dir, "static"), 0o755)
-		for _, n := range []string{"app.css", "icon.svg"} {
-			b, _ := fs.ReadFile(static, n)
-			os.WriteFile(filepath.Join(dir, "static", n), b, 0o644)
-		}
+}
+
+// TestSee enseña la app en un navegador (apptest.See), vacía, y en /ver/<caso>, las
+// páginas de ejemplo.
+func TestSee(t *testing.T) {
+	e := newTestApp(t)
+	w, cases, _, _ := samplePages(t)
+	for _, p := range cases {
+		e.env.Mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, _ *http.Request) { io.WriteString(rw, p.get(w)) })
 	}
+	apptest.See(t, "/cartera", "Ana", e.env.Mux)
 }
 
 func sampleAlerts() []alert {
