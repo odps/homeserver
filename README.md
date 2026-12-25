@@ -15,6 +15,8 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `platform/dbtest` | Schema temporal por test |
 | `platform/version` | Versión de la release desde la que se ejecuta (su fichero `VERSION`) y el `User-Agent` con el que las apps se presentan fuera |
 | `platform/hora` | La hora de Madrid |
+| `platform/ui`, `platform/httpx` | La web de las apps: colores, hoja de estilos, barra, piezas y páginas de error; quién pide, formularios y redirecciones |
+| `platform/jobs`, `fmtes`, `textx`, `netguard`, `statefile`, `apptest` | Lo que comparten las apps (la tabla, en [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
 | `platform/builds` | `builds.json`: la huella del código de cada programa, con la que el updater sabe cuáles cambian |
 | `cmd/hs` | El binario del móvil: elige qué app o servicio ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Las listas, en `apps.go` y `servicios.go` |
 | `apps/<app>` | Cada app es un paquete que exporta `Spec`: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
@@ -24,6 +26,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `cmd/release` | Herramienta del PC: comprueba, firma y publica los borradores. En CI hace el paquete y escribe `release.json`. No va al móvil |
 | `platform/firma` | Formato de `release.json`, su firma y las claves públicas que se admiten |
 | `platform/netfix` | DNS en Android (ver [DNS](#dns)) |
+| `cmd/nueva` | En el PC: hace una app a partir de `apps/_template`. Tampoco va al móvil |
 | `cmd/copias` | En el PC: comprueba, ensaya y descifra las copias de seguridad (`go run ./cmd/copias`). Tampoco va al móvil |
 | `internal/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
 | `internal/updater` | Updater pull con vuelta atrás |
@@ -36,8 +39,8 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 ## Añadir una app
 
-1. Copiar `apps/hola` a `apps/<nombre>` (minúsculas, números y `_`), con las normas de [docs/CONVENTIONS.md](docs/CONVENTIONS.md), y apuntarla en `cmd/hs/apps.go`.
-2. Añadirla a `deploy/apps.json` con un puerto libre (8101, 8102…).
+1. `go run ./cmd/nueva <nombre> "Título"` (minúsculas, números y `_`) la hace a partir de `apps/_template` y la apunta en `cmd/hs/apps.go` y en `deploy/apps.json`, con el puerto siguiente.
+2. Escribirla, con las normas de [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 
 Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba).

@@ -1,8 +1,21 @@
 # Cómo se hace una app
 
-Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Hoy cada una corre en su proceso, pero más adelante varias compartirán uno. De ahí salen las tres normas de este documento: una app es un paquete que se importa, solo sabe de fuera lo que le da su `Env`, y no hace nada al inicializarse. Las vigilan los tests de `cmd/hs` (`init_test.go`).
+Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Hoy cada una corre en su proceso, pero más adelante varias compartirán uno. De ahí salen las tres normas de este documento: una app es un paquete que se importa, solo sabe de fuera lo que le da su `Env`, y no hace nada al inicializarse. Las vigilan los tests de `cmd/hs`: `init_test.go`, y `kit_test.go` para la web y lo común.
 
-`apps/hola` es la más pequeña y `apps/gastos` la de referencia.
+`apps/_template` es el punto de partida y `apps/gastos`, la de referencia.
+
+## Hacer una app
+
+```
+go run ./cmd/nueva recetas "Recetas"                                        # -acento "#2b5c86,#8db8f2"
+go test ./apps/recetas ./cmd/hs                                             # con TEST_DATABASE_URL
+HS_VER=127.0.0.1:8899 go test ./apps/recetas -run TestSee -timeout 0        # para verla
+go run ./platform/ui/iconos apps/recetas                                    # al acabar su icon.svg
+```
+
+`cmd/nueva` copia `apps/_template` (una lista con su ficha, tres tools y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente y en `sealedApps`. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
+
+Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las páginas (`web.go`, `web/*.html`), las tools (`mcp.go`), el icono y el acento. En cuanto está en `apps.json`, la siguiente release la instala.
 
 ## El paquete
 
@@ -16,11 +29,10 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: store{env.DB, env.Box}, log: env.Log, now: time.Now}
-	env.Go("cobros y avisos", svc.run)
-	(&web{svc: svc}).routes(env.Mux)
-	addTools(env.MCP, svc)
-	return nil
+	svc := newService(env, time.Now)
+	env.Go("cobros y avisos", svc.tasks.Run)
+	addTools(env, svc)
+	return addWeb(env, svc)
 }
 ```
 
@@ -53,9 +65,59 @@ var pages = sync.OnceValue(func() *template.Template {
 - `env.DataDir` es la carpeta de la app; nunca está vacía.
 - Nada de lo que da `env` se guarda en variables del paquete.
 
+## La web
+
+Una app dice cómo es y registra sus páginas; el aspecto lo pone `platform/ui`, y quién pide, los límites, las cabeceras y los errores, `platform/httpx`.
+
+```go
+site, err := httpx.New(env, ui.App{
+	Title: "Gastos", Accent: ui.Accent{Light: "#1f6a66", Dark: "#72d1c8"},
+	Tabs: []ui.Tab{…}, Foot: "Tus gastos, cifrados en tu servidor.", Web: webFS,
+	Funcs: template.FuncMap{"euros": fmtes.Euros}, Flashes: map[string]string{"guardado": "Guardado."}, JS: true,
+})
+w := &web{site, svc}
+w.Get("/nota/{id}", w.page)
+w.Post("/nota/{id}", w.save)
+w.Delete("/nota/{id}", w.remove) // POST /nota/{id}/borrar, que pregunta antes
+```
+
+- Una página es `func(rw, r, who app.Identity) error`: la persona ya está comprobada, `{id}` es un id (`httpx.ID(r)`) y el formulario, leído (`r.PostForm`). Nunca `http.Error`: se devuelve el error. `app.ErrNotFound` es un 404; `app.Bad("Falta la fecha.")`, lo que la persona puede arreglar; lo demás, un 500 que se registra y no cuenta por qué.
+- Lo que reciben las plantillas lleva dentro un `ui.Page`. Si un formulario no vale, se pinta otra vez con lo escrito y `ui.Page{Error: err}`: `Render` solo enseña los `app.Bad`; un error de verdad lo devuelve. Si vale, `return httpx.Back(rw, r, "/nota/3", "guardado")`: el aviso es una clave de `Flashes`, nunca un texto en la dirección.
+- Cada plantilla empieza con `{{template "head" .}}` y acaba con `{{template "foot" .}}`. Las piezas (`monthnav`, `options`, `empty`, `confirm`, `bars`) están en `platform/ui/layout.html`, y las clases, en `base.css`; todas juntas se ven con `HS_VER=127.0.0.1:8899 go test ./platform/httpx -run TestMuestra -timeout 0`.
+- Los colores y las medidas salen de `platform/ui/tokens.json`, que hace `tokens.css` (`go test ./platform/ui -run TestTokens -update`). Una app solo declara su acento, y no arranca si no se lee. Su `web/static/app.css` va detrás de la hoja común y es solo para lo suyo: ni colores a mano ni otra versión de una clase que ya existe. Si la pieza le vale a otra app, va a `base.css`.
+- Los estáticos los sirve la app, en `/static/<hash>/…` y para siempre ([ADR 1](adr/001-estaticos-en-cada-app.md)). `/_…` es de la pasarela.
+- Todo funciona sin JavaScript. `ui.App.JS` solo evita mandar un formulario dos veces; un script propio va en `web/static` y se pide con `ui.Page.Script`. Ni CDN, ni fuentes de fuera, ni nada en línea: la CSP no lo deja.
+- El aspecto: un título en serif, una cifra o una frase que mande, etiquetas en versalitas y mucho aire; líneas finas antes que cajas, y el color solo donde dice algo. Cada página se mira a 360, 768 y 1280, en claro y en oscuro, con muchos datos, con nombres larguísimos, sin nada y con un error. Nada se desplaza de lado a 320.
+- Accesible: 4,5:1 en el texto y 3:1 en el borde de los campos, 44 px donde se toca, el foco se ve y una etiqueta en cada campo.
+- `ui.App.ShellOnly` pone solo la barra, las pestañas, el pie, los errores y los colores, para una app que aún lleva su hoja. No es para las nuevas.
+
+## Lo común
+
+Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada de esto:
+
+| Paquete | Para qué |
+|---|---|
+| `platform/app` | `AddTool` (una tool de una persona), `Bad`, `ErrNotFound`, `Cause` |
+| `platform/httpx`, `platform/ui` | La web |
+| `platform/jobs` | Lo que se hace cada cierto tiempo o una vez al día |
+| `platform/fmtes` | Euros, números y fechas, para escribirlos y para leerlos |
+| `platform/textx` | Comparar sin mayúsculas ni tildes; dejar un texto limpio y con un máximo |
+| `platform/seal` | Cifrar lo de cada persona |
+| `platform/netguard` | Pedir algo a una dirección que decide otro (un feed, un enlace) |
+| `platform/statefile` | Escribir un fichero entero o nada |
+| `platform/apptest` | Montar la app en un test, llamarla como alguien y verla en un navegador |
+
+- Una tool se registra con `app.AddTool(env, &mcp.Tool{…}, func(ctx, who app.Identity, in In) (Out, error))`. El esquema sale de `In` y `Out`; cambiar un nombre es cambiarle la herramienta al asistente.
+- Un paquete entra en `platform` cuando dos apps lo necesitan, y con la versión más estricta de las que había.
+
+## Migraciones
+
+- Una migración que ya se ha publicado no se toca: el cambio va en otra. De cada una se guarda la suma al aplicarla, y si el fichero cambia, la app no arranca ([ADR 2](adr/002-suma-de-las-migraciones.md)). La línea de su clase no cuenta.
+
 ## Trabajo de fondo
 
-- `env.Go("nombre", svc.run)` para un bucle que dura lo que la app. Su contexto se cancela al parar, y `run` tiene que volver entonces. Si entra en pánico, se registra y arranca otra vez a los 10 s, y cada vez más tarde si se repite; mientras, `/health` da 503.
+- Lo que se hace cada cierto tiempo va con `platform/jobs`: `env.Go("cobros y avisos", svc.tasks.Run)`, donde `tasks` es un `jobs.New(env.Log, now, &jobs.Job{Name: …, Do: …, From: 9 * time.Hour})`. Lo que falla se repite, así que lo que no pueda salir dos veces (un aviso) lo apunta `Do` en la base de datos.
+- `env.Go("nombre", run)` a secas, para otro bucle que dura lo que la app. Su contexto se cancela al parar, y `run` tiene que volver entonces. Si entra en pánico, se registra y arranca otra vez a los 10 s, y cada vez más tarde si se repite; mientras, `/health` da 503.
 - Al arrancar otra vez, lo que hay en memoria sigue como estaba. El estado de la pasada (qué se ha hecho hoy) es local de `run` o se pone a cero al empezar, y los candados se sueltan con `defer`.
 - `env.Once("nombre", fn)` para un trabajo suelto que sigue después de responder. Si entra en pánico, se registra y no se repite. A quien no tenga el `env` se le pasa la función.
 - `go` a secas, solo dentro de una función que espera a que acabe: un pánico ahí se lleva el proceso entero.
@@ -64,7 +126,8 @@ var pages = sync.OnceValue(func() *template.Template {
 
 ## Tests
 
-- Con `dbtest.Migrated(t, migrations)`, un schema por test; para arrancar la app entera, `dbtest.Database(t, "<app>")` y `app.Serve(ctx, Spec(), conf, log)`, donde `conf` es una función y no hace falta tocar el entorno.
+- `apptest.NewEnv(t, Spec())` da un `Env` con la base de datos migrada; con él se monta la app como en `setup`, pero con el reloj del test. `apptest.Do` y `apptest.Call` la llaman como una persona, y `BrokenDatabase`, `NoticesOnce` y `NoPlain` comprueban lo que toda app tiene que cumplir. Lo que se repite se prueba con `Loop.Pass`, sin esperar.
+- Para arrancar la app entera, `dbtest.Database(t, "<app>")` y `app.Serve(ctx, Spec(), conf, log)`, donde `conf` es una función y no hace falta tocar el entorno.
 - Un cambio de comportamiento lleva un test que falla sin él.
 
 ## Nombres
