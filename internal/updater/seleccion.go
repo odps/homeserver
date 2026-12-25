@@ -317,12 +317,16 @@ func masNuevas(m map[string][]string) []string {
 }
 
 // updaterChanged indica si le toca seguir al updater de la versión activa: no es el
-// mismo que este, o la release de este ya no está. Si solo han cambiado las apps, este
-// sigue.
+// mismo que este, o la release de este ya no está o está descartada: tras «updater
+// volver», nada sigue ejecutando la que se deja. Si solo han cambiado las apps, este sigue.
 func (u *updater) updaterChanged() bool {
 	if b, err := u.running("self"); err == nil {
 		defer b.Close()
-		if de := u.releaseDe(b); de != "" && builds.Same(u.builds(de), u.builds(u.currentTag()), "updater") {
+		de, tag := u.releaseDe(b), u.currentTag()
+		if de == tag && de != "" {
+			return false
+		}
+		if de != "" && !slices.Contains(u.descartados(), de) && builds.Same(u.builds(de), u.builds(tag), "updater") {
 			return false
 		}
 	}

@@ -132,6 +132,20 @@ func TestComprobar(t *testing.T) {
 	}
 }
 
+// Un aviso al arrancar (un HS_DNS mal puesto, por ejemplo) no es motivo para rechazar la
+// versión: en marcha iría al log.
+func TestAvisoAlArrancar(t *testing.T) {
+	hs := hsFalso(t, t.TempDir(), tag1, "echo 'WARN HS_DNS' >&2; "+ok)
+	if _, err := compruebaProgramas(hs, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	// Pero si no arranca, se dice por qué.
+	hs = hsFalso(t, t.TempDir(), tag1, "echo 'panic: x' >&2; exit 2")
+	if _, err := compruebaProgramas(hs, io.Discard); err == nil || !strings.Contains(err.Error(), "panic: x") {
+		t.Fatalf("%v", err)
+	}
+}
+
 // Una release a la que le falta un programa, o con uno que no arranca, no se llega a
 // poner en marcha.
 func TestCompruebaProgramas(t *testing.T) {

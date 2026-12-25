@@ -474,6 +474,27 @@ func TestVolverSelectivo(t *testing.T) {
 	versiones(t, u, f, tag2, nil)
 }
 
+// El updater es el mismo en las dos, pero tras volver a mano tampoco él sigue ejecutando
+// la que se deja: cede el sitio, una sola vez.
+func TestVolverCambiaDeUpdater(t *testing.T) {
+	u, f, g, pkg := hsConGitHub(t)
+	g.publica(tag2, pkg(tag2, "aa=b"))
+	if sale, err := u.tick(context.Background()); err != nil || sale {
+		t.Fatalf("cede el sitio sin haber cambiado: %v %v", sale, err)
+	}
+	f.ponUpdater() // se ha reiniciado: ejecuta ya tag2
+	if err := u.volver(context.Background(), tag1, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if sale, err := u.tick(context.Background()); err != nil || !sale {
+		t.Fatalf("sigue ejecutando la que se deja: %v %v", sale, err)
+	}
+	f.ponUpdater()
+	if sale, err := u.tick(context.Background()); err != nil || sale {
+		t.Fatalf("cede el sitio otra vez: %v %v", sale, err)
+	}
+}
+
 // antigua pone en marcha una release como las de antes de hs: un binario por programa,
 // con la versión dentro, y sin huellas.
 func antigua(t *testing.T, u *updater, f *runitFalso, tag string) {

@@ -151,21 +151,26 @@ func compruebaProgramas(exe string, out io.Writer) ([]string, error) {
 	return names, nil
 }
 
-// arrancaPrograma ejecuta bin con Autotest: tiene que decir quiere, y nada más.
+// arrancaPrograma ejecuta bin con Autotest: tiene que decir quiere, y nada más. Lo que
+// avise por la salida de errores no cuenta: en marcha iría al log, y no es motivo para
+// dejar el móvil sin versiones nuevas.
 func arrancaPrograma(bin, quiere string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), plazoPrograma)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, Autotest)
 	cmd.WaitDelay = time.Second
-	b, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(b))
-	if err != nil {
-		return fmt.Errorf("%w: %s", err, text[max(0, len(text)-300):])
+	var salida, avisos bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &salida, &avisos
+	err := cmd.Run()
+	dice := strings.TrimSpace(salida.String())
+	if err == nil && dice == quiere {
+		return nil
 	}
-	if text != quiere {
-		return fmt.Errorf("dice %.300q en vez de %q", text, quiere)
+	text := strings.TrimSpace(dice + "\n" + avisos.String())
+	if err == nil {
+		err = fmt.Errorf("dice %.300q en vez de %q", dice, quiere)
 	}
-	return nil
+	return fmt.Errorf("%w: %s", err, text[max(0, len(text)-300):])
 }
 
 func comprobar(srv string) error {
