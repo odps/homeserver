@@ -1,4 +1,4 @@
-package main
+package gastos
 
 import (
 	"errors"
@@ -7,17 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/hora"
 )
 
 // Números y fechas a la española: punto para los miles y coma para los
 // decimales («1.234,56 €»), meses en español.
 
-var madrid = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Madrid"); err == nil {
-		return l
-	}
-	return time.FixedZone("CET", 3600)
-}()
+var madrid = hora.Madrid
 
 const dayUnit = 24 * time.Hour
 

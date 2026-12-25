@@ -13,6 +13,7 @@ dist/
 
 # Binarios compilados en local
 *.exe
+/hs
 /gateway
 /libros
 /hola

@@ -1,4 +1,4 @@
-package main
+package gastos
 
 import (
 	"context"
@@ -854,6 +854,11 @@ func (s *service) subsChanged() {
 // hay que borrar.
 func (s *service) run(ctx context.Context) {
 	s.wakeOnce.Do(func() { s.wakeC = make(chan struct{}, 1) })
+	// Arranca otra vez si entra en pánico (Env.Go): que repita la pasada a medias en
+	// vez de darla por hecha.
+	s.mu.Lock()
+	s.dailyOn, s.noticeAt = time.Time{}, time.Time{}
+	s.mu.Unlock()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		s.round(rctx)

@@ -1,4 +1,4 @@
-package main
+package gastos
 
 import (
 	"context"
@@ -58,4 +58,29 @@ func TestNextRound(t *testing.T) {
 	c.set(at(24, 0))
 	svc.round(ctx)
 	next("10 09:00")
+}
+
+// TestRunRepeatsUnfinishedRound: si la tarea entra en pánico a media pasada, al
+// arrancar otra vez la repite, como cuando se reiniciaba el proceso entero.
+func TestRunRepeatsUnfinishedRound(t *testing.T) {
+	svc, c := newTestService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.set(time.Date(2026, 11, 9, 10, 0, 0, 0, madrid))
+	svc.round(ctx) // apuntada como hecha
+	if _, err := svc.addSub(ctx, "ana", subInput{Name: "Plataforma de ejemplo", Amount: 9.99, Period: "mensual", Next: day("2026-11-10"), Notice: 1}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); svc.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if n, err := svc.store.takeNotices(ctx, "ana", c.now()); err != nil {
+			t.Fatal(err)
+		} else if len(n) == 1 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("no repite la pasada")
+		}
+	}
 }

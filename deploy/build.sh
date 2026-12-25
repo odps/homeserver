@@ -41,16 +41,23 @@ unset GOROOT GOFLAGS GOEXPERIMENT GOFIPS140 GOARM64 GOAMD64
 # los tags.
 TAILSCALE_TAGS=ts_omit_ssh,ts_omit_taildrop,ts_omit_systray
 
+# Las apps que ya son un paquete importable (tienen app.go en vez de main.go) van dentro
+# de cmd/hs, y en el paquete del móvil, bin/<app> es un enlace a hs.
+en_hs=()
 # Las herramientas del PC no van al móvil.
 binarios=()
 for dir in apps/* cmd/*; do
+	if [ -f "$dir/app.go" ]; then
+		en_hs+=("$(basename "$dir")")
+		continue
+	fi
 	[ "$dir" = cmd/release ] || binarios+=("$dir")
 done
 
 # Los servicios que el updater solo reinicia si su binario cambia
 # (cmd/updater/restart.go) se compilan sin la versión, que los haría distintos en
 # cada release. Tailscale va aparte y tampoco la lleva.
-sin_version=(cmd/netwatch)
+sin_version=(cmd/netwatch cmd/hs)
 
 # compile <os> <arch> <salida> <dir…>: deja en <salida> el binario de cada <dir>.
 # Sin datos de git (-buildvcs): dependen de cómo se haya bajado el código, y el
@@ -133,6 +140,7 @@ paquete)
 	mkdir -p "$stage/bin"
 	compile android arm64 "$stage/bin" "${binarios[@]}"
 	compile_tailscale "$PWD/$stage/bin"
+	for app in "${en_hs[@]}"; do ln -s hs "$stage/bin/$app"; done
 	cp deploy/apps.json "$stage/"
 	echo "$tag" > "$stage/VERSION"
 	# Permisos fijos: el updater respeta los del tar, y compilando en Windows

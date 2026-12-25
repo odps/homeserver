@@ -1,8 +1,8 @@
-// hola es la app de prueba de la plataforma: una tabla, una página y dos tools
+// Package hola es la app de prueba de la plataforma: una tabla, una página y dos tools
 // MCP. Sirve para comprobar el ciclo push → CI → despliegue → vuelta atrás. No
 // sale en los lanzadores («hidden» en deploy/apps.json); los saludos los ven
 // todas las cuentas que tengan la app.
-package main
+package hola
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,11 +24,13 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func main() {
-	app.Run(app.App{Name: "hola", Title: "Hola (app de prueba)", Migrations: migrations, Setup: setup})
+// Spec describe la app para cmd/hs.
+func Spec() app.App {
+	return app.App{Name: "hola", Title: "Hola (app de prueba)", Migrations: migrations, Setup: setup}
 }
 
-var page = template.Must(template.New("").Parse(`<!doctype html>
+var page = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Parse(`<!doctype html>
 <html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Hola</title>
 <h1>Hola</h1>
@@ -35,6 +38,7 @@ var page = template.Must(template.New("").Parse(`<!doctype html>
 <form method="post" action="saludos"><input name="texto" required maxlength="500"> <button>Guardar</button></form>
 <ul>{{range .Saludos}}<li>{{.Texto}} <small>{{.Creado.Format "02/01/2006 15:04"}}</small></li>{{end}}</ul>
 </html>`))
+})
 
 type saludarIn struct {
 	Texto string `json:"texto" jsonschema:"texto del saludo, hasta 500 caracteres"`
@@ -77,6 +81,7 @@ func identity(req *mcp.CallToolRequest) (app.Identity, error) {
 }
 
 func addWeb(mux *http.ServeMux, s store, log *slog.Logger) {
+	page() // si la plantilla está mal, que no arranque
 	mux.HandleFunc("GET /{$}", user(func(w http.ResponseWriter, r *http.Request) {
 		saludos, err := s.list(r.Context(), 50)
 		if err != nil {
@@ -84,7 +89,7 @@ func addWeb(mux *http.ServeMux, s store, log *slog.Logger) {
 			http.Error(w, "error interno", http.StatusInternalServerError)
 			return
 		}
-		page.Execute(w, map[string]any{"Version": version.Version, "Saludos": saludos})
+		page().Execute(w, map[string]any{"Version": version.Version, "Saludos": saludos})
 	}))
 	mux.HandleFunc("POST /saludos", user(func(w http.ResponseWriter, r *http.Request) {
 		texto, err := validTexto(r.FormValue("texto"))

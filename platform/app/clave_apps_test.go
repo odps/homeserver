@@ -5,9 +5,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"homeserver/platform/dbtest"
 	"homeserver/platform/seal"
 )
 
@@ -50,70 +50,45 @@ var unchecked = []string{"coche prices.sealed", "series posters.sealed"}
 // última migración no consta como aplicada: después de mirar la clave, la app
 // intenta repetirla, falla y termina.
 func TestAppsWithPreviousSchema(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("sin TEST_DATABASE_URL")
-	}
 	if testing.Short() {
 		t.Skip("compila todas las apps")
 	}
-	// Si una app nueva cifra, tiene que estar aquí.
-	mains, _ := filepath.Glob("../../apps/*/main.go")
-	for _, m := range mains {
-		b, err := os.ReadFile(m)
+	dsn := dbtest.Database(t)
+	// Las apps que son un paquete van en hs, y su Spec está en app.go; las que quedan
+	// tienen su propio binario.
+	bin := t.TempDir()
+	args := []string{"build", "-o", bin + string(filepath.Separator), "homeserver/cmd/hs"}
+	commands := map[string][]string{}
+	dirs, _ := filepath.Glob("../../apps/*")
+	for _, dir := range dirs {
+		name := filepath.Base(dir)
+		b, err := os.ReadFile(filepath.Join(dir, "app.go"))
+		commands[name] = []string{filepath.Join(bin, "hs"), "serve", "--apps=" + name}
+		if errors.Is(err, os.ErrNotExist) {
+			b, err = os.ReadFile(filepath.Join(dir, "main.go"))
+			commands[name] = []string{filepath.Join(bin, name)}
+			args = append(args, "homeserver/apps/"+name)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		name := filepath.Base(filepath.Dir(m))
+		// Si una app nueva cifra, tiene que estar aquí.
 		if _, listed := sealedApps[name]; listed != strings.Contains(string(b), "app.Keys{") {
-			t.Errorf("%s: en sealedApps %v, y su main.go dice otra cosa", name, listed)
+			t.Errorf("%s: en sealedApps %v, y su código dice otra cosa", name, listed)
 		}
-	}
-
-	bin := t.TempDir()
-	args := []string{"build", "-o", bin + string(filepath.Separator)}
-	for name := range sealedApps {
-		args = append(args, "homeserver/apps/"+name)
 	}
 	if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	dsn = tempDatabase(t, dsn)
 	for name, contexts := range sealedApps {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			testApp(t, dsn, filepath.Join(bin, name), name, contexts)
+			testApp(t, dsn, commands[name], name, contexts)
 		})
 	}
 }
 
-// tempDatabase crea una base de datos para el test: los schemas llevan el nombre
-// de las apps, y en la de todos chocarían.
-func tempDatabase(t *testing.T, dsn string) string {
-	ctx := context.Background()
-	b := make([]byte, 6)
-	rand.Read(b)
-	name := "test_" + hex.EncodeToString(b)
-	admin, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		admin.Close(ctx)
-	})
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	return u.String()
-}
-
-func testApp(t *testing.T, dsn, bin, name string, contexts map[string]string) {
+func testApp(t *testing.T, dsn string, args []string, name string, contexts map[string]string) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -160,7 +135,7 @@ func testApp(t *testing.T, dsn, bin, name string, contexts map[string]string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		cmd := command(ctx, bin)
+		cmd := command(ctx, args)
 		cmd.Env = append(os.Environ(), "DATABASE_URL="+dsn, "DATA_DIR="+dir, "ADDR=127.0.0.1:0", "HS_DEV=1", "HS_PROXY_KEY_FILE=")
 		out, err := cmd.CombinedOutput()
 		if err == nil || ctx.Err() != nil {
@@ -315,9 +290,10 @@ func sealMail(t *testing.T, key []byte) []byte {
 	return aead.Seal(nonce, nonce, []byte("secreto"), nil)
 }
 
-func command(ctx context.Context, bin string) *exec.Cmd {
+func command(ctx context.Context, args []string) *exec.Cmd {
+	bin := args[0]
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	return exec.CommandContext(ctx, bin)
+	return exec.CommandContext(ctx, bin, args[1:]...)
 }

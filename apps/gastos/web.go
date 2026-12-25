@@ -1,4 +1,4 @@
-package main
+package gastos
 
 import (
 	"embed"
@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"homeserver/platform/app"
@@ -27,17 +28,19 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	// ruleChips prepara las reglas para la plantilla «rulechips»; cat es la
-	// categoría a la que volver al borrar una (0: a Categorías).
-	"ruleChips": func(base string, cat int64, rules []ruleRow) any {
-		return struct {
-			Base  string
-			CatID int64
-			Rules []ruleRow
-		}{base, cat, rules}
-	},
-}).ParseFS(webFS, "web/*.html"))
+var pages = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("").Funcs(template.FuncMap{
+		// ruleChips prepara las reglas para la plantilla «rulechips»; cat es la
+		// categoría a la que volver al borrar una (0: a Categorías).
+		"ruleChips": func(base string, cat int64, rules []ruleRow) any {
+			return struct {
+				Base  string
+				CatID int64
+				Rules []ruleRow
+			}{base, cat, rules}
+		},
+	}).ParseFS(webFS, "web/*.html"))
+})
 
 const csp = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -212,6 +215,7 @@ type ruleForm struct {
 type web struct{ svc *service }
 
 func (w *web) routes(mux *http.ServeMux) {
+	pages() // si una plantilla está mal, que no arranque
 	static, _ := fs.Sub(webFS, "web/static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", app.StaticFiles(static)))
 	mux.HandleFunc("GET /{$}", w.user(w.listPage))
@@ -272,7 +276,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	rw.Header().Set("Content-Security-Policy", csp)
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Referrer-Policy", "same-origin")
-	if err := pages.ExecuteTemplate(rw, name, d); err != nil {
+	if err := pages().ExecuteTemplate(rw, name, d); err != nil {
 		w.svc.log.Error("plantilla", "pagina", name, "err", err)
 	}
 }

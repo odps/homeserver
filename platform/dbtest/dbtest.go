@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io/fs"
+	"net/url"
 	"os"
 	"testing"
 
@@ -47,6 +48,49 @@ func Schema(t *testing.T) (string, *pgxpool.Pool) {
 		admin.Close(ctx)
 	})
 	return name, pool
+}
+
+// Database crea una base de datos con esos schemas, vacíos, devuelve su dirección y la
+// borra al terminar. Es para arrancar apps enteras: el schema se llama como la app, y
+// en la base de todos los tests chocarían.
+func Database(t *testing.T, schemas ...string) (dsn string) {
+	t.Helper()
+	dsn = os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("sin TEST_DATABASE_URL")
+	}
+	ctx := context.Background()
+	b := make([]byte, 6)
+	rand.Read(b)
+	name := "test_" + hex.EncodeToString(b)
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		admin.Close(ctx)
+	})
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	dsn = u.String()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, s := range schemas {
+		if _, err := conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{s}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dsn
 }
 
 // Migrated es Schema más las migraciones de la app ya aplicadas.

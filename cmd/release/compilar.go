@@ -47,7 +47,7 @@ func binarios(raiz string) (map[string]string, error) {
 		}
 		for _, e := range entries {
 			dir := padre + "/" + e.Name()
-			if !e.IsDir() || dir == soloPC {
+			if !e.IsDir() || dir == soloPC || enHs(filepath.Join(raiz, dir)) {
 				continue
 			}
 			if m[e.Name()] != "" {
@@ -57,6 +57,13 @@ func binarios(raiz string) (map[string]string, error) {
 		}
 	}
 	return m, nil
+}
+
+// enHs dice si la carpeta es de una app que ya es un paquete importable, que va dentro
+// de cmd/hs y no tiene binario propio.
+func enHs(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "app.go"))
+	return err == nil
 }
 
 var tailscale = []string{"tailscale", "tailscaled"}

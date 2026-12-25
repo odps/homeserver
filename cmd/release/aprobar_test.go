@@ -571,11 +571,11 @@ func TestReproducible(t *testing.T) {
 	if testing.Short() {
 		t.Skip("compila de verdad")
 	}
-	units := []string{"hola", "netwatch"}
+	units := []string{"hs", "netwatch"}
 	var got []map[string]string
 	for _, name := range []string{"uno", filepath.Join("otra carpeta", "más larga")} {
 		raiz, out := filepath.Join(t.TempDir(), name), t.TempDir()
-		for _, d := range []string{"apps/hola", "cmd/netwatch", "platform"} {
+		for _, d := range []string{"apps", "cmd/hs", "cmd/netwatch", "platform"} {
 			if err := os.CopyFS(filepath.Join(raiz, d), os.DirFS(filepath.Join(raizRepo, d))); err != nil {
 				t.Fatal(err)
 			}
@@ -601,7 +601,7 @@ func TestReproducible(t *testing.T) {
 		}
 		got = append(got, sums)
 		// Las rutas de este PC no pueden estar dentro.
-		b, _ := os.ReadFile(filepath.Join(out, "hola"))
+		b, _ := os.ReadFile(filepath.Join(out, "hs"))
 		if bytes.Contains(b, []byte("otra carpeta")) {
 			t.Error("el binario lleva la ruta donde se compiló")
 		}
