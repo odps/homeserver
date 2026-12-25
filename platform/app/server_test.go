@@ -54,7 +54,7 @@ func serve(t *testing.T, log *slog.Logger, mux *http.ServeMux) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newServer("", guard(testKey, proxyRequired, recoverPanics(log, mux)))
+	srv := newServer("", guard(testKey, proxyRequired, recoverPanics(log, mux, nil)))
 	srv.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
@@ -163,11 +163,23 @@ func (r *readerFrom) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(r.ResponseWriter, src)
 }
 
+// TestRecoverShowsPage: la página del pánico la pinta la app, si tiene con qué.
+func TestRecoverShowsPage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	recoverPanics(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/a-medias")
+		panic("x")
+	}), func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "bonito", 500) }).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 500 || strings.TrimSpace(rec.Body.String()) != "bonito" || rec.Header().Get("Location") != "" {
+		t.Errorf("%d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+}
+
 func TestRecoverKeepsSendfile(t *testing.T) {
 	rf := &readerFrom{ResponseWriter: httptest.NewRecorder()}
 	h := recoverPanics(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.Copy(w, io.LimitReader(strings.NewReader("fichero"), 7))
-	}))
+	}), nil)
 	h.ServeHTTP(rf, httptest.NewRequest("GET", "/", nil))
 	if !rf.used {
 		t.Fatal("la copia no llega al ReadFrom del servidor")

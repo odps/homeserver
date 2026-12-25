@@ -71,6 +71,11 @@ type Lookup func(key string) string
 // Env es lo que recibe Setup: todo lo que la app tiene de fuera. En un proceso puede
 // haber varias apps, así que nada de esto se guarda en variables del paquete.
 type Env struct {
+	Name, Title string // los de App
+	// ErrorPage enseña que algo ha fallado cuando una página entra en pánico. La pone
+	// platform/httpx; sin ella, la respuesta es una línea de texto.
+	ErrorPage http.HandlerFunc
+
 	DB      *pgxpool.Pool
 	Mux     *http.ServeMux
 	MCP     *mcp.Server
@@ -163,6 +168,9 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	}
 
 	env := &Env{
+		Name:  a.Name,
+		Title: a.Title,
+
 		DB:  pool,
 		Mux: http.NewServeMux(),
 		MCP: mcp.NewServer(&mcp.Implementation{Name: a.Name, Title: a.Title, Version: version.Version}, nil),
@@ -199,7 +207,7 @@ func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
 		func(*http.Request) *mcp.Server { return e.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	))
-	return guard(key, mode, recoverPanics(e.Log, e.Mux))
+	return guard(key, mode, recoverPanics(e.Log, e.Mux, e.ErrorPage))
 }
 
 const (

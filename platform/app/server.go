@@ -75,8 +75,14 @@ func closePool(closeAll func(), limit time.Duration) {
 }
 
 // recoverPanics responde 500 si un handler entra en pánico. Va por dentro de
-// guard para ver el patrón de la ruta, que el mux apunta en la petición.
-func recoverPanics(log *slog.Logger, next http.Handler) http.Handler {
+// guard para ver el patrón de la ruta, que el mux apunta en la petición. show pinta la
+// respuesta; nil, una línea de texto.
+func recoverPanics(log *slog.Logger, next http.Handler, show http.HandlerFunc) http.Handler {
+	if show == nil {
+		show = func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "error interno", http.StatusInternalServerError)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tw := &trackedWriter{ResponseWriter: w}
 		defer func() {
@@ -99,7 +105,7 @@ func recoverPanics(log *slog.Logger, next http.Handler) http.Handler {
 				h.Del(k)
 			}
 			h.Set("Cache-Control", "no-store")
-			http.Error(w, "error interno", http.StatusInternalServerError)
+			show(w, r)
 		}()
 		next.ServeHTTP(tw, r)
 	})
