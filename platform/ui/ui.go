@@ -16,6 +16,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -132,8 +133,13 @@ type Kit struct {
 	assets    map[string]*asset
 }
 
-// own son las plantillas de la carcasa que una app no puede cambiar. «bar-extra» sí.
-var own = []string{"head", "foot", "fallo", "monthnav", "options", "empty", "confirm", "bars"}
+// own son las plantillas que una app no puede cambiar: la carcasa y las piezas.
+// «bar-extra» sí. Con ShellOnly, solo las de la carcasa: la app aún lleva sus piezas, y
+// alguna se llama igual.
+var (
+	ownShell  = []string{"head", "foot", "fallo"}
+	ownPieces = []string{"monthnav", "options", "empty", "confirm", "bars"}
+)
 
 // New prepara el aspecto de una app. Si algo está mal (una plantilla, un color que no
 // se lee, un icono que falta) da un error, y la app no debe arrancar: así el updater
@@ -153,6 +159,10 @@ func New(a App) (*Kit, error) {
 	t := template.New("").Funcs(template.FuncMap{"initial": initial, "confirm": newConfirm}).Funcs(a.Funcs)
 	if t, err = t.ParseFS(files, "layout.html"); err != nil {
 		return nil, err
+	}
+	own := ownShell
+	if !a.ShellOnly {
+		own = slices.Concat(own, ownPieces)
 	}
 	ours := map[string]any{}
 	for _, name := range own {

@@ -123,6 +123,15 @@ func TestNewMal(t *testing.T) {
 	if _, err := New(with(testApp(), "web/layout.html", `{{define "bar-extra"}}<b>mío</b>{{end}}`)); err != nil {
 		t.Errorf("bar-extra es de la app: %v", err)
 	}
+	// Con solo la carcasa, la app aún lleva sus piezas; con la base entera, no.
+	a := with(testApp(), "web/layout.html", `{{define "bars"}}<svg/>{{end}}`)
+	if _, err := New(a); err == nil {
+		t.Error("deja cambiar una pieza común")
+	}
+	a.ShellOnly = true
+	if _, err := New(a); err != nil {
+		t.Errorf("solo la carcasa: %v", err)
+	}
 }
 
 // TestHojas: las hojas comunes no pesan más de lo dicho, no llevan colores propios, solo
