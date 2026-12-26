@@ -54,11 +54,12 @@ Para comprobar una versión ya publicada: `go run ./cmd/release verificar <tag>`
 Todas las apps y la pasarela son un mismo programa, `hs`, pero al instalar una versión solo se reinicia lo que en ella es distinto: su código, su puerto o sus variables. Lo demás sigue en marcha, y puede pasar meses con el `hs` de una versión anterior: **no es un error que una app diga una versión más vieja que la activa**.
 
 - Se reinicia todo si cambia algo común (`platform/`, una dependencia, Go) o si el móvil no puede saber qué ha cambiado. La primera versión con `hs` también lo reinicia todo.
+- Las apps que comparten proceso ([Las apps que van juntas](unidades.md)) se reinician todas en cuanto cambia una. El resumen de `aprobar` nombra solo la que cambia: si dice «gastos», se cortan unos segundos las trece.
 - Dossier se reinicia siempre. Tailscale, solo si cambia su programa.
 - También se reinicia lo que estaba parado o no respondía, y lo que lleve demasiadas versiones sin tocarse: el móvil no guarda más de cuatro.
 - El motivo de cada reinicio está en el log del updater: `grep reinicia $PREFIX/var/log/sv/homeserver-updater/current`.
 
-Para reiniciar una app a mano: `sv restart $PREFIX/var/service/<app>`.
+Para reiniciar una app a mano: desde el panel, o con `sv restart $PREFIX/var/service/<app>`. Las que van juntas, con `agenda`, y se reinician todas. Cómo apagar, sacar o retirar una, y qué hacer si juntas no van: [Las apps que van juntas](unidades.md).
 
 ## Volver atrás
 
@@ -88,12 +89,15 @@ Volver atrás cambia los programas, **no la base de datos**. Si una migración b
 El panel dice «El updater no da señales» o «El updater falla en todas las vueltas», o llega un aviso por Telegram. Las apps siguen, pero no hay despliegues, ni copias de seguridad, ni vuelta atrás automática. Por SSH, en el móvil:
 
 1. Mira qué dice: `tail -n 50 $PREFIX/var/log/sv/homeserver-updater/current`. Si es la red o GitHub, se arregla solo.
-2. Si no arranca, vuelve a otra versión **con el updater de esa otra**, no con el de `current`, que es el roto:
+2. Si no arranca, vuelve a otra versión **con el updater de esa otra**, no con el de `current`, que es el roto. PostgreSQL tiene que estar en marcha:
 
    ```
    ls ~/srv/releases
    ~/srv/releases/<otra>/bin/updater volver <otra> updater roto
+   sync
    ```
+
+   El `sync` es por si se va la luz justo después: los updaters de antes de juntar las apps no esperan a que sus cambios estén en el disco.
 
    Si el que estaba activo era anterior a esta orden, sigue en marcha aunque ya no sea el suyo: `sv restart $PREFIX/var/service/homeserver-updater`.
 
@@ -107,7 +111,9 @@ El panel dice «El updater no da señales» o «El updater falla en todas las vu
    for s in $(ls ~/srv/current/bin) dossier homeserver-updater; do [ -d $s ] && sv restart ./$s; done
    ```
 
-Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla. Arranca también, sin que hagan nada, todas las apps y servicios de esa versión, y dice cuál falla.
+   El bucle arranca también las apps que van dentro de `agenda`, que se quejan de que su puerto está ocupado. Lo ordena el updater al arrancar, y por eso va el último: necesita PostgreSQL en marcha.
+
+Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla. Arranca también, sin que hagan nada, todas las apps y servicios de esa versión, solas y juntas, y dice cuál falla.
 
 ## Las claves
 

@@ -2,7 +2,7 @@
 
 Apps personales pequeñas con tools MCP para un agente de IA, pensadas para correr 24/7 en un móvil con Termux y migrables a una Raspberry Pi o un VPS (el código compila y se prueba en Linux; ver [Compilación](#compilación)).
 
-- **Go**: un solo binario estático (`CGO_ENABLED=0`), `hs`, con todas las apps y los servicios. Cada uno corre en su proceso.
+- **Go**: un solo binario estático (`CGO_ENABLED=0`), `hs`, con todas las apps y los servicios. Casi todas las apps comparten un proceso, para gastar menos memoria (ver [Unidades](#unidades)); lo demás corre en el suyo.
 - **PostgreSQL**: una sola base de datos, con un schema y un rol por app.
 - **Despliegue pull**: cada push a `main` que cambie algo más que documentación pasa los tests y deja una Release en borrador, que no se despliega hasta que una persona la aprueba en su PC (`go run ./cmd/release aprobar`; ver [Releases](#releases)). El updater del servidor descarga la última publicada, la verifica, hace un `pg_dump`, cambia de versión, reinicia y comprueba que todo ha vuelto; si algo falla, vuelve a la versión anterior y la comprueba igual (ver [Reinicio y vuelta atrás](#reinicio-y-vuelta-atrás)).
 
@@ -17,6 +17,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `platform/hora` | La hora de Madrid |
 | `platform/ui`, `platform/httpx` | La web de las apps: colores, hoja de estilos, barra, piezas y páginas de error; quién pide, formularios y redirecciones |
 | `platform/jobs`, `fmtes`, `textx`, `netguard`, `statefile`, `apptest` | Lo que comparten las apps (la tabla, en [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
+| `platform/servicios` | Las unidades y la marca de los servicios que el updater tiene apagados: lo que comparten él y la pasarela |
 | `platform/builds` | `builds.json`: la huella del código de cada programa, con la que el updater sabe cuáles cambian |
 | `cmd/hs` | El binario del móvil: elige qué app o servicio ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Las listas, en `apps.go` y `servicios.go` |
 | `apps/<app>` | Cada app es un paquete que exporta `Spec`: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
@@ -31,7 +32,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `internal/gateway` | Pasarela pública con login: `/<app>/…` → puerto de la app; sesión web o token `Bearer` |
 | `internal/updater` | Updater pull con vuelta atrás |
 | `internal/netwatch` | Vigilante de red: reinicia la wifi del móvil si no llega al router |
-| `deploy/apps.json` | Apps que se despliegan y su puerto, y servicios que se comprueban en cada despliegue |
+| `deploy/apps.json` | Apps que se despliegan y su puerto, cuáles comparten proceso, y servicios que se comprueban en cada despliegue |
 | `deploy/build.sh` | Compilación del paquete del móvil (android/arm64): `hs` y Tailscale |
 | `tools/tailscale` | La versión de Tailscale que se compila para el móvil, en un módulo de Go aparte |
 | `deploy/termux/bootstrap.sh` | Preparación inicial del móvil |
@@ -39,11 +40,11 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 
 ## Añadir una app
 
-1. `go run ./cmd/nueva <nombre> "Título"` (minúsculas, números y `_`) la hace a partir de `cmd/nueva/_plantilla` y la apunta en `cmd/hs/apps.go` y en `deploy/apps.json`, con el puerto siguiente.
+1. `go run ./cmd/nueva <nombre> "Título"` (minúsculas, números y `_`) la hace a partir de `cmd/nueva/_plantilla` y la apunta en `cmd/hs/apps.go` y en `deploy/apps.json`, con el puerto siguiente y al final de la unidad `suite`.
 2. Escribirla, con las normas de [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 
-Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba).
+Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba). `"retired": true` retira una app: deja de correr, de comprobarse y de existir para la pasarela, pero se queda en la lista y no se borra nada suyo. `memory_mb` es el límite blando de memoria de Go (`GOMEMLIMIT`) de una app que va sola.
 
 Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
 
@@ -51,13 +52,21 @@ Las que piden algo a un servicio de fuera se presentan todas igual, con `version
 
 Las migraciones deben ser compatibles con la versión anterior (añadir columnas o tablas, no borrarlas en el mismo cambio): la vuelta atrás cambia los programas, no la base de datos. Antes de cada cambio de versión queda un `pg_dump` en `~/srv/backups`, cifrado si las copias tienen clave.
 
-La primera línea de una migración nueva dice su clase: `-- clase: expand` (añade), `data` (reescribe datos) o `contract` (borra o restringe). Sale en el resumen antes de aprobar una release. Una migración ya desplegada no se toca: cada schema guarda en `platform_meta` la suma de las aplicadas, y la app avisa en el log si el fichero ha cambiado.
+La primera línea de una migración nueva dice su clase: `-- clase: expand` (añade), `data` (reescribe datos) o `contract` (borra o restringe). Sale en el resumen antes de aprobar una release. Una migración ya desplegada no se toca: cada schema guarda en `platform_meta` la suma de las aplicadas, y si el fichero ha cambiado, la app no arranca ([ADR 2](docs/adr/002-suma-de-las-migraciones.md)).
 
 Una app que cifra datos lo dice con `Keys` en `app.App` y recibe la clave en `env.Box`. En `platform_meta` queda también un valor que dice si `DATA_DIR/clave-datos` es la clave de esos datos, sin revelarla. Si falta el fichero o no es el suyo, la app no arranca: hay que restaurarlo de una copia.
 
+### Unidades
+
+`units`, en `apps.json`, dice qué apps van en un mismo proceso. Hay una, `suite`, con todas menos Libros y el asistente, que gastan más, y Dossier, que es de Node. Una app que no esté en ninguna tiene el suyo: sacarla es quitarla de la lista. Dentro, cada una sigue con su puerto, su rol, sus conexiones y su carpeta, y si una falla al arrancar las demás no se enteran; un `fatal error` de Go sí las tira a todas.
+
+No hay un servicio `suite`: el proceso vive en la carpeta de runit de la primera app de la lista que esté activa (`agenda`), y las demás conservan su script y un `down` con una marca del updater. Por qué, y lo que tiene que cumplirse aunque se corte a medias, en el [ADR 3](docs/adr/003-varias-apps-en-un-proceso.md); lo hace `internal/updater/monta.go`. Una versión que agrupada no responde se prueba con una app por proceso: si así va, se queda, apuntada como «separada» (`internal/updater/grupos.go`).
+
+Cómo se reinicia, se apaga, se saca o se retira una app: [docs/unidades.md](docs/unidades.md).
+
 ### Conexiones a la base de datos
 
-Cada app tiene 2 conexiones como mucho y cierra las que no usa en unos 2 minutos (`platform/app`). Si una necesita más de verdad, se pide con `MaxConns` en `app.App`; la suma de todas, más Dossier y el updater, tiene que caber en `max_connections` (40). Mientras una transacción o las filas de una consulta están abiertas no se puede usar el pool: se usa el `tx`, o se leen antes todas las filas. Con 2 conexiones, dos peticiones que lo hagan a la vez dejan la app bloqueada.
+Cada app tiene 2 conexiones como mucho y cierra en cosa de un minuto las que no usa (`platform/app`). Si una necesita más de verdad, se pide con `MaxConns` en `app.App`; la suma de todas, más Dossier y el updater, tiene que caber en `max_connections` (40). Mientras una transacción o las filas de una consulta están abiertas no se puede usar el pool: se usa el `tx`, o se leen antes todas las filas. Con 2 conexiones, dos peticiones que lo hagan a la vez dejan la app bloqueada.
 
 Cada consulta se corta a los 30 s, y a los 5 s si espera a otra transacción. Las migraciones no tienen límite de duración, pero si una tabla está ocupada esperan 5 s y lo intentan hasta 5 veces; un trabajo que necesite más lo dice en su transacción (`SET LOCAL statement_timeout`).
 
@@ -91,7 +100,7 @@ Tailscale se compila desde `tools/tailscale`, donde `go.mod` y `go.sum` fijan la
 
 ### DNS
 
-Android no tiene `/etc/resolv.conf`, así que en el móvil las apps, la pasarela y el updater preguntan a los servidores de `$PREFIX/etc/resolv.conf` (el de Termux). Si ese fichero no existe o no tiene ninguno, a los de la variable `HS_DNS` (direcciones IP separadas por comas, con puerto si no es el 53: `HS_DNS=192.168.1.1,127.0.0.1:5353`), y sin ella, a los de Google. Se pone en el fichero de `~/srv/env` de cada servicio. Son consultas sin cifrar, y el fichero de Termux también puede apuntar a Google: para no usarlo, hay que mirar los dos sitios.
+Android no tiene `/etc/resolv.conf`, así que en el móvil las apps, la pasarela y el updater preguntan a los servidores de `$PREFIX/etc/resolv.conf` (el de Termux). Si ese fichero no existe o no tiene ninguno, a los de la variable `HS_DNS` (direcciones IP separadas por comas, con puerto si no es el 53: `HS_DNS=192.168.1.1,127.0.0.1:5353`), y sin ella, a los de Google. Se pone en el fichero de `~/srv/env` de cada servicio. Las apps que van juntas no la leen de ahí, porque es de todo el proceso: para ellas solo vale el de Termux. Son consultas sin cifrar, y el fichero de Termux también puede apuntar a Google: para no usarlo, hay que mirar los dos sitios.
 
 ### Reinicio y vuelta atrás
 
@@ -99,7 +108,7 @@ Antes de tocar nada, el updater ejecuta el de la versión nueva con `comprobar` 
 
 Solo reinicia lo que en la versión nueva es distinto (`internal/updater/seleccion.go`): si ha cambiado su huella en `builds.json`, su script o sus variables, si no está en marcha o no responde, o si no puede saberlo. Lo demás sigue con el `hs` de una versión anterior, así que las apps pueden decir versiones distintas; las releases que alguien ejecuta no se borran, y lo que se queda demasiado atrás se reinicia con la siguiente. Dossier se reinicia siempre.
 
-El orden (`internal/updater/restart.go`): si cambia la pasarela, la para, que deja de aceptar y espera hasta 30 s a lo que esté a medias; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
+El orden (`internal/updater/monta.go`): escribe los servicios; si cambia la pasarela, la para, que deja de aceptar y espera hasta 30 s a lo que esté a medias; para lo que ya no tiene que ir; reinicia las apps, todas a la vez (cada una tiene 6 s para acabar lo suyo, y a los 7 runit la mata), y después los demás servicios; y arranca la pasarela. Sin peticiones a medias el corte es de unos segundos. La pasarela se vuelve a arrancar aunque falle algo por el camino y, si el updater muriera justo ahí, la arranca el siguiente. Para dejar un servicio desactivado se usa `sv-disable <servicio>`: ni se arranca ni se exige.
 
 `tailscale_web` solo se reinicia si el `tailscaled` que ejecuta no es, byte a byte, el de la versión nueva: reiniciarlo corta las conexiones de todo el mundo. Sigue en marcha aunque se borre la versión con la que arrancó. Su script y el de `netwatch` los escribe `bootstrap.sh`: si se cambian a mano, hay que hacer `sv restart <servicio>`.
 
@@ -140,6 +149,10 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 
 `/` es el panel de inicio. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
 - **Apps:** estado por `/health`, versión, abrir y reiniciar, y los servicios runit.
+  - Las que comparten proceso (una unidad, `units` en `deploy/apps.json`) salen en Servicios como uno solo, y reiniciar una las reinicia todas: el botón lo dice. Si se caen a la vez, llega un aviso y no uno por app.
+  - Si una unidad va con una app por proceso, sale en ámbar con el motivo, y se avisa por Telegram.
+  - Una app con un `down` que ha puesto una persona ([cómo se apaga](docs/unidades.md#lo-de-cada-día)) sale como apagada: ni cuenta como caída, ni avisa, ni se reinicia desde aquí.
+  - Una retirada (`"retired": true`) es como si no existiera: ni en su dirección, ni en las cuentas, ni en los avisos, ni para el asistente. Solo queda su servicio, parado. Quien la tenía permitida la recupera si vuelve.
 - **Móvil:** batería, temperatura, memoria, disco, wifi y eventos de `netwatch`.
 - **Despliegues:** versión activa, historial del updater, versiones descartadas y copias de la base de datos.
 - **Copias:** la copia cifrada de cada noche y las claves públicas que pueden abrirla. Avisa mientras no haya una a salvo en el PC.
@@ -149,6 +162,8 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 - **Seguridad:** sesiones, tokens y auditoría.
 
 Cada sección se refresca sola.
+
+Cuando la pasarela no puede dar lo que se le pide (la app no responde, no hay nada en esa dirección, el formulario ha caducado…), un navegador ve una página que lo explica, y la de una app caída se recarga sola cada 5 segundos. Un programa, un `fetch`, `/mcp` y `/dav` reciben el mismo código y una línea de texto: `esPagina`, en `internal/gateway/fallo.go`, decide quién es quién. Solo cambian los errores de la pasarela; los de cada app llegan como los manda.
 
 ## Desarrollo
 
@@ -171,5 +186,5 @@ HS_DEV=1 DATABASE_URL=postgres://... ADDR=127.0.0.1:8101 go run ./cmd/hs serve -
 ```bash
 sv status $PREFIX/var/service/*                  # estado de los servicios
 tail -f $PREFIX/var/log/sv/homeserver-updater/current
-sv restart hola
+sv restart libros                                # las que van juntas, con agenda (docs/unidades.md)
 ```

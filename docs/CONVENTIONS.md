@@ -1,6 +1,6 @@
 # Cómo se hace una app
 
-Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Hoy cada una corre en su proceso, pero más adelante varias compartirán uno. De ahí salen las tres normas de este documento: una app es un paquete que se importa, solo sabe de fuera lo que le da su `Env`, y no hace nada al inicializarse. Las vigilan los tests de `cmd/hs`: `init_test.go`, y `kit_test.go` para la web y lo común.
+Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Casi todas comparten además un proceso, la unidad `suite` ([Varias en un proceso](#varias-en-un-proceso)). De ahí salen las tres normas de este documento: una app es un paquete que se importa, solo sabe de fuera lo que le da su `Env`, y no hace nada al inicializarse. Las vigilan los tests de `cmd/hs`: `init_test.go`, y `kit_test.go` para la web y lo común.
 
 `cmd/nueva/_plantilla` es el punto de partida y `apps/gastos`, la de referencia.
 
@@ -41,9 +41,21 @@ func setup(env *app.Env) error {
 - Se apunta en `cmd/hs/apps.go`: un import y una línea.
 - Una app no importa a otra: se hablan por `/interno/…`, con `env.SignInternal(req)`.
 
+## Varias en un proceso
+
+Qué apps van juntas lo dice `units`, en `deploy/apps.json` ([para qué y por qué así](adr/003-varias-apps-en-un-proceso.md)); `hs serve --apps=agenda:8105,…` las arranca con `app.RunUnit`. Cada una es como si fuera sola: su puerto, su rol, sus conexiones, su `DATA_DIR`, su `env/<app>.env`, su `/health` y su `app=` en el log. Si una no arranca (una migración, una clave, el puerto, un pánico en `setup`), se registra, se repite sola a los pocos segundos y las demás ni se enteran.
+
+Lo que no se separa es la memoria. Agotarla, escribir a la vez en un mapa o un pánico en una goroutine sin red acaban con el proceso, y con todas. Por eso:
+
+- Nada de `go` a secas: `env.Go`, `env.Once` o `app.Safe` dentro ([Trabajo de fondo](#trabajo-de-fondo)).
+- Nada que sea de todo el proceso: `os.Getenv`, `os.Exit`, `os.Chdir`, señales, `log`, `slog` sin `env.Log`, `http.DefaultClient`. Un estado que se guarde en una variable del paquete lo comparten también los reintentos de la app.
+- Una imagen se abre cuando toca: `images.Turn`, uno para todas las apps del proceso. Y lo grande, siempre con un máximo.
+
+Lo miran `init_test.go` y `unidad_test.go`, en `cmd/hs`: este arranca a la vez todas las que pueden ir juntas, con `-race` en CI.
+
 ## Inicialización
 
-Cada proceso inicializa los paquetes de todas las apps, así que lo que cueste uno se paga unas quince veces en el móvil.
+Cada proceso inicializa los paquetes de todas las apps, también los de las que no lleva.
 
 - Tablas grandes, datos embebidos que hay que leer y grupos de expresiones regulares: con `sync.OnceValue`, y se usan llamando a la función.
 
@@ -62,6 +74,7 @@ var catalog = sync.OnceValue(func() []food { return parse(catalogCSV) })
 - `env.Config("AGENDA_URL", "http://127.0.0.1:8105")` en `setup`, y de ahí se pasa a quien lo necesite. Nunca `os.Getenv`: es del proceso, no de la app.
 - `env.DataDir` es la carpeta de la app; nunca está vacía.
 - Nada de lo que da `env` se guarda en variables del paquete.
+- En la unidad, `env/<app>.env` se lee como datos (`app.ReadEnv`): `CLAVE=valor` o `CLAVE='valor'`, y nada que `sh` leyera de otra forma. Lo que no esté ahí sale del proceso, salvo `DATABASE_URL`, `ADDR` y `DATA_DIR`.
 
 ## La web
 
@@ -102,6 +115,7 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 | `platform/textx` | Comparar sin mayúsculas ni tildes; dejar un texto limpio y con un máximo |
 | `platform/seal` | Cifrar lo de cada persona |
 | `platform/netguard` | Pedir algo a una dirección que decide otro (un feed, un enlace) |
+| `platform/images` | El turno de abrir una imagen |
 | `platform/statefile` | Escribir un fichero entero o nada |
 | `platform/apptest` | Montar la app en un test, llamarla como alguien y verla en un navegador |
 
@@ -118,7 +132,16 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 - `env.Go("nombre", run)` a secas, para otro bucle que dura lo que la app. Su contexto se cancela al parar, y `run` tiene que volver entonces. Si entra en pánico, se registra y arranca otra vez a los 10 s, y cada vez más tarde si se repite; mientras, `/health` da 503.
 - Al arrancar otra vez, lo que hay en memoria sigue como estaba. El estado de la pasada (qué se ha hecho hoy) es local de `run` o se pone a cero al empezar, y los candados se sueltan con `defer`.
 - `env.Once("nombre", fn)` para un trabajo suelto que sigue después de responder. Si entra en pánico, se registra y no se repite. A quien no tenga el `env` se le pasa la función.
-- `go` a secas, solo dentro de una función que espera a que acabe: un pánico ahí se lleva el proceso entero.
+- `go`, solo dentro de una función que espera a que acabe, y con `app.Safe`: un pánico ahí se lleva a todas las apps del proceso. El fallo se pone antes, y lo quita quien acaba bien:
+
+```go
+go func() {
+	defer wg.Done()
+	errs[i] = errUpstream
+	app.Safe(log, "consultar una fuente", func() { pages[i], errs[i] = search(ctx, names[i]) })
+}()
+```
+
 - Nada de `context.Background()`: el contexto de la petición, el de la tarea, o `context.WithoutCancel(ctx)` con un plazo para lo que hay que acabar aunque se cancele.
 - Al parar, primero acaban las peticiones a medias (6 s) mientras las tareas siguen; luego se cierra la base, dejando medio segundo a lo que se esté guardando, y al final se cancelan las tareas. Una tarea se puede cortar entre dos consultas: lo que no se pueda repetir va en una transacción.
 
