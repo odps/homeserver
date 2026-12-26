@@ -186,8 +186,8 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
   <li>
     <span class="dot {{if .Up}}ok{{else}}off{{end}}" aria-hidden="true"></span>
     <span class="grow">{{.Name}}</span>
-    <span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{else if .Retired}}app retirada{{else if .Off}}apagado a propósito{{else}}parado{{end}}</span>
-    {{if and .Up (not .Off) (not .Retired)}}
+    <span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{else if .Off}}apagado a propósito{{else}}parado{{end}}</span>
+    {{if and .Up (not .Off)}}
     <form method="post" action="/panel/restart" data-confirm="{{if .Apps}}¿Reiniciar la unidad {{.Name}} entera? Se reinician {{join .Apps ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Service}}">
       <button class="ghost small">Reiniciar</button>

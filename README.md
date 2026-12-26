@@ -154,7 +154,7 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
   - Las que comparten proceso (una unidad, `units` en `deploy/apps.json`) salen en Servicios como uno solo, y reiniciar una las reinicia todas: el botón lo dice. Si se caen a la vez, llega un aviso y no uno por app.
   - Si una unidad va con una app por proceso, sale en ámbar con el motivo, y se avisa por Telegram.
   - Una app con un `down` que ha puesto una persona ([cómo se apaga](docs/unidades.md#lo-de-cada-día)) sale como apagada: ni cuenta como caída, ni avisa, ni se reinicia desde aquí.
-  - Una retirada (`"retired": true`) es como si no existiera: ni en su dirección, ni en las cuentas, ni en los avisos, ni para el asistente. Solo queda su servicio, parado. Quien la tenía permitida la recupera si vuelve.
+  - Una retirada (`"retired": true`) es como si no existiera: ni en su dirección, ni en las cuentas, ni en los avisos, ni para el asistente. Quien la tenía permitida la recupera si vuelve.
 - **Móvil:** batería, temperatura, memoria, disco, wifi y eventos de `netwatch`.
 - **Despliegues:** versión activa, historial del updater, versiones descartadas y copias de la base de datos.
 - **Copias:** la copia cifrada de cada noche y las claves públicas que pueden abrirla. Avisa mientras no haya una a salvo en el PC.

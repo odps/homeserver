@@ -172,14 +172,14 @@ func TestPanelUnidad(t *testing.T) {
 	u := nuevaUnidad(t)
 	html := u.frag(t, "apps")
 	_, serv, _ := strings.Cut(html, ">Servicios<")
-	for _, want := range []string{">suite</span>", "3 apps en un proceso: aa, bb, cc", `name="name" value="aa"`, "app retirada", "gateway"} {
+	for _, want := range []string{">suite</span>", "3 apps en un proceso: aa, bb, cc", `name="name" value="aa"`, "gateway"} {
 		if !strings.Contains(serv, want) {
 			t.Errorf("servicios sin %q:\n%s", want, serv)
 		}
 	}
 	// Las otras están paradas porque corren en ella, y .aparte no lo mira runit.
-	if n := strings.Count(serv, "<li>"); n != 4 || strings.Contains(serv, "aparte") || strings.Contains(serv, "callout") {
-		t.Errorf("%d servicios, quiero suite, libros, vieja y gateway:\n%s", n, serv)
+	if n := strings.Count(serv, "<li>"); n != 3 || strings.Contains(serv, "vieja") || strings.Contains(serv, "aparte") || strings.Contains(serv, "callout") {
+		t.Errorf("%d servicios, quiero suite, libros y gateway:\n%s", n, serv)
 	}
 	if strings.Count(html, "Reiniciar la suite") != 3 || !strings.Contains(html, "Son 3 apps en un solo proceso: aa, bb, cc.") {
 		t.Error("las tarjetas no dicen que se reinicia la suite entera")

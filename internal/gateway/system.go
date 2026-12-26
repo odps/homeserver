@@ -195,7 +195,6 @@ type serviceStatus struct {
 	Uptime  string
 	Apps    []string // las que corren dentro, si es de una unidad
 	Off     bool     // la ha apagado una persona
-	Retired bool     // es de una app retirada
 }
 
 var svLine = regexp.MustCompile(`^(\w+): ([^:]+): (?:\(pid \d+\) )?(\d+)s`)
@@ -225,7 +224,10 @@ func (g *gateway) services(ctx context.Context) []serviceStatus {
 		name := filepath.Base(m[2])
 		secs, _ := strconv.Atoi(m[3])
 		s := serviceStatus{Name: name, Service: name, Up: m[1] == "run", State: m[1], Uptime: humanDuration(time.Duration(secs) * time.Second),
-			Off: g.apagada(name), Retired: slices.Contains(g.retiradas, name)}
+			Off: g.apagada(name)}
+		if !s.Up && slices.Contains(g.retiradas, name) {
+			continue // lo suyo es estar parado; si corriera, sí se dice
+		}
 		if unidad, apps := g.proceso(donde, name); unidad != "" {
 			if donde[name] != name {
 				continue

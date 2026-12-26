@@ -27,7 +27,7 @@ Para separarlas todas, quita `units` entero. Para volver a meter una, ponla al f
 
 ## Retirar una
 
-Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece de Administración, del inicio y del asistente. **No se borra nada:** su base de datos, sus ficheros y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Por ejemplo, para `hola`:
+Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece de Administración, del inicio y del asistente. **No se borra nada:** su base de datos, sus ficheros su servicio (parado) y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Por ejemplo, para `hola`:
 
 ```json
 { "name": "hola", "port": 8101, "title": "Hola", "hidden": true, "retired": true }
