@@ -13,6 +13,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
+	"homeserver/platform/images"
 )
 
 // pngHeader es un PNG que declara esas medidas y no trae nada más: basta para
@@ -55,7 +56,10 @@ func TestImageSizeLimit(t *testing.T) {
 // persona se va no se descodifica nada. Los PDF no esperan.
 func TestOneImageAtATime(t *testing.T) {
 	raw := testJPEG(t, 80, 40)
-	imageTurn <- struct{}{}
+	done, err := images.Turn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if _, _, _, err := prepare(ctx, "a.jpg", raw); !errors.Is(err, context.DeadlineExceeded) {
@@ -64,11 +68,13 @@ func TestOneImageAtATime(t *testing.T) {
 	if _, _, _, err := prepare(t.Context(), "a.pdf", []byte(testPDF)); err != nil {
 		t.Errorf("pdf: %v", err)
 	}
-	<-imageTurn
+	done()
 	// El turno se devuelve siempre, también tras un error.
-	prepare(t.Context(), "a.png", pngHeader(10, 10))
-	if _, _, _, err := prepare(t.Context(), "a.jpg", raw); err != nil || len(imageTurn) != 0 {
-		t.Fatalf("después: %v (turnos ocupados: %d)", err, len(imageTurn))
+	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	prepare(ctx, "a.png", pngHeader(10, 10))
+	if _, _, _, err := prepare(ctx, "a.jpg", raw); err != nil {
+		t.Fatalf("después: %v", err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	_ "golang.org/x/image/webp" // fotos en WebP
 
 	"homeserver/platform/app"
+	"homeserver/platform/images"
 )
 
 // Imágenes subidas: se descodifican y se vuelven a codificar en JPEG en el
@@ -35,10 +36,6 @@ const (
 	thumbQ    = 76
 )
 
-// imageTurn deja descodificar una sola imagen a la vez en todo el proceso:
-// cada una puede pedir unos 100 MB y el móvil va justo de memoria.
-var imageTurn = make(chan struct{}, 1)
-
 // checkSize mira las medidas que declara la imagen, antes de reservar nada.
 func checkSize(w, h int) error {
 	if px := float64(w) * float64(h); px > maxPixels {
@@ -50,15 +47,14 @@ func checkSize(w, h int) error {
 	return nil
 }
 
-// reencodeTurn es reencode cuando toca (imageTurn). Si la persona se va
+// reencodeTurn es reencode cuando toca (images.Turn). Si la persona se va
 // mientras espera, no se hace nada.
 func reencodeTurn(ctx context.Context, raw []byte, kind string) (full, thumb []byte, w, h int, err error) {
-	select {
-	case imageTurn <- struct{}{}:
-		defer func() { <-imageTurn }()
-	case <-ctx.Done():
-		return nil, nil, 0, 0, ctx.Err()
+	done, err := images.Turn(ctx)
+	if err != nil {
+		return nil, nil, 0, 0, err
 	}
+	defer done()
 	return reencode(raw, kind)
 }
 

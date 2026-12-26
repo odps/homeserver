@@ -21,6 +21,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
+	"homeserver/platform/images"
 	"homeserver/platform/netguard"
 	"homeserver/platform/textx"
 	"homeserver/platform/version"
@@ -481,7 +482,7 @@ func (t *tvmaze) poster(ctx context.Context, raw string) ([]byte, error) {
 	if !strings.HasPrefix(ctype, "image/jpeg") && !strings.HasPrefix(ctype, "image/png") {
 		return nil, errSourceBad
 	}
-	img, err := decodePoster(b)
+	img, err := decodePoster(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -492,13 +493,10 @@ func (t *tvmaze) poster(ctx context.Context, raw string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// decoding deja abrir una sola imagen a la vez en todo el proceso: dos
-// grandes juntas podrían dejar sin memoria al móvil.
-var decoding sync.Mutex
-
-// decodePoster abre un cartel y lo reduce, si sus dimensiones son razonables. Mira qué es
-// antes de dárselo a image: en hs, image abre también los formatos de las demás apps.
-func decodePoster(b []byte) (image.Image, error) {
+// decodePoster abre un cartel y lo reduce, si sus dimensiones son razonables y cuando le
+// toca (images.Turn). Mira qué es antes de dárselo a image: en hs, image abre también los
+// formatos de las demás apps.
+func decodePoster(ctx context.Context, b []byte) (image.Image, error) {
 	switch http.DetectContentType(b) {
 	case "image/jpeg", "image/png":
 	default:
@@ -508,8 +506,11 @@ func decodePoster(b []byte) (image.Image, error) {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxSide || cfg.Height > maxSide || cfg.Width*cfg.Height > maxPixels {
 		return nil, errSourceBad
 	}
-	decoding.Lock()
-	defer decoding.Unlock()
+	done, err := images.Turn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
 		return nil, errSourceBad

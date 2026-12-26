@@ -849,7 +849,7 @@ func (cc *coverCache) fetch(ctx context.Context, rawURL string) ([]byte, error) 
 		return nil, err
 	}
 	if len(data) > 300<<10 && (ct == "image/png" || ct == "image/jpeg") {
-		if small, err := shrinkImage(data, 360); err == nil {
+		if small, err := shrinkImage(ctx, data, 360); err == nil {
 			return small, nil
 		}
 	}
@@ -858,9 +858,9 @@ func (cc *coverCache) fetch(ctx context.Context, rawURL string) ([]byte, error) 
 
 // shrinkImage reduce una imagen a ese ancho (promediando píxeles) y la
 // guarda en JPEG.
-func shrinkImage(data []byte, width int) ([]byte, error) {
+func shrinkImage(ctx context.Context, data []byte, width int) ([]byte, error) {
 	var dst *image.RGBA
-	if err := withImage(data, func(src image.Image) { dst = shrinkTo(src, width) }); err != nil {
+	if err := withImage(ctx, data, func(src image.Image) { dst = shrinkTo(src, width) }); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer

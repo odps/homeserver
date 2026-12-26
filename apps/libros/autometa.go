@@ -120,10 +120,11 @@ func searchAuthor(a string) string {
 
 // blankCover: una portada casi de un solo color (las páginas que el navegador
 // no supo dibujar salen en blanco). Se trata como si no hubiera portada. La que
-// no se puede leer (o es demasiado grande para intentarlo) no cuenta como tal.
-func blankCover(data []byte) bool {
+// no se puede leer (o es demasiado grande para intentarlo) no cuenta como tal; por eso no
+// se deja a medias si quien pregunta se va.
+func blankCover(ctx context.Context, data []byte) bool {
 	blank := false
-	withImage(data, func(img image.Image) { blank = isBlank(img) })
+	withImage(context.WithoutCancel(ctx), data, func(img image.Image) { blank = isBlank(img) })
 	return blank
 }
 
@@ -158,7 +159,7 @@ func (a *api) markBlankCovers(ctx context.Context) {
 		return
 	}
 	for id, sha := range ids {
-		if data, err := os.ReadFile(a.files.coverPath(Book{SHA256: sha})); err == nil && blankCover(data) {
+		if data, err := os.ReadFile(a.files.coverPath(Book{SHA256: sha})); err == nil && blankCover(ctx, data) {
 			a.store.resetMetaChecked(ctx, id)
 		}
 	}
@@ -538,7 +539,7 @@ func (a *api) lookUp(ctx context.Context, g metaGap) (found bool, err error) {
 		return true, err // !saved: alguien lo editó mientras se buscaba; manda lo suyo
 	}
 	if g.HasCover {
-		if cur, err := os.ReadFile(a.files.coverPath(Book{SHA256: g.SHA256})); err == nil && blankCover(cur) {
+		if cur, err := os.ReadFile(a.files.coverPath(Book{SHA256: g.SHA256})); err == nil && blankCover(ctx, cur) {
 			g.HasCover = false // en blanco: como si no tuviera
 		}
 	}

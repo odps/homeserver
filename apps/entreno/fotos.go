@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"homeserver/platform/app"
+	"homeserver/platform/images"
 	"homeserver/platform/seal"
 	"homeserver/platform/statefile"
 )
@@ -247,19 +248,14 @@ func (s *service) deletePhoto(ctx context.Context, owner, id string) error {
 
 // ---- Imagen ----
 
-// photoTurn deja descodificar una sola foto a la vez en todo el proceso: cada
-// una puede pedir unos 100 MB y el móvil va justo de memoria.
-var photoTurn = make(chan struct{}, 1)
-
-// processTurn es processPhoto cuando toca (photoTurn). Si la persona se va
+// processTurn es processPhoto cuando toca (images.Turn). Si la persona se va
 // mientras espera, no se hace nada.
 func processTurn(ctx context.Context, raw []byte) (full, thumb []byte, w, h int, err error) {
-	select {
-	case photoTurn <- struct{}{}:
-		defer func() { <-photoTurn }()
-	case <-ctx.Done():
-		return nil, nil, 0, 0, ctx.Err()
+	done, err := images.Turn(ctx)
+	if err != nil {
+		return nil, nil, 0, 0, err
 	}
+	defer done()
 	return processPhoto(raw)
 }
 

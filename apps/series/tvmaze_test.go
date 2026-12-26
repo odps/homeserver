@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"homeserver/platform/apptest"
+	"homeserver/platform/images"
 )
 
 func TestTVmazeClient(t *testing.T) {
@@ -190,7 +191,7 @@ func TestPosterLimits(t *testing.T) {
 	if err := gif.Encode(&otro, image.NewPaletted(image.Rect(0, 0, 1, 1), color.Palette{color.Black}), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodePoster(otro.Bytes()); !errors.Is(err, errSourceBad) {
+	if _, err := decodePoster(t.Context(), otro.Bytes()); !errors.Is(err, errSourceBad) {
 		t.Fatalf("abre un GIF: %v", err)
 	}
 
@@ -201,19 +202,23 @@ func TestPosterLimits(t *testing.T) {
 	small := mk(60, 90)
 
 	// Con otra abriéndose, la enorme se rechaza ya y la normal espera.
-	decoding.Lock()
-	if _, err := decodePoster(bomb); !errors.Is(err, errSourceBad) {
-		decoding.Unlock()
+	turn, err := images.Turn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodePoster(t.Context(), bomb); !errors.Is(err, errSourceBad) {
+		turn()
 		t.Fatalf("acepta 30 megapíxeles: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { _, err := decodePoster(small); done <- err }()
+	go func() { _, err := decodePoster(t.Context(), small); done <- err }()
 	select {
 	case <-done:
-		t.Error("se abren dos a la vez")
+		turn()
+		t.Fatal("se abren dos a la vez")
 	case <-time.After(100 * time.Millisecond):
 	}
-	decoding.Unlock()
+	turn()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

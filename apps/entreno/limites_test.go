@@ -19,6 +19,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
+	"homeserver/platform/images"
 	"homeserver/platform/netguard"
 )
 
@@ -57,17 +58,22 @@ func TestOnePhotoAtATime(t *testing.T) {
 	svc := newTestService(t)
 	raw := jpegWithExif(t, 60, 30, 1)
 	day := time.Date(2026, 11, 4, 12, 0, 0, 0, madrid)
-	photoTurn <- struct{}{}
+	done, err := images.Turn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	if _, err := svc.savePhoto(ctx, "ana", day, "frente", "", raw); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("no espera su turno: %v", err)
 	}
-	<-photoTurn
+	done()
 	// El turno se devuelve siempre, también tras un error.
-	svc.savePhoto(t.Context(), "ana", day, "frente", "", pngHeader(10, 10))
-	if _, err := svc.savePhoto(t.Context(), "ana", day, "frente", "", raw); err != nil || len(photoTurn) != 0 {
-		t.Fatalf("después: %v (turnos ocupados: %d)", err, len(photoTurn))
+	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	svc.savePhoto(ctx, "ana", day, "frente", "", pngHeader(10, 10))
+	if _, err := svc.savePhoto(ctx, "ana", day, "frente", "", raw); err != nil {
+		t.Fatalf("después: %v", err)
 	}
 }
 

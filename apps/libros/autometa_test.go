@@ -152,13 +152,13 @@ func TestBlankCoverAndAuthor(t *testing.T) {
 	white.Set(10, 10, color.RGBA{250, 250, 250, 255}) // ruido de compresión
 	var b bytes.Buffer
 	jpeg.Encode(&b, white, nil)
-	if !blankCover(b.Bytes()) {
+	if !blankCover(t.Context(), b.Bytes()) {
 		t.Error("una portada en blanco no se detecta")
 	}
-	if blankCover(bigCover(t)) {
+	if blankCover(t.Context(), bigCover(t)) {
 		t.Error("una portada con dibujo se toma por blanca")
 	}
-	if blankCover([]byte("no es una imagen")) {
+	if blankCover(t.Context(), []byte("no es una imagen")) {
 		t.Error("lo que no se puede leer no cuenta como en blanco")
 	}
 	for in, want := range map[string]string{"What every BODY is saying : an ex-FBI agent's guide": "What every BODY is saying",

@@ -47,10 +47,10 @@ func TestImageBombs(t *testing.T) {
 		t.Fatalf("la bomba no es un PNG válido: %v", err)
 	}
 	used := allocated(func() {
-		if blankCover(bomb) {
+		if blankCover(t.Context(), bomb) {
 			t.Error("la bomba cuenta como portada en blanco")
 		}
-		if _, err := shrinkImage(bomb, 360); !errors.Is(err, errImageHuge) {
+		if _, err := shrinkImage(t.Context(), bomb, 360); !errors.Is(err, errImageHuge) {
 			t.Errorf("shrinkImage: %v", err)
 		}
 		if coverPixels(bomb) != 0 {
@@ -113,7 +113,7 @@ func TestOneImageAtATime(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := withImage(img, func(image.Image) {
+			err := withImage(t.Context(), img, func(image.Image) {
 				most.Store(max(most.Load(), now.Add(1)))
 				time.Sleep(5 * time.Millisecond)
 				now.Add(-1)
