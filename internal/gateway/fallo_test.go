@@ -26,11 +26,12 @@ func TestPaginasDeError(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(h.g.svDir, "apagada"), 0o700)
 	os.WriteFile(filepath.Join(h.g.svDir, "apagada", "down"), nil, 0o600)
+	h.g.apps["muere"] = appSpec{Name: "muere", Port: portOf(t, mueren(t)), Title: "Muere"}
 	site := httptest.NewServer(h.g.siteHandler("dossier"))
 	defer site.Close()
 	c := h.client()
 	h.login(t, c)
-	h.appLogin(t, c, "maria", []string{"gastos", "lenta", "apagada", "dossier"}, "usuario")
+	h.appLogin(t, c, "maria", []string{"gastos", "lenta", "apagada", "dossier", "muere"}, "usuario")
 	c.Transport = &http.Transport{DisableCompression: true}
 
 	const inocente = "zz-de-la-peticion-zz"
@@ -44,6 +45,7 @@ func TestPaginasDeError(t *testing.T) {
 	}{
 		"no responde":         {ruta: "/gastos/x", status: 502, texto: "la app no responde", dice: "La app no responde", ir: `href="/gastos/"`, refresh: "5"},
 		"en su puerto":        {base: site.URL, ruta: "/x", status: 502, texto: "la app no responde", dice: "Ir al inicio de Dossier", ir: `href="/"`, refresh: "5"},
+		"muere a medias":      {ruta: "/muere/x", status: 502, texto: "la app no responde", dice: "La app no responde", ir: `href="/muere/"`},
 		"apagada":             {ruta: "/apagada/", status: 502, texto: "la app no responde", dice: "La app está apagada", ir: `href="/apagada/"`},
 		"un envío":            {method: "POST", ruta: "/gastos/x", status: 502, texto: "la app no responde", dice: "Mira si se ha guardado", ir: `href="/gastos/"`},
 		"tarda":               {ruta: "/lenta/eterna", status: 504, texto: "la app tarda demasiado", dice: "La app tarda demasiado", ir: `href="/lenta/"`},
@@ -129,6 +131,13 @@ func TestPaginasDeError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mueren hace de una app que acepta la petición y muere con ella a medias.
+func mueren(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 // Quién ve una página: solo un navegador que la va a enseñar.

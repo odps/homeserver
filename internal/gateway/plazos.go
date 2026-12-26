@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"sync/atomic"
@@ -219,7 +220,10 @@ func (g *gateway) appNoResponde(name string, r *http.Request) func(http.Response
 			return
 		}
 		g.log.Error("app no responde", "app", name, "err", err)
-		f := fallo{What: "La app no responde", Sola: true, Text: "Puede que se esté reiniciando, y eso tarda unos segundos."}
+		// Sola, solo si la petición no llegó a la app. Si la aceptó y murió con ella a medias,
+		// puede ser lo que la mata: repetirla cada poco tiraría una y otra vez todo su proceso.
+		var red *net.OpError
+		f := fallo{What: "La app no responde", Sola: errors.As(err, &red) && red.Op == "dial", Text: "Puede que se esté reiniciando, y eso tarda unos segundos."}
 		switch {
 		case g.apagada(name):
 			f = fallo{What: "La app está apagada", Text: "La ha apagado quien lleva el servidor. No vuelve hasta que la encienda."}
