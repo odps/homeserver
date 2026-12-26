@@ -182,21 +182,40 @@ func (u *updater) instala(ctx context.Context) (bool, error) {
 const maxHistorial = 64 << 10
 
 // event añade una línea al historial de despliegues que muestra el panel. La hora
-// va con decimales: la pasarela distingue por ella lo que ya ha avisado.
+// va con decimales: la pasarela distingue por ella lo que ya ha avisado. Se espera a que
+// esté en el disco: si se va la luz, el aviso de que una versión va separada no se repite.
 func (u *updater) event(kind, tag, prev, detail string) {
 	path := u.path("state", "deploys.jsonl")
 	if st, err := os.Stat(path); err == nil && st.Size() > maxHistorial {
 		os.Rename(path, path+".1")
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		u.log.Error("historial de despliegues", "err", err)
 		return
 	}
 	defer f.Close()
-	json.NewEncoder(f).Encode(map[string]string{
+	b, err := json.Marshal(map[string]string{
 		"time": time.Now().UTC().Format(time.RFC3339Nano), "event": kind, "tag": tag, "prev": prev, "detail": detail,
 	})
+	b = append(b, '\n')
+	// Un apagón puede dejar la última línea a medias. Escrita detrás, esta tampoco se leería.
+	if st, serr := f.Stat(); serr == nil && st.Size() > 0 {
+		ultimo := make([]byte, 1)
+		if _, rerr := f.ReadAt(ultimo, st.Size()-1); rerr == nil && ultimo[0] != '\n' {
+			b = append([]byte("\n"), b...)
+		}
+	}
+	if err == nil {
+		_, err = f.Write(b)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		u.log.Error("historial de despliegues", "err", err)
+	}
+	sincronizaDir(filepath.Dir(path)) // puede ser un fichero nuevo
 }
 
 func (u *updater) deploy(ctx context.Context, r *release) error {

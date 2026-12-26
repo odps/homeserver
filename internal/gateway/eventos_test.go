@@ -213,3 +213,16 @@ func TestHistorialTrasRotar(t *testing.T) {
 		t.Fatalf("rotado al leerlo: %d eventos, quiero %d", n, want)
 	}
 }
+
+// Los updaters de antes escribían detrás de los ceros que deja un apagón.
+func TestHistorialTrasApagon(t *testing.T) {
+	path := t.TempDir() + "/a.jsonl"
+	ceros := strings.Repeat("\x00", 120)
+	if err := os.WriteFile(path, []byte(`{"event":"e0"}`+"\n"+ceros+`{"event":"e1"}`+"\n"+ceros), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := tailJSONL[auditEvent](path, 5)
+	if len(got) != 2 || got[0].Event != "e1" || got[1].Event != "e0" {
+		t.Fatalf("%+v", got)
+	}
+}

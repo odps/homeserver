@@ -111,6 +111,8 @@ func delFinal[T any](f *os.File, yield func(T) bool) bool {
 	}
 	da := func(line []byte) bool {
 		var v T
+		// Un apagón puede dejar ceros en vez de la última línea, y la siguiente, detrás.
+		line = bytes.TrimLeft(line, "\x00")
 		if len(line) == 0 || json.Unmarshal(line, &v) != nil {
 			return true
 		}
