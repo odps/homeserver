@@ -68,7 +68,7 @@ func (f *fakeAgenda) client() *agendaClient {
 	return newAgenda(f.srv.URL+"/", testSign)
 }
 
-// testSign hace de Env.SignInternal.
+// testSign hace de env.SignTo.
 func testSign(r *http.Request) { r.Header.Set("X-Firma", "de prueba") }
 
 func (f *fakeAgenda) sent() []string {

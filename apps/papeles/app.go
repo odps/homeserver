@@ -25,7 +25,7 @@ func Spec() app.App {
 
 func setup(env *app.Env) error {
 	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log,
-		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignInternal)}
+		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignTo("agenda"))}
 	statefile.Clean(time.Now(), svc.files.dir)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)

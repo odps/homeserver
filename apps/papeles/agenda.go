@@ -22,7 +22,7 @@ import (
 type agendaClient struct {
 	base string
 	http *http.Client
-	sign func(*http.Request) // Env.SignInternal
+	sign func(*http.Request) // env.SignTo("agenda")
 }
 
 func newAgenda(base string, sign func(*http.Request)) *agendaClient {

@@ -60,7 +60,7 @@ func TestHealthAsksSeldom(t *testing.T) {
 	var broken error
 	var buf logBuffer
 	clock = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	h := health("x", func(context.Context) error { pings++; return broken }, always, func() time.Time { return clock },
+	h := health("x", func(context.Context) error { pings++; return broken }, always, nil, func() time.Time { return clock },
 		slog.New(slog.NewTextHandler(&buf, nil)))
 	get := func(want int) {
 		t.Helper()
@@ -119,7 +119,7 @@ func TestHealthSpreads(t *testing.T) {
 	asked := map[string]time.Time{} // la última vez que miró cada una
 	handlers := map[string]http.HandlerFunc{}
 	for _, n := range names {
-		handlers[n] = health(n, func(context.Context) error { asked[n] = clock; return nil }, always, func() time.Time { return clock }, slog.New(slog.DiscardHandler))
+		handlers[n] = health(n, func(context.Context) error { asked[n] = clock; return nil }, always, nil, func() time.Time { return clock }, slog.New(slog.DiscardHandler))
 	}
 	for minute := range 30 {
 		now := 0
@@ -142,7 +142,7 @@ func TestHealthSpreads(t *testing.T) {
 // Si es el cliente el que se va a media pregunta, no se da la base por caída.
 func TestHealthClientGone(t *testing.T) {
 	var buf logBuffer
-	h := health("x", func(ctx context.Context) error { return ctx.Err() }, always, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h := health("x", func(ctx context.Context) error { return ctx.Err() }, always, nil, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/health", nil))

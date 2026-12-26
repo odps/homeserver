@@ -13,6 +13,8 @@
 //	              defecto, data)
 //	HS_PROXY_KEY_FILE  fichero con la clave de la pasarela (~/srv/env/proxy.key,
 //	              lo pone el updater). Sin la variable la app no arranca (proxy.go)
+//	HS_GATEWAY_URL  dirección de la pasarela, a la que se pide la clave con la que
+//	              firma las identidades (por defecto http://127.0.0.1:8100)
 //	HS_DEV        "1" solo para desarrollo: arranca sin HS_PROXY_KEY_FILE y cree
 //	              X-Auth-User venga de quien venga
 package app
@@ -85,7 +87,7 @@ type Env struct {
 	DataDir string    // la carpeta de la app; nunca vacía
 
 	conf     Lookup
-	proxyKey string // la clave de la pasarela, para SignInternal
+	proxyKey string // la clave de la pasarela, para SignTo
 	tasks    *tasks
 }
 
@@ -206,7 +208,7 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	if err := a.Setup(env); err != nil {
 		return err
 	}
-	srv := newServer(env.handler(a.Name, key, mode), log)
+	srv := newServer(env.handler(newDoor(a.Name, key, mode, env.Config(envGateway, defaultGateway), log)), log)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	log.Info("escuchando", "addr", ln.Addr().String(), "version", version.Version)
@@ -221,15 +223,15 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 }
 
 // handler añade a lo que registró Setup lo común a todas las apps: /health, /mcp,
-// la clave de la pasarela y la red para los pánicos.
-func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
+// la puerta (proxy.go) y la red para los pánicos.
+func (e *Env) handler(d *door) http.Handler {
 	e.MCP.AddReceivingMiddleware(recoverMCP(e.Log)) // tras Setup: por fuera de todo
-	e.Mux.HandleFunc("GET /health", health(name, e.DB.Ping, e.tasks.ok, time.Now, e.Log))
+	e.Mux.HandleFunc("GET /health", health(d.app, e.DB.Ping, e.tasks.ok, &d.usage, time.Now, e.Log))
 	e.Mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return e.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	))
-	return guard(key, mode, recoverPanics(e.Log, e.Mux, e.ErrorPage))
+	return d.guard(recoverPanics(e.Log, e.Mux, e.ErrorPage))
 }
 
 const (
@@ -304,7 +306,9 @@ func healthEarly(name string) time.Duration {
 // que las tareas se arrancaran solas otra vez (Env.Go) se caía el proceso entero, y es
 // lo que hace que el updater deshaga una versión mala. Va en db porque es lo que
 // enseñan el updater y el panel; qué tarea es, está en el log.
-func health(name string, ping func(context.Context) error, tasksOK func() bool, now func() time.Time, log *slog.Logger) http.HandlerFunc {
+//
+// A la pasarela, y a nadie más, le dice también cómo llegan las identidades (used).
+func health(name string, ping func(context.Context) error, tasksOK func() bool, used *usage, now func() time.Time, log *slog.Logger) http.HandlerFunc {
 	var mu sync.Mutex
 	var askAt time.Time // cuándo se pregunta otra vez; cero, ya: nunca ha respondido, o falla
 	var down bool
@@ -349,6 +353,10 @@ func health(name string, ping func(context.Context) error, tasksOK func() bool, 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(map[string]string{"app": name, "version": version.Version, "db": dbState})
+		out := map[string]any{"app": name, "version": version.Version, "db": dbState}
+		if v, _ := verdictOf(r); v.gateway {
+			out["identidad"] = used.report()
+		}
+		json.NewEncoder(w).Encode(out)
 	}
 }

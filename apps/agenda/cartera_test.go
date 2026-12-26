@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestWalletInSummary(t *testing.T) {
 	}
 }
 
-// unsigned sustituye a env.SignInternal.
+// unsigned sustituye a lo que da env.SignTo.
 func unsigned(*http.Request) {}
 
 func TestAppTodayClient(t *testing.T) {
@@ -112,10 +113,17 @@ func TestExtrasInSummary(t *testing.T) {
 	if p, _ := svc.store.prefs(ctx, "ana"); len(p.NoSections) != 0 {
 		t.Fatalf("no se ha vuelto a poner: %v", p.NoSections)
 	}
-	// Cada app, en su dirección: la de <APP>_URL o la de siempre.
-	var asked []string
+	// Cada app, en su dirección, la de <APP>_URL o la de siempre, y con la firma para ella.
+	var asked, signed, names []string
+	signTo := func(app string) func(*http.Request) { signed = append(signed, app); return unsigned }
+	for _, a := range extraApps {
+		names = append(names, a.name)
+	}
 	conf := func(key, def string) string { asked = append(asked, key+"="+def); return def }
-	if len(newExtras(conf, unsigned)) != len(extraApps) || len(asked) != len(extraApps) || asked[0] != "HABITOS_URL=http://127.0.0.1:8113" {
+	if len(newExtras(conf, signTo)) != len(extraApps) || len(asked) != len(extraApps) || asked[0] != "HABITOS_URL=http://127.0.0.1:8113" {
 		t.Fatalf("newExtras: %v", asked)
+	}
+	if !slices.Equal(signed, names) {
+		t.Fatalf("firma para %v", signed)
 	}
 }

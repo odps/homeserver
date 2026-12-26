@@ -3,8 +3,10 @@
 // Las apps solo escuchan en 127.0.0.1, pero en Android cualquier app con
 // permiso de Internet puede conectarse a esos puertos y mandar un X-Auth-User
 // inventado. La pasarela añade a cada petición que reenvía la cabecera Header
-// con esta clave, y las apps solo creen la identidad si la clave coincide. La
-// clave vive en ~/srv/env/proxy.key (0600): los ficheros de Termux son
+// con esta clave, y las apps solo creen la identidad si la clave coincide o si
+// viene firmada (platform/identidad), que es lo que la sustituirá: entonces dejará
+// de viajar, pero seguirá haciendo falta para saber que la clave de la firma la da
+// la pasarela. La clave vive en ~/srv/env/proxy.key (0600): los ficheros de Termux son
 // privados, así que solo los procesos del servidor pueden leerla. La crea el
 // updater (Ensure) antes de escribir los scripts de arranque.
 package proxykey

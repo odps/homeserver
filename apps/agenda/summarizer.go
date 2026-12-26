@@ -11,7 +11,7 @@ import (
 )
 
 // assistantSummarizer pide el resumen al asistente (que tiene el modelo y sus
-// claves); responde solo a peticiones del propio servidor (sign, env.SignInternal).
+// claves); responde solo a peticiones del propio servidor (sign, env.SignTo).
 func assistantSummarizer(base string, sign func(*http.Request)) func(context.Context, string) (string, error) {
 	client := &http.Client{Timeout: 100 * time.Second}
 	return func(ctx context.Context, prompt string) (string, error) {

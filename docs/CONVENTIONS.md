@@ -39,7 +39,7 @@ func setup(env *app.Env) error {
 - `Spec` solo describe: ni lee la configuración ni abre nada. Eso es de `setup`, que si devuelve un error impide que la app arranque.
 - `Keys` si cifra algo (`Dir` va vacío: es su `DATA_DIR`), y entonces también en `sealedApps` (`platform/app/clave_apps_test.go`).
 - Se apunta en `cmd/hs/apps.go`: un import y una línea.
-- Una app no importa a otra: se hablan por `/interno/…`, con `env.SignInternal(req)`.
+- Una app no importa a otra: se hablan por `/interno/…` ([Quién llama](#quién-llama)).
 
 ## Varias en un proceso
 
@@ -101,6 +101,15 @@ w.Delete("/nota/{id}", w.remove) // POST /nota/{id}/borrar, que pregunta antes
 - El aspecto: un título en serif, una cifra o una frase que mande, etiquetas en versalitas y mucho aire; líneas finas antes que cajas, y el color solo donde dice algo. Cada página se mira a 360, 768 y 1280, en claro y en oscuro, con muchos datos, con nombres larguísimos, sin nada y con un error. Nada se desplaza de lado a 320. También con la letra del navegador al 150 % y al 200 %: el texto pasa a otra línea, ni se corta ni se sale.
 - Accesible: 4,5:1 en el texto y 3:1 en el borde de los campos, 44 px donde se toca, el foco se ve y una etiqueta en cada campo.
 - `ui.App.ShellOnly` pone solo la barra, las pestañas, el pie, los errores y los colores, para una app que aún lleva su hoja. No es para las nuevas.
+
+## Quién llama
+
+Antes de que un handler o una tool lea la petición, `platform/app` ya ha comprobado de quién viene. A la app le basta con `app.Identity` (la que recibe una página o una tool, o `app.User(r)`): vacía, es anónima.
+
+- La pasarela firma cada petición en `HS-Identity` (`platform/identidad`): quién es, para qué app y por un minuto. La app pide a la pasarela la clave pública, por `HS_GATEWAY_URL`, y la vuelve a pedir si una firma no cuadra, así que reiniciar la pasarela no echa a nadie. Una firma mala es anónima, aunque traiga la clave compartida (`platform/proxykey`).
+- Sin firma, la clave compartida aún vale. Cada app cuenta en `/health`, solo para la pasarela, cuántas peticiones la necesitan: es lo que dirá cuándo quitarla.
+- Para llamar a otra app: `sign := env.SignTo("agenda")` en `setup`, y `sign(req)` con la petición ya hecha. La ruta es `POST /interno/…`, el handler empieza con `if !app.Internal(r)`, y la llamada se apunta en `internalCalls` (`platform/app/internas.go`): sin eso se rechaza, y un test compara la lista con el código.
+- En los tests no se firma: `apptest` pone la identidad como la deja la puerta.
 
 ## Lo común
 

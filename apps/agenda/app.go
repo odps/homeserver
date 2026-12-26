@@ -40,9 +40,8 @@ func setup(env *app.Env) error {
 		return err
 	}
 	st := store{env.DB, env.Box}
-	sign := env.SignInternal
-	svc := &service{store: st, mail: newMailer(st, seal, env.Log, env.Once), log: env.Log, summarizer: assistantSummarizer(assistant, sign),
-		gym: gymToday(gym, sign), wallet: appToday("cartera", wallet, sign), extras: newExtras(env.Config, sign), now: time.Now, once: env.Once,
+	svc := &service{store: st, mail: newMailer(st, seal, env.Log, env.Once), log: env.Log, summarizer: assistantSummarizer(assistant, env.SignTo("asistente")),
+		gym: gymToday(gym, env.SignTo("entreno")), wallet: appToday("cartera", wallet, env.SignTo("cartera")), extras: newExtras(env.Config, env.SignTo), now: time.Now, once: env.Once,
 		geo: geo.New(), looked: make(chan struct{}, 1)}
 	env.Go("avisos", svc.run)
 	env.Go("correo", svc.runMail)

@@ -12,7 +12,7 @@
 //
 // Lo que no puede saber: que una dirección IPv6 pública sea de un aparato de casa.
 // Tampoco sirve para hablar con otra app del homeserver (/interno/…): eso va por
-// 127.0.0.1 con env.SignInternal.
+// 127.0.0.1 con env.SignTo.
 package netguard
 
 import (

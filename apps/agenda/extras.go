@@ -32,12 +32,13 @@ var extraApps = []struct {
 	{"leer", "📚 Leer después", "Con tus lecturas pendientes", "Cuántos artículos tienes guardados y una sugerencia, si usas Leer después", 8114},
 }
 
-// newExtras prepara las secciones; <APP>_URL cambia la dirección de cada app.
-func newExtras(conf func(key, def string) string, sign func(*http.Request)) []extra {
+// newExtras prepara las secciones; <APP>_URL cambia la dirección de cada app. signTo es
+// env.SignTo.
+func newExtras(conf func(key, def string) string, signTo func(app string) func(*http.Request)) []extra {
 	var out []extra
 	for _, a := range extraApps {
 		base := conf(strings.ToUpper(a.name)+"_URL", "http://127.0.0.1:"+strconv.Itoa(a.port))
-		out = append(out, extra{Name: a.name, Title: a.title, Label: a.label, Meta: a.meta, today: appToday(a.name, base, sign)})
+		out = append(out, extra{Name: a.name, Title: a.title, Label: a.label, Meta: a.meta, today: appToday(a.name, base, signTo(a.name))})
 	}
 	return out
 }

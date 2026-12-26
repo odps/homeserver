@@ -191,7 +191,7 @@ func gymToday(base string, sign func(*http.Request)) func(ctx context.Context, o
 
 // appToday pide a otra app del servidor (Entreno, Cartera) sus líneas para
 // el resumen de la mañana, por POST /interno/hoy (el usuario va en el
-// cuerpo, no en la URL). sign es env.SignInternal.
+// cuerpo, no en la URL). sign es env.SignTo(name).
 func appToday(name, base string, sign func(*http.Request)) func(ctx context.Context, owner string) ([]string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	return func(ctx context.Context, owner string) ([]string, error) {

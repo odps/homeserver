@@ -27,7 +27,7 @@ func Spec() app.App {
 func setup(env *app.Env) error {
 	svc := newService(env, time.Now)
 	svc.off = newOFF()
-	svc.agenda = newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignInternal)
+	svc.agenda = newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignTo("agenda"))
 	addTools(env, svc)
 	web, err := newWeb(env, svc)
 	if err != nil {

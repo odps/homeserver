@@ -5,25 +5,35 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"sync/atomic"
+	"time"
 
+	"homeserver/platform/identidad"
 	"homeserver/platform/proxykey"
 )
 
-// La pasarela demuestra que una petición viene de ella con la cabecera
-// proxykey.Header. Sin ella (o con otra clave), la petición puede venir de
-// cualquier app del móvil que se conecte a 127.0.0.1: se le quitan las
-// cabeceras de identidad y no cuenta como interna, así que llega como anónima
-// y los handlers responden como siempre sin usuario (401/403). /health no
-// pide usuario y sigue abierto.
+// A una app se llega por 127.0.0.1, y ahí cualquier app del móvil puede mandarle un
+// X-Auth-User inventado. Lo que demuestra de quién viene la petición es:
+//
+//   - la identidad firmada de la pasarela (identidad.Header), que dice quién es la
+//     persona, para esta app y ahora;
+//   - la clave compartida (proxykey.Header), con las X-Auth-* tal como llegan: es lo que
+//     mandaban las versiones de antes, y sigue valiendo si no viene la firmada;
+//   - entre apps, la llamada firmada (identidad.HeaderInterna, internas.go).
+//
+// Una firma que no vale no se arregla con la clave compartida. Sin nada de esto, la
+// petición llega como anónima, sin cabeceras de identidad, y los handlers responden como
+// siempre sin usuario (401/403). /health no pide usuario y sigue abierto.
 
-// identityHeaders son las cabeceras de identidad que fija la pasarela.
+// identityHeaders son las cabeceras de identidad que leen las apps (UserFrom).
 var identityHeaders = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role"}
 
 // proxyMode es cómo trata la app la clave de la pasarela.
 type proxyMode int
 
 const (
-	// proxyRequired: hay clave; solo se cree la identidad con ella.
+	// proxyRequired: hay clave; solo se cree la identidad con ella o firmada.
 	proxyRequired proxyMode = iota
 	// proxyBroken: HS_PROXY_KEY_FILE apunta a un fichero que no se puede
 	// leer. Se rechaza toda identidad (falla cerrado) hasta que se arregle.
@@ -33,8 +43,13 @@ const (
 	proxyDev
 )
 
-// envDev permite arrancar sin clave. Con HS_PROXY_KEY_FILE no cambia nada.
-const envDev = "HS_DEV"
+const (
+	// envDev permite arrancar sin clave. Con HS_PROXY_KEY_FILE no cambia nada.
+	envDev = "HS_DEV"
+	// envGateway es la dirección de la pasarela, a la que se pide su clave pública.
+	envGateway     = "HS_GATEWAY_URL"
+	defaultGateway = "http://127.0.0.1:8100"
+)
 
 // errNoProxyKey para el arranque, en vez de arrancar rechazando a todos: así
 // /health no responde y el updater vuelve solo a la versión anterior. Si la app
@@ -42,8 +57,6 @@ const envDev = "HS_DEV"
 // entrar.
 var errNoProxyKey = errors.New("falta " + proxykey.EnvFile + ": sin la clave de la pasarela no se puede comprobar quién llama. " +
 	"En el servidor la pone el updater al reescribir el script de arranque (reinícialo); en desarrollo, " + envDev + "=1")
-
-type untrustedKey struct{}
 
 // loadProxyKey lee la clave según HS_PROXY_KEY_FILE. Nunca la registra.
 func loadProxyKey(conf Lookup, log *slog.Logger) (string, proxyMode, error) {
@@ -64,33 +77,152 @@ func loadProxyKey(conf Lookup, log *slog.Logger) (string, proxyMode, error) {
 	return key, proxyRequired, nil
 }
 
-// guard comprueba la clave de la pasarela antes de que ningún handler (web o
-// MCP) lea la identidad, y quita la clave de la petición.
-func guard(key string, mode proxyMode, next http.Handler) http.Handler {
+// door es la puerta de una app: decide quién es quien llama antes de que ningún handler
+// (web o MCP) lo lea.
+type door struct {
+	app    string
+	key    string
+	mode   proxyMode
+	log    *slog.Logger
+	signed *identidad.Comprobador
+	usage  usage
+}
+
+func newDoor(app, key string, mode proxyMode, gateway string, log *slog.Logger) *door {
+	d := &door{app: app, key: key, mode: mode, log: log, signed: identidad.NuevoComprobador(gateway, key)}
+	d.usage.since = time.Now()
+	return d
+}
+
+// usage cuenta cómo llega la identidad, sin decir de quién: es lo que dirá cuándo se
+// puede quitar la clave compartida. Se ve en /health.
+type usage struct {
+	since     time.Time
+	good      atomic.Int64 // firmadas y buenas
+	keyOnly   atomic.Int64 // sin firma, con la clave compartida
+	unchecked atomic.Int64 // firmadas, y creídas por la clave: no había con qué comprobarlas
+	bad       atomic.Int64 // rechazadas
+	last      atomic.Int64 // segundo de la última keyOnly o unchecked
+	warned    atomic.Bool
+}
+
+func (u *usage) unsigned(n *atomic.Int64) {
+	n.Add(1)
+	u.last.Store(time.Now().Unix())
+}
+
+// report es como sale en /health; lo lee la pasarela (usoIdentidad).
+func (u *usage) report() map[string]any {
+	m := map[string]any{"firmadas": u.good.Load(), "solo_clave": u.keyOnly.Load(), "sin_comprobar": u.unchecked.Load(),
+		"malas": u.bad.Load(), "desde": u.since.UTC().Format(time.RFC3339)}
+	if t := u.last.Load(); t > 0 {
+		m["ultima_sin_firma"] = time.Unix(t, 0).UTC().Format(time.RFC3339)
+	}
+	return m
+}
+
+// verdict es lo que la puerta ha decidido de una petición.
+type verdict struct {
+	person   bool // las X-Auth-* valen
+	internal bool // puede ser una llamada entre apps (Internal)
+	gateway  bool // trae la clave compartida y no viene de fuera: puede ver los contadores
+}
+
+type verdictKey struct{}
+
+func verdictOf(r *http.Request) (v verdict, ok bool) {
+	v, ok = r.Context().Value(verdictKey{}).(verdict)
+	return v, ok
+}
+
+// notInternal dice si la puerta ha rechazado la petición como llamada entre apps. Sin
+// puerta (los tests que llaman al handler) no la ha rechazado nadie.
+func notInternal(r *http.Request) bool {
+	v, ok := verdictOf(r)
+	return ok && !v.internal
+}
+
+// guard mira quién llama y quita de la petición lo que lo demuestra.
+func (d *door) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get(proxykey.Header)
-		r.Header.Del(proxykey.Header)
-		if mode == proxyDev || mode == proxyRequired && proxykey.Equal(got, key) {
-			next.ServeHTTP(w, r)
-			return
+		v := d.judge(r)
+		if !v.person {
+			for _, h := range identityHeaders {
+				r.Header.Del(h)
+			}
 		}
-		for _, h := range identityHeaders {
+		for _, h := range []string{proxykey.Header, identidad.Header, identidad.HeaderInterna} {
 			r.Header.Del(h)
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), untrustedKey{}, true)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), verdictKey{}, v)))
 	})
 }
 
-// untrusted dice si guard ha rechazado la clave de la petición.
-func untrusted(r *http.Request) bool {
-	v, _ := r.Context().Value(untrustedKey{}).(bool)
+func (d *door) judge(r *http.Request) (v verdict) {
+	switch d.mode {
+	case proxyDev:
+		return verdict{person: true, internal: true}
+	case proxyRequired:
+	default:
+		return verdict{}
+	}
+	shared := proxykey.Equal(r.Header.Get(proxykey.Header), d.key)
+	v.gateway = shared && r.Header.Get("X-Forwarded-Prefix") == ""
+
+	if signed := r.Header.Values(identidad.Header); len(signed) > 0 {
+		v.person = d.checkSigned(r, signed, shared)
+		return v
+	}
+	if inner := r.Header.Values(identidad.HeaderInterna); len(inner) > 0 {
+		var from string
+		err := identidad.ErrMala
+		if len(inner) == 1 {
+			from, err = identidad.CompruebaInterna(d.key, inner[0], d.app, r.URL.Path, time.Now())
+		}
+		if v.internal = err == nil && callAllowed(from, d.app, r.URL.Path); v.internal {
+			d.usage.good.Add(1)
+		} else {
+			d.usage.bad.Add(1)
+		}
+		return v // una llamada entre apps no trae persona
+	}
+	if shared {
+		if r.Header.Get("X-Auth-User") != "" || isInternalPath(r.URL.Path) {
+			d.usage.unsigned(&d.usage.keyOnly)
+		}
+		v.person, v.internal = true, true
+	}
 	return v
 }
 
-// SignInternal añade la clave a una petición a otra app del servidor (las
-// rutas /interno/…). Solo si va a 127.0.0.1: la clave no sale nunca del móvil.
-func (e *Env) SignInternal(req *http.Request) {
-	if e.proxyKey != "" && proxykey.Loopback(req.URL) {
-		req.Header.Set(proxykey.Header, e.proxyKey)
+// checkSigned dice si se cree a la persona de una petición firmada. Si la firma es buena,
+// las X-Auth-* pasan a ser lo que dice ella.
+func (d *door) checkSigned(r *http.Request, signed []string, shared bool) bool {
+	var who identidad.Quien
+	err := identidad.ErrMala
+	if len(signed) == 1 {
+		who, err = d.signed.Comprueba(r.Context(), signed[0], d.app, time.Now())
 	}
+	switch {
+	case err == nil:
+		r.Header.Set("X-Auth-User", who.Usr)
+		r.Header.Set("X-Auth-Name", url.QueryEscape(who.Name))
+		r.Header.Set("X-Auth-Role", who.Role)
+		d.usage.good.Add(1)
+		if d.usage.warned.CompareAndSwap(true, false) {
+			d.log.Info("la pasarela ya da su clave pública: las identidades se comprueban")
+		}
+		return true
+	case errors.Is(err, identidad.ErrSinClave) && shared:
+		// Rechazarla no protegería: quien tiene la clave compartida se ahorra la firma y
+		// entra igual. Y con la pasarela en otro puerto se quedarían todos fuera.
+		d.usage.unsigned(&d.usage.unchecked)
+		if d.usage.warned.CompareAndSwap(false, true) {
+			d.log.Warn("la pasarela no da su clave pública: vale la clave compartida. Si escucha en otra dirección, ponla en " + envGateway)
+		}
+		return true
+	case errors.Is(err, identidad.ErrMala):
+		d.usage.bad.Add(1)
+	}
+	return false
 }

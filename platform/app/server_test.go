@@ -54,7 +54,7 @@ func serve(t *testing.T, log *slog.Logger, mux *http.ServeMux) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newServer(guard(testKey, proxyRequired, recoverPanics(log, mux, nil)), slog.New(slog.DiscardHandler))
+	srv := newServer(testDoor(proxyRequired, testKey, closedURL()).guard(recoverPanics(log, mux, nil)), slog.New(slog.DiscardHandler))
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return "http://" + ln.Addr().String()
@@ -236,7 +236,7 @@ func TestHealthHidesError(t *testing.T) {
 	}
 	defer pool.Close()
 	var buf logBuffer
-	h := health("x", pool.Ping, always, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
+	h := health("x", pool.Ping, always, nil, time.Now, slog.New(slog.NewTextHandler(&buf, nil)))
 	for range 2 {
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest("GET", "/health", nil))
@@ -268,7 +268,7 @@ func TestHandlerRecovers(t *testing.T) {
 	mcp.AddTool(env.MCP, &mcp.Tool{Name: "rompe"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 		panic("SECRETO")
 	})
-	srv := httptest.NewServer(env.handler("x", testKey, proxyRequired))
+	srv := httptest.NewServer(env.handler(testDoor(proxyRequired, testKey, closedURL())))
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/rompe")

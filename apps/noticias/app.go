@@ -20,7 +20,7 @@ func Spec() app.App {
 }
 
 func setup(env *app.Env) error {
-	svc := newService(env, newFetcher(), assistantSummarizer(env.Config("ASSISTANT_URL", "http://127.0.0.1:8103"), env.SignInternal))
+	svc := newService(env, newFetcher(), assistantSummarizer(env.Config("ASSISTANT_URL", "http://127.0.0.1:8103"), env.SignTo("asistente")))
 	env.Go("feeds y digests", svc.run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)

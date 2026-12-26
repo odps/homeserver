@@ -40,7 +40,7 @@ func TestGoRestartsAfterPanic(t *testing.T) {
 	env := &Env{tasks: ts}
 	health := func() (int, string) {
 		rec := httptest.NewRecorder()
-		health("x", func(context.Context) error { return nil }, ts.ok, time.Now, ts.log)(rec, httptest.NewRequest("GET", "/health", nil))
+		health("x", func(context.Context) error { return nil }, ts.ok, nil, time.Now, ts.log)(rec, httptest.NewRequest("GET", "/health", nil))
 		return rec.Code, rec.Body.String()
 	}
 	if code, body := health(); code != http.StatusOK {
