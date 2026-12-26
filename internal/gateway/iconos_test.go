@@ -40,7 +40,7 @@ func TestIconosDeLasApps(t *testing.T) {
 		}
 	}
 	for name := range iconos {
-		if _, ok := apps[name]; !ok {
+		if _, ok := apps[name]; !ok && !slices.Contains(cat.retiradas, name) { // una retirada puede volver
 			t.Errorf("iconos tiene una app que no existe: %s", name)
 		}
 	}

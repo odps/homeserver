@@ -1,6 +1,6 @@
 # Las apps que van juntas
 
-Agenda, Cartera, Casa, Coche, Compra, Entreno, Gastos, Hábitos, Leer, Noticias, Papeles, Series y Hola comparten un proceso, la unidad `suite`, para gastar menos memoria. Lo dice `units`, en `deploy/apps.json`. Libros, el asistente y Dossier van cada una en el suyo. Por qué se hace así, en el [ADR 3](adr/003-varias-apps-en-un-proceso.md).
+Agenda, Cartera, Casa, Coche, Compra, Entreno, Gastos, Hábitos, Leer, Noticias, Papeles y Series comparten un proceso, la unidad `suite`, para gastar menos memoria. Lo dice `units`, en `deploy/apps.json`. Libros, el asistente y Dossier van cada una en el suyo. Por qué se hace así, en el [ADR 3](adr/003-varias-apps-en-un-proceso.md).
 
 Ese proceso está en el servicio de la primera de la lista, **`agenda`**. Los de las demás existen, pero están apagados con un fichero `down` que dice `homeserver-updater`: no lo borres.
 
@@ -27,7 +27,7 @@ Para separarlas todas, quita `units` entero. Para volver a meter una, ponla al f
 
 ## Retirar una
 
-Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece de Administración, del inicio y del asistente. **No se borra nada:** su base de datos, sus ficheros su servicio (parado) y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Por ejemplo, para `hola`:
+Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece de Administración, del inicio y del asistente. **No se borra nada:** su base de datos, sus ficheros su servicio (parado) y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Así está `hola`, la de prueba, desde diciembre de 2026:
 
 ```json
 { "name": "hola", "port": 8101, "title": "Hola", "hidden": true, "retired": true }

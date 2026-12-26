@@ -44,9 +44,9 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 2. Escribirla, con las normas de [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 3. Push a `main` y publicar el borrador de Release. El updater crea su rol, su schema y su servicio runit.
 
-Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores (`hola`, la de prueba). `"retired": true` retira una app: deja de correr, de comprobarse y de existir para la pasarela, pero se queda en la lista y no se borra nada suyo. `memory_mb` es el límite blando de memoria de Go (`GOMEMLIMIT`) de una app que va sola.
+Cada app recibe `DATA_DIR` (`~/srv/data/<app>`) para sus ficheros. En `apps.json`, `max_upload_mb` es lo que admite en una subida (con más de 32 MB, la pasarela le da además plazos largos; el resto de peticiones se queda en 1 MB, y las rutas que suben ficheros se apuntan en `uploads`, en `internal/gateway/server.go`), y `"hidden": true` marca una app que se despliega pero no se enseña en los lanzadores. `"retired": true` retira una app: deja de correr, de comprobarse y de existir para la pasarela, pero se queda en la lista y no se borra nada suyo. Así está `hola`, la de prueba. `memory_mb` es el límite blando de memoria de Go (`GOMEMLIMIT`) de una app que va sola.
 
-Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`hola_saludar`).
+Cada app escucha solo en `127.0.0.1` y expone sus tools en `/mcp` (MCP streamable HTTP, sin sesión); desde fuera del móvil se llega por la pasarela, en `/<app>/mcp`, y prefija sus nombres con el de la app (`gastos_…`).
 
 Las que piden algo a un servicio de fuera se presentan todas igual, con `version.UserAgent`: un cliente automático personal, sin decir de quién ni hacerse pasar por un navegador (de momento, salvo las series de cómic de Libros).
 

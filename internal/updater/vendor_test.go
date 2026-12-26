@@ -158,7 +158,7 @@ func TestRepoManifest(t *testing.T) {
 	}
 	var node int
 	for _, a := range m.Apps {
-		// hola es la app de prueba: se despliega, pero no se enseña.
+		// hola es la app de prueba: aunque volviera, no se enseña.
 		if a.Hidden != (a.Name == "hola") {
 			t.Errorf("%s: hidden %v", a.Name, a.Hidden)
 		}
