@@ -135,11 +135,17 @@ func (c *catalog) fetchISBN(ctx context.Context, isbn string) (isbnInfo, error) 
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		olErr = c.getJSON(ctx, c.urls.OpenLibrary+"/api/books?"+url.Values{"bibkeys": {"ISBN:" + isbn}, "format": {"json"}, "jscmd": {"data"}}.Encode(), &ol)
+		olErr = errUpstream
+		app.Safe(c.log, "ISBN en Open Library", func() {
+			olErr = c.getJSON(ctx, c.urls.OpenLibrary+"/api/books?"+url.Values{"bibkeys": {"ISBN:" + isbn}, "format": {"json"}, "jscmd": {"data"}}.Encode(), &ol)
+		})
 	}()
 	go func() {
 		defer wg.Done()
-		gbErr = c.getJSON(ctx, c.urls.GoogleBooks+"/books/v1/volumes?"+url.Values{"q": {"isbn:" + isbn}}.Encode(), &gb)
+		gbErr = errUpstream
+		app.Safe(c.log, "ISBN en Google Books", func() {
+			gbErr = c.getJSON(ctx, c.urls.GoogleBooks+"/books/v1/volumes?"+url.Values{"q": {"isbn:" + isbn}}.Encode(), &gb)
+		})
 	}()
 	wg.Wait()
 	if b, ok := ol["ISBN:"+isbn]; ok {

@@ -128,3 +128,27 @@ func TestTransitTools(t *testing.T) {
 		t.Fatalf("cerca con línea: %s", out)
 	}
 }
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Si leer lo que contesta la EMT de una parada entra en pánico, esa parada sale sin
+// llegadas. Sin app.Safe, este test no falla, se cae entero.
+func TestTransitPanicIsAFailedStop(t *testing.T) {
+	a, _, _ := newTestAgent(t)
+	fakeTransit(t)
+	transitClient.HTTP = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/QR.php" && r.URL.Query().Get("p") == "2219" {
+			panic("una página rara")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	out, err := transitArrivals(t.Context(), a.log, transit.Bus, "Plaça de l'Ajuntament", "")
+	if err != nil || !strings.Contains(out, "Benimaclet") || !strings.Contains(out, "No se han podido consultar") {
+		t.Errorf("%s %v", out, err)
+	}
+	if _, err := transitArrivals(t.Context(), a.log, transit.Bus, "2219", ""); err == nil {
+		t.Error("la única parada falla y no lo dice")
+	}
+}

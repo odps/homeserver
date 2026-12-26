@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
+	"homeserver/platform/app"
 	"homeserver/platform/dbtest"
 )
 
@@ -122,7 +124,7 @@ func testCatalog(srv *httptest.Server) *catalog {
 	u, _ := url.Parse(srv.URL)
 	urls := catalogURLs{Gutenberg: srv.URL, Wikisource: srv.URL + "/%s", WSExport: srv.URL, Archive: srv.URL,
 		OpenLibrary: srv.URL, GoogleBooks: srv.URL, Covers: srv.URL, OpenStax: srv.URL}
-	return newCatalog(urls, []string{u.Hostname()}, true)
+	return newCatalog(urls, []string{u.Hostname()}, true, slog.New(slog.DiscardHandler))
 }
 
 func TestCatalogSearch(t *testing.T) {
@@ -181,7 +183,7 @@ func TestCatalogSafety(t *testing.T) {
 	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer tlsSrv.Close()
 	tu, _ := url.Parse(tlsSrv.URL)
-	if _, err := newCatalog(catalogURLs{}, []string{tu.Hostname()}, true).get(ctx, tlsSrv.URL+"/x"); !errors.Is(err, errBlocked) || !errors.Is(err, errUpstream) {
+	if _, err := newCatalog(catalogURLs{}, []string{tu.Hostname()}, true, slog.New(slog.DiscardHandler)).get(ctx, tlsSrv.URL+"/x"); !errors.Is(err, errBlocked) || !errors.Is(err, errUpstream) {
 		t.Errorf("certificado ajeno: %v", err)
 	}
 	if _, err := c.get(ctx, "https://intranet.example/x"); err == nil {
@@ -193,7 +195,7 @@ func TestCatalogSafety(t *testing.T) {
 	// Sin el permiso de los tests, ni siquiera un dominio permitido puede
 	// resolver a una dirección local.
 	u, _ := url.Parse(srv.URL)
-	strict := newCatalog(catalogURLs{Gutenberg: srv.URL}, []string{u.Hostname()}, false)
+	strict := newCatalog(catalogURLs{Gutenberg: srv.URL}, []string{u.Hostname()}, false, slog.New(slog.DiscardHandler))
 	if _, err := strict.get(ctx, srv.URL+"/ebooks/2000.opds"); err == nil {
 		t.Error("el cliente estricto acepta HTTP o una dirección local")
 	}
@@ -292,4 +294,50 @@ func TestOpenStax(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated || out.Book.Format != "pdf" || out.Book.Title != "Cálculo volumen 1" || out.Book.Source == nil || *out.Book.Source != "openstax:578" {
 		t.Fatalf("importar: %d %+v", resp.StatusCode, out.Book)
 	}
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Si leer lo que contesta una fuente entra en pánico, esa falla y las demás se muestran.
+// Sin app.Safe, este test no falla, se cae entero.
+func TestSourcePanicIsAFailedSource(t *testing.T) {
+	ctx := t.Context()
+	broken := func(prefix string) *catalog {
+		c := testCatalog(fakeSources(t, nil))
+		real := c.client.Transport
+		c.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.Path, prefix) {
+				panic("una respuesta rara")
+			}
+			return real.RoundTrip(r)
+		})
+		return c
+	}
+	if p, err := broken("/advancedsearch.php").searchAll(ctx, "quijote", "es", 1); err != nil || !slices.Contains(p.Failed, "archive") || slices.Contains(p.Failed, "gutenberg") || len(p.Items) == 0 {
+		t.Errorf("en todas las fuentes: %v %v", p.Failed, err)
+	}
+	if _, err := broken("/").searchAll(ctx, "quijote", "es", 1); !errors.Is(err, errUpstream) {
+		t.Errorf("con todas rotas: %v", err)
+	}
+	if info, err := broken("/books/v1/").fetchISBN(ctx, "9780306406157"); err != nil || info.Title != "Polymer Chemistry" {
+		t.Errorf("ISBN con Google roto: %+v %v", info, err)
+	}
+	if info, err := broken("/api/books").fetchISBN(ctx, "9780306406157"); err != nil || info.Title == "" {
+		t.Errorf("ISBN con Open Library roto: %+v %v", info, err)
+	}
+	if _, err := broken("/").searchMeta(ctx, "Un título", ""); !errors.Is(err, errUpstream) {
+		t.Errorf("datos con las dos rotas: %v", err)
+	}
+	sv := &seriesService{log: slog.New(slog.DiscardHandler), sources: map[string]comicSource{"asura": brokenSource{}, "flame": brokenSource{}}}
+	if _, err := sv.search(ctx, app.Identity{User: "ana"}, "todas", seriesQuery{Q: "x"}); !errors.Is(err, errUpstream) {
+		t.Errorf("series con las dos rotas: %v", err)
+	}
+}
+
+type brokenSource struct{ comicSource }
+
+func (brokenSource) search(context.Context, seriesQuery) ([]seriesItem, bool, error) {
+	panic("una página rara")
 }

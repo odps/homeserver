@@ -174,9 +174,15 @@ var notInApps = map[string]map[string]string{
 	"context": {"Background": "env.Go o env.Once, o context.WithoutCancel", "TODO": "env.Go o env.Once"},
 	"net/http": {"Handle": "env.Mux", "HandleFunc": "env.Mux", "DefaultServeMux": "env.Mux",
 		"Get": outbound, "Head": outbound, "Post": outbound, "PostForm": outbound, "DefaultClient": outbound},
-	"os/signal":               {"*": "el contexto de env.Go"},
-	"flag":                    {"*": "env.Config"},
-	"homeserver/platform/app": {"Run": "Spec, que ejecuta hs"},
+	"os/signal":                  {"*": "el contexto de env.Go"},
+	"flag":                       {"*": "env.Config"},
+	"expvar":                     {"*": "env.Mux"},
+	"runtime/debug":              {"*": "GOMEMLIMIT, en deploy/apps.json"},
+	"log":                        {"*": "env.Log"},
+	"log/slog":                   {"Debug": "env.Log", "Info": "env.Log", "Warn": "env.Log", "Error": "env.Log", "Default": "env.Log", "SetDefault": "env.Log"},
+	"time":                       {"AfterFunc": "env.Go, o un time.Timer"}, // ejecuta la función en otra goroutine
+	"golang.org/x/sync/errgroup": {"*": "go con app.Safe"},
+	"homeserver/platform/app":    {"Run": "Spec, que ejecuta hs"},
 }
 
 // breaks dice qué normas incumple un fichero.
@@ -247,6 +253,9 @@ func breaks(t *testing.T, path string, src []byte, isApp bool) (out []string) {
 	}
 	if isApp {
 		ast.Inspect(f, func(n ast.Node) bool {
+			if starts(n, used) {
+				bad(n, "una goroutine en la que un pánico se lleva a todas las apps: env.Go, env.Once o, dentro, app.Safe")
+			}
 			pkg, name := used(n)
 			instead, ok := notInApps[pkg][name]
 			if !ok {
@@ -261,6 +270,39 @@ func breaks(t *testing.T, path string, src []byte, isApp bool) (out []string) {
 	return out
 }
 
+// starts dice si n arranca una goroutine sin red: ni app.Safe dentro, ni env.Go o
+// env.Once, que ya la llevan. El Go de un sync.WaitGroup se conoce por tener un solo
+// argumento. No ve las que arranque una biblioteca.
+func starts(n ast.Node, used func(ast.Node) (pkg, name string)) bool {
+	var fn ast.Expr
+	switch n := n.(type) {
+	case *ast.GoStmt:
+		fn = n.Call.Fun
+	case *ast.CallExpr:
+		if sel, ok := n.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Go" || len(n.Args) != 1 {
+			return false
+		}
+		fn = n.Args[0]
+	default:
+		return false
+	}
+	safe := false
+	if lit, ok := fn.(*ast.FuncLit); ok {
+		for _, s := range lit.Body.List { // en la propia función, no en otra que defina
+			ast.Inspect(s, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					if pkg, name := used(c.Fun); pkg == "homeserver/platform/app" && name == "Safe" {
+						safe = true
+					}
+				}
+				_, inner := n.(*ast.FuncLit)
+				return !inner
+			})
+		}
+	}
+	return !safe
+}
+
 func TestBreaks(t *testing.T) {
 	const head = "package x\n\nimport (\n\t\"context\"\n\th \"html/template\"\n\t\"os\"\n\t\"sync\"\n\t\"time\"\n\n\t\"homeserver/platform/app\"\n)\n\n"
 	for code, want := range map[string]int{
@@ -270,15 +312,24 @@ func TestBreaks(t *testing.T) {
 		`var l = func() any { l, _ := time.LoadLocation("x"); return l }`:                   0,
 		`var ( a = 1; b, _ = os.ReadFile("x") )`:                                            1,
 		`var m = map[string]any{"a": h.Must(nil, nil)}`:                                     1,
-		`var x = func() int { go f(); return 1 }()`:                                         1,
+		`var x = func() int { go f(); return 1 }()`:                                         2,
 		`func init() {}`:     1,
 		`func (s) init() {}`: 0,
-		`func f() { os.ReadFile("x"); h.Must(nil, nil) }`:                   0,
-		`func f() { os.Getenv("X") }`:                                       1,
-		`func f() { go g(context.Background()) }`:                           1,
-		`func f(ctx context.Context) { g(context.WithoutCancel(ctx)) }`:     0,
-		`func f() { w.Get("/", h); g := c.Get }`:                            0,
-		`func f() { conf := os.Getenv; app.Run(a); app.User(r); _ = conf }`: 2,
+		`func f() { os.ReadFile("x"); h.Must(nil, nil) }`:                                                 0,
+		`func f() { os.Getenv("X") }`:                                                                     1,
+		`func f() { go g(context.Background()) }`:                                                         2,
+		`func f(ctx context.Context) { g(context.WithoutCancel(ctx)) }`:                                   0,
+		`func f() { w.Get("/", h); g := c.Get }`:                                                          0,
+		`func f() { conf := os.Getenv; app.Run(a); app.User(r); _ = conf }`:                               2,
+		`func f() { go func() { defer wg.Done(); g() }() }`:                                               1,
+		`func f() { go g() }`:                                                                             1,
+		`func f() { go func() { x := func() { app.Safe(l, "g", g) }; g(x) }() }`:                          1,
+		`func f() { go func() { defer wg.Done(); err = bad; app.Safe(l, "g", func() { err = g() }) }() }`: 0,
+		`func f() { go func() { if !app.Safe(l, "g", g) { bad() } }() }`:                                  0,
+		`func f() { wg.Go(func() { g() }) }`:                                                              1,
+		`func f() { wg.Go(func() { app.Safe(l, "g", g) }) }`:                                              0,
+		`func f() { env.Go("tareas", s.run); s.Go("x", func() { g() }) }`:                                 0,
+		`func f() { time.AfterFunc(time.Second, g) }`:                                                     1,
 	} {
 		if got := breaks(t, "x.go", []byte(head+code), true); len(got) != want {
 			t.Errorf("%s: %q, quiero %d", code, got, want)

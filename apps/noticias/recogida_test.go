@@ -760,3 +760,45 @@ func TestFeedStateOldVersion(t *testing.T) {
 		t.Fatalf("tras volver a esta: %+v", f)
 	}
 }
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Un feed que hace entrar en pánico al lector cuenta como fallido, y los demás se leen:
+// los de otros medios, que van en goroutines, y los de Reddit. Sin app.Safe, este test no
+// falla, se cae entero, y en el móvil se llevaría a todas las apps del proceso.
+func TestPanickingFeedIsAFailedFeed(t *testing.T) {
+	ctx := t.Context()
+	start := time.Date(2026, 11, 4, 8, 0, 0, 0, time.UTC)
+	h, sim := newSimulation(t, start)
+	for _, p := range []string{"/a", "/b", "/c", "/hn", "/reddit/r/golang/top/.rss"} {
+		sim.handle(p, func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, rss("Medio", entryAt("Noticia de "+p, "https://a.example"+p, "", start)))
+		})
+	}
+	urls, err := h.svc.store.feedURLs(ctx)
+	if err != nil || len(urls) != 5 {
+		t.Fatalf("feeds: %v %v", urls, err)
+	}
+	real := h.svc.fetch.http.Transport
+	for _, bad := range []string{"/b", "/reddit/r/golang/top/.rss"} {
+		h.svc.fetch.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == bad {
+				panic("un feed raro")
+			}
+			return real.RoundTrip(r)
+		})
+		h.svc.collect(ctx, readAll)
+		states, err := h.svc.store.feedStates(ctx, urls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range urls {
+			if failed := strings.Contains(u, bad); failed != (states[u].Error != "") {
+				t.Errorf("con %s roto, %s: %q", bad, u, states[u].Error)
+			}
+		}
+		sim.advance(collectEvery)
+	}
+}

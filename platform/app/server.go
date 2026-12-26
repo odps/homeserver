@@ -127,6 +127,26 @@ func recoverMCP(log *slog.Logger) mcp.Middleware {
 	}
 }
 
+// Safe ejecuta fn y dice si ha acabado bien. Si entra en pánico, lo registra como los
+// demás y devuelve false: es para lo que se hace en otra goroutine, donde un pánico se
+// lleva el proceso entero, con todas las apps que tenga.
+//
+//	go func() {
+//		defer wg.Done()
+//		if !app.Safe(log, "leer un feed", func() { … }) {
+//			// lo que haya que apuntar como fallido
+//		}
+//	}()
+func Safe(log *slog.Logger, name string, fn func()) (ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			logPanic(log, "pánico en una tarea", v, "tarea", name)
+		}
+	}()
+	fn()
+	return true
+}
+
 // logPanic registra dónde ha sido el pánico, sin datos de la petición: el
 // valor puede llevarlos (un error de la base, un panic(fmt.Sprintf(…))), así
 // que solo sale su tipo, salvo en los fallos del propio Go (índice fuera de

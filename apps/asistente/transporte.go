@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
+	"homeserver/platform/app"
 	"homeserver/platform/transit"
 )
 
@@ -41,7 +43,7 @@ func (a *agent) transitTools() []tool {
 				if err := json.Unmarshal(raw, &in); err != nil || strings.TrimSpace(in.Parada) == "" {
 					return "", errors.New("falta la parada (número o nombre)")
 				}
-				return transitArrivals(ctx, transit.Bus, in.Parada, in.Linea)
+				return transitArrivals(ctx, a.log, transit.Bus, in.Parada, in.Linea)
 			}).open(),
 		newTool("metro_llegadas", "Próximos trenes y tranvías de Metrovalencia (FGV) en una estación de València: línea, hacia dónde y a qué hora sale (y los minutos que faltan). La estación, por su nombre («Xàtiva», «Colón», «Benimaclet»).",
 			object([]string{"estacion"}, map[string]map[string]any{
@@ -53,7 +55,7 @@ func (a *agent) transitTools() []tool {
 				if err := json.Unmarshal(raw, &in); err != nil || strings.TrimSpace(in.Estacion) == "" {
 					return "", errors.New("falta la estación")
 				}
-				return transitArrivals(ctx, transit.Metro, in.Estacion, in.Linea)
+				return transitArrivals(ctx, a.log, transit.Metro, in.Estacion, in.Linea)
 			}).open(),
 		newTool("paradas_cerca", "Paradas de autobús de la EMT y estaciones de Metrovalencia (metro y tranvía) cerca de donde está ahora la persona en València: nombre, número, líneas y distancia en metros. Usa la ubicación que compartió en Telegram. Para ver cuándo pasan, después bus_llegadas (con el número) o metro_llegadas.",
 			object(nil, map[string]map[string]any{
@@ -82,7 +84,7 @@ type stopOut struct {
 	Note     string            `json:"nota,omitempty"`
 }
 
-func transitArrivals(ctx context.Context, n transit.Network, query, line string) (string, error) {
+func transitArrivals(ctx context.Context, log *slog.Logger, n transit.Network, query, line string) (string, error) {
 	query, line = strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(line))
 	what := "la parada"
 	if n == transit.Metro {
@@ -122,7 +124,9 @@ func transitArrivals(ctx context.Context, n transit.Network, query, line string)
 		go func() {
 			defer wg.Done()
 			o := stopOut{Stop: s, Arrivals: []transit.Arrival{}}
-			b, err := transitClient.Arrivals(ctx, n, s.ID)
+			var b transit.Board
+			err := errors.New("algo ha fallado al consultar las llegadas")
+			app.Safe(log, "llegadas", func() { b, err = transitClient.Arrivals(ctx, n, s.ID) })
 			switch {
 			case errors.Is(err, transit.ErrUnknownStop):
 				o.Note = "La EMT no conoce esta parada."

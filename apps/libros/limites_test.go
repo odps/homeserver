@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"image"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,7 +97,7 @@ func TestImageBombs(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	dir := t.TempDir()
-	cc, _ := newCoverCache(dir, newCatalog(catalogURLs{}, []string{u.Hostname()}, true))
+	cc, _ := newCoverCache(dir, newCatalog(catalogURLs{}, []string{u.Hostname()}, true, slog.New(slog.DiscardHandler)))
 	rec := httptest.NewRecorder()
 	cc.serve(rec, httptest.NewRequest("GET", "/", nil), srv.URL+"/c.png")
 	if files, _ := os.ReadDir(dir); rec.Code != http.StatusNotFound || len(files) != 0 {

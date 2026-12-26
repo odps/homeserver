@@ -190,19 +190,25 @@ func (c *catalog) searchMeta(ctx context.Context, title, author string) ([]metaC
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		q := url.Values{"title": {title}, "limit": {"5"}, "fields": {"title,subtitle,author_name,first_publish_year,isbn,cover_i,subject,language,publisher"}}
-		if author != "" {
-			q.Set("author", author)
-		}
-		olErr = c.getJSON(ctx, c.urls.OpenLibrary+"/search.json?"+q.Encode(), &ol)
+		olErr = errUpstream
+		app.Safe(c.log, "buscar en Open Library", func() {
+			q := url.Values{"title": {title}, "limit": {"5"}, "fields": {"title,subtitle,author_name,first_publish_year,isbn,cover_i,subject,language,publisher"}}
+			if author != "" {
+				q.Set("author", author)
+			}
+			olErr = c.getJSON(ctx, c.urls.OpenLibrary+"/search.json?"+q.Encode(), &ol)
+		})
 	}()
 	go func() {
 		defer wg.Done()
-		q := `intitle:"` + strings.ReplaceAll(title, `"`, "") + `"`
-		if author != "" {
-			q += ` inauthor:"` + strings.ReplaceAll(author, `"`, "") + `"`
-		}
-		gbErr = c.getJSON(ctx, c.urls.GoogleBooks+"/books/v1/volumes?"+url.Values{"q": {q}, "maxResults": {"5"}}.Encode(), &gb)
+		gbErr = errUpstream
+		app.Safe(c.log, "buscar en Google Books", func() {
+			q := `intitle:"` + strings.ReplaceAll(title, `"`, "") + `"`
+			if author != "" {
+				q += ` inauthor:"` + strings.ReplaceAll(author, `"`, "") + `"`
+			}
+			gbErr = c.getJSON(ctx, c.urls.GoogleBooks+"/books/v1/volumes?"+url.Values{"q": {q}, "maxResults": {"5"}}.Encode(), &gb)
+		})
 	}()
 	wg.Wait()
 	if olErr != nil && gbErr != nil {

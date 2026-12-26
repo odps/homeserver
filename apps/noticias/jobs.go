@@ -92,7 +92,7 @@ func (s *service) collect(ctx context.Context, w which) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			s.collectOne(ctx, u, w)
+			app.Safe(s.log, "recoger un feed", func() { s.collectOne(ctx, u, w) })
 		}()
 	}
 	wg.Wait()
@@ -137,6 +137,10 @@ func feedLabel(u string) string {
 	return "elegido por alguien"
 }
 
+// errBroken es que leer un feed ha entrado en pánico: lo que trae lo escribe cualquiera.
+// Cuenta como uno que falla, y se siguen leyendo los demás.
+var errBroken = errors.New("el feed trae algo que no se sabe leer")
+
 // collectOne lee un feed si le toca y dice si ha preguntado al servidor.
 func (s *service) collectOne(ctx context.Context, u string, w which) bool {
 	st, now := s.store.feedState(ctx, u), s.now()
@@ -156,7 +160,9 @@ func (s *service) collectOne(ctx context.Context, u string, w which) bool {
 	}
 	fctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	f, err := s.fetch.fetchIfChanged(fctx, u, etag, modified)
+	var f reading
+	err := errBroken
+	app.Safe(s.log, "leer un feed", func() { f, err = s.fetch.fetchIfChanged(fctx, u, etag, modified) })
 	if err != nil && ctx.Err() != nil {
 		return true // se ha ido quien lo pidió: del feed no dice nada
 	}

@@ -33,7 +33,7 @@ func setup(env *app.Env) error {
 	}
 	// Comprueba cada 30 minutos los capítulos nuevos de las series seguidas.
 	env.Go("series", func(ctx context.Context) { series.watch(ctx, 30*time.Minute) })
-	a := &api{store: store{env.DB}, files: f, log: env.Log, catalog: newCatalog(defaultCatalogURLs, catalogHosts, false), series: series,
+	a := &api{store: store{env.DB}, files: f, log: env.Log, catalog: newCatalog(defaultCatalogURLs, catalogHosts, false, env.Log), series: series,
 		metaQueue: make(chan metaJob, 1024)}
 	// Busca en internet los datos que les falten a los libros.
 	env.Go("datos de los libros", a.metaWorker)

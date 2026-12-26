@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"homeserver/platform/app"
 	"homeserver/platform/netguard"
 	"homeserver/platform/version"
 )
@@ -83,6 +85,7 @@ type catalog struct {
 	hosts        []string
 	allowPrivate bool // solo en los tests: servidores locales por HTTP
 	userAgent    string
+	log          *slog.Logger
 
 	mu        sync.Mutex
 	cache     map[string]cacheEntry
@@ -101,8 +104,8 @@ type cacheEntry struct {
 // usan version.UserAgent.
 const comicUserAgent = "homeserver-libros/1.0 (biblioteca personal; +https://github.com/odps/homeserver)"
 
-func newCatalog(urls catalogURLs, hosts []string, allowPrivate bool) *catalog {
-	c := &catalog{urls: urls, hosts: hosts, allowPrivate: allowPrivate, userAgent: version.UserAgent, cache: map[string]cacheEntry{}, isbns: map[string]isbnEntry{}}
+func newCatalog(urls catalogURLs, hosts []string, allowPrivate bool, log *slog.Logger) *catalog {
+	c := &catalog{urls: urls, hosts: hosts, allowPrivate: allowPrivate, log: log, userAgent: version.UserAgent, cache: map[string]cacheEntry{}, isbns: map[string]isbnEntry{}}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	if !allowPrivate {
 		// Defensa extra: aunque un dominio permitido resolviera a una dirección
@@ -274,7 +277,8 @@ func (c *catalog) searchAll(ctx context.Context, q, lang string, page int) (cata
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pages[i], errs[i] = c.search(ctx, n, q, lang, page)
+			errs[i] = errUpstream
+			app.Safe(c.log, "buscar en un catálogo", func() { pages[i], errs[i] = c.search(ctx, n, q, lang, page) })
 		}()
 	}
 	wg.Wait()

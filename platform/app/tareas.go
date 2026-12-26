@@ -50,13 +50,7 @@ func (t *tasks) start(run func()) {
 
 // once ejecuta fn y dice si ha acabado sin pánico.
 func (t *tasks) once(name string, fn func(context.Context)) (ok bool) {
-	defer func() {
-		if v := recover(); v != nil {
-			logPanic(t.log, "pánico en una tarea", v, "tarea", name)
-		}
-	}()
-	fn(t.ctx)
-	return true
+	return Safe(t.log, name, func() { fn(t.ctx) })
 }
 
 // keep ejecuta fn hasta que vuelva por su pie: si entra en pánico, otra vez.

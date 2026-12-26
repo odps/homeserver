@@ -435,7 +435,7 @@ type seriesService struct {
 }
 
 func newSeriesService(db *pgxpool.Pool, dir string, urls seriesURLs, hosts []string, allowPrivate bool, log *slog.Logger) (*seriesService, error) {
-	c := newCatalog(catalogURLs{}, hosts, allowPrivate)
+	c := newCatalog(catalogURLs{}, hosts, allowPrivate, log)
 	c.userAgent = comicUserAgent
 	covers, err := newCoverCache(filepath.Join(dir, "series-covers"), c)
 	if err != nil {
@@ -477,7 +477,8 @@ func (sv *seriesService) search(ctx context.Context, who app.Identity, source st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			lists[i], mores[i], errs[i] = sv.sources[n].search(ctx, sq)
+			errs[i] = errUpstream
+			app.Safe(sv.log, "buscar series", func() { lists[i], mores[i], errs[i] = sv.sources[n].search(ctx, sq) })
 		}()
 	}
 	wg.Wait()
