@@ -85,12 +85,15 @@ func ponHS(t *testing.T, u *updater, tag string, units map[string]string) {
 	escribe(t, u.path("releases", tag, builds.FileName), buildsJSON(t, units))
 }
 
-// toca cambia un fichero después de que arrancara todo. Espera un poco: la hora de un fichero
-// avanza a saltos de hasta 10 ms.
+// toca cambia un fichero después de que arrancara todo. Se le pone la hora: la de los
+// ficheros avanza a saltos de hasta 10 ms, y el reloj de una máquina virtual, hacia atrás.
 func toca(t *testing.T, path string) {
 	t.Helper()
-	time.Sleep(20 * time.Millisecond)
 	escribe(t, path, "GATEWAY_PASSWORD_HASH=otra\n")
+	luego := time.Now().Add(time.Second)
+	if err := os.Chtimes(path, luego, luego); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const todo = "force-stop gateway|force-restart aa bb|restart netwatch|start gateway"

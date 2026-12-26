@@ -46,6 +46,28 @@ func dirLibre(t *testing.T) (string, int) {
 
 var puertosDados sync.Map
 
+// registro guarda lo que dice un updater, y lo enseña si el test falla.
+func registro(t *testing.T) *slog.Logger {
+	var mu sync.Mutex
+	var b bytes.Buffer
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if t.Failed() {
+			t.Logf("registro:\n%s", &b)
+		}
+	})
+	return slog.New(slog.NewTextHandler(escritor(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return b.Write(p)
+	}), nil))
+}
+
+type escritor func([]byte) (int, error)
+
+func (f escritor) Write(p []byte) (int, error) { return f(p) }
+
 // servidorFalso deja un servidor con la versión v1 en marcha: la pasarela, dos
 // apps (una con su propio puerto en la pasarela) y dos servicios sin HTTP.
 func servidorFalso(t *testing.T) (*updater, *runitFalso, manifest) {
@@ -55,8 +77,7 @@ func servidorFalso(t *testing.T) (*updater, *runitFalso, manifest) {
 	sitio, _ := dirLibre(t)
 	aAddr, aPort := dirLibre(t)
 	bAddr, bPort := dirLibre(t)
-	u := newUpdater(config{SrvDir: filepath.Join(dir, "srv"), SvDir: filepath.Join(dir, "sv"), Prefix: "/pfx", GatewayAddr: pasarela},
-		slog.New(slog.DiscardHandler))
+	u := newUpdater(config{SrvDir: filepath.Join(dir, "srv"), SvDir: filepath.Join(dir, "sv"), Prefix: "/pfx", GatewayAddr: pasarela}, registro(t))
 	u.claves = nil // lo que lleve este binario no cuenta: cada test pone las suyas
 	u.waits = waits{app: time.Second, node: time.Second, gateway: time.Second,
 		service: time.Second, steady: 5 * time.Second, poll: 10 * time.Millisecond}

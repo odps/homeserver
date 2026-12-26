@@ -229,6 +229,17 @@ func (f *runitFalso) arranca(name string) {
 			apps = append(apps, app)
 		}
 	}
+	// Arranca después de que se escribiera lo que lee, diga lo que diga el reloj: el de una
+	// máquina virtual, como la de Docker, se corrige hacia atrás de golpe.
+	lee := []string{run, f.u.proxyKeyPath()}
+	for _, a := range apps {
+		lee = append(lee, f.u.path("env", a+".env"))
+	}
+	for _, l := range lee {
+		if info, err := os.Stat(l); err == nil && info.ModTime().After(p.hora) {
+			p.hora = info.ModTime()
+		}
+	}
 	p.ruta = f.u.path("releases", p.tag, "bin", bin)
 	if exe, err := os.Open(p.ruta); err == nil {
 		p.info, _ = exe.Stat()

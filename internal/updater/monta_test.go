@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,11 +38,10 @@ func nuevoMovil(t *testing.T) *movil {
 	}
 	dir := t.TempDir()
 	pasarela, _ := dirLibre(t)
-	u := newUpdater(config{SrvDir: filepath.Join(dir, "srv"), SvDir: filepath.Join(dir, "sv"), Prefix: "/pfx", GatewayAddr: pasarela},
-		slog.New(slog.DiscardHandler))
+	u := newUpdater(config{SrvDir: filepath.Join(dir, "srv"), SvDir: filepath.Join(dir, "sv"), Prefix: "/pfx", GatewayAddr: pasarela}, registro(t))
 	u.claves = nil
-	u.waits = waits{app: 150 * time.Millisecond, node: time.Second, gateway: time.Second,
-		service: 150 * time.Millisecond, steady: 5 * time.Second, poll: 5 * time.Millisecond, base: 50 * time.Millisecond}
+	u.waits = waits{app: 300 * time.Millisecond, node: time.Second, gateway: time.Second,
+		service: 300 * time.Millisecond, steady: 5 * time.Second, poll: 5 * time.Millisecond, base: 50 * time.Millisecond}
 	m := &movil{t: t, u: u, f: nuevoRunit(t, u), gh: &ghFalso{}, puertos: map[string]int{}}
 	m.f.sonHS()
 	m.f.puertos = map[string][]string{gatewayService: {pasarela}}
