@@ -47,11 +47,7 @@ func TestGoServiceProxyKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, _ := proxykey.Load(u.proxyKeyPath())
-	if _, err := u.writeService(appSpec{Name: "hola", Port: 8101}); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(dir, "sv", "hola", "run"))
-	run := string(b)
+	run := u.suelto(appSpec{Name: "hola", Port: 8101})
 	want := `export HS_PROXY_KEY_FILE="` + u.proxyKeyPath() + `"`
 	if !strings.Contains(run, want) || strings.Contains(run, key) {
 		t.Fatalf("script sin la ruta o con la clave:\n%s", run)

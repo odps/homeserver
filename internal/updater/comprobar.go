@@ -41,7 +41,7 @@ const (
 	plazoPrograma  = 20 * time.Second
 )
 
-// Autotest, como único argumento, hace que un programa de hs diga su nombre y su
+// Autotest, como último argumento, hace que un programa de hs diga su nombre y su
 // versión y termine, sin leer nada ni abrir ningún puerto (cmd/hs).
 const Autotest = "--arranca"
 
@@ -140,9 +140,22 @@ func compruebaProgramas(exe string, out io.Writer) ([]string, error) {
 		}
 	}
 	for _, name := range names {
-		if err := arrancaPrograma(filepath.Join(bin, name), name+" "+tag); err != nil {
+		if err := arrancaPrograma(filepath.Join(bin, name), name+" "+tag, Autotest); err != nil {
 			return nil, fmt.Errorf("%s no arranca: %w", name, err)
 		}
+	}
+	// Las unidades, con la orden que llevará su script. Todas sus apps, también las
+	// retiradas: pueden volver.
+	for _, un := range m.Units {
+		var apps []appSpec
+		for _, name := range un.Apps {
+			apps = append(apps, m.Apps[slices.IndexFunc(m.Apps, func(a appSpec) bool { return a.Name == name })])
+		}
+		srv := filepath.Dir(filepath.Dir(dir))
+		if err := arrancaPrograma(exe, hsBin+" "+tag, append(ordenUnidad(srv, apps), Autotest)...); err != nil {
+			return nil, fmt.Errorf("la unidad %s no arranca: %w", un.Name, err)
+		}
+		names = append(names, un.Name)
 	}
 	// Sin huellas funciona igual, pero cada versión lo reiniciaría todo.
 	if _, err := builds.Read(dir); err != nil {
@@ -151,13 +164,13 @@ func compruebaProgramas(exe string, out io.Writer) ([]string, error) {
 	return names, nil
 }
 
-// arrancaPrograma ejecuta bin con Autotest: tiene que decir quiere, y nada más. Lo que
-// avise por la salida de errores no cuenta: en marcha iría al log, y no es motivo para
-// dejar el móvil sin versiones nuevas.
-func arrancaPrograma(bin, quiere string) error {
+// arrancaPrograma ejecuta bin con args, que acaban en Autotest: tiene que decir quiere, y
+// nada más. Lo que avise por la salida de errores no cuenta: en marcha iría al log, y no es
+// motivo para dejar el móvil sin versiones nuevas.
+func arrancaPrograma(bin, quiere string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), plazoPrograma)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, Autotest)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = time.Second
 	var salida, avisos bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &salida, &avisos

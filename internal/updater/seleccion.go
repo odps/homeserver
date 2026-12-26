@@ -38,7 +38,7 @@ const (
 	// reinicia con la siguiente versión, aunque no haya cambiado: entonces ya se está
 	// tocando lo demás, se comprueba y se puede volver atrás.
 	maxViejas = 2
-	// margenConfig: runit cuenta en segundos enteros lo que lleva en marcha un servicio.
+	// margenConfig: sv cuenta en segundos enteros lo que lleva en marcha un servicio.
 	margenConfig = 2 * time.Second
 )
 
@@ -112,22 +112,44 @@ func (u *updater) builds(tag string) *builds.Builds {
 
 // seleccion es lo que hay que reiniciar.
 type seleccion struct {
-	apps, otros []string // en el orden de apps.json
+	apps, otros []string // servicios, en el orden de apps.json
 	pasarela    bool
+	todas       bool              // todas las apps, estén donde estén
+	servicio    map[string]string // app → servicio en el que corre
 }
 
+// tiene dice si una app o un servicio se ha reiniciado. Una app, si se ha reiniciado el
+// servicio en el que corre.
 func (s seleccion) tiene(name string) bool {
+	if de := s.servicio[name]; de != "" {
+		return s.todas || slices.Contains(s.apps, de)
+	}
 	return name == gatewayService && s.pasarela || slices.Contains(s.apps, name) || slices.Contains(s.otros, name)
 }
 
+func servicioDe(r []servicio) map[string]string {
+	en := map[string]string{}
+	for _, s := range r {
+		if s.va {
+			for _, a := range s.apps {
+				en[a.Name] = s.name
+			}
+		}
+	}
+	return en
+}
+
 // elige decide qué hay que reiniciar para que todo quede como en la release tag, cuyo
-// manifiesto es m. Nada sigue ejecutando evita, la que se deja porque no va bien;
-// vacía, ninguna.
-func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) seleccion {
+// manifiesto es m y que se reparte como dice r. Nada sigue ejecutando evita, la que se deja
+// porque no va bien; vacía, ninguna. cambiados son los servicios de app a los que se les
+// acaba de cambiar el script.
+//
+// Se decide por servicio: una unidad se reinicia entera en cuanto cambia una de sus apps.
+func (u *updater) elige(ctx context.Context, m manifest, tag, evita string, r []servicio, cambiados []string) seleccion {
 	motivos := map[string]string{}
 	viejas := map[string][]string{} // release → lo que puede seguir ejecutándola
-	mira := func(name string, app bool, sano func(de string) error) {
-		de, err := u.alDia(ctx, name, app, tag, evita)
+	mira := func(name string, apps []appSpec, sano func(de string) error) {
+		de, err := u.alDia(ctx, name, apps, tag, evita)
 		if err == nil && de != "" && sano != nil {
 			err = sano(de)
 		}
@@ -138,26 +160,40 @@ func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) sele
 			viejas[de] = append(viejas[de], name)
 		}
 	}
-	for _, a := range m.Apps {
-		if a.Kind == kindNode {
-			motivos[a.Name] = "es de otro repositorio: se reinicia siempre"
+	for _, s := range r {
+		switch {
+		case !s.va:
+			continue
+		case s.apps[0].Kind == kindNode:
+			motivos[s.name] = "es de otro repositorio: se reinicia siempre"
+			continue
+		case slices.Contains(cambiados, s.name):
+			motivos[s.name] = "su script ha cambiado"
 			continue
 		}
-		// Una que ya estaba mal no se deja como está: se le echaría la culpa a la
-		// versión nueva.
-		mira(a.Name, true, func(de string) error {
-			h, err := getHealth(ctx, u.healthURL(a))
-			if err == nil && h.Version != de {
-				err = fmt.Errorf("responde la versión %q", h.Version)
+		mira(s.name, s.apps, func(de string) error {
+			if !u.esDeSuScript(s) {
+				return errors.New("lo que ejecuta no es lo de su script")
 			}
-			return err
+			// Una que ya estaba mal no se deja como está: se le echaría la culpa a la
+			// versión nueva.
+			for _, a := range s.apps {
+				h, err := getHealth(ctx, u.healthURL(a))
+				if err == nil && h.Version != de {
+					err = fmt.Errorf("responde la versión %q", h.Version)
+				}
+				if err != nil {
+					return deUnidad(s.name, a.Name, err)
+				}
+			}
+			return nil
 		})
 	}
 	for _, s := range m.Services {
 		switch {
 		case !u.enabled(s):
 		case s == gatewayService:
-			mira(s, false, func(de string) error {
+			mira(s, nil, func(de string) error {
 				// Lee apps.json al arrancar.
 				if !u.mismoManifiesto(de, tag) {
 					return errors.New("apps.json ha cambiado")
@@ -165,7 +201,7 @@ func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) sele
 				return u.checkGateway(ctx, m, tag, seleccion{}, 0)
 			})
 		default:
-			mira(s, false, nil)
+			mira(s, nil, nil)
 		}
 	}
 	for i, de := range masNuevas(viejas) {
@@ -178,7 +214,7 @@ func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) sele
 		}
 	}
 
-	var s seleccion
+	s := seleccion{servicio: servicioDe(r)}
 	elegido := func(name string) bool {
 		motivo, si := motivos[name]
 		if si {
@@ -186,9 +222,9 @@ func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) sele
 		}
 		return si
 	}
-	for _, a := range m.Apps {
-		if elegido(a.Name) {
-			s.apps = append(s.apps, a.Name)
+	for _, x := range r {
+		if elegido(x.name) {
+			s.apps = append(s.apps, x.name)
 		}
 	}
 	for _, name := range m.Services {
@@ -204,16 +240,25 @@ func (u *updater) elige(ctx context.Context, m manifest, tag, evita string) sele
 	return s
 }
 
+// deUnidad añade a un motivo de qué app es, si no es la que da nombre al servicio.
+func deUnidad(service, app string, err error) error {
+	if app == service {
+		return err
+	}
+	return fmt.Errorf("%s: %w", app, err)
+}
+
 // alDia dice, con un error, por qué hay que reiniciar un servicio para que quede como en
-// la release tag. Si no hace falta, da la release cuyo hs ejecuta; vacía, si no es hs.
-func (u *updater) alDia(ctx context.Context, name string, app bool, tag, evita string) (de string, err error) {
+// la release tag. Si no hace falta, da la release cuyo hs ejecuta; vacía, si no es hs. apps
+// son las que atiende; ninguna, si no es de una app.
+func (u *updater) alDia(ctx context.Context, name string, apps []appSpec, tag, evita string) (de string, err error) {
 	b, up, err := u.vivo(ctx, name)
 	if err != nil {
 		return "", err
 	}
 	defer b.Close()
 	if filepath.Base(b.ruta) != hsBin {
-		if app {
+		if apps != nil {
 			return "", errors.New("es de una versión anterior a hs")
 		}
 		return "", u.mismoBinario(b, tag)
@@ -223,12 +268,29 @@ func (u *updater) alDia(ctx context.Context, name string, app bool, tag, evita s
 		return "", errors.New("no se sabe de qué versión es")
 	case de == evita:
 		return "", errors.New("es de la versión que se deja")
-	case de != tag && !builds.Same(u.builds(de), u.builds(tag), name):
-		return "", errors.New("ha cambiado desde " + de)
 	case up < u.waits.steady:
 		return "", errors.New("acaba de arrancar")
 	}
-	return de, u.mismaConfig(name, time.Now().Add(-up))
+	names := []string{name}
+	if apps != nil {
+		names = nil
+		for _, a := range apps {
+			names = append(names, a.Name)
+		}
+	}
+	if de != tag {
+		antes, ahora := u.builds(de), u.builds(tag)
+		for _, n := range names {
+			if !builds.Same(antes, ahora, n) {
+				return "", deUnidad(name, n, errors.New("ha cambiado desde "+de))
+			}
+		}
+	}
+	arranque, ok := u.arrancado(name)
+	if !ok {
+		arranque = time.Now().Add(-up - margenConfig)
+	}
+	return de, u.mismaConfig(name, names, arranque)
 }
 
 // mismoBinario compara byte a byte un programa que no es hs con el que trae la release
@@ -251,9 +313,13 @@ func (u *updater) mismoBinario(b *binarioVivo, tag string) error {
 }
 
 // mismaConfig da un error si lo que lee un servicio al arrancar es posterior a cuando
-// arrancó: su script, su env/ y la clave de la pasarela.
-func (u *updater) mismaConfig(name string, arranque time.Time) error {
-	for _, f := range []string{filepath.Join(u.cfg.SvDir, name, "run"), u.path("env", name+".env"), u.proxyKeyPath()} {
+// arrancó: su script, el env/ de cada uno de names y la clave de la pasarela.
+func (u *updater) mismaConfig(service string, names []string, arranque time.Time) error {
+	lee := []string{filepath.Join(u.cfg.SvDir, service, "run"), u.proxyKeyPath()}
+	for _, n := range names {
+		lee = append(lee, u.path("env", n+".env"))
+	}
+	for _, f := range lee {
 		info, err := os.Stat(f)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // netwatch no tiene env/
@@ -261,7 +327,7 @@ func (u *updater) mismaConfig(name string, arranque time.Time) error {
 		if err != nil {
 			return err
 		}
-		if info.ModTime().After(arranque.Add(-margenConfig)) {
+		if info.ModTime().After(arranque) {
 			return fmt.Errorf("%s ha cambiado desde que arrancó", filepath.Base(f))
 		}
 	}

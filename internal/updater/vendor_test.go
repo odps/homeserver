@@ -246,11 +246,13 @@ func TestNodeServiceEnvFrom(t *testing.T) {
 // La pasarela se para con más margen del que tarda en acabar lo que tiene a
 // medias; las demás órdenes van con el de sv.
 func TestSvArgs(t *testing.T) {
-	for cmd, want := range map[string]string{
-		"force-stop": "-w 35 force-stop d", "restart": "restart d", "force-restart": "force-restart d", "up": "up d",
+	for orden, want := range map[string]string{
+		"force-stop sv/gateway": "-w 35 force-stop sv/gateway", "force-stop sv/gastos sv/casa": "force-stop sv/gastos sv/casa",
+		"restart d": "restart d", "force-restart d": "force-restart d", "up d": "up d",
 	} {
-		if got := strings.Join(svArgs(cmd, "d"), " "); got != want {
-			t.Errorf("sv %s: %q, quiero %q", cmd, got, want)
+		f := strings.Fields(orden)
+		if got := strings.Join(svArgs(f[0], f[1:]...), " "); got != want {
+			t.Errorf("sv %s: %q, quiero %q", orden, got, want)
 		}
 	}
 }

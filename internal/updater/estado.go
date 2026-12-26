@@ -34,6 +34,8 @@ type estado struct {
 	Suelo string `json:"suelo,omitempty"`
 	// Fallos de cada tag que no se ha podido instalar.
 	Fallos map[string]*fallo `json:"fallos,omitempty"`
+	// Grupos es cómo le ha ido a cada release con sus unidades (grupos.go).
+	Grupos map[string]*grupo `json:"grupos,omitempty"`
 }
 
 type fallo struct {
@@ -112,8 +114,12 @@ func (u *updater) anota(cambia func(*estado)) error {
 	s := u.estado()
 	cambia(&s)
 	b, err := json.MarshalIndent(s, "", "  ")
+	path := u.path("state", "updater.json")
 	if err == nil {
-		err = escribeSeguro(u.path("state", "updater.json"), b)
+		err = u.disco(path)
+	}
+	if err == nil {
+		err = escribeSeguro(path, b)
 	}
 	if err != nil {
 		u.log.Error("guardar el estado del updater", "err", err)
@@ -121,13 +127,20 @@ func (u *updater) anota(cambia func(*estado)) error {
 	return err
 }
 
-func escribeSeguro(path string, b []byte) error {
+func escribeSeguro(path string, b []byte) error { return escribeModo(path, b, 0o600) }
+
+// escribeModo deja el fichero entero, con esos permisos, y en el disco de verdad. Un run de
+// runit sin permiso de ejecución no arranca nunca.
+func escribeModo(path string, b []byte, mode os.FileMode) error {
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chmod(mode) // el umask, o un .tmp que ya estuviera
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -147,11 +160,15 @@ func renombra(from, to string) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	if d, err := os.Open(filepath.Dir(to)); err == nil {
+	sincronizaDir(filepath.Dir(to))
+	return nil
+}
+
+func sincronizaDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
 		d.Sync()
 		d.Close()
 	}
-	return nil
 }
 
 // de da los fallos de un tag, para cambiarlos.
@@ -249,7 +266,12 @@ func (u *updater) guardaDescartados(tags []string) {
 	for _, t := range tags {
 		fmt.Fprintln(&b, t)
 	}
-	if err := escribeSeguro(u.path("state", "bad"), []byte(b.String())); err != nil {
+	path := u.path("state", "bad")
+	err := u.disco(path)
+	if err == nil {
+		err = escribeSeguro(path, []byte(b.String()))
+	}
+	if err != nil {
 		u.log.Error("guardar las versiones descartadas", "err", err)
 	}
 }

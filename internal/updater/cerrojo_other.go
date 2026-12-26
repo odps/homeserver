@@ -8,3 +8,5 @@ import "math"
 func cierra(string) (suelta func(), ok bool, err error) { return func() {}, true, nil }
 
 func discoLibre(string) (int64, error) { return math.MaxInt64, nil }
+
+func sincroniza() {}

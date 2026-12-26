@@ -14,12 +14,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Reinicio de la versión activa y comprobación de que ha vuelto entera. De aquí
-// depende que el móvil se recupere solo: todo va en línea recta, sin salidas a
-// medias.
+// La pasarela, las órdenes a runit y la comprobación de que la versión activa ha vuelto
+// entera. De aquí y de monta.go depende que el móvil se recupere solo: todo va en línea
+// recta, sin salidas a medias.
 
 // gatewayService es el servicio runit de la pasarela (lo crea bootstrap.sh).
 const gatewayService = "gateway"
@@ -38,73 +39,17 @@ type waits struct {
 	service time.Duration // un servicio sin HTTP
 	steady  time.Duration // lo que lleva en marcha para no ser uno que arranca y muere
 	poll    time.Duration // entre intentos
+	base    time.Duration // lo que tarda PostgreSQL en abrir al encender el móvil
 }
 
 var defaultWaits = waits{
 	app: 45 * time.Second, node: 4 * time.Minute, gateway: time.Minute,
-	service: time.Minute, steady: 5 * time.Second, poll: time.Second,
+	service: time.Minute, steady: 5 * time.Second, poll: time.Second, base: 90 * time.Second,
 }
 
 // runCommand ejecuta sv y pg_dump; los tests ponen el suyo.
 func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
-}
-
-// restartAndCheck deja en marcha la versión tag, sin nada de evita (elige), y lo
-// comprueba.
-func (u *updater) restartAndCheck(ctx context.Context, m manifest, tag, evita string) error {
-	s, svErr := u.restart(ctx, m, tag, evita)
-	if err := u.checkAll(ctx, m, tag, s); err != nil {
-		return errors.Join(err, svErr)
-	}
-	return nil
-}
-
-// restart pone en marcha la versión tag, que es la de current y cuyo manifiesto
-// es m. Solo toca lo que hace falta (elige), y dice qué ha sido, en este orden:
-//
-//  1. Para la pasarela: deja de aceptar y espera a las peticiones en curso, con
-//     las apps y Tailscale todavía en marcha para que puedan acabar.
-//  2. Reinicia las apps, todas a la vez, y luego los demás servicios.
-//  3. Arranca la pasarela.
-//
-// Si la pasarela no cambia, no se para: mientras una app se reinicia, unos segundos,
-// solo falla esa, y lo que la app tenga a medias lo acaba ella (platform/app).
-//
-// Sin peticiones a medias el corte es de unos 2 a 4 s; con alguna larga se suman
-// los hasta 30 s que la pasarela la espera. Las apps de Go se paran ellas solas
-// en unos 6,5 s como mucho (platform/app), antes de los 7 a los que sv las mata. En
-// el peor caso, con todo colgado, son 35 + 7 + 7 s y el arranque.
-//
-// Un fallo de sv no lo detiene y no es un veredicto: sv también da error cuando
-// tiene que matar una app que no se para. Decide checkAll.
-func (u *updater) restart(ctx context.Context, m manifest, tag, evita string) (seleccion, error) {
-	// Con la pasarela parada no se sale a medias, aunque al updater le llegue TERM.
-	ctx = context.WithoutCancel(ctx)
-	var errs []error
-	sv := func(cmd string, names ...string) {
-		if err := u.sv(ctx, cmd, names...); err != nil {
-			u.log.Warn("reinicio", "err", err)
-			errs = append(errs, err)
-		}
-	}
-	s := u.elige(ctx, m, tag, evita)
-
-	// Las apps nuevas tardan unos segundos en tener supervisor: se espera aquí,
-	// con la pasarela todavía atendiendo.
-	u.waitSupervised(s.apps...)
-	if s.pasarela {
-		start := time.Now()
-		// defer: pase lo que pase después, la pasarela se vuelve a arrancar.
-		defer func() {
-			u.startGateway(ctx)
-			u.log.Info("reinicio hecho", "sin_pasarela", time.Since(start).Round(100*time.Millisecond))
-		}()
-		sv("force-stop", gatewayService)
-	}
-	sv("force-restart", s.apps...)
-	sv("restart", s.otros...)
-	return s, errors.Join(errs...)
 }
 
 func sameContent(a, b io.Reader) bool {
@@ -151,18 +96,59 @@ func (u *updater) hasGateway(m manifest) bool {
 	return slices.Contains(m.Services, gatewayService) && u.enabled(gatewayService)
 }
 
-// checkAll comprueba que la versión tag ha vuelto entera: lo reiniciado y lo que se
-// ha quedado como estaba. La pasarela va primero y corta: sin ella no entra nadie, y
-// esperar a lo demás solo retrasaría la vuelta atrás.
-func (u *updater) checkAll(ctx context.Context, m manifest, tag string, reiniciado seleccion) error {
+// fallos es lo que no responde de una versión, y cuánto de ello son apps de una unidad.
+type fallos struct {
+	err             error
+	miembros, otros int
+}
+
+func (f *fallos) Error() string { return f.err.Error() }
+func (f *fallos) Unwrap() error { return f.err }
+
+// checkAll comprueba que la versión tag, repartida como dice r, ha vuelto entera: lo
+// reiniciado y lo que se ha quedado como estaba. La pasarela va primero y corta: sin ella
+// no entra nadie, y esperar a lo demás solo retrasaría la vuelta atrás. El error es *fallos.
+func (u *updater) checkAll(ctx context.Context, m manifest, tag string, r []servicio, reiniciado seleccion) error {
 	if err := u.checkGateway(ctx, m, tag, reiniciado, u.waits.gateway); err != nil {
-		return fmt.Errorf("pasarela: %w", err)
+		return &fallos{err: fmt.Errorf("pasarela: %w", err), otros: 1}
 	}
-	var errs []error
-	for _, a := range m.Apps {
-		if err := u.waitHealthy(ctx, a, tag, reiniciado); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", a.Name, err))
+	// Las apps, a la vez: de una en una, una unidad entera caída serían diez minutos con el
+	// servicio roto.
+	apps := make([]error, len(m.Apps))
+	junta := map[string]bool{} // las que van en una unidad
+	var wg sync.WaitGroup
+	for _, s := range r {
+		if !s.va {
+			continue
 		}
+		for _, a := range s.apps {
+			i := slices.IndexFunc(m.Apps, func(b appSpec) bool { return b.Name == a.Name })
+			junta[a.Name] = s.unidad != ""
+			wg.Go(func() {
+				err := u.waitHealthy(ctx, a, tag, reiniciado)
+				// Una unidad que arranca y muere sin parar puede llegar a responder.
+				if err == nil && s.unidad != "" && a.Name == s.name {
+					err = u.waitRunning(ctx, s.name)
+				}
+				if err != nil {
+					apps[i] = fmt.Errorf("%s: %w", a.Name, err)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	f := &fallos{}
+	var errs []error
+	for i, err := range apps {
+		switch {
+		case err == nil:
+			continue
+		case junta[m.Apps[i].Name]:
+			f.miembros++
+		default:
+			f.otros++
+		}
+		errs = append(errs, err)
 	}
 	// La pasarela también: que responda una vez no quita que muera sin parar.
 	for _, s := range m.Services {
@@ -171,9 +157,13 @@ func (u *updater) checkAll(ctx context.Context, m manifest, tag string, reinicia
 		}
 		if err := u.waitRunning(ctx, s); err != nil {
 			errs = append(errs, fmt.Errorf("servicio %s: %w", s, err))
+			f.otros++
 		}
 	}
-	return errors.Join(errs...)
+	if f.err = errors.Join(errs...); f.err == nil {
+		return nil
+	}
+	return f
 }
 
 // checkGateway espera a que la pasarela responda en su puerto y en el de cada
@@ -188,7 +178,7 @@ func (u *updater) checkGateway(ctx context.Context, m manifest, tag string, rein
 	}
 	urls := []string{"http://" + u.cfg.GatewayAddr + "/healthz"}
 	for _, a := range m.Apps {
-		if a.Site != nil {
+		if a.Site != nil && !a.Retired {
 			urls = append(urls, "http://"+a.Site.Listen+siteHealth)
 		}
 	}
@@ -330,13 +320,13 @@ func getHealth(ctx context.Context, url string) (healthResp, error) {
 }
 
 // svArgs son los argumentos de sv. Las órdenes force-* mandan KILL a lo que no
-// se para en el plazo: 7 s para una app (las de Go terminan en 6 lo que tengan a
-// medias; Next.js espera a que se cierren las conexiones abiertas, como el stream
-// de un cliente MCP), y 35 para la pasarela, que espera hasta 30 a lo que esté a
+// se para en el plazo: 7 s para una app, que es lo que espera sv (las de Go terminan en 6
+// lo que tengan a medias; Next.js espera a que se cierren las conexiones abiertas, como el
+// stream de un cliente MCP), y 35 para la pasarela, que espera hasta 30 a lo que esté a
 // medias (internal/gateway/servir.go).
 func svArgs(cmd string, dirs ...string) []string {
 	args := append([]string{cmd}, dirs...)
-	if cmd == "force-stop" {
+	if cmd == "force-stop" && len(dirs) == 1 && filepath.Base(dirs[0]) == gatewayService {
 		return append([]string{"-w", "35"}, args...)
 	}
 	return args
@@ -371,7 +361,7 @@ func (u *updater) waitSupervised(names ...string) {
 			if _, err := os.Stat(filepath.Join(u.cfg.SvDir, n, "supervise", "ok")); err == nil {
 				break
 			}
-			time.Sleep(time.Second)
+			time.Sleep(u.waits.poll)
 		}
 	}
 }

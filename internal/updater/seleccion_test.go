@@ -27,7 +27,7 @@ import (
 // En cambios, las que no son «a».
 func huellas(cambios ...string) map[string]string {
 	units := map[string]string{}
-	for _, n := range []string{"aa", "bb", gatewayService, "netwatch", "tailscale_web", "updater"} {
+	for _, n := range []string{"aa", "bb", "cc", "dd", "ee", gatewayService, "netwatch", "tailscale_web", "updater"} {
 		units[n] = "a"
 	}
 	for _, c := range cambios {
@@ -85,8 +85,13 @@ func ponHS(t *testing.T, u *updater, tag string, units map[string]string) {
 	escribe(t, u.path("releases", tag, builds.FileName), buildsJSON(t, units))
 }
 
-// toca cambia un fichero ahora, después de que arrancara todo.
-func toca(t *testing.T, path string) { t.Helper(); escribe(t, path, "nuevo") }
+// toca cambia un fichero después de que arrancara todo. Espera un poco: la hora de un fichero
+// avanza a saltos de hasta 10 ms.
+func toca(t *testing.T, path string) {
+	t.Helper()
+	time.Sleep(20 * time.Millisecond)
+	escribe(t, path, "GATEWAY_PASSWORD_HASH=otra\n")
+}
 
 const todo = "force-stop gateway|force-restart aa bb|restart netwatch|start gateway"
 
@@ -109,7 +114,7 @@ func TestElige(t *testing.T) {
 		"el script de una app": {prepara: func(t *testing.T, u *updater, _ *runitFalso) { toca(t, filepath.Join(u.cfg.SvDir, "bb", "run")) }, quiere: "force-restart bb"},
 		"el env de una app":    {prepara: func(t *testing.T, u *updater, _ *runitFalso) { toca(t, u.path("env", "aa.env")) }, quiere: "force-restart aa"},
 		"el env de la pasarela": {prepara: func(t *testing.T, u *updater, _ *runitFalso) {
-			escribe(t, u.path("env", "gateway.env"), "GATEWAY_PASSWORD_HASH=otra\n")
+			toca(t, u.path("env", "gateway.env"))
 		}, quiere: "force-stop gateway|start gateway"},
 		"el script de netwatch":   {prepara: func(t *testing.T, u *updater, _ *runitFalso) { toca(t, filepath.Join(u.cfg.SvDir, "netwatch", "run")) }, quiere: "restart netwatch"},
 		"la clave de la pasarela": {prepara: func(t *testing.T, u *updater, _ *runitFalso) { toca(t, u.proxyKeyPath()) }, quiere: todo},
@@ -198,7 +203,7 @@ func TestElige(t *testing.T) {
 			}
 			f.olvida()
 			f.tag = func() string { return "v2" }
-			err := u.restartAndCheck(context.Background(), m, "v2", c.evita)
+			err := ponA(context.Background(), u, m, "v2", c.evita)
 			if got := strings.Join(f.hechas(), "|"); got != c.quiere {
 				t.Fatalf("órdenes %q, quiero %q", got, c.quiere)
 			}
@@ -218,7 +223,7 @@ func TestReiniciadoDaLaNueva(t *testing.T) {
 	toca(t, u.path("env", "aa.env"))
 	f.falla = func(o string, _ int) bool { return o == "force-restart aa" }
 	f.tag = func() string { return "v2" }
-	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err == nil || !strings.Contains(err.Error(), `aa: responde la versión "v1"`) {
+	if err := ponA(context.Background(), u, m, "v2", ""); err == nil || !strings.Contains(err.Error(), `aa: responde la versión "v1"`) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -249,7 +254,7 @@ func TestEligeRezagados(t *testing.T) {
 	}
 	f.olvida()
 	f.tag = func() string { return "v2" }
-	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err != nil {
+	if err := ponA(context.Background(), u, m, "v2", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(f.hechas(), "|"); got != "force-restart aa bb" {
@@ -292,7 +297,7 @@ func hsConGitHub(t *testing.T) (*updater, *runitFalso, *ghFalso, func(tag string
 	if err := os.Symlink(hsBin, u.path("releases", tag1, "bin", "updater")); err != nil {
 		t.Fatal(err)
 	}
-	escribeScripts(t, u)
+	escribeScripts(t, u, tag1)
 	f.rearranca()
 	f.ponUpdater()
 	body, err := os.ReadFile(u.path("releases", tag1, "apps.json"))
@@ -300,24 +305,19 @@ func hsConGitHub(t *testing.T) (*updater, *runitFalso, *ghFalso, func(tag string
 		t.Fatal(err)
 	}
 	return u, f, g, func(tag string, cambia ...string) []byte {
-		return tgz(t, map[string]string{"apps.json": string(body), "VERSION": tag + "\n", builds.FileName: buildsJSON(t, huellas(cambia...)),
+		body := string(body)
+		if i := slices.Index(cambia, scriptDeAA); i >= 0 {
+			cambia = slices.Delete(slices.Clone(cambia), i, i+1)
+			body = strings.Replace(body, `"name":"aa"`, `"name":"aa","memory_mb":64`, 1)
+		}
+		return tgz(t, map[string]string{"apps.json": body, "VERSION": tag + "\n", builds.FileName: buildsJSON(t, huellas(cambia...)),
 			"bin/hs": "hs de " + tag, "bin/updater": "-> hs", "bin/aa": "-> hs", "bin/tailscaled": "tailscaled"})
 	}
 }
 
-// escribeScripts deja los de las apps como los escribió el updater que instaló tag1.
-func escribeScripts(t *testing.T, u *updater) {
-	t.Helper()
-	m, err := u.manifest(tag1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range m.Apps {
-		if _, err := u.writeService(a); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
+// scriptDeAA, entre lo que cambia en una versión, es el script de aa y no su código. Está en
+// apps.json, así que la pasarela también cambia.
+const scriptDeAA = "script de aa"
 
 // ponUpdater hace que el updater sea el de la versión activa, como cuando lo arranca
 // runit.
@@ -386,7 +386,7 @@ func TestDespliegueSelectivo(t *testing.T) {
 			}
 		}
 		m, _ := u.manifest(tag)
-		if err := u.checkAll(context.Background(), m, tag, seleccion{}); err != nil {
+		if err := u.checkAll(context.Background(), m, tag, u.reparto(m, true), seleccion{}); err != nil {
 			t.Fatalf("%s: %v", tag, err)
 		}
 		// Y la vuelta siguiente no hace nada.
@@ -583,7 +583,7 @@ type muerto struct{}
 func TestRetomaEnCadaPaso(t *testing.T) {
 	cambios := map[string][]string{
 		"cambia todo":               {"aa=b", "bb=b", "gateway=b", "netwatch=b"},
-		"cambia bb, y aa de script": {"bb=b"},
+		"cambia bb, y aa de script": {"bb=b", scriptDeAA},
 	}
 	for name, cambia := range cambios {
 		for _, falla := range []bool{false, true} { // la nueva no va: hay que volver
@@ -596,7 +596,6 @@ func TestRetomaEnCadaPaso(t *testing.T) {
 						if falla {
 							f.rota = func(s, tag string) bool { return s == "aa" && tag == tag2 }
 						}
-						cambiaScript(t, u, f)
 						g.publica(tag2, pkg(tag2, cambia...))
 						f.olvida()
 						real, i := u.exec, 0
@@ -640,11 +639,11 @@ func TestRetomaEnCadaPaso(t *testing.T) {
 						if falla {
 							versiones(t, u, f, tag1, nil)
 						} else {
-							versiones(t, u, f, tag2, otras(append(cambia, "aa=script"), tag1))
+							versiones(t, u, f, tag2, otras(append(slices.Clone(cambia), "aa=x", "gateway=x"), tag1))
 						}
 						// aa ha leído su script de ahora, no el de antes.
 						m, _ := u.manifest(u.currentTag())
-						if s := u.elige(context.Background(), m, u.currentTag(), ""); s.pasarela || len(s.apps)+len(s.otros) != 0 {
+						if s := eligeA(u, m, u.currentTag(), ""); s.pasarela || len(s.apps)+len(s.otros) != 0 {
 							t.Fatalf("queda algo por reiniciar: %+v", s)
 						}
 						if ev := eventos(t, u); len(ev) != 1 {
@@ -686,17 +685,6 @@ func TestReconcileTerminaElCambio(t *testing.T) {
 	if u.estado().EnCurso != nil || len(eventos(t, u)) != 1 {
 		t.Fatalf("%+v, historial %v", u.estado(), eventos(t, u))
 	}
-}
-
-// cambiaScript deja el script de aa como lo escribiría un updater anterior: el cambio de
-// versión lo reescribe, y hay que reiniciarla aunque su código sea el mismo.
-func cambiaScript(t *testing.T, u *updater, f *runitFalso) {
-	t.Helper()
-	run := filepath.Join(u.cfg.SvDir, "aa", "run")
-	b, _ := os.ReadFile(run)
-	escribe(t, run, string(b)+"# otro\n")
-	f.para("aa")
-	f.arranca("aa")
 }
 
 // otras es lo que no ha cambiado, que sigue en la release tag.
@@ -742,10 +730,10 @@ func TestNodeSiempreSeReinicia(t *testing.T) {
 	m.Apps = append(slices.Clone(m.Apps), appSpec{Name: "nodo", Port: port, Kind: kindNode})
 	escribe(t, filepath.Join(u.cfg.SvDir, "nodo", "supervise", "ok"), "")
 	f.tag = func() string { return "v2" }
-	if err := u.restartAndCheck(context.Background(), m, "v2", ""); err != nil {
+	if err := ponA(context.Background(), u, m, "v2", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(f.hechas(), "|"); got != "force-restart nodo" {
+	if got := strings.Join(f.hechas(), "|"); got != "up nodo" { // no estaba en marcha
 		t.Fatalf("órdenes %q", got)
 	}
 }
@@ -757,7 +745,7 @@ func TestMotivosEnElLog(t *testing.T) {
 	u.log = slog.New(slog.NewTextHandler(&log, nil))
 	f.para("bb")
 	f.tag = func() string { return "v2" }
-	u.elige(context.Background(), m, "v2", "")
+	eligeA(u, m, "v2", "")
 	for _, want := range []string{`"se reinicia" servicio=aa motivo="ha cambiado desde v1"`, `"se reinicia" servicio=bb motivo="no está en marcha"`, `"no se reinicia: no ha cambiado" servicio=gateway sigue_en=v1`} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("falta %s en:\n%s", want, &log)
@@ -796,7 +784,7 @@ func TestPruneConTERM(t *testing.T) {
 	}
 	u.exec = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }
 	m, _ := u.manifest(tag1)
-	if s := u.elige(context.Background(), m, tag1, ""); !s.pasarela || len(s.apps) != 2 {
+	if s := eligeA(u, m, tag1, ""); !s.pasarela || len(s.apps) != 2 {
 		t.Fatalf("sin sv no reinicia: %+v", s)
 	}
 }

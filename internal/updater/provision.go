@@ -20,48 +20,26 @@ import (
 // como schema, rol, servicio y fichero.
 var validName = patron(`^[a-z][a-z0-9_]{0,30}$`)
 
-// ensureApps aprovisiona las apps que aún no lo están y deja su servicio runit
-// escrito. Es idempotente. Devuelve las apps cuyo script de arranque cambió,
-// que hay que reiniciar para que lo apliquen.
-func (u *updater) ensureApps(ctx context.Context, m manifest) (changed []string, err error) {
-	keyNew, err := u.provisionApps(ctx, m)
-	if err != nil {
-		return nil, err
+// provisionApps crea lo que necesitan las apps que tienen que ir, sin tocar lo que está en
+// marcha: la clave de la pasarela, roles, schemas y carpetas. Es idempotente.
+func (u *updater) provisionApps(ctx context.Context, m manifest) error {
+	if _, err := u.ensureProxyKey(); err != nil {
+		return err
 	}
-	for _, a := range m.Apps {
-		c, err := u.writeService(a)
-		if err != nil {
-			return nil, fmt.Errorf("servicio %s: %w", a.Name, err)
-		}
-		if c || keyNew {
-			changed = append(changed, a.Name)
-		}
-	}
-	return changed, nil
-}
-
-// provisionApps crea lo que necesitan las apps sin tocar lo que está en marcha:
-// la clave de la pasarela (dice si es nueva), roles, schemas y carpetas.
-func (u *updater) provisionApps(ctx context.Context, m manifest) (keyNew bool, err error) {
-	// La clave de la pasarela va antes que los scripts, que la usan.
-	keyNew, err = u.ensureProxyKey()
-	if err != nil {
-		return false, err
-	}
-	for _, a := range m.Apps {
+	for _, a := range u.activas(m) {
 		if err := u.provision(ctx, a.Name); err != nil {
-			return keyNew, fmt.Errorf("aprovisionar %s: %w", a.Name, err)
+			return fmt.Errorf("aprovisionar %s: %w", a.Name, err)
 		}
 		if err := u.prepareDB(ctx, a); err != nil {
-			return keyNew, fmt.Errorf("base de datos de %s: %w", a.Name, err)
+			return fmt.Errorf("base de datos de %s: %w", a.Name, err)
 		}
 		// Ficheros de la app (libros, imágenes…): fuera de las releases para
 		// que sobrevivan a los despliegues.
 		if err := os.MkdirAll(u.path("data", a.Name), 0o700); err != nil {
-			return keyNew, err
+			return err
 		}
 	}
-	return keyNew, nil
+	return nil
 }
 
 // proxyKeyPath es la clave compartida entre la pasarela y las apps
@@ -156,39 +134,6 @@ func (u *updater) prepareDB(ctx context.Context, a appSpec) error {
 	return nil
 }
 
-// downMark es lo que lleva el fichero down de runit cuando lo pone el updater.
-const downMark = "homeserver-updater\n"
-
-func (u *updater) downPath(service string) string {
-	return filepath.Join(u.cfg.SvDir, service, "down")
-}
-
-// writeService escribe el servicio runit de la app. Se reescribe en cada
-// despliegue por si cambia el puerto; devuelve si el script cambió.
-func (u *updater) writeService(a appSpec) (bool, error) {
-	dir := filepath.Join(u.cfg.SvDir, a.Name)
-	// El que puso una persona con sv-disable está vacío y se respeta.
-	if b, err := os.ReadFile(u.downPath(a.Name)); err == nil && string(b) == downMark {
-		os.Remove(u.downPath(a.Name))
-	}
-	sh := filepath.Join(u.cfg.Prefix, "bin", "sh")
-	if a.Kind == kindNode {
-		return u.writeRun(dir, sh, u.nodeService(a, sh))
-	}
-	run := fmt.Sprintf(`#!%s
-# Generado por el updater de homeserver; no editar.
-exec 2>&1
-set -a
-. %s
-set +a
-export ADDR="127.0.0.1:%d"
-export DATA_DIR="%s"
-export %s="%s"
-exec %s
-`, sh, u.path("env", a.Name+".env"), a.Port, u.path("data", a.Name), proxykey.EnvFile, u.proxyKeyPath(), u.path("current", "bin", a.Name))
-	return u.writeRun(dir, sh, run)
-}
-
 // nodeService es el script de una app de Node: sus variables de apps.json,
 // luego las de env/<app>.env (que mandan), y node con su fichero.
 func (u *updater) nodeService(a appSpec, sh string) string {
@@ -225,20 +170,6 @@ func (u *updater) nodeService(a appSpec, sh string) string {
 	fmt.Fprintf(&b, "set -a\n. %s\nset +a\n", u.path("env", a.Name+".env"))
 	fmt.Fprintf(&b, "exec %s %s\n", filepath.Join(u.cfg.Prefix, "bin", "node"), u.path("current", a.Main))
 	return b.String()
-}
-
-// writeRun deja el script run y el de su log; dice si run cambió.
-func (u *updater) writeRun(dir, sh, run string) (bool, error) {
-	// svlogger de termux-services guarda el log en $PREFIX/var/log/sv/<servicio>.
-	logRun := fmt.Sprintf("#!%s\nexec %s \"$@\"\n", sh, filepath.Join(u.cfg.Prefix, "share", "termux-services", "svlogger"))
-
-	if err := os.MkdirAll(filepath.Join(dir, "log"), 0o755); err != nil {
-		return false, err
-	}
-	if _, err := writeFile(filepath.Join(dir, "log", "run"), logRun, 0o755); err != nil {
-		return false, err
-	}
-	return writeFile(filepath.Join(dir, "run"), run, 0o755)
 }
 
 // writeFile solo escribe si el contenido cambia, de forma atómica, y dice si

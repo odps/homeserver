@@ -48,7 +48,7 @@ func (v *vendorSpec) valid() error {
 // ensureVendors deja descargados los paquetes de las apps de la release tag y
 // enlazados dentro de ella.
 func (u *updater) ensureVendors(ctx context.Context, m manifest, tag string) error {
-	for _, a := range m.Apps {
+	for _, a := range u.activas(m) {
 		if a.Vendor == nil {
 			continue
 		}

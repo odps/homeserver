@@ -17,12 +17,15 @@ import (
 	"time"
 
 	"homeserver/platform/firma"
+	"homeserver/platform/servicios"
 )
 
 const keepReleases, keepBackups = 3, 5
 
 type manifest struct {
 	Apps []appSpec `json:"apps"`
+	// Units son las apps que comparten proceso (monta.go). Una app, en una como mucho.
+	Units []servicios.Unit `json:"units,omitempty"`
 	// Services son los demás binarios, sin base de datos: la pasarela, netwatch,
 	// Tailscale. Su servicio runit lo crea bootstrap.sh solo donde hace falta; el
 	// updater los comprueba en cada despliegue si existen, y los reinicia si han
@@ -36,6 +39,12 @@ type appSpec struct {
 	// Hidden: no sale en los lanzadores, pero se despliega y se comprueba como
 	// las demás. Lo usa la pasarela; el updater solo exige que sea un booleano.
 	Hidden bool `json:"hidden,omitempty"`
+	// Retired: está parada y no arranca. No se borra nada suyo, y para volver basta con
+	// quitarlo. La app sigue en la lista porque sus migraciones son de una app de ella
+	// (cmd/release).
+	Retired bool `json:"retired,omitempty"`
+	// MemoryMB es el GOMEMLIMIT de una app de Go que va en su propio proceso.
+	MemoryMB int `json:"memory_mb,omitempty"`
 	// Kind: "" (Go, de este repo) o "node" (una app de Node.js de otro repo,
 	// Dossier: ver vendor.go y nodeService).
 	Kind   string      `json:"kind,omitempty"`
@@ -84,12 +93,19 @@ type updater struct {
 	// inicio es la release activa cuando arrancó este proceso: si ya es otra
 	// («updater volver»), puede que tenga que seguir el updater de esa.
 	inicio string
+	// pendiente: la versión activa no se ha podido dejar en su sitio o comprobar por algo
+	// que no es culpa suya. Se repite en cada vuelta (revisa).
+	pendiente  bool
+	claveNueva bool // la de la pasarela, y aún no se ha reiniciado a quien la lee
 
 	// Sustituibles en los tests.
 	claves  []firma.PublicKey // vacía: no se exige firma
 	libre   func(path string) (int64, error)
 	exec    func(ctx context.Context, name string, args ...string) ([]byte, error)
 	running func(pid string) (*binarioVivo, error)
+	args    func(pid string) ([]string, error)
+	base    func(ctx context.Context) error                             // PostgreSQL atiende
+	disco   func(path string) error                                     // antes de escribir en un servicio, el estado o current
 	prueba  func(ctx context.Context, bin, repo string) ([]byte, error) // comprobarUpdater
 	waits   waits
 }
@@ -100,7 +116,9 @@ func newUpdater(cfg config, log *slog.Logger) *updater {
 	}
 	// El cliente no tiene plazo: lo pone cada petición, que un paquete tarda.
 	u := &updater{cfg: cfg, log: log, http: &http.Client{}, claves: firma.PublicKeys(), libre: discoLibre,
-		exec: runCommand, running: runningBinary, prueba: comprobarUpdater, waits: defaultWaits}
+		exec: runCommand, running: runningBinary, args: runningArgs, prueba: comprobarUpdater, waits: defaultWaits,
+		disco: func(string) error { return nil }}
+	u.base = u.baseViva
 	u.inicio = u.currentTag()
 	return u
 }
@@ -130,10 +148,17 @@ func (u *updater) tick(ctx context.Context) (bool, error) {
 	if err := u.retoma(ctx); err != nil {
 		return false, err
 	}
-	if u.currentTag() != u.inicio && u.updaterChanged() {
+	if u.currentTag() != u.inicio && u.cede(ctx) {
 		return true, nil
 	}
+	// Aunque no se arregle, se sigue mirando si hay otra versión: puede ser la que lo haga.
+	rerr := u.revisa(ctx)
+	sale, err := u.instala(ctx)
+	return sale, errors.Join(rerr, err)
+}
 
+// instala despliega la última release si toca, y dice si tiene que seguir otro updater.
+func (u *updater) instala(ctx context.Context) (bool, error) {
 	r, err := u.latest(ctx)
 	if err != nil || r == nil || r.Tag == u.currentTag() || u.isBad(r.Tag) || !u.toca(r) {
 		return false, err
@@ -149,7 +174,7 @@ func (u *updater) tick(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	u.log.Info("versión desplegada", "tag", r.Tag)
-	return u.updaterChanged(), nil
+	return u.cede(ctx), nil
 }
 
 // maxHistorial es lo que ocupa como mucho el historial de despliegues (cientos de
@@ -194,7 +219,7 @@ func (u *updater) deploy(ctx context.Context, r *release) error {
 	}
 	// Los scripts de arranque no se tocan hasta cambiar de versión: si algo falla
 	// antes, los de la actual siguen siendo los suyos.
-	if _, err := u.provisionApps(ctx, m); err != nil {
+	if err := u.provisionApps(ctx, m); err != nil {
 		return err
 	}
 	// Lo último, para que los reintentos de lo de antes no llenen backups/ de copias
@@ -239,7 +264,11 @@ func (u *updater) cambia(ctx context.Context, c cambio) error {
 	// Desde aquí se termina siempre, aunque llegue TERM a mitad: o la versión
 	// nueva queda comprobada o se vuelve a la anterior.
 	ctx = context.WithoutCancel(ctx)
-	if err := u.switchTo(c.A); err != nil {
+	err = u.sueltaAntes(m)
+	if err == nil {
+		err = u.switchTo(c.A)
+	}
+	if err != nil {
 		u.anota(func(s *estado) { s.EnCurso = nil })
 		return err
 	}
@@ -265,28 +294,7 @@ func (u *updater) cambia(ctx context.Context, c cambio) error {
 // manifiesto es m, viniendo de la de manifiesto de, y comprueba que responde. Nada
 // sigue ejecutando la versión evita.
 func (u *updater) arranca(ctx context.Context, de, m manifest, tag, evita string) error {
-	// Las apps que esta versión no trae se paran: sin su binario, runit las
-	// reiniciaría sin fin. Con el fichero down tampoco vuelven tras un reinicio del
-	// móvil; writeService lo quita cuando la app vuelve a estar.
-	for _, a := range de.Apps {
-		if slices.ContainsFunc(m.Apps, func(b appSpec) bool { return b.Name == a.Name }) {
-			continue
-		}
-		if err := os.WriteFile(u.downPath(a.Name), []byte(downMark), 0o644); err != nil {
-			u.log.Error("desactivar una app que ya no está", "app", a.Name, "err", err)
-		}
-		if err := u.sv(ctx, "down", a.Name); err != nil {
-			u.log.Error("parar una app que ya no está", "err", err)
-		}
-	}
-	// El puerto o las variables de una app pueden ser otros. Si alguno no se puede
-	// escribir, lo dirá la comprobación.
-	for _, a := range m.Apps {
-		if _, err := u.writeService(a); err != nil {
-			u.log.Error("script de arranque", "app", a.Name, "err", err)
-		}
-	}
-	return u.restartAndCheck(ctx, m, tag, evita)
+	return u.pon(ctx, encargo{m: m, tag: tag, version: true, de: de, evita: evita})
 }
 
 // hecho apunta que c ha ido bien.
@@ -393,14 +401,17 @@ func (u *updater) plan(tag string) string {
 // regresa vuelve a prev desde la versión fallida, cuyo manifiesto es m, y
 // comprueba que responde.
 func (u *updater) regresa(ctx context.Context, m manifest, fallida, prev string) error {
-	if err := u.switchTo(prev); err != nil {
-		return err
-	}
 	pm, err := u.manifest(prev)
 	if err != nil {
 		// Sin su lista, la de la fallida: lo que importa es que lo que está en
 		// marcha pase a los binarios de prev.
 		pm = m
+	} else if err := u.sueltaAntes(pm); err != nil && u.usable(prev) {
+		// Hay que volver igual: lo que no se haya podido escribir se reinicia como esté.
+		u.log.Error("dejar una app por proceso antes de volver", "err", err)
+	}
+	if err := u.switchTo(prev); err != nil {
+		return err
 	}
 	return errors.Join(err, u.arranca(ctx, m, pm, prev, fallida))
 }
@@ -457,48 +468,7 @@ func (u *updater) reconcile(ctx context.Context) error {
 	if err := u.retoma(ctx); err != nil {
 		u.log.Error("terminar el cambio que estaba a medias", "err", err)
 	}
-	tag := u.currentTag()
-	if tag == "" {
-		return nil
-	}
-	m, err := u.manifest(tag)
-	if err != nil {
-		return err
-	}
-	if err := u.ensureVendors(ctx, m, tag); err != nil {
-		return err
-	}
-	keyNew, err := u.ensureProxyKey()
-	if err != nil {
-		return err
-	}
-	changed, err := u.ensureApps(ctx, m)
-	if err != nil {
-		return err
-	}
-	if keyNew {
-		// Clave nueva (la primera vez, o porque se borró): las apps y la pasarela
-		// tienen que leer la misma. Se reinician las que arrancaron antes que ella.
-		return u.restartAndCheck(ctx, m, tag, "")
-	}
-	for _, a := range m.Apps {
-		u.waitSupervised(a.Name)
-	}
-	var svErrs []error
-	for _, a := range m.Apps {
-		cmd := "up"
-		if slices.Contains(changed, a.Name) {
-			cmd = "force-restart"
-		}
-		// Un fallo no deja sin arrancar a las siguientes.
-		if err := u.sv(ctx, cmd, a.Name); err != nil {
-			svErrs = append(svErrs, err)
-		}
-	}
-	if err := u.checkAll(ctx, m, tag, seleccion{}); err != nil {
-		return errors.Join(err, errors.Join(svErrs...))
-	}
-	return nil
+	return u.asienta(ctx, u.waits.base)
 }
 
 func (u *updater) manifest(tag string) (manifest, error) {
@@ -533,6 +503,9 @@ func leeManifiesto(dir string) (manifest, error) {
 				return m, fmt.Errorf("apps.json de %s: %s: %w", tag, a.Name, err)
 			}
 		}
+		if a.MemoryMB != 0 && (a.Kind == kindNode || !validaMemoria(a.MemoryMB)) {
+			return m, fmt.Errorf("apps.json de %s: %s: memory_mb no válido: %d", tag, a.Name, a.MemoryMB)
+		}
 		if a.Kind == kindNode && !validMain().MatchString(a.Main) {
 			return m, fmt.Errorf("apps.json de %s: %s: main no válido %q", tag, a.Name, a.Main)
 		}
@@ -562,7 +535,49 @@ func leeManifiesto(dir string) (manifest, error) {
 			return m, fmt.Errorf("apps.json de %s: servicio no válido %q", tag, s)
 		}
 	}
+	if err := validaUnidades(m); err != nil {
+		return m, fmt.Errorf("apps.json de %s: %w", tag, err)
+	}
 	return m, nil
+}
+
+// validaMemoria: con menos de 32 MB, hs se pasaría el rato recogiendo basura; más de 1 GB
+// es una errata.
+func validaMemoria(mb int) bool { return mb >= 32 && mb <= 1024 }
+
+// validaUnidades mira que cada unidad sea de apps de Go que existen, y cada app esté en una
+// como mucho: dos servicios con la misma se quitarían el puerto.
+func validaUnidades(m manifest) error {
+	apps := map[string]appSpec{}
+	for _, a := range m.Apps {
+		apps[a.Name] = a
+	}
+	nombres, en := map[string]bool{}, map[string]string{}
+	for _, un := range m.Units {
+		_, esApp := apps[un.Name]
+		switch {
+		case !validName().MatchString(un.Name) || nombres[un.Name] || esApp || slices.Contains(m.Services, un.Name):
+			return fmt.Errorf("unidad con un nombre no válido o repetido %q", un.Name)
+		case len(un.Apps) == 0:
+			return fmt.Errorf("la unidad %s no tiene apps", un.Name)
+		case un.MemoryMB != 0 && !validaMemoria(un.MemoryMB):
+			return fmt.Errorf("la unidad %s: memory_mb no válido: %d", un.Name, un.MemoryMB)
+		}
+		nombres[un.Name] = true
+		for _, name := range un.Apps {
+			a, ok := apps[name]
+			switch {
+			case !ok || a.Kind != "":
+				return fmt.Errorf("la unidad %s: %q no es una app de Go de la lista", un.Name, name)
+			case en[name] != "":
+				return fmt.Errorf("%s está dos veces en las unidades: en %s y en %s", name, en[name], un.Name)
+			case a.MemoryMB != 0:
+				return fmt.Errorf("%s va en la unidad %s: el límite de memoria es el de ella", name, un.Name)
+			}
+			en[name] = un.Name
+		}
+	}
+	return nil
 }
 
 // usable dice si la release está en el móvil: current no puede apuntar a otra cosa.
@@ -575,6 +590,9 @@ func (u *updater) usable(tag string) bool {
 func (u *updater) switchTo(tag string) error {
 	if !u.usable(tag) {
 		return fmt.Errorf("la versión %s no está en el móvil", tag)
+	}
+	if err := u.disco(u.path("current")); err != nil {
+		return err
 	}
 	tmp := u.path("current.tmp")
 	os.Remove(tmp)
@@ -686,4 +704,5 @@ func (u *updater) prune(ctx context.Context) {
 		}
 	}
 	u.pruneVendors()
+	u.podaGrupos()
 }

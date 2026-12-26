@@ -7,6 +7,8 @@
 //
 //	updater                         el servicio
 //	updater volver [tag [motivo]]   vuelve a mano a una versión instalada (volver.go)
+//	updater separar [motivo]        pone la versión activa con una app por proceso, y
+//	updater agrupar                 vuelve a juntar las que comparten (grupos.go)
 //	updater comprobar               mira si este updater funciona aquí (comprobar.go)
 //
 // Configuración por variables de entorno:
@@ -104,13 +106,15 @@ func Main(args []string) int {
 		switch args[0] {
 		case "volver":
 			err = volverCmd(context.Background(), args[1:], os.Stdout)
+		case "separar", "agrupar":
+			err = grupoCmd(context.Background(), args[0], args[1:], os.Stdout)
 		case "comprobar":
 			var exe string
 			if exe, err = os.Executable(); err == nil {
 				err = comprobarCmd(args[1:], exe, os.Stdout)
 			}
 		default:
-			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]] | comprobar]")
+			fmt.Fprintln(os.Stderr, "uso: updater [volver [tag [motivo…]] | separar [motivo…] | agrupar | comprobar]")
 			return 2
 		}
 		if err != nil {
@@ -132,8 +136,8 @@ func Main(args []string) int {
 	log.Info("arrancado", "version", version.Version, "repo", cfg.Repo, "actual", u.currentTag())
 	u.avisaFirmas()
 
-	// Al arrancar, deja la versión actual en marcha: apps aprovisionadas,
-	// servicios creados y arrancados.
+	// Al arrancar, deja la versión actual en marcha: servicios creados y arrancados,
+	// y apps aprovisionadas.
 	if err := u.reconcile(ctx); err != nil {
 		log.Error("reconciliar la versión actual", "err", err)
 	}

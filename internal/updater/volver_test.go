@@ -238,11 +238,6 @@ func TestFalloAntesDeCambiar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, a := range m.Apps {
-		if _, err := u.writeService(a); err != nil {
-			t.Fatal(err)
-		}
-	}
 	run := filepath.Join(u.cfg.SvDir, "aa", "run")
 	antes, _ := os.ReadFile(run)
 	b, _ := os.ReadFile(u.path("releases", tag1, "apps.json"))
@@ -436,11 +431,11 @@ func TestAppQueYaNoEsta(t *testing.T) {
 		t.Fatalf("cc no vuelve: %q", f.version("cc"))
 	}
 	escribe(t, down, "")
-	if _, err := u.writeService(appSpec{Name: "cc", Port: port}); err != nil {
+	if err := u.reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(down); err != nil {
-		t.Fatal("quita el down que puso una persona")
+	if b, err := os.ReadFile(down); err != nil || len(b) != 0 || f.version("cc") != "" {
+		t.Fatalf("no respeta el down que puso una persona: %q %v %q", b, err, f.version("cc"))
 	}
 }
 

@@ -83,7 +83,8 @@ func hsFalso(t *testing.T, srv, tag, script string) string {
 		t.Skip("necesita sh y enlaces")
 	}
 	dir := filepath.Join(srv, "releases", tag)
-	escribe(t, filepath.Join(dir, "apps.json"), `{"apps":[{"name":"aa","port":8101},{"name":"nodo","port":8116,"kind":"node","main":"nodo/start.mjs",
+	escribe(t, filepath.Join(dir, "apps.json"), `{"units":[{"name":"suite","apps":["bb","cc"]}],"apps":[{"name":"aa","port":8101},
+		{"name":"bb","port":8102},{"name":"cc","port":8103,"retired":true},{"name":"nodo","port":8116,"kind":"node","main":"nodo/start.mjs",
 		"vendor":{"repo":"a/b","tag":"v1","asset":"x.tar.gz","sha256":"`+strings.Repeat("a", 64)+`","dir":"nodo"}}],
 		"services":["netwatch","gateway","tailscale_web"]}`)
 	hs := filepath.Join(dir, "bin", "hs")
@@ -91,7 +92,7 @@ func hsFalso(t *testing.T, srv, tag, script string) string {
 		escribe(t, bin, "#!/bin/sh\n"+script+"\n")
 		os.Chmod(bin, 0o755)
 	}
-	for _, name := range []string{"aa", "gateway", "netwatch", "updater"} {
+	for _, name := range []string{"aa", "bb", "cc", "gateway", "netwatch", "updater"} {
 		if err := os.Symlink("hs", filepath.Join(dir, "bin", name)); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +104,10 @@ func hsFalso(t *testing.T, srv, tag, script string) string {
 }
 
 // ok es lo que dice un hs que funciona.
-const ok = `[ "$1" = --arranca ] && echo "${0##*/} ` + tag1 + `"`
+const (
+	ok  = `[ "$1" = --arranca ] && echo "${0##*/} ` + tag1 + `"; ` + okJ
+	okJ = `[ "$1" = serve ] && [ "${4}" = --apps=bb:8102,cc:8103 ] && [ "$5" = --arranca ] && echo "hs ` + tag1 + `"; exit 0`
+)
 
 func TestComprobar(t *testing.T) {
 	srv := t.TempDir()
@@ -120,7 +124,7 @@ func TestComprobar(t *testing.T) {
 	escribe(t, filepath.Join(srv, "env", "updater.env"), "REPO=ana/homeserver\nADMIN_DATABASE_URL=postgres://x\n")
 	// Por su enlace, que es como se le llama.
 	if err := comprobarCmd(nil, filepath.Join(filepath.Dir(hs), "updater"), &out); err != nil ||
-		!strings.Contains(out.String(), "funciona aquí: "+tag1+". Arrancan: updater, aa, netwatch, gateway\n") {
+		!strings.Contains(out.String(), "funciona aquí: "+tag1+". Arrancan: updater, aa, bb, cc, netwatch, gateway, suite\n") {
 		t.Fatalf("%v %q", err, &out)
 	}
 	if !strings.Contains(out.String(), "Aviso: ") {
@@ -156,6 +160,7 @@ func TestCompruebaProgramas(t *testing.T) {
 	}{
 		"una app entra en pánico":       {script: `[ "${0##*/}" = aa ] && { echo "panic: x"; exit 2; }; ` + ok, quiere: "aa no arranca: exit status 2: panic: x"},
 		"la pasarela dice otra versión": {script: `[ "${0##*/}" = gateway ] && { echo "gateway dev"; exit; }; ` + ok, quiere: "gateway no arranca: dice \"gateway dev\""},
+		"la unidad no arranca":          {script: `[ "$1" = serve ] && { echo "no hay ninguna app cc" >&2; exit 2; }; ` + ok, quiere: "la unidad suite no arranca: exit status 2"},
 		"no conoce la orden":            {script: "exit 0", quiere: "updater no arranca: dice"},
 		"falta un enlace":               {script: ok, rompe: func(bin string) { os.Remove(filepath.Join(bin, "netwatch")) }, quiere: "netwatch no arranca"},
 		"un enlace a otro sitio": {script: ok, rompe: func(bin string) {

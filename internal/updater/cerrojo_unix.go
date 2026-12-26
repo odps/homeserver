@@ -34,3 +34,6 @@ func discoLibre(path string) (int64, error) {
 	}
 	return int64(st.Bavail) * int64(st.Bsize), nil
 }
+
+// sincroniza espera a que todo lo escrito esté en el disco, también lo de otros procesos.
+func sincroniza() { syscall.Sync() }
