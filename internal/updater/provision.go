@@ -1,9 +1,11 @@
 package updater
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -62,10 +64,15 @@ func (u *updater) ensureProxyKey() (bool, error) {
 
 // provision crea el rol app_<nombre> con una contraseña aleatoria y el schema
 // <nombre> de su propiedad, y guarda DATABASE_URL en env/<nombre>.env. Si el
-// fichero ya existe, la app está aprovisionada.
+// fichero ya tiene algo, la app está aprovisionada. En blanco es lo que deja un apagón justo
+// al crearlo: entonces se hace otra vez, con otra contraseña.
 func (u *updater) provision(ctx context.Context, name string) error {
 	envFile := u.path("env", name+".env")
-	if _, err := os.Stat(envFile); err == nil {
+	old, err := os.ReadFile(envFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(bytes.Trim(old, "\x00 \r\n")) > 0 {
 		return nil
 	}
 	b := make([]byte, 24)
@@ -104,8 +111,7 @@ func (u *updater) provision(ctx context.Context, name string) error {
 		RawQuery: "sslmode=disable",
 	}
 	u.log.Info("app aprovisionada", "app", name, "rol", roleName)
-	_, err = writeFile(envFile, "DATABASE_URL="+dsn.String()+"\n", 0o600)
-	return err
+	return escribeSeguro(envFile, []byte("DATABASE_URL="+dsn.String()+"\n"))
 }
 
 // prepareDB crea las extensiones que la app necesita (su rol no puede) y, en
