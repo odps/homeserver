@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -336,6 +337,20 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 	return changed, nil
 }
 
+// appsDelAsistente son las apps que ve el asistente en nombre de una cuenta.
+func (g *gateway) appsDelAsistente(u appUser) []string {
+	return slices.DeleteFunc(g.sinRetiradas(u.Apps), func(a string) bool { return a == assistantApp })
+}
+
+// syncAssistantApps pone al día al arrancar las apps del asistente: apps.json puede haber
+// retirado alguna, o haberla devuelto. Si alguien ha revocado su token, así se queda.
+func (g *gateway) syncAssistantApps() {
+	list, err := g.tokens.list()
+	if _, ok := list[assistantToken]; ok && err == nil {
+		g.syncAssistantToken()
+	}
+}
+
 // syncAssistantToken rehace el token del asistente si las apps de su cuenta
 // han cambiado (p. ej. al darle una app nueva en «Usuarios»).
 func (g *gateway) syncAssistantToken() {
@@ -348,12 +363,7 @@ func (g *gateway) syncAssistantToken() {
 	if user == "" || !ok {
 		return
 	}
-	var apps []string
-	for _, a := range u.Apps {
-		if a != assistantApp {
-			apps = append(apps, a)
-		}
-	}
+	apps := g.appsDelAsistente(u)
 	if strings.Join(apps, ",") == m["APPS"] {
 		return
 	}
@@ -409,12 +419,7 @@ func (g *gateway) assistantAppsToken(m map[string]string, user string, changed *
 	if !ok || u.Disabled {
 		return errors.New("cuenta de las apps desconocida o desactivada")
 	}
-	var apps []string
-	for _, a := range u.Apps {
-		if a != assistantApp {
-			apps = append(apps, a)
-		}
-	}
+	apps := g.appsDelAsistente(u)
 	if len(apps) == 0 {
 		return errors.New("esa cuenta no tiene ninguna app")
 	}

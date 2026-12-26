@@ -834,10 +834,11 @@ func (ceros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
 
 // Las apps de deploy/apps.json que suben ficheros siguen pudiendo.
 func TestLimitesDeAppsJSON(t *testing.T) {
-	apps, err := loadApps(filepath.Join("..", "..", "deploy", "apps.json"))
+	cat, err := loadApps(filepath.Join("..", "..", "deploy", "apps.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	apps := cat.apps
 	for _, c := range []struct {
 		app, method, path string
 		mb                int64

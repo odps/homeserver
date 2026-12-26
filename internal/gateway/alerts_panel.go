@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,21 +25,23 @@ type noticeAppView struct {
 	On bool
 }
 
-func noticeAppViews(c alertsConfig) []noticeAppView {
+func (g *gateway) noticeAppViews(c alertsConfig) []noticeAppView {
 	var out []noticeAppView
 	for _, a := range noticeApps {
-		out = append(out, noticeAppView{a, c.appOn(a.Name)})
+		if !slices.Contains(g.retiradas, a.Name) {
+			out = append(out, noticeAppView{a, c.appOn(a.Name)})
+		}
 	}
 	return out
 }
 
 func (g *gateway) alertsView() alertsView {
 	if g.alerts == nil {
-		return alertsView{Config: defaultAlerts(), Apps: noticeAppViews(defaultAlerts())}
+		return alertsView{Config: defaultAlerts(), Apps: g.noticeAppViews(defaultAlerts())}
 	}
 	m := readEnvFile(g.alerts.keysPath)
 	v := alertsView{Config: g.alerts.config(), Bot: m["TELEGRAM_TOKEN"] != "" && m["TELEGRAM_USER_ID"] != "", Recent: g.alerts.recentAlerts(8)}
-	v.Apps = noticeAppViews(v.Config)
+	v.Apps = g.noticeAppViews(v.Config)
 	if v.Config.User == "" {
 		v.Config.User = m["APPS_USER"] // por defecto, la cuenta del asistente
 	}
@@ -60,7 +63,12 @@ func (g *gateway) alertsAction(w http.ResponseWriter, r *http.Request) {
 	}
 	g.alerts.mu.Lock()
 	c := g.alerts.config()
+	antes := c
 	err := applyAlertsForm(&c, r)
+	// Las apps retiradas no salen en el formulario: se quedan como estaban.
+	c.AppsOff = slices.DeleteFunc(c.AppsOff, func(name string) bool {
+		return slices.Contains(g.retiradas, name) && antes.appOn(name)
+	})
 	if err == nil && c.User != "" {
 		if _, ok := g.users.get(c.User); !ok {
 			err = errors.New("cuenta de las apps desconocida")

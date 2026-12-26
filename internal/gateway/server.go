@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"homeserver/platform/servicios"
 )
 
 const cookieName = "__Host-hs_session"
@@ -40,6 +42,7 @@ var templates = sync.OnceValue(func() *template.Template {
 		"join":   strings.Join,
 		"miles":  miles,
 		"static": urlEstatico,
+		"inc":    func(n int) int { return n + 1 },
 	}).ParseFS(webFS, "web/*.html"))
 })
 
@@ -151,24 +154,45 @@ func demasiadoGrande(w http.ResponseWriter, limit int64) {
 	http.Error(w, fmt.Sprintf("Es demasiado grande: aquí se admiten %d MB como máximo.", limit>>20), http.StatusRequestEntityTooLarge)
 }
 
-func loadApps(path string) (map[string]appSpec, error) {
+// catalogo es lo que dice apps.json.
+type catalogo struct {
+	apps      map[string]appSpec // sin las retiradas
+	retiradas []string
+	unidades  []servicios.Unit // sus apps, también sin las retiradas
+}
+
+func loadApps(path string) (catalogo, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return catalogo{}, err
 	}
 	var m struct {
-		Apps []appSpec `json:"apps"`
+		Apps []struct {
+			appSpec
+			// Retired: no corre ni se ofrece, pero sus datos siguen ahí. Para la
+			// pasarela es como si no existiera; solo recuerda su nombre.
+			Retired bool `json:"retired"`
+		} `json:"apps"`
+		Units []servicios.Unit `json:"units"`
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return catalogo{}, fmt.Errorf("%s: %w", path, err)
 	}
-	apps := map[string]appSpec{}
+	c := catalogo{apps: map[string]appSpec{}, unidades: m.Units}
 	for _, a := range m.Apps {
-		if !reserved[a.Name] {
-			apps[a.Name] = a
+		switch {
+		case reserved[a.Name]:
+		case a.Retired:
+			c.retiradas = append(c.retiradas, a.Name)
+		default:
+			c.apps[a.Name] = a.appSpec
 		}
 	}
-	return apps, nil
+	for i := range c.unidades {
+		u := &c.unidades[i]
+		u.Apps = slices.DeleteFunc(u.Apps, func(name string) bool { _, ok := c.apps[name]; return !ok })
+	}
+	return c, nil
 }
 
 type gateway struct {
@@ -179,6 +203,8 @@ type gateway struct {
 	appSessions  *sessionStore // cuentas de las apps
 	users        *userStore
 	panelLogins  *loginLimits
+	retiradas    []string         // las que apps.json da por retiradas: aquí no existen
+	unidades     []servicios.Unit // qué apps comparten proceso (unidades.go)
 	appLogins    *loginLimits
 	passChanges  *backoff // contraseña actual al cambiarla, por sesión
 	tokens       *tokenStore
@@ -188,13 +214,14 @@ type gateway struct {
 	srvDir       string
 	svDir        string
 	slowPhone    cached[phoneStatus]
-	estados      estadosApps      // salud de las apps (system.go)
-	alerts       *alerter         // avisos por Telegram; nil en los tests que no los usan
-	assistantMu  sync.Mutex       // cambios de claves.env y del token del asistente
-	appKey       *appKey          // clave para las apps (proxykey.go); nil: no se manda
-	parada       context.Context  // se cierra al parar (servir.go); nil en los tests que no paran
-	plazos       *plazos          // sustituibles en los tests; nil: plazosNormales
-	now          func() time.Time // sustituible en los tests
+	estados      estadosApps                                      // salud de las apps (system.go)
+	alerts       *alerter                                         // avisos por Telegram; nil en los tests que no los usan
+	assistantMu  sync.Mutex                                       // cambios de claves.env y del token del asistente
+	appKey       *appKey                                          // clave para las apps (proxykey.go); nil: no se manda
+	parada       context.Context                                  // se cierra al parar (servir.go); nil en los tests que no paran
+	plazos       *plazos                                          // sustituibles en los tests; nil: plazosNormales
+	now          func() time.Time                                 // sustituible en los tests
+	sv           func(context.Context, ...string) ([]byte, error) // la orden sv de runit, en los tests
 }
 
 func (g *gateway) clock() time.Time {

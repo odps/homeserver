@@ -30,7 +30,10 @@ type appStatus struct {
 	OK      bool
 	Version string // la que dice ella
 	Error   string
-	Hidden  bool // vigilada, pero sin tarjeta en el panel
+	Hidden  bool     // vigilada, pero sin tarjeta en el panel
+	Off     bool     // no responde porque la ha apagado una persona: no es un fallo
+	Unit    string   // su unidad, si comparte proceso
+	With    []string // las apps de ese proceso, contándola
 
 	// Other es Version si no es la activa. No es un fallo: el updater solo reinicia
 	// lo que cambia, y una app puede seguir meses en la release en que cambió.
@@ -109,6 +112,7 @@ func (g *gateway) checkApps(ctx context.Context) []appStatus {
 	}
 	sort.Strings(names)
 	out := make([]appStatus, len(names))
+	donde := g.reparto()
 	var wg sync.WaitGroup
 	for i, n := range names {
 		wg.Go(func() {
@@ -130,6 +134,8 @@ func (g *gateway) checkApps(ctx context.Context) []appStatus {
 					st.Error = "base de datos: " + h.DB
 				}
 			}
+			st.Off = !st.OK && g.apagada(n)
+			st.Unit, st.With = g.proceso(donde, n)
 			out[i] = st
 		})
 	}
@@ -177,28 +183,35 @@ func (g *gateway) currentTag() string {
 }
 
 type serviceStatus struct {
-	Name   string
-	Up     bool
-	State  string // run, down, finish
-	Uptime string
+	Name    string // el del servicio o, si es de una unidad, el de la unidad
+	Service string // el del servicio, que es lo que se reinicia
+	Up      bool
+	State   string // run, down, finish
+	Uptime  string
+	Apps    []string // las que corren dentro, si es de una unidad
+	Off     bool     // la ha apagado una persona
+	Retired bool     // es de una app retirada
 }
 
 var svLine = regexp.MustCompile(`^(\w+): ([^:]+): (?:\(pid \d+\) )?(\d+)s`)
 
-// services lee el estado de todos los servicios runit con un solo «sv status».
+// services lee el estado de todos los servicios runit con un solo «sv status». Los de
+// las apps que van en una unidad no salen: están parados porque corren en ella.
 func (g *gateway) services(ctx context.Context) []serviceStatus {
 	entries, _ := os.ReadDir(g.svDir)
 	var dirs []string
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") { // lo que empieza por punto no lo mira runit
 			dirs = append(dirs, filepath.Join(g.svDir, e.Name()))
 		}
 	}
 	if len(dirs) == 0 {
 		return nil
 	}
-	out, _ := exec.CommandContext(ctx, "sv", append([]string{"status"}, dirs...)...).Output()
+	// Sale con error si hay alguno parado.
+	out, _ := g.runSV(ctx, append([]string{"status"}, dirs...)...)
 	var list []serviceStatus
+	donde := g.reparto()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		m := svLine.FindStringSubmatch(line)
 		if m == nil {
@@ -206,33 +219,17 @@ func (g *gateway) services(ctx context.Context) []serviceStatus {
 		}
 		name := filepath.Base(m[2])
 		secs, _ := strconv.Atoi(m[3])
-		// Los servicios con fichero «down» y parados son los desactivados a propósito.
-		list = append(list, serviceStatus{Name: name, Up: m[1] == "run", State: m[1], Uptime: humanDuration(time.Duration(secs) * time.Second)})
+		s := serviceStatus{Name: name, Service: name, Up: m[1] == "run", State: m[1], Uptime: humanDuration(time.Duration(secs) * time.Second),
+			Off: g.apagada(name), Retired: slices.Contains(g.retiradas, name)}
+		if unidad, apps := g.proceso(donde, name); unidad != "" {
+			if donde[name] != name {
+				continue
+			}
+			s.Name, s.Apps = unidad, apps
+		}
+		list = append(list, s)
 	}
 	return list
-}
-
-func (g *gateway) restartService(ctx context.Context, name string) error {
-	if !validTokenName(name) {
-		return fmt.Errorf("servicio no válido")
-	}
-	dir := filepath.Join(g.svDir, name)
-	if _, err := os.Stat(filepath.Join(dir, "run")); err != nil {
-		return fmt.Errorf("no existe el servicio %s", name)
-	}
-	if name == "gateway" {
-		// Reiniciarse a sí misma cortaría la respuesta: lo hace después.
-		go func() {
-			time.Sleep(time.Second)
-			exec.Command("sv", "restart", dir).Run()
-		}()
-		return nil
-	}
-	out, err := exec.CommandContext(ctx, "sv", "restart", dir).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
 }
 
 type phoneStatus struct {

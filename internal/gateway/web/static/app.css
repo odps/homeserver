@@ -200,6 +200,7 @@ main:focus { outline: none; }
 .pips { display: flex; gap: 4px; margin-top: auto; padding-top: .45rem; }
 .pips i { flex: 1; max-width: 28px; height: 5px; border-radius: 99px; background: var(--ok); }
 .pips i.bad { background: var(--bad); }
+.pips i.off { background: var(--off); }
 
 /* Rejillas y tarjetas */
 .grid { display: grid; gap: .8rem; }
@@ -257,6 +258,8 @@ meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--bad); }
 .list li:first-child { border-top: 0; }
 .list.compact li { padding: .5rem 1rem; min-height: 0; }
 .list form { margin: 0; }
+.list li:has(.unit-apps) { flex-wrap: wrap; row-gap: .2rem; }
+.list .unit-apps { flex-basis: 100%; padding-left: 1.3rem; }
 .list li.empty-row { color: var(--faint); font-size: .88rem; justify-content: center; text-align: center; min-height: 64px; }
 .list.compact li.empty-row { min-height: 48px; }
 .list + .list, .list + details { margin-top: .8rem; }
@@ -286,6 +289,7 @@ meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--bad); }
 .pill.ok .dot { background: var(--ok); }
 .pill.bad { color: var(--bad-text); background: color-mix(in srgb, var(--bad) 13%, transparent); }
 .pill.bad .dot { background: var(--bad); }
+.pill.warn { color: var(--warn-text); background: color-mix(in srgb, var(--warn) 13%, transparent); }
 .badge {
   display: inline-block; font-size: .72rem; font-weight: 560; line-height: 1.4;
   padding: .05rem .45rem; border-radius: 99px;
@@ -490,6 +494,7 @@ details.inline[open] > summary::after { transform: rotate(-135deg) translate(-1p
 .flash p { flex: 1; }
 .alert { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: color-mix(in srgb, var(--bad) 6%, var(--surface)); color: var(--text); }
 .callout { display: block; margin-bottom: .8rem; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--accent-soft); box-shadow: none; }
+.callout.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
 .reveal { display: grid; gap: .35rem; border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
 .reveal-title { font-weight: 620; }
 .copy-row { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; }

@@ -14,10 +14,11 @@ import (
 
 // Cada app tiene el icono (y, si lo dice, el manifiesto) que enlaza su login.
 func TestIconosDeLasApps(t *testing.T) {
-	apps, err := loadApps(filepath.Join("..", "..", "deploy", "apps.json"))
+	cat, err := loadApps(filepath.Join("..", "..", "deploy", "apps.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	apps := cat.apps
 	existe := func(app, p string) bool {
 		_, err := os.Stat(filepath.Join("..", "..", "apps", app, "web", filepath.FromSlash(p)))
 		return err == nil

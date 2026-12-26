@@ -323,6 +323,7 @@ func (g *gateway) runAlerts(ctx context.Context, cada time.Duration) {
 	if err := g.alerts.cleanState(); err != nil {
 		g.log.Warn("estado de los avisos", "err", err)
 	}
+	g.syncAssistantApps()
 	tick := time.NewTicker(cada)
 	defer tick.Stop()
 	for {
@@ -482,6 +483,9 @@ func (g *gateway) alertEvents(c alertsConfig, s *alertsState, add func(kind, tex
 			add("despliegue", fmt.Sprintf("La versión %s no se ha instalado; sigue %s.\n%s", e.Tag, orDash(e.Prev), truncateRunes(strings.TrimSpace(strings.TrimPrefix(e.Detail, sinInstalar)), 300)))
 		case e.Event == "descartada" && c.Deploys.Failed:
 			add("despliegue", fmt.Sprintf("Despliegue fallido: la versión %s no arrancó bien y se ha vuelto a %s.\n%s", e.Tag, orDash(e.Prev), truncateRunes(e.Detail, 300)))
+		case e.Event == eventoSeparada && c.Deploys.Failed:
+			// Por qué, y si así tampoco va todo, lo dice el detalle.
+			add("despliegue", fmt.Sprintf("La versión %s se queda con una app por proceso, que gasta más memoria.\n%s", e.Tag, truncateRunes(e.Detail, 300)))
 		case e.Event == "desplegada" && c.Deploys.OK:
 			add("despliegue", "Desplegada la versión "+e.Tag+".")
 		}
@@ -742,17 +746,19 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 	}
 }
 
-// alertApps avisa de una app que lleva un rato sin responder, y cuando vuelve.
-// Devuelve las que ahora no funcionan. Pregunta siempre, sin la caché del panel:
-// una app que acaba de volver no pierde esta ronda.
+// alertApps avisa de una app que lleva un rato sin responder, y cuando vuelve; las de una
+// misma unidad que caen o vuelven a la vez, en un aviso. Devuelve las que ahora no
+// funcionan. Pregunta siempre, sin la caché del panel: una app que acaba de volver no
+// pierde esta ronda.
 func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) (down map[string]bool) {
 	down = map[string]bool{}
+	var caidas, vueltas []appStatus
 	for _, st := range g.appStatusesSince(ctx, 0) {
 		key := "app:" + st.Name
 		down[st.Name] = !st.OK
-		if st.OK || !c.Apps.On {
-			if s.Active[key] && c.Apps.On {
-				add("app", fmt.Sprintf("La app %s vuelve a funcionar.", st.Name))
+		if st.OK || st.Off || !c.Apps.On {
+			if s.Active[key] && st.OK && c.Apps.On {
+				vueltas = append(vueltas, st)
 			}
 			delete(s.Active, key)
 			delete(s.Since, key)
@@ -765,8 +771,33 @@ func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState,
 		}
 		if !s.Active[key] && now.Sub(since) >= time.Duration(c.Apps.Minutes)*time.Minute {
 			s.Active[key] = true
-			add("app", fmt.Sprintf("La app %s lleva %s sin funcionar: %s.", st.Name, humanDuration(now.Sub(since)), st.Error))
+			caidas = append(caidas, st)
 		}
+	}
+	// De una retirada no se vuelve a saber: que no quede como caída.
+	for _, name := range g.retiradas {
+		delete(s.Active, "app:"+name)
+		delete(s.Since, "app:"+name)
+	}
+	for _, list := range g.porUnidad(caidas) {
+		since := now
+		for _, st := range list {
+			if t := s.Since["app:"+st.Name]; t.Before(since) {
+				since = t
+			}
+		}
+		if len(list) == 1 {
+			add("app", fmt.Sprintf("La app %s lleva %s sin funcionar: %s.", list[0].Name, humanDuration(now.Sub(since)), list[0].Error))
+			continue
+		}
+		add("app", fmt.Sprintf("%d apps de la unidad %s llevan %s sin funcionar: %s.", len(list), g.nombreUnidad(list), humanDuration(now.Sub(since)), lista(nombres(list))))
+	}
+	for _, list := range g.porUnidad(vueltas) {
+		if len(list) == 1 {
+			add("app", fmt.Sprintf("La app %s vuelve a funcionar.", list[0].Name))
+			continue
+		}
+		add("app", fmt.Sprintf("%d apps de la unidad %s vuelven a funcionar: %s.", len(list), g.nombreUnidad(list), lista(nombres(list))))
 	}
 	return down
 }

@@ -13,9 +13,9 @@ import (
 func TestAppsOcultas(t *testing.T) {
 	fich := filepath.Join(t.TempDir(), "apps.json")
 	os.WriteFile(fich, []byte(`{"apps":[{"name":"hola","port":1,"hidden":true},{"name":"libros","port":2}]}`), 0o600)
-	apps, err := loadApps(fich)
-	if err != nil || !apps["hola"].Hidden || apps["libros"].Hidden {
-		t.Fatalf("apps.json: %v %+v", err, apps)
+	cat, err := loadApps(fich)
+	if err != nil || !cat.apps["hola"].Hidden || cat.apps["libros"].Hidden {
+		t.Fatalf("apps.json: %v %+v", err, cat)
 	}
 
 	h := newHarness(t)

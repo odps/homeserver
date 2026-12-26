@@ -82,13 +82,14 @@
 
 {{define "sec-resumen"}}
 {{$p := .Phone}}{{$b := .Backups}}{{$d := .Deploys}}
-{{$down := false}}{{range .Apps}}{{if not .OK}}{{$down = true}}{{end}}{{end}}
-{{$deployBad := false}}{{with $d.Events}}{{with index . 0}}{{if ne .Event "desplegada"}}{{$deployBad = true}}{{end}}{{end}}{{end}}
+{{$down := false}}{{range .Apps}}{{if not (or .OK .Off)}}{{$down = true}}{{end}}{{end}}
+{{$deployBad := false}}{{with $d.Events}}{{with index . 0}}{{if and (ne .Event "desplegada") (ne .Event "separada")}}{{$deployBad = true}}{{end}}{{end}}{{end}}
+{{$apart := false}}{{range .Apart}}{{if .Reason}}{{$apart = true}}{{end}}{{end}}
 {{$noDisk := and (eq $p.DiskUsedPct 0) (eq $p.DiskFreeGB 0.0)}}
 <div class="hero">
   <div>
     <p class="eyebrow">Panel de control</p>
-    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad $d.Problem}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
+    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad $d.Problem $apart}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
   </div>
   <p class="hero-meta"><span class="live" aria-hidden="true"></span>Actualizado {{date $p.Updated}}</p>
 </div>
@@ -96,8 +97,8 @@
   <a class="stat" href="#apps" data-state="{{if not .Apps}}off{{else if $down}}bad{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Apps</span>
     <span class="stat-value">{{len .Apps}}</span>
-    <span class="stat-sub">{{if not .Apps}}ninguna desplegada{{else if $down}}caída: {{range .Apps}}{{if not .OK}}<strong>{{.Name}}</strong> {{end}}{{end}}{{else}}todas funcionan{{end}}</span>
-    {{with .Apps}}<span class="pips" aria-hidden="true">{{range .}}<i class="{{if .OK}}ok{{else}}bad{{end}}" title="{{.Name}}"></i>{{end}}</span>{{end}}
+    <span class="stat-sub">{{if not .Apps}}ninguna desplegada{{else if $down}}caída: {{range .Apps}}{{if not (or .OK .Off)}}<strong>{{.Name}}</strong> {{end}}{{end}}{{else}}{{$off := 0}}{{range .Apps}}{{if .Off}}{{$off = inc $off}}{{end}}{{end}}{{if $off}}{{$off}} apagada{{if gt $off 1}}s{{end}} a propósito{{else}}todas funcionan{{end}}{{end}}</span>
+    {{with .Apps}}<span class="pips" aria-hidden="true">{{range .}}<i class="{{if .OK}}ok{{else if .Off}}off{{else}}bad{{end}}" title="{{.Name}}"></i>{{end}}</span>{{end}}
   </a>
   <a class="stat" href="#phone" data-state="{{if not $p.HasBattery}}off{{else if le $p.BatteryPct 15}}bad{{else if or (le $p.BatteryPct 30) (not $p.Plugged)}}warn{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Batería</span>
@@ -134,16 +135,19 @@
     <span class="stat-sub">{{if $b.Status.Error}}la última falló{{else if $b.Problem}}el PC no la tiene{{else}}{{date $b.Status.LastOK}}{{end}}{{if $b.Asked}} · pedida otra{{end}}</span>
     {{end}}
   </a>
-  <a class="stat" href="#deploys" data-state="{{if $d.Problem}}bad{{else if not $d.Events}}off{{else if $deployBad}}bad{{else}}ok{{end}}">
+  <a class="stat" href="#deploys" data-state="{{if $d.Problem}}bad{{else if not $d.Events}}off{{else if $deployBad}}bad{{else if $apart}}warn{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Versión</span>
     <span class="stat-value mono is-version">{{with $d.Current}}{{.}}{{else}}—{{end}}</span>
-    <span class="stat-sub">{{if $d.Problem}}el updater no funciona{{else}}{{with $d.Events}}{{with index . 0}}{{.Event}} {{date .Time}}{{end}}{{else}}sin despliegues{{end}}{{end}}</span>
+    <span class="stat-sub">{{if $d.Problem}}el updater no funciona{{else if $apart}}una app por proceso{{else}}{{with $d.Events}}{{with index . 0}}{{.Event}} {{date .Time}}{{end}}{{else}}sin despliegues{{end}}{{end}}</span>
   </a>
 </div>
 {{end}}
 
 {{/* Solo cuando no es la versión activa, que está en el resumen. */}}
 {{define "app-version"}}{{if .Unchanged}}sin cambios desde {{end}}<span class="mono">{{.Other}}</span>{{end}}
+
+{{/* Lo que se pregunta antes de reiniciar: con una app van las de su proceso. */}}
+{{define "restart-ask"}}{{if .Unit}}¿Reiniciar la unidad {{.Unit}} entera? Son {{len .With}} apps en un solo proceso: {{join .With ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}{{end}}
 
 {{define "sec-apps"}}
 <header class="sec-head">
@@ -152,21 +156,21 @@
 {{$hidden := false}}
 <div class="grid apps">
   {{range .Apps}}{{if .Hidden}}{{$hidden = true}}{{else}}
-  <article class="card app{{if not .OK}} is-bad{{end}}">
+  <article class="card app{{if not (or .OK .Off)}} is-bad{{end}}">
     <div class="app-head">
       <span class="avatar" aria-hidden="true">{{printf "%.1s" .Name}}</span>
       <div class="grow"><h3>{{.Name}}</h3></div>
-      <span class="pill {{if .OK}}ok{{else}}bad{{end}}"><span class="dot" aria-hidden="true"></span>{{if .OK}}Funcionando{{else}}Caída{{end}}</span>
+      <span class="pill{{if .OK}} ok{{else if not .Off}} bad{{end}}"><span class="dot" aria-hidden="true"></span>{{if .OK}}Funcionando{{else if .Off}}Apagada{{else}}Caída{{end}}</span>
     </div>
     {{if .Other}}<p class="small muted">{{template "app-version" .}}</p>{{end}}
-    {{if not .OK}}<p class="app-error">{{.Error}}</p>{{end}}
-    <div class="actions">
+    {{if .Off}}<p class="small muted">Apagada a propósito en el servidor.</p>{{else if not .OK}}<p class="app-error">{{.Error}}</p>{{end}}
+    {{if not .Off}}<div class="actions">
       <a class="button primary small" href="/{{.Name}}/">Abrir<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8.5 7H17v8.5"/></svg></a>
-      <form method="post" action="/panel/restart" data-confirm="¿Reiniciar {{.Name}}?">
+      <form method="post" action="/panel/restart" data-confirm="{{template "restart-ask" .}}">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
-        <button class="ghost small">Reiniciar</button>
+        <button class="ghost small">Reiniciar{{with .Unit}} la {{.}}{{end}}</button>
       </form>
-    </div>
+    </div>{{end}}
   </article>
   {{end}}{{else}}
   <div class="empty"><p class="empty-title">No hay apps desplegadas</p><p>Aparecerán aquí en cuanto el updater instale la primera.</p></div>
@@ -177,29 +181,38 @@
 <ul class="list">
   {{range .Apps}}{{if .Hidden}}
   <li>
-    <span class="dot {{if .OK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{.Name}} <span class="muted small">{{if .OK}}funcionando{{if .Other}} · {{template "app-version" .}}{{end}}{{else}}caída: {{.Error}}{{end}}</span></span>
-    <form method="post" action="/panel/restart" data-confirm="¿Reiniciar {{.Name}}?">
+    <span class="dot {{if .OK}}ok{{else if .Off}}off{{else}}bad{{end}}" aria-hidden="true"></span>
+    <span class="grow">{{.Name}} <span class="muted small">{{if .OK}}funcionando{{if .Other}} · {{template "app-version" .}}{{end}}{{else if .Off}}apagada a propósito{{else}}caída: {{.Error}}{{end}}</span></span>
+    {{if not .Off}}<form method="post" action="/panel/restart" data-confirm="{{template "restart-ask" .}}">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
-      <button class="ghost small">Reiniciar</button>
-    </form>
+      <button class="ghost small">Reiniciar{{with .Unit}} la {{.}}{{end}}</button>
+    </form>{{end}}
   </li>
   {{end}}{{end}}
 </ul>
 {{end}}
 <h3 class="sub">Servicios</h3>
+{{range .Apart}}
+<div class="callout{{if .Reason}} warn{{end}}">
+  {{if .Reason}}<p><strong>La unidad {{.Name}} va separada: una app por proceso.</strong> Gasta más memoria.</p>
+  <p>{{.Reason}}.</p>
+  <p class="small muted">Se prueba a juntarlas otra vez con la próxima versión, o con <code>updater agrupar</code> (docs/unidades.md).</p>
+  {{else}}<p>La unidad {{.Name}} está todavía sin agrupar: una app por proceso. El updater las junta en unos minutos.</p>{{end}}
+</div>
+{{end}}
 <ul class="list">
   {{range .Services}}
   <li>
     <span class="dot {{if .Up}}ok{{else}}off{{end}}" aria-hidden="true"></span>
     <span class="grow">{{.Name}}</span>
-    <span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{else}}parado{{end}}</span>
-    {{if .Up}}
-    <form method="post" action="/panel/restart" data-confirm="¿Reiniciar {{.Name}}?">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
+    <span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{else if .Retired}}app retirada{{else if .Off}}apagado a propósito{{else}}parado{{end}}</span>
+    {{if and .Up (not .Off) (not .Retired)}}
+    <form method="post" action="/panel/restart" data-confirm="{{if .Apps}}¿Reiniciar la unidad {{.Name}} entera? Se reinician {{join .Apps ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Service}}">
       <button class="ghost small">Reiniciar</button>
     </form>
     {{end}}
+    {{with .Apps}}<span class="unit-apps muted small">{{len .}} apps en un proceso: {{join . ", "}}</span>{{end}}
   </li>
   {{else}}
   <li class="empty-row">Sin datos de runit.</li>
@@ -267,9 +280,9 @@
 <ol class="list timeline">
   {{range .Deploys.Events}}
   <li>
-    <span class="dot {{if eq .Event "desplegada"}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+    <span class="dot {{if eq .Event "desplegada"}}ok{{else if eq .Event "separada"}}warn{{else}}bad{{end}}" aria-hidden="true"></span>
     <span class="grow"><span class="mono small">{{.Tag}}</span>{{with .Detail}}<br><span class="muted small">{{.}}</span>{{end}}</span>
-    <span class="pill {{if eq .Event "desplegada"}}ok{{else}}bad{{end}}">{{.Event}}</span>
+    <span class="pill {{if eq .Event "desplegada"}}ok{{else if eq .Event "separada"}}warn{{else}}bad{{end}}">{{.Event}}</span>
     <span class="muted small nowrap">{{date .Time}}</span>
   </li>
   {{else}}

@@ -32,6 +32,7 @@ type panelData struct {
 	NewToken  string // se muestra una sola vez tras crearlo
 	Apps      []appStatus
 	Services  []serviceStatus
+	Apart     []unitStatus // unidades que no van agrupadas
 	Phone     phoneStatus
 	NetEvents []netEvent
 	Deploys   deployStatus
@@ -62,6 +63,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		}
 		d.Phone = g.phone(r.Context())
 		d.Deploys = g.deploys()
+		d.Apart = g.separadas()
 		d.Backups = g.backupView()
 	},
 	"apps": func(g *gateway, r *http.Request, d *panelData) {
@@ -69,6 +71,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 			d.Apps = g.appStatuses(r.Context())
 		}
 		d.Services = g.services(r.Context())
+		d.Apart = g.separadas()
 	},
 	"phone": func(g *gateway, r *http.Request, d *panelData) {
 		d.Phone = g.phone(r.Context())
@@ -86,23 +89,32 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		}
 		sort.Slice(d.Tokens, func(i, j int) bool { return d.Tokens[i].Name < d.Tokens[j].Name })
 		d.AppNames = g.appNames()
-		d.Users, _ = g.users.list()
+		d.Users = g.userViews()
 	},
 	"asistente": func(g *gateway, r *http.Request, d *panelData) {
 		d.Assistant = g.assistantView()
-		d.Users, _ = g.users.list()
+		d.Users = g.userViews()
 	},
 	"copias": func(g *gateway, r *http.Request, d *panelData) { d.Backups = g.backupView() },
 	"avisos": func(g *gateway, r *http.Request, d *panelData) {
 		d.Alerts = g.alertsView()
-		d.Users, _ = g.users.list()
+		d.Users = g.userViews()
 	},
 	"users": func(g *gateway, r *http.Request, d *panelData) {
 		d.AppNames = g.appNames()
 		d.Offered = slices.DeleteFunc(g.appNames(), func(n string) bool { return g.apps[n].Hidden })
-		d.Users, _ = g.users.list()
+		d.Users = g.userViews()
 		d.AppSess = g.appSessions.list(g.clock())
 	},
+}
+
+// userViews son las cuentas como se enseñan: sin sus apps retiradas, que conservan.
+func (g *gateway) userViews() []userView {
+	list, _ := g.users.list()
+	for i := range list {
+		list[i].Apps = g.sinRetiradas(list[i].Apps)
+	}
+	return list
 }
 
 func (g *gateway) appNames() []string {
@@ -146,6 +158,9 @@ func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
 
 var flashes = map[string]string{
 	"reiniciado":   "Servicio reiniciado.",
+	"unidad":       "Reiniciada la unidad entera, con todas sus apps.",
+	"apagado":      "No se ha tocado: ese servicio está apagado a propósito.",
+	"retirada":     "No se ha tocado: esa app está retirada.",
 	"sesion":       "Sesión cerrada.",
 	"sesiones":     "Se han cerrado todas las demás sesiones.",
 	"revocado":     "Token revocado.",
@@ -169,14 +184,26 @@ func (g *gateway) back(w http.ResponseWriter, r *http.Request, flash, anchor str
 func (g *gateway) restart(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("name")
 	ip := clientIP(r)
-	if err := g.restartService(r.Context(), name); err != nil {
+	unidad, err := g.restartService(r.Context(), name)
+	if err != nil {
 		g.audit.add("reinicio_fallido", ip, map[string]string{"servicio": name, "error": err.Error()})
-		g.back(w, r, "error", "apps")
+		flash := "error"
+		switch err {
+		case errApagada:
+			flash = "apagado"
+		case errRetirada:
+			flash = "retirada"
+		}
+		g.back(w, r, flash, "apps")
 		return
 	}
 	g.estados.olvidar()
-	g.audit.add("reinicio", ip, map[string]string{"servicio": name})
-	g.back(w, r, "reiniciado", "apps")
+	detail, flash := map[string]string{"servicio": name}, "reiniciado"
+	if unidad != "" {
+		detail["unidad"], flash = unidad, "unidad"
+	}
+	g.audit.add("reinicio", ip, detail)
+	g.back(w, r, flash, "apps")
 }
 
 func (g *gateway) revokeSession(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +298,12 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 		err = g.users.update(username, func(u *appUser) error {
 			if role != "admin" && role != "usuario" {
 				return errors.New("rol no válido")
+			}
+			// Las retiradas no salen en el formulario: si vuelven, que siga teniéndolas.
+			for _, a := range u.Apps {
+				if slices.Contains(g.retiradas, a) {
+					apps = append(apps, a)
+				}
 			}
 			u.Apps, u.Role = cleanApps(apps), role
 			if n := strings.TrimSpace(r.FormValue("name")); n != "" {

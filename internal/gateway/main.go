@@ -103,7 +103,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 	if err != nil {
 		return err
 	}
-	apps, err := loadApps(env("APPS_FILE", filepath.Join(srv, "current", "apps.json")))
+	cat, err := loadApps(env("APPS_FILE", filepath.Join(srv, "current", "apps.json")))
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,9 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		appLogins:    newLoginLimits(20, 100),
 		passChanges:  newBackoff(),
 		tokens:       tokens,
-		apps:         apps,
+		apps:         cat.apps,
+		retiradas:    cat.retiradas,
+		unidades:     cat.unidades,
 		audit:        &auditLog{path: filepath.Join(state, "audit.jsonl"), log: log},
 		log:          log,
 		srvDir:       srv,
@@ -130,7 +132,7 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		svDir:        env("SVDIR", filepath.Join(env("PREFIX", "/data/data/com.termux/files/usr"), "var", "service")),
 	}
 	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")
-	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(apps), "totp", totp != nil)
+	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(cat.apps), "totp", totp != nil)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Con la primera señal se para en orden; una segunda la mata ya.
