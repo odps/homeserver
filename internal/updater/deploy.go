@@ -362,7 +362,14 @@ func (u *updater) deshace(ctx context.Context, c cambio, m manifest, motivo erro
 	// intenta otra vez, sin repetir el aviso. Salvo que ya no haya a qué volver.
 	vuelto := c.De == "" || u.currentTag() == c.De
 	if vuelto || !u.usable(c.De) {
-		u.anota(func(s *estado) { s.EnCurso = nil })
+		u.anota(func(s *estado) {
+			s.EnCurso = nil
+			// Lo que se interrumpió esta vez no cuenta si se prueba otra: iría separada sin
+			// haberla visto agrupada. Lo que ya se sabía de ella de antes, sí.
+			if g := s.Grupos[c.A]; g != nil && !g.Bien && !g.Avisada {
+				delete(s.Grupos, c.A)
+			}
+		})
 	}
 	if vuelto || !repetido {
 		u.event("descartada", c.A, c.De, err.Error())

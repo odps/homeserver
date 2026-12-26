@@ -438,6 +438,63 @@ func TestDosInterrupciones(t *testing.T) {
 	}
 }
 
+// Instalar una versión se interrumpe dos veces, y se vuelve. Al probarla otra vez no va
+// separada por aquello: no se ha visto que juntas no vayan. Lo que ya se sabía, sí se recuerda.
+func TestInterrumpidaYOtraVez(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		antes  grupo // lo que se sabía de la nueva
+		quiere map[string]string
+	}{
+		"nunca probada":     {quiere: map[string]string{"aa": "bb", "bb": "bb", "cc": "bb", "dd": "dd"}},
+		"separada de antes": {grupo{Motivo: "a mano: gasta mucho", Avisada: true}, sueltas},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := nuevoMovil(t)
+			m.en(tag2, true)
+			// Con otra anfitriona: hay que montarla, y eso es lo que se cuenta.
+			m.publica(tag3, m.lista("aa bb cc dd", `{"name":"suite","apps":["bb","aa","cc"]}`), "cc=b")
+			m.u.anotaGrupo(tag3, func(g *grupo) { *g = c.antes })
+			real := m.u.exec
+			m.u.exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if m.u.currentTag() == tag3 && (args[0] == "up" || slices.Contains(args, "force-restart")) && filepath.Base(args[1]) != gatewayService {
+					panic(muerto{})
+				}
+				return real(ctx, name, args...)
+			}
+			for range interrupciones {
+				func() {
+					defer func() { recover() }()
+					m.u.tick(ctx)
+				}()
+				m.updaterNuevo()
+			}
+			if e := m.u.estado(); m.u.currentTag() != tag3 || e.EnCurso == nil || e.EnCurso.Veces != interrupciones {
+				t.Fatalf("no se ha interrumpido: %s %+v", m.u.currentTag(), e.EnCurso)
+			}
+			m.u.exec = real
+			m.u.reconcile(ctx)
+			m.sano(juntas)
+			if m.u.currentTag() != tag2 || !slices.Contains(m.u.descartados(), tag3) {
+				t.Fatalf("no ha vuelto: %s", m.u.currentTag())
+			}
+
+			m.updaterNuevo() // sigue el de la versión a la que se ha vuelto
+			adelanta(t, m.u)
+			if err := tick(t, m.u); err != nil {
+				t.Fatal(err)
+			}
+			if m.u.currentTag() != tag3 {
+				t.Fatalf("no la prueba otra vez: sigue %s", m.u.currentTag())
+			}
+			m.sano(c.quiere)
+			if got := m.separadas(); len(got) != 0 {
+				t.Fatalf("avisos %q", got)
+			}
+		})
+	}
+}
+
 // Si no se puede apuntar que se va a agrupar, no se empieza: se repetiría sin fin. Lo que
 // hay sigue en marcha.
 func TestSinEstadoNoAgrupa(t *testing.T) {
