@@ -110,6 +110,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url)
   if (req.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return
   const path = url.pathname.slice(scope.pathname.length)
+  // Entrar, el código y Mi cuenta son de la pasarela: tal cual. Con la app guardada en
+  // su lugar cuando tardan, con mala cobertura no se podría entrar.
+  if (path.startsWith('_')) return
 
   // Navegación: a la red (la pasarela puede pedir login), pero sin esperarla
   // más de unos segundos si hay app guardada: con cobertura a medias la red no

@@ -26,6 +26,8 @@ const NAV = [
 ]
 
 function renderNav() {
+  // Con «?.»: un index.html de antes, guardado sin red, no tiene este enlace.
+  document.querySelector('.nav .suite')?.replaceChildren(icon('apps'), h('span', {}, 'Todas las apps'))
   for (const [id, ic, label] of NAV) {
     const a = document.querySelector(`.nav [data-nav=${id}]`)
     const lead = ic ? icon(ic) : h('span', { class: 'avatar', 'aria-hidden': 'true' }, (me.name || me.user || '?').trim()[0]?.toUpperCase() ?? '?')

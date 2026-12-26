@@ -175,3 +175,14 @@ const changedCSS = 'assets/app.css', changedPDF = PDFJS + 'cmaps/UniJIS-UTF16-H.
   await d.get(send, PDFJS + 'pdf.mjs')
   assert.deepEqual(d.shell.files(), [])
 }
+
+{ // Lo de la pasarela no pasa por aquí: con la app guardada en lugar de _codigo, cuando
+  // tarda o falla, no se podría entrar con mala cobertura.
+  const d = await used()
+  const send = await d.update(actual)
+  d.asked = []
+  for (const f of ['_login?next=%2Flibros%2F', '_codigo', '_confirmar', '_cuenta', '_cuenta/clave']) {
+    assert.equal(await send('fetch', { request: { method: 'GET', mode: 'navigate', url: SCOPE + f } }), undefined, f)
+  }
+  assert.deepEqual(d.asked, [])
+}

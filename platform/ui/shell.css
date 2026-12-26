@@ -17,8 +17,11 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
 /* Barra */
 .bar { position: sticky; top: 0; z-index: 10; padding-top: env(safe-area-inset-top); background: color-mix(in srgb, var(--paper) 86%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--rule-soft); }
 .bar-in { max-width: var(--w); margin: 0 auto; padding: .6rem max(var(--gutter), env(safe-area-inset-right)) .6rem max(var(--gutter), env(safe-area-inset-left)); display: flex; align-items: center; gap: 1rem; }
-.brand { display: inline-flex; align-items: center; gap: .6rem; margin-right: auto; min-width: 0; min-height: var(--tap); font: 700 1.2rem/1.1 var(--serif); letter-spacing: -.012em; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: .6rem; margin-right: auto; min-width: 0; min-height: var(--tap); font: 700 min(1.2rem, 7vw)/1.1 var(--serif); letter-spacing: -.012em; overflow-wrap: anywhere; text-decoration: none; }
 .brand img { flex: none; width: 1.85rem; height: 1.85rem; }
+/* El botón de todas las apps, pegado a la marca, que lleva al inicio de esta. */
+.hub { display: grid; place-items: center; flex: none; width: min(var(--tap), 52px); height: var(--tap); margin: 0 -.65rem 0 -.6rem; border-radius: 50%; color: var(--ink-2); }
+.hub:hover { background: var(--rule-soft); color: var(--ink); }
 .tabs { display: flex; gap: .15rem; padding: .22rem; border-radius: 999px; background: var(--rule-soft); }
 .tabs a { display: flex; align-items: center; min-height: 2.3rem; padding: .3rem .8rem; border-radius: 999px; font-size: .84rem; font-weight: 550; color: var(--ink-2); text-decoration: none; transition: background .2s var(--ease), color .2s; }
 .tabs a:hover { color: var(--ink); }
@@ -26,15 +29,15 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
 .tabs svg { display: none; }
 @media (pointer: coarse) { .tabs a { min-height: var(--tap); } }
 @media screen and (prefers-color-scheme: dark) and (min-width: 48rem) { .tabs a[aria-current] { background: var(--rule); } }
-.tabs svg, .cuenta svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tabs svg, .hub svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Cuenta: un <details>. Tocar fuera lo cierra, porque su summary se extiende por
    toda la pantalla mientras está abierto; dentro de un backdrop-filter no pasaría
    de la barra, y por eso se quita. */
 .cuenta { position: relative; flex: none; margin-right: -.35rem; }
-.cuenta > summary { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; cursor: pointer; list-style: none; }
+.cuenta > summary { display: grid; place-items: center; width: min(2.75rem, 52px); height: 2.75rem; border-radius: 50%; cursor: pointer; list-style: none; }
 .cuenta > summary::-webkit-details-marker { display: none; }
-.cuenta-yo { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border: 1px solid var(--field); border-radius: 50%; background: var(--card); color: var(--ink-2); font: 650 .95rem/1 var(--serif); transition: border-color .2s, color .2s; }
+.cuenta-yo { display: grid; place-items: center; width: min(2.1rem, 48px); height: min(2.1rem, 48px); border: 1px solid var(--field); border-radius: 50%; background: var(--card); color: var(--ink-2); font: 650 .95rem/1 var(--serif); transition: border-color .2s, color .2s; }
 .cuenta > summary:hover .cuenta-yo, .cuenta[open] .cuenta-yo { border-color: var(--accent); color: var(--accent); }
 .bar:has(.cuenta[open]) { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); z-index: 12; }
 .cuenta[open] > summary::before { content: ""; position: fixed; inset: 0; cursor: default; }
@@ -73,6 +76,9 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
   .tabs a[aria-current] svg { background: var(--accent-soft); }
   .tabs a:focus-visible { outline-offset: -3px; }
 }
+
+/* Con la letra al doble en un móvil no caben el logo y un nombre largo. */
+@media (max-width: 15em) { .hub ~ .brand img { display: none; } }
 
 /* Al pasar de una página a otra solo cambia el contenido: la barra y las pestañas
    se quedan quietas. Donde no se entienda, la página cambia como siempre. */

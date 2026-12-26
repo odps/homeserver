@@ -34,7 +34,8 @@ function render(books, series) {
   const favBooks = books.filter(b => b.favorite)
   const favSeries = series.filter(s => s.favorite)
   const page = h('div', { class: 'page home' },
-    greeting(),
+    // En el móvil no hay barra lateral, que es donde está este botón.
+    h('div', { class: 'home-head' }, h('a', { class: 'icon-btn suite-top', href: '/', 'aria-label': 'Todas las apps' }, icon('apps')), greeting()),
     h('p', { class: 'meta' }, new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })))
 
   if (!books.length && !series.length) {

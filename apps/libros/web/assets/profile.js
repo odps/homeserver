@@ -86,6 +86,7 @@ function accountCard(view) {
     h('div', { class: 'profile-card' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, initial), nameBox),
     // Arriba del todo: a dos toques desde cualquier página (Perfil y esto).
     h('div', { class: 'account-actions' },
+      h('a', { class: 'btn', href: '/' }, icon('apps'), 'Todas las apps'),
       h('a', { class: 'btn', href: '_cuenta', title: 'Contraseña y dispositivos con la sesión abierta' }, icon('key'), 'Mi cuenta'),
       h('form', { method: 'post', action: '_logout', onsubmit: signOut }, h('button', { class: 'btn' }, icon('logout'), 'Salir'))))
 }

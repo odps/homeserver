@@ -104,6 +104,14 @@ func (k *Kit) path(name string) string {
 	return "/static/" + name
 }
 
+// Has dice si path («/static/<hash>/app.css») es de este aspecto. Es para quien sirve los
+// de varios en la misma dirección, como la pasarela.
+func (k *Kit) Has(path string) bool {
+	hash, name, ok := strings.Cut(strings.TrimPrefix(path, "/static/"), "/")
+	a := k.assets[name]
+	return ok && a != nil && a.hash == hash
+}
+
 // mimeOf no usa el paquete mime, que lee el registro de Windows o /etc: cada máquina
 // diría lo suyo.
 func mimeOf(name string) string {
@@ -161,9 +169,13 @@ func (k *Kit) serve(rw http.ResponseWriter, r *http.Request, name, hash string) 
 		return
 	}
 	h := rw.Header()
-	if hash == a.hash {
+	switch {
+	case hash == a.hash:
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
+	case hash == "" && strings.HasPrefix(name, "icon"):
+		// El inicio enseña el de cada app: sin esto preguntaría por todos cada vez.
+		h.Set("Cache-Control", "public, max-age=86400")
+	default:
 		h.Set("Cache-Control", "no-cache")
 	}
 	// Débil: vale igual para el comprimido.

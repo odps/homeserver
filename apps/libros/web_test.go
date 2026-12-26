@@ -244,3 +244,18 @@ func TestReadableColors(t *testing.T) {
 		}
 	}
 }
+
+// De Libros se tiene que poder salir a las demás apps en cualquier tamaño: en la barra
+// lateral y, en el móvil, que no la tiene, en Inicio y en Perfil.
+func TestBotonDeTodasLasApps(t *testing.T) {
+	for file, want := range map[string]string{
+		"web/index.html":        `<a class="suite" href="/" aria-label="Todas las apps">`,
+		"web/assets/home.js":    `href: '/', 'aria-label': 'Todas las apps'`,
+		"web/assets/profile.js": `href: '/' }, icon('apps'), 'Todas las apps'`,
+	} {
+		b, err := webFS.ReadFile(file)
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s: falta %s (%v)", file, want, err)
+		}
+	}
+}

@@ -46,6 +46,12 @@ type App struct {
 	// ShellOnly es para las apps que aún no usan base.css: solo se les pone la
 	// carcasa, y su app.css, que va detrás, sigue mandando en lo demás.
 	ShellOnly bool
+	// Home es adónde lleva la marca, si no es a la raíz de la app: la de
+	// Administración no está en la suya, que es la del inicio.
+	Home string
+	// IsHub es para las páginas del propio inicio (internal/gateway/hub): su marca ya
+	// lleva a él, así que no se les pone el botón.
+	IsHub bool
 }
 
 // Accent es el color de una app, en claro y en oscuro («#1f6a66»). Lo que se pone
@@ -73,6 +79,15 @@ type Page struct {
 	Class   string // otra clase para el <body>
 	Refresh int    // segundos hasta que se recarga sola; 0, nunca
 
+	// Hub es la dirección del inicio, donde están todas las apps: el botón de la
+	// barra. Vacía, no hay botón, salvo detrás de la pasarela, que Prepare pone «/».
+	Hub string
+	// Raiz: los estáticos son los de /static/, aunque Base sea otra. Es para las
+	// páginas de la pasarela que se ven dentro de una app (/gastos/_cuenta).
+	Raiz bool
+	// Manifest es la dirección del manifiesto, si no es el de la app; «-», ninguno.
+	Manifest string
+
 	// Esto lo pone httpx al pintarla.
 	Base    string // donde está la app: «/gastos» detrás de la pasarela
 	Name    string // el nombre visible de la persona
@@ -89,7 +104,34 @@ type Data interface{ Shell() *Page }
 func (p *Page) Shell() *Page { return p }
 
 // Static es la dirección de un fichero de static/, con su hash: {{.Static "lista.js"}}.
-func (p *Page) Static(name string) string { return p.Base + p.kit.path(name) }
+func (p *Page) Static(name string) string {
+	if p.Raiz {
+		return p.kit.path(name)
+	}
+	return p.Base + p.kit.path(name)
+}
+
+// Brand es adónde lleva la marca de la barra.
+func (p *Page) Brand() string {
+	switch {
+	case p.kit.Home != "":
+		return p.kit.Home
+	case p.kit.IsHub && p.Hub != "":
+		return p.Hub
+	}
+	return p.Base + "/"
+}
+
+// ManifestURL es la dirección del manifiesto; vacía, no se enlaza ninguno.
+func (p *Page) ManifestURL() string {
+	switch p.Manifest {
+	case "":
+		return p.Base + "/manifest.webmanifest"
+	case "-":
+		return ""
+	}
+	return p.Manifest
+}
 
 // App es la app de la página, para la carcasa.
 func (p *Page) App() *Kit { return p.kit }
@@ -189,6 +231,9 @@ func (k *Kit) Execute(w io.Writer, name string, d Data) error {
 func (k *Kit) Prepare(d Data, base, name string) *Page {
 	p := d.Shell()
 	p.kit, p.Base, p.Name, p.Version = k, base, name, version.Version
+	if p.Hub == "" && base != "" {
+		p.Hub = "/"
+	}
 	return p
 }
 

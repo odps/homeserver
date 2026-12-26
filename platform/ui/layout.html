@@ -14,16 +14,17 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
 {{end}}<title>{{with .Title}}{{.}} · {{end}}{{$app.Title}}</title>
 <link rel="stylesheet" href="{{.Static "app.css"}}">
 <link rel="icon" href="{{.Static "icon.svg"}}" type="image/svg+xml">
-{{if $app.TouchIcon}}<link rel="apple-touch-icon" href="{{.Base}}/assets/icon-maskable.png">
-{{end}}<link rel="manifest" href="{{.Base}}/manifest.webmanifest">
-{{if $app.JS}}<script src="{{.Static "hs.js"}}" defer></script>
+{{if $app.TouchIcon}}<link rel="apple-touch-icon" href="{{if .Manifest}}{{.Static "icon-maskable.png"}}{{else}}{{.Base}}/assets/icon-maskable.png{{end}}">
+{{end}}{{with .ManifestURL}}<link rel="manifest" href="{{.}}">
+{{end}}{{if $app.JS}}<script src="{{.Static "hs.js"}}" defer></script>
 {{end}}{{with .Script}}<script src="{{$.Shell.Static .}}" defer></script>
 {{end}}</head>
 <body class="tab-{{.Tab}}{{with .Class}} {{.}}{{end}}">
 <a class="skip" href="#contenido">Saltar al contenido</a>
 <header class="bar">
   <div class="bar-in">
-    <a class="brand" href="{{.Base}}/" aria-label="{{$app.Title}}, inicio"><img src="{{.Static "icon.svg"}}" alt="" width="30" height="30">{{$app.Title}}</a>
+    {{if and .Hub (not $app.IsHub)}}<a class="hub" href="{{.Hub}}" aria-label="Inicio, con todas las apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm9 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm-9 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm9 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/></svg></a>{{end}}
+    <a class="brand" href="{{.Brand}}" aria-label="{{$app.Title}}, inicio"><img src="{{.Static "icon.svg"}}" alt="" width="30" height="30">{{$app.Title}}</a>
     {{with .TabLinks}}<nav class="tabs" aria-label="Secciones de {{$app.Title}}">
       {{range .}}<a href="{{.Href}}"{{if .On}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{.Icon}}</svg><span>{{.Label}}</span></a>
       {{end}}</nav>{{end}}

@@ -231,3 +231,44 @@ func TestInitial(t *testing.T) {
 		}
 	}
 }
+
+// TestInicio: el botón que lleva a todas las apps sale solo detrás de la pasarela, y la
+// marca, el manifiesto y los estáticos van adonde toca en las páginas de la pasarela, que
+// se ven también dentro de una app.
+func TestInicio(t *testing.T) {
+	const boton = `<a class="hub" href="/" aria-label="Inicio, con todas las apps">`
+	normal, hub, panel := testApp(), testApp(), testApp()
+	hub.IsHub, panel.Home = true, "/administracion/"
+	for name, c := range map[string]struct {
+		app  App
+		base string
+		page Page
+		yes  []string
+		no   []string
+	}{
+		"suelta":            {normal, "", Page{}, []string{`class="brand" href="/"`, `href="/manifest.webmanifest"`}, []string{`class="hub"`}},
+		"tras la pasarela":  {normal, "/prueba", Page{}, []string{boton, `class="brand" href="/prueba/"`, `href="/prueba/manifest.webmanifest"`, `href="/prueba/static/`}, nil},
+		"en otro puerto":    {normal, "/_hs", Page{Hub: "https://casa.example/"}, []string{`class="hub" href="https://casa.example/"`}, nil},
+		"inicio":            {hub, "", Page{Hub: "/", Raiz: true, Manifest: "/static/m"}, []string{`class="brand" href="/"`, `href="/static/m"`}, []string{`class="hub"`}},
+		"inicio en una app": {hub, "/prueba", Page{Raiz: true, Manifest: "-"}, []string{`class="brand" href="/"`, `href="/static/`}, []string{`class="hub"`, `rel="manifest"`, "/prueba/static/"}},
+		"administración":    {panel, "", Page{Hub: "/"}, []string{boton, `class="brand" href="/administracion/"`}, nil},
+	} {
+		k := newKit(t, c.app)
+		d := &struct{ Page }{c.page}
+		k.Prepare(d, c.base, "")
+		var b strings.Builder
+		if err := k.Execute(&b, "pagina.html", d); err != nil {
+			t.Fatal(name, err)
+		}
+		for _, s := range c.yes {
+			if !strings.Contains(b.String(), s) {
+				t.Errorf("%s: falta %s", name, s)
+			}
+		}
+		for _, s := range c.no {
+			if strings.Contains(b.String(), s) {
+				t.Errorf("%s: sobra %s", name, s)
+			}
+		}
+	}
+}

@@ -37,6 +37,7 @@
 .toast { animation: in .4s var(--ease); }
 .toast.error { background: var(--danger-soft); }
 .toast.error::before { background: var(--danger); }
+.toast.error::first-letter { text-transform: uppercase; } /* los errores de Go van en minúscula */
 @keyframes in { from { transform: translateY(-6px); } }
 .note { background: var(--rule-soft); }
 .note::before { background: var(--muted); }

@@ -37,7 +37,7 @@ func TestEstaticos(t *testing.T) {
 	old := "/static/0123456789ab/app.css"
 
 	const forever = "public, max-age=31536000, immutable"
-	for path, cache := range map[string]string{now: forever, old: "no-cache", "/static/app.css": "no-cache", "/static/icon.svg": "no-cache"} {
+	for path, cache := range map[string]string{now: forever, old: "no-cache", "/static/app.css": "no-cache", "/static/icon.svg": "public, max-age=86400"} {
 		rec := fetch(k.ServeStatic, path)
 		if rec.Code != 200 || rec.Header().Get("Cache-Control") != cache {
 			t.Errorf("%s: %d, Cache-Control %q; quiero %q", path, rec.Code, rec.Header().Get("Cache-Control"), cache)
@@ -133,5 +133,19 @@ func TestGuion(t *testing.T) {
 	a.JS = true
 	if p := newKit(t, a).path("hs.js"); !strings.HasSuffix(p, "/hs.js") || strings.Count(p, "/") != 3 {
 		t.Error(p)
+	}
+}
+
+// TestHas: la pasarela sirve los de dos aspectos en la misma dirección, y con esto sabe
+// de cuál es cada uno.
+func TestHas(t *testing.T) {
+	a, b := newKit(t, testApp()), newKit(t, with(testApp(), "web/static/app.css", ".otro{}"))
+	if p := a.path("app.css"); !a.Has(p) || b.Has(p) {
+		t.Errorf("%s es solo del primero", p)
+	}
+	for _, p := range []string{"/static/app.css", "/static/0123456789ab/app.css", "/static/", "", a.path("app.css") + "x"} {
+		if a.Has(p) {
+			t.Errorf("%q no es ninguno de los suyos", p)
+		}
 	}
 }
