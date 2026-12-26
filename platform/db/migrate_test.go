@@ -1,8 +1,10 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -246,8 +248,16 @@ func TestMigrateLockedTable(t *testing.T) {
 	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var pg *pgconn.PgError
-	if err := db.Migrate(limited, pool, schema, files, "m"); !errors.As(err, &pg) || pg.Code != "55P03" {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	err = db.Migrate(limited, pool, schema, files, "m")
+	slog.SetDefault(before)
+	if !errors.As(err, &pg) || pg.Code != "55P03" {
 		t.Fatalf("con la tabla ocupada: %v", err)
+	}
+	if !strings.Contains(log.String(), "app="+schema) { // en el proceso hay varias apps
+		t.Errorf("no dice de qué app es: %s", &log)
 	}
 
 	runs := 0

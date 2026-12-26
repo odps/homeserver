@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("HS_TEST") {
 	case "hs":
 		main()
+	case "unidad":
+		withoutDNS()
+		main()
 	case "init":
 		reportInit()
 		os.Exit(0)
@@ -64,7 +67,7 @@ func TestChoose(t *testing.T) {
 		"hs serve --apps=":               "falta --apps",
 		"hs serve --apps=nadie":          `"nadie"`,
 		"hs serve --apps=servicio":       `"servicio"`,
-		"hs serve --apps=hola,gastos":    "una app por proceso",
+		"hs serve --apps=hola,gastos":    "--env-dir",
 		"hs serve --apps=hola otra":      `"otra"`,
 		"hs serve --otra=hola":           "otra",
 		"hs --apps=hola":                 "apps",
@@ -252,8 +255,8 @@ func TestAppProcess(t *testing.T) {
 	}
 }
 
-// Dos apps en el mismo proceso, cada una con su configuración. Todavía no se despliega
-// así, pero nada del paquete app ni de estas dos lo puede impedir.
+// Dos apps en el mismo proceso, cada una con su configuración y hasta con su clave de la
+// pasarela. Todas juntas, y como las arranca runit, en TestSuite.
 func TestTwoAppsInOneProcess(t *testing.T) {
 	dsn := dbtest.Database(t, "hola", "gastos")
 	ctx, cancel := context.WithCancel(context.Background())

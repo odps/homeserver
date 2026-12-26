@@ -5,8 +5,15 @@
 //
 // También se le puede llamar por el suyo:
 //
-//	hs serve --apps=<app>      una app
+//	hs serve --apps=<app>      una app, con la configuración del entorno
 //	hs <servicio> [args…]      un servicio
+//	hs serve --env-dir=<dir> --data-dir=<dir> --apps=<app>:<puerto>[,…]
+//	                           una unidad: varias apps en un proceso (app.RunUnit), cada
+//	                           una con <env>/<app>.env, <data>/<app> y su puerto
+//
+// La línea de una unidad la escribe el updater de una versión y la puede leer el hs de
+// otra, si se corta un despliegue. Una app que no conoce se la salta, pero con una opción
+// que no conoce no arranca nada: lo que falte se añade por el entorno (docs/adr/003).
 //
 // Con un nombre que no conoce no arranca nada: lo dice y sale con 2.
 //
@@ -22,7 +29,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 
 	"homeserver/platform/app"
@@ -35,6 +44,12 @@ const self = "hs"
 // importa este fichero cuenta en la huella de todos los programas (cmd/release/builds.go),
 // y cada cambio del updater reiniciaría todas las apps.
 const autotest = "--arranca"
+
+// memoryLimits son los límites blandos de memoria (GOMEMLIMIT), en bytes, de los servicios
+// cuyo script no los puede poner, porque es de bootstrap.sh. En reposo usan la cuarta parte.
+// El updater no lleva: no se ha medido haciendo una copia. A las apps se lo pone él, con
+// lo que diga deploy/apps.json.
+var memoryLimits = map[string]int64{"gateway": 64 << 20, "netwatch": 64 << 20}
 
 func main() {
 	start, err := choose(os.Args)
@@ -64,25 +79,80 @@ func choose(args []string) (start func() int, err error) {
 		}
 		return program(args[0], args[1:])
 	}
+	start, err = serve(args[1:])
+	if err != nil {
+		return nil, fmt.Errorf("serve: %w", err)
+	}
+	return start, nil
+}
+
+func serve(args []string) (func() int, error) {
 	fs := flag.NewFlagSet("hs serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // el error sale en main
 	list := fs.String("apps", "", "")
-	if err := fs.Parse(args[1:]); err != nil {
-		return nil, fmt.Errorf("serve: %w", err)
+	envDir, dataDir := fs.String("env-dir", "", ""), fs.String("data-dir", "", "")
+	test := fs.Bool(strings.TrimLeft(autotest, "-"), false, "")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
 	}
-	if fs.NArg() > 0 {
-		return nil, fmt.Errorf("serve: sobra %q", fs.Arg(0))
-	}
-	switch names := strings.Split(*list, ","); {
+	switch {
+	case fs.NArg() > 0:
+		return nil, fmt.Errorf("sobra %q", fs.Arg(0))
 	case *list == "":
-		return nil, errors.New("serve: falta --apps=<app>")
-	case len(names) > 1:
-		return nil, errors.New("serve: de momento, una app por proceso")
-	case apps[names[0]] == nil:
-		return nil, fmt.Errorf("no hay ninguna app %q", names[0])
-	default:
-		return program(names[0], nil)
+		return nil, errors.New("falta --apps=<app>")
+	case *envDir == "" && *dataDir == "" && !*test:
+		if strings.ContainsAny(*list, ",:") {
+			return nil, errors.New("para varias apps, o con puertos, faltan --env-dir y --data-dir")
+		}
+		if apps[*list] == nil {
+			return nil, fmt.Errorf("no hay ninguna app %q", *list)
+		}
+		return program(*list, nil)
+	case *envDir == "" || *dataDir == "":
+		return nil, errors.New("faltan --env-dir o --data-dir")
 	}
+	members, unknown, err := unit(*list, *envDir, *dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if !*test {
+		return func() int { return app.RunUnit(members) }, nil
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("no hay ninguna app %q", unknown)
+	}
+	return func() int {
+		for _, m := range members {
+			if code := checkSpec(m.Name, m.New); code != 0 {
+				return code
+			}
+		}
+		fmt.Println(self, version.Version)
+		return 0
+	}, nil
+}
+
+// unit son las apps de «agenda:8105,cartera:8109», y cuáles no lleva este binario. Esas
+// no son un error: parar por una a las demás sería peor (app.Member.New).
+func unit(list, envDir, dataDir string) (members []app.Member, unknown []string, err error) {
+	ports := map[uint64]bool{}
+	for _, item := range strings.Split(list, ",") {
+		name, port, _ := strings.Cut(item, ":")
+		n, err := strconv.ParseUint(port, 10, 16)
+		if name == "" || err != nil || n == 0 {
+			return nil, nil, fmt.Errorf("%q no es <app>:<puerto>", item)
+		}
+		if slices.ContainsFunc(members, func(m app.Member) bool { return m.Name == name }) || ports[n] {
+			return nil, nil, fmt.Errorf("%q: la app o el puerto están repetidos", item)
+		}
+		ports[n] = true
+		if apps[name] == nil {
+			unknown = append(unknown, name)
+		}
+		members = append(members, app.Member{New: apps[name], Name: name, Addr: "127.0.0.1:" + port,
+			EnvFile: filepath.Join(envDir, name+".env"), DataDir: filepath.Join(dataDir, name)})
+	}
+	return members, unknown, nil
 }
 
 // program es la app o el servicio que se llama así. Las apps no miran los argumentos.
@@ -95,7 +165,12 @@ func program(name string, args []string) (func() int, error) {
 		return func() int { app.Run(spec()); return 0 }, nil
 	}
 	if run != nil {
-		return func() int { return run(args) }, nil
+		return func() int {
+			if limit := memoryLimits[name]; limit != 0 && os.Getenv("GOMEMLIMIT") == "" {
+				debug.SetMemoryLimit(limit)
+			}
+			return run(args)
+		}, nil
 	}
 	return nil, fmt.Errorf("no hay ninguna app ni servicio %q", name)
 }
@@ -105,12 +180,19 @@ func program(name string, args []string) (func() int, error) {
 // los de una release antes de pasar a ella.
 func selfTest(name string, spec func() app.App) int {
 	if spec != nil {
-		if a := spec(); a.Name != name || a.Setup == nil {
-			fmt.Fprintf(os.Stderr, "hs: la app %s dice ser %q\n", name, a.Name)
-			return 1
+		if code := checkSpec(name, spec); code != 0 {
+			return code
 		}
 	}
 	fmt.Println(name, version.Version)
+	return 0
+}
+
+func checkSpec(name string, spec func() app.App) int {
+	if a := spec(); a.Name != name || a.Setup == nil {
+		fmt.Fprintf(os.Stderr, "hs: la app %s dice ser %q\n", name, a.Name)
+		return 1
+	}
 	return 0
 }
 
@@ -122,6 +204,7 @@ func usage(w io.Writer) {
 		return strings.Join(m, ", ")
 	}
 	fmt.Fprintf(w, `Uso: hs serve --apps=<app>
+     hs serve --env-dir=<dir> --data-dir=<dir> --apps=<app>:<puerto>[,…]
      hs <servicio> [argumentos]
      <app o servicio>, con un enlace a hs que se llame así
 Apps: %s

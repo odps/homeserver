@@ -129,7 +129,7 @@ func migrate(ctx context.Context, conn *pgxpool.Conn, schema string, migs []migr
 		if applied[m.version] {
 			continue
 		}
-		err := retryLocked(ctx, m.name, func() error {
+		err := retryLocked(ctx, schema, m.name, func() error {
 			return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, "SELECT set_config('lock_timeout', $1, true)", strconv.FormatInt(lockTimeout.Milliseconds(), 10)); err != nil {
 					return err
@@ -179,14 +179,14 @@ var (
 const lockTries = 5
 
 // retryLocked repite fn, que es una transacción entera, si no consigue un bloqueo.
-func retryLocked(ctx context.Context, name string, fn func() error) error {
+func retryLocked(ctx context.Context, schema, name string, fn func() error) error {
 	for try := 1; ; try++ {
 		err := fn()
 		var pg *pgconn.PgError
 		if !errors.As(err, &pg) || pg.Code != "55P03" || try == lockTries { // lock_not_available
 			return err
 		}
-		slog.Warn("migración a la espera: la tabla está ocupada", "migracion", name, "intento", try)
+		slog.Warn("migración a la espera: la tabla está ocupada", "app", schema, "migracion", name, "intento", try)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

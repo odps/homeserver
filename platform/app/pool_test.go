@@ -23,7 +23,7 @@ func TestPoolConfig(t *testing.T) {
 		}
 		cfg := pool.Config()
 		pool.Close()
-		if cfg.MaxConns != c.quiere || cfg.MinConns != 0 || cfg.MinIdleConns != 0 || cfg.MaxConnIdleTime != 2*time.Minute || cfg.MaxConnLifetime != 30*time.Minute {
+		if cfg.MaxConns != c.quiere || cfg.MinConns != 0 || cfg.MinIdleConns != 0 || cfg.MaxConnIdleTime != 30*time.Second || cfg.HealthCheckPeriod != 30*time.Second || cfg.MaxConnLifetime != 30*time.Minute {
 			t.Errorf("con %d: máximo %d, mínimo %d/%d, ociosa %v, vida %v", c.pide, cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns, cfg.MaxConnIdleTime, cfg.MaxConnLifetime)
 		}
 	}
@@ -88,7 +88,7 @@ func TestHealthAsksSeldom(t *testing.T) {
 	asked(3)
 
 	// La pasarela pregunta cada minuto: una conexión ociosa tiene que poder
-	// llegar a cerrarse entre dos preguntas (2 min, y 1 más hasta que el pool mira).
+	// llegar a cerrarse entre dos preguntas.
 	for range 4 {
 		clock = clock.Add(time.Minute)
 		get(http.StatusOK)

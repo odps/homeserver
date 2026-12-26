@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -64,8 +65,7 @@ type App struct {
 }
 
 // Lookup da el valor de una variable de configuración, vacío si no está puesta. Es
-// os.Getenv salvo en los tests, y cuando varias apps compartan proceso, cada una
-// tendrá la suya.
+// os.Getenv en una app que va sola; en una unidad, cada app tiene la suya (RunUnit).
 type Lookup func(key string) string
 
 // Env es lo que recibe Setup: todo lo que la app tiene de fuera. En un proceso puede
@@ -99,7 +99,7 @@ func (e *Env) Config(key, def string) string {
 
 // Run arranca la app con el entorno del proceso y lo termina cuando se detiene.
 func Run(a App) {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil)).With("app", a.Name)
+	log := processLog().With("app", a.Name)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := Serve(ctx, a, os.Getenv, log); err != nil {
@@ -108,10 +108,24 @@ func Run(a App) {
 	}
 }
 
+// processLog es el registro del proceso, a la salida, que recoge runit. Cada app escribe
+// en él con su «app=». Lo poco que no pasa por env.Log (una biblioteca, platform/db) sale
+// por el mismo sitio.
+func processLog() *slog.Logger {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	slog.SetDefault(log)
+	return log
+}
+
 // Serve ejecuta la app con la configuración que se le da hasta que se cancela ctx, y
 // entonces la para ordenadamente. No toca nada del proceso (señales, variables de
 // entorno, salida), así que puede haber varias a la vez, cada una con su DATA_DIR,
 // su DATABASE_URL y su ADDR.
+//
+// Lo primero es quedarse con el puerto: una segunda copia de la app no lo consigue, y
+// termina sin conectar con la base, migrar ni arrancar tareas. Mientras la app se monta,
+// quien llama espera. No evita que se solapen dos copias al parar: el puerto se suelta
+// al empezar (1), y la app sigue hasta acabar.
 //
 // Al parar, en este orden y en menos de lo que espera runit:
 //  1. deja de aceptar peticiones y acaba las que tiene a medias. Las tareas de fondo
@@ -138,6 +152,12 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer ln.Close() // si no llega a servir; después ya lo ha cerrado el servidor
 
 	pool, err := connect(ctx, dsn, a.Name, a.MaxConns)
 	if err != nil {
@@ -185,13 +205,14 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	if err := a.Setup(env); err != nil {
 		return err
 	}
-	srv := newServer(addr, env.handler(a.Name, key, mode))
+	srv := newServer(env.handler(a.Name, key, mode), log)
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("escuchando", "addr", addr, "version", version.Version)
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("escuchando", "addr", ln.Addr().String(), "version", version.Version)
 
 	select {
 	case err := <-errc:
+		srv.Close() // las peticiones a medias: el proceso puede seguir, con otras apps
 		return err
 	case <-ctx.Done():
 	}
@@ -211,14 +232,15 @@ func (e *Env) handler(name, key string, mode proxyMode) http.Handler {
 }
 
 const (
-	// defaultMaxConns: son 15 procesos contra un solo PostgreSQL. Con dos, quien
+	// defaultMaxConns: son 15 apps contra un solo PostgreSQL. Con dos, quien
 	// tenga una abierta (una transacción, o las filas de una consulta a medio
 	// leer) no puede pedir otra al pool: bastan dos peticiones así para que la
 	// app se quede bloqueada. Dentro de una transacción se usa siempre el tx.
 	defaultMaxConns = 2
 	// maxConnIdleTime: cada conexión abierta es un proceso de PostgreSQL. Las
-	// que no se usan se cierran (el pool lo mira una vez por minuto).
-	maxConnIdleTime = 2 * time.Minute
+	// que no se usan se cierran: el pool lo mira cada connCheckPeriod.
+	maxConnIdleTime = 30 * time.Second
+	connCheckPeriod = 30 * time.Second
 	// maxConnLifetime renueva también las que siempre están ocupadas: el
 	// proceso del servidor engorda con el uso.
 	maxConnLifetime = 30 * time.Minute
@@ -245,7 +267,7 @@ func connect(ctx context.Context, dsn, schema string, maxConns int32) (*pgxpool.
 		cfg.MaxConns = maxConns
 	}
 	cfg.MinConns, cfg.MinIdleConns = 0, 0
-	cfg.MaxConnIdleTime = maxConnIdleTime
+	cfg.MaxConnIdleTime, cfg.HealthCheckPeriod = maxConnIdleTime, connCheckPeriod
 	cfg.MaxConnLifetime = maxConnLifetime
 	params := cfg.ConnConfig.RuntimeParams
 	params["search_path"] = schema
@@ -256,8 +278,8 @@ func connect(ctx context.Context, dsn, schema string, maxConns int32) (*pgxpool.
 }
 
 // healthEvery es cada cuánto pregunta /health a la base de verdad mientras
-// responda. La pasarela lo pide cada minuto: preguntando cada vez, ninguna app
-// llegaría a cerrar su conexión (maxConnIdleTime).
+// responda. La pasarela lo pide cada minuto: preguntando cada vez, todas las apps
+// tendrían su conexión abierta la mitad del tiempo (maxConnIdleTime).
 const healthEvery = 5 * time.Minute
 
 // health responde sin identidad, así que no dice por qué falla la base (el

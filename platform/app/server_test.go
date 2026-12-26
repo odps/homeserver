@@ -54,15 +54,14 @@ func serve(t *testing.T, log *slog.Logger, mux *http.ServeMux) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newServer("", guard(testKey, proxyRequired, recoverPanics(log, mux, nil)))
-	srv.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	srv := newServer(guard(testKey, proxyRequired, recoverPanics(log, mux, nil)), slog.New(slog.DiscardHandler))
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return "http://" + ln.Addr().String()
 }
 
 func TestServerLimits(t *testing.T) {
-	srv := newServer("127.0.0.1:0", http.NotFoundHandler())
+	srv := newServer(http.NotFoundHandler(), slog.New(slog.DiscardHandler))
 	if srv.ReadHeaderTimeout <= 0 || srv.MaxHeaderBytes <= 0 {
 		t.Fatalf("sin límites: %v %v", srv.ReadHeaderTimeout, srv.MaxHeaderBytes)
 	}

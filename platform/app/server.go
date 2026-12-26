@@ -34,10 +34,10 @@ const (
 // newServer es el servidor HTTP común. No lleva ReadTimeout ni WriteTimeout:
 // los plazos de cada petición los pone la pasarela, que sabe qué apps suben y
 // bajan ficheros grandes.
-func newServer(addr string, h http.Handler) *http.Server {
+func newServer(h http.Handler, log *slog.Logger) *http.Server {
 	return &http.Server{
-		Addr:              addr,
 		Handler:           h,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,

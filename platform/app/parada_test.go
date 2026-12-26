@@ -31,7 +31,7 @@ func listen(t *testing.T, release <-chan struct{}) (srv *http.Server, url string
 		t.Fatal(err)
 	}
 	in, out = make(chan struct{}, 1), make(chan error, 1)
-	srv = newServer("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv = newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		in <- struct{}{}
 		select {
 		case <-release:
@@ -39,8 +39,7 @@ func listen(t *testing.T, release <-chan struct{}) (srv *http.Server, url string
 		case <-r.Context().Done():
 		}
 		out <- r.Context().Err()
-	}))
-	srv.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	}), slog.New(slog.DiscardHandler))
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return srv, "http://" + ln.Addr().String(), in, out
