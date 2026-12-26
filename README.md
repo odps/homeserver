@@ -121,33 +121,35 @@ Si no, se vuelve a la anterior, con sus scripts de arranque, y se comprueba igua
 
 ## Acceso público
 
-Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía todo a la pasarela (`127.0.0.1:8100`), que pide login antes de llegar al panel (`/`) o a las apps (`/hola/`, …). Son dos ámbitos separados, cada uno con su cookie y sus sesiones. El tráfico no pasa por Cloudflare, que en España se bloquea durante los partidos. En el móvil, Tailscale corre en modo userspace como un nodo aparte (servicio `tailscale_web`) compilado con `GOOS=android`, porque la app de Android no hace Funnel.
+Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía todo a la pasarela (`127.0.0.1:8100`), que pide entrar antes de llegar al inicio (`/`) o a las apps (`/agenda/`, …). Con una cuenta se llega a todo lo que esa cuenta tiene. El tráfico no pasa por Cloudflare, que en España se bloquea durante los partidos. En el móvil, Tailscale corre en modo userspace como un nodo aparte (servicio `tailscale_web`) compilado con `GOOS=android`, porque la app de Android no hace Funnel.
 
-- **Panel (administrador):** contraseña (`gateway passwd`, argon2id) y código TOTP (`gateway totp`, con 8 códigos de recuperación de un solo uso).
-  - Las sesiones viven en el servidor (30 días como máximo, 7 sin uso) y se pueden cerrar desde el panel.
-  - Límites de intentos fallidos: 5 seguidos por cuenta y red, y luego esperas de 1 a 15 minutos; 20 por red y 30 en total cada 15 minutos; y como mucho 2 cálculos argon2 a la vez.
-- **Apps (usuarios):** cuentas propias, con usuario y contraseña y sin 2FA, que se gestionan en la sección «Usuarios» del panel.
+- **Cuentas:** usuario, contraseña (argon2id) y, si se quiere, un código de verificación con 8 de recuperación. Se gestionan en Administración, y cada persona, la suya en `_cuenta`: contraseña, código y sesiones abiertas.
   - Cada cuenta tiene sus apps permitidas y un rol: `usuario`, o `admin`, que gestiona el contenido compartido de todos.
-  - Se entra por `/<app>/_login`, dentro de la ruta de la app, para que una app instalada no salga de su ventana. El menú de cuenta de cada app lleva a `/<app>/_cuenta`, donde cada persona cambia su contraseña y cierra sus otros dispositivos, y a «Salir».
-  - La sesión dura 90 días como máximo, se use o no; después hay que volver a entrar.
-  - Una sesión de app no abre el panel ni las apps que esa cuenta no tenga permitidas.
-  - Límites de intentos: como los del panel, contados aparte y con 100 en total.
-  - El manifiesto y los iconos de cada app son públicos, porque el navegador los pide sin cookies al instalarla. En el puerto propio de una app (Dossier) no hay nada suyo público.
-- **Agente y clientes MCP:** `Authorization: Bearer <token>`. Cada token vale para unas apps concretas, caduca y puede actuar en nombre de un usuario (`gateway token new <nombre> [apps] [días] [usuario]` o desde el panel). Los tokens no abren el panel.
+  - Se entra por `/_login` o, dentro de una app, por `/<app>/_login`, para que una app instalada no salga de su ventana. En el puerto de Dossier, por `/_hs/_login`.
+  - Lo delicado (Administración, la contraseña, el código) pide uno dado hace 10 minutos como mucho (`_confirmar`). Un código vale una sola vez.
+  - La sesión dura 90 días como máximo y 30 sin uso. Cambiar la contraseña o el código cierra las demás.
+  - Límites: 5 contraseñas seguidas por cuenta y red, y luego esperas de 1 a 15 minutos; 20 por red y 100 en total cada 15 minutos; 10 códigos por cuenta cada 15 minutos; y como mucho 2 cálculos argon2 a la vez.
+- **Administración** (`/administracion/`): la abre **una** cuenta, la unida (`gateway cuenta vincular`), que además es `admin` y necesita código. Ser `admin` no basta. La primera vez se une sola si solo hay una cuenta `admin` activa.
+  - `/login` es la otra puerta: la contraseña del panel (`gateway passwd`) y el mismo código (`gateway totp`). No depende de las cuentas y solo abre Administración. Sesiones de 30 días como máximo y 7 sin uso, y sus propios límites, con 30 en total.
+  - Qué hacer si no se puede entrar: [docs/cuentas.md](docs/cuentas.md#no-se-puede-entrar).
+- **Público:** el manifiesto y los iconos de cada app, porque el navegador los pide sin cookies al instalarla. En el puerto propio de una app (Dossier) no hay nada suyo público.
+- **Agente y clientes MCP:** `Authorization: Bearer <token>`. Cada token vale para unas apps concretas, caduca y puede actuar en nombre de un usuario (`gateway token new <nombre> [apps] [días] [usuario]` o desde el panel). Los tokens no abren el inicio, Mi cuenta ni Administración, y se van con su cuenta.
 - **Identidad hacia las apps:** reciben `X-Auth-User`, `X-Auth-Name` (codificado como URL) y `X-Auth-Role`, nunca el token ni las cookies. La pasarela borra esas cabeceras si las manda el cliente, y en Go se leen con `app.User(r)`.
+  - Van firmadas en `HS-Identity`, para esa app y por un minuto: una app no puede hacerse pasar por nadie ante otra ([ADR 4](docs/adr/004-cuentas-en-ficheros-e-identidad-firmada.md)).
   - Las rutas y tools con datos exigen una persona (`IsUser()`). `/health` no pide identidad y solo da la versión y si la base responde.
-  - La pasarela demuestra que es ella con una clave (`~/srv/env/proxy.key`, que crea el updater) que cada app lee de `HS_PROXY_KEY_FILE`. Sin esa variable la app no arranca: `/health` no responde y el updater vuelve a la versión anterior.
+  - La pasarela demuestra además que es ella con una clave (`~/srv/env/proxy.key`, que crea el updater) que cada app lee de `HS_PROXY_KEY_FILE`. Sin esa variable la app no arranca: `/health` no responde y el updater vuelve a la versión anterior.
 - **Protecciones de las peticiones:**
   - Las que no son GET deben venir del mismo origen (`Origin`/`Sec-Fetch-Site`), y los formularios del panel llevan token CSRF.
   - CSP estricta en la pasarela, y otra básica (sin iframes) para las apps que no pongan la suya.
   - HSTS.
   - Límites de tamaño y de tiempo por petición, y como mucho 64 peticiones simultáneas.
-- **Auditoría** en `~/srv/state/audit.jsonl`: logins del panel y de las apps, fallos, tokens, usuarios y acciones del panel.
+- **Auditoría** en `~/srv/state/audit.jsonl` (180 días): entradas, tokens, cuentas y acciones de Administración. Lo que puede provocar cualquiera desde fuera va aparte y agrupado, en `audit-fallos.jsonl` (90 días), para que una avalancha no borre lo demás. Lo importante avisa por Telegram, sin decir de quién.
+- **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json` y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
 - Las apps deben usar enlaces relativos o respetar `X-Forwarded-Prefix`. Las redirecciones absolutas se corrigen solas.
 
-## Panel
+## Inicio y Administración
 
-`/` es el panel de inicio. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
+`/` es el inicio: las apps de cada cuenta. `/administracion/` es el panel del servidor. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
 - **Apps:** estado por `/health`, versión, abrir y reiniciar, y los servicios runit.
   - Las que comparten proceso (una unidad, `units` en `deploy/apps.json`) salen en Servicios como uno solo, y reiniciar una las reinicia todas: el botón lo dice. Si se caen a la vez, llega un aviso y no uno por app.
   - Si una unidad va con una app por proceso, sale en ámbar con el motivo, y se avisa por Telegram.
@@ -156,7 +158,7 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 - **Móvil:** batería, temperatura, memoria, disco, wifi y eventos de `netwatch`.
 - **Despliegues:** versión activa, historial del updater, versiones descartadas y copias de la base de datos.
 - **Copias:** la copia cifrada de cada noche y las claves públicas que pueden abrirla. Avisa mientras no haya una a salvo en el PC.
-- **Usuarios:** las cuentas de las apps.
+- **Cuentas:** las de cada persona, con sus apps y sus sesiones.
 - **Asistente:** claves, modelo y permisos de Talia, el bot de Telegram.
 - **Avisos:** qué se avisa por Telegram y cuándo.
 - **Seguridad:** sesiones, tokens y auditoría.

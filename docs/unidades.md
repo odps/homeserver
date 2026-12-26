@@ -8,7 +8,7 @@ Las órdenes son para el móvil, por SSH. Lo que cambia `deploy/apps.json` se de
 
 ## Lo de cada día
 
-- **Reiniciar una:** desde el panel, o con `sv restart $PREFIX/var/service/agenda`. Se reinician todas. `sv restart` con otra, como `gastos`, no sirve: arranca una copia que no puede atender, y el updater la para en un par de minutos.
+- **Reiniciar una:** desde Administración, o con `sv restart $PREFIX/var/service/agenda`. Se reinician todas. `sv restart` con otra, como `gastos`, no sirve: arranca una copia que no puede atender, y el updater la para en un par de minutos.
 - **Ver el log de una:** `grep -h app=gastos $PREFIX/var/log/sv/*/current`.
 - **Apagar una:** `: > $PREFIX/var/service/gastos/down`. Ese fichero, vacío, es la marca de una persona. En un par de minutos sale del proceso, y las demás se cortan un momento. Mientras, ni se comprueba ni avisa. Para encenderla, `sv-enable gastos`. `sv-disable gastos` no basta: el fichero ya está, y lo deja como estaba; una que va sola sí se apaga con `sv-disable`. Si apagas `agenda`, el proceso pasa al servicio de la siguiente de la lista.
 - **Parar una un rato**, para restaurar sus datos: `sv down` solo sirve con las que van solas y con `agenda`, que las para a todas. Dura hasta que la vuelvas a arrancar, se despliegue algo o se reinicie el updater.
@@ -27,7 +27,7 @@ Para separarlas todas, quita `units` entero. Para volver a meter una, ponla al f
 
 ## Retirar una
 
-Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece del panel, de los lanzadores y del asistente. **No se borra nada:** su base de datos, sus ficheros y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Por ejemplo, para `hola`:
+Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lista ni de `units`, y despliega. Deja de arrancar y de comprobarse, y desaparece de Administración, del inicio y del asistente. **No se borra nada:** su base de datos, sus ficheros y los permisos de cada cuenta siguen en el móvil y en las copias. Para que vuelva, quítalo. Por ejemplo, para `hola`:
 
 ```json
 { "name": "hola", "port": 8101, "title": "Hola", "hidden": true, "retired": true }

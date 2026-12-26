@@ -29,7 +29,7 @@ Para mirar sin publicar: `go run ./cmd/release aprobar -solo-comprobar`. Para un
 - **Los commits.** ¿Los reconoces todos? Es lo único que la herramienta no puede saber por ti.
 - **Base de datos.**
   - «añade»: se puede volver atrás sin problema.
-  - «REESCRIBE DATOS», «BORRA O RESTRINGE» o «sin clase»: volver a la versión anterior no lo deshace. Comprueba antes que hay una copia de seguridad de hoy (panel, Copias).
+  - «REESCRIBE DATOS», «BORRA O RESTRINGE» o «sin clase»: volver a la versión anterior no lo deshace. Comprueba antes que hay una copia de seguridad de hoy (Administración, Copias).
 - **«Ese commit no está en ninguna rama de este PC».** Alguien lo ha subido desde otro sitio. Si no has sido tú, no sigas.
 - **«Cambia quién puede aprobar despliegues».** Solo tiene que salir cuando cambias tú las claves.
 
@@ -114,6 +114,10 @@ El panel dice «El updater no da señales» o «El updater falla en todas las vu
    El bucle arranca también las apps que van dentro de `agenda`, que se quejan de que su puerto está ocupado. Lo ordena el updater al arrancar, y por eso va el último: necesita PostgreSQL en marcha.
 
 Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla. Arranca también, sin que hagan nada, todas las apps y servicios de esa versión, solas y juntas, y dice cuál falla.
+
+## No se puede entrar
+
+Qué hacer en cada caso, también sin contraseñas ni códigos: [Las cuentas, y cómo volver a entrar](cuentas.md#no-se-puede-entrar).
 
 ## Las claves
 
