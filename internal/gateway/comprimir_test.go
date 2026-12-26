@@ -333,7 +333,7 @@ func TestCSRFTapado(t *testing.T) {
 		cookies = append(cookies, ck.Name+"="+ck.Value)
 	}
 	reCSRF := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
-	for ruta, s := range map[string]session{"/": h.g.sessions.list(time.Now())[0], "/hola/_cuenta": h.g.appSessions.list(time.Now())[0]} {
+	for ruta, s := range map[string]session{rutaAdministracion: h.g.sessions.list(time.Now())[0], "/hola/_cuenta": h.g.appSessions.list(time.Now())[0]} {
 		vistos := map[string]bool{}
 		for range 3 {
 			resp := pideGzip(t, "GET", h.gw.URL+ruta, map[string]string{"Cookie": strings.Join(cookies, "; ")})
@@ -380,19 +380,29 @@ func TestEstaticos(t *testing.T) {
 		}
 	}
 	page, _ := io.ReadAll(get("/login", map[string]string{"Accept-Encoding": ""}).Body)
-	css := regexp.MustCompile(`/static/app\.css\?v=[0-9a-f]+`).FindString(string(page))
-	if css == "" {
+	inicio := regexp.MustCompile(`/static/[0-9a-f]{12}/app\.css`).FindString(string(page))
+	if inicio == "" {
 		t.Fatalf("la página no enlaza los estilos con su hash: %s", page)
 	}
-	resp := get(css, nil)
-	if got := descomprime(t, resp.Body); resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || got != string(estaticos()["app.css"].datos) {
-		t.Fatalf("%s: %v", css, resp.Header)
+	panel := urlEstatico("/static", "app.css")
+	if panel == inicio {
+		t.Fatal("Administración y el inicio tienen la misma hoja")
 	}
-	if r := get(css, map[string]string{"If-None-Match": resp.Header.Get("ETag")}); r.StatusCode != http.StatusNotModified {
-		t.Fatalf("con su ETag: %d", r.StatusCode)
+	// Tres sitios de donde salen, y a cada dirección, la suya.
+	for css, dice := range map[string]string{inicio: ".puerta", panel: ".sec-head", urlEstatico("/static", "fallo.css"): ".fallo-sola"} {
+		resp := get(css, nil)
+		if got := descomprime(t, resp.Body); resp.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || !strings.Contains(got, dice) {
+			t.Fatalf("%s: %v", css, resp.Header)
+		}
+		if r := get(css, map[string]string{"If-None-Match": resp.Header.Get("ETag")}); r.StatusCode != http.StatusNotModified {
+			t.Fatalf("%s con su ETag: %d", css, r.StatusCode)
+		}
 	}
-	if r := get("/static/app.css?v=de-otra-version", nil); r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-cache" {
-		t.Fatalf("con otro hash: %d %q", r.StatusCode, r.Header.Get("Cache-Control"))
+	// Las páginas que se quedaron abiertas con otra versión siguen teniendo hoja.
+	for _, ruta := range []string{"/static/fallo.css?v=de-otra-version", "/static/0123456789ab/app.css", "/static/app.css?v=de-otra-version"} {
+		if r := get(ruta, nil); r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: %d %q", ruta, r.StatusCode, r.Header.Get("Cache-Control"))
+		}
 	}
 	if r := get("/static/icon-192.png", nil); r.Header.Get("Content-Type") != "image/png" || r.Header.Get("ETag") == "" || r.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("icono: %v", r.Header)

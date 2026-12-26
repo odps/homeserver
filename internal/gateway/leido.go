@@ -78,5 +78,9 @@ func leerJSON[T any](path string) (m map[string]T, st fs.FileInfo, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return m, st, json.Unmarshal(b, &m)
+	err = json.Unmarshal(b, &m)
+	if m == nil { // el fichero dice «null»
+		m = map[string]T{}
+	}
+	return m, st, err
 }

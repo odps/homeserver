@@ -1,0 +1,2 @@
+{"time":"2026-12-26T21:15:22.8044191Z","event":"login","ip":"192.0.2.7","detail":{"factor":"totp"}}
+{"time":"2026-12-26T21:15:22.8044191Z","event":"app_login","ip":"192.0.2.7","detail":{"app":"hola","usuario":"ana"}}

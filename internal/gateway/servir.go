@@ -16,15 +16,30 @@ import (
 const esperaParada = 25 * time.Second
 
 const (
-	cadaRonda = time.Minute // entre rondas de avisos
+	cadaRonda  = time.Minute // entre rondas de avisos
+	cadaRepaso = time.Minute // entre repasos de cuentas y sesiones (cuentas.go)
 	// esperaAvisos es lo que se espera, además, a una ronda de avisos a medias:
 	// las apps dan por entregado lo que ya ha recogido. Sumado a esperaParada
 	// tiene que caber en los 35 s del updater.
 	esperaAvisos = 5 * time.Second
 )
 
-// atender sirve y manda los avisos hasta que ctx se cierra.
+// atender sirve, repasa las cuentas y manda los avisos hasta que ctx se cierra.
 func (g *gateway) atender(ctx context.Context, addr string, espera, ronda time.Duration) error {
+	g.repaso(g.clock())
+	defer g.audit.parar()
+	go func() {
+		t := time.NewTicker(cadaRepaso)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				g.repaso(g.clock())
+			}
+		}
+	}()
 	avisos := make(chan struct{})
 	go func() {
 		defer close(avisos)

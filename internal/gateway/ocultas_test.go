@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,18 @@ func TestAppsOcultas(t *testing.T) {
 	caida := atiende(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
 	h.g.apps["libros"] = appSpec{Name: "libros", Port: h.g.apps["hola"].Port}
 	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, caida), Hidden: true}
+	h.g.apps["cartera"], h.g.apps["zeta"], h.g.apps["asistente"] = appSpec{Name: "cartera"}, appSpec{Name: "zeta", Title: "Álbum"}, appSpec{Name: "asistente"}
+	// El inicio: ni ocultas ni retiradas, las más usadas delante y el asistente al final.
+	var salen []string
+	for _, a := range h.g.tarjetas(httptest.NewRequest("GET", "/", nil), appUser{Apps: []string{"hola", "retirada", "zeta", "asistente", "cartera", "libros"}}) {
+		salen = append(salen, a.Titulo+a.Nota)
+	}
+	if got := strings.Join(salen, " "); got != "Libros Cartera Álbum AsistentePor Telegram" {
+		t.Errorf("en el inicio: %s", got)
+	}
+	delete(h.g.apps, "cartera")
+	delete(h.g.apps, "zeta")
+	delete(h.g.apps, "asistente")
 	c := h.client()
 	h.login(t, c)
 	frag := func(sec string) string {
@@ -43,12 +56,12 @@ func TestAppsOcultas(t *testing.T) {
 		t.Error("el resumen no avisa de una app oculta caída")
 	}
 
-	_, crear, _ := strings.Cut(frag("users"), "Crear usuario")
+	_, crear, _ := strings.Cut(frag("users"), "Crear cuenta")
 	if strings.Contains(crear, `value="hola"`) || !strings.Contains(crear, `value="libros"`) {
 		t.Error("una cuenta nueva: se ofrece la oculta, o falta la normal")
 	}
 	h.g.users.create("maria", "María", []string{"hola"}, "usuario")
-	if gestionar, _, _ := strings.Cut(frag("users"), "Crear usuario"); !strings.Contains(gestionar, `value="hola" checked`) {
+	if gestionar, _, _ := strings.Cut(frag("users"), "Crear cuenta"); !strings.Contains(gestionar, `value="hola" checked`) {
 		t.Error("al gestionar una cuenta no sale su app oculta: guardar se la quitaría")
 	}
 }

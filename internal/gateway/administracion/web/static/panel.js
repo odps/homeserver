@@ -1,7 +1,25 @@
-// Panel de homeserver: refresca cada sección sin recargar la página, pide
+// Administración: refresca cada sección sin recargar la página, pide
 // confirmación en las acciones marcadas, copia los secretos recién creados y
 // marca en el menú la sección que se está viendo.
 // Sin dependencias ni scripts en línea (la CSP los prohíbe).
+
+// El código de verificación vale 10 minutos. Después se deja de pedir nada y se dice, sin
+// llevarse a nadie de la página: puede tener un formulario a medias, que además no se
+// pierde, porque al mandarlo se pide el código y se repite.
+let parado = false;
+const caduca = () => {
+  if (parado) return;
+  parado = true;
+  const p = document.createElement("p");
+  p.className = "caducado";
+  p.setAttribute("role", "status");
+  const a = document.createElement("a");
+  a.href = "/_confirmar?next=" + encodeURIComponent("/administracion/");
+  a.className = "button small";
+  a.textContent = "Escribir el código";
+  p.append("Han pasado 10 minutos: confirma con tu código para seguir viendo datos al día. ", a);
+  document.querySelector(".content").prepend(p);
+};
 
 // Una sección con [data-soon] espera un cambio inminente: se mira cada 3 s.
 for (const el of document.querySelectorAll("[data-refresh]")) {
@@ -9,13 +27,12 @@ for (const el of document.querySelectorAll("[data-refresh]")) {
   const next = () => setTimeout(tick, el.querySelector("[data-soon]") ? 3000 : every);
   const tick = async () => {
     // No pisar lo que el usuario está escribiendo ni gastar en segundo plano.
+    if (parado) return;
     if (!(document.hidden || el.contains(document.activeElement) || el.querySelector("details[open]"))) {
       try {
         const r = await fetch(el.dataset.refresh, { headers: { Accept: "text/html" } });
-        if (r.redirected && new URL(r.url).pathname === "/login") {
-          location.href = "/login";
-          return;
-        }
+        if (r.status === 401) return location.reload(); // sin sesión: a entrar
+        if (r.status === 403) return caduca();
         if (r.ok) el.innerHTML = await r.text();
       } catch {
         // Sin red: se reintenta en el siguiente ciclo.
@@ -43,10 +60,7 @@ document.addEventListener("click", async (e) => {
       getSelection().selectAllChildren(document.getElementById(copy.dataset.copy));
       copy.textContent = "Selecciónalo y cópialo";
     }
-    return;
   }
-  const dismiss = e.target.closest("[data-dismiss]");
-  if (dismiss) dismiss.parentElement.remove();
 });
 
 // El aviso de «hecho» ya se ha visto: que no vuelva a salir al recargar.
@@ -91,8 +105,8 @@ if (nav && "IntersectionObserver" in window) {
   mark(location.hash.slice(1) && links.has(location.hash.slice(1)) ? location.hash.slice(1) : "resumen");
 }
 
-// El aviso flotante se va solo al rato (también se puede cerrar).
-const flash = document.querySelector(".panel-page .flash");
+// El aviso flotante se va solo al rato, salvo si dice que algo ha fallado.
+const flash = document.querySelector(".toast:not(.error)");
 if (flash) {
   setTimeout(() => {
     flash.classList.add("is-leaving");

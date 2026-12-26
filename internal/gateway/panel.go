@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"homeserver/platform/ui"
 	"homeserver/platform/version"
 )
 
-// Panel de inicio: apps, móvil, despliegues y seguridad. Cada sección es un
-// fragmento HTML que la página refresca sola (web/static/app.js).
+// Administración: apps, móvil, despliegues, cuentas y seguridad. Cada sección es un
+// fragmento HTML que la página refresca sola (administracion/web/static/panel.js).
 
 type tokenView struct {
 	Name     string
@@ -25,10 +26,10 @@ type tokenView struct {
 }
 
 type panelData struct {
-	Version   string
+	ui.Page
+	Version   string // la activa; la de ui.Page es la de este programa
 	CSRF      string
 	SessionID string
-	Flash     string
 	NewToken  string // se muestra una sola vez tras crearlo
 	Apps      []appStatus
 	Services  []serviceStatus
@@ -43,6 +44,13 @@ type panelData struct {
 	AppNames  []string
 	Offered   []string // AppNames sin las ocultas: las que se ofrecen a una cuenta nueva
 	Users     []userView
+	Cuentas   map[string]cuentaVista // por usuario: su código y si abre Administración
+	Vinculada string                 // la cuenta que abre Administración; vacía, ninguna
+	Problema  string                 // lo que hay que arreglar en las cuentas
+	Alta      altaForm               // lo escrito en «Crear cuenta», si no ha valido
+	Uso       []usoVista             // cómo le llega a cada app quién pide (identidad.go)
+	UsoListas int
+	UsoTotal  int
 	AppSess   []session // sesiones abiertas de las cuentas de apps
 	NewSecret string    // contraseña temporal recién creada (se muestra una vez)
 	SecretFor string
@@ -51,6 +59,13 @@ type panelData struct {
 	Backups   backupView
 	// Clave privada de las copias recién creada (se muestra una vez).
 	NewBackupKey string
+}
+
+// altaForm es el formulario de una cuenta nueva.
+type altaForm struct {
+	Usuario, Nombre, Rol string
+	Apps                 []string
+	Misma                bool
 }
 
 // sections dice qué datos necesita cada fragmento, para no recoger de más.
@@ -81,8 +96,14 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 	"security": func(g *gateway, r *http.Request, d *panelData) {
 		now := g.clock()
 		d.Sessions = g.sessions.list(now)
-		d.Audit = g.audit.recent(25)
+		d.Audit = g.audit.recientes(40)
 		d.Recovery = g.recovery.remaining()
+		d.Vinculada, d.Problema = g.estadoCuentas()
+		if d.Apps == nil {
+			d.Apps = g.appStatuses(r.Context())
+		}
+		d.Uso = g.usoIdentidades(d.Apps, now)
+		d.UsoListas, d.UsoTotal = g.listasSinClave(d.Apps, now)
 		tokens, _ := g.tokens.list()
 		for name, e := range tokens {
 			d.Tokens = append(d.Tokens, tokenView{Name: name, User: e.User, Apps: strings.Join(e.Apps, ", "), Created: e.Created, Expires: e.Expires, LastUsed: e.LastUsed})
@@ -104,6 +125,13 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		d.AppNames = g.appNames()
 		d.Offered = slices.DeleteFunc(g.appNames(), func(n string) bool { return g.apps[n].Hidden })
 		d.Users = g.userViews()
+		d.Vinculada, d.Problema = g.estadoCuentas()
+		d.Cuentas = map[string]cuentaVista{}
+		for _, u := range d.Users {
+			if c, err := g.cuentaDe(u.Username); err == nil {
+				d.Cuentas[u.Username] = c
+			}
+		}
 		d.AppSess = g.appSessions.list(g.clock())
 	},
 }
@@ -133,15 +161,26 @@ func (g *gateway) base(r *http.Request) *panelData {
 	if tag == "" {
 		tag = version.Version
 	}
-	return &panelData{Version: tag, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Flash: flashText(r.URL.Query().Get("ok"))}
+	return &panelData{Version: tag, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Page: ui.Page{
+		Flash: flashText(r.URL.Query().Get("ok")), Script: "panel.js", Hub: "/", Manifest: manifiestoInicio}}
 }
 
+// manifiestoInicio es el de la pasarela instalada: abre el inicio.
+const manifiestoInicio = "/static/manifest.webmanifest"
+
 func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
+	g.panelEntero(w, r, http.StatusOK, func(*panelData) {})
+}
+
+// panelEntero pinta la página con todas sus secciones. poner añade lo que solo existe en
+// esta respuesta: una contraseña o un token recién creados, o lo que hay que corregir.
+func (g *gateway) panelEntero(w http.ResponseWriter, r *http.Request, status int, poner func(*panelData)) {
 	d := g.base(r)
 	for _, fill := range sections {
 		fill(g, r, d)
 	}
-	g.render(w, r, "panel.html", d)
+	poner(d)
+	g.renderStatus(w, r, status, "panel.html", d)
 }
 
 func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
@@ -164,8 +203,9 @@ var flashes = map[string]string{
 	"sesion":       "Sesión cerrada.",
 	"sesiones":     "Se han cerrado todas las demás sesiones.",
 	"revocado":     "Token revocado.",
-	"usuario":      "Usuario actualizado.",
-	"borrado":      "Usuario borrado.",
+	"usuario":      "Cuenta actualizada.",
+	"borrado":      "Cuenta borrada. Sus tokens ya no valen.",
+	"sincodigo":    "Se ha quitado su código de verificación.",
 	"appsesion":    "Sesión cerrada.",
 	"asistente":    "Configuración del asistente guardada. Se aplica en unos segundos.",
 	"avisos":       "Avisos guardados.",
@@ -178,7 +218,7 @@ var flashes = map[string]string{
 func flashText(k string) string { return flashes[k] }
 
 func (g *gateway) back(w http.ResponseWriter, r *http.Request, flash, anchor string) {
-	http.Redirect(w, r, "/?ok="+flash+"#"+anchor, http.StatusSeeOther)
+	http.Redirect(w, r, rutaAdministracion+"?ok="+flash+"#"+anchor, http.StatusSeeOther)
 }
 
 func (g *gateway) restart(w http.ResponseWriter, r *http.Request) {
@@ -255,12 +295,9 @@ func (g *gateway) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	g.audit.add("token_creado", ip, map[string]string{"token": name, "apps": strings.Join(apps, ","), "dias": strconv.Itoa(int(ttl / tokenDay))})
 	// Sin redirección: el token solo existe en esta respuesta.
-	d := g.base(r)
-	for _, fill := range sections {
-		fill(g, r, d)
-	}
-	d.NewToken, d.Flash = tok, "Token «"+name+"» creado. Cópialo ahora: no se vuelve a mostrar."
-	g.render(w, r, "panel.html", d)
+	g.panelEntero(w, r, http.StatusOK, func(d *panelData) {
+		d.NewToken, d.Flash = tok, "Token «"+name+"» creado. Cópialo ahora: no se vuelve a mostrar."
+	})
 }
 
 func (g *gateway) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -275,9 +312,10 @@ func (g *gateway) revokeToken(w http.ResponseWriter, r *http.Request) {
 }
 
 // userAction gestiona las cuentas de las apps: crear, permisos y rol,
-// activar o desactivar, nueva contraseña, borrar y cerrar sesiones.
+// activar o desactivar, nueva contraseña, quitar su código, borrar, cerrar sesiones y
+// reparar el fichero de las cuentas.
 func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
-	ip, now := clientIP(r), g.clock()
+	ip := clientIP(r)
 	username := r.FormValue("username")
 	apps := r.Form["apps"]
 	for _, a := range apps {
@@ -291,11 +329,11 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 	action := r.FormValue("action")
 	switch action {
 	case "create":
-		secret, err = g.users.create(username, r.FormValue("name"), apps, r.FormValue("role"))
+		secret, err = g.altaCuenta(username, r.FormValue("name"), apps, r.FormValue("role"), r.FormValue("misma") == "1")
 		username = strings.ToLower(strings.TrimSpace(username))
 	case "update":
 		role := r.FormValue("role")
-		err = g.users.update(username, func(u *appUser) error {
+		err = g.cambiaCuenta(username, func(u *appUser) error {
 			if role != "admin" && role != "usuario" {
 				return errors.New("rol no válido")
 			}
@@ -312,29 +350,31 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	case "toggle":
-		err = g.users.update(username, func(u *appUser) error { u.Disabled = !u.Disabled; return nil })
-		if u, ok := g.users.get(username); ok && u.Disabled {
-			g.appSessions.revokeUser(username, now)
-		}
+		err = g.cambiaCuenta(username, func(u *appUser) error { u.Disabled = !u.Disabled; return nil })
 	case "reset":
-		secret, err = g.users.resetPassword(username)
-		if err == nil {
-			g.appSessions.revokeUser(username, now)
-		}
+		secret, err = g.claveNueva(username)
 	case "delete":
-		err = g.users.delete(username)
-		if err == nil {
-			g.appSessions.revokeUser(username, now)
-		}
+		err = g.bajaCuenta(username)
+	case "sin-codigo":
+		err = g.quitaCodigo(username)
+	case "reparar":
+		g.reparar(w, r)
+		return
 	case "revoke-session":
-		g.appSessions.revoke(r.FormValue("id"), now)
+		g.appSessions.revoke(r.FormValue("id"), g.clock())
 	default:
 		http.Error(w, "acción no válida", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
 		g.audit.add("usuario_fallido", ip, map[string]string{"usuario": username, "accion": action, "error": err.Error()})
-		g.back(w, r, "error", "users")
+		// Dice qué ha pasado, y al crear una cuenta no se pierde lo escrito.
+		g.panelEntero(w, r, http.StatusBadRequest, func(d *panelData) {
+			d.Error = err
+			if action == "create" {
+				d.Alta = altaForm{username, r.FormValue("name"), r.FormValue("role"), apps, r.FormValue("misma") == "1"}
+			}
+		})
 		return
 	}
 	g.audit.add("usuario_"+strings.ReplaceAll(action, "-", "_"), ip, map[string]string{"usuario": username})
@@ -342,7 +382,7 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 		g.syncAssistantToken() // si es la cuenta del asistente, que vea sus apps nuevas
 	}
 	if secret == "" {
-		flash := map[string]string{"delete": "borrado", "revoke-session": "appsesion"}[action]
+		flash := map[string]string{"delete": "borrado", "revoke-session": "appsesion", "sin-codigo": "sincodigo"}[action]
 		if flash == "" {
 			flash = "usuario"
 		}
@@ -350,11 +390,25 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Contraseña temporal: solo existe en esta respuesta.
-	d := g.base(r)
-	for _, fill := range sections {
-		fill(g, r, d)
+	g.panelEntero(w, r, http.StatusOK, func(d *panelData) {
+		d.NewSecret, d.SecretFor = secret, username
+		d.Flash = "Contraseña temporal de «" + username + "». Pásasela por un canal seguro; la puede cambiar en Mi cuenta."
+	})
+}
+
+// reparar rehace el fichero de las cuentas (cuentas.go). Dice quién se queda sin código:
+// es lo único que se pierde.
+func (g *gateway) reparar(w http.ResponseWriter, r *http.Request) {
+	sin, err := g.reparaCuentas()
+	if err != nil {
+		g.audit.add("usuario_fallido", clientIP(r), map[string]string{"accion": "reparar", "error": err.Error()})
+		g.panelEntero(w, r, http.StatusInternalServerError, func(d *panelData) { d.Error = err })
+		return
 	}
-	d.NewSecret, d.SecretFor = secret, username
-	d.Flash = "Contraseña temporal de «" + username + "». Pásasela por un canal seguro; la puede cambiar en la app (Mi cuenta)."
-	g.render(w, r, "panel.html", d)
+	g.panelEntero(w, r, http.StatusOK, func(d *panelData) {
+		d.Flash = "Cuentas reparadas."
+		if len(sin) > 0 {
+			d.Flash += " Se quedan sin código de verificación: " + strings.Join(sin, ", ") + "."
+		}
+	})
 }

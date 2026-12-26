@@ -75,7 +75,7 @@ func TestVersionesQueNoSonLaActiva(t *testing.T) {
 	h.g.estados.olvidar()
 	c := h.client()
 	h.login(t, c)
-	resp, err := c.Get(h.gw.URL + "/")
+	resp, err := c.Get(h.gw.URL + "/administracion/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +83,9 @@ func TestVersionesQueNoSonLaActiva(t *testing.T) {
 	if n := strings.Count(page, `sin cambios desde <span class="mono">`+vieja+`</span>`); n != 1 {
 		t.Errorf("«sin cambios desde» sale %d veces", n)
 	}
-	// La versión de la página es la activa, no la de la pasarela, que también puede ser
-	// de una release anterior.
-	if !strings.Contains(page, `<span class="version mono">`+activa+`</span>`) {
+	// La versión activa es la de current, no la de la pasarela, que también puede ser de
+	// una release anterior.
+	if !strings.Contains(page, `Versión activa: <span class="chip mono">`+activa+`</span>`) {
 		t.Error("no sale la versión activa")
 	}
 	apps := page[strings.Index(page, `id="h-apps"`):strings.Index(page, `id="h-phone"`)]

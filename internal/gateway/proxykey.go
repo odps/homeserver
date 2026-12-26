@@ -2,14 +2,13 @@ package gateway
 
 import (
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
 	"homeserver/platform/proxykey"
 )
 
-// appKey es la clave que la pasarela manda a las apps en proxykey.Header
+// appKey es la clave que la pasarela manda a las apps en proxykey.Header (firmar)
 // (~/srv/env/proxy.key, la crea el updater). Si al arrancar aún no existe, se
 // vuelve a buscar cada pocos segundos: el updater la crea justo antes de
 // reiniciar las apps, y así la pasarela no se queda sin ella. Una vez leída
@@ -52,15 +51,4 @@ func (k *appKey) get() string {
 		k.log.Info("clave para las apps cargada")
 	}
 	return key
-}
-
-// signApp pone la clave en una petición de la pasarela a una app, o quita
-// cualquier copia si no hay clave: nunca llega a una app la que mande un
-// cliente.
-func (g *gateway) signApp(h http.Header) {
-	if key := g.appKey.get(); key != "" {
-		h.Set(proxykey.Header, key)
-	} else {
-		h.Del(proxykey.Header)
-	}
 }

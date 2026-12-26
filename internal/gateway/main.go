@@ -1,11 +1,18 @@
-// Package gateway es la única puerta pública del servidor. Pide contraseña y código
-// TOTP antes de dejar pasar, sirve el panel de inicio y reparte por ruta:
-// /<app>/… va al puerto de esa app según apps.json. Tailscale Funnel (u otro
+// Package gateway es la única puerta pública del servidor. Pide usuario, contraseña y, a
+// quien lo tiene, código de verificación; sirve el inicio, Mi cuenta y Administración, y
+// reparte por ruta: /<app>/… va al puerto de esa app según apps.json. Tailscale Funnel (u otro
 // proxy) le envía todo el tráfico.
 //
 //	gateway                         sirve (configuración abajo)
-//	gateway passwd                  fija la contraseña web (la pide sin eco)
-//	gateway totp                    configura el segundo factor y genera códigos de recuperación
+//	gateway passwd                  fija la contraseña de /login (la pide sin eco)
+//	gateway totp                    pone el código de verificación de Administración y genera
+//	                                códigos de recuperación
+//	gateway cuenta lista            las cuentas: quién abre Administración y quién tiene código
+//	gateway cuenta vincular <u>     esa cuenta, y ninguna otra, abre Administración
+//	gateway cuenta desvincular      ninguna: queda /login
+//	gateway cuenta clave <u>        le pone una contraseña temporal
+//	gateway cuenta sin-codigo <u>   le quita el código de verificación
+//	gateway cuenta reparar          rehace el fichero de cuentas si está roto
 //	gateway token new <n> [apps] [días] [usuario]  token para el agente o un cliente MCP
 //	                                (apps separadas por comas o *; días 0 = sin caducidad;
 //	                                con usuario, actúa en nombre de esa cuenta de app)
@@ -15,7 +22,7 @@
 // Configuración por variables de entorno (las dos primeras, en env/gateway.env):
 //
 //	GATEWAY_PASSWORD_HASH  hash argon2id de la contraseña
-//	GATEWAY_TOTP_SECRET    secreto TOTP en base32
+//	GATEWAY_TOTP_SECRET    secreto del código de verificación, en base32
 //	GATEWAY_ADDR           dirección de escucha (por defecto 127.0.0.1:8100)
 //	APPS_FILE              apps.json de la versión activa (por defecto ~/srv/current/apps.json)
 //	SRV_DIR                directorio base (por defecto ~/srv)
@@ -23,7 +30,6 @@
 package gateway
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +44,7 @@ import (
 
 	"golang.org/x/term"
 
+	"homeserver/platform/identidad"
 	_ "homeserver/platform/netfix" // DNS en Android: los avisos salen a api.telegram.org
 	"homeserver/platform/proxykey"
 	"homeserver/platform/statefile"
@@ -54,14 +61,21 @@ func Main(args []string) int {
 	recovery := &recoveryStore{path: filepath.Join(state, "gateway-recovery.json")}
 
 	audit := &auditLog{path: filepath.Join(state, "audit.jsonl"), log: slog.New(slog.DiscardHandler)}
+	con := &consolaCuentas{
+		users: &userStore{path: filepath.Join(state, "gateway-users.json")}, cuentas: newCuentaStore(state, filepath.Dir(envFile), ""),
+		recovery: recovery, tokens: tokens, audit: audit, out: os.Stderr,
+	}
 	var err error
 	switch {
 	case len(args) == 0:
 		err = serve(srv, tokens, recovery)
 	case args[0] == "passwd":
-		err = passwd(envFile)
+		err = passwd(envFile, audit)
 	case args[0] == "totp":
-		err = setupTOTP(envFile, recovery)
+		err = con.totp()
+	case args[0] == "cuenta":
+		con.out = os.Stdout
+		err = con.cuenta(args[1:])
 	case len(args) >= 3 && len(args) <= 6 && args[0] == "token" && args[1] == "new":
 		err = newToken(tokens, audit, args[2:])
 	case len(args) == 2 && args[0] == "token" && args[1] == "list":
@@ -71,7 +85,7 @@ func Main(args []string) int {
 			audit.add("token_revocado", "", map[string]string{"token": args[2], "origen": "consola"})
 		}
 	default:
-		err = errors.New("uso: gateway [passwd | totp | token new <nombre> [apps] [días] [usuario] | token list | token revoke <nombre>]")
+		err = errors.New("uso: gateway [passwd | totp | cuenta … | token new <nombre> [apps] [días] [usuario] | token list | token revoke <nombre>]")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -89,30 +103,46 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		time.Sleep(time.Minute)
 		return errors.New("sin contraseña configurada")
 	}
-	var totp *totpVerifier
-	if s := os.Getenv("GATEWAY_TOTP_SECRET"); s != "" {
-		var err error
-		if totp, err = newTOTPVerifier(s); err != nil {
-			return err
-		}
-	} else {
-		log.Warn("sin GATEWAY_TOTP_SECRET: nadie podrá entrar hasta ejecutar «gateway totp»")
-	}
-	state := filepath.Join(srv, "state")
-	sessions, appSessions, err := openSessions(state, hash, log)
-	if err != nil {
-		return err
-	}
 	cat, err := loadApps(env("APPS_FILE", filepath.Join(srv, "current", "apps.json")))
 	if err != nil {
 		return err
 	}
+	g, err := monta(srv, hash, os.Getenv(claveTOTP), cat, tokens, recovery, log)
+	if err != nil {
+		return err
+	}
+	g.svDir = env("SVDIR", filepath.Join(env("PREFIX", "/data/data/com.termux/files/usr"), "var", "service"))
+	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")
+	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(cat.apps))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Con la primera señal se para en orden; una segunda la mata ya.
+	context.AfterFunc(ctx, stop)
+	return g.atender(ctx, addr, esperaParada, cadaRonda)
+}
+
+// monta abre el estado que hay en srv y prepara la pasarela, sin atender todavía.
+func monta(srv, hash, secreto string, cat catalogo, tokens *tokenStore, recovery *recoveryStore, log *slog.Logger) (*gateway, error) {
+	state := filepath.Join(srv, "state")
+	cuentas := newCuentaStore(state, filepath.Join(srv, "env"), secreto)
+	if cuentas.panel.actual().id == "" {
+		log.Warn("sin código de verificación: Administración está cerrada hasta ejecutar «gateway totp»")
+	}
+	firma, err := identidad.NuevoFirmante()
+	if err != nil {
+		return nil, err
+	}
+	sessions, appSessions, rotas := openSessions(state, hash, log)
 	// Ya no se usa: las sesiones viven en el servidor.
 	os.Remove(filepath.Join(state, "gateway.key"))
 	statefile.Clean(time.Now(), state, filepath.Join(srv, "env"), filepath.Join(srv, "data", assistantApp))
 	g := &gateway{
 		passwordHash: hash,
-		totp:         totp,
+		cuentas:      cuentas,
+		pasos:        newPasos(),
+		codigos:      newLimiteCodigos(),
+		confirma:     newBackoff(),
+		firma:        firma,
 		recovery:     recovery,
 		sessions:     sessions,
 		appSessions:  appSessions,
@@ -129,62 +159,11 @@ func serve(srv string, tokens *tokenStore, recovery *recoveryStore) error {
 		srvDir:       srv,
 		alerts:       newAlerter(srv),
 		appKey:       newAppKey(filepath.Join(srv, "env", proxykey.File), log),
-		svDir:        env("SVDIR", filepath.Join(env("PREFIX", "/data/data/com.termux/files/usr"), "var", "service")),
 	}
-	addr := env("GATEWAY_ADDR", "127.0.0.1:8100")
-	log.Info("escuchando", "addr", addr, "version", version.Version, "apps", len(cat.apps), "totp", totp != nil)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// Con la primera señal se para en orden; una segunda la mata ya.
-	context.AfterFunc(ctx, stop)
-	return g.atender(ctx, addr, esperaParada, cadaRonda)
-}
-
-// setupTOTP crea un secreto nuevo, enseña el QR, pide un código para comprobar
-// que la app lo ha leído bien y genera códigos de recuperación nuevos.
-func setupTOTP(envFile string, recovery *recoveryStore) error {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return errors.New("totp necesita una terminal (ssh -t)")
+	for _, f := range rotas {
+		g.audit.add("sesiones_rotas", "", map[string]string{"fichero": f})
 	}
-	secret := newTOTPSecret()
-	uri := otpauthURI(secret)
-	qr, err := qrText(uri)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "Escanea este código con tu app de autenticación (Aegis, Google Authenticator…):\n\n%s\n", qr)
-	fmt.Fprintf(os.Stderr, "Si no puedes escanearlo, introduce la clave a mano: %s\n\n", secret)
-	v, _ := newTOTPVerifier(secret)
-	in := bufio.NewReader(os.Stdin)
-	for tries := 0; ; tries++ {
-		fmt.Fprint(os.Stderr, "Escribe el código de 6 dígitos que muestra la app: ")
-		line, err := in.ReadString('\n')
-		if err != nil {
-			return err
-		}
-		if v.verify(strings.TrimSpace(line), time.Now()) {
-			break
-		}
-		if tries == 2 {
-			return errors.New("el código no coincide; no se ha cambiado nada")
-		}
-		fmt.Fprintln(os.Stderr, "No coincide. Revisa que la hora del móvil sea correcta.")
-	}
-	if err := setEnv(envFile, "GATEWAY_TOTP_SECRET", secret); err != nil {
-		return err
-	}
-	codes, err := recovery.generate(8)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(os.Stderr, "\nSegundo factor guardado. Códigos de recuperación (cada uno sirve una vez).")
-	fmt.Fprintln(os.Stderr, "Guárdalos en tu gestor de contraseñas; no se vuelven a mostrar:")
-	for _, c := range codes {
-		fmt.Fprintln(os.Stderr, "  "+c)
-	}
-	fmt.Fprintln(os.Stderr, "\nReinicia la pasarela para aplicarlo: sv restart gateway")
-	return nil
+	return g, nil
 }
 
 func newToken(tokens *tokenStore, audit *auditLog, args []string) error {
@@ -212,7 +191,7 @@ func newToken(tokens *tokenStore, audit *auditLog, args []string) error {
 }
 
 // passwd pide la contraseña dos veces sin eco y guarda su hash en gateway.env.
-func passwd(envFile string) error {
+func passwd(envFile string, audit *auditLog) error {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		return errors.New("passwd necesita una terminal (ssh -t)")
@@ -240,25 +219,9 @@ func passwd(envFile string) error {
 	if err := setEnv(envFile, "GATEWAY_PASSWORD_HASH", hashPassword(p1)); err != nil {
 		return err
 	}
+	audit.add("panel_contraseña", "", map[string]string{"origen": "consola"})
 	fmt.Fprintln(os.Stderr, "Guardada. Reinicia la pasarela (cierra las sesiones del panel): sv restart gateway")
 	return nil
-}
-
-// setEnv sustituye o añade KEY=valor en un fichero .env con permisos 600. El
-// valor va entre comillas simples porque el hash lleva caracteres «$».
-func setEnv(path, key, value string) error {
-	var lines []string
-	if f, err := os.Open(path); err == nil {
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			if !strings.HasPrefix(sc.Text(), key+"=") {
-				lines = append(lines, sc.Text())
-			}
-		}
-		f.Close()
-	}
-	lines = append(lines, key+"='"+value+"'")
-	return guardarFichero(path, []byte(strings.Join(lines, "\n")+"\n"))
 }
 
 func listTokens(tokens *tokenStore) error {

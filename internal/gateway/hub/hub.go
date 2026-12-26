@@ -1,0 +1,166 @@
+// Package hub son las páginas de la suite entera: el inicio con todas las apps, entrar
+// y Mi cuenta. Solo el aspecto: qué datos lleva cada una y su plantilla. Quién entra,
+// qué puede abrir y qué se guarda lo decide internal/gateway, que las pinta.
+//
+// Se ven en cualquier base: en la raíz, dentro de una app (/libros/_cuenta) y en el
+// puerto de Dossier (/_hs/_cuenta). Por eso todos los enlaces salen de Marco.
+package hub
+
+import (
+	"embed"
+	"html/template"
+	"io/fs"
+	"strconv"
+	"strings"
+	"time"
+
+	"homeserver/platform/hora"
+	"homeserver/platform/ui"
+)
+
+//go:embed web
+var webFS embed.FS
+
+// Accent es el color de la pasarela: el inicio y Administración.
+var Accent = ui.Accent{Light: "#4a55cc", Dark: "#8c9bff"}
+
+// Marco es lo que llevan todas.
+type Marco struct {
+	ui.Page
+	CSRF string
+}
+
+// Entrar es «entrar»: usuario y contraseña; con DelPanel, la contraseña del panel y el
+// código en la misma página (/login).
+type Entrar struct {
+	Marco
+	Titulo, Icono, Next, Usuario string
+	DelPanel, SinCodigo          bool // SinCodigo: el panel no tiene código y no se puede abrir
+}
+
+// Campo es uno de los de un formulario que se repite.
+type Campo struct{ Nombre, Valor string }
+
+// Codigo es «codigo»: el segundo paso de entrar, confirmar que es él, y volver a mandar
+// un formulario que ha llegado sin un código reciente (Ocultos).
+type Codigo struct {
+	Marco
+	Accion, Next, Cancelar string
+	Recuperacion           bool
+	Ocultos                []Campo
+}
+
+// Cuenta es «cuenta», Mi cuenta.
+type Cuenta struct {
+	Marco
+	Usuario, Nombre             string
+	Factor, Vinculada, Completa bool
+	Quedan                      int // códigos de recuperación sin usar
+	Sesiones                    []Sesion
+	// Volver es la app en la que se está y VolverA, su dirección. Vacío en el inicio.
+	Volver, VolverA string
+	// Caduca es cuándo acaba esta sesión como muy tarde; Dias, lo que dura una.
+	Caduca time.Time
+	Dias   int
+}
+
+// Sesion es un sitio donde se ha entrado.
+type Sesion struct {
+	ID, Aparato, IP string
+	Vista           time.Time
+	Esta, Panel     bool
+}
+
+// Clave es «cuenta-clave»: cambiar la contraseña.
+type Clave struct {
+	Marco
+	Minimo int
+	// Usuario es para el gestor de contraseñas, que así sabe de quién es.
+	Usuario string
+}
+
+// Activar es «cuenta-codigo»: sin QR, pide la contraseña para empezar; con él, enseña el
+// código nuevo y pide comprobarlo.
+type Activar struct {
+	Marco
+	QR                template.URL
+	Manual            string
+	Cambia, Vinculada bool // ya tiene uno; abre Administración
+}
+
+// Codigos es «cuenta-codigos»: los de recuperación, que se ven una vez. Sin Lista,
+// pregunta antes de hacerlos.
+type Codigos struct {
+	Marco
+	Lista []string
+}
+
+// Aviso es «aviso»: una página que explica por qué no se puede seguir y qué hacer.
+type Aviso struct {
+	Marco
+	Que, Texto, Href, Boton string
+}
+
+// Inicio es «inicio»: todas las apps de la persona.
+type Inicio struct {
+	Marco
+	Nombre                 string
+	Apps                   []Tarjeta
+	Administra, Recomienda bool
+	Notas                  []string // solo lo que hay que arreglar
+}
+
+// Tarjeta es una app del inicio. Letra es lo que se ve si no hay icono o no llega.
+type Tarjeta struct{ Titulo, Href, Icono, Letra, Nota string }
+
+// Nuevo prepara las páginas. Si una plantilla está mal da un error, y la pasarela no
+// arranca: así el updater vuelve a la versión anterior.
+func Nuevo() (*ui.Kit, error) {
+	return ui.New(ui.App{
+		Title: "homeserver", Accent: Accent, IsHub: true, JS: true, Web: fs.FS(webFS),
+		Foot:  "Tus apps, en tu servidor.",
+		Funcs: template.FuncMap{"hace": hace, "dia": dia, "grupos": grupos, "otpauth": otpauth},
+	})
+}
+
+// hace es cuándo se usó por última vez una sesión.
+func hace(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < 2*time.Minute:
+		return "ahora"
+	case d < time.Hour:
+		return "hace " + strconv.Itoa(int(d.Minutes())) + " min"
+	case d < 24*time.Hour:
+		return "hace " + strconv.Itoa(int(d.Hours())) + " h"
+	case d < 48*time.Hour:
+		return "hace 1 día"
+	case d < 30*24*time.Hour:
+		return "hace " + strconv.Itoa(int(d.Hours()/24)) + " días"
+	}
+	return "el " + t.In(hora.Madrid).Format("02/01/2006")
+}
+
+// grupos parte la clave en grupos de cuatro, que es como se copia sin perderse.
+func grupos(s string) string {
+	var b strings.Builder
+	for i, r := range strings.ReplaceAll(s, " ", "") {
+		if i > 0 && i%4 == 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func dia(t time.Time) string { return t.In(hora.Madrid).Format("02/01/2006") }
+
+// otpauth es el enlace que abre la app de códigos si está en el mismo dispositivo: el QR
+// de su propia pantalla no lo puede escanear. Solo con una clave en base32.
+func otpauth(clave string) template.URL {
+	clave = strings.ReplaceAll(clave, " ", "")
+	if strings.Trim(clave, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+		return "#clave"
+	}
+	return template.URL("otpauth://totp/homeserver?secret=" + clave + "&issuer=homeserver&algorithm=SHA1&digits=6&period=30")
+}

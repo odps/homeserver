@@ -85,7 +85,7 @@ func copyModule(t *testing.T) string {
 // Lo que no vale se dice antes de escribir nada.
 func TestRejects(t *testing.T) {
 	for _, c := range [][3]string{
-		{"Recetas", "Recetas", templateAccent}, {"../x", "X", templateAccent}, {"func", "X", templateAccent}, {"gateway", "X", templateAccent},
+		{"Recetas", "Recetas", templateAccent}, {"../x", "X", templateAccent}, {"func", "X", templateAccent}, {"gateway", "X", templateAccent}, {"administracion", "X", templateAccent},
 		{"pg_x", "X", templateAccent}, {"gastos", "Gastos", templateAccent}, {"recetas", `X"`, templateAccent}, {"recetas", "<b>", templateAccent},
 		{"recetas", "X", "azul"},
 	} {

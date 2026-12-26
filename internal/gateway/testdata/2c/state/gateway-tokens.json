@@ -1,0 +1,17 @@
+{
+  "agente-luis": {
+    "hash": "11cf0fa19b5793755ee338b2f0f2e228ad0929bb85060cf42538a4c806226033",
+    "user": "luis",
+    "created": "2026-12-20T13:00:00.123456789Z",
+    "apps": [
+      "hola"
+    ]
+  },
+  "servicio": {
+    "hash": "35ce2a71770f433f5e945bb78c34c8e34baebbcfbe81c31546fb7a37f2a558df",
+    "created": "2026-12-20T13:00:00.123456789Z",
+    "apps": [
+      "hola"
+    ]
+  }
+}

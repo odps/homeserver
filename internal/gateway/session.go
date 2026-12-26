@@ -15,17 +15,29 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"homeserver/platform/statefile"
 )
 
 // Las sesiones viven en el servidor: la cookie solo lleva un identificador
 // aleatorio y en disco se guarda su hash. Así se pueden listar y cerrar.
-// Panel: 30 días como máximo desde que se abrió y 7 sin uso. Apps: 90 días como
-// máximo, se usen o no: una cookie robada no vale para siempre.
+// Panel: 30 días como máximo desde que se abrió y 7 sin uso. Cuentas: 90 días como
+// máximo, se usen o no, y 30 sin uso; las abiertas por una versión anterior, que no
+// ponía ese segundo límite, siguen sin él hasta que acaben.
 const (
-	sessionTTL     = 30 * 24 * time.Hour
-	sessionIdle    = 7 * 24 * time.Hour
-	appSessionTTL  = 90 * 24 * time.Hour
-	appSessionIdle = 90 * 24 * time.Hour
+	sessionTTL        = 30 * 24 * time.Hour
+	sessionIdle       = 7 * 24 * time.Hour
+	appSessionTTL     = 90 * 24 * time.Hour
+	appSessionIdle    = 30 * 24 * time.Hour
+	appSessionIdleOld = 90 * 24 * time.Hour
+)
+
+const (
+	// graciaCookie es lo que sigue valiendo una cookie después de cambiarla por otra:
+	// lo que esté a medias, o una respuesta que no llega. Solo con lo que ya podía.
+	graciaCookie = 10 * time.Minute
+	// cadaCookie es cada cuánto se vuelve a mandar la misma, como mucho.
+	cadaCookie = 24 * time.Hour
 )
 
 // guardarUso es cada cuánto se guarda, como mucho, el último uso de las sesiones.
@@ -40,19 +52,54 @@ type session struct {
 	IP       string    `json:"ip"`
 	Agent    string    `json:"agent"`
 	CSRF     string    `json:"csrf"`
-	// Cred: huella de la contraseña del panel con la que se abrió (keepCred).
-	// Vacía en las de las apps, que se cierran al cambiarla (revokeOthers).
+	// Cred es la huella de la contraseña con la que se abrió: la del panel (keepCred) o
+	// la de la cuenta (credCuenta). Si ya no es la de ahora, la sesión no vale.
 	Cred string `json:"cred,omitempty"`
+
+	// Lo que sigue no lo conoce la versión 2c, que al reescribir el fichero lo tira: una
+	// sesión sin AMR viene de allí (repaso).
+
+	// Fac es el id del código de verificación que tenía la cuenta; vacío, ninguno. Va
+	// aparte de Cred porque 2c cierra las del panel cuya Cred no conoce.
+	Fac string `json:"fac,omitempty"`
+	// AMR es cómo se entró: amrPwd, amrOTP, amrRec o amr2c.
+	AMR string `json:"amr,omitempty"`
+	// FactorAt es cuándo se dio el último código. Solo vale para esta sesión.
+	FactorAt time.Time `json:"factor_at,omitzero"`
+	// Renovada es cuándo se mandó la cookie por última vez.
+	Renovada time.Time `json:"renovada,omitzero"`
+	// Hasta: la cookie se cambió por otra, y esta deja de valer entonces.
+	Hasta time.Time `json:"hasta,omitzero"`
+}
+
+const (
+	amrPwd = "pwd"     // solo con la contraseña
+	amrOTP = "pwd+otp" // y el código de la app
+	amrRec = "pwd+rec" // o uno de recuperación
+	amr2c  = "2c"      // la abrió la versión anterior, o ha pasado por ella
+)
+
+// conCodigo dice si en esta sesión se ha dado alguna vez el código.
+func (s *session) conCodigo() bool { return s.AMR == amrOTP || s.AMR == amrRec }
+
+// reciente dice si el código se dio hace poco. Un minuto de margen hacia delante, por
+// si el reloj se corrige; si salta más atrás, se vuelve a pedir.
+func (s *session) reciente(now time.Time) bool {
+	hace := now.Sub(s.FactorAt)
+	return s.conCodigo() && hace >= -time.Minute && hace <= codigoReciente
 }
 
 type sessionStore struct {
 	path      string
 	ttl       time.Duration // máximo absoluto, desde que se abrió
 	idle      time.Duration
-	cred      string // la que llevan las sesiones nuevas (keepCred)
+	idleOld   time.Duration // para las de 2c; 0, la misma
+	cred      string        // la que llevan las sesiones nuevas del panel (keepCred)
 	mu        sync.Mutex
 	byHash    map[string]*session
 	lastFlush time.Time
+	pendiente bool // la última vez no se pudo guardar
+	roto      bool // hay un fichero que no se entiende y no se ha podido apartar: no se escribe encima
 }
 
 // errNotSaved: las sesiones están bien en memoria, pero no se han podido
@@ -60,23 +107,24 @@ type sessionStore struct {
 // se vuelve a intentar con el uso.
 var errNotSaved = errors.New("no se han podido guardar las sesiones")
 
-// openSessions abre las del panel y las de las apps y cierra las del panel de
-// otra contraseña. Solo falla si un fichero no se puede leer.
-func openSessions(state, passwordHash string, log *slog.Logger) (panel, apps *sessionStore, err error) {
-	open := func(name string, ttl, idle time.Duration) (*sessionStore, error) {
+// openSessions abre las del panel y las de las cuentas y cierra las del panel de otra
+// contraseña. Un fichero que no se entiende se aparta y se empieza sin sesiones: hay que
+// volver a entrar, pero se puede. rotas dice cuáles.
+func openSessions(state, passwordHash string, log *slog.Logger) (panel, apps *sessionStore, rotas []string) {
+	open := func(name string, ttl, idle time.Duration) *sessionStore {
 		s, err := newSessionStore(filepath.Join(state, name), ttl, idle)
-		if errors.Is(err, errNotSaved) {
+		if err != nil {
 			log.Error("sesiones", "fichero", name, "err", err)
-			err = nil
 		}
-		return s, err
+		if err != nil && !errors.Is(err, errNotSaved) {
+			rotas = append(rotas, name)
+			s.apartar()
+		}
+		return s
 	}
-	if panel, err = open("gateway-sessions.json", sessionTTL, sessionIdle); err != nil {
-		return nil, nil, err
-	}
-	if apps, err = open("gateway-app-sessions.json", appSessionTTL, appSessionIdle); err != nil {
-		return nil, nil, err
-	}
+	panel = open("gateway-sessions.json", sessionTTL, sessionIdle)
+	apps = open("gateway-app-sessions.json", appSessionTTL, appSessionIdle)
+	apps.idleOld = appSessionIdleOld
 	closed, err := panel.keepCred(passwordHash, time.Now())
 	if err != nil {
 		log.Error("sesiones", "fichero", "gateway-sessions.json", "err", err)
@@ -84,7 +132,30 @@ func openSessions(state, passwordHash string, log *slog.Logger) (panel, apps *se
 	if closed > 0 {
 		log.Info("la contraseña del panel ha cambiado: sesiones cerradas", "número", closed)
 	}
-	return panel, apps, nil
+	return panel, apps, rotas
+}
+
+// apartar quita de en medio un fichero que no se ha podido leer. Mientras no se pueda
+// (el disco, por ejemplo), las sesiones solo están en memoria.
+func (s *sessionStore) apartar() {
+	s.byHash = map[string]*session{}
+	_, err := statefile.Aside(s.path)
+	s.roto = err != nil && !errors.Is(err, os.ErrNotExist)
+}
+
+// reintenta guarda lo que antes no se pudo.
+func (s *sessionStore) reintenta(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.roto {
+		if _, err := statefile.Aside(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		s.roto, s.pendiente = false, true
+	}
+	if s.pendiente {
+		s.flushLocked(now)
+	}
 }
 
 func newSessionStore(path string, ttl, idle time.Duration) (*sessionStore, error) {
@@ -94,10 +165,13 @@ func newSessionStore(path string, ttl, idle time.Duration) (*sessionStore, error
 		return s, nil
 	}
 	if err != nil {
-		return nil, err
+		return s, err
 	}
 	if err := json.Unmarshal(b, &s.byHash); err != nil {
 		return s, err
+	}
+	if s.byHash == nil { // el fichero dice «null»
+		s.byHash = map[string]*session{}
 	}
 	// Una sesión sin fecha de creación empieza a contar ahora, en vez de darse
 	// por caducada; se guarda ya, o cada arranque volvería a empezar.
@@ -182,14 +256,77 @@ func (s *session) csrfOK(got string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.CSRF)) == 1
 }
 
-// create devuelve el valor de la cookie de una sesión nueva.
-func (s *sessionStore) create(user, ip, agent string, now time.Time) (string, *session, error) {
+// abre empieza una sesión con lo que ya se sepa de ella (de quién es, cómo se ha entrado)
+// y devuelve el valor de su cookie.
+// Un error es que no se ha guardado: hasta que se pueda, vale en memoria.
+func (s *sessionStore) abre(sess session, now time.Time) (string, *session, error) {
 	cookie := randomToken(32)
-	sess := &session{ID: randomToken(6), User: user, Created: now, LastSeen: now, IP: ip, Agent: truncate(agent, 160), CSRF: randomToken(24), Cred: s.cred}
+	sess.ID, sess.CSRF, sess.Agent = randomToken(6), randomToken(24), truncate(sess.Agent, 160)
+	sess.Created, sess.LastSeen, sess.Renovada = now, now, now
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.byHash[hashSession(cookie)] = sess
-	return cookie, sess, s.flushLocked(now)
+	if sess.Cred == "" {
+		sess.Cred = s.cred
+	}
+	s.byHash[hashSession(cookie)] = &sess
+	copia := sess
+	return cookie, &copia, s.flushLocked(now)
+}
+
+// cambia da a una sesión otra cookie, y lo que f le cambie es solo de la nueva: quien se
+// hubiera hecho con la de antes no gana nada. La de antes vale un rato más, tal como
+// estaba. Sigue siendo la misma sesión: su id, sus formularios y su fecha de apertura.
+func (s *sessionStore) cambia(cookie string, now time.Time, f func(*session)) (string, *session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	vieja, ok := s.byHash[hashSession(cookie)]
+	if !ok || s.expired(vieja, now) {
+		return "", nil, false
+	}
+	nueva := *vieja
+	nueva.LastSeen, nueva.Renovada, nueva.Hasta = now, now, time.Time{}
+	f(&nueva)
+	if vieja.Hasta.IsZero() {
+		vieja.Hasta = now.Add(graciaCookie)
+	}
+	otra := randomToken(32)
+	s.byHash[hashSession(otra)] = &nueva
+	s.flushLocked(now)
+	copia := nueva
+	return otra, &copia, true
+}
+
+// toca dice si hay que volver a mandar la cookie, y lo apunta. Una vez al día: en cada
+// página, la respuesta de una lenta pondría la de antes encima de una recién cambiada.
+func (s *sessionStore) toca(cookie string, now time.Time) (sess session, manda bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	guardada, ok := s.byHash[hashSession(cookie)]
+	if !ok || !guardada.Hasta.IsZero() || now.Sub(guardada.Renovada) < cadaCookie {
+		return session{}, false
+	}
+	guardada.Renovada = now
+	return *guardada, true
+}
+
+// repasa pasa f por todas: quita la sesión si f devuelve true, y f puede completarla.
+func (s *sessionStore) repasa(now time.Time, f func(*session) bool) (quitadas int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cambiado := false
+	for h, sess := range s.byHash {
+		antes := *sess
+		if f(sess) {
+			delete(s.byHash, h)
+			quitadas++
+		} else if *sess != antes {
+			cambiado = true
+		}
+	}
+	if cambiado || quitadas > 0 {
+		s.flushLocked(now)
+	}
+	return quitadas
 }
 
 // get valida la cookie y actualiza el último uso.
@@ -219,8 +356,11 @@ func (s *sessionStore) list(now time.Time) []session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []session
+	vistas := map[string]bool{}
 	for _, sess := range s.byHash {
-		if !s.expired(sess, now) {
+		// Las que se han cambiado por otra son la misma, y ya sale la nueva.
+		if !s.expired(sess, now) && sess.Hasta.IsZero() && !vistas[sess.ID] {
+			vistas[sess.ID] = true
 			out = append(out, *sess)
 		}
 	}
@@ -229,8 +369,15 @@ func (s *sessionStore) list(now time.Time) []session {
 }
 
 func (s *sessionStore) expired(sess *session, now time.Time) bool {
-	return now.Sub(sess.Created) > s.ttl || now.Sub(sess.LastSeen) > s.idle
+	idle := s.idle
+	if s.idleOld > 0 && (sess.AMR == "" || sess.AMR == amr2c) {
+		idle = s.idleOld
+	}
+	return now.Sub(sess.Created) > s.ttl || now.Sub(sess.LastSeen) > idle || sess.pasada(now)
 }
+
+// pasada: era la cookie de antes y se ha acabado su rato.
+func (s *session) pasada(now time.Time) bool { return !s.Hasta.IsZero() && now.After(s.Hasta) }
 
 // caduca es cuándo deja de valer la sesión como muy tarde, se use lo que se use.
 func (s *sessionStore) caduca(sess *session) time.Time { return sess.Created.Add(s.ttl) }
@@ -253,19 +400,37 @@ func (s *sessionStore) revokeUser(user string, now time.Time) int {
 	return s.revokeOthers(user, "", now)
 }
 
-// revokeOthers cierra las sesiones de una cuenta menos la del ID keep.
+// revokeOthers cierra las sesiones de una cuenta menos la del ID keep. De esa, también
+// las cookies que se cambiaron por otra.
 func (s *sessionStore) revokeOthers(user, keep string, now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for h, sess := range s.byHash {
-		if sess.User == user && (keep == "" || sess.ID != keep) {
+		if sess.User == user && (keep == "" || sess.ID != keep || !sess.Hasta.IsZero()) {
 			delete(s.byHash, h)
 			n++
 		}
 	}
 	s.flushLocked(now)
 	return n
+}
+
+// revokeSuya cierra la sesión con ese ID corto solo si es de esa cuenta.
+func (s *sessionStore) revokeSuya(user, id string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for h, sess := range s.byHash {
+		if sess.User == user && sess.ID == id && id != "" {
+			delete(s.byHash, h)
+			n++
+		}
+	}
+	if n > 0 {
+		s.flushLocked(now)
+	}
+	return n > 0
 }
 
 // revoke cierra la sesión con ese ID corto; con "" las cierra todas.
@@ -283,20 +448,41 @@ func (s *sessionStore) revoke(id string, now time.Time) int {
 	return n
 }
 
+// revokeCookie cierra la sesión de esa cookie, con las demás cookies que haya tenido.
 func (s *sessionStore) revokeCookie(cookie string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.byHash, hashSession(cookie))
+	esta, ok := s.byHash[hashSession(cookie)]
+	if !ok {
+		return
+	}
+	id, user := esta.ID, esta.User
+	for h, sess := range s.byHash {
+		if sess.ID == id && sess.User == user {
+			delete(s.byHash, h)
+		}
+	}
 	s.flushLocked(now)
 }
 
 func (s *sessionStore) flushLocked(now time.Time) error {
 	s.lastFlush = now
-	b, err := json.Marshal(s.byHash)
-	if err != nil {
-		return err
+	if s.roto {
+		return errNotSaved
 	}
-	return guardarFichero(s.path, b)
+	b, err := json.Marshal(s.byHash)
+	if err == nil {
+		err = guardarFichero(s.path, b)
+	}
+	s.pendiente = err != nil
+	return err
+}
+
+// sinGuardar dice si lo último no ha llegado al disco.
+func (s *sessionStore) sinGuardar() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.roto || s.pendiente
 }
 
 func truncate(s string, n int) string {

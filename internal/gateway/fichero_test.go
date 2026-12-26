@@ -39,7 +39,7 @@ func TestEstadoEnteroONada(t *testing.T) {
 		{"cuentas", users.path, func() error { _, err := users.create("ana"+strings.Repeat("a", n), "", nil, "usuario"); return err }},
 		{"tokens", tokens.path, func() error { _, err := tokens.create("t"+strings.Repeat("t", n), "", []string{"*"}, 0); return err }},
 		{"códigos", rec.path, func() error { _, err := rec.generate(1); return err }},
-		{"sesiones", ses.path, func() error { _, _, err := ses.create("", "", "", now); return err }},
+		{"sesiones", ses.path, func() error { _, _, err := ses.abre(session{}, now); return err }},
 		{"ajustes", al.configPath, func() error { c := defaultAlerts(); c.Network.MinMinutes = n; return al.saveConfig(c) }},
 		{"gateway.env", envs, func() error { return setEnv(envs, "CLAVE", strings.Repeat("x", n)) }},
 		{"claves.env", claves, func() error { return writeEnvFile(claves, map[string]string{"A": strings.Repeat("x", n)}) }},
@@ -80,8 +80,8 @@ func TestSoloUnaFormaDeGuardar(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	directo := regexp.MustCompile(`os\.(WriteFile|Rename|Create)\([^\n]*`)
 	permitido := map[string]string{
-		"audit.go":   `os.Rename(a.path, a.path+".1")`, // la rotación
-		"backups.go": `"copia-ahora"), nil,`,           // una marca vacía
+		"audit.go":   `os.Rename(path, path+".1")`, // la rotación
+		"backups.go": `"copia-ahora"), nil,`,       // una marca vacía
 	}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

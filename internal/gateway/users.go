@@ -5,16 +5,19 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/statefile"
 )
 
-// Cuentas de las apps: separadas del administrador (contraseña + TOTP del
-// panel). Entran con usuario y contraseña y solo ven las apps que tengan
-// permitidas. En disco solo se guarda el hash argon2id.
+// Las cuentas: usuario, contraseña y las apps que puede abrir cada una. En disco solo se
+// guarda el hash argon2id. Este fichero es el que lee también la versión 2c, sin un campo
+// más; el id, el código de verificación y lo demás están en cuentas.go.
 
 type appUser struct {
 	Name      string     `json:"name"` // nombre visible
@@ -42,6 +45,32 @@ type userStore struct {
 func (s *userStore) load() (map[string]appUser, error) {
 	m, _, err := leerJSON[appUser](s.path)
 	return m, err
+}
+
+// todas da las cuentas, compartidas: no se modifican. hay dice si el fichero está.
+func (s *userStore) todas() (m map[string]appUser, hay bool, err error) {
+	if m, err = s.leido.get(s.path); err != nil || len(m) > 0 {
+		return m, err == nil, err
+	}
+	_, err = os.Stat(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, false, nil
+	}
+	return m, err == nil, err
+}
+
+// abre toma los candados para cambiar el fichero y lo lee.
+func (s *userStore) abre() (m map[string]appUser, soltar func(), err error) {
+	s.mu.Lock()
+	soltarFichero, err := statefile.Lock(candado(s.path))
+	if err == nil {
+		if m, err = s.load(); err == nil {
+			return m, func() { soltarFichero(); s.mu.Unlock() }, nil
+		}
+		soltarFichero()
+	}
+	s.mu.Unlock()
+	return nil, nil, err
 }
 
 func (s *userStore) save(m map[string]appUser) error { return s.leido.guardar(s.path, m) }
@@ -102,29 +131,28 @@ func (s *userStore) create(username, name string, apps []string, role string) (s
 		name = username
 	}
 	pass := tempPassword()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	hash := hashPassword(pass) // con los candados no: tarda
+	m, soltar, err := s.abre()
 	if err != nil {
 		return "", err
 	}
+	defer soltar()
 	if _, dup := m[username]; dup {
-		return "", fmt.Errorf("ya existe el usuario %q", username)
+		return "", fmt.Errorf("ya existe el usuario «%s»", username)
 	}
-	m[username] = appUser{Name: truncate(name, 60), Hash: hashPassword(pass), Apps: cleanApps(apps), Role: role, Created: time.Now().UTC()}
+	m[username] = appUser{Name: truncate(name, 60), Hash: hash, Apps: cleanApps(apps), Role: role, Created: time.Now().UTC()}
 	return pass, s.save(m)
 }
 
 func (s *userStore) update(username string, fn func(*appUser) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return err
 	}
+	defer soltar()
 	u, ok := m[username]
 	if !ok {
-		return fmt.Errorf("no existe el usuario %q", username)
+		return fmt.Errorf("no existe el usuario «%s»", username)
 	}
 	if err := fn(&u); err != nil {
 		return err
@@ -134,14 +162,13 @@ func (s *userStore) update(username string, fn func(*appUser) error) error {
 }
 
 func (s *userStore) delete(username string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return err
 	}
+	defer soltar()
 	if _, ok := m[username]; !ok {
-		return fmt.Errorf("no existe el usuario %q", username)
+		return fmt.Errorf("no existe el usuario «%s»", username)
 	}
 	delete(m, username)
 	return s.save(m)
@@ -150,14 +177,11 @@ func (s *userStore) delete(username string) error {
 // resetPassword pone una contraseña temporal nueva y la devuelve.
 func (s *userStore) resetPassword(username string) (string, error) {
 	pass := tempPassword()
-	return pass, s.update(username, func(u *appUser) error { u.Hash = hashPassword(pass); return nil })
+	return pass, s.ponHash(username, hashPassword(pass))
 }
 
-func (s *userStore) setPassword(username, pass string) error {
-	if len([]rune(pass)) < minAppPassword {
-		return fmt.Errorf("la contraseña debe tener al menos %d caracteres", minAppPassword)
-	}
-	return s.update(username, func(u *appUser) error { u.Hash = hashPassword(pass); return nil })
+func (s *userStore) ponHash(username, hash string) error {
+	return s.update(username, func(u *appUser) error { u.Hash = hash; return nil })
 }
 
 // check valida usuario y contraseña. Con un usuario inexistente también

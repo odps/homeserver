@@ -112,7 +112,7 @@ func TestPaginaDeCuenta(t *testing.T) {
 	c := h.client()
 	h.appLogin(t, c, "ana", []string{"hola"}, "usuario")
 	s := h.g.appSessions.list(time.Now())[0]
-	h.g.now = func() time.Time { return time.Now().Add(40 * dia) } // el uso no alarga el máximo
+	h.g.now = func() time.Time { return time.Now().Add(20 * dia) } // el uso no alarga el máximo
 	defer func() { h.g.now = nil }()
 	resp, _ := c.Get(h.gw.URL + "/hola/_cuenta")
 	page := body(t, resp)

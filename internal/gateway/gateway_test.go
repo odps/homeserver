@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -65,22 +66,31 @@ func TestTOTP(t *testing.T) {
 	if got := totpCode([]byte("12345678901234567890"), 59/30); got != "287082" {
 		t.Fatalf("totpCode = %s, quiero 287082", got)
 	}
-	secret := newTOTPSecret()
-	v, err := newTOTPVerifier(secret)
+	secret, err := leeSecreto(newTOTPSecret())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	code := totpCode(v.secret, uint64(now.Unix()/totpStep))
-	if !v.verify(code, now) {
+	code := totpCode(secret, pasoDe(now))
+	paso, ok := compruebaTOTP(secret, " "+code[:3]+" "+code[3:], 0, now)
+	if !ok || paso != pasoDe(now) {
 		t.Fatal("código actual no válido")
 	}
-	if v.verify(code, now) {
+	if _, ok := compruebaTOTP(secret, code, paso, now); ok {
 		t.Fatal("acepta el mismo código dos veces")
 	}
-	old := totpCode(v.secret, uint64(now.Unix()/totpStep)-3)
-	if v.verify(old, now) {
-		t.Fatal("acepta un código de hace 90 s")
+	for _, d := range []uint64{3, 2} {
+		if _, ok := compruebaTOTP(secret, totpCode(secret, pasoDe(now)-d), 0, now); ok {
+			t.Fatalf("acepta un código de hace %d pasos", d)
+		}
+	}
+	if _, ok := compruebaTOTP(nil, totpCode(nil, pasoDe(now)), 0, now); ok {
+		t.Fatal("sin clave vale un código")
+	}
+	for _, malo := range []string{"", "A", "no es base32", "AAAA"} {
+		if _, err := leeSecreto(malo); err == nil {
+			t.Fatalf("acepta la clave %q", malo)
+		}
 	}
 }
 
@@ -101,7 +111,7 @@ func TestRecovery(t *testing.T) {
 func TestSessions(t *testing.T) {
 	s, _ := newSessionStore(filepath.Join(t.TempDir(), "s.json"), sessionTTL, sessionIdle)
 	now := time.Now()
-	cookie, sess, err := s.create("", "1.2.3.4", "test", now)
+	cookie, sess, err := s.abre(session{IP: "1.2.3.4", Agent: "test"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +129,7 @@ func TestSessions(t *testing.T) {
 	if _, ok := s.get(cookie, "", now.Add(sessionIdle+2*time.Hour)); ok {
 		t.Fatal("acepta una sesión inactiva demasiado tiempo")
 	}
-	cookie, sess, _ = s.create("", "", "", now)
+	cookie, sess, _ = s.abre(session{}, now)
 	if s.revoke(sess.ID, now) != 1 {
 		t.Fatal("no cierra la sesión por ID")
 	}
@@ -172,6 +182,7 @@ type harness struct {
 	gw     *httptest.Server
 	secret []byte
 	step   uint64
+	claves map[string]string // la contraseña de cada cuenta de appLogin
 }
 
 func newHarness(t testing.TB) *harness {
@@ -189,14 +200,21 @@ func newHarness(t testing.TB) *harness {
 	p, _ := strconv.Atoi(port)
 
 	dir := t.TempDir()
+	for _, d := range []string{"env", "state"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o700)
+	}
 	secret := newTOTPSecret()
-	v, _ := newTOTPVerifier(secret)
+	bytesSecreto, _ := leeSecreto(secret)
 	sessions, _ := newSessionStore(filepath.Join(dir, "s.json"), sessionTTL, sessionIdle)
 	appSessions, _ := newSessionStore(filepath.Join(dir, "as.json"), appSessionTTL, appSessionIdle)
+	appSessions.idleOld = appSessionIdleOld
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := &gateway{
 		passwordHash: hashPassword("correcta-y-larga"),
-		totp:         v,
+		cuentas:      newCuentaStore(dir, filepath.Join(dir, "env"), secret),
+		pasos:        newPasos(),
+		codigos:      newLimiteCodigos(),
+		confirma:     newBackoff(),
 		recovery:     &recoveryStore{path: filepath.Join(dir, "r.json")},
 		sessions:     sessions,
 		appSessions:  appSessions,
@@ -212,9 +230,10 @@ func newHarness(t testing.TB) *harness {
 		svDir:        filepath.Join(dir, "sv"),
 		alerts:       newAlerter(dir),
 	}
+	g.repaso(time.Now())
 	gw := httptest.NewServer(g.handler())
 	t.Cleanup(gw.Close)
-	return &harness{g: g, gw: gw, secret: v.secret, step: uint64(time.Now().Unix() / totpStep)}
+	return &harness{g: g, gw: gw, secret: bytesSecreto, step: pasoDe(time.Now()), claves: map[string]string{}}
 }
 
 // code devuelve un código TOTP aún no usado (pasos sucesivos dentro del margen).
@@ -237,14 +256,18 @@ func (h *harness) login(t *testing.T, c *http.Client) {
 	if err != nil || resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login: %v %v", err, resp)
 	}
-	// La cookie es Secure y httptest va por HTTP: se copia a mano.
-	u, _ := url.Parse(h.gw.URL)
-	c.Jar.SetCookies(u, resp.Cookies())
+	h.toma(c, resp)
 	for _, ck := range resp.Cookies() {
 		if ck.Name == cookieName && (!ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteLaxMode) {
 			t.Fatalf("cookie de sesión sin las protecciones: %+v", ck)
 		}
 	}
+}
+
+// toma guarda en el cliente las cookies de una respuesta: son Secure y httptest va por HTTP.
+func (h *harness) toma(c *http.Client, resp *http.Response) {
+	u, _ := url.Parse(h.gw.URL)
+	c.Jar.SetCookies(u, resp.Cookies())
 }
 
 func body(t *testing.T, resp *http.Response) string {
@@ -285,7 +308,7 @@ func TestLoginNeedsBothFactors(t *testing.T) {
 
 func TestLoginWithoutTOTPConfigured(t *testing.T) {
 	h := newHarness(t)
-	h.g.totp = nil
+	h.g.cuentas.panel = nuevoFactorPanel("", "")
 	resp, _ := h.client().PostForm(h.gw.URL+"/login", url.Values{"password": {"correcta-y-larga"}, "code": {"123456"}})
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("sin TOTP configurado: %d", resp.StatusCode)
@@ -304,6 +327,10 @@ func TestProxyAndPanel(t *testing.T) {
 	}
 
 	h.login(t, c)
+	// Ni el inicio, que es de las cuentas: lleva a lo que sí abre.
+	if resp, _ := c.Get(h.gw.URL + "/"); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != rutaAdministracion {
+		t.Fatalf("inicio con la sesión del panel: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
 	// La sesión del panel no abre las apps.
 	req, _ = http.NewRequest("GET", h.gw.URL+"/hola/x", nil)
 	if resp, _ := c.Do(req); resp.StatusCode != http.StatusUnauthorized {
@@ -326,7 +353,7 @@ func TestProxyAndPanel(t *testing.T) {
 		t.Fatal("faltan cabeceras de seguridad en la app")
 	}
 
-	resp, _ = c.Get(h.gw.URL + "/")
+	resp, _ = c.Get(h.gw.URL + "/administracion/")
 	page := body(t, resp)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(page, `id="security"`) || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("panel: %d", resp.StatusCode)
@@ -398,8 +425,8 @@ func TestPanelForms(t *testing.T) {
 		t.Fatalf("token revocado: %d", resp.StatusCode)
 	}
 
-	events := h.g.audit.recent(10)
-	if len(events) < 3 || events[0].Event != "token_rechazado" {
+	events := h.g.audit.recientes(10)
+	if len(events) < 3 || !slices.ContainsFunc(events[:2], func(e auditEvent) bool { return e.Event == "token_rechazado" }) {
 		t.Fatalf("auditoría: %+v", events)
 	}
 }
@@ -415,6 +442,7 @@ func (h *harness) appLogin(t *testing.T, c *http.Client, user string, apps []str
 	if err != nil || resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/"+apps[0]+"/x" {
 		t.Fatalf("login de app: %v %v", err, resp)
 	}
+	h.claves[user] = pass
 	u, _ := url.Parse(h.gw.URL)
 	c.Jar.SetCookies(u, resp.Cookies())
 }
@@ -456,14 +484,14 @@ func TestAppAccounts(t *testing.T) {
 	u, _ := url.Parse(h.gw.URL)
 	c.Jar.SetCookies(u, resp.Cookies())
 
-	// La sesión de app no abre el panel ni otras apps.
-	req, _ = http.NewRequest("GET", h.gw.URL+"/", nil)
+	// La sesión de app no abre Administración ni otras apps.
+	req, _ = http.NewRequest("GET", h.gw.URL+"/administracion/", nil)
 	req.Header.Set("Accept", "text/html")
-	if resp, _ := c.Do(req); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
+	if resp, _ := c.Do(req); resp.StatusCode != http.StatusForbidden || !strings.Contains(body(t, resp), "/login?next=") {
 		t.Fatalf("app abriendo el panel: %d", resp.StatusCode)
 	}
 	h.g.apps["otra"] = h.g.apps["hola"]
-	if resp, _ := c.Get(h.gw.URL + "/otra/x"); resp.StatusCode != http.StatusUnauthorized {
+	if resp, _ := c.Get(h.gw.URL + "/otra/x"); resp.StatusCode != http.StatusForbidden || strings.Contains(body(t, resp), "app:") {
 		t.Fatalf("app sin permiso: %d", resp.StatusCode)
 	}
 
@@ -500,6 +528,7 @@ func TestAccountPasswordChange(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", h.gw.URL)
 		resp, _ := c.Do(req)
+		h.toma(c, resp)
 		return resp.StatusCode
 	}
 	if st := post(url.Values{"csrf": {"x"}, "action": {"password"}}); st != http.StatusForbidden {
@@ -508,11 +537,10 @@ func TestAccountPasswordChange(t *testing.T) {
 	if st := post(url.Values{"csrf": {csrf}, "action": {"password"}, "current": {"mala"}, "new": {"nuevacontraseña"}, "repeat": {"nuevacontraseña"}}); st != http.StatusUnauthorized {
 		t.Fatalf("actual mala: %d", st)
 	}
-	h.g.users.setPassword("ana", "contraseña-de-ana")
-	if st := post(url.Values{"csrf": {csrf}, "action": {"password"}, "current": {"contraseña-de-ana"}, "new": {"corta"}, "repeat": {"corta"}}); st != http.StatusBadRequest {
+	if st := post(url.Values{"csrf": {csrf}, "action": {"password"}, "current": {h.claves["ana"]}, "new": {"corta"}, "repeat": {"corta"}}); st != http.StatusBadRequest {
 		t.Fatalf("contraseña corta: %d", st)
 	}
-	if st := post(url.Values{"csrf": {csrf}, "action": {"password"}, "current": {"contraseña-de-ana"}, "new": {"otra-mas-larga"}, "repeat": {"otra-mas-larga"}}); st != http.StatusOK {
+	if st := post(url.Values{"csrf": {csrf}, "action": {"password"}, "current": {h.claves["ana"]}, "new": {"otra-mas-larga"}, "repeat": {"otra-mas-larga"}}); st != http.StatusOK {
 		t.Fatalf("cambio válido: %d", st)
 	}
 	if _, ok, _ := h.g.users.check(context.Background(), "ana", "otra-mas-larga"); !ok {
@@ -538,9 +566,6 @@ func TestUsers(t *testing.T) {
 	}
 	if _, ok, _ := s.check(ctx, "nadie", pass); ok {
 		t.Fatal("valida un usuario inexistente")
-	}
-	if err := s.setPassword("luis", "corta"); err == nil {
-		t.Fatal("acepta una contraseña corta")
 	}
 }
 

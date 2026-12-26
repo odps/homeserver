@@ -1,0 +1,272 @@
+package hub
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"rsc.io/qr"
+
+	"homeserver/platform/ui"
+)
+
+// muestra es una página con datos inventados. base es dónde se ve; persona, quién ha
+// entrado, si alguien.
+type muestra struct {
+	nombre, plantilla, base, persona string
+	datos                            func() ui.Data
+}
+
+const clave = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+func imagenQR(t testing.TB) template.URL {
+	c, err := qr.Encode("otpauth://totp/homeserver?secret="+clave, qr.M)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(c.PNG()))
+}
+
+func muestras(t testing.TB) []muestra {
+	marco := func(titulo string) Marco {
+		return Marco{Page: ui.Page{Title: titulo, Raiz: true, Manifest: "-"}, CSRF: "csrf-de-muestra"}
+	}
+	mal := func(m Marco, texto string) Marco { m.Error = errors.New(texto); return m }
+	bien := func(m Marco, texto string) Marco { m.Flash = texto; return m }
+	now := time.Now()
+	apps := func(n int) (out []Tarjeta) {
+		for _, a := range []string{"Libros", "Dossier", "Agenda", "Entreno", "Noticias", "Cartera", "Casa", "Coche", "Compra", "Gastos", "Hábitos", "Leer después", "Papeles", "Series y pelis"} {
+			c := Tarjeta{Titulo: a, Href: "/" + strings.ToLower(a) + "/", Letra: a[:1]}
+			if a != "Dossier" {
+				c.Icono = "/iconos/" + strings.ToLower(strings.Fields(strings.ReplaceAll(a, "á", "a"))[0]) + ".svg"
+			}
+			out = append(out, c)
+		}
+		return append(out, Tarjeta{Titulo: "Asistente", Href: "/asistente/", Letra: "A", Nota: "Por Telegram"})[:n]
+	}
+	sesiones := []Sesion{
+		{ID: "a", Aparato: "Chrome en Android", IP: "192.0.2.10", Vista: now, Esta: true},
+		{ID: "b", Aparato: "Firefox en Windows", IP: "198.51.100.23", Vista: now.Add(-3 * 24 * time.Hour)},
+		{ID: "c", Aparato: "Chrome en Windows", IP: "2001:db8:85a3::8a2e:370:7334", Vista: now.Add(-5 * time.Hour), Panel: true},
+	}
+	largo := "María de los Ángeles Fernández-Villaverde y Montenegro"
+	cuenta := func(f func(*Cuenta)) func() ui.Data {
+		return func() ui.Data {
+			c := &Cuenta{Marco: marco("Mi cuenta"), Usuario: "ana", Nombre: "Ana", Factor: true, Vinculada: true, Completa: true,
+				Quedan: 6, Sesiones: sesiones, Caduca: now.Add(80 * 24 * time.Hour), Dias: 90}
+			f(c)
+			return c
+		}
+	}
+	return []muestra{
+		{"inicio", "inicio", "", "Ana", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Ana", Apps: apps(15), Administra: true} }},
+		{"inicio-recomienda", "inicio", "", "Luis", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Luis", Apps: apps(4), Recomienda: true} }},
+		{"inicio-notas", "inicio", "", largo, func() ui.Data {
+			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Administra: true, Recomienda: true,
+				Notas: []string{"Las cuentas necesitan una reparación: mira Administración, Seguridad."}}
+		}},
+		{"inicio-vacio", "inicio", "", "Eva", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Eva"} }},
+		{"entrar", "entrar", "", "", func() ui.Data {
+			return &Entrar{Marco: marco("Entrar"), Titulo: "homeserver", Icono: "/static/icon.svg", Next: "/"}
+		}},
+		{"entrar-libros", "entrar", "/libros", "", func() ui.Data {
+			return &Entrar{Marco: mal(marco("Entrar"), "Usuario o contraseña incorrectos."), Titulo: "Libros", Icono: "/iconos/libros.svg", Next: "/libros/", Usuario: "ana"}
+		}},
+		{"entrar-panel", "entrar", "", "", func() ui.Data {
+			return &Entrar{Marco: marco("Entrar en Administración"), Titulo: "Administración", Icono: "/static/icon.svg", Next: "/administracion/", DelPanel: true}
+		}},
+		{"entrar-panel-sin", "entrar", "", "", func() ui.Data {
+			return &Entrar{Marco: marco("Entrar en Administración"), Titulo: "Administración", Icono: "/static/icon.svg", Next: "/administracion/", DelPanel: true, SinCodigo: true}
+		}},
+		{"codigo", "codigo", "/libros", "", func() ui.Data {
+			return &Codigo{Marco: marco("Código de verificación"), Accion: "/libros/_codigo", Cancelar: "/libros/_login"}
+		}},
+		{"codigo-mal", "codigo", "", "", func() ui.Data {
+			return &Codigo{Marco: mal(marco("Código de verificación"), "Ese código no vale. En el servidor son las 18:32:05; si no coincide con tu móvil, usa un código de recuperación."), Accion: "/_codigo", Cancelar: "/_login"}
+		}},
+		{"codigo-recuperacion", "codigo", "", "", func() ui.Data {
+			return &Codigo{Marco: marco("Código de recuperación"), Accion: "/_codigo", Cancelar: "/_login", Recuperacion: true}
+		}},
+		{"confirmar", "codigo", "", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/_confirmar", Next: "/administracion/", Cancelar: "/"}
+		}},
+		{"confirmar-post", "codigo", "", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/panel/avisos", Cancelar: "/administracion/",
+				Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"apps", "gastos"}, {"nota", `<b>"hola"</b>`}}}
+		}},
+		{"cuenta", "cuenta", "", "Ana", cuenta(func(c *Cuenta) {})},
+		{"cuenta-libros", "cuenta", "/libros", largo, cuenta(func(c *Cuenta) {
+			c.Volver, c.VolverA, c.Nombre, c.Factor, c.Vinculada, c.Usuario = "Libros", "/libros/", largo, false, false, "maria.de.los.angeles.fernandez-v"
+			c.Marco = bien(c.Marco, "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos.")
+		})},
+		{"cuenta-a-medias", "cuenta", "", "Ana", cuenta(func(c *Cuenta) { c.Completa, c.Sesiones, c.Quedan = false, nil, 1 })},
+		{"cuenta-clave", "cuenta-clave", "", "Ana", func() ui.Data {
+			return &Clave{Marco: mal(marco("Cambiar la contraseña"), "La contraseña actual no es correcta."), Minimo: 12, Usuario: "ana"}
+		}},
+		{"activar", "cuenta-codigo", "", "Luis", func() ui.Data { return &Activar{Marco: marco("Activar el código")} }},
+		{"activar-qr", "cuenta-codigo", "", "Luis", func() ui.Data { return &Activar{Marco: marco("Activar el código"), QR: imagenQR(t), Manual: clave} }},
+		{"cambiar-codigo", "cuenta-codigo", "", "Luis", func() ui.Data { return &Activar{Marco: marco("Cambiar el código"), Cambia: true} }},
+		{"cambiar-codigo-vinculada", "cuenta-codigo", "", "Ana", func() ui.Data { return &Activar{Marco: marco("Cambiar el código"), Cambia: true, Vinculada: true} }},
+		{"codigos", "cuenta-codigos", "", "Ana", func() ui.Data {
+			return &Codigos{Marco: bien(marco("Códigos de recuperación"), "El código de verificación está activado."), Lista: []string{
+				"abcd-efgh-2345-ijkl", "mnop-qrst-6723-uvwx", "yzab-cdef-4567-ghij", "klmn-opqr-2345-stuv",
+				"wxyz-abcd-6723-efgh", "ijkl-mnop-4567-qrst", "uvwx-yzab-2345-cdef", "ghij-klmn-6723-opqr"}}
+		}},
+		{"codigos-antes", "cuenta-codigos", "", "Ana", func() ui.Data { return &Codigos{Marco: marco("Códigos de recuperación")} }},
+		{"aviso", "aviso", "", "Luis", func() ui.Data {
+			return &Aviso{Marco: marco("Administración"), Que: "Tu cuenta no abre Administración", Texto: "Solo la abre la cuenta de quien lleva el servidor. También se puede entrar con su contraseña de administración.",
+				Href: "/login?next=/administracion/", Boton: "Entrar con esa contraseña"}
+		}},
+	}
+}
+
+func pintar(t testing.TB, k *ui.Kit, m muestra) string {
+	t.Helper()
+	d := m.datos()
+	k.Prepare(d, m.base, m.persona)
+	var b bytes.Buffer
+	if err := k.Execute(&b, m.plantilla, d); err != nil {
+		t.Fatalf("%s: %v", m.nombre, err)
+	}
+	return b.String()
+}
+
+// TestPaginas pinta todas las páginas con datos de muestra y mira lo que la política de
+// contenido no deja, o lo que las dejaría a medias.
+func TestPaginas(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	etiqueta := regexp.MustCompile(`<(input|select|textarea)\b[^>]*>`)
+	for _, m := range muestras(t) {
+		page := pintar(t, k, m)
+		for _, no := range []string{" style=", "<script>", " onclick", "javascript:", "ZgotmplZ", "<no value>", `href=""`} {
+			if strings.Contains(page, no) {
+				t.Errorf("%s: lleva %q", m.nombre, no)
+			}
+		}
+		if n := strings.Count(page, "<h1"); n != 1 {
+			t.Errorf("%s: %d títulos de página", m.nombre, n)
+		}
+		// Los estáticos salen de /static/, aunque la página sea de una app.
+		if m.base != "" && strings.Contains(page, m.base+"/static/") {
+			t.Errorf("%s: pide a la app los estáticos de la pasarela", m.nombre)
+		}
+		for _, f := range regexp.MustCompile(`(?s)<form.*?</form>`).FindAllString(page, -1) {
+			if !strings.Contains(f, `method="post"`) {
+				t.Errorf("%s: un formulario que no es POST: %.80s", m.nombre, f)
+			}
+			// Entrar y salir no tienen sesión que proteger; los demás, su testigo.
+			if m.persona != "" && !strings.Contains(f, `name="csrf"`) && !strings.Contains(f, `/_logout"`) {
+				t.Errorf("%s: un formulario sin csrf: %.120s", m.nombre, f)
+			}
+		}
+		// Cada campo que se ve está dentro de su etiqueta.
+		sin := regexp.MustCompile(`(?s)<label.*?</label>`).ReplaceAllString(page, "")
+		for _, c := range etiqueta.FindAllString(sin, -1) {
+			if !strings.Contains(c, `type="hidden"`) && !strings.Contains(c, " hidden>") {
+				t.Errorf("%s: un campo sin etiqueta: %s", m.nombre, c)
+			}
+		}
+	}
+}
+
+// TestRepetirFormulario: lo que se vuelve a mandar llega igual, con sus repetidos y en su
+// orden, y el código va aparte para no pisar un campo que se llame como él.
+func TestRepetirFormulario(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range muestras(t) {
+		if m.nombre != "confirmar-post" {
+			continue
+		}
+		page := pintar(t, k, m)
+		i, j := strings.Index(page, `name="apps" value="agenda"`), strings.Index(page, `name="apps" value="gastos"`)
+		if i < 0 || j < i || !strings.Contains(page, `value="&lt;b&gt;&#34;hola&#34;&lt;/b&gt;"`) {
+			t.Error("los campos no se repiten tal cual")
+		}
+		if !strings.Contains(page, `action="/panel/avisos"`) || !strings.Contains(page, `name="_code"`) || strings.Contains(page, `name="code"`) {
+			t.Error("el código no va en _code, o el formulario no vuelve a su sitio")
+		}
+	}
+}
+
+func TestOtpauth(t *testing.T) {
+	if got := otpauth("ABCD EFGH"); !strings.HasPrefix(string(got), "otpauth://totp/homeserver?secret=ABCDEFGH&") {
+		t.Error(got)
+	}
+	if got := otpauth("javascript:x"); got != "#clave" {
+		t.Error(got)
+	}
+	if got := grupos("ABCDEFGHIJ"); got != "ABCD EFGH IJ" {
+		t.Error(got)
+	}
+}
+
+// TestMuestra sirve todas las páginas de muestra, para mirarlas:
+//
+//	HS_VER=127.0.0.1:8899 go test ./internal/gateway/hub -run TestMuestra -timeout 0
+func TestMuestra(t *testing.T) {
+	addr := os.Getenv("HS_VER")
+	if addr == "" {
+		t.Skip("sin HS_VER")
+	}
+	mux := http.NewServeMux()
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("GET /static/", k.ServeStatic)
+	mux.HandleFunc("GET /iconos/{app}", func(w http.ResponseWriter, r *http.Request) {
+		app := strings.TrimSuffix(r.PathValue("app"), ".svg")
+		dir := "static"
+		if app == "libros" {
+			dir = "assets"
+		}
+		http.ServeFile(w, r, "../../../apps/"+app+"/web/"+dir+"/icon.svg")
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		for _, m := range muestras(t) {
+			w.Write([]byte(`<p><a href="/ver/` + m.nombre + `">` + m.nombre + "</a>\n"))
+		}
+	})
+	mux.HandleFunc("/ver/{nombre}", func(w http.ResponseWriter, r *http.Request) {
+		for _, m := range muestras(t) {
+			if m.nombre == r.PathValue("nombre") {
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; form-action 'self'")
+				w.Write([]byte(pintar(t, k, m)))
+			}
+		}
+	})
+	t.Log("http://" + addr)
+	t.Fatal(http.ListenAndServe(addr, mux))
+}
+
+func TestEstaticos(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pintar(t, k, muestras(t)[0])
+	for _, m := range regexp.MustCompile(`"(/static/[^"]+)"`).FindAllStringSubmatch(page, -1) {
+		rec := httptest.NewRecorder()
+		k.ServeStatic(rec, httptest.NewRequest("GET", m[1], nil))
+		if rec.Code != 200 || !k.Has(m[1]) {
+			t.Errorf("%s: %d", m[1], rec.Code)
+		}
+	}
+	if k.Has("/static/app.css") || k.Has("/static/000000000000/app.css") {
+		t.Error("Has da por suyo lo que no lleva su hash")
+	}
+}

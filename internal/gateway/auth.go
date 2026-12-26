@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/argon2"
+
+	"homeserver/platform/statefile"
 )
 
 // Parámetros de argon2id recomendados por OWASP (19 MiB, 2 pasadas).
@@ -106,11 +108,15 @@ func newLimiter(max int, window time.Duration) *limiter {
 	return &limiter{max: max, window: window, tries: map[string][]time.Time{}}
 }
 
+// delFuturo es de antes de que el reloj saltara atrás: contaría hasta volver a esa hora.
+// Un poco adelante es normal, dos peticiones a la vez.
+func delFuturo(t, now time.Time) bool { return t.Sub(now) > time.Minute }
+
 // reserve apunta un intento, o dice que no cabe.
 func (l *limiter) reserve(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	recent := slices.DeleteFunc(l.tries[key], func(t time.Time) bool { return now.Sub(t) >= l.window })
+	recent := slices.DeleteFunc(l.tries[key], func(t time.Time) bool { return now.Sub(t) >= l.window || delFuturo(t, now) })
 	if len(recent) >= l.max {
 		l.tries[key] = recent
 		return false
@@ -185,6 +191,9 @@ func (b *backoff) reserve(key string, now time.Time) (wait time.Duration) {
 	e, ok := b.m[key]
 	if ok && now.Sub(e.last) > backoffForget {
 		e = backoffEntry{}
+	}
+	if e.last.After(now) { // el reloj ha saltado atrás: la espera empieza ahora
+		e.last = now
 	}
 	if wait = e.last.Add(backoffDelay(e.n)).Sub(now); e.n > 0 && wait > 0 {
 		return wait
@@ -322,6 +331,20 @@ func (s *tokenStore) load() (map[string]tokenEntry, error) {
 	return m, err
 }
 
+// abre toma los candados para cambiar el fichero y lo lee.
+func (s *tokenStore) abre() (m map[string]tokenEntry, soltar func(), err error) {
+	s.mu.Lock()
+	soltarFichero, err := statefile.Lock(candado(s.path))
+	if err == nil {
+		if m, err = s.load(); err == nil {
+			return m, func() { soltarFichero(); s.mu.Unlock() }, nil
+		}
+		soltarFichero()
+	}
+	s.mu.Unlock()
+	return nil, nil, err
+}
+
 func (s *tokenStore) save(m map[string]tokenEntry) error { return s.leido.guardar(s.path, m) }
 
 func (s *tokenStore) list() (map[string]tokenEntry, error) {
@@ -357,12 +380,11 @@ func (s *tokenStore) create(name, user string, apps []string, ttl time.Duration)
 	if ttl < 0 {
 		return "", errors.New("caducidad no válida")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return "", err
 	}
+	defer soltar()
 	if _, dup := m[name]; dup {
 		return "", fmt.Errorf("ya existe un token %q", name)
 	}
@@ -388,12 +410,11 @@ const renewGrace = 24 * time.Hour
 // así que no hay corte. Si deliver falla, todo queda como estaba. Un token que
 // no está (revocado) no se rehace.
 func (s *tokenStore) renew(name, current string, ttl, margin time.Duration, now time.Time, deliver func(string) error) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return false, err
 	}
+	defer soltar()
 	// Con el nombre de antes: la pasarela se paró entre guardar el token nuevo
 	// y entregarlo.
 	e, ok := m[name]
@@ -426,12 +447,11 @@ func (s *tokenStore) renew(name, current string, ttl, margin time.Duration, now 
 // revoke quita un token. Con el del asistente se va también el de antes de
 // renovarlo, que si no seguiría valiendo hasta renewGrace.
 func (s *tokenStore) revoke(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return err
 	}
+	defer soltar()
 	before := len(m)
 	delete(m, name)
 	if name == assistantToken {
@@ -441,6 +461,25 @@ func (s *tokenStore) revoke(name string) error {
 		return fmt.Errorf("no existe el token %q", name)
 	}
 	return s.save(m)
+}
+
+// revokeUser quita los tokens que actúan por una cuenta; con antes, solo los creados antes.
+func (s *tokenStore) revokeUser(user string, antes time.Time) (n int, err error) {
+	m, soltar, err := s.abre()
+	if err != nil {
+		return 0, err
+	}
+	defer soltar()
+	for name, e := range m {
+		if user != "" && e.User == user && (antes.IsZero() || e.Created.Before(antes)) {
+			delete(m, name)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, s.save(m)
 }
 
 // check devuelve el nombre y los datos del token si es válido para la app.
@@ -468,12 +507,11 @@ func (s *tokenStore) check(tok, app string, now time.Time) (string, tokenEntry, 
 // touch apunta el uso sobre lo que haya ahora en el disco, para no deshacer un
 // cambio hecho entretanto por consola (una revocación).
 func (s *tokenStore) touch(name, hash string, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.load()
+	m, soltar, err := s.abre()
 	if err != nil {
 		return
 	}
+	defer soltar()
 	if e, ok := m[name]; ok && e.Hash == hash && (e.LastUsed == nil || now.Sub(*e.LastUsed) > time.Hour) {
 		t := now.UTC()
 		e.LastUsed = &t

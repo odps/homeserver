@@ -92,6 +92,9 @@ type alertsConfig struct {
 		Failed bool `json:"failed"`
 		PCDays int  `json:"pc_days"` // 0: sin aviso
 	} `json:"backups"`
+	Security struct {
+		On bool `json:"on"` // entradas nuevas, contraseñas y códigos (alerta_seguridad.go)
+	} `json:"security"`
 }
 
 func defaultAlerts() alertsConfig {
@@ -109,6 +112,7 @@ func defaultAlerts() alertsConfig {
 	c.Apps.On, c.Apps.Minutes = true, 5
 	c.Disk.On, c.Disk.MinFreeGB = true, 2
 	c.Backups.Failed, c.Backups.PCDays = true, 3
+	c.Security.On = true
 	return c
 }
 
@@ -133,7 +137,7 @@ func (a sentAlert) What() string {
 		return "Copias de seguridad"
 	}
 	if t := map[string]string{"despliegue": "Despliegue", claveUpdater: "Updater parado", "red": "Red", "disco": "Espacio libre", "app": "App caída o recuperada",
-		"noticias": "Noticias", "agenda": "Agenda", "cartera": "Cartera", "capitulos": "Capítulos nuevos"}[a.Kind]; t != "" {
+		"noticias": "Noticias", "agenda": "Agenda", "cartera": "Cartera", "capitulos": "Capítulos nuevos", "seguridad": "Seguridad"}[a.Kind]; t != "" {
 		return t
 	}
 	for _, n := range noticeApps {
@@ -164,12 +168,15 @@ type alertsState struct {
 	Since     map[string]time.Time `json:"since"`      // desde cuándo falla (apps)
 	DeploysAt time.Time            `json:"deploys_at"` // último evento de despliegue visto
 	NetAt     time.Time            `json:"net_at"`
-	Chapters  map[string]float32   `json:"chapters"` // serie → último capítulo avisado
-	DailySent string               `json:"daily_sent"`
-	NewsSent  string               `json:"news_sent"` // día del último digest de noticias enviado
-	Log       []sentAlert          `json:"log"`       // últimos avisos, para el panel
-	Sealed    []byte               `json:"sealed,omitempty"`
-	pend      alertsPending        // Sealed, descifrado
+	// SecurityAt es el último evento de seguridad visto; cero, recién llegado de una
+	// versión que no los miraba.
+	SecurityAt time.Time          `json:"security_at"`
+	Chapters   map[string]float32 `json:"chapters"` // serie → último capítulo avisado
+	DailySent  string             `json:"daily_sent"`
+	NewsSent   string             `json:"news_sent"` // día del último digest de noticias enviado
+	Log        []sentAlert        `json:"log"`       // últimos avisos, para el panel
+	Sealed     []byte             `json:"sealed,omitempty"`
+	pend       alertsPending      // Sealed, descifrado
 }
 
 type alerter struct {
@@ -369,6 +376,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 	// Con los avisos apagados se sigue leyendo lo nuevo, para no soltar
 	// avisos viejos al encenderlos.
 	g.alertEvents(c, &s, add)
+	g.alertSecurity(c, &s, add)
 	if c.Enabled {
 		g.alertPhone(ctx, c, &s, add)
 		// A la que está caída no se le piden avisos: los guarda ella, y cada una
@@ -606,8 +614,7 @@ func (g *gateway) alertNews(ctx context.Context, c alertsConfig, s *alertsState,
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/digest/texto?por_seccion=%d", app.Port, per), nil)
-	setAuthHeaders(req, c.User, u.Name, u.Role)
-	g.signApp(req.Header)
+	g.firmar(req.Header, "noticias", g.quienAvisa(c.User, u))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
@@ -721,8 +728,7 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		method = http.MethodGet // Dossier, de otro repositorio, lo sirve por GET
 	}
 	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/api/avisos", app.Port), nil)
-	setAuthHeaders(req, c.User, u.Name, u.Role)
-	g.signApp(req.Header)
+	g.firmar(req.Header, name, g.quienAvisa(c.User, u))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return
@@ -816,8 +822,7 @@ func (g *gateway) alertChapters(ctx context.Context, c alertsConfig, s *alertsSt
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/series", app.Port), nil)
-	setAuthHeaders(req, c.User, u.Name, u.Role)
-	g.signApp(req.Header)
+	g.firmar(req.Header, "libros", g.quienAvisa(c.User, u))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		g.log.Warn("avisos: series", "err", err)

@@ -35,6 +35,12 @@ func TestOrdenesDeConsola(t *testing.T) {
 	srv := t.TempDir()
 	t.Setenv("SRV_DIR", srv)
 	os.MkdirAll(filepath.Join(srv, "state"), 0o700)
+	usuarios := &userStore{path: filepath.Join(srv, "state", "gateway-users.json")}
+	for user, role := range map[string]string{"ana": "admin", "luis": "usuario"} {
+		if _, err := usuarios.create(user, user, []string{"hola"}, role); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		args, dice string
 		code       int
@@ -47,6 +53,14 @@ func TestOrdenesDeConsola(t *testing.T) {
 		{"token revoke agente", "error:", 1},
 		{"token", "uso: gateway", 1},
 		{"nada", "uso: gateway", 1},
+		{"cuenta", "uso: gateway cuenta", 1},
+		{"cuenta lista", "abre Administración", 0}, // Ana, la única de administrador, se une sola
+		{"cuenta clave luis", "enseñar", 0},
+		{"cuenta desvincular", "", 0},
+		{"cuenta vincular luis", "error:", 1},
+		{"cuenta vincular ana", "", 0},
+		{"cuenta sin-codigo ana", "gateway totp", 1},
+		{"cuenta reparar", "error:", 1},
 	} {
 		salida, code := consola(t, strings.Fields(c.args)...)
 		if code != c.code || !strings.Contains(salida, c.dice) {

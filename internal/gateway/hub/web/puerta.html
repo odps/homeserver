@@ -1,0 +1,72 @@
+{{- /* Las páginas de entrar: una columna estrecha y sin barra, que aún no hay adónde
+ir. La hoja las reconoce por .puerta. */ -}}
+
+{{define "entrar"}}{{template "head" .}}
+<section class="puerta">
+  <div class="puerta-app">{{with .Icono}}<img src="{{.}}" alt="" width="52" height="52">{{end}}<p>{{.Titulo}}</p></div>
+  <h1>Entrar</h1>
+  {{if .DelPanel}}{{if .SinCodigo}}<p class="note warn">Falta configurar el código de verificación. En el servidor: <code>gateway totp</code>.</p>{{end}}
+  <p class="lead">Con la contraseña de administración y el código de tu app de códigos.</p>
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label class="field">Contraseña de administración
+      <input type="password" name="password" autocomplete="current-password" required autofocus{{if .Error}} aria-invalid="true"{{end}}>
+    </label>
+    <label class="field">Código de verificación
+      <input name="code" autocomplete="one-time-code" maxlength="24" autocapitalize="none" spellcheck="false" required aria-describedby="a-codigo">
+      <span class="help" id="a-codigo">Las 6 cifras de tu app de códigos, o un código de recuperación.</span>
+    </label>
+    <button class="btn primary big">Entrar</button>
+  </form>
+  <ul class="puerta-otras">
+    <li><a href="/_login">Entrar con tu usuario</a></li>
+  </ul>
+  {{else}}<form method="post" action="{{.Base}}/_login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label class="field">Usuario
+      <input name="username" value="{{.Usuario}}" autocomplete="username" autocapitalize="none" spellcheck="false" required{{if not .Usuario}} autofocus{{end}}>
+    </label>
+    <label class="field">Contraseña
+      <input type="password" name="password" autocomplete="current-password" required{{if .Usuario}} autofocus{{end}}{{if .Error}} aria-invalid="true"{{end}}>
+    </label>
+    <button class="btn primary big">Entrar</button>
+  </form>
+  <p class="puerta-nota">La sesión dura hasta 90 días en este dispositivo. ¿Sin cuenta o sin contraseña? Pídesela a quien lleva el servidor.</p>{{end}}
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "codigo"}}{{template "head" .}}
+<section class="puerta">
+  <h1>{{or .Title "Código de verificación"}}</h1>
+  <p class="lead">{{if .Recuperacion}}Escribe uno de los códigos de recuperación que guardaste. Cada uno vale una sola vez.{{else}}Escribe las 6 cifras que enseña ahora tu app de códigos.{{end}}</p>
+  <form method="post" action="{{.Accion}}">
+    {{- if .Ocultos}}
+    {{range .Ocultos}}<input type="hidden" name="{{.Nombre}}" value="{{.Valor}}">
+    {{end}}{{else}}
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="next" value="{{.Next}}">{{end}}
+    {{if .Recuperacion}}{{if .Ocultos}}<input type="hidden" name="_con" value="recuperacion">{{else}}<input type="hidden" name="con" value="recuperacion">{{end}}
+    <label class="field">Código de recuperación
+      <input class="codigo recuperacion" name="{{if .Ocultos}}_code{{else}}code{{end}}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required autofocus{{if .Error}} aria-invalid="true"{{end}}>
+    </label>
+    {{else}}<label class="field">Código
+      <input class="codigo" name="{{if .Ocultos}}_code{{else}}code{{end}}" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus{{if .Error}} aria-invalid="true"{{end}}>
+    </label>
+    {{end}}{{if .Ocultos}}<p class="puerta-nota">Lo que habías rellenado no se pierde: se envía al continuar.</p>
+    {{end}}<button class="btn primary big">Continuar</button>
+    {{if and .Ocultos (not .Recuperacion)}}<button class="btn ghost" name="_con" value="recuperacion" formnovalidate>No tengo el código</button>{{end}}
+  </form>
+  <ul class="puerta-otras">
+    {{if not .Ocultos}}<li>{{if .Recuperacion}}<a href="{{.Accion}}{{with .Next}}?next={{.}}{{end}}">Usar la app de códigos</a>{{else}}<a href="{{.Accion}}?con=recuperacion{{with .Next}}&amp;next={{.}}{{end}}">No tengo el código</a>{{end}}</li>
+    {{end}}{{with .Cancelar}}<li><a href="{{.}}">Cancelar</a></li>{{end}}
+  </ul>
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "aviso"}}{{template "head" .}}
+<section class="fallo">
+  <h1>{{.Que}}</h1>
+  <p class="fallo-texto">{{.Texto}}</p>
+  {{with .Href}}<div class="fallo-ir"><a href="{{.}}">{{$.Boton}}</a></div>{{end}}
+</section>
+{{template "foot" .}}{{end}}

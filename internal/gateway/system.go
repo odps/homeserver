@@ -39,6 +39,8 @@ type appStatus struct {
 	// lo que cambia, y una app puede seguir meses en la release en que cambió.
 	Other     string
 	Unchanged bool // Other es anterior, y su código es el mismo que el de la activa
+
+	Identidad *usoIdentidad // cómo le llega la identidad; nil si no lo dice (identidad.go)
 }
 
 // ttlEstados es lo que vale en el panel la última comprobación: cada sección se
@@ -121,15 +123,18 @@ func (g *gateway) checkApps(ctx context.Context) []appStatus {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d%s", a.Port, a.healthPath()), nil)
-			g.signApp(req.Header)
+			g.firmar(req.Header, n, quien{})
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				st.Error = "no responde"
 			} else {
-				var h struct{ Version, DB string }
+				var h struct {
+					Version, DB string
+					Identidad   *usoIdentidad
+				}
 				json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&h)
 				resp.Body.Close()
-				st.Version, st.OK = h.Version, resp.StatusCode == http.StatusOK
+				st.Version, st.OK, st.Identidad = h.Version, resp.StatusCode == http.StatusOK, h.Identidad
 				if !st.OK {
 					st.Error = "base de datos: " + h.DB
 				}

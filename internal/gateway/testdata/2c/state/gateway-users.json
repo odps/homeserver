@@ -1,0 +1,32 @@
+{
+  "ana": {
+    "name": "Ana",
+    "hash": "$argon2id$v=19$m=19456,t=2,p=1$j32J6Kp5a+3e0DuIyxFnmw$S0sECkYkNxajdIdXw1q93f/dbknJ4YwF2TmrFEeTfFM",
+    "apps": [
+      "dossier",
+      "hola"
+    ],
+    "role": "admin",
+    "created": "2026-12-20T10:00:00.123456789Z",
+    "last_login": "2026-12-25T10:00:00.123456789Z"
+  },
+  "eva": {
+    "name": "Eva",
+    "hash": "$argon2id$v=19$m=19456,t=2,p=1$hPGoV9ueHuvt53YElLyehw$0TxthVHllK4BOes9pt17KfO3HE5NqbWf6RCHVsfvL/A",
+    "apps": [
+      "hola"
+    ],
+    "role": "admin",
+    "disabled": true,
+    "created": "2026-12-20T12:00:00.123456789Z"
+  },
+  "luis": {
+    "name": "Luis",
+    "hash": "$argon2id$v=19$m=19456,t=2,p=1$viJSv+Osfq2fZ6/hZdMmOA$sMKwHrjBI5fjp/Zu5pdRi7KSiyWby2y+ON64uF0e+zw",
+    "apps": [
+      "hola"
+    ],
+    "role": "usuario",
+    "created": "2026-12-20T11:00:00.123456789Z"
+  }
+}

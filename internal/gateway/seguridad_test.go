@@ -29,7 +29,7 @@ const dia = 24 * time.Hour
 func TestSesionConMaximoAbsoluto(t *testing.T) {
 	s, _ := newSessionStore(filepath.Join(t.TempDir(), "s.json"), appSessionTTL, appSessionIdle)
 	t0 := time.Now()
-	cookie, _, _ := s.create("ana", "192.0.2.1", "", t0)
+	cookie, _, _ := s.abre(session{User: "ana", IP: "192.0.2.1"}, t0)
 	for d := 0; d <= 90; d += 10 { // en uso, así que la inactividad no la cierra
 		if _, ok := s.get(cookie, "192.0.2.1", t0.Add(time.Duration(d)*dia)); !ok {
 			t.Fatalf("cerrada a los %d días", d)
@@ -60,7 +60,7 @@ func TestSesionSinFechaDeCreacion(t *testing.T) {
 }
 
 // Con el almacenamiento lleno la pasarela arranca igual: sin ella no se podría
-// entrar ni a hacer sitio. Un fichero estropeado sí la para.
+// entrar ni a hacer sitio. Tampoco la para un fichero estropeado: se aparta.
 func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 	dir := t.TempDir()
 	guardada := func(user string) []byte {
@@ -72,9 +72,9 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 	}
 	guardaCon(t, func(string, []byte) error { return errors.New("sin espacio") })
 	log := slog.New(slog.DiscardHandler)
-	panel, apps, err := openSessions(dir, "hash-1", log)
-	if err != nil {
-		t.Fatalf("no arranca: %v", err)
+	panel, apps, rotas := openSessions(dir, "hash-1", log)
+	if len(rotas) > 0 {
+		t.Fatalf("da por rotos ficheros que se leen: %v", rotas)
 	}
 	now := time.Now()
 	for name, s := range map[string]*sessionStore{"panel": panel, "apps": apps} {
@@ -90,8 +90,15 @@ func TestArrancaSinPoderGuardarSesiones(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(dir, "gateway-app-sessions.json"), []byte("{roto"), 0o600)
-	if _, _, err := openSessions(dir, "hash-1", log); err == nil {
-		t.Error("arranca con un fichero de sesiones que no se entiende")
+	_, apps, rotas = openSessions(dir, "hash-1", log)
+	if len(rotas) != 1 || rotas[0] != "gateway-app-sessions.json" || len(apps.list(now)) != 0 {
+		t.Errorf("fichero que no se entiende: %v", rotas)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "gateway-app-sessions.json.roto-*")); len(m) != 1 {
+		t.Errorf("no queda apartado: %v", m)
+	}
+	if _, _, err := apps.abre(session{User: "ana"}, now); err != nil {
+		t.Errorf("no se puede entrar después: %v", err)
 	}
 }
 
@@ -99,11 +106,10 @@ func TestCambiarContrasenaCierraLasDemasSesiones(t *testing.T) {
 	h := newHarness(t)
 	c := h.client()
 	h.appLogin(t, c, "ana", []string{"hola"}, "usuario")
-	h.g.users.setPassword("ana", "contraseña-de-ana")
 	mine := h.g.appSessions.list(time.Now())[0]
 	now := time.Now()
-	other, _, _ := h.g.appSessions.create("ana", "192.0.2.9", "otro móvil", now)
-	eva, _, _ := h.g.appSessions.create("eva", "192.0.2.9", "", now)
+	other, _, _ := h.g.appSessions.abre(session{User: "ana", IP: "192.0.2.9", Agent: "otro móvil"}, now)
+	eva, _, _ := h.g.appSessions.abre(session{User: "eva", IP: "192.0.2.9"}, now)
 	cambio := func(actual string) int {
 		req, _ := http.NewRequest("POST", h.gw.URL+"/hola/_cuenta", strings.NewReader(url.Values{"csrf": {mine.CSRF}, "action": {"password"},
 			"current": {actual}, "new": {"otra-mas-larga"}, "repeat": {"otra-mas-larga"}}.Encode()))
@@ -113,6 +119,7 @@ func TestCambiarContrasenaCierraLasDemasSesiones(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		h.toma(c, resp)
 		return resp.StatusCode
 	}
 	if st := cambio("mala"); st != http.StatusUnauthorized {
@@ -121,7 +128,7 @@ func TestCambiarContrasenaCierraLasDemasSesiones(t *testing.T) {
 	if _, ok := h.g.appSessions.get(other, "", now); !ok {
 		t.Fatal("un cambio fallido cierra sesiones")
 	}
-	if st := cambio("contraseña-de-ana"); st != http.StatusOK {
+	if st := cambio(h.claves["ana"]); st != http.StatusOK {
 		t.Fatalf("cambio: %d", st)
 	}
 	if _, ok := h.g.appSessions.get(other, "", now); ok {
@@ -152,8 +159,8 @@ func TestCambiarContrasenaDelPanel(t *testing.T) {
 		}
 		return s
 	}
-	vieja, _, _ := abrir("").create("", "", "", now) // versión anterior: sin huella
-	nueva, _, _ := abrir("hash-1").create("", "", "", now)
+	vieja, _, _ := abrir("").abre(session{}, now) // versión anterior: sin huella
+	nueva, _, _ := abrir("hash-1").abre(session{}, now)
 	s := abrir("hash-1")
 	for _, c := range []string{vieja, nueva} {
 		if _, ok := s.get(c, "", now); !ok {
@@ -204,7 +211,7 @@ func TestIntentosEnParalelo(t *testing.T) {
 	if n := tried.Load(); n == 0 || n > 20 {
 		t.Fatalf("han llegado a comprobarse %d contraseñas de una sola dirección", n)
 	}
-	if n := len(h.g.audit.recent(1000)); n > 25 {
+	if n := len(h.g.audit.recientes(1000)); n > 25 {
 		t.Fatalf("%d líneas de auditoría", n)
 	}
 	if st := entra("/hola/_login", "198.51.100.7", url.Values{"username": {"ana"}, "password": {pass}}); st != http.StatusTooManyRequests {
@@ -330,7 +337,7 @@ func TestAuditoriaSinLoTecleado(t *testing.T) {
 	for _, u := range []string{"mi-contrasena-secreta", "ana"} {
 		http.PostForm(h.gw.URL+"/hola/_login", url.Values{"username": {u}, "password": {"mala"}})
 	}
-	b, _ := os.ReadFile(h.g.audit.path)
+	b, _ := os.ReadFile(h.g.audit.fallos())
 	if strings.Contains(string(b), "secreta") || !strings.Contains(string(b), `"usuario":"ana"`) {
 		t.Fatalf("auditoría: %s", b)
 	}
@@ -390,8 +397,12 @@ func TestPaginasSinCache(t *testing.T) {
 			t.Errorf("%s (%d): %q %q", name, resp.StatusCode, resp.Header.Get("Cache-Control"), resp.Header.Get("Content-Security-Policy"))
 		}
 	}
-	for _, p := range []string{"/", "/panel/frag/security", "/hola/_cuenta", "/hola/_login"} {
+	for _, p := range []string{"/", "/administracion/", "/panel/frag/security", "/hola/_cuenta", "/_cuenta/clave"} {
 		resp, err := c.Get(h.gw.URL + p)
+		comprobar(p, resp, err)
+	}
+	for _, p := range []string{"/hola/_login", "/_login", "/login"} {
+		resp, err := http.Get(h.gw.URL + p)
 		comprobar(p, resp, err)
 	}
 	// También las que responden con un error.

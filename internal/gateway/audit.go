@@ -6,15 +6,30 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
-// audit guarda los eventos de seguridad (logins, fallos, tokens, acciones del
-// panel) en un JSONL. Al pasar de maxAuditBytes rota a .1, así ocupa como
-// mucho el doble.
-const maxAuditBytes = 1 << 20
+// La auditoría son dos ficheros JSONL. En audit.jsonl va lo que solo puede provocar quien
+// tiene una credencial, o la consola, y todo lo que da un aviso (alerta_seguridad.go). Lo
+// que puede provocar cualquiera desde fuera va aparte y agrupado: una avalancha no puede
+// borrar la historia. Al pasar de maxAuditBytes cada uno rota a .1, así que ocupa como
+// mucho el doble, y lo viejo se borra (repaso).
+const (
+	maxAuditBytes = 1 << 20
+	auditDias     = 180 * 24 * time.Hour
+	fallosDias    = 90 * 24 * time.Hour
+	auditFallos   = "audit-fallos.jsonl"
+
+	ventanaFallos = 10 * time.Minute
+	maxGrupos     = 200
+)
 
 type auditEvent struct {
 	Time   time.Time         `json:"time"`
@@ -23,21 +38,101 @@ type auditEvent struct {
 	Detail map[string]string `json:"detail,omitempty"`
 }
 
+// deFuera son los eventos que puede provocar cualquiera.
+var deFuera = map[string]bool{
+	"login_fallido": true, "login_bloqueado": true, "app_login_fallido": true, "app_login_bloqueado": true,
+	"codigo_fallido": true, "codigo_bloqueado": true, "confirmacion_fallida": true, "token_rechazado": true,
+}
+
 type auditLog struct {
 	path string
 	log  *slog.Logger
-	mu   sync.Mutex
+	now  func() time.Time // sustituible en los tests
+
+	mu     sync.Mutex
+	grupos map[string]*grupoFallos
+	mirado time.Time // la última vez que se buscó lo viejo
 }
 
-func (a *auditLog) add(event, ip string, detail map[string]string) {
-	e := auditEvent{Time: time.Now().UTC(), Event: event, IP: ip, Detail: detail}
-	a.log.Info("auditoría", "evento", event, "ip", ip, "detalle", detail)
+// grupoFallos es un fallo que se repite: el primero se escribe ya, y los demás solo se
+// cuentan.
+type grupoFallos struct {
+	auditEvent           // el primero
+	mas        int       // los que han venido después
+	hasta      time.Time // cuándo se cierra
+}
+
+func (a *auditLog) ahora() time.Time {
+	if a.now != nil {
+		return a.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (a *auditLog) fallos() string { return filepath.Join(filepath.Dir(a.path), auditFallos) }
+
+func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if st, err := os.Stat(a.path); err == nil && st.Size() > maxAuditBytes {
-		os.Rename(a.path, a.path+".1")
+	// Con la hora de escribirlo: quien busca lo nuevo (alertSecurity) para en lo viejo.
+	e := auditEvent{Time: a.ahora(), Event: evento, IP: ip, Detail: detalle}
+	if !deFuera[evento] {
+		a.escribe(a.path, e)
+		return
 	}
-	f, err := os.OpenFile(a.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	a.cierra(e.Time, false)
+	clave := strings.Join([]string{evento, ipKey(ip), detalle["usuario"], detalle["token"], detalle["motivo"]}, "|")
+	if _, ok := a.grupos[clave]; !ok && len(a.grupos) >= maxGrupos {
+		clave, e.IP, e.Detail = "resto", "", map[string]string{"motivo": "demasiados a la vez"}
+	}
+	if g, ok := a.grupos[clave]; ok {
+		g.mas++
+		return
+	}
+	if a.grupos == nil {
+		a.grupos = map[string]*grupoFallos{}
+	}
+	a.grupos[clave] = &grupoFallos{auditEvent: e, hasta: e.Time.Add(ventanaFallos)}
+	a.escribe(a.fallos(), e)
+}
+
+// cierra escribe cuántas veces se han repetido los fallos cuya ventana ha acabado; con
+// todos, los que haya. Con a.mu tomado.
+func (a *auditLog) cierra(now time.Time, todos bool) {
+	for clave, g := range a.grupos {
+		// También si el reloj ha saltado atrás: si no, no se cerraría en mucho tiempo.
+		if !todos && now.Before(g.hasta) && !now.Before(g.Time) {
+			continue
+		}
+		delete(a.grupos, clave)
+		if g.mas == 0 {
+			continue
+		}
+		e := g.auditEvent
+		e.Detail = maps.Clone(e.Detail)
+		if e.Detail == nil {
+			e.Detail = map[string]string{}
+		}
+		e.Detail["veces"], e.Detail["desde"] = strconv.Itoa(g.mas), g.Time.Format(time.RFC3339)
+		e.Time = now
+		a.escribe(a.fallos(), e)
+	}
+}
+
+// parar apunta lo que quede por contar.
+func (a *auditLog) parar() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cierra(a.ahora(), true)
+}
+
+// escribe añade una línea, y lo mismo en el log. Con a.mu tomado.
+func (a *auditLog) escribe(path string, e auditEvent) {
+	a.log.Info("auditoría", "evento", e.Event, "ip", e.IP, "detalle", e.Detail)
+	if st, err := os.Stat(path); err == nil && st.Size() > maxAuditBytes {
+		rota(path)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		a.log.Error("auditoría", "err", err)
 		return
@@ -46,11 +141,71 @@ func (a *auditLog) add(event, ip string, detail map[string]string) {
 	json.NewEncoder(f).Encode(e)
 }
 
-// recent devuelve los últimos n eventos, del más nuevo al más antiguo.
-func (a *auditLog) recent(n int) []auditEvent {
+func rota(path string) { os.Rename(path, path+".1") }
+
+// repaso cierra los grupos que toque y, una vez al día, quita lo que ha cumplido su
+// plazo: un fichero cuya primera línea lo ha cumplido rota, y uno ya rotado se borra
+// cuando lo cumple la última.
+func (a *auditLog) repaso(now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return tailJSONL[auditEvent](a.path, n)
+	a.cierra(a.ahora(), false)
+	if d := now.Sub(a.mirado); d >= 0 && d < 24*time.Hour {
+		return
+	}
+	a.mirado = now
+	for path, plazo := range map[string]time.Duration{a.path: auditDias, a.fallos(): fallosDias} {
+		var ultima time.Time
+		for e := range lineasDe[auditEvent](path + ".1") {
+			ultima = e.Time
+			break
+		}
+		if !ultima.IsZero() && now.Sub(ultima) >= plazo {
+			os.Remove(path + ".1") // ya cerrado: Windows no borra lo que está abierto
+		}
+		if t, ok := primeraLinea(path); ok && now.Sub(t) >= plazo {
+			rota(path)
+		}
+	}
+}
+
+// primeraLinea es la fecha de la primera línea que se entiende, entre las primeras.
+func primeraLinea(path string) (time.Time, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer f.Close()
+	b := make([]byte, bloqueJSONL)
+	n, _ := io.ReadFull(f, b)
+	for line := range bytes.Lines(b[:n]) {
+		var e auditEvent
+		if json.Unmarshal(bytes.TrimLeft(line, "\x00"), &e) == nil && !e.Time.IsZero() {
+			return e.Time, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// recientes da los últimos n eventos de los dos ficheros, del más nuevo al más antiguo.
+func (a *auditLog) recientes(n int) []auditEvent {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := append(tailJSONL[auditEvent](a.path, n), tailJSONL[auditEvent](a.fallos(), n)...)
+	slices.SortStableFunc(out, func(x, y auditEvent) int { return y.Time.Compare(x.Time) })
+	return out[:min(n, len(out))]
+}
+
+// categoria es de qué trata un evento, para enseñarlos por grupos. No se guarda.
+func categoria(evento string) string {
+	switch {
+	case deFuera[evento], textoSeguridad(evento) != "", strings.HasPrefix(evento, "token_"), strings.HasPrefix(evento, "sesion"),
+		evento == "login", evento == "logout", evento == "app_login", evento == "app_logout", evento == "confirmacion", evento == "app_sesiones_cerradas":
+		return "Seguridad"
+	case strings.HasPrefix(evento, "usuario_"), strings.HasPrefix(evento, "app_"):
+		return "Cuentas"
+	}
+	return "Servidor"
 }
 
 const (
@@ -99,6 +254,16 @@ func lineasJSONL[T any](path string) iter.Seq[T] {
 			}
 		}
 		delFinal(ant, yield)
+	}
+}
+
+// lineasDe son las de un fichero solo, sin seguir por su .1.
+func lineasDe[T any](path string) iter.Seq[T] {
+	return func(yield func(T) bool) {
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			delFinal(f, yield)
+		}
 	}
 }
 

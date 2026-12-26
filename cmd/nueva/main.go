@@ -72,7 +72,7 @@ var (
 
 // notNames no pueden ser una app: son otra cosa en cmd/hs, en el móvil, en PostgreSQL o en
 // la dirección (reserved, en internal/gateway).
-var notNames = []string{templateName, "app", "apps", "main", "hs", "public", "static", "login", "logout", "panel", "healthz", "gateway", "updater", "netwatch", "tailscale", "tailscaled", "tailscale_web", "current"}
+var notNames = []string{templateName, "app", "apps", "main", "hs", "public", "static", "login", "logout", "panel", "administracion", "healthz", "gateway", "updater", "netwatch", "tailscale", "tailscaled", "tailscale_web", "current"}
 
 // create hace la app en el módulo de root y dice qué puerto le ha tocado. Lo prepara todo
 // antes de escribir nada: si algo no cuadra, el código se queda como estaba.

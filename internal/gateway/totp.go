@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"rsc.io/qr"
+
+	"homeserver/platform/statefile"
 )
 
 // TOTP según RFC 6238: HMAC-SHA1, pasos de 30 s, 6 dígitos. Se acepta un paso
@@ -44,43 +46,40 @@ func totpCode(secret []byte, counter uint64) string {
 	return fmt.Sprintf("%06d", v%1_000_000)
 }
 
-type totpVerifier struct {
-	secret   []byte
-	mu       sync.Mutex
-	lastStep uint64
+var errSecreto = errors.New("la clave del código de verificación no es válida")
+
+// leeSecreto lee un secreto en base32.
+func leeSecreto(s string) ([]byte, error) {
+	b, err := b32.DecodeString(strings.ToUpper(strings.TrimSpace(s)))
+	if err != nil || len(b) < 10 {
+		return nil, errSecreto
+	}
+	return b, nil
 }
 
-func newTOTPVerifier(secretB32 string) (*totpVerifier, error) {
-	s, err := b32.DecodeString(strings.ToUpper(strings.TrimSpace(secretB32)))
-	if err != nil || len(s) < 10 {
-		return nil, errors.New("GATEWAY_TOTP_SECRET no válido")
-	}
-	return &totpVerifier{secret: s}, nil
-}
+func pasoDe(now time.Time) uint64 { return uint64(max(now.Unix(), 0) / totpStep) }
 
-func (v *totpVerifier) verify(code string, now time.Time) bool {
-	code = strings.ReplaceAll(code, " ", "")
-	if len(code) != 6 {
-		return false
+// compruebaTOTP dice de qué paso es el código, si vale ahora y es posterior a ultimo.
+func compruebaTOTP(secret []byte, code string, ultimo uint64, now time.Time) (paso uint64, ok bool) {
+	code = sinEspacios(code)
+	if len(code) != 6 || len(secret) == 0 {
+		return 0, false
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	step := uint64(now.Unix() / totpStep)
-	for _, s := range []uint64{step - 1, step, step + 1} {
-		if s <= v.lastStep {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(totpCode(v.secret, s)), []byte(code)) == 1 {
-			v.lastStep = s
-			return true
+	ahora := pasoDe(now)
+	for _, s := range []uint64{ahora - 1, ahora, ahora + 1} {
+		if s > ultimo && subtle.ConstantTimeCompare([]byte(totpCode(secret, s)), []byte(code)) == 1 {
+			return s, true
 		}
 	}
-	return false
+	return 0, false
 }
 
-func otpauthURI(secret string) string {
+func sinEspacios(s string) string { return strings.Join(strings.Fields(s), "") }
+
+// otpauthURI es lo que lleva el QR; cuenta es lo que enseña la app de códigos.
+func otpauthURI(secret, cuenta string) string {
 	q := url.Values{"secret": {secret}, "issuer": {"homeserver"}, "algorithm": {"SHA1"}, "digits": {"6"}, "period": {"30"}}
-	return "otpauth://totp/homeserver:propietario?" + q.Encode()
+	return "otpauth://totp/homeserver:" + url.PathEscape(cuenta) + "?" + q.Encode()
 }
 
 // qrText dibuja el QR con medios bloques Unicode (dos filas por línea), con
@@ -117,44 +116,84 @@ func qrText(text string) (string, error) {
 	return b.String(), nil
 }
 
-// recoveryStore guarda los hashes de los códigos de recuperación, de un solo
-// uso, por si se pierde el móvil con la app de TOTP.
+// recoveryStore guarda los hashes de los códigos de recuperación de Administración (y de
+// la cuenta que la abre), de un solo uso, por si se pierde el móvil con la app de códigos.
+// Los de las demás cuentas están con ellas (cuentas.go).
 type recoveryStore struct {
 	path string
 	mu   sync.Mutex
 }
 
+// nCodigos son los de recuperación que se hacen de una vez.
+const nCodigos = 8
+
+// nuevosCodigos hace n códigos de 80 bits, xxxx-xxxx-xxxx-xxxx, y sus hashes.
+func nuevosCodigos(n int) (codes, hashes []string) {
+	for range n {
+		b := make([]byte, 10)
+		rand.Read(b)
+		c := formaRecuperacion(b32.EncodeToString(b))
+		codes, hashes = append(codes, c), append(hashes, hashRecovery(c))
+	}
+	return codes, hashes
+}
+
+// formaRecuperacion pone un código como se escribió al crearlo, que es lo que se hashea:
+// en minúsculas y en grupos de cuatro. Vacío: no puede ser uno. Los de antes tienen 8
+// letras, y valen hasta que se hagan otros.
+func formaRecuperacion(code string) string {
+	code = strings.ToLower(strings.ReplaceAll(sinEspacios(code), "-", ""))
+	if len(code) != 8 && len(code) != 16 || strings.Trim(code, "abcdefghijklmnopqrstuvwxyz234567") != "" {
+		return ""
+	}
+	var g []string
+	for i := 0; i < len(code); i += 4 {
+		g = append(g, code[i:i+4])
+	}
+	return strings.Join(g, "-")
+}
+
+// quitaRecuperacion da los hashes sin el de ese código, si está.
+func quitaRecuperacion(hashes []string, code string) ([]string, bool) {
+	h := hashRecovery(formaRecuperacion(code))
+	out, ok := make([]string, 0, len(hashes)), false
+	for _, stored := range hashes {
+		if !ok && subtle.ConstantTimeCompare([]byte(stored), []byte(h)) == 1 {
+			ok = true
+			continue
+		}
+		out = append(out, stored)
+	}
+	return out, ok
+}
+
 func (s *recoveryStore) generate(n int) ([]string, error) {
+	codes, hashes := nuevosCodigos(n)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	codes := make([]string, n)
-	hashes := make([]string, n)
-	for i := range codes {
-		b := make([]byte, 5)
-		rand.Read(b)
-		c := strings.ToLower(b32.EncodeToString(b)) // 8 caracteres
-		codes[i] = c[:4] + "-" + c[4:]
-		hashes[i] = hashRecovery(codes[i])
+	soltar, err := statefile.Lock(candado(s.path))
+	if err != nil {
+		return nil, err
 	}
+	defer soltar()
 	return codes, s.save(hashes)
 }
 
-// use consume el código si es válido.
+// use consume el código si es válido. Si no se puede apuntar que está gastado, no vale.
 func (s *recoveryStore) use(code string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	soltar, err := statefile.Lock(candado(s.path))
+	if err != nil {
+		return false
+	}
+	defer soltar()
 	hashes, err := s.load()
 	if err != nil {
 		return false
 	}
-	h := hashRecovery(code)
-	for i, stored := range hashes {
-		if subtle.ConstantTimeCompare([]byte(stored), []byte(h)) == 1 {
-			hashes = append(hashes[:i], hashes[i+1:]...)
-			return s.save(hashes) == nil
-		}
-	}
-	return false
+	quedan, ok := quitaRecuperacion(hashes, code)
+	return ok && s.save(quedan) == nil
 }
 
 func (s *recoveryStore) remaining() int {

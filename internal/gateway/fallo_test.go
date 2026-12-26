@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/internal/gateway/hub"
 )
 
 const navegador = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -43,7 +45,7 @@ func TestPaginasDeError(t *testing.T) {
 		texto              string // el de antes, sin el salto de línea
 		dice, ir, refresh  string
 	}{
-		"no responde":         {ruta: "/gastos/x", status: 502, texto: "la app no responde", dice: "La app no responde", ir: `href="/gastos/"`, refresh: "5"},
+		"no responde":         {ruta: "/gastos/x", status: 502, texto: "la app no responde", dice: "La app no responde", ir: `href="/">Todas las apps`, refresh: "5"},
 		"en su puerto":        {base: site.URL, ruta: "/x", status: 502, texto: "la app no responde", dice: "Ir al inicio de Dossier", ir: `href="/"`, refresh: "5"},
 		"muere a medias":      {ruta: "/muere/x", status: 502, texto: "la app no responde", dice: "La app no responde", ir: `href="/muere/"`},
 		"apagada":             {ruta: "/apagada/", status: 502, texto: "la app no responde", dice: "La app está apagada", ir: `href="/apagada/"`},
@@ -56,7 +58,7 @@ func TestPaginasDeError(t *testing.T) {
 		"ni en su puerto":     {base: site.URL, ruta: "/_hs/nada", status: 404, texto: "404 page not found", dice: "Aquí no hay nada", ir: `href="/"`},
 		"ni en el panel":      {ruta: "/panel/frag/nada", status: 404, texto: "404 page not found", dice: "Aquí no hay nada", ir: `href="/"`},
 		"otro origen":         {method: "POST", ruta: "/gastos/x", cab: map[string]string{"Origin": "https://" + inocente + ".example"}, status: 403, texto: "origen no permitido", dice: "No se ha aceptado el envío", ir: `href="/gastos/"`},
-		"formulario viejo":    {method: "POST", ruta: "/panel/restart", status: 403, texto: "formulario caducado, recarga la página", dice: "El formulario ha caducado", ir: `href="/">Ir al panel`},
+		"formulario viejo":    {method: "POST", ruta: "/panel/restart", status: 403, texto: "formulario caducado, recarga la página", dice: "El formulario ha caducado", ir: `href="/administracion/">Volver a Administración`},
 		"el de la cuenta":     {method: "POST", ruta: "/gastos/_cuenta", status: 403, texto: "formulario caducado, recarga la página", dice: "El formulario ha caducado", ir: `href="/gastos/_cuenta"`},
 		"demasiado grande":    {method: "POST", ruta: "/gastos/x", cuerpo: 2 << 20, status: 413, texto: "Es demasiado grande: aquí se admiten 1 MB como máximo.", dice: "Es demasiado grande", ir: `href="/gastos/"`},
 		"subida que no llega": {method: "POST", ruta: "/lenta/subir", cuerpo: 100, status: 504, texto: "La subida ha tardado demasiado y no se ha guardado. Prueba con una conexión mejor o con menos archivos a la vez.", dice: "La subida ha tardado demasiado", ir: `href="/lenta/"`},
@@ -238,11 +240,10 @@ func TestFalloComoLasApps(t *testing.T) {
 			t.Errorf("--%s no está definida", v[1])
 		}
 	}
-	panel := temas(string(estaticos()["app.css"].datos))
 	page, _ := webFS.ReadFile("web/fallo.html")
-	for i := range mias {
-		if mias[i]["accent"] != panel[i]["accent"] {
-			t.Errorf("el acento no es el del panel: %s", mias[i]["accent"])
+	for i, accent := range []string{hub.Accent.Light, hub.Accent.Dark} {
+		if mias[i]["accent"] != accent {
+			t.Errorf("el acento no es el del inicio: %s", mias[i]["accent"])
 		}
 		if !strings.Contains(string(page), `content="`+mias[i]["paper"]+`"`) {
 			t.Error("el theme-color de fallo.html no es el fondo")

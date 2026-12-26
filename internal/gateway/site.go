@@ -17,7 +17,7 @@ import (
 // absolutas que no saben de prefijos. La pasarela escucha para cada una en
 // site.listen (Funnel envía ahí ese puerto) con el mismo login de las apps: la
 // cookie es del dominio, así que la sesión vale en los dos puertos. Lo suyo de
-// la pasarela va bajo /_hs/ (login, salida, estilos); todo lo demás pasa a la
+// la pasarela va bajo /_hs/ (entrar, Mi cuenta, estilos); todo lo demás pasa a la
 // app tal cual, con X-Auth-User como el resto.
 //
 // Su MCP, si lo tiene (site.mcp, /api/mcp en Dossier), se sirve además en
@@ -46,11 +46,15 @@ func isSite(r *http.Request) bool { return siteApp(r) != "" }
 // siteURL es la dirección pública de una app con su propio puerto, desde el
 // host por el que se entra a la pasarela.
 func siteURL(r *http.Request, s *siteSpec) string {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	return "https://" + net.JoinHostPort(hostDe(r), strconv.Itoa(s.PublicPort)) + "/"
+}
+
+// hostDe es el nombre por el que se ha entrado, sin el puerto.
+func hostDe(r *http.Request) string {
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		return h
 	}
-	return "https://" + net.JoinHostPort(host, strconv.Itoa(s.PublicPort)) + "/"
+	return r.Host
 }
 
 // siteHandler atiende el puerto propio de la app.
@@ -64,10 +68,14 @@ func (g *gateway) siteHandler(app string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+siteBase+"/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.Handle("GET "+siteBase+"/static/", servirEstaticos(siteBase+"/static/"))
-	mux.Handle("GET "+siteBase+"/_login", withApp(g.appLoginPage))
-	mux.Handle("POST "+siteBase+"/_login", withApp(g.appLogin))
-	mux.Handle("POST "+siteBase+"/_logout", withApp(g.appLogout))
-	mux.HandleFunc(siteBase+"/", g.noEncontrado)
+	mux.HandleFunc("GET "+siteBase+"/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, inicioDe(r), http.StatusSeeOther)
+	})
+	mux.Handle(siteBase+"/", withApp(func(w http.ResponseWriter, r *http.Request) {
+		if !g.rutasCuenta(w, r, strings.TrimPrefix(r.URL.Path, siteBase+"/")) {
+			g.noEncontrado(w, r)
+		}
+	}))
 	mux.Handle("/", withApp(g.appAuth(http.HandlerFunc(g.siteProxy)).ServeHTTP))
 	h := securityHeaders(g.limitInflight(64, g.sameOrigin(mux)))
 	// Las respuestas de la IA de la app tardan minutos: plazos largos.
@@ -100,13 +108,7 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Host = r.Host
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
-			for _, h := range authHeaders {
-				pr.Out.Header.Set(h, r.Header.Get(h))
-			}
-			g.signApp(pr.Out.Header)
-			pr.Out.Header.Del("Authorization")
-			removeCookie(pr.Out, cookieName)
-			removeCookie(pr.Out, appCookie)
+			g.sinCredenciales(pr.Out, name, r)
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if esFlujo(resp) {

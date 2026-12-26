@@ -1,0 +1,35 @@
+{{define "inicio"}}{{template "head" .}}
+<header class="hola">
+  <h1>Hola{{with .Nombre}}, {{.}}{{end}}</h1>
+</header>
+{{range .Notas}}<p class="note warn">{{.}}</p>
+{{end}}
+{{- if .Recomienda}}<section class="panel protege" aria-labelledby="h-protege">
+  <div>
+    <h2 id="h-protege">Protege tu cuenta</h2>
+    <p>Con un código de verificación, saber tu contraseña no basta para entrar. Se activa en un minuto.</p>
+  </div>
+  <a class="btn primary" href="{{.Base}}/_cuenta/codigo">Activar</a>
+</section>
+{{end}}
+{{- if .Apps}}<nav aria-label="Apps">
+  <ul class="apps">
+    {{range $a := .Apps}}<li><a class="app" href="{{.Href}}">
+      <span class="app-icono" aria-hidden="true"><b>{{.Letra}}</b>{{with .Icono}}<img src="{{.}}" alt="" width="64" height="64" decoding="async" data-letra="{{$a.Letra}}">{{end}}</span>
+      <span class="app-nombre">{{.Titulo}}</span>
+      {{with .Nota}}<span class="app-nota">{{.}}</span>{{end}}
+    </a></li>
+    {{end}}
+  </ul>
+</nav>
+{{else}}<section class="empty">
+  <p class="big">Todavía no tienes ninguna app.</p>
+  <p>Quien lleva el servidor puede dártelas en Administración.</p>
+</section>
+{{end}}
+{{- if .Administra}}<ul class="rows plain sigue">
+  <li class="row"><a class="row-link" href="/administracion/"><span class="row-main row-title">Administración</span><span class="ir" aria-hidden="true"></span>
+    <span class="row-meta">El móvil, las copias, las cuentas y los avisos</span></a></li>
+</ul>
+{{end}}
+{{template "foot" .}}{{end}}

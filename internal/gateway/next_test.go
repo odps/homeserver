@@ -47,35 +47,69 @@ func TestSafeNext(t *testing.T) {
 	}
 }
 
-// nextFor en los dos modos: bajo /<app>/ solo rutas de esa app; en el puerto
-// propio, cualquiera local menos las de la pasarela.
-func TestNextFor(t *testing.T) {
-	normal := httptest.NewRequest("GET", "/hola/_login", nil)
-	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, "dossier"))
-	for _, c := range []struct{ next, normal, propio string }{
-		{"/hola/x?a=1", "/hola/x?a=1", "/hola/x?a=1"},
-		{"/hola", "/hola", "/hola"},
-		{"/otra/", "/hola/", "/otra/"},
-		{"/holamundo", "/hola/", "/holamundo"},
-		{"/hola/_login", "/hola/", "/hola/_login"},
-		{"/hola/%5flogout", "/hola/", "/hola/%5flogout"},
-		{"/hola/../otra", "/hola/", "/"},
-		{"/_hs", "/hola/", "/"},
-		{"/_hs/_login", "/hola/", "/"},
-		{"/%5fhs/_login", "/hola/", "/"},
-		{"/x/../_hs/_login", "/hola/", "/"},
-		{"/_hsotra", "/hola/", "/_hsotra"},
-		{"/\t/evil.com", "/hola/", "/"},
-		{"/\n/evil.com", "/hola/", "/"},
-		{`/\evil.com`, "/hola/", "/"},
-		{"//evil.com/hola/", "/hola/", "/"},
-		{"", "/hola/", "/"},
+// peticionDe es una petición a <base>/_login: en la raíz, dentro de una app o en el puerto
+// propio de otra.
+func peticionDe(base string) *http.Request {
+	r := httptest.NewRequest("GET", base+"/_login", nil)
+	switch base {
+	case "":
+	case siteBase:
+		r.SetPathValue("app", "dossier")
+		r = r.WithContext(context.WithValue(r.Context(), siteKey{}, "dossier"))
+	default:
+		r.SetPathValue("app", base[1:])
+	}
+	return r
+}
+
+func pasarelaConDossier() *gateway {
+	return &gateway{apps: map[string]appSpec{"hola": {Name: "hola"}, "dossier": {Name: "dossier", Site: &siteSpec{PublicPort: 8443}}}}
+}
+
+// Adónde se vuelve, en cada base: bajo /<app>/, a rutas de esa app; en el puerto propio, a
+// las suyas; en la raíz, a cualquiera del puerto normal. Nunca a las de entrar o salir, y
+// a Mi cuenta sí: después de confirmar hay que poder volver.
+func TestNextDe(t *testing.T) {
+	g := pasarelaConDossier()
+	for _, c := range []struct{ next, hola, propio, raiz string }{
+		{"/hola/x?a=1", "/hola/x?a=1", "/hola/x?a=1", "/hola/x?a=1"},
+		{"/hola", "/hola", "/hola", "/hola"},
+		{"/otra/", "/hola/", "/otra/", "/otra/"},
+		{"/holamundo", "/hola/", "/holamundo", "/holamundo"},
+		{"/hola/_login", "/hola/", "/hola/_login", "/"},
+		{"/hola/%5flogout", "/hola/", "/hola/%5flogout", "/"},
+		{"/hola%2F_logout", "/hola/", "/hola%2F_logout", "/"},
+		{"/hola/_codigo", "/hola/", "/hola/_codigo", "/"},
+		{"/hola/_confirmar?next=/", "/hola/", "/hola/_confirmar?next=/", "/"},
+		{"/hola/_otra", "/hola/", "/hola/_otra", "/hola/_otra"},
+		{"/hola/_cuenta", "/hola/_cuenta", "/hola/_cuenta", "/hola/_cuenta"},
+		{"/hola/_cuenta/clave", "/hola/_cuenta/clave", "/hola/_cuenta/clave", "/hola/_cuenta/clave"},
+		{"/_cuenta/codigo", "/hola/", "/_cuenta/codigo", "/_cuenta/codigo"},
+		{"/administracion/", "/hola/", "/administracion/", "/administracion/"},
+		{"/_login", "/hola/", "/_login", "/"},
+		{"/_logout", "/hola/", "/_logout", "/"},
+		{"/login", "/hola/", "/login", "/"},
+		{"/logout", "/hola/", "/logout", "/"},
+		// A otro puerto no se puede saltar desde un formulario.
+		{"/dossier/jobs", "/hola/", "/dossier/jobs", "/"},
+		{"/hola/../otra", "/hola/", "/", "/"},
+		{"/_hs", "/hola/", "/", "/_hs"},
+		{"/_hs/_login", "/hola/", "/", "/"},
+		{"/%5fhs/_login", "/hola/", "/", "/"},
+		{"/_hs/_cuenta", "/hola/", "/_hs/_cuenta", "/_hs/_cuenta"},
+		{"/_hs/_cuenta/clave", "/hola/", "/_hs/_cuenta/clave", "/_hs/_cuenta/clave"},
+		{"/x/../_hs/_login", "/hola/", "/", "/"},
+		{"/_hsotra", "/hola/", "/_hsotra", "/_hsotra"},
+		{"/\t/evil.com", "/hola/", "/", "/"},
+		{"/\n/evil.com", "/hola/", "/", "/"},
+		{`/\evil.com`, "/hola/", "/", "/"},
+		{"//evil.com/hola/", "/hola/", "/", "/"},
+		{"", "/hola/", "/", "/"},
 	} {
-		if got := nextFor(normal, "hola", c.next); got != c.normal {
-			t.Errorf("nextFor(%q) bajo /hola/ = %q, quiero %q", c.next, got, c.normal)
-		}
-		if got := nextFor(propio, "hola", c.next); got != c.propio {
-			t.Errorf("nextFor(%q) en su puerto = %q, quiero %q", c.next, got, c.propio)
+		for base, want := range map[string]string{"/hola": c.hola, siteBase: c.propio, "": c.raiz} {
+			if got := g.nextDe(peticionDe(base), c.next); got != want {
+				t.Errorf("nextDe(%q) en %q = %q, quiero %q", c.next, base, got, want)
+			}
 		}
 	}
 }
@@ -93,7 +127,7 @@ func TestLoginNoRedirigeFuera(t *testing.T) {
 	defer site.Close()
 	const malo = "/\t/evil.com"
 	resp, err := c.PostForm(h.gw.URL+"/login", url.Values{"password": {"correcta-y-larga"}, "code": {h.code()}, "next": {malo}})
-	if err != nil || resp.Header.Get("Location") != "/" {
+	if err != nil || resp.Header.Get("Location") != rutaAdministracion {
 		t.Errorf("panel: %v %q", err, resp.Header.Get("Location"))
 	}
 	resp, err = c.PostForm(site.URL+"/_hs/_login", url.Values{"username": {"ana"}, "password": {pass}, "next": {malo}})
@@ -114,11 +148,10 @@ func comoNavegador(loc string) (mismo bool) {
 // go test ./internal/gateway -run '^$' -fuzz FuzzNext
 func FuzzNext(f *testing.F) {
 	for _, s := range []string{"/hola/", "//a.com", "/\t/a.com", `/\a.com`, "/\r\n/a.com", "https://a.com", "/_hs/_login", "/%5fhs", "/hola/../a", "/hola/%2e%2e/a",
-		"/.//a.com", "/hola/_login", "/?a=//b", "/#//b", "/\x00/a", "/a:b@c/", "/%zz", "/ñ"} {
+		"/.//a.com", "/hola/_login", "/_hs/_cuenta/x", "/?a=//b", "/#//b", "/\x00/a", "/a:b@c/", "/%zz", "/ñ"} {
 		f.Add(s)
 	}
-	normal := httptest.NewRequest("GET", "/hola/_login", nil)
-	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, "dossier"))
+	g, normal, propio, raiz := pasarelaConDossier(), peticionDe("/hola"), peticionDe(siteBase), peticionDe("")
 	f.Fuzz(func(t *testing.T, in string) {
 		// loc es lo que acaba saliendo en Location tras http.Redirect.
 		loc := func(next string) string {
@@ -133,15 +166,15 @@ func FuzzNext(f *testing.F) {
 			}
 			return u.Path
 		}
-		for _, next := range []string{safeNext(in), nextFor(normal, "hola", in), nextFor(propio, "hola", in)} {
+		for _, next := range []string{safeNext(in), g.nextDe(normal, in), g.nextDe(propio, in), g.nextDe(raiz, in)} {
 			if !comoNavegador(next) || !comoNavegador(loc(next)) {
 				t.Fatalf("%q sale fuera: next %q, Location %q", in, next, loc(next))
 			}
 		}
-		if p := ruta(loc(nextFor(normal, "hola", in))); p != "/hola" && !strings.HasPrefix(p, "/hola/") {
+		if p := ruta(loc(g.nextDe(normal, in))); p != "/hola" && !strings.HasPrefix(p, "/hola/") {
 			t.Fatalf("%q sale de la app: %q", in, p)
 		}
-		if p := ruta(loc(nextFor(propio, "hola", in))); p == siteBase || strings.HasPrefix(p, siteBase+"/") {
+		if p := ruta(loc(g.nextDe(propio, in))); p == siteBase || strings.HasPrefix(p, siteBase+"/") && p != siteBase+"/_cuenta" && !strings.HasPrefix(p, siteBase+"/_cuenta/") {
 			t.Fatalf("%q entra en la pasarela: %q", in, p)
 		}
 	})

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -22,13 +21,15 @@ import (
 	"time"
 	"unicode"
 
+	"homeserver/platform/identidad"
 	"homeserver/platform/servicios"
+	"homeserver/platform/ui"
 )
 
 const cookieName = "__Host-hs_session"
 
 // Rutas propias de la pasarela; ninguna app puede llamarse así.
-var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true}
+var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true}
 
 //go:embed web
 var webFS embed.FS
@@ -193,14 +194,18 @@ func loadApps(path string) (catalogo, error) {
 
 type gateway struct {
 	passwordHash string
-	totp         *totpVerifier // nil: TOTP sin configurar, no se puede entrar
-	recovery     *recoveryStore
-	sessions     *sessionStore // panel (administrador)
-	appSessions  *sessionStore // cuentas de las apps
+	recovery     *recoveryStore // los códigos de recuperación de Administración
+	sessions     *sessionStore  // las de /login, que solo abren Administración
+	appSessions  *sessionStore  // las de las cuentas
 	users        *userStore
 	panelLogins  *loginLimits
 	appLogins    *loginLimits
 	passChanges  *backoff // contraseña actual al cambiarla, por sesión
+	cuentas      *cuentaStore
+	pasos        *pasos              // entradas a medio hacer (entrar.go)
+	codigos      *limiteCodigos      // códigos de verificación, por cuenta (factor.go)
+	confirma     *backoff            // y, al confirmar, por sesión
+	firma        *identidad.Firmante // la identidad para las apps; nil en los tests: no se firma
 	tokens       *tokenStore
 	apps         map[string]appSpec
 	retiradas    []string         // las que apps.json da por retiradas: aquí no existen
@@ -231,32 +236,36 @@ func (g *gateway) handler() http.Handler {
 	// Si una plantilla o un fichero están mal, que no arranque.
 	templates()
 	estaticos()
+	kitHub()
+	kitPanel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.Handle("GET /static/", servirEstaticos("/static/"))
 	mux.HandleFunc("GET /login", g.loginPage)
 	mux.HandleFunc("POST /login", g.login)
-	mux.Handle("POST /logout", g.session(http.HandlerFunc(g.logout)))
-	mux.Handle("GET /{$}", g.session(http.HandlerFunc(g.dashboard)))
-	mux.Handle("GET /panel/frag/{section}", g.session(http.HandlerFunc(g.fragment)))
-	mux.Handle("POST /panel/restart", g.session(g.csrf(http.HandlerFunc(g.restart))))
-	mux.Handle("POST /panel/sessions/revoke", g.session(g.csrf(http.HandlerFunc(g.revokeSession))))
-	mux.Handle("POST /panel/tokens", g.session(g.csrf(http.HandlerFunc(g.createToken))))
-	mux.Handle("POST /panel/tokens/revoke", g.session(g.csrf(http.HandlerFunc(g.revokeToken))))
-	mux.Handle("POST /panel/users", g.session(g.csrf(http.HandlerFunc(g.userAction))))
-	mux.Handle("POST /panel/asistente", g.session(g.csrf(http.HandlerFunc(g.assistantAction))))
-	mux.Handle("POST /panel/avisos", g.session(g.csrf(http.HandlerFunc(g.alertsAction))))
-	mux.Handle("POST /panel/copias", g.session(g.csrf(http.HandlerFunc(g.backupAction))))
-	mux.Handle("GET "+rutaPaginaFlujo, g.session(http.HandlerFunc(g.paginaFlujo)))
+	mux.HandleFunc("POST /logout", g.sale)
+	for _, p := range []string{"_login", "_codigo", "_confirmar", "_logout", "_cuenta", "_cuenta/"} {
+		mux.HandleFunc("/"+p, func(w http.ResponseWriter, r *http.Request) {
+			if !g.rutasCuenta(w, r, strings.TrimPrefix(r.URL.Path, "/")) {
+				g.noEncontrado(w, r)
+			}
+		})
+	}
+	g.rutasInicio(mux)
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
 	normal := g.limitInflight(128, g.sameOrigin(mux))
-	flujo := g.sameOrigin(g.session(g.flujoPrueba()))
+	flujo := g.sameOrigin(g.conAdministracion(g.flujoPrueba()))
 	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.cuerpo, p.respuesta },
 		securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// El flujo de prueba dura media hora: no gasta uno de los 128 huecos.
 			if r.Method == http.MethodGet && r.URL.Path == rutaFlujo {
 				flujo.ServeHTTP(w, r)
+				return
+			}
+			// Ni las apps, si preguntan por la clave con la pasarela llena.
+			if r.URL.Path == identidad.Ruta {
+				g.clavePublica(w, r)
 				return
 			}
 			normal.ServeHTTP(w, r)
@@ -332,62 +341,40 @@ type ctxKey int
 
 const sessionKey ctxKey = 0
 
-// session exige una sesión web válida (el panel no acepta tokens).
-func (g *gateway) session(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sess, ok := g.currentSession(r); ok {
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey, sess)))
-			return
-		}
-		g.denied(w, r)
-	})
-}
-
-func (g *gateway) currentSession(r *http.Request) (*session, bool) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return nil, false
-	}
-	return g.sessions.get(c.Value, clientIP(r), g.clock())
-}
-
+// sessionFrom es la sesión con la que se hace la petición.
 func sessionFrom(r *http.Request) *session {
 	s, _ := r.Context().Value(sessionKey).(*session)
 	return s
-}
-
-func (g *gateway) denied(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
-		return
-	}
-	w.Header().Set("WWW-Authenticate", `Bearer realm="homeserver"`)
-	http.Error(w, "no autorizado", http.StatusUnauthorized)
-}
-
-// csrf exige el token de la sesión en los formularios del panel.
-func (g *gateway) csrf(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		if !sessionFrom(r).csrfOK(r.FormValue("csrf")) {
-			g.formularioCaducado(w, r, fallo{Panel: true})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func (g *gateway) render(w http.ResponseWriter, r *http.Request, name string, data any) {
 	g.renderStatus(w, r, http.StatusOK, name, data)
 }
 
-// renderStatus es para todas las páginas de la pasarela. Ninguna se guarda: el
-// panel y la cuenta enseñan sesiones, direcciones y claves recién creadas.
+// renderStatus pinta las páginas de Administración, con la carcasa común, y las que aún
+// tienen la suya (la prueba de flujo y los trozos del panel).
 func (g *gateway) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+	if d, ok := data.(ui.Data); ok {
+		g.pinta(w, r, status, kitPanel(), name, d)
+		return
+	}
+	g.manda(w, r, status, name, func(b *bytes.Buffer) error { return templates().ExecuteTemplate(b, name, data) })
+}
+
+// pinta es para las páginas con la carcasa común: las del inicio y las de Administración.
+func (g *gateway) pinta(w http.ResponseWriter, r *http.Request, status int, k *ui.Kit, plantilla string, d ui.Data) {
+	v, _ := g.visitaDe(r)
+	k.Prepare(d, baseDe(r), v.Name)
+	g.manda(w, r, status, plantilla, func(b *bytes.Buffer) error { return k.Execute(b, plantilla, d) })
+}
+
+// manda es para todas las páginas de la pasarela. Ninguna se guarda: enseñan sesiones,
+// direcciones y claves recién creadas.
+func (g *gateway) manda(w http.ResponseWriter, r *http.Request, status int, name string, pinta func(*bytes.Buffer) error) {
 	w.Header().Set("Content-Security-Policy", gatewayCSP)
 	w.Header().Set("Cache-Control", "no-store")
 	var page bytes.Buffer
-	if err := templates().ExecuteTemplate(&page, name, data); err != nil {
+	if err := pinta(&page); err != nil {
 		g.log.Error("plantilla", "nombre", name, "err", err)
 		http.Error(w, "no se ha podido preparar la página", http.StatusInternalServerError)
 		return
@@ -398,90 +385,6 @@ func (g *gateway) renderStatus(w http.ResponseWriter, r *http.Request, status in
 		w.WriteHeader(status)
 		w.Write(page.Bytes())
 	})).ServeHTTP(w, r)
-}
-
-func (g *gateway) loginPage(w http.ResponseWriter, r *http.Request) {
-	if _, ok := g.currentSession(r); ok {
-		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
-		return
-	}
-	g.render(w, r, "login.html", map[string]any{"Next": safeNext(r.URL.Query().Get("next")), "NoTOTP": g.totp == nil})
-}
-
-func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	ip, now := clientIP(r), g.clock()
-	next := safeNext(r.FormValue("next"))
-	fail := func(status int, msg string) {
-		g.renderStatus(w, r, status, "login.html", map[string]any{"Next": next, "Error": msg, "NoTOTP": g.totp == nil})
-	}
-	if g.totp == nil {
-		fail(http.StatusServiceUnavailable, "Falta configurar el segundo factor (gateway totp).")
-		return
-	}
-	try, wait, tell := g.panelLogins.reserve("", ip, g.sessions.knownIP("", ip, now), now)
-	if try == nil {
-		if tell {
-			g.audit.add("login_bloqueado", ip, nil)
-		}
-		fail(http.StatusTooManyRequests, tooMany(w, wait))
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	okPass, err := checkPassword(ctx, g.passwordHash, r.FormValue("password"))
-	if err != nil {
-		try.undo()
-		fail(http.StatusServiceUnavailable, "Servidor ocupado, inténtalo de nuevo.")
-		return
-	}
-	code := strings.TrimSpace(r.FormValue("code"))
-	how := "totp"
-	okCode := okPass && g.totp.verify(code, now)
-	if okPass && !okCode && strings.Contains(code, "-") && g.recovery.use(code) {
-		okCode, how = true, "recuperación"
-	}
-	if !okPass || !okCode {
-		reason := "contraseña"
-		if okPass {
-			reason = "código"
-		}
-		g.audit.add("login_fallido", ip, map[string]string{"motivo": reason})
-		fail(http.StatusUnauthorized, "Contraseña o código incorrectos.")
-		return
-	}
-	try.good()
-	cookie, _, err := g.sessions.create("", ip, r.UserAgent(), now)
-	if err != nil {
-		fail(http.StatusInternalServerError, "No se pudo crear la sesión.")
-		return
-	}
-	detail := map[string]string{"factor": how}
-	if how == "recuperación" {
-		detail["quedan"] = fmt.Sprint(g.recovery.remaining())
-	}
-	g.audit.add("login", ip, detail)
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: cookie, Path: "/",
-		MaxAge: int(sessionTTL.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
-	http.Redirect(w, r, next, http.StatusSeeOther)
-}
-
-// tooMany es el mensaje para quien tiene que esperar antes de probar otra vez.
-func tooMany(w http.ResponseWriter, wait time.Duration) string {
-	min := int(math.Ceil(wait.Minutes()))
-	w.Header().Set("Retry-After", strconv.Itoa(min*60))
-	return fmt.Sprintf("Demasiados intentos. Prueba dentro de %d %s.", min, plural(min, "minuto", "minutos"))
-}
-
-func (g *gateway) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookieName); err == nil {
-		g.sessions.revokeCookie(c.Value, g.clock())
-	}
-	g.audit.add("logout", clientIP(r), nil)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // safeNext solo admite rutas locales, para no redirigir a otro dominio. Los
@@ -496,8 +399,7 @@ func safeNext(next string) string {
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
 		return "/"
 	}
-	// Un «..» (también escrito %2e%2e) saldría de la app que comprueban appNext
-	// y nextFor. Un navegador nunca manda uno: los resuelve antes.
+	// Un «..» (también escrito %2e%2e) saldría de la app que comprueba nextDe. Un navegador nunca manda uno: los resuelve antes.
 	for seg := range strings.SplitSeq(u.Path, "/") {
 		if seg == "." || seg == ".." {
 			return "/"
@@ -549,14 +451,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.RawPath = ""
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
-			for _, h := range authHeaders {
-				pr.Out.Header.Set(h, r.Header.Get(h))
-			}
-			g.signApp(pr.Out.Header)
-			// Las credenciales de la pasarela no llegan a las apps.
-			pr.Out.Header.Del("Authorization")
-			removeCookie(pr.Out, cookieName)
-			removeCookie(pr.Out, appCookie)
+			g.sinCredenciales(pr.Out, name, r)
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if esFlujo(resp) {
@@ -575,16 +470,6 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		BufferPool:   trozosProxy,
 	}
 	comprimir(rp).ServeHTTP(&escritor{w, plazoDe(r)}, r)
-}
-
-func removeCookie(r *http.Request, name string) {
-	cookies := r.Cookies()
-	r.Header.Del("Cookie")
-	for _, c := range cookies {
-		if c.Name != name {
-			r.AddCookie(c)
-		}
-	}
 }
 
 // clientIP usa X-Forwarded-For cuando la petición llega de un proxy local

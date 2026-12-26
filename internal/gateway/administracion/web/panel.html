@@ -1,46 +1,25 @@
-<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>homeserver</title>
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/static/icon-192.png">
-<link rel="manifest" href="/static/manifest.webmanifest">
-<link rel="stylesheet" href="{{static "/static" "app.css"}}">
-<script src="{{static "/static" "app.js"}}" defer></script>
-</head>
-<body class="panel-page">
-<a class="skip" href="#main">Saltar al contenido</a>
-<div class="shell">
-  <aside class="sidebar">
-    <a class="brand" href="#resumen"><img src="/static/icon.svg" alt="" width="30" height="30"><span>homeserver</span></a>
-    <nav class="nav" aria-label="Secciones">
-      <p class="nav-label">Estado</p>
-      <a href="#resumen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg><span>Resumen</span></a>
-      <a href="#apps"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 3.5 8 12 12.5 20.5 8Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg><span>Apps</span></a>
-      <a href="#phone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M11 18h2"/></svg><span>Móvil</span></a>
-      <a href="#deploys"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V4"/><path d="m7 8.5 5-5 5 5"/><path d="M4.5 20h15"/></svg><span>Despliegues</span></a>
-      <a href="#copias"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><span>Copias</span></a>
-      <p class="nav-label">Gestión</p>
-      <a href="#users"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.2 14.2A6.5 6.5 0 0 1 21.5 20"/></svg><span>Usuarios</span></a>
-      <a href="#asistente"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v7.5a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.3A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 9.8h7"/></svg><span>Asistente</span></a>
-      <a href="#avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>Avisos</span></a>
-      <a href="#security"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/></svg><span>Seguridad</span></a>
-    </nav>
-    <div class="side-foot">
-      <span class="version mono">{{.Version}}</span>
-      <form method="post" action="/logout"><button class="ghost small" title="Cerrar la sesión"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="m15 17 5-5-5-5"/><path d="M20 12H9"/></svg><span>Salir</span></button></form>
-    </div>
-  </aside>
+{{- /* La página de Administración: todas las secciones, una tras otra. Cada una es una
+plantilla «sec-…» que también se pide suelta (/panel/frag/…), para refrescarla. */ -}}
 
-  <main id="main" class="content" tabindex="-1">
-    {{if or .Flash .NewToken .NewBackupKey .NewSecret}}
+{{template "head" .}}
+<div class="shell">
+  <nav class="nav" aria-label="Secciones">
+    <p class="nav-label">Estado</p>
+    <a href="#resumen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg><span>Resumen</span></a>
+    <a href="#apps"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 3.5 8 12 12.5 20.5 8Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg><span>Apps</span></a>
+    <a href="#phone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M11 18h2"/></svg><span>Móvil</span></a>
+    <a href="#deploys"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V4"/><path d="m7 8.5 5-5 5 5"/><path d="M4.5 20h15"/></svg><span>Despliegues</span></a>
+    <a href="#copias"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><span>Copias</span></a>
+    <p class="nav-label">Gestión</p>
+    <a href="#users"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.2 14.2A6.5 6.5 0 0 1 21.5 20"/></svg><span>Cuentas</span></a>
+    <a href="#asistente"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v7.5a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.3A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 9.8h7"/></svg><span>Asistente</span></a>
+    <a href="#avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>Avisos</span></a>
+    <a href="#security"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/></svg><span>Seguridad</span></a>
+  </nav>
+
+  <div class="content">
+    {{if or .NewToken .NewBackupKey .NewSecret}}
     <div class="notices">
-      {{with .Flash}}<div class="flash" role="status"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.6-4.9"/></svg><p>{{.}}</p><button type="button" class="icon-btn" data-dismiss aria-label="Cerrar el aviso">×</button></div>{{end}}
       {{with .NewToken}}
       <div class="reveal" role="alert">
         <p class="reveal-title">Token nuevo · solo se muestra ahora</p>
@@ -58,7 +37,7 @@
       {{with .NewSecret}}
       <div class="reveal" role="alert">
         <p class="reveal-title">Contraseña temporal de <strong>{{$.SecretFor}}</strong> · solo se muestra ahora</p>
-        <p class="hint">Pásasela por un canal seguro; podrá cambiarla en la app (Mi cuenta).</p>
+        <p class="hint">Pásasela por un canal seguro; podrá cambiarla en Mi cuenta.</p>
         <div class="copy-row"><code id="new-secret">{{.}}</code><button type="button" class="small" data-copy="new-secret">Copiar</button></div>
       </div>
       {{end}}
@@ -74,11 +53,13 @@
     <section id="asistente" class="section" aria-labelledby="h-asistente" data-refresh="/panel/frag/asistente" data-interval="60">{{template "sec-asistente" .}}</section>
     <section id="avisos" class="section" aria-labelledby="h-avisos" data-refresh="/panel/frag/avisos" data-interval="60">{{template "sec-avisos" .}}</section>
     <section id="security" class="section" aria-labelledby="h-security" data-refresh="/panel/frag/security" data-interval="60">{{template "sec-security" .}}</section>
-    <footer class="foot">homeserver <span class="mono">{{.Version}}</span></footer>
-  </main>
+  </div>
 </div>
-</body>
-</html>
+{{template "foot" .}}
+
+{{- /* Quien entra con la contraseña de administración no tiene cuenta, ni por tanto su
+menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan barra. */ -}}
+{{define "bar-extra"}}{{if not .Name}}<form class="salir" method="post" action="/logout"><button class="button ghost small">Salir</button></form>{{end}}{{end}}
 
 {{define "sec-resumen"}}
 {{$p := .Phone}}{{$b := .Backups}}{{$d := .Deploys}}
@@ -88,7 +69,7 @@
 {{$noDisk := and (eq $p.DiskUsedPct 0) (eq $p.DiskFreeGB 0.0)}}
 <div class="hero">
   <div>
-    <p class="eyebrow">Panel de control</p>
+    <p class="eyebrow">Tu servidor</p>
     <h1>{{if or $down $b.Problem $b.Status.Error $deployBad $d.Problem $apart}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
   </div>
   <p class="hero-meta"><span class="live" aria-hidden="true"></span>Actualizado {{date $p.Updated}}</p>
@@ -304,25 +285,32 @@
 
 {{define "sec-security"}}
 <header class="sec-head">
-  <div><h2 id="h-security">Seguridad</h2><p class="sec-desc">Quién tiene la puerta abierta: sesiones de este panel, tokens de acceso y el registro de lo que ha pasado.</p></div>
+  <div><h2 id="h-security">Seguridad</h2><p class="sec-desc">Quién tiene la puerta abierta: sesiones de administración, tokens de acceso y el registro de lo que ha pasado.</p></div>
 </header>
+{{with .Problema}}<div class="alert"><div class="grow"><strong>{{.}}</strong>
+  <p class="small">Mientras tanto, las sesiones abiertas siguen en sus apps, y aquí se entra con la contraseña de administración. «Reparar» aparta el fichero dañado y rehace las cuentas: quien tenga su propio código de verificación se queda sin él y tendrá que activarlo otra vez.</p></div>
+  <form method="post" action="/panel/users" data-confirm="¿Reparar las cuentas? Quien tenga su propio código de verificación tendrá que activarlo otra vez.">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="reparar">
+    <button class="danger-ghost small">Reparar las cuentas</button></form></div>{{end}}
 <div class="grid two">
   <div>
-    <h3 class="sub">Sesiones abiertas</h3>
+    <h3 class="sub">Sesiones con la contraseña de administración</h3>
     <ul class="list">
       {{range .Sessions}}
       <li>
-        <span class="grow"><span class="small">{{short .Agent}}</span><br><span class="muted small">{{.IP}} · activa hace {{since .LastSeen}}</span></span>
+        <span class="grow"><span class="small" title="{{short .Agent}}">{{aparato .Agent}}</span><br><span class="muted small">{{.IP}} · activa hace {{since .LastSeen}}</span></span>
         {{if eq .ID $.SessionID}}<span class="pill ok">esta</span>{{else}}
         <form method="post" action="/panel/sessions/revoke">
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
           <button class="ghost small">Cerrar</button>
         </form>{{end}}
       </li>
+      {{else}}
+      <li class="empty-row">Ninguna. Las de las cuentas están en Cuentas.</li>
       {{end}}
     </ul>
     <div class="list-foot">
-      <p class="muted small">Códigos de recuperación sin usar: <strong>{{.Recovery}}</strong>{{if lt .Recovery 3}} — genera nuevos con <code>gateway totp</code>.{{end}}</p>
+      <p class="muted small">Códigos de recuperación sin usar: <strong>{{.Recovery}}</strong>{{if lt .Recovery 3}}. {{if .Vinculada}}Haz otros en Mi cuenta.{{else}}Genera nuevos con <code>gateway totp</code>.{{end}}{{end}}</p>
       <form method="post" action="/panel/sessions/revoke" data-confirm="¿Cerrar todas las demás sesiones?">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <button class="ghost small">Cerrar las demás</button>
@@ -368,12 +356,17 @@
     </details>
   </div>
 </div>
-<h3 class="sub">Auditoría</h3>
+{{if .UsoTotal}}<details class="disclosure">
+  <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5 7.5-9.5V6Z"/></svg>Listas para quitar la clave antigua: {{.UsoListas}} de {{.UsoTotal}}</summary>
+  <div class="uso"><p class="hint">La pasarela firma ahora quién hace cada petición. Una app está lista cuando lleva 7 días sin necesitar la clave que compartían todas.</p>
+  <ul class="list compact">{{range .Uso}}<li><span class="dot {{if .Lista}}ok{{else}}off{{end}}" aria-hidden="true"></span><span class="grow">{{.App}}</span><span class="muted small">{{.Estado}}</span></li>{{end}}</ul></div>
+</details>{{end}}
+<h3 class="sub">Lo que ha pasado</h3>
 <ul class="list audit">
   {{range .Audit}}
   <li>
-    <span class="tag {{.Event}}">{{.Event}}</span>
-    <span class="grow small">{{range $k, $v := .Detail}}<span class="kv"><span class="muted">{{$k}}:</span> {{$v}}</span> {{end}}</span>
+    <span class="tag {{.Event}}">{{evento .Event}}</span>{{with categoria .Event}} <span class="muted small">{{.}}</span>{{end}}
+    <span class="grow small">{{range $k, $v := .Detail}}<span class="kv"><span class="muted">{{$k}}:</span> {{detalle $k $v}}</span> {{end}}</span>
     <span class="muted small mono">{{.IP}}</span>
     <span class="muted small nowrap">{{date .Time}}</span>
   </li>
@@ -520,6 +513,10 @@
       {{range $v.Apps}}<label class="switch"><input type="checkbox" name="app_{{.Name}}" value="1"{{if .On}} checked{{end}}><span>{{.Title}}: {{.Desc}}</span></label>
       {{end}}<p class="hint">Qué avisa cada una se ajusta en la propia app (o con Talia). De la cuenta elegida en «Cómics», que debe tener la app.</p>
     </fieldset>
+    <fieldset class="group"><legend>Seguridad</legend>
+      <input type="hidden" name="con_seguridad" value="1">
+      <label class="switch"><input type="checkbox" name="security" value="1"{{if $c.Security.On}} checked{{end}}><span>Entradas desde un dispositivo nuevo, y cambios de contraseña o de código<span class="hint">El mensaje no dice de quién ni desde dónde.</span></span></label>
+    </fieldset>
     <fieldset class="group"><legend>Servidor</legend>
       <div class="opt"><label class="switch"><input type="checkbox" name="apps" value="1"{{if $c.Apps.On}} checked{{end}}><span>Una app deja de funcionar</span></label>
         <label class="mini"><span>durante (min)</span><input name="apps_minutes" type="number" min="1" max="600" value="{{$c.Apps.Minutes}}"></label></div>
@@ -616,15 +613,17 @@
 
 {{define "sec-users"}}
 <header class="sec-head">
-  <div><h2 id="h-users">Usuarios de las apps</h2><p class="sec-desc">Entran en las apps con usuario y contraseña (sin 2FA) y la sesión dura 90 días como máximo. No tienen acceso a este panel.</p></div>
+  <div><h2 id="h-users">Cuentas</h2><p class="sec-desc">Quién entra, y en qué apps. Cada persona cambia su contraseña y su código de verificación en Mi cuenta. Solo una cuenta abre Administración.</p></div>
 </header>
+{{if .Problema}}<p class="alert"><span>{{.Problema}}</span></p>
+{{else if not .Vinculada}}<p class="callout">Ninguna cuenta abre Administración: solo se entra con su contraseña. Para que la abra la tuya, en el móvil: <code>gateway cuenta vincular &lt;usuario&gt;</code>.</p>{{end}}
 <ul class="list users">
-  {{range .Users}}
+  {{range .Users}}{{$c := index $.Cuentas .Username}}
   <li{{if .Disabled}} class="is-off"{{end}}>
     <span class="avatar" aria-hidden="true">{{with .Name}}{{printf "%.1s" .}}{{else}}{{printf "%.1s" .Username}}{{end}}</span>
     <span class="grow">
-      <strong>{{.Name}}</strong> <span class="mono small muted">{{.Username}}</span> {{if eq .Role "admin"}}<span class="badge accent">admin</span>{{end}}{{if .Disabled}} <span class="badge">desactivado</span>{{end}}<br>
-      <span class="muted small">{{if .Apps}}{{join .Apps ", "}}{{else}}sin apps{{end}} · {{with .LastLogin}}último acceso {{date .}}{{else}}nunca ha entrado{{end}}</span>
+      <strong>{{.Name}}</strong> <span class="mono small muted">{{.Username}}</span> {{if eq .Role "admin"}}<span class="badge accent">admin</span>{{end}}{{if .Disabled}} <span class="badge">desactivada</span>{{end}}{{if $c.Vinculada}} <span class="badge accent">abre Administración</span>{{end}}<br>
+      <span class="muted small">{{if .Apps}}{{join .Apps ", "}}{{else}}sin apps{{end}} · {{with .LastLogin}}último acceso {{date .}}{{else}}nunca ha entrado{{end}} · {{if $c.Factor}}con código de verificación{{if lt $c.Quedan 3}}, {{$c.Quedan}} de recuperación{{end}}{{else}}sin código de verificación{{end}}</span>
     </span>
     <details class="inline">
       <summary>Gestionar</summary>
@@ -633,9 +632,9 @@
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="update">
           <div class="row">
             <label class="field"><span class="field-label">Nombre</span><input name="name" value="{{.Name}}" maxlength="60"></label>
-            <label class="field"><span class="field-label">Rol en las apps</span>
+            {{if $c.Vinculada}}<input type="hidden" name="role" value="admin">{{else}}<label class="field"><span class="field-label">Rol en las apps</span>
               <select name="role"><option value="usuario"{{if eq .Role "usuario"}} selected{{end}}>Usuario</option><option value="admin"{{if eq .Role "admin"}} selected{{end}}>Admin (gestiona el contenido de todos)</option></select>
-            </label>
+            </label>{{end}}
           </div>
           <fieldset class="group"><legend>Apps</legend>
             <div class="checks">{{$u := .}}{{range $app := $.AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{range $u.Apps}}{{if eq . $app}} checked{{end}}{{end}}> {{$app}}</label>{{end}}</div>
@@ -644,32 +643,35 @@
         </form>
         <div class="danger-zone">
           <div class="actions">
-            <form method="post" action="/panel/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="toggle"><button class="ghost small">{{if .Disabled}}Activar{{else}}Desactivar{{end}}</button></form>
+            {{if not $c.Vinculada}}<form method="post" action="/panel/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="toggle"><button class="ghost small">{{if .Disabled}}Activar{{else}}Desactivar{{end}}</button></form>{{end}}
             <form method="post" action="/panel/users" data-confirm="¿Nueva contraseña para {{.Username}}? Se cerrarán sus sesiones."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="reset"><button class="ghost small">Nueva contraseña</button></form>
+            {{if and $c.Factor (not $c.Vinculada)}}<form method="post" action="/panel/users" data-confirm="¿Quitar el código de {{.Username}}? Podrá entrar solo con la contraseña, y se cerrarán sus sesiones."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="sin-codigo"><button class="ghost small">Quitar su código</button></form>{{end}}
           </div>
-          <form method="post" action="/panel/users" data-confirm="¿Borrar la cuenta {{.Username}}? Sus datos en las apps se conservan."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="delete"><button class="danger-ghost small">Borrar</button></form>
+          {{if $c.Vinculada}}<p class="hint">Abre Administración: no se puede desactivar, borrar ni bajar de rol. Antes, en el móvil: <code>gateway cuenta desvincular</code>.</p>
+          {{else}}<form method="post" action="/panel/users" data-confirm="¿Borrar la cuenta {{.Username}}? Sus tokens dejarán de valer. Sus datos en las apps se conservan."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="username" value="{{.Username}}"><input type="hidden" name="action" value="delete"><button class="danger-ghost small">Borrar</button></form>{{end}}
         </div>
       </div>
     </details>
   </li>
   {{else}}
-  <li class="empty-row">Todavía no hay usuarios. Crea el tuyo para usar las apps.</li>
+  <li class="empty-row">Todavía no hay cuentas. Crea la tuya para usar las apps.</li>
   {{end}}
 </ul>
-<details class="disclosure">
-  <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Crear usuario</summary>
+{{$a := .Alta}}<details class="disclosure"{{if $a.Usuario}} open{{end}}>
+  <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Crear cuenta</summary>
   <form method="post" action="/panel/users" class="form">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">
     <div class="row">
-      <label class="field"><span class="field-label">Usuario (para entrar)</span><input name="username" required maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{1,31}" autocapitalize="none" spellcheck="false" placeholder="maria"><span class="hint">Minúsculas, números, punto o guion.</span></label>
-      <label class="field"><span class="field-label">Nombre visible</span><input name="name" maxlength="60" placeholder="María"></label>
+      <label class="field"><span class="field-label">Usuario (para entrar)</span><input name="username" value="{{$a.Usuario}}"{{if $a.Usuario}} autofocus{{end}} required maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{1,31}" autocapitalize="none" spellcheck="false" placeholder="maria"><span class="hint">Minúsculas, números, punto o guion.</span></label>
+      <label class="field"><span class="field-label">Nombre visible</span><input name="name" value="{{$a.Nombre}}" maxlength="60" placeholder="María"></label>
     </div>
     <fieldset class="group"><legend>Apps</legend>
-      <div class="checks">{{range .Offered}}<label class="check"><input type="checkbox" name="apps" value="{{.}}" checked> {{.}}</label>{{end}}</div>
+      <div class="checks">{{range $app := .Offered}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{if $a.Usuario}}{{range $a.Apps}}{{if eq . $app}} checked{{end}}{{end}}{{else}} checked{{end}}> {{$app}}</label>{{end}}</div>
     </fieldset>
     <label class="field"><span class="field-label">Rol en las apps</span>
-      <select name="role"><option value="usuario">Usuario</option><option value="admin">Admin (gestiona el contenido de todos)</option></select>
+      <select name="role"><option value="usuario">Usuario</option><option value="admin"{{if eq $a.Rol "admin"}} selected{{end}}>Admin (gestiona el contenido de todos)</option></select>
     </label>
+    <label class="switch"><input type="checkbox" name="misma" value="1"{{if $a.Misma}} checked{{end}}><span>Es la misma persona<span class="hint">Solo para reutilizar el nombre de una cuenta borrada: recupera sus datos en las apps.</span></span></label>
     <div class="form-actions"><button class="primary">Crear y generar contraseña</button></div>
   </form>
 </details>
@@ -677,8 +679,8 @@
 <ul class="list">
   {{range .AppSess}}
   <li>
-    <span class="grow"><strong class="small">{{.User}}</strong> <span class="small">{{short .Agent}}</span><br><span class="muted small">{{.IP}} · activa hace {{since .LastSeen}}</span></span>
-    <form method="post" action="/panel/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="revoke-session"><input type="hidden" name="id" value="{{.ID}}"><button class="ghost small">Cerrar</button></form>
+    <span class="grow"><strong class="small">{{.User}}</strong> <span class="small" title="{{short .Agent}}">{{aparato .Agent}}</span><br><span class="muted small">{{.IP}} · activa hace {{since .LastSeen}}</span></span>
+    {{if eq .ID $.SessionID}}<span class="pill ok">esta</span>{{else}}<form method="post" action="/panel/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="revoke-session"><input type="hidden" name="id" value="{{.ID}}"><button class="ghost small" aria-label="Cerrar la sesión de {{.User}} en {{aparato .Agent}}">Cerrar</button></form>{{end}}
   </li>
   {{else}}
   <li class="empty-row">Ninguna.</li>

@@ -19,8 +19,8 @@ import (
 // de lo que venga en la petición.
 type fallo struct {
 	What, Text string
-	Panel      bool // el camino es el panel, no el inicio de la app
-	Cuenta     bool // o la cuenta de la persona en la app
+	Panel      bool // el camino es Administración, no el inicio de la app
+	Cuenta     bool // o Mi cuenta
 	Sola       bool // la página vuelve a probar sola
 }
 
@@ -67,16 +67,16 @@ func (g *gateway) datosFallo(r *http.Request, status int, f fallo) map[string]an
 	app := g.appDe(r)
 	switch {
 	case f.Panel:
-		d["Boton"] = "Ir al panel"
+		d["Ir"], d["Boton"] = rutaAdministracion, "Volver a Administración"
+	case f.Cuenta:
+		d["Ir"], d["Boton"] = baseDe(r)+"/_cuenta", "Volver a Mi cuenta"
 	case app != "":
 		title := g.appTitle(app)
 		d["Marca"], d["Boton"] = title, "Ir al inicio de "+title
 		if !isSite(r) {
 			d["Ir"] = "/" + app + "/"
 		}
-		if f.Cuenta {
-			d["Ir"], d["Boton"] = "/"+app+"/_cuenta", "Volver a Mi cuenta"
-		}
+		d["Inicio"] = inicioDe(r)
 	}
 	return d
 }

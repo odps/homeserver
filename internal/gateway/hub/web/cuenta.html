@@ -1,0 +1,142 @@
+{{define "volver-cuenta"}}<p class="eyebrow"><a href="{{.Base}}/_cuenta">Mi cuenta</a></p>{{end}}
+
+{{define "cuenta"}}{{template "head" .}}
+{{$c := .}}<header class="hero">
+  {{with .Volver}}<p class="eyebrow"><a href="{{$c.VolverA}}">Volver a {{.}}</a></p>{{end}}
+  <h1>Mi cuenta</h1>
+</header>
+
+<section class="group" aria-labelledby="h-tu">
+  <h2 class="label" id="h-tu">Tú</h2>
+  <ul class="rows">
+    <li class="row"><div class="row-body"><span class="row-main row-title">{{or .Nombre .Usuario}}</span>
+      <span class="row-meta">Entras como <span class="usuario">{{.Usuario}}</span></span></div></li>
+  </ul>
+  <details class="panel fold nombre">
+    <summary>Cambiar el nombre</summary>
+    <form method="post" action="{{.Base}}/_cuenta">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="name">
+      <label class="field">Cómo quieres que te llame
+        <input name="name" value="{{.Nombre}}" maxlength="60" autocomplete="name" required>
+      </label>
+      <p class="help">Es solo el nombre que se ve. Sigues entrando como {{.Usuario}}.</p>
+      <div class="actions"><button class="btn primary">Guardar</button></div>
+    </form>
+  </details>
+</section>
+
+<section class="group" aria-labelledby="h-entrar">
+  <h2 class="label" id="h-entrar">Para entrar</h2>
+  <ul class="rows">
+    <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/clave"><span class="row-main row-title">Contraseña</span><span class="ir">Cambiar</span></a></li>
+    <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/codigo"><span class="row-main row-title">Código de verificación {{if .Factor}}<span class="chip ok">Activado</span>{{else}}<span class="chip warn">Sin activar</span>{{end}}</span><span class="ir">{{if .Factor}}Cambiar{{else}}Activar{{end}}</span>
+      <span class="row-meta">{{if .Factor}}Se pide al entrar{{if .Vinculada}} y para abrir Administración{{end}}.{{else}}Así, saber tu contraseña no basta para entrar.{{end}}</span></a></li>
+    {{if .Factor}}<li class="row{{if le .Quedan 2}} late{{end}}"><a class="row-link" href="{{.Base}}/_cuenta/codigos"><span class="row-main row-title">Códigos de recuperación</span><span class="ir">Hacer nuevos</span>
+      <span class="row-meta">{{if eq .Quedan 0}}No te queda ninguno: si pierdes la app de códigos, no podrás entrar.{{else if eq .Quedan 1}}Te queda 1.{{else}}Te quedan {{.Quedan}}.{{end}}</span></a></li>{{end}}
+  </ul>
+</section>
+
+<section class="group" id="sesiones" aria-labelledby="h-sesiones">
+  <h2 class="label" id="h-sesiones">Dónde has entrado</h2>
+  {{if .Completa}}<ul class="rows sesiones">
+    {{range .Sesiones}}<li class="row"><div class="row-body"><span class="row-main row-title">{{.Aparato}}{{if .Panel}} <span class="chip">Administración</span>{{end}}</span>
+        <span class="row-meta">{{if .Esta}}Este dispositivo{{else}}{{hace .Vista}}{{end}}{{with .IP}} · {{.}}{{end}}</span></div>
+      {{if not .Esta}}<div class="row-actions"><form method="post" action="{{$c.Base}}/_cuenta">
+        <input type="hidden" name="csrf" value="{{$c.CSRF}}"><input type="hidden" name="action" value="logout-one"><input type="hidden" name="id" value="{{.ID}}">
+        <button class="btn small" aria-label="Cerrar la sesión de {{.Aparato}}, {{hace .Vista}}">Cerrar</button></form></div>{{end}}</li>
+    {{end}}
+  </ul>
+  {{if gt (len .Sesiones) 1}}<form class="actions" method="post" action="{{.Base}}/_cuenta">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="btn" name="action" value="logout-others">Cerrar las demás</button>
+  </form>{{end}}
+  {{else}}<div class="panel inline">
+    <p>Para verlo y cerrar sesiones hace falta tu código de verificación.</p>
+    <a class="btn" href="{{.Base}}/_confirmar?next={{.Base}}/_cuenta">Escribir el código</a>
+  </div>
+  {{end}}
+  <form class="salir" method="post" action="{{.Base}}/_logout">
+    <button class="btn">Salir en este dispositivo</button>
+    {{if not .Caduca.IsZero}}<p class="help">Si no sales, tendrás que volver a entrar el {{dia .Caduca}} como muy tarde: una sesión dura {{.Dias}} días como máximo.</p>{{end}}
+  </form>
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "cuenta-clave"}}{{template "head" .}}
+<header class="hero">{{template "volver-cuenta" .}}
+  <h1>Cambiar la contraseña</h1>
+  <p class="lead">Se cerrarán las sesiones de tus demás dispositivos.</p>
+</header>
+<form class="panel estrecho" method="post" action="{{.Base}}/_cuenta">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="password">
+  {{with .Usuario}}<input type="text" name="username" value="{{.}}" autocomplete="username" hidden>{{end}}
+  <label class="field">Contraseña actual
+    <input type="password" name="current" autocomplete="current-password" required autofocus>
+  </label>
+  <label class="field">Contraseña nueva
+    <input type="password" name="new" autocomplete="new-password" minlength="{{.Minimo}}" required aria-describedby="a-nueva">
+    <span class="help" id="a-nueva">Al menos {{.Minimo}} caracteres. Una frase larga es más fácil de recordar.</span>
+  </label>
+  <label class="field">Repite la nueva
+    <input type="password" name="repeat" autocomplete="new-password" minlength="{{.Minimo}}" required>
+  </label>
+  <div class="actions"><button class="btn primary big">Cambiar la contraseña</button><a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a></div>
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "cuenta-codigo"}}{{template "head" .}}
+<header class="hero">{{template "volver-cuenta" .}}
+  <h1>{{if .Cambia}}Cambiar el código de verificación{{else}}Activar el código de verificación{{end}}</h1>
+  {{if not .QR}}<p class="lead">{{if .Cambia}}Empezarás de cero con otra clave, por si cambias de móvil o de app de códigos. La de ahora vale hasta que compruebes la nueva.{{else}}Al entrar, además de la contraseña, escribirás 6 cifras que cambian cada medio minuto en una app de tu móvil: Google Authenticator, Aegis, 1Password o la que uses.{{end}}</p>{{end}}
+</header>
+{{if .QR}}<ol class="pasos">
+  <li><h2>Añádelo a tu app de códigos</h2>
+    <div class="qr"><img src="{{.QR}}" alt="Código QR con la clave; debajo está escrita" width="220" height="220">
+      <div><p>Escanéalo desde la app.</p>
+      <p>Si la app está en este mismo dispositivo, <a class="link" href="{{otpauth .Manual}}">ábrela con la clave</a> o escríbela a mano:</p>
+      <p class="clave" id="clave">{{grupos .Manual}}</p>
+      <button type="button" class="btn small" data-copiar="clave" hidden>Copiar la clave</button></div></div></li>
+  <li><h2>Escribe las 6 cifras que enseña</h2>
+    <form method="post" action="{{.Base}}/_cuenta">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="factor-confirm">
+      <label class="field">Código
+        <input class="codigo" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required{{if .Error}} aria-invalid="true" autofocus{{end}}></label>
+      <div class="actions"><button class="btn primary big">{{if .Cambia}}Cambiar{{else}}Activar{{end}}</button><a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a></div>
+    </form></li>
+</ol>
+<script src="{{.Static "copiar.js"}}" defer></script>
+{{else}}<form class="panel estrecho" method="post" action="{{.Base}}/_cuenta">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="factor-start">
+  <label class="field">Tu contraseña
+    <input type="password" name="current" autocomplete="current-password" required autofocus></label>
+  <div class="actions"><button class="btn primary big">Continuar</button><a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a></div>
+</form>
+{{if .Cambia}}{{if .Vinculada}}<p class="note">No se puede quitar: protege Administración. Sí puedes cambiarlo.</p>
+{{else}}<details class="panel fold estrecho">
+  <summary>Quitar el código</summary>
+  <form method="post" action="{{.Base}}/_cuenta">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="factor-remove">
+    <p class="quiet">Volverás a entrar solo con la contraseña, y se cerrarán las sesiones de tus demás dispositivos.</p>
+    <label class="field">Tu contraseña
+      <input type="password" name="current" autocomplete="current-password" required></label>
+    <div class="actions"><button class="btn danger">Quitarlo</button></div>
+  </form>
+</details>{{end}}{{end}}{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "cuenta-codigos"}}{{template "head" .}}
+<header class="hero">{{template "volver-cuenta" .}}
+  <h1>Códigos de recuperación</h1>
+  <p class="lead">{{if .Lista}}Guárdalos ahora: no se vuelven a enseñar. Con uno puedes entrar si pierdes la app de códigos, y cada uno vale una sola vez.{{else}}Son para entrar si pierdes la app de códigos. Al hacer otros nuevos, los de antes dejan de valer.{{end}}</p>
+</header>
+{{if .Lista}}<div class="panel estrecho">
+  <ul class="codigos" id="codigos">{{range .Lista}}<li>{{.}}</li>{{end}}</ul>
+  <p class="quiet">Donde guardes tus contraseñas, o en papel. No solo en este móvil.</p>
+  <div class="actions"><button type="button" class="btn" data-copiar="codigos" hidden>Copiarlos</button><a class="btn primary" href="{{.Base}}/_cuenta">Ya los he guardado</a></div>
+</div>
+<script src="{{.Static "copiar.js"}}" defer></script>
+{{else}}<form class="actions" method="post" action="{{.Base}}/_cuenta">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button class="btn primary big" name="action" value="recovery-new">Hacer 8 códigos nuevos</button><a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a>
+</form>{{end}}
+{{template "foot" .}}{{end}}

@@ -48,13 +48,13 @@ func TestFlujoDePrueba(t *testing.T) {
 	h.g.plazos = &plazos{cuerpo: 100 * time.Millisecond, respuesta: 200 * time.Millisecond, escritura: 200 * time.Millisecond, latido: 100 * time.Millisecond, flujo: 600 * time.Millisecond}
 	c := h.client()
 
-	// Solo con la sesión del panel: ni sin sesión, ni con una de app, ni token.
+	// Solo para quien abre Administración: ni sin sesión, ni con otra cuenta, ni con token.
 	if resp := h.abreFlujo(t, c, "", ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("sin sesión: %d", resp.StatusCode)
 	}
 	h.appLogin(t, c, "maria", []string{"hola"}, "usuario")
-	if resp := h.abreFlujo(t, c, "", ""); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("con sesión de app: %d", resp.StatusCode)
+	if resp := h.abreFlujo(t, c, "", ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("con una cuenta que no abre Administración: %d", resp.StatusCode)
 	}
 	h.login(t, c)
 
@@ -76,7 +76,7 @@ func TestFlujoDePrueba(t *testing.T) {
 	}
 
 	resp, _ = c.Get(h.gw.URL + rutaPaginaFlujo)
-	if page := body(t, resp); resp.StatusCode != 200 || !strings.Contains(page, `data-ruta="/_hs/flujo-prueba"`) || !strings.Contains(page, "/static/flujo-prueba.js") {
+	if page := body(t, resp); resp.StatusCode != 200 || !strings.Contains(page, `data-ruta="/_hs/flujo-prueba"`) || !strings.Contains(page, "/static/flujo-prueba.js") || !strings.Contains(page, urlEstatico("/static", "app.css")) {
 		t.Fatalf("página: %d %q", resp.StatusCode, page)
 	}
 	if resp, _ := h.client().Get(h.gw.URL + rutaPaginaFlujo); resp.StatusCode != http.StatusUnauthorized {

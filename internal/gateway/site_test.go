@@ -45,7 +45,7 @@ func TestSiteApp(t *testing.T) {
 	}
 	resp, _ = c.Get(site.URL + "/_hs/_login?next=%2Fapplications")
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{`action="/_hs/_login"`, `href="/_hs/static/app.css?v=`, `value="/applications"`, "Dossier"} {
+	for _, want := range []string{`action="/_hs/_login"`, `href="/_hs/static/`, `/app.css"`, `value="/applications"`, "Dossier"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("login: falta %q", want)
 		}
@@ -59,7 +59,8 @@ func TestSiteApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for next, want := range map[string]string{"/applications?id=3": "/applications?id=3", "/_hs/_login": "/", "//malo.com/x": "/"} {
+	for next, want := range map[string]string{"/applications?id=3": "/applications?id=3", "/_hs/_login": "/", "//malo.com/x": "/", "/_hs/_cuenta": "/_hs/_cuenta"} {
+		c = h.client() // con una sesión abierta también valdría
 		resp, _ = c.PostForm(site.URL+"/_hs/_login", url.Values{"username": {"ana"}, "password": {pass}, "next": {next}})
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != want {
 			t.Fatalf("login con next %q: %d %q", next, resp.StatusCode, resp.Header.Get("Location"))
@@ -97,11 +98,16 @@ func TestSiteApp(t *testing.T) {
 		t.Fatalf("/_hs/otra: %d", resp.StatusCode)
 	}
 
-	// Una cuenta sin la app no pasa.
+	// Una cuenta sin la app entra, pero la app no se abre: mandarla otra vez a entrar
+	// daría vueltas.
 	p2, _ := h.g.users.create("luis", "Luis", []string{"hola"}, "usuario")
 	c2 := h.client()
 	resp, _ = c2.PostForm(site.URL+"/_hs/_login", url.Values{"username": {"luis"}, "password": {p2}, "next": {"/"}})
-	if resp.StatusCode != http.StatusUnauthorized {
+	c2.Jar.SetCookies(u, resp.Cookies())
+	got = nil
+	req, _ = http.NewRequest("GET", site.URL+"/", nil)
+	req.Header.Set("Accept", "text/html")
+	if resp, _ = c2.Do(req); resp.StatusCode != http.StatusForbidden || got != nil {
 		t.Fatalf("cuenta sin la app: %d", resp.StatusCode)
 	}
 

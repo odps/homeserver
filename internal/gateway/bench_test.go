@@ -30,7 +30,7 @@ func conCuentas(b *testing.B) (h *harness, sesion, token http.Header) {
 		h.g.users.create(user, user, apps, "usuario")
 		tok, _ = h.g.tokens.create(user, user, apps, 0)
 	}
-	cookie, _, _ := h.g.appSessions.create("cuenta3", "203.0.113.7", "banco de pruebas", time.Now())
+	cookie, _, _ := h.g.appSessions.abre(session{User: "cuenta3", IP: "203.0.113.7", Agent: "banco de pruebas"}, time.Now())
 	h.g.tokens.check(tok, "hola", time.Now()) // apunta el último uso
 	antes := time.Now().Add(-time.Hour)
 	for _, f := range []string{"u.json", "t.json"} {
@@ -62,7 +62,10 @@ func BenchmarkAutorizar(b *testing.B) {
 
 // Una petición entera, con la app al otro lado.
 func BenchmarkReenvio(b *testing.B) {
-	css, _ := webFS.ReadFile("web/static/app.css")
+	css, err := administracionFS.ReadFile("administracion/web/static/app.css")
+	if err != nil {
+		b.Fatal(err)
+	}
 	h, sesion, _ := conCuentas(b)
 	app := atiende(b, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/json" {
