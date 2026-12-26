@@ -66,6 +66,7 @@ var (
 	reName   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,19}$`)
 	reTitle  = regexp.MustCompile(`^\p{L}[\p{L}\p{N} -]{0,23}$`) // va en Go, en HTML y en los textos
 	reAccent = regexp.MustCompile(`^#[0-9a-f]{6},#[0-9a-f]{6}$`)
+	reUnit   = regexp.MustCompile(`"name": "suite",[^\]]*?"apps": \[[^\]]*"\]`)
 	reOneApp = regexp.MustCompile(`(?m)^    \{ "name": "[a-z0-9_]+", "port": \d+.*\}(,?)$`)
 )
 
@@ -188,13 +189,15 @@ func addToHs(s, name string) (string, error) {
 }
 
 // addToDeploy añade la app detrás de las que ocupan una línea, con el puerto siguiente al
-// más alto.
+// más alto, y a la unidad «suite», si la hay. Allí va la última: la primera es la que da su
+// servicio a todas, y cambiarla es moverlas.
 func addToDeploy(s, name, title string) (string, int, error) {
 	var m struct {
 		Apps []struct {
 			Name string
 			Port int
 		}
+		Units []json.RawMessage
 	}
 	if err := json.Unmarshal([]byte(s), &m); err != nil {
 		return "", 0, err
@@ -214,6 +217,11 @@ func addToDeploy(s, name, title string) (string, int, error) {
 	end, comma := last[1], s[last[2]:last[3]]
 	line := fmt.Sprintf(`    { "name": "%s", "port": %d, "title": "%s" }`, name, port, title)
 	s = s[:end-len(comma)] + ",\n" + line + comma + s[end:]
+	if at := reUnit.FindStringIndex(s); at != nil {
+		s = s[:at[1]-1] + `, "` + name + `"]` + s[at[1]:]
+	} else if len(m.Units) > 0 {
+		return "", 0, errors.New("no encuentro la unidad suite")
+	}
 	if !json.Valid([]byte(s)) {
 		return "", 0, errors.New("no sé dónde ponerla")
 	}

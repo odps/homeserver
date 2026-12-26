@@ -113,4 +113,21 @@ func TestLists(t *testing.T) {
 			t.Errorf("puerto %d, quiero %d; %v\n%s", port, want, err, got)
 		}
 	}
+	// En la unidad, detrás: la primera es la que da su servicio a todas.
+	unidad := func(u string) string { return one + "\n  ],\n  \"units\": [\n    " + u + "\n  ]\n}\n" }
+	got, _, err := addToDeploy(unidad("{\n      \"name\": \"suite\", \"memory_mb\": 192,\n      \"apps\": [\"zeta\", \"beta\"]\n    }"), "alfa", "Alfa")
+	if err != nil || !strings.Contains(got, `"apps": ["zeta", "beta", "alfa"]`) {
+		t.Errorf("%v\n%s", err, got)
+	}
+	if _, _, err := addToDeploy(unidad(`{ "name": "otra", "apps": ["beta"] }`), "alfa", "Alfa"); err == nil {
+		t.Error("la deja fuera de la unidad sin decirlo")
+	}
+	// Y con el de verdad.
+	b, err := os.ReadFile(filepath.Join(root, "deploy", "apps.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := addToDeploy(string(b), "alfa", "Alfa"); err != nil || strings.Count(got, `, "alfa"]`) != 1 {
+		t.Errorf("%v\n%s", err, got)
+	}
 }

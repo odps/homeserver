@@ -1,8 +1,8 @@
 {
   "apps": [
     { "name": "hola", "port": 8101, "title": "Hola", "hidden": true },
-    { "name": "libros", "port": 8102, "max_upload_mb": 250, "title": "Libros" },
-    { "name": "asistente", "port": 8103, "title": "Asistente" },
+    { "name": "libros", "port": 8102, "max_upload_mb": 250, "memory_mb": 192, "title": "Libros" },
+    { "name": "asistente", "port": 8103, "memory_mb": 128, "title": "Asistente" },
     { "name": "noticias", "port": 8104, "title": "Noticias" },
     { "name": "agenda", "port": 8105, "title": "Agenda" },
     { "name": "entreno", "port": 8106, "max_upload_mb": 16, "title": "Entreno" },
@@ -42,6 +42,12 @@
       ],
       "site": { "listen": "127.0.0.1:8099", "public_port": 8443, "mcp": "/api/mcp" },
       "max_upload_mb": 25
+    }
+  ],
+  "units": [
+    {
+      "name": "suite", "memory_mb": 192,
+      "apps": ["agenda", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "leer", "noticias", "papeles", "series", "hola"]
     }
   ],
   "services": ["netwatch", "gateway", "tailscale_web"]
