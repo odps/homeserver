@@ -148,7 +148,7 @@ func (g *gateway) fragment(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("section")
 	fill, ok := sections[name]
 	if !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
 	d := g.base(r)

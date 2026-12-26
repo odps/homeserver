@@ -193,25 +193,39 @@ func esFlujo(resp *http.Response) bool {
 
 // appNoResponde contesta cuando la app falla (502), pasa del tope (504) o lo que
 // se le manda pasa del límite (413) o no llega a tiempo (504; no 408, que algunos
-// navegadores repiten solos).
-func (g *gateway) appNoResponde(name string) func(http.ResponseWriter, *http.Request, error) {
-	return func(w http.ResponseWriter, r *http.Request, err error) {
+// navegadores repiten solos). r es la petición de quien llama: la que le dan a la
+// función es la que iba a la app, ya sin su prefijo.
+func (g *gateway) appNoResponde(name string, r *http.Request) func(http.ResponseWriter, *http.Request, error) {
+	return func(w http.ResponseWriter, _ *http.Request, err error) {
+		envio := r.Method == http.MethodPost
 		if p := plazoDe(r); p != nil && p.lento.Load() {
 			g.log.Warn("subida demasiado lenta", "app", name)
-			http.Error(w, "La subida ha tardado demasiado y no se ha guardado. Prueba con una conexión mejor o con menos archivos a la vez.", http.StatusGatewayTimeout)
+			g.falla(w, r, http.StatusGatewayTimeout, "La subida ha tardado demasiado y no se ha guardado. Prueba con una conexión mejor o con menos archivos a la vez.", fallo{
+				What: "La subida ha tardado demasiado", Text: "No se ha guardado. Prueba con una conexión mejor o con menos archivos a la vez."})
 			return
 		}
 		if errors.Is(context.Cause(r.Context()), errPlazo) {
 			g.log.Error("la app tarda demasiado", "app", name)
-			http.Error(w, "la app tarda demasiado", http.StatusGatewayTimeout)
+			f := fallo{What: "La app tarda demasiado", Text: "Se ha dejado de esperar su respuesta. Prueba otra vez dentro de un momento."}
+			if envio {
+				f.Text = "Se ha dejado de esperar su respuesta. Puede que lo que has enviado se guarde igualmente: míralo antes de repetirlo."
+			}
+			g.falla(w, r, http.StatusGatewayTimeout, "la app tarda demasiado", f)
 			return
 		}
 		var grande *http.MaxBytesError
 		if errors.As(err, &grande) {
-			demasiadoGrande(w, grande.Limit)
+			g.demasiadoGrande(w, r, grande.Limit)
 			return
 		}
 		g.log.Error("app no responde", "app", name, "err", err)
-		http.Error(w, "la app no responde", http.StatusBadGateway)
+		f := fallo{What: "La app no responde", Sola: true, Text: "Puede que se esté reiniciando, y eso tarda unos segundos."}
+		switch {
+		case g.apagada(name):
+			f = fallo{What: "La app está apagada", Text: "La ha apagado quien lleva el servidor. No vuelve hasta que la encienda."}
+		case envio:
+			f.Text += " Mira si se ha guardado lo que has enviado antes de repetirlo."
+		}
+		g.falla(w, r, http.StatusBadGateway, "la app no responde", f)
 	}
 }

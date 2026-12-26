@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.What}} · {{.Marca}}</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f2ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{.Static}}/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{static .Static "fallo.css"}}">
+</head>
+<body>
+<header class="bar"><p class="brand">{{.Marca}}</p></header>
+<main>
+  <p class="fallo-que">Error {{.Status}}</p>
+  <h1>{{.What}}</h1>
+  <p class="fallo-texto">{{.Text}}</p>
+  {{if .Cada}}<p class="fallo-sola">Esta página vuelve a probar sola cada {{.Cada}}&nbsp;segundos.</p>
+  {{end}}<p class="fallo-ir">
+    {{if .Otra}}<a href="">Probar otra vez</a>
+    {{end}}<a href="{{.Ir}}">{{.Boton}}</a>
+  </p>
+</main>
+</body>
+</html>

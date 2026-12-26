@@ -39,7 +39,7 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		app := r.PathValue("app")
 		if _, ok := g.apps[app]; !ok {
-			http.NotFound(w, r)
+			g.noEncontrado(w, r)
 			return
 		}
 		for _, h := range authHeaders {
@@ -129,7 +129,7 @@ func (g *gateway) appRoutes(w http.ResponseWriter, r *http.Request) {
 	case rest == "_cuenta/nombre" && r.Method == http.MethodPost:
 		g.appAuth(http.HandlerFunc(g.accountName)).ServeHTTP(w, r)
 	case strings.HasPrefix(rest, "_"):
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 	default:
 		g.appAuth(http.HandlerFunc(g.proxy)).ServeHTTP(w, r)
 	}
@@ -239,7 +239,7 @@ func (g *gateway) appTitle(app string) string {
 func (g *gateway) appLoginPage(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
 	if _, ok := g.apps[app]; !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
 	g.render(w, r, "app-login.html", g.loginData(r, app, nextFor(r, app, r.URL.Query().Get("next"))))
@@ -248,7 +248,7 @@ func (g *gateway) appLoginPage(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) appLogin(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
 	if _, ok := g.apps[app]; !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -325,7 +325,7 @@ func (g *gateway) renderAccount(w http.ResponseWriter, r *http.Request, status i
 	app := r.PathValue("app")
 	sess := sessionFrom(r)
 	if sess == nil {
-		http.Error(w, "solo con sesión de usuario", http.StatusForbidden)
+		g.sinSesion(w, r)
 		return
 	}
 	u, _ := g.users.get(sess.User)
@@ -378,7 +378,7 @@ func (g *gateway) accountPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	sess := sessionFrom(r)
 	if !sess.csrfOK(r.FormValue("csrf")) {
-		http.Error(w, "formulario caducado, recarga la página", http.StatusForbidden)
+		g.formularioCaducado(w, r, fallo{Cuenta: true})
 		return
 	}
 	ip, now := clientIP(r), g.clock()

@@ -34,11 +34,14 @@ type siteSpec struct {
 
 type siteKey struct{}
 
-// isSite dice si la petición llegó por el puerto propio de una app.
-func isSite(r *http.Request) bool {
-	v, _ := r.Context().Value(siteKey{}).(bool)
-	return v
+// siteApp es la app por cuyo puerto propio llegó la petición; vacía, si fue por el
+// normal.
+func siteApp(r *http.Request) string {
+	app, _ := r.Context().Value(siteKey{}).(string)
+	return app
 }
+
+func isSite(r *http.Request) bool { return siteApp(r) != "" }
 
 // siteURL es la dirección pública de una app con su propio puerto, desde el
 // host por el que se entra a la pasarela.
@@ -64,13 +67,13 @@ func (g *gateway) siteHandler(app string) http.Handler {
 	mux.Handle("GET "+siteBase+"/_login", withApp(g.appLoginPage))
 	mux.Handle("POST "+siteBase+"/_login", withApp(g.appLogin))
 	mux.Handle("POST "+siteBase+"/_logout", withApp(g.appLogout))
-	mux.Handle(siteBase+"/", http.NotFoundHandler())
+	mux.HandleFunc(siteBase+"/", g.noEncontrado)
 	mux.Handle("/", withApp(g.appAuth(http.HandlerFunc(g.siteProxy)).ServeHTTP))
-	h := securityHeaders(limitInflight(64, sameOrigin(mux)))
+	h := securityHeaders(g.limitInflight(64, g.sameOrigin(mux)))
 	// Las respuestas de la IA de la app tardan minutos: plazos largos.
 	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.sitioCuerpo, p.sitio },
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteKey{}, true)))
+			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteKey{}, app)))
 		}))
 }
 
@@ -81,10 +84,10 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
 	a, ok := g.apps[name]
 	if !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
-	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, r.URL.Path)) {
+	if !g.limitarCuerpo(w, r, limiteCuerpo(a, r.Method, r.URL.Path)) {
 		return
 	}
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
@@ -133,7 +136,7 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		},
-		ErrorHandler: g.appNoResponde(name),
+		ErrorHandler: g.appNoResponde(name, r),
 		BufferPool:   trozosProxy,
 	}
 	// Dossier ya comprime casi todo: eso pasa tal cual.

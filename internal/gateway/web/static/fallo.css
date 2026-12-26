@@ -1,0 +1,46 @@
+/* Las páginas de error de la pasarela (fallo.go), con el aspecto de las de las
+   apps. Los colores y las medidas son los de platform/ui/tokens.css, copiados:
+   si la pasarela usara ese paquete, cada retoque en el estilo de las apps la
+   reiniciaría. fallo_test.go comprueba que siguen iguales. El acento es el suyo,
+   el del panel. */
+:root {
+  --paper: #f3f2ee;
+  --ink: #14161a;
+  --ink-2: #43474e;
+  --muted: #62656c;
+  --field: #87898d;
+  --rule-soft: #e6e4de;
+  --accent: #4f5bd5;
+  --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+  --w: 48rem;
+  --r-s: 10px;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1113;
+    --ink: #eef0f2;
+    --ink-2: #c4c8ce;
+    --muted: #959aa1;
+    --field: #656970;
+    --rule-soft: #22262a;
+    --accent: #8c9bff;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 var(--sans); -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.bar { padding-top: env(safe-area-inset-top); border-bottom: 1px solid var(--rule-soft); }
+.brand, main { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right)); }
+.brand { display: flex; align-items: center; min-height: 4rem; padding-block: .6rem; font: 700 1.2rem/1.1 var(--serif); letter-spacing: -.012em; }
+main { padding-block: clamp(2.6rem, 13vh, 7rem) 3rem; }
+.fallo-que { margin: 0 0 .7rem; font: 650 .74rem/1.2 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
+h1 { max-width: 34rem; margin: 0; font: 600 clamp(min(2.3rem, 12vw), 9vw, 3.8rem)/1.02 var(--serif); letter-spacing: -.03em; text-wrap: balance; }
+.fallo-texto { max-width: 34rem; margin: 1.1rem 0 0; color: var(--ink-2); font-size: 1.05rem; text-wrap: pretty; }
+.fallo-sola { margin: .6rem 0 0; color: var(--muted); font-size: .94rem; }
+.fallo-ir { display: flex; flex-wrap: wrap; gap: .6rem; margin: 2rem 0 0; }
+.fallo-ir a { display: inline-flex; align-items: center; min-width: 0; min-height: 3rem; padding: .6rem 1.2rem; border: 1px solid var(--field); border-radius: var(--r-s); color: var(--ink); font: 600 .95rem/1.2 var(--sans); text-decoration: none; }
+.fallo-ir a:first-child { background: var(--ink); border-color: var(--ink); color: var(--paper); }

@@ -141,17 +141,13 @@ func rutaDeSubida(routes []uploadRoute, method, p string) int {
 
 // limitarCuerpo pone el límite. Si el cliente ya dice que se pasa, contesta 413
 // sin molestar a la app; si no lo dice, se corta al pasarse (appNoResponde).
-func limitarCuerpo(w http.ResponseWriter, r *http.Request, limit int64) bool {
+func (g *gateway) limitarCuerpo(w http.ResponseWriter, r *http.Request, limit int64) bool {
 	if r.ContentLength > limit {
-		demasiadoGrande(w, limit)
+		g.demasiadoGrande(w, r, limit)
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	return true
-}
-
-func demasiadoGrande(w http.ResponseWriter, limit int64) {
-	http.Error(w, fmt.Sprintf("Es demasiado grande: aquí se admiten %d MB como máximo.", limit>>20), http.StatusRequestEntityTooLarge)
 }
 
 // catalogo es lo que dice apps.json.
@@ -203,12 +199,12 @@ type gateway struct {
 	appSessions  *sessionStore // cuentas de las apps
 	users        *userStore
 	panelLogins  *loginLimits
-	retiradas    []string         // las que apps.json da por retiradas: aquí no existen
-	unidades     []servicios.Unit // qué apps comparten proceso (unidades.go)
 	appLogins    *loginLimits
 	passChanges  *backoff // contraseña actual al cambiarla, por sesión
 	tokens       *tokenStore
 	apps         map[string]appSpec
+	retiradas    []string         // las que apps.json da por retiradas: aquí no existen
+	unidades     []servicios.Unit // qué apps comparten proceso (unidades.go)
 	audit        *auditLog
 	log          *slog.Logger
 	srvDir       string
@@ -254,8 +250,8 @@ func (g *gateway) handler() http.Handler {
 	mux.Handle("GET "+rutaPaginaFlujo, g.session(http.HandlerFunc(g.paginaFlujo)))
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
-	normal := limitInflight(128, sameOrigin(mux))
-	flujo := sameOrigin(g.session(g.flujoPrueba()))
+	normal := g.limitInflight(128, g.sameOrigin(mux))
+	flujo := g.sameOrigin(g.session(g.flujoPrueba()))
 	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.cuerpo, p.respuesta },
 		securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// El flujo de prueba dura media hora: no gasta uno de los 128 huecos.
@@ -288,7 +284,7 @@ func securityHeaders(next http.Handler) http.Handler {
 
 // limitInflight rechaza con 503 lo que pase de n peticiones simultáneas, para
 // que una avalancha no tumbe el móvil.
-func limitInflight(n int, next http.Handler) http.Handler {
+func (g *gateway) limitInflight(n int, next http.Handler) http.Handler {
 	slots := make(chan struct{}, n)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -296,7 +292,8 @@ func limitInflight(n int, next http.Handler) http.Handler {
 			defer func() { <-slots }()
 			next.ServeHTTP(w, r)
 		default:
-			http.Error(w, "ocupado", http.StatusServiceUnavailable)
+			g.falla(w, r, http.StatusServiceUnavailable, "ocupado", fallo{
+				What: "El servidor está ocupado", Text: "Tiene demasiadas peticiones a la vez. Espera un momento y prueba otra vez."})
 		}
 	})
 }
@@ -304,11 +301,13 @@ func limitInflight(n int, next http.Handler) http.Handler {
 // sameOrigin rechaza peticiones que cambian cosas (no GET/HEAD) cuando vienen
 // de otra web con la cookie del navegador. Los clientes con token Bearer no
 // envían cookies y quedan fuera de esta comprobación.
-func sameOrigin(next http.Handler) http.Handler {
+func (g *gateway) sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		safe := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
 		if !safe && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && !sameSite(r) {
-			http.Error(w, "origen no permitido", http.StatusForbidden)
+			g.falla(w, r, http.StatusForbidden, "origen no permitido", fallo{
+				What: "No se ha aceptado el envío",
+				Text: "El navegador dice que venía de otra web, o no dice de dónde venía. Por seguridad no se ha hecho nada: ábrelo desde aquí y repítelo."})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -371,7 +370,7 @@ func (g *gateway) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if !sessionFrom(r).csrfOK(r.FormValue("csrf")) {
-			http.Error(w, "formulario caducado, recarga la página", http.StatusForbidden)
+			g.formularioCaducado(w, r, fallo{Panel: true})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -518,7 +517,7 @@ func rutaDe(next string) string {
 
 func (g *gateway) addSlash(w http.ResponseWriter, r *http.Request) {
 	if _, ok := g.apps[r.PathValue("app")]; !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
 	http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
@@ -529,12 +528,12 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
 	a, ok := g.apps[name]
 	if !ok {
-		http.NotFound(w, r)
+		g.noEncontrado(w, r)
 		return
 	}
 	prefix := "/" + name
 	ruta := strings.TrimPrefix(r.URL.Path, prefix)
-	if !limitarCuerpo(w, r, limiteCuerpo(a, r.Method, ruta)) {
+	if !g.limitarCuerpo(w, r, limiteCuerpo(a, r.Method, ruta)) {
 		return
 	}
 	if a.MaxUploadMB > largeUploadMB {
@@ -572,7 +571,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		},
-		ErrorHandler: g.appNoResponde(name),
+		ErrorHandler: g.appNoResponde(name, r),
 		BufferPool:   trozosProxy,
 	}
 	comprimir(rp).ServeHTTP(&escritor{w, plazoDe(r)}, r)

@@ -51,7 +51,7 @@ func TestSafeNext(t *testing.T) {
 // propio, cualquiera local menos las de la pasarela.
 func TestNextFor(t *testing.T) {
 	normal := httptest.NewRequest("GET", "/hola/_login", nil)
-	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, true))
+	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, "dossier"))
 	for _, c := range []struct{ next, normal, propio string }{
 		{"/hola/x?a=1", "/hola/x?a=1", "/hola/x?a=1"},
 		{"/hola", "/hola", "/hola"},
@@ -118,7 +118,7 @@ func FuzzNext(f *testing.F) {
 		f.Add(s)
 	}
 	normal := httptest.NewRequest("GET", "/hola/_login", nil)
-	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, true))
+	propio := normal.WithContext(context.WithValue(normal.Context(), siteKey{}, "dossier"))
 	f.Fuzz(func(t *testing.T, in string) {
 		// loc es lo que acaba saliendo en Location tras http.Redirect.
 		loc := func(next string) string {
