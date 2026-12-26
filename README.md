@@ -70,7 +70,7 @@ Cada app tiene 2 conexiones como mucho y cierra en cosa de un minuto las que no 
 
 Cada consulta se corta a los 30 s, y a los 5 s si espera a otra transacción. Las migraciones no tienen límite de duración, pero si una tabla está ocupada esperan 5 s y lo intentan hasta 5 veces; un trabajo que necesite más lo dice en su transacción (`SET LOCAL statement_timeout`).
 
-`/health` pregunta a la base la primera vez, luego cada 5 minutos mientras responda, y en cada petición si ha dejado de responder.
+`/health` pregunta a la base la primera vez, luego cada 5 minutos mientras responda, y en cada petición si ha dejado de responder. La segunda vez, entre 1 y 5 minutos después según la app, para que no abran todas su conexión a la vez.
 
 ### Releases
 

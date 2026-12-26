@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net"
 	"net/http"
@@ -282,6 +283,15 @@ func connect(ctx context.Context, dsn, schema string, maxConns int32) (*pgxpool.
 // tendrían su conexión abierta la mitad del tiempo (maxConnIdleTime).
 const healthEvery = 5 * time.Minute
 
+// healthEarly es cuánto se adelanta la segunda pregunta de una app: entre 0 y 4 min, según
+// su nombre. Las de una unidad arrancan a la vez, y sin esto abrirían también a la vez su
+// conexión cada healthEvery.
+func healthEarly(name string) time.Duration {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return time.Duration(h.Sum32()%5) * time.Minute
+}
+
 // health responde sin identidad, así que no dice por qué falla la base (el
 // error de pgx lleva el usuario, la base y la dirección): eso va al log, una vez
 // por caída, porque la pasarela pregunta cada poco.
@@ -296,11 +306,11 @@ const healthEvery = 5 * time.Minute
 // enseñan el updater y el panel; qué tarea es, está en el log.
 func health(name string, ping func(context.Context) error, tasksOK func() bool, now func() time.Time, log *slog.Logger) http.HandlerFunc {
 	var mu sync.Mutex
-	var okAt time.Time // última vez que respondió; cero, nunca o desde que falla
+	var askAt time.Time // cuándo se pregunta otra vez; cero, ya: nunca ha respondido, o falla
 	var down bool
 	check := func(r *http.Request) bool {
 		mu.Lock()
-		recent := !okAt.IsZero() && now().Sub(okAt) < healthEvery
+		recent := now().Before(askAt)
 		mu.Unlock()
 		if recent {
 			return true
@@ -314,7 +324,11 @@ func health(name string, ping func(context.Context) error, tasksOK func() bool, 
 			if down {
 				log.Info("la base de datos vuelve a responder")
 			}
-			okAt, down = now(), false
+			wait := healthEvery
+			if askAt.IsZero() {
+				wait -= healthEarly(name)
+			}
+			askAt, down = now().Add(wait), false
 			return true
 		}
 		// Si es el cliente el que se ha ido, no dice nada de la base.
@@ -322,7 +336,7 @@ func health(name string, ping func(context.Context) error, tasksOK func() bool, 
 			if !down {
 				log.Error("la base de datos no responde", "err", err)
 			}
-			okAt, down = time.Time{}, true
+			askAt, down = time.Time{}, true
 		}
 		return false
 	}

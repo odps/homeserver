@@ -110,6 +110,35 @@ func TestHealthAsksSeldom(t *testing.T) {
 	}
 }
 
+// Las apps de una unidad arrancan a la vez, y la pasarela les pregunta a todas cada minuto.
+// Si todas miraran la base en el mismo, abrirían a la vez una conexión cada una. Ninguna
+// tarda más de healthEvery en volver a mirar.
+func TestHealthSpreads(t *testing.T) {
+	names := []string{"agenda", "asistente", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "hola", "leer", "libros", "noticias", "papeles", "series"}
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	asked := map[string]time.Time{} // la última vez que miró cada una
+	handlers := map[string]http.HandlerFunc{}
+	for _, n := range names {
+		handlers[n] = health(n, func(context.Context) error { asked[n] = clock; return nil }, always, func() time.Time { return clock }, slog.New(slog.DiscardHandler))
+	}
+	for minute := range 30 {
+		now := 0
+		for _, n := range names {
+			handlers[n](httptest.NewRecorder(), httptest.NewRequest("GET", "/health", nil))
+			if asked[n].Equal(clock) {
+				now++
+			}
+			if d := clock.Sub(asked[n]); d >= healthEvery {
+				t.Errorf("minuto %d: %s lleva %v sin mirar la base", minute, n, d)
+			}
+		}
+		if minute > 0 && now > 5 {
+			t.Errorf("minuto %d: miran la base %d a la vez", minute, now)
+		}
+		clock = clock.Add(time.Minute)
+	}
+}
+
 // Si es el cliente el que se va a media pregunta, no se da la base por caída.
 func TestHealthClientGone(t *testing.T) {
 	var buf logBuffer
