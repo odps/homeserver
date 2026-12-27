@@ -251,7 +251,7 @@ func insertRow(t *testing.T, schema, col string, sealed []byte, list func(string
 			AND is_nullable = 'NO' AND column_default IS NULL AND is_identity = 'NO' AND is_generated = 'NEVER'`, schema, table, column) {
 		n, typ, _ := strings.Cut(c, " ")
 		v, ok := map[string]string{"text": "'x'", "bigint": "1", "integer": "1", "smallint": "1", "numeric": "1", "double precision": "1", "real": "1",
-			"boolean": "false", "date": "now()", "timestamp with time zone": "now()", "bytea": `'\x00'`, "jsonb": "'{}'", "ARRAY": "'{}'"}[typ]
+			"boolean": "false", "date": "now()", "timestamp with time zone": "now()", "bytea": `'\x00'`, "jsonb": "'{}'", "ARRAY": "'{}'", "uuid": "gen_random_uuid()"}[typ]
 		if !ok {
 			t.Fatalf("%s.%s: el test no sabe rellenar un %s", table, n, typ)
 		}

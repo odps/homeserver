@@ -27,7 +27,11 @@ import (
 // siempre sin usuario (401/403). /health no pide usuario y sigue abierto.
 
 // identityHeaders son las cabeceras de identidad que leen las apps (UserFrom).
-var identityHeaders = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role"}
+var identityHeaders = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role", viaHeader}
+
+// viaHeader dice por dónde ha entrado la persona. Solo la pone la puerta, desde la firma:
+// la que llegue se borra siempre, venga de quien venga.
+const viaHeader = "X-Auth-Via"
 
 // proxyMode es cómo trata la app la clave de la pasarela.
 type proxyMode int
@@ -145,6 +149,7 @@ func notInternal(r *http.Request) bool {
 // guard mira quién llama y quita de la petición lo que lo demuestra.
 func (d *door) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del(viaHeader)
 		v := d.judge(r)
 		if !v.person {
 			for _, h := range identityHeaders {
@@ -208,6 +213,7 @@ func (d *door) checkSigned(r *http.Request, signed []string, shared bool) bool {
 		r.Header.Set("X-Auth-User", who.Usr)
 		r.Header.Set("X-Auth-Name", url.QueryEscape(who.Name))
 		r.Header.Set("X-Auth-Role", who.Role)
+		r.Header.Set(viaHeader, who.Via)
 		d.usage.good.Add(1)
 		if d.usage.warned.CompareAndSwap(true, false) {
 			d.log.Info("la pasarela ya da su clave pública: las identidades se comprueban")

@@ -92,7 +92,14 @@ type Env struct {
 	conf     Lookup
 	proxyKey string // la clave de la pasarela, para SignTo
 	tasks    *tasks
+	parando  <-chan struct{}
 }
+
+// Parando se cierra en cuanto la app empieza a parar, antes que nada. Es para las
+// respuestas que no acaban solas (un stream de eventos): Serve espera a las peticiones
+// abiertas, y una así agotaría el plazo. Lo de fondo usa el contexto de su tarea, que se
+// cancela al final. En un test que monta la app sin Serve es nil: no se cierra nunca.
+func (e *Env) Parando() <-chan struct{} { return e.parando }
 
 // Config da el valor de una variable de configuración, o def si no está puesta o
 // está vacía. Las apps no usan os.Getenv: es del proceso, y puede haber varias.
@@ -207,6 +214,7 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 		conf:     conf,
 		proxyKey: key,
 		tasks:    tasks,
+		parando:  ctx.Done(),
 	}
 	if err := a.Setup(env); err != nil {
 		return err

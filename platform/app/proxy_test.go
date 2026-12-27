@@ -162,7 +162,7 @@ func TestGuard(t *testing.T) {
 			t.Helper()
 			d := testDoor(proxyRequired, testKey, url)
 			s := d.see("/x", h)
-			id := map[string]Identity{none: {}, fromSign: {"ana", "Ana Núñez", "usuario"}, fromHeaders: {"eva", "Eva", "admin"}}[want]
+			id := map[string]Identity{none: {}, fromSign: {"ana", "Ana Núñez", "usuario", "web"}, fromHeaders: {"eva", "Eva", "admin", ""}}[want]
 			if s.id != id || s.internal || s.leaks != "" {
 				t.Errorf("%s, %s: %+v, quiero %+v", c.name, where, s, id)
 			}

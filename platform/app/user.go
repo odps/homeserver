@@ -14,6 +14,10 @@ type Identity struct {
 	User string // nombre de usuario; vacío si no hay
 	Name string // nombre visible
 	Role string // admin, usuario o servicio (token sin usuario)
+	// Via es por dónde ha entrado (identidad.Quien.Via): «web», con su sesión en el
+	// navegador; «token», con un token en su nombre… Sale solo de la identidad firmada; sin
+	// ella está vacío. Es para lo que no se le enseña a un token.
+	Via string
 }
 
 // IsUser indica si es una cuenta de persona (no un token de servicio).
@@ -31,7 +35,7 @@ func UserFrom(h http.Header) Identity {
 	if err != nil || name == "" {
 		name = h.Get("X-Auth-User")
 	}
-	return Identity{User: h.Get("X-Auth-User"), Name: name, Role: h.Get("X-Auth-Role")}
+	return Identity{User: h.Get("X-Auth-User"), Name: name, Role: h.Get("X-Auth-Role"), Via: h.Get(viaHeader)}
 }
 
 // User es UserFrom para una petición HTTP.
