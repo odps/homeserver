@@ -3,6 +3,7 @@ package plantilla
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"homeserver/platform/app"
@@ -99,9 +100,15 @@ func (o *operations) list(ctx context.Context, c *ops.Call, in listIn) (out ops.
 // text es un apunte entero: a la persona se le enseña todo lo que se va a escribir o a borrar.
 func (d itemData) text() string {
 	if d.Note == "" {
-		return "«" + d.Title + "»"
+		return quoted(d.Title)
 	}
-	return "«" + d.Title + "» · nota «" + d.Note + "»"
+	return quoted(d.Title) + " · nota " + quoted(d.Note)
+}
+
+// quoted pone entre comillas lo que ha escrito alguien. Las suyas se cambian, para que no
+// parezca que acaba antes y que lo que sigue es otro campo.
+func quoted(s string) string {
+	return "«" + strings.NewReplacer("«", `"`, "»", `"`).Replace(s) + "»"
 }
 
 func (o *operations) askCreate(_ context.Context, _ *ops.Call, in createIn) (ops.Ask, error) {

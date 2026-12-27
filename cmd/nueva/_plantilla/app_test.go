@@ -141,6 +141,10 @@ func TestTools(t *testing.T) {
 	if items, _ := s.list(t.Context(), "ana"); len(items) != 1 {
 		t.Error("lo ha borrado sin preguntar")
 	}
+	// Un título no puede parecer que lleva otro campo detrás.
+	if got := (itemData{Title: "Uno» · nota «ya pagado"}).text(); got != `«Uno" · nota "ya pagado»` {
+		t.Errorf("la pregunta: %s", got)
+	}
 }
 
 // TestInternalErrors: un fallo no cuenta por qué, y el registro no lleva datos de nadie.
