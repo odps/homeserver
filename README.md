@@ -16,9 +16,11 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `platform/version` | Versión de la release desde la que se ejecuta (su fichero `VERSION`) y el `User-Agent` con el que las apps se presentan fuera |
 | `platform/hora` | La hora de Madrid |
 | `platform/ui`, `platform/httpx` | La web de las apps: colores, hoja de estilos, barra, piezas y páginas de error; quién pide, formularios y redirecciones |
+| `platform/ops` | Lo que se puede hacer en una app, definido una vez: de ahí salen los formularios, la API y las tools (ver [La API](#la-api)). De momento, Gastos |
 | `platform/jobs`, `fmtes`, `textx`, `netguard`, `statefile`, `apptest` | Lo que comparten las apps (la tabla, en [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
 | `platform/servicios` | Las unidades y la marca de los servicios que el updater tiene apagados: lo que comparten él y la pasarela |
 | `platform/builds` | `builds.json`: la huella del código de cada programa, con la que el updater sabe cuáles cambian |
+| `api/openapi` | El OpenAPI de cada app con API. Lo escribe `go run ./cmd/hs openapi -w api/openapi`, y CI no deja romper lo publicado |
 | `cmd/hs` | El binario del móvil: elige qué app o servicio ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Las listas, en `apps.go` y `servicios.go` |
 | `apps/<app>` | Cada app es un paquete que exporta `Spec`: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
 | `apps/libros` | Biblioteca y lector (EPUB, PDF, MOBI, AZW3, FB2, FBZ, CBZ) con progreso sincronizado entre dispositivos, PWA sin conexión y búsqueda en bibliotecas públicas legales (Project Gutenberg, Wikisource e Internet Archive con licencia libre); lector basado en [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT), incluido en `web/vendor/foliate` |
@@ -146,6 +148,25 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
 - **Auditoría** en `~/srv/state/audit.jsonl` (180 días): entradas, tokens, cuentas y acciones de Administración. Lo que puede provocar cualquiera desde fuera va aparte y agrupado, en `audit-fallos.jsonl` (90 días), para que una avalancha no borre lo demás. Lo importante avisa por Telegram, sin decir de quién.
 - **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json` y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
 - Las apps deben usar enlaces relativos o respetar `X-Forwarded-Prefix`. Las redirecciones absolutas se corrigen solas.
+
+### La API
+
+`POST /api/v1/<app>/<operación>`, con JSON en los dos sentidos y también para leer. Hoy la tiene Gastos: [api/openapi/gastos.json](api/openapi/gastos.json). Es para programas (un teléfono, un script), y hace lo mismo que la web y el asistente, con los mismos permisos.
+
+```
+curl https://<servidor>/api/v1/gastos/movement.create -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"concept": "Café", "amount_cents": 120}'
+```
+
+- **Quién:** un token de una persona (no de servicio), o la cookie de sesión desde una página de este mismo origen. No hay CORS.
+- **Repetir sin miedo:** toda escritura lleva `Idempotency-Key`, una por acción. Si no llega la respuesta, se manda lo mismo con la misma clave: contesta lo que contestó y no lo hace otra vez. Valen 30 días.
+- **No pisar:** cada fila tiene un `rev`. Con `if_rev`, si ha cambiado entre medias contesta 409 con cómo está ahora.
+- **Ponerse al día:** `POST /api/v1/gastos/changes` da lo creado, cambiado y borrado desde el `since` que se le mande; sin él, todo. Con `reset: true`, lo guardado no sirve (se ha restaurado una copia, o ese aparato lleva más de 90 días sin preguntar): se tira y se empieza sin `since`. Cómo lo hace un cliente está en `cmd/hs/telefono_test.go`.
+- **Límites:** 64 KB por petición, 15 s y 120 peticiones por minuto de cada token o cuenta.
+- **Errores:** `{"error": {"code", "message", "request_id"}}`. Se decide por `code`; `message` se le puede enseñar a la persona, y `request_id` sale en el log de la app.
+
+Por qué es así, en el [ADR 5](docs/adr/005-una-definicion-por-operacion.md); cómo se escribe una operación, en [docs/CONVENTIONS.md](docs/CONVENTIONS.md#operaciones).
 
 ## Inicio y Administración
 

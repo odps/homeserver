@@ -8,14 +8,15 @@ Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nomb
 
 ```
 go run ./cmd/nueva recetas "Recetas"                                        # -acento "#2b5c86,#8db8f2"
+go run ./cmd/hs openapi -w api/openapi                                      # y cada vez que cambies una operación
 go test ./apps/recetas ./cmd/hs                                             # con TEST_DATABASE_URL
 HS_VER=127.0.0.1:8899 go test ./apps/recetas -run TestSee -timeout 0        # para verla
 go run ./platform/ui/iconos apps/recetas                                    # al acabar su icon.svg
 ```
 
-`cmd/nueva` copia su `_plantilla` (una lista con su ficha, tres tools y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente y en `sealedApps`. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
+`cmd/nueva` copia su `_plantilla` (una lista con su ficha, tres [operaciones](#operaciones) y sus tests, todo cifrado y por persona) y la apunta en `cmd/hs/apps.go`, en `deploy/apps.json` con el puerto siguiente, en `sealedApps` y en `conAPI`, la lista de la pasarela. Es una herramienta aparte, y no `hs new app`, porque en el móvil no sirve de nada: sería peso, y una orden que escribe ficheros dentro del binario que atiende a la red. Su test hace una app en una copia del código, la compila y la prueba.
 
-Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las páginas (`web.go`, `web/*.html`), las tools (`mcp.go`), el icono y el acento. Cada tool se clasifica a mano en `apps/asistente/politica.go` (si borra, si trae texto de fuera…): hasta entonces falla `TestEveryToolReviewed`, que es adrede. En cuanto está en `apps.json`, la siguiente release la instala.
+Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`store.go`), las operaciones (`ops.go`), las páginas (`web.go`, `web/*.html`), el icono y el acento. Cada tool se clasifica a mano en `apps/asistente/politica.go` (si borra, si trae texto de fuera…): hasta entonces falla `TestEveryToolReviewed`, que es adrede. En cuanto está en `apps.json`, la siguiente release la instala.
 
 ## El paquete
 
@@ -25,14 +26,15 @@ Desde ahí: la tabla y qué se cifra (`migrations/001_*.sql`), lo que hace (`sto
 ```go
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "gastos", Title: "Gastos", Migrations: migrations, Keys: &app.Keys{}, Setup: setup}
+	return app.App{Name: "gastos", Title: "Gastos", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe}
 }
 
 func setup(env *app.Env) error {
 	svc := newService(env, time.Now)
+	o := newOps(env, svc)
+	o.reg.Mount()
 	env.Go("cobros y avisos", svc.tasks.Run)
-	addTools(env, svc)
-	return addWeb(env, svc)
+	return addWeb(env, o)
 }
 ```
 
@@ -117,7 +119,8 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 
 | Paquete | Para qué |
 |---|---|
-| `platform/app` | `AddTool` (una tool de una persona), `Bad`, `ErrNotFound`, `Cause` |
+| `platform/ops` | Lo que se puede hacer en la app: la web, la API y las tools, de una vez ([Operaciones](#operaciones)) |
+| `platform/app` | `Bad`, `ErrNotFound`, `Cause`; `AddTool`, para una tool que no es una operación |
 | `platform/httpx`, `platform/ui` | La web |
 | `platform/jobs` | Lo que se hace cada cierto tiempo o una vez al día |
 | `platform/fmtes` | Euros, números y fechas, para escribirlos y para leerlos |
@@ -128,8 +131,76 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 | `platform/statefile` | Escribir un fichero entero o nada |
 | `platform/apptest` | Montar la app en un test, llamarla como alguien y verla en un navegador |
 
-- Una tool se registra con `app.AddTool(env, &mcp.Tool{…}, func(ctx, who app.Identity, in In) (Out, error))`. El esquema sale de `In` y `Out`; cambiar un nombre es cambiarle la herramienta al asistente.
+- Una app nueva hace sus tools con [operaciones](#operaciones). Las que aún no las tienen las registran con `app.AddTool(env, &mcp.Tool{…}, func(ctx, who app.Identity, in In) (Out, error))`: el esquema sale de `In` y `Out`. En las dos, cambiar un nombre es cambiarle la herramienta al asistente.
 - Un paquete entra en `platform` cuando dos apps lo necesitan, y con la versión más estricta de las que había.
+
+## Operaciones
+
+Una operación es algo que se puede hacer en una app, definido una vez en Go. De ahí salen el formulario de la web, `POST /api/v1/<app>/<operación>` y la tool del asistente, con los mismos permisos, límites y errores. El motor es `platform/ops`; la referencia, `apps/gastos/ops.go`, y lo más corto, `cmd/nueva/_plantilla/ops.go`.
+
+```go
+o.delete = ops.Add(r, ops.Op[deleteIn, ops.Empty]{
+	ID: "item.delete", Title: "Borrar un apunte", Kind: ops.Destructive, Tool: "recetas_borrar",
+	Doc:     "Borra un apunte por su id. No se puede deshacer",
+	Example: deleteIn{ID: "019b5a60-…"}, Ask: o.askDelete, Handle: o.remove,
+})
+…
+_, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formulario
+```
+
+- `Kind`: `Query` lee, `Command` escribe y `Destructive` borra. De él salen el permiso que hace falta, si se puede repetir y si se pregunta antes. Lo que borra algo es `Destructive`, aunque se llame de otra forma.
+- `Tool` vacío: no se ofrece al asistente. Cada una le cuesta en todos los mensajes, y no caben más de 128 entre todas las apps: solo lo que alguien pediría hablando.
+- `Doc` es para el modelo; `Example`, para OpenAPI y para los tests, con todos los campos que se escriben.
+- Lo que crea o cambia una cosa la devuelve en un campo con el nombre de su entidad (`{"item": {…}}`). Para lo que no devuelve nada, `ops.Empty`.
+
+### Dentro de `Handle`
+
+- Es una transacción, `c.Tx`, y **toda** consulta va por ella. Nunca `env.DB`: la app tiene dos conexiones, y se quedaría esperando a sí misma. La hora es `c.Now`.
+- Se puede ejecutar dos veces (un interbloqueo): lo que no esté en la base, fuera de `Handle`. Nada de red, ni de IA, ni esperas: mientras dura, esa persona no puede escribir otra cosa, y a los 5 s la siguiente recibe un 503.
+- Si devuelve un error no queda nada hecho. Lo que pueda fallar sin importar va en un punto de guardado (`c.Tx.Begin`), porque un error de SQL estropea la transacción entera.
+- Los errores: `ops.Invalid("day", "La fecha va como AAAA-MM-DD.")`, `app.ErrNotFound` (también lo que es de otra persona), `ops.Conflict(…)`, y lo demás es un 500 que no cuenta por qué. El texto se le enseña a la persona.
+- Una tarea de fondo que escribe lo hace con `reg.Write(ctx, owner, …)`, que toma el mismo cerrojo.
+
+### Lo que entra y lo que sale
+
+- Structs con su nombre en JSON, en inglés y en minúsculas. Sin `omitempty` ni `omitzero`, un campo de entrada es obligatorio, y uno de salida viene siempre. Ni `[]byte`, ni tipos que se contengan a sí mismos, ni un campo con el nombre del tipo incrustado que lo lleva.
+- El dinero, en céntimos y en un `int64` que acaba en `_cents`. El modelo lo ve en euros (`amount_eur: 12.5`): lo traduce el motor en los dos sentidos.
+- `id` es el `uid` de la fila, y `rev`, el número que cambia con ella. El modelo no ve `rev` ni lo marcado con `agent:"-"`.
+- En un `*.update` va todo: lo que no se manda, se vacía. Por eso un campo **nuevo** en uno que ya existe es un puntero, y nil quiere decir «no lo toques»: si no, un cliente que aún no lo conoce lo borraría sin saberlo.
+- El que cambia o borra lleva `ops.IfRev`, y `Handle` lo comprueba con `in.Check(rev, dto)`: así nadie pisa lo que otro acaba de cambiar.
+- Las listas llevan `ops.PageIn` y devuelven `ops.Page[T]`. El cursor es la posición de la última fila, no un número de página, y va cifrado: `c.OpenCursor(in.Cursor, filtro, &pos)` y `c.NextCursor(filtro, pos)`. Los totales son de toda la lista.
+- Se puede añadir; no se puede quitar, renombrar ni cambiar de tipo. `api/openapi/<app>.json` está en el repositorio, lo hace `go run ./cmd/hs openapi -w api/openapi`, y CI lo compara con el de la última versión publicada (`cmd/hs/openapi.go` dice qué rompe).
+
+### Lo que se pregunta antes
+
+- Lo que borra y pide el asistente no se hace: la persona ve un botón con lo que dice `Ask` y lo hace ella. Lo mismo con un `Command` si la conversación ha leído algo de fuera (un correo, una página).
+- `Ask` saca el texto de lo guardado, nunca de lo que dice el modelo, y lleva **todo** lo que se va a escribir, con cada campo por su nombre: una nota que no sale en la pregunta es algo que nadie ha aceptado. Una línea de 600 letras; si no cabe, no se pregunta y se hace en la web.
+- `Ask.Rev` es el `rev` de la fila: si cambia entre la pregunta y el botón, no se hace.
+- En una app nueva, el botón de borrar no sale hasta que alguien lo permite a mano: la línea de `/interno/ops/confirmar` en `internalCalls` (`platform/app/internas.go`), la app en la lista del asistente y su `<APP>_URL`. Hasta entonces, lo que borra no se le ofrece.
+
+### Sincronizar y repetir
+
+- Lo que sale en `changes` se apunta con `ops.AddEntity(r, "item", load)`: `load` da lo que hay ahora de unos ids. No lleva nada que cambie sin que cambie su fila, como el nombre de una categoría o lo que depende del día.
+- Su tabla necesita `uid`, `rev` y **los dos disparadores**, `change_rev` y `change_log`: si faltan, sus cambios no se ven, y eso lo caza `TestContract`. Los números los pone la base y no el código, así que también cuentan lo que escribe una tarea y lo que escribe la versión anterior.
+- El SQL está en `cmd/nueva/_plantilla/migrations/001_plantilla.sql` y se copia en cada app: las migraciones no se tocan, y un arreglo de `note_change` será una por app. Si la app tiene una tabla de personas, como `owners` en Gastos, las cuatro tablas la referencian con `ON DELETE CASCADE` y el disparador solo apunta a quien sigue en ella (`apps/gastos/migrations/002_sync.sql`).
+- `reg.Purge`, una vez al día: las respuestas guardadas duran 30 días; las confirmaciones, uno; las lápidas, 90.
+- Las escrituras de la API llevan `Idempotency-Key`: la misma con lo mismo contesta lo mismo, sin hacerlo otra vez. Las lecturas llevan `ETag`. De nada de esto se ocupa la app.
+
+### Lo que cumple cualquiera
+
+```go
+func TestContract(t *testing.T) {
+	apptest.Contract(t, func(t *testing.T) (*app.Env, *ops.Registry) { e := newTestApp(t); return e.env, e.reg })
+}
+```
+
+Llama a todas las operaciones con su `Example` y mira lo de otra persona, los permisos, los cuerpos mal hechos, repetir, no pisar, las páginas, `changes`, las confirmaciones, lo que ve el modelo, la base caída y que nada quede en claro. No sabe si la app hace bien las cuentas: eso va aparte.
+
+### Lo que no es una operación
+
+- **Ficheros, streams, DAV y OPDS**: rutas normales de la app. Una operación crea la ficha y devuelve su id; el fichero va por su ruta.
+- **Lo que tarda**: un `Command` que apunta el trabajo y un `Query` que dice cómo va. Nunca dentro de `Handle`.
+- **Lo que comparten varias personas** (los calendarios de Agenda, los libros): aún no se puede. `changes` se ordena con el cerrojo de una sola, y mezclar dos se saltaría cambios. Hará falta una posición por cada una dentro de `since`, que por eso es opaco.
 
 ## Migraciones
 
@@ -162,4 +233,4 @@ go func() {
 
 ## Nombres
 
-Los identificadores, en inglés salvo las palabras del dominio que no se traducen bien; los comentarios, los textos y los mensajes del log, en español. Los comentarios dicen por qué. Las tools se llaman `<app>_<verbo>`.
+Los identificadores, en inglés salvo las palabras del dominio que no se traducen bien; los comentarios, los textos y los mensajes del log, en español. Los comentarios dicen por qué. Las operaciones se llaman `<entidad>.<verbo>`, y ellas, sus campos y sus valores van en inglés (`movement.create`, `amount_cents`); las tools, `<app>_<verbo>`, en español, que es como habla con la persona.
