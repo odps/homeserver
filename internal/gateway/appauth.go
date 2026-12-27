@@ -184,7 +184,7 @@ func publicAsset(p string) bool {
 // Vacío: el icono de la pasarela.
 const iconoNormal = "static/icon.svg"
 
-var iconos = map[string]string{"libros": "assets/icon.svg", "asistente": "", "hola": ""}
+var iconos = map[string]string{"libros": "assets/icon.svg", "hola": ""}
 
 var conManifiesto = map[string]bool{"libros": true}
 

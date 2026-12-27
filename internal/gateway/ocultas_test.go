@@ -24,18 +24,40 @@ func TestAppsOcultas(t *testing.T) {
 	h.g.apps["libros"] = appSpec{Name: "libros", Port: h.g.apps["hola"].Port}
 	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, caida), Hidden: true}
 	h.g.apps["cartera"], h.g.apps["zeta"], h.g.apps["asistente"] = appSpec{Name: "cartera"}, appSpec{Name: "zeta", Title: "Álbum"}, appSpec{Name: "asistente"}
-	// El inicio: ni ocultas ni retiradas, las más usadas delante y el asistente al final.
-	// Este lleva a donde se configura, así que solo le sale a quien puede.
-	for administra, quiere := range map[bool]string{
-		true: "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/administracion/#asistente", false: "Libros/libros/ Cartera/cartera/ Álbum/zeta/",
+	// El inicio: ni ocultas ni retiradas, y las más usadas delante. El asistente abre su chat a
+	// la cuenta unida a él; a otra le sale al final, y solo si puede configurarlo.
+	if err := writeEnvFile(h.g.assistantPath("claves.env"), map[string]string{"APPS_USER": "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	const demas = "Libros/libros/ Cartera/cartera/ Álbum/zeta/"
+	for _, c := range []struct {
+		user       string
+		administra bool
+		quiere     string
+	}{
+		{"ana", true, "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/asistente/"},
+		{"ana", false, "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/asistente/"},
+		{"luis", true, demas + " Asistente/administracion/#asistente"},
+		{"luis", false, demas},
+		{"", false, demas},
 	} {
 		var salen []string
-		for _, a := range h.g.tarjetas(httptest.NewRequest("GET", "/", nil), appUser{Apps: []string{"hola", "retirada", "zeta", "asistente", "cartera", "libros"}}, administra) {
+		for _, a := range h.g.tarjetas(httptest.NewRequest("GET", "/", nil), c.user, appUser{Apps: []string{"hola", "retirada", "zeta", "asistente", "cartera", "libros"}}, c.administra) {
 			salen = append(salen, a.Titulo+a.Href)
+			if a.Titulo == "Asistente" && (a.Icono == "/asistente/static/icon.svg") != (c.user == "ana") {
+				t.Errorf("icono del asistente para %q: %q", c.user, a.Icono)
+			}
 		}
-		if got := strings.Join(salen, " "); got != quiere {
-			t.Errorf("en el inicio, administra %v: %s", administra, got)
+		if got := strings.Join(salen, " "); got != c.quiere {
+			t.Errorf("en el inicio de %q, administra %v: %s", c.user, c.administra, got)
 		}
+	}
+	// Sin cuenta elegida, el asistente no es de nadie.
+	if err := writeEnvFile(h.g.assistantPath("claves.env"), map[string]string{"TELEGRAM_USER_ID": "42"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.g.tarjetas(httptest.NewRequest("GET", "/", nil), "ana", appUser{Apps: []string{"asistente"}}, false); len(got) != 0 {
+		t.Errorf("sin APPS_USER sale el chat: %+v", got)
 	}
 	delete(h.g.apps, "cartera")
 	delete(h.g.apps, "zeta")

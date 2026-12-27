@@ -33,7 +33,7 @@ var ordenInicio = []string{"libros", "dossier", "agenda", "entreno", "noticias",
 func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	v, _ := g.visitaDe(r)
 	u, _ := g.users.get(v.User)
-	d := &hub.Inicio{Marco: g.marco(r, ""), Nombre: v.Name, Apps: g.tarjetas(r, u, v.administra()), Administra: v.administra(), Recomienda: !v.Factor}
+	d := &hub.Inicio{Marco: g.marco(r, ""), Nombre: v.Name, Apps: g.tarjetas(r, v.User, u, v.administra()), Administra: v.administra(), Recomienda: !v.Factor}
 	_, problema, _ := g.estadoCuentas()
 	if problema != "" && (v.administra() || v.Role == "admin") {
 		d.Notas = append(d.Notas, problema)
@@ -48,8 +48,8 @@ func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	g.pinta(w, r, http.StatusOK, kitHub(), "inicio", d)
 }
 
-// tarjetas son las apps de la cuenta, en su orden. Las ocultas y las retiradas, no.
-func (g *gateway) tarjetas(r *http.Request, u appUser, administra bool) (out []hub.Tarjeta) {
+// tarjetas son las apps de la cuenta user, en su orden. Las ocultas y las retiradas, no.
+func (g *gateway) tarjetas(r *http.Request, user string, u appUser, administra bool) (out []hub.Tarjeta) {
 	type puesta struct {
 		hub.Tarjeta
 		puesto int
@@ -73,11 +73,12 @@ func (g *gateway) tarjetas(r *http.Request, u appUser, administra bool) (out []h
 		if p < 0 {
 			p = len(ordenInicio)
 		}
-		if name == "asistente" { // su sitio es Telegram: aquí solo se configura
+		if name == assistantApp && (user == "" || readEnvFile(g.assistantPath("claves.env"))["APPS_USER"] != user) {
+			// El chat es de la cuenta unida al asistente. A las demás, solo dónde se configura.
 			if !administra {
 				continue
 			}
-			c.Nota, c.Href, p = "Por Telegram", rutaAdministracion+"#asistente", len(ordenInicio)+1
+			c.Icono, c.Nota, c.Href, p = "", "Por Telegram", rutaAdministracion+"#asistente", len(ordenInicio)+1
 		}
 		list = append(list, puesta{c, p})
 	}
