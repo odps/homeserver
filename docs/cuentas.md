@@ -68,7 +68,7 @@ Entra con las tres cosas y cambia la contraseña en Mi cuenta. Quien tenga ese m
 
 **`~/srv/env/clave-cuentas`** cifra los códigos de verificación de las cuentas, salvo el de la que abre Administración, que va en `gateway.env`. Sin ella, esas personas solo entran con uno de recuperación. Restáurala de una copia o, si no se puede, `gateway cuenta sin-codigo` con cada una, y que lo activen otra vez. No se crea otra clave mientras haya códigos cifrados con la perdida.
 
-**`~/srv/state/gateway-accounts.json`** dice qué cuentas tienen código y cuál abre Administración. La pasarela no lo rehace sola, porque dejaría cuentas sin código sin que nadie lo supiera: lo dice y espera. Lo mejor es restaurarlo de una copia. «Reparar» lo hace de nuevo: vuelve a unir la única cuenta de administrador activa, las demás se quedan sin código, y dice cuáles. El fichero estropeado se aparta, no se borra.
+**`~/srv/state/gateway-accounts.json`** dice qué cuentas tienen código y cuál abre Administración. La pasarela no lo rehace sola, porque dejaría cuentas sin código sin que nadie lo supiera: lo dice y espera. Lo mejor es restaurarlo de una copia. «Reparar» lo hace de nuevo: vuelve a unir la única cuenta de administrador activa, las demás se quedan sin código, y dice cuáles. El fichero estropeado se aparta, no se borra. Si falta también `gateway-users.json`, primero hay que restaurar ese: sin él no repara nada.
 
 **`~/srv/state/gateway-users.json`** son los usuarios, sus contraseñas y sus apps. Sin él nadie abre sus apps, y no se puede rehacer: restáuralo de una copia y todo sigue como estaba, sin reiniciar nada. Mientras tanto se entra en Administración por `/login`.
 

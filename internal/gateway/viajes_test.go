@@ -794,6 +794,36 @@ func TestUsuariosIlegibles(t *testing.T) {
 	}
 }
 
+// Rotas las cuentas y sin gateway-users.json, repararlas las rehacía para nadie: al volver
+// los usuarios, todos con otro id, sin código y sin quien abra Administración.
+func TestRepararSinUsuarios(t *testing.T) {
+	i := de2c(t)
+	i.conCodigo("luis")
+	bien := i.lee("gateway-users.json")
+	os.Remove(i.fichero("gateway-users.json"))
+	os.WriteFile(i.fichero("gateway-accounts.json"), []byte("{mal"), 0o600)
+	i.arranca()
+	i.persona().post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}) // el primero no vale con las cuentas rotas
+	i.seguridadDice("state/gateway-users.json", false)
+	if sin, err := i.g.reparaCuentas(); !errors.Is(err, errSinUsuarios) {
+		t.Fatalf("repara: %v %v", sin, err)
+	}
+	if out, err := i.orden("reparar"); !errors.Is(err, errSinUsuarios) {
+		t.Fatalf("por consola: %q %v", out, err)
+	}
+	if i.lee("gateway-accounts.json") != "{mal" {
+		t.Fatal("ha tocado el fichero")
+	}
+	os.WriteFile(i.fichero("gateway-users.json"), []byte(bien), 0o600)
+	i.seguridadDice("Las cuentas necesitan una reparación", true)
+	if sin, err := i.g.reparaCuentas(); err != nil || strings.Join(sin, ",") != "eva,luis" {
+		t.Fatalf("con los usuarios de vuelta: %v %v", sin, err)
+	}
+	if v, problema, _ := i.g.estadoCuentas(); v != "ana" || problema != "" {
+		t.Fatalf("%q %q", v, problema)
+	}
+}
+
 func TestSesionesRotas(t *testing.T) {
 	i := de2c(t)
 	os.WriteFile(i.fichero("gateway-app-sessions.json"), []byte("[1,"), 0o600)

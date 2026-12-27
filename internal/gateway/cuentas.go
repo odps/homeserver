@@ -555,13 +555,20 @@ func (s *cuentaStore) desvincula() (user string, err error) {
 	return user, err
 }
 
-var errSanas = errors.New("las cuentas están bien: no hay nada que reparar")
+var (
+	errSanas       = errors.New("las cuentas están bien: no hay nada que reparar")
+	errSinUsuarios = errors.New("falta state/gateway-users.json: restáuralo antes de una copia, porque las cuentas se rehacen a partir de él. Si nunca ha habido cuentas, aparta state/gateway-accounts.json y se hará de nuevo")
+)
 
 // repara aparta el fichero roto y lo rehace. Los códigos de verificación que hubiera en él
-// se pierden, y lo dice: el de la vinculada no, que está en gateway.env.
-func (s *cuentaStore) repara(users map[string]appUser, now time.Time) (sinCodigo []string, evs []evento, err error) {
+// se pierden, y lo dice: el de la vinculada no, que está en gateway.env. hay dice si está
+// el fichero de los usuarios: sin él se reharían para nadie, y al volver tendrían otro id.
+func (s *cuentaStore) repara(users map[string]appUser, hay bool, now time.Time) (sinCodigo []string, evs []evento, err error) {
 	if _, err := s.lee(); err == nil {
 		return nil, nil, errSanas
+	}
+	if !hay {
+		return nil, nil, errSinUsuarios
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -615,7 +622,7 @@ func (g *gateway) cuentaDe(usuario string) (cuentaVista, error) {
 func (g *gateway) estadoCuentas() (vinculada, problema string, reparable bool) {
 	_, hay, errUsuarios := g.users.todas()
 	m, err := g.cuentas.lee()
-	if errUsuarios != nil || !hay && len(m) > 1 {
+	if errUsuarios != nil || !hay && (err != nil || len(m) > 1) {
 		return "", "El fichero de los usuarios (state/gateway-users.json) falta o está dañado: restáuralo de una copia. Mientras tanto nadie puede usar sus apps ni entrar en ellas.", false
 	}
 	if err != nil {
@@ -792,11 +799,11 @@ func (g *gateway) quitaCodigo(usuario string) error {
 func (g *gateway) reparaCuentas() (sinCodigo []string, err error) {
 	g.cuentas.op.Lock()
 	defer g.cuentas.op.Unlock()
-	users, _, err := g.users.todas()
+	users, hay, err := g.users.todas()
 	if err != nil {
 		return nil, err
 	}
-	sinCodigo, evs, err := g.cuentas.repara(users, g.clock())
+	sinCodigo, evs, err := g.cuentas.repara(users, hay, g.clock())
 	for _, e := range evs {
 		g.audit.add(e.nombre, "", e.detalle)
 	}

@@ -121,7 +121,7 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		c.apunta("codigo_quitado", map[string]string{"usuario": arg})
 		fmt.Fprintf(c.out, "%s ya no tiene código de verificación. Sus sesiones se han cerrado.\n", arg)
 	case "reparar":
-		sin, evs, err := c.cuentas.repara(users, time.Now())
+		sin, evs, err := c.cuentas.repara(users, hay, time.Now())
 		if err != nil {
 			return err
 		}
