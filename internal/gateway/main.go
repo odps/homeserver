@@ -150,6 +150,7 @@ func monta(srv, hash, secreto string, cat catalogo, tokens *tokenStore, recovery
 		panelLogins:  newLoginLimits(20, 30),
 		appLogins:    newLoginLimits(20, 100),
 		passChanges:  newBackoff(),
+		masCodigos:   newLimiter(maxCodigosNuevos, loginWindow),
 		tokens:       tokens,
 		apps:         cat.apps,
 		retiradas:    cat.retiradas,

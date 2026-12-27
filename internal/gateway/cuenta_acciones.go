@@ -25,6 +25,11 @@ import (
 // altaVida es lo que se tiene para comprobar un código de verificación nuevo.
 const altaVida = 10 * time.Minute
 
+// maxCodigosNuevos es cuántas veces puede hacer códigos de recuperación una sesión en
+// loginWindow. No piden la contraseña: sin freno llenarían la auditoría, y más si se
+// gastan confirmando.
+const maxCodigosNuevos = 5
+
 // paginaDe es la página del formulario de cada acción, adonde se vuelve tras confirmar.
 var paginaDe = map[string]string{
 	"password": "/_cuenta/clave", "factor-start": "/_cuenta/codigo", "factor-confirm": "/_cuenta/codigo",
@@ -353,6 +358,10 @@ func (g *gateway) codigosNuevos(w http.ResponseWriter, r *http.Request, v visita
 		g.paginaCuenta(w, r, http.StatusConflict, "", err)
 		return
 	}
+	if !g.masCodigos.reserve(v.Ses.ID, g.clock()) {
+		g.paginaCuenta(w, r, http.StatusTooManyRequests, "", errDe(tooMany(w, loginWindow)))
+		return
+	}
 	var codes []string
 	var err error
 	if v.f.clave == clavePanel {
@@ -371,6 +380,7 @@ func (g *gateway) codigosNuevos(w http.ResponseWriter, r *http.Request, v visita
 		})
 	}
 	if err != nil {
+		g.masCodigos.release(v.Ses.ID)
 		g.noGuardado(w, r, err)
 		return
 	}

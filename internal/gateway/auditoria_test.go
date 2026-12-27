@@ -255,3 +255,57 @@ func TestAuditoriaDeUnaCuentaQueRepite(t *testing.T) {
 		t.Error("van con los fallos de fuera")
 	}
 }
+
+// Llenar los grupos desde fuera no quita de audit.jsonl quién cerró las sesiones de otro,
+// y una cuenta que repite desde muchas redes ni la llena ni tapa a las demás.
+func TestAuditoriaDeUnaCuentaConLosGruposLlenos(t *testing.T) {
+	r := &reloj{t: ahora2c}
+	a := auditoriaDe(t, r)
+	fuera := func(red int) { a.add("token_rechazado", fmt.Sprintf("2001:db8:0:%x::1", red), nil) }
+	de := func(ip, user string) {
+		a.add("app_sesiones_cerradas", ip, map[string]string{"usuario": user})
+		a.add("app_nombre", ip, map[string]string{"usuario": user})
+	}
+	for red := range maxGrupos + 5 {
+		fuera(red)
+	}
+	de("192.0.2.1", "luis")
+	got := tailJSONL[auditEvent](a.path, 9)
+	if len(got) != 2 || got[0].Event != "app_nombre" || got[1].Event != "app_sesiones_cerradas" || got[1].IP != "192.0.2.1" || got[1].Detail["usuario"] != "luis" {
+		t.Fatalf("con los fallos de fuera llenos: %+v", got)
+	}
+
+	r.pasa(ventanaFallos)
+	a.repaso(r.now())
+	for red := range 5000 {
+		de(fmt.Sprintf("2001:db8:1:%x::1", red), "luis")
+	}
+	antes := len(tailJSONL[auditEvent](a.path, 100_000))
+	if antes > 2*(maxGrupos+5) {
+		t.Fatalf("una cuenta escribe %d líneas", antes)
+	}
+	de("192.0.2.2", "ana")
+	if got = tailJSONL[auditEvent](a.path, 100_000); len(got) != antes+2 || got[0].Detail["usuario"] != "ana" || got[1].Detail["usuario"] != "ana" {
+		t.Fatalf("la de Ana no sale: %+v", got[:2])
+	}
+	fuera(7)
+	if e := tailJSONL[auditEvent](a.fallos(), 1); e[0].IP == "" {
+		t.Fatal("una cuenta quita el sitio a los fallos de fuera")
+	}
+	r.pasa(ventanaFallos)
+	a.repaso(r.now())
+	total := 0
+	for _, e := range tailJSONL[auditEvent](a.path, 100_000) {
+		if e.Detail["usuario"] == "" {
+			t.Fatalf("sin decir de quién: %+v", e)
+		}
+		n := 1
+		if v := e.Detail["veces"]; v != "" {
+			fmt.Sscan(v, &n)
+		}
+		total += n
+	}
+	if total != 2+2*5000+2 {
+		t.Fatalf("suman %d", total)
+	}
+}

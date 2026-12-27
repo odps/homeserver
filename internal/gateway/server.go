@@ -201,6 +201,7 @@ type gateway struct {
 	panelLogins  *loginLimits
 	appLogins    *loginLimits
 	passChanges  *backoff // contraseña actual al cambiarla, por sesión
+	masCodigos   *limiter // códigos de recuperación nuevos, por sesión
 	cuentas      *cuentaStore
 	pasos        *pasos              // entradas a medio hacer (entrar.go)
 	codigos      *limiteCodigos      // códigos de verificación, por cuenta (factor.go)

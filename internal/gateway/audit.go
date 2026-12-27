@@ -54,8 +54,9 @@ type auditLog struct {
 	now  func() time.Time // sustituible en los tests
 
 	mu     sync.Mutex
-	grupos map[string]*grupoFallos
-	mirado time.Time // la última vez que se buscó lo viejo
+	grupos map[string]*grupoFallos // los de fuera
+	suyos  map[string]*grupoFallos // los repetibles: aparte, que los de fuera no les quiten el sitio
+	mirado time.Time               // la última vez que se buscó lo viejo
 }
 
 // grupoFallos es algo que se repite: lo primero se escribe ya, y lo demás solo se cuenta.
@@ -80,50 +81,55 @@ func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	defer a.mu.Unlock()
 	// Con la hora de escribirlo: quien busca lo nuevo (alertSecurity) para en lo viejo.
 	e := auditEvent{Time: a.ahora(), Event: evento, IP: ip, Detail: detalle}
-	path := a.path
-	switch {
-	case deFuera[evento]:
-		path = a.fallos()
-	case !repetibles[evento]:
-		a.escribe(path, e)
-		return
-	}
-	a.cierra(e.Time, false)
-	clave := strings.Join([]string{evento, ipKey(ip), detalle["usuario"], detalle["token"], detalle["motivo"]}, "|")
-	if _, ok := a.grupos[clave]; !ok && len(a.grupos) >= maxGrupos {
-		clave, e.IP, e.Detail = "resto", "", map[string]string{"motivo": "demasiados a la vez"}
-	}
-	if g, ok := a.grupos[clave]; ok {
-		g.mas++
+	if !deFuera[evento] && !repetibles[evento] {
+		a.escribe(a.path, e)
 		return
 	}
 	if a.grupos == nil {
-		a.grupos = map[string]*grupoFallos{}
+		a.grupos, a.suyos = map[string]*grupoFallos{}, map[string]*grupoFallos{}
 	}
-	a.grupos[clave] = &grupoFallos{auditEvent: e, path: path, hasta: e.Time.Add(ventanaFallos)}
+	path, grupos := a.path, a.suyos
+	if deFuera[evento] {
+		path, grupos = a.fallos(), a.grupos
+	}
+	a.cierra(e.Time, false)
+	clave := strings.Join([]string{evento, ipKey(ip), detalle["usuario"], detalle["token"], detalle["motivo"]}, "|")
+	if _, ok := grupos[clave]; !ok && len(grupos) >= maxGrupos {
+		clave, e.IP, e.Detail = "resto", "", map[string]string{"motivo": "demasiados a la vez"}
+		if repetibles[evento] { // una cuenta desde muchas redes: que se sepa cuál
+			clave, e.Detail["usuario"] = strings.Join([]string{clave, evento, detalle["usuario"]}, "|"), detalle["usuario"]
+		}
+	}
+	if g, ok := grupos[clave]; ok {
+		g.mas++
+		return
+	}
+	grupos[clave] = &grupoFallos{auditEvent: e, path: path, hasta: e.Time.Add(ventanaFallos)}
 	a.escribe(path, e)
 }
 
 // cierra escribe cuántas veces se ha repetido lo de cada grupo cuya ventana ha acabado; con
 // todos, los que haya. Con a.mu tomado.
 func (a *auditLog) cierra(now time.Time, todos bool) {
-	for clave, g := range a.grupos {
-		// También si el reloj ha saltado atrás: si no, no se cerraría en mucho tiempo.
-		if !todos && now.Before(g.hasta) && !now.Before(g.Time) {
-			continue
+	for _, grupos := range []map[string]*grupoFallos{a.grupos, a.suyos} {
+		for clave, g := range grupos {
+			// También si el reloj ha saltado atrás: si no, no se cerraría en mucho tiempo.
+			if !todos && now.Before(g.hasta) && !now.Before(g.Time) {
+				continue
+			}
+			delete(grupos, clave)
+			if g.mas == 0 {
+				continue
+			}
+			e := g.auditEvent
+			e.Detail = maps.Clone(e.Detail)
+			if e.Detail == nil {
+				e.Detail = map[string]string{}
+			}
+			e.Detail["veces"], e.Detail["desde"] = strconv.Itoa(g.mas), g.Time.Format(time.RFC3339)
+			e.Time = now
+			a.escribe(g.path, e)
 		}
-		delete(a.grupos, clave)
-		if g.mas == 0 {
-			continue
-		}
-		e := g.auditEvent
-		e.Detail = maps.Clone(e.Detail)
-		if e.Detail == nil {
-			e.Detail = map[string]string{}
-		}
-		e.Detail["veces"], e.Detail["desde"] = strconv.Itoa(g.mas), g.Time.Format(time.RFC3339)
-		e.Time = now
-		a.escribe(g.path, e)
 	}
 }
 

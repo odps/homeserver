@@ -142,6 +142,48 @@ func TestActivarCambiarYQuitar(t *testing.T) {
 	}
 }
 
+// Hacer códigos no pide la contraseña: sin freno, una sesión llenaría la auditoría con
+// ellos, y con las confirmaciones que se hacen gastándolos.
+func TestCodigosNuevosSinParar(t *testing.T) {
+	i := de2c(t)
+	n := i.persona()
+	i.entra(n, "luis", "clave-de-luis-2c", nil)
+	secreto, _ := i.activa(n, "clave-de-luis-2c")
+	pide := func(n *persona) contesta {
+		return n.envia("/_cuenta/codigos", "/_cuenta", url.Values{"action": {"recovery-new"}})
+	}
+	var ultimo string
+	for k := range 2 * maxCodigosNuevos {
+		r := pide(n)
+		if k < maxCodigosNuevos {
+			n.quiere(r, http.StatusOK, "")
+			ultimo = reCodigos.FindStringSubmatch(r.texto)[1]
+		} else if r.StatusCode != http.StatusTooManyRequests || reCodigos.MatchString(r.texto) {
+			t.Fatalf("la %d: %d", k+1, r.StatusCode)
+		}
+	}
+	hechos := 0
+	for _, e := range i.eventos() {
+		if e == "codigos_nuevos" {
+			hechos++
+		}
+	}
+	if hechos != maxCodigosNuevos {
+		t.Fatalf("se apuntan %d", hechos)
+	}
+	// Lo que no se hace no estropea los que ya se tienen, ni frena a otra sesión suya.
+	if _, c := i.cuenta("luis"); !slices.Contains(c.Recovery, hashRecovery(ultimo)) {
+		t.Fatal("los últimos que se enseñaron no valen")
+	}
+	otra := i.persona()
+	i.entra(otra, "luis", "clave-de-luis-2c", secreto)
+	otra.quiere(pide(otra), http.StatusOK, "")
+	// Y a esta se le pasa.
+	i.reloj.pasa(loginWindow)
+	n.quiere(n.envia("/_confirmar", "/_confirmar", url.Values{"code": {i.codigo(secreto)}, "next": {"/_cuenta/codigos"}}), http.StatusSeeOther, "/_cuenta/codigos")
+	n.quiere(pide(n), http.StatusOK, "")
+}
+
 // Los diez minutos para comprobar un código nuevo.
 func TestAltaDeCodigoCaduca(t *testing.T) {
 	p, now := newPasos(), time.Now()
