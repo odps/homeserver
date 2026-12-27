@@ -1,138 +1,231 @@
 package gastos
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"homeserver/platform/apptest"
+	"homeserver/platform/ops"
+)
+
+// Lo que contestan las tools: los importes, en euros, y sin nada que el modelo no necesite.
+type (
+	toolMovement struct {
+		ID, Day, Kind, Concept, Category, Origin string
+		Amount                                   float64 `json:"amount_eur"`
+	}
+	toolBudget struct {
+		Category string
+		Spent    float64 `json:"spent_eur"`
+		Left     float64 `json:"left_eur"`
+		Over     bool
+	}
+	toolSub struct {
+		ID, Name, Next, Category string
+		Notice                   int     `json:"notice_days"`
+		Amount                   float64 `json:"amount_eur"`
+	}
 )
 
 func TestTools(t *testing.T) {
 	e := newTestApp(t)
-	call := func(sess *mcp.ClientSession, name string, args map[string]any, out any) string {
-		t.Helper()
-		return apptest.Call(t, sess, name, args, out)
-	}
+	call := apptest.Call
 	ana, luis, nadie := apptest.Session(t, e.env.MCP, "ana"), apptest.Session(t, e.env.MCP, "luis"), apptest.Session(t, e.env.MCP, "")
 
 	tools, err := ana.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	have := map[string]bool{}
+	have := map[string]string{}
 	for _, tl := range tools.Tools {
-		have[tl.Name] = true
-	}
-	for _, n := range []string{"gastos_apuntar", "gastos_lista", "gastos_resumen", "gastos_presupuesto", "gastos_suscripciones", "gastos_borrar"} {
-		if !have[n] {
-			t.Errorf("falta la tool %s", n)
+		var op ops.OpMeta
+		b, _ := json.Marshal(tl.Meta[ops.MetaOp])
+		json.Unmarshal(b, &op)
+		have[tl.Name] = op.Kind
+		if s, _ := json.Marshal(tl.InputSchema); strings.Contains(string(s), "_cents") || strings.Contains(string(s), "if_rev") {
+			t.Errorf("%s le pide al modelo céntimos o versiones: %s", tl.Name, s)
 		}
 	}
-	if e := call(nadie, "gastos_resumen", nil, nil); !strings.Contains(e, "no está asociado") {
-		t.Fatalf("sin persona: %q", e)
+	want := map[string]string{"gastos_lista": "query", "gastos_apuntar": "command", "gastos_borrar": "destructive", "gastos_resumen": "query", "gastos_presupuesto": "command",
+		"gastos_suscripciones": "query", "gastos_suscripcion_crear": "command", "gastos_suscripcion_cobrar": "command", "gastos_suscripcion_borrar": "destructive"}
+	for n, kind := range want {
+		if have[n] != kind {
+			t.Errorf("la tool %s es %q, quiero %q", n, have[n], kind)
+		}
+	}
+	if len(have) != len(want) {
+		t.Errorf("hay %d tools, quiero %d", len(have), len(want))
+	}
+	if msg := call(t, nadie, "gastos_resumen", nil, nil); !strings.Contains(msg, "no está asociado") {
+		t.Fatalf("sin persona: %q", msg)
 	}
 
 	// Apuntar: la categoría la ponen las reglas, o la que diga.
-	var ap addOut
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 23.4, "concepto": "Gasolina"}, &ap); e != "" || ap.Apuntado.Categoria != "Transporte" ||
-		ap.Apuntado.Fecha != "2026-11-09" || ap.Apuntado.Origen != originAssistant || ap.Apuntado.Tipo != "gasto" {
-		t.Fatalf("apuntar: %+v %s", ap, e)
+	var ap struct {
+		Movement toolMovement
+		Budget   *toolBudget
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 30, "concepto": "Cena", "categoria": "ocio", "fecha": "2026-11-07"}, &ap); e != "" || ap.Apuntado.Categoria != "Ocio" {
-		t.Fatalf("con categoría: %+v %s", ap, e)
+	add := func(args map[string]any) string {
+		t.Helper()
+		ap.Movement, ap.Budget = toolMovement{}, nil
+		return call(t, ana, "gastos_apuntar", args, &ap)
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 30, "concepto": "Cena", "categoria": "caprichos"}, nil); !strings.Contains(e, "las que hay: ") {
-		t.Fatalf("categoría que no existe: %q", e)
+	if msg := add(map[string]any{"amount_eur": 23.4, "concept": "Gasolina"}); msg != "" || ap.Movement.Category != "Transporte" ||
+		ap.Movement.Day != "2026-11-09" || ap.Movement.Origin != "assistant" || ap.Movement.Kind != "expense" || ap.Movement.Amount != 23.4 {
+		t.Fatalf("apuntar: %+v %s", ap, msg)
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 0, "concepto": "Nada"}, nil); !strings.Contains(e, "Falta el importe") {
-		t.Fatalf("sin importe: %q", e)
+	if msg := add(map[string]any{"amount_eur": 30, "concept": "Cena", "category": "ocio", "day": "2026-11-07"}); msg != "" || ap.Movement.Category != "Ocio" {
+		t.Fatalf("con categoría: %+v %s", ap, msg)
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 1500, "concepto": "Nómina", "tipo": "ingreso", "fecha": "2026-11-01"}, nil); e != "" {
-		t.Fatal(e)
+	for want, args := range map[string]map[string]any{
+		"las que hay: ":    {"amount_eur": 30, "concept": "Cena", "category": "caprichos"},
+		"Falta el importe": {"amount_eur": 0, "concept": "Nada"},
+		"va en positivo":   {"amount_eur": -5, "concept": "Nada"},
+	} {
+		if msg := add(args); !strings.Contains(msg, want) {
+			t.Errorf("%v: %q, quiero %q", args, msg, want)
+		}
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 40, "concepto": "Supermercado", "fecha": "2026-10-15"}, nil); e != "" {
-		t.Fatal(e)
+	if msg := add(map[string]any{"amount_eur": 1500, "concept": "Nómina", "kind": "income", "day": "2026-11-01"}); msg != "" || ap.Budget != nil {
+		t.Fatal(msg)
+	}
+	if msg := add(map[string]any{"amount_eur": 40, "concept": "Supermercado", "day": "2026-10-15"}); msg != "" {
+		t.Fatal(msg)
 	}
 
-	// Presupuesto: ponerlo y ver cómo va; al apuntar, el de su categoría.
-	var bo budgetOut
-	if e := call(ana, "gastos_presupuesto", map[string]any{"categoria": "Transporte", "presupuesto": 50}, &bo); e != "" || bo.Cambiado != "Transporte: 50,00 € al mes" ||
-		bo.Presupuesto != 50 || bo.Gastado != 23.4 || bo.Quedan != 26.6 || bo.DiasQuedan == nil || *bo.DiasQuedan != 21 {
-		t.Fatalf("presupuesto: %+v %s", bo, e)
+	// Presupuesto: ponerlo, y al apuntar cómo va el de su categoría.
+	budget := func(category string, eur float64) string {
+		return call(t, ana, "gastos_presupuesto", map[string]any{"budgets": []any{map[string]any{"category": category, "budget_eur": eur}}}, nil)
 	}
-	if e := call(ana, "gastos_apuntar", map[string]any{"importe": 40, "concepto": "Taxi"}, &ap); e != "" || ap.Presupuesto == nil || !ap.Presupuesto.Pasado ||
-		*ap.Presupuesto.Quedan != -13.4 {
-		t.Fatalf("presupuesto al apuntar: %+v %s", ap.Presupuesto, e)
+	if msg := budget("Transporte", 50); msg != "" {
+		t.Fatal(msg)
 	}
+	if msg := budget("Transporte", 0); !strings.Contains(msg, "en la web") {
+		t.Errorf("el asistente quita un presupuesto: %q", msg)
+	}
+	if msg := add(map[string]any{"amount_eur": 40, "concept": "Taxi"}); msg != "" || ap.Budget == nil || !ap.Budget.Over || ap.Budget.Left != -13.4 || ap.Budget.Spent != 63.4 {
+		t.Fatalf("presupuesto al apuntar: %+v %s", ap.Budget, msg)
+	}
+	taxi := ap.Movement.ID
 
 	// Lista y resumen.
-	var ls listOut
-	if e := call(ana, "gastos_lista", nil, &ls); e != "" || ls.Mes != "2026-11" || ls.Total != 4 || ls.Gastos != 93.4 || ls.Ingresos != 1500 {
-		t.Fatalf("lista: %+v %s", ls, e)
+	type listed struct {
+		Month    string
+		Total    int
+		Items    []toolMovement
+		Expenses float64 `json:"expenses_eur"`
+		Income   float64 `json:"income_eur"`
 	}
-	ls = listOut{}
-	if e := call(ana, "gastos_lista", map[string]any{"texto": "taxi"}, &ls); e != "" || ls.Total != 1 || ls.Movimientos[0].Concepto != "Taxi" {
-		t.Fatalf("lista por texto: %+v %s", ls, e)
+	list := func(sess string, args map[string]any) (out listed, msg string) {
+		t.Helper()
+		s := ana
+		if sess == "luis" {
+			s = luis
+		}
+		return out, call(t, s, "gastos_lista", args, &out)
 	}
-	ls = listOut{}
-	if e := call(ana, "gastos_lista", map[string]any{"mes": "2026-10", "categoria": "comida"}, &ls); e != "" || ls.Total != 1 {
-		t.Fatalf("lista de octubre: %+v %s", ls, e)
+	var ls listed
+	if msg := call(t, ana, "gastos_lista", nil, &ls); msg != "" || ls.Month != "2026-11" || ls.Total != 4 || ls.Expenses != 93.4 || ls.Income != 1500 {
+		t.Fatalf("lista: %+v %s", ls, msg)
 	}
-	if e := call(ana, "gastos_lista", map[string]any{"mes": "octubre"}, nil); !strings.Contains(e, "AAAA-MM") {
-		t.Fatalf("mes mal: %q", e)
+	ls = listed{}
+	if msg := call(t, ana, "gastos_lista", map[string]any{"text": "taxi"}, &ls); msg != "" || ls.Total != 1 || ls.Items[0].Concept != "Taxi" {
+		t.Fatalf("lista por texto: %+v %s", ls, msg)
 	}
-	var sum summaryOut
-	if e := call(ana, "gastos_resumen", nil, &sum); e != "" || sum.Gastos != 93.4 || sum.Balance != 1406.6 || sum.MesAnterior.Gastos != 40 ||
-		sum.VariacionGastos == nil || len(sum.UltimosMeses) != 6 || len(sum.CategoriasPasada) != 1 || sum.PorCategoria[0].Categoria != "Transporte" {
-		t.Fatalf("resumen: %+v %s", sum, e)
+	ls = listed{}
+	if msg := call(t, ana, "gastos_lista", map[string]any{"month": "2026-10", "category": "comida"}, &ls); msg != "" || ls.Total != 1 {
+		t.Fatalf("lista de octubre: %+v %s", ls, msg)
+	}
+	if _, msg := list("ana", map[string]any{"month": "octubre"}); !strings.Contains(msg, "AAAA-MM") {
+		t.Fatalf("mes mal: %q", msg)
+	}
+	var sum struct {
+		Expenses float64 `json:"expenses_eur"`
+		Balance  float64 `json:"balance_eur"`
+		Left     float64 `json:"budget_left_eur"`
+		DaysLeft int     `json:"days_left"`
+		Previous struct {
+			Expenses float64 `json:"expenses_eur"`
+		}
+		Months     []any
+		Categories []toolBudget
+	}
+	if msg := call(t, ana, "gastos_resumen", nil, &sum); msg != "" || sum.Expenses != 93.4 || sum.Balance != 1406.6 || sum.Previous.Expenses != 40 || sum.Left != -13.4 ||
+		sum.DaysLeft != 21 || len(sum.Months) != 6 || sum.Categories[0].Category != "Transporte" || !sum.Categories[0].Over || sum.Categories[1].Over {
+		t.Fatalf("resumen: %+v %s", sum, msg)
 	}
 
 	// Suscripciones: crear y registrar el cobro.
-	var so subsOut
-	if e := call(ana, "gastos_suscripciones", map[string]any{"nueva": map[string]any{"nombre": "Plataforma de ejemplo", "importe": 12.99, "periodicidad": "mensual"}}, nil); !strings.Contains(e, "proximo_cobro") {
-		t.Fatalf("sin fecha: %q", e)
+	if msg := call(t, ana, "gastos_suscripcion_crear", map[string]any{"name": "Plataforma de ejemplo", "amount_eur": 12.99, "period": "monthly"}, nil); !strings.Contains(msg, "next") {
+		t.Fatalf("sin fecha: %q", msg)
 	}
-	if e := call(ana, "gastos_suscripciones", map[string]any{"nueva": map[string]any{"nombre": "Plataforma de ejemplo", "importe": 12.99, "periodicidad": "mensual", "proximo_cobro": "2026-11-20"}}, &so); e != "" ||
-		so.Creada == nil || so.Creada.Categoria != "Suscripciones" || *so.Creada.Aviso != 3 || so.AlMes != 12.99 || so.AlAno != 155.88 {
-		t.Fatalf("crear suscripción: %+v %s", so, e)
+	if msg := call(t, ana, "gastos_suscripcion_crear", map[string]any{"name": "Plataforma de ejemplo", "amount_eur": 12.99, "period": "mensual", "next": "2026-11-20"}, nil); !strings.Contains(msg, "cada cuánto") {
+		t.Fatalf("periodicidad que no existe: %q", msg)
 	}
-	sid := so.Creada.ID
-	so = subsOut{}
-	if e := call(ana, "gastos_suscripciones", map[string]any{"registrar_cobro": sid}, &so); e != "" || so.Registrado == nil || so.Registrado.Importe != 12.99 ||
-		so.Suscripciones[0].Proximo != "2026-12-20" {
-		t.Fatalf("registrar cobro: %+v %s", so, e)
+	var created struct{ Subscription toolSub }
+	if msg := call(t, ana, "gastos_suscripcion_crear", map[string]any{"name": "Plataforma de ejemplo", "amount_eur": 12.99, "period": "monthly", "next": "2026-11-20"}, &created); msg != "" ||
+		created.Subscription.Category != "Suscripciones" || created.Subscription.Notice != 3 {
+		t.Fatalf("crear suscripción: %+v %s", created, msg)
+	}
+	sid := created.Subscription.ID
+	var subs struct {
+		Items []toolSub
+		Month float64 `json:"month_eur"`
+		Year  float64 `json:"year_eur"`
+	}
+	if msg := call(t, ana, "gastos_suscripciones", nil, &subs); msg != "" || len(subs.Items) != 1 || subs.Month != 12.99 || subs.Year != 155.88 {
+		t.Fatalf("suscripciones: %+v %s", subs, msg)
+	}
+	var charged struct {
+		Movement     toolMovement
+		Subscription toolSub
+	}
+	if msg := call(t, ana, "gastos_suscripcion_cobrar", map[string]any{"id": sid}, &charged); msg != "" || charged.Movement.Amount != 12.99 || charged.Subscription.Next != "2026-12-20" {
+		t.Fatalf("registrar cobro: %+v %s", charged, msg)
 	}
 
 	// Luis no ve ni toca nada de ana.
-	ls = listOut{}
-	if e := call(luis, "gastos_lista", nil, &ls); e != "" || ls.Total != 0 {
+	if ls, msg := list("luis", nil); msg != "" || ls.Total != 0 {
 		t.Fatalf("luis ve los movimientos de ana: %+v", ls)
 	}
-	so = subsOut{}
-	if e := call(luis, "gastos_suscripciones", nil, &so); e != "" || len(so.Suscripciones) != 0 {
-		t.Fatalf("luis ve las suscripciones de ana: %+v", so)
+	subs.Items = nil
+	if msg := call(t, luis, "gastos_suscripciones", nil, &subs); msg != "" || len(subs.Items) != 0 {
+		t.Fatalf("luis ve las suscripciones de ana: %+v", subs)
 	}
-	if e := call(luis, "gastos_suscripciones", map[string]any{"registrar_cobro": sid}, nil); !strings.Contains(e, "no hay ninguna suscripción") {
-		t.Fatalf("luis registra un cobro de ana: %q", e)
-	}
-	if e := call(luis, "gastos_borrar", map[string]any{"id": ap.Apuntado.ID}, nil); !strings.Contains(e, "no existe") {
-		t.Fatalf("luis borra un movimiento de ana: %q", e)
-	}
-	if e := call(luis, "gastos_borrar", map[string]any{"id": sid, "que": "suscripcion"}, nil); !strings.Contains(e, "no existe") {
-		t.Fatalf("luis borra una suscripción de ana: %q", e)
+	for tool, id := range map[string]string{"gastos_suscripcion_cobrar": sid, "gastos_suscripcion_borrar": sid, "gastos_borrar": taxi} {
+		if msg := call(t, luis, tool, map[string]any{"id": id}, nil); !strings.Contains(msg, "No existe") {
+			t.Errorf("luis usa %s con lo de ana: %q", tool, msg)
+		}
 	}
 
-	// Borrar.
-	var del delOut
-	if e := call(ana, "gastos_borrar", map[string]any{"id": ap.Apuntado.ID}, &del); e != "" || !del.Borrado || del.Descripcion != "gasto de 40,00 € · Taxi · 2026-11-09" {
-		t.Fatalf("borrar: %+v %s", del, e)
+	// Borrar: se pregunta con lo que es, y solo se hace cuando la persona dice que sí.
+	text, yes := e.asks(ana, "ana", "gastos_borrar", false, map[string]any{"id": taxi})
+	if text != "gasto de 40,00 € · «Taxi» · 9 nov 2026" {
+		t.Errorf("pregunta: %q", text)
 	}
-	if e := call(ana, "gastos_borrar", map[string]any{"id": sid, "que": "suscripcion"}, &del); e != "" || del.Descripcion != "Plataforma de ejemplo · 12,99 € mensual" {
-		t.Fatalf("borrar suscripción: %+v %s", del, e)
+	if ls = (listed{}); call(t, ana, "gastos_lista", map[string]any{"text": "taxi"}, &ls) != "" || ls.Total != 1 {
+		t.Fatal("se ha borrado sin confirmar")
 	}
-	if e := call(ana, "gastos_borrar", map[string]any{"id": 1, "que": "otra"}, nil); !strings.Contains(e, "movimiento o suscripcion") {
-		t.Fatalf("qué borrar: %q", e)
+	if code, body := yes(); code != 200 {
+		t.Fatalf("confirmar: %d %s", code, body)
+	}
+	if ls = (listed{}); call(t, ana, "gastos_lista", map[string]any{"text": "taxi"}, &ls) != "" || ls.Total != 0 {
+		t.Fatal("confirmado, y sigue")
+	}
+	text, yes = e.asks(ana, "ana", "gastos_suscripcion_borrar", false, map[string]any{"id": sid})
+	if text != "suscripción «Plataforma de ejemplo» · 12,99 € mensual · próximo cobro el 20 dic 2026" {
+		t.Errorf("pregunta: %q", text)
+	}
+	if code, body := yes(); code != 200 {
+		t.Fatalf("confirmar: %d %s", code, body)
+	}
+	// Cobrar algo que ha pedido un correo también se pregunta.
+	if msg := call(t, ana, "gastos_suscripcion_crear", map[string]any{"name": "Gimnasio de ejemplo", "amount_eur": 35, "period": "monthly", "next": "2026-11-05", "account": "Tarjeta"}, &created); msg != "" {
+		t.Fatal(msg)
+	}
+	text, _ = e.asks(ana, "ana", "gastos_suscripcion_cobrar", true, map[string]any{"id": created.Subscription.ID})
+	if text != "gasto de 35,00 € · «Gimnasio de ejemplo» · 5 nov 2026 · categoría «Suscripciones» · cuenta «Tarjeta» · el siguiente cobro será el 5 dic 2026" {
+		t.Errorf("pregunta: %q", text)
 	}
 }

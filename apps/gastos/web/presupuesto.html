@@ -1,4 +1,4 @@
-{{define "left"}}{{if lt . 0.0}}<strong class="out">te has pasado {{euros (neg .)}}</strong>{{else}}<strong class="in">quedan {{euros .}}</strong>{{end}}{{end}}
+{{define "left"}}{{if lt . 0}}<strong class="out">te has pasado {{euros (neg .)}}</strong>{{else}}<strong class="in">quedan {{euros .}}</strong>{{end}}{{end}}
 
 {{define "presupuesto.html"}}{{template "head" .}}
 {{$s := .Sum}}
@@ -10,7 +10,7 @@
 {{if $s.Budget}}
 <section class="budget-now" aria-label="Presupuesto del mes">
   <p class="figure tnum">{{euros $s.BudgetSpent}} <span>de {{euros $s.Budget}}</span></p>
-  {{template "meter" (meter $s.BudgetSpent $s.Budget 0.0)}}
+  {{template "meter" (meter $s.BudgetSpent $s.Budget 0)}}
   <p class="hero-meta">{{template "left" .Left}}<span>{{pct $s.Used}} de lo presupuestado</span>{{if .Month.Current}}<span>quedan {{plural .Month.DaysLeft "día" "días"}} del mes</span>{{end}}</p>
   <p class="help">En total, {{euros $s.Expenses}} en gastos{{if .Loose}} ({{euros .Loose}} en categorías sin presupuesto){{end}}.</p>
 </section>

@@ -7,7 +7,7 @@
 <section class="stats" aria-label="Cuentas del mes">
   <div class="stat main"><span class="stat-label">Gastos</span><span class="stat-value tnum">{{euros .Sum.Expenses}}</span><span class="stat-meta {{.Trend.Class}}">{{or .Trend.Text (plural (len .Sum.Movs) "movimiento" "movimientos")}}</span></div>
   <div class="stat"><span class="stat-label">Ingresos</span><span class="stat-value tnum">{{euros .Sum.Income}}</span></div>
-  <div class="stat"><span class="stat-label">Balance</span><span class="stat-value tnum{{if gt .Sum.Balance 0.0}} in{{else if lt .Sum.Balance 0.0}} out{{end}}">{{signed .Sum.Balance}}</span><span class="stat-meta">ingresos menos gastos</span></div>
+  <div class="stat"><span class="stat-label">Balance</span><span class="stat-value tnum{{if gt .Sum.Balance 0}} in{{else if lt .Sum.Balance 0}} out{{end}}">{{signed .Sum.Balance}}</span><span class="stat-meta">ingresos menos gastos</span></div>
 </section>
 
 <details class="panel fold" id="apuntar"{{if .Form.Open}} open{{end}}>

@@ -24,6 +24,8 @@ var internalCalls = []struct {
 	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "leer", "series"}, "/interno/hoy"},
 	{[]string{"entreno"}, []string{"agenda"}, "/interno/entreno/rutinas"},
 	{[]string{"papeles"}, []string{"agenda"}, "/interno/papeles/vencimientos"},
+	// El botón que confirma lo que ha pedido el asistente (platform/ops).
+	{[]string{"asistente"}, []string{"gastos"}, "/interno/ops/confirmar"},
 }
 
 func callAllowed(from, to, path string) bool {

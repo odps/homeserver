@@ -65,6 +65,9 @@ jobs:
       # para una Raspberry Pi (amd64 ya lo compilan los tests).
       - run: CGO_ENABLED=0 GOARCH=arm64 go build ./...
       - run: go test -race ./...
+      # Una operación o un campo que desaparece rompe a quien ya usa la versión publicada.
+      - run: bash .github/scripts/api-compatible.sh
+      - run: bash .github/scripts/api-compatible_test.sh
       - run: bash .github/scripts/podar-releases_test.sh
       - run: bash .github/scripts/hay-que-compilar_test.sh
       - run: bash tools/tailscale/vulncheck_test.sh

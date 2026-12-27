@@ -1,0 +1,2621 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gastos",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/gastos/budget.set": {
+      "post": {
+        "operationId": "budget.set",
+        "summary": "Cambiar presupuestos",
+        "description": "Pone el presupuesto al mes de una o varias categorías, solo si la persona lo pide. Cómo van lo dice gastos_resumen",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "budgets": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "category": {
+                          "type": "string",
+                          "description": "nombre o id de la categoría"
+                        },
+                        "budget_cents": {
+                          "type": "integer",
+                          "description": "su presupuesto al mes; 0 lo quita, salvo desde el asistente: eso se hace en la web (en céntimos: 12,50 € son 1250)"
+                        }
+                      },
+                      "required": [
+                        "category",
+                        "budget_cents"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "las categorías que cambian, 60 como mucho; las demás se quedan como están"
+                  }
+                },
+                "required": [
+                  "budgets"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "budgets": [
+                  {
+                    "category": "Comida",
+                    "budget_cents": 35000
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Category"
+                      }
+                    }
+                  },
+                  "required": [
+                    "categories"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/category.create": {
+      "post": {
+        "operationId": "category.create",
+        "summary": "Crear una categoría",
+        "description": "Crea una categoría",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "budget_cents": {
+                    "type": "integer",
+                    "description": "presupuesto al mes; 0, sin presupuesto (en céntimos: 12,50 € son 1250)"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "name": "Mascotas de ejemplo",
+                "budget_cents": 4000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "$ref": "#/components/schemas/Category"
+                    }
+                  },
+                  "required": [
+                    "category"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/category.delete": {
+      "post": {
+        "operationId": "category.delete",
+        "summary": "Borrar una categoría",
+        "description": "Borra una categoría y sus reglas; sus movimientos y suscripciones se quedan sin categoría",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/category.list": {
+      "post": {
+        "operationId": "category.list",
+        "summary": "Ver las categorías",
+        "description": "Las categorías, por orden alfabético, con su presupuesto al mes",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Category"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/category.update": {
+      "post": {
+        "operationId": "category.update",
+        "summary": "Cambiar una categoría",
+        "description": "Cambia el nombre y el presupuesto de una categoría. Va entera: sin presupuesto, se le quita",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "budget_cents": {
+                    "type": "integer",
+                    "description": "presupuesto al mes; 0, sin presupuesto (en céntimos: 12,50 € son 1250)"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "name": "Plantas de ejemplo",
+                "budget_cents": 2500
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "$ref": "#/components/schemas/Category"
+                    }
+                  },
+                  "required": [
+                    "category"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/changes": {
+      "post": {
+        "operationId": "changes",
+        "summary": "Lo que ha cambiado",
+        "description": "Para tener una copia al día: lo que ha cambiado desde `since`, una vez cada fila y como está ahora. Sin `since`, todo. Con `more`, pedir otra vez con `next`. Con `reset`, tirar la copia y empezar sin `since`.",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "string",
+                    "description": "el next de la última respuesta, tal cual; sin él, todo lo que hay"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 500; por defecto 100",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer"
+                          },
+                          "entity": {
+                            "type": "string",
+                            "enum": [
+                              "category",
+                              "rule",
+                              "movement",
+                              "subscription"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "op": {
+                            "type": "string",
+                            "enum": [
+                              "upsert",
+                              "delete"
+                            ]
+                          },
+                          "data": {
+                            "description": "La fila de ahora; solo en un `upsert`.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Category"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Rule"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Movement"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Subscription"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "entity",
+                          "id",
+                          "op"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "description": "para el siguiente since; vacío si hay que empezar de cero"
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "quedan más: pedir otra vez con next"
+                    },
+                    "reset": {
+                      "type": "boolean",
+                      "description": "lo que se tiene no sirve: tirarlo, con sus ETag, y pedir sin since"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "next",
+                    "more",
+                    "reset"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/month.summary": {
+      "post": {
+        "operationId": "month.summary",
+        "summary": "Ver las cuentas de un mes",
+        "description": "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; por categoría, lo gastado, su presupuesto, lo que queda, si se ha pasado y lo del mes anterior; la variación frente al mes anterior; los días que quedan; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "month": {
+                    "type": "string",
+                    "description": "AAAA-MM; vacío, el de hoy"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "month": {
+                      "type": "string"
+                    },
+                    "expenses_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    },
+                    "income_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    },
+                    "balance_cents": {
+                      "type": "integer",
+                      "description": "ingresos menos gastos (en céntimos: 12,50 € son 1250)"
+                    },
+                    "previous": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string"
+                        },
+                        "expenses_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "income_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        }
+                      },
+                      "description": "el mes anterior",
+                      "required": [
+                        "month",
+                        "expenses_cents",
+                        "income_cents"
+                      ]
+                    },
+                    "expenses_change_pct": {
+                      "type": [
+                        "null",
+                        "number"
+                      ],
+                      "description": "los gastos frente al mes anterior"
+                    },
+                    "budget_cents": {
+                      "type": "integer",
+                      "description": "la suma de los presupuestos; 0, no hay (en céntimos: 12,50 € son 1250)"
+                    },
+                    "budget_spent_cents": {
+                      "type": "integer",
+                      "description": "lo gastado en las categorías que tienen presupuesto (en céntimos: 12,50 € son 1250)"
+                    },
+                    "budget_left_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    },
+                    "days_left": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ],
+                      "description": "días que quedan del mes; solo en el de hoy"
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "category_id": {
+                            "type": "string"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "movements": {
+                            "type": "integer"
+                          },
+                          "spent_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          },
+                          "income_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          },
+                          "prev_spent_cents": {
+                            "type": "integer",
+                            "description": "lo gastado el mes anterior (en céntimos: 12,50 € son 1250)"
+                          },
+                          "budget_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          },
+                          "left_cents": {
+                            "type": [
+                              "null",
+                              "integer"
+                            ],
+                            "description": "lo que queda del presupuesto; negativo, lo que se ha pasado (en céntimos: 12,50 € son 1250)"
+                          },
+                          "used_pct": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "over": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "category",
+                          "movements",
+                          "spent_cents",
+                          "prev_spent_cents"
+                        ]
+                      },
+                      "description": "de la que más se ha gastado a la que menos"
+                    },
+                    "months": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "month": {
+                            "type": "string"
+                          },
+                          "expenses_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          },
+                          "income_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          }
+                        },
+                        "required": [
+                          "month",
+                          "expenses_cents",
+                          "income_cents"
+                        ]
+                      },
+                      "description": "los últimos 6 meses, del más antiguo a este"
+                    },
+                    "subscriptions_month_cents": {
+                      "type": "integer",
+                      "description": "lo que cuestan las suscripciones al mes, de media (en céntimos: 12,50 € son 1250)"
+                    }
+                  },
+                  "required": [
+                    "month",
+                    "expenses_cents",
+                    "income_cents",
+                    "balance_cents",
+                    "previous",
+                    "budget_cents",
+                    "budget_spent_cents",
+                    "budget_left_cents",
+                    "categories",
+                    "months",
+                    "subscriptions_month_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/movement.create": {
+      "post": {
+        "operationId": "movement.create",
+        "summary": "Apuntar un movimiento",
+        "description": "Apunta un gasto o un ingreso de la persona: importe, concepto y, si los dice, fecha, categoría, cuenta o nota. La categoría, si no la dice, la eligen sus reglas por el concepto. Devuelve lo apuntado y cómo va el presupuesto de esa categoría este mes. Solo anota: no mueve dinero",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "concept": {
+                    "type": "string",
+                    "description": "qué es: «gasolina», «Mercadona», «cena con amigos», «nómina»"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "el importe, siempre positivo (en céntimos: 12,50 € son 1250)"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "expense (gasto, por defecto) o income (ingreso)"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD; si no se dice, hoy"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "nombre o id de una categoría suya, solo si la dice; vacía: la eligen sus reglas por el concepto"
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "cuenta o medio de pago, si lo dice (tarjeta, efectivo…)"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "concept",
+                  "amount_cents"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "concept": "Café de ejemplo",
+                "amount_cents": 120,
+                "kind": "expense",
+                "day": "2026-01-15",
+                "category": "Ocio",
+                "account": "Tarjeta",
+                "note": "con tostada"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "movement": {
+                      "$ref": "#/components/schemas/Movement"
+                    },
+                    "budget": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "category": {
+                          "type": "string"
+                        },
+                        "spent_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "budget_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "left_cents": {
+                          "type": "integer",
+                          "description": "lo que queda; negativo, lo que se ha pasado (en céntimos: 12,50 € son 1250)"
+                        },
+                        "used_pct": {
+                          "type": "number"
+                        },
+                        "over": {
+                          "type": "boolean"
+                        }
+                      },
+                      "description": "cómo va el presupuesto de su categoría, si es un gasto de este mes y lo tiene",
+                      "required": [
+                        "category",
+                        "spent_cents",
+                        "budget_cents",
+                        "left_cents",
+                        "used_pct",
+                        "over"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "movement"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/movement.delete": {
+      "post": {
+        "operationId": "movement.delete",
+        "summary": "Borrar un movimiento",
+        "description": "Borra un movimiento por su id, que da gastos_lista. No se puede deshacer",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/movement.list": {
+      "post": {
+        "operationId": "movement.list",
+        "summary": "Ver los movimientos de un mes",
+        "description": "Los gastos e ingresos apuntados de un mes (por defecto, este), del más reciente al más antiguo, con su id, fecha, importe, concepto y categoría; se pueden filtrar por categoría o por un texto del concepto. También da cuántos son y lo que suman",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  },
+                  "month": {
+                    "type": "string",
+                    "description": "AAAA-MM; vacío, el de hoy"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "solo los de esta categoría: su nombre o su id"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "solo los que tengan esto en el concepto o la nota"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "month": "2026-01"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Movement"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    },
+                    "month": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "cuántos son en todas las páginas"
+                    },
+                    "expenses_cents": {
+                      "type": "integer",
+                      "description": "lo que suman los gastos de todas las páginas (en céntimos: 12,50 € son 1250)"
+                    },
+                    "income_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "month",
+                    "total",
+                    "expenses_cents",
+                    "income_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/movement.update": {
+      "post": {
+        "operationId": "movement.update",
+        "summary": "Cambiar un movimiento",
+        "description": "Cambia un movimiento. Va entero: lo que no se manda, se vacía",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "concept": {
+                    "type": "string"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "el importe, siempre positivo (en céntimos: 12,50 € son 1250)"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "expense (gasto) o income (ingreso)"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "nombre o id; vacía: la eligen sus reglas por el concepto"
+                  },
+                  "account": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "concept",
+                  "amount_cents",
+                  "kind",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "concept": "Café de ejemplo",
+                "amount_cents": 150,
+                "kind": "expense",
+                "day": "2026-01-15"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "movement": {
+                      "$ref": "#/components/schemas/Movement"
+                    }
+                  },
+                  "required": [
+                    "movement"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/rule.create": {
+      "post": {
+        "operationId": "rule.create",
+        "summary": "Crear una regla",
+        "description": "Crea una regla: si el concepto contiene el texto, va a esa categoría. Si encajan varias, gana la más larga",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "lo que tiene que contener el concepto"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "a qué categoría va: su nombre o su id"
+                  },
+                  "apply": {
+                    "type": "boolean",
+                    "description": "aplicarla también a lo ya apuntado en Otros o sin categoría"
+                  }
+                },
+                "required": [
+                  "text",
+                  "category"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "text": "panadería de ejemplo",
+                "category": "Comida"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "$ref": "#/components/schemas/Rule"
+                    },
+                    "changed": {
+                      "type": "integer",
+                      "description": "a cuántos movimientos ya apuntados ha cambiado la categoría"
+                    }
+                  },
+                  "required": [
+                    "rule",
+                    "changed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/rule.delete": {
+      "post": {
+        "operationId": "rule.delete",
+        "summary": "Borrar una regla",
+        "description": "Borra una regla. Lo ya apuntado se queda como está",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/rule.list": {
+      "post": {
+        "operationId": "rule.list",
+        "summary": "Ver las reglas",
+        "description": "Las reglas que eligen la categoría por el concepto, de la más antigua a la más nueva",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Rule"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/subscription.charge": {
+      "post": {
+        "operationId": "subscription.charge",
+        "summary": "Registrar un cobro",
+        "description": "Apunta como gasto el cobro que toca de una suscripción, por su id (de gastos_suscripciones), y pasa al siguiente. Solo si la persona dice que ya se lo han cobrado",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "movement": {
+                      "$ref": "#/components/schemas/Movement"
+                    },
+                    "subscription": {
+                      "$ref": "#/components/schemas/Subscription"
+                    }
+                  },
+                  "required": [
+                    "movement",
+                    "subscription"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/subscription.create": {
+      "post": {
+        "operationId": "subscription.create",
+        "summary": "Apuntar una suscripción",
+        "description": "Añade una suscripción o un cargo que se repite. Avisa por Telegram antes de cada cobro",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Netflix, gimnasio, seguro del coche…"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "de cada cobro (en céntimos: 12,50 € son 1250)"
+                  },
+                  "period": {
+                    "type": "string",
+                    "description": "weekly, monthly, every_2_months, quarterly, every_6_months o yearly"
+                  },
+                  "next": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD del próximo cobro; si no lo sabe, pregúntalo"
+                  },
+                  "notice_days": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "días antes del cobro para avisar por Telegram: 0, el mismo día; -1, sin aviso; si no se dice, 3"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "nombre o id; vacía, Suscripciones"
+                  },
+                  "account": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "amount_cents",
+                  "period",
+                  "next"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "name": "Plataforma de ejemplo",
+                "amount_cents": 1299,
+                "period": "monthly",
+                "next": "2026-01-20",
+                "notice_days": 2,
+                "category": "Ocio",
+                "account": "Tarjeta",
+                "note": "la familiar"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "$ref": "#/components/schemas/Subscription"
+                    }
+                  },
+                  "required": [
+                    "subscription"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/subscription.delete": {
+      "post": {
+        "operationId": "subscription.delete",
+        "summary": "Borrar una suscripción",
+        "description": "Borra una suscripción por su id, que da gastos_suscripciones. Los cobros ya apuntados se quedan. No se puede deshacer",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/subscription.list": {
+      "post": {
+        "operationId": "subscription.list",
+        "summary": "Ver las suscripciones",
+        "description": "Las suscripciones y cargos que se repiten (Netflix, gimnasio, seguros…), por la fecha del próximo cobro: importe, cada cuánto, si hay alguno sin registrar, y lo que cuestan en total al mes y al año",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Subscription"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    },
+                    "month_cents": {
+                      "type": "integer",
+                      "description": "lo que cuestan todas al mes, de media (en céntimos: 12,50 € son 1250)"
+                    },
+                    "year_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "month_cents",
+                    "year_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/gastos/subscription.update": {
+      "post": {
+        "operationId": "subscription.update",
+        "summary": "Cambiar una suscripción",
+        "description": "Cambia una suscripción. Va entera: lo que no se manda, se vacía",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "de cada cobro (en céntimos: 12,50 € son 1250)"
+                  },
+                  "period": {
+                    "type": "string",
+                    "description": "weekly, monthly, every_2_months, quarterly, every_6_months o yearly"
+                  },
+                  "next": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD del próximo cobro"
+                  },
+                  "notice_days": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "días antes del cobro para avisar por Telegram: 0, el mismo día; -1 o nada, sin aviso"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "nombre o id; vacía, Suscripciones"
+                  },
+                  "account": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "amount_cents",
+                  "period",
+                  "next"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "name": "Plataforma de ejemplo",
+                "amount_cents": 1499,
+                "period": "monthly",
+                "next": "2026-01-20"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "$ref": "#/components/schemas/Subscription"
+                    }
+                  },
+                  "required": [
+                    "subscription"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Category": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "la de serie que es; falta en las suyas"
+          },
+          "budget_cents": {
+            "type": "integer",
+            "description": "presupuesto al mes; 0, sin presupuesto (en céntimos: 12,50 € son 1250)"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "name",
+          "budget_cents"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Movement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "day": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "expense (gasto) o income (ingreso)"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "siempre positivo (en céntimos: 12,50 € son 1250)"
+          },
+          "concept": {
+            "type": "string"
+          },
+          "category_id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "description": "su nombre; falta si no tiene, y siempre en changes"
+          },
+          "account": {
+            "type": "string",
+            "description": "cuenta o medio de pago"
+          },
+          "note": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "description": "quién lo apuntó: person, assistant o subscription (el cobro de una suscripción)"
+          },
+          "subscription_id": {
+            "type": "string",
+            "description": "la suscripción de la que salió, que puede estar ya borrada"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "day",
+          "kind",
+          "amount_cents",
+          "concept",
+          "origin"
+        ]
+      },
+      "Rule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "category_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "text",
+          "category_id"
+        ]
+      },
+      "Subscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "de cada cobro (en céntimos: 12,50 € son 1250)"
+          },
+          "period": {
+            "type": "string",
+            "description": "weekly, monthly, every_2_months, quarterly, every_6_months o yearly"
+          },
+          "next": {
+            "type": "string",
+            "description": "el próximo cobro"
+          },
+          "notice_days": {
+            "type": "integer",
+            "description": "días antes del cobro en que avisa; -1, sin aviso"
+          },
+          "category_id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "description": "su nombre; falta si no tiene, y siempre en changes"
+          },
+          "account": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "month_cents": {
+            "type": "integer",
+            "description": "lo que cuesta al mes, de media (en céntimos: 12,50 € son 1250)"
+          },
+          "unregistered": {
+            "type": "boolean",
+            "description": "el cobro ya ha pasado y no se ha registrado; depende del día, así que no va en changes"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "name",
+          "amount_cents",
+          "period",
+          "next",
+          "notice_days",
+          "month_cents"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

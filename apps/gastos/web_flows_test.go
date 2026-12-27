@@ -37,7 +37,7 @@ func TestWebFlows(t *testing.T) {
 		t.Fatalf("apuntar: %d %q", code, loc)
 	}
 	movs, _ := e.svc.store.movements(ctx, "ana", time.Time{}, time.Time{})
-	if len(movs) != 1 || movs[0].Amount != 1234.5 || idStr(movs[0].CatID) != comida || movs[0].Origin != originWeb || movs[0].Account != "Tarjeta" {
+	if len(movs) != 1 || movs[0].Cents != 123450 || idStr(movs[0].CatID) != comida || movs[0].Origin != originWeb || movs[0].Account != "Tarjeta" {
 		t.Fatalf("guardado: %+v", movs)
 	}
 	id := idStr(movs[0].ID)
@@ -69,7 +69,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Categorías, presupuestos y reglas.
-	if code, loc, _ = e.post("/categorias/nueva", "ana", url.Values{"nombre": {"Mascotas"}, "presupuesto": {"40"}}); code != http.StatusSeeOther {
+	if code, _, _ := e.post("/categorias/nueva", "ana", url.Values{"nombre": {"Mascotas"}, "presupuesto": {"40"}}); code != http.StatusSeeOther {
 		t.Fatalf("nueva categoría: %d", code)
 	}
 	if code, _, body := e.post("/categorias/nueva", "ana", url.Values{"nombre": {"COMIDA"}}); code != 200 || !strings.Contains(body, "Ya tienes una categoría") {
@@ -80,7 +80,7 @@ func TestWebFlows(t *testing.T) {
 	if code, loc, _ = e.post("/categorias/presupuestos", "ana", url.Values{"p" + comida: {"300"}, "p" + idStr(pets.ID): {""}}); loc != "/categorias?ok=presupuestos" {
 		t.Fatalf("presupuestos: %d %q", code, loc)
 	}
-	if c, _ = e.svc.loadCats(ctx, "ana"); c.byKey["comida"].Budget != 300 || c.byID[pets.ID].Budget != 0 {
+	if c, _ = e.svc.loadCats(ctx, "ana"); c.byKey["comida"].Budget != 30000 || c.byID[pets.ID].Budget != 0 {
 		t.Fatal("no guarda los presupuestos")
 	}
 	if code, _, body := e.post("/categorias/presupuestos", "ana", url.Values{"p" + comida: {"mucho"}}); code != 200 || !strings.Contains(body, "no es un número") {

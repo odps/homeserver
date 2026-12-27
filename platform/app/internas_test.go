@@ -90,8 +90,13 @@ func TestSignTo(t *testing.T) {
 
 // La lista de llamadas y el código dicen lo mismo: cada ruta /interno/ que atiende una
 // app está en la lista, y al revés, y ninguna app firma para otra a la que no puede llamar.
+//
+// La de confirmar (ops.ConfirmPath) la atiende el motor en cada app con operaciones, y no
+// hace falta que esté: que se pueda borrar desde el chat lo decide una persona, app a app.
 func TestInternalCallsMatchApps(t *testing.T) {
+	const confirm = "/interno/ops/confirmar"
 	served := map[string]bool{} // «app ruta»
+	usesOps := regexp.MustCompile(`\bops\.New\(`)
 	serves := regexp.MustCompile(`"POST (/interno/[^"]+)"`)
 	signs := regexp.MustCompile(`\.SignTo\("([a-z0-9_]+)"\)`)
 	files, _ := filepath.Glob("../../apps/*/*.go")
@@ -107,6 +112,9 @@ func TestInternalCallsMatchApps(t *testing.T) {
 		app := filepath.Base(filepath.Dir(f))
 		for _, m := range serves.FindAllSubmatch(b, -1) {
 			served[app+" "+string(m[1])] = true
+		}
+		if usesOps.Match(b) {
+			served[app+" "+confirm] = true
 		}
 		for _, m := range signs.FindAllSubmatch(b, -1) {
 			calls++
@@ -130,7 +138,7 @@ func TestInternalCallsMatchApps(t *testing.T) {
 		}
 	}
 	for s := range served {
-		if !listed[s] {
+		if !listed[s] && !strings.HasSuffix(s, " "+confirm) {
 			t.Errorf("%s no está en la lista: nadie puede llamarla", s)
 		}
 	}

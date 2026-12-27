@@ -75,7 +75,7 @@ func TestDates(t *testing.T) {
 			t.Errorf("%s: %s + %d meses = %s, quiero %s", c.describe, c.from, c.n, got, c.want)
 		}
 	}
-	sub := subData{Period: "semanal", Amount: 10}
+	sub := subData{Period: "semanal", Cents: 1000}
 	if got := sub.after(day("2026-11-09")); !got.Equal(day("2026-11-16")) {
 		t.Fatalf("semanal: %v", got)
 	}
@@ -84,12 +84,12 @@ func TestDates(t *testing.T) {
 		amount float64
 		month  float64
 	}{{"semanal", 7, 30.44}, {"mensual", 12.99, 12.99}, {"bimestral", 30, 15}, {"trimestral", 30, 10}, {"semestral", 60, 10}, {"anual", 120, 10}} {
-		if got := (subData{Period: c.period, Amount: c.amount}).Monthly(); !near(got, c.month) {
+		if got := (subData{Period: c.period, Cents: cents(c.amount)}).Monthly(); !near(got/100, c.month) {
 			t.Errorf("%s de %v: %v al mes", c.period, c.amount, got)
 		}
 	}
-	mo, yr := subsCost([]subscription{{subData: subData{Period: "mensual", Amount: 12.99}}, {subData: subData{Period: "anual", Amount: 120}}})
-	if !near(mo, 22.99) || !near(yr, 275.88) {
+	mo, yr := subsCost([]subscription{{subData: subData{Period: "mensual", Cents: 1299}}, {subData: subData{Period: "anual", Cents: 12000}}})
+	if !near(mo, 2299) || !near(yr, 27588) {
 		t.Fatalf("coste: %v %v", mo, yr)
 	}
 	today := day("2026-11-09") // lunes
@@ -101,10 +101,10 @@ func TestDates(t *testing.T) {
 }
 
 func TestSummarize(t *testing.T) {
-	c := newCats([]category{{ID: 1, catData: catData{Name: "Comida", Key: "comida", Budget: 100}}, {ID: 2, catData: catData{Name: "Ocio"}},
-		{ID: 3, catData: catData{Name: "Ropa", Budget: 50}}, {ID: 4, catData: catData{Name: "Ingresos", Key: keyIncome}}})
+	c := newCats([]category{{ID: 1, catData: catData{Name: "Comida", Key: "comida", Budget: 10000}}, {ID: 2, catData: catData{Name: "Ocio"}},
+		{ID: 3, catData: catData{Name: "Ropa", Budget: 5000}}, {ID: 4, catData: catData{Name: "Ingresos", Key: keyIncome}}})
 	mov := func(d string, kind string, amount float64, cat int64) movement {
-		return movement{Day: day(d), CatID: cat, movData: movData{Kind: kind, Amount: amount, Concept: "x"}}
+		return movement{Day: day(d), CatID: cat, movData: movData{Kind: kind, Cents: cents(amount), Concept: "x"}}
 	}
 	movs := []movement{
 		mov("2026-11-02", kindExpense, 60, 1), mov("2026-11-05", kindExpense, 50.5, 1), mov("2026-11-06", kindExpense, 20, 2),
@@ -113,14 +113,14 @@ func TestSummarize(t *testing.T) {
 		mov("2026-06-30", kindExpense, 10, 2), mov("2026-05-31", kindExpense, 999, 2), // fuera de los 6 meses
 	}
 	sum := summarize(c, movs, day("2026-11-01"))
-	if !near(sum.Expenses, 135.5) || !near(sum.Income, 1500) || !near(sum.Balance, 1364.5) || !near(sum.PrevExpenses, 120) || !near(sum.PrevIncome, 1400) {
+	if sum.Expenses != 13550 || sum.Income != 150000 || sum.Balance != 136450 || sum.PrevExpenses != 12000 || sum.PrevIncome != 140000 {
 		t.Fatalf("totales: %+v", sum)
 	}
-	if !near(sum.Budget, 150) || !near(sum.BudgetSpent, 110.5) || len(sum.Movs) != 5 {
+	if sum.Budget != 15000 || sum.BudgetSpent != 11050 || len(sum.Movs) != 5 {
 		t.Fatalf("presupuesto: %v %v %d", sum.Budget, sum.BudgetSpent, len(sum.Movs))
 	}
 	first := sum.ByCat[0]
-	if first.Name != "Comida" || !near(first.Spent, 110.5) || !first.Over() || !near(first.Prev, 80) || first.Count != 2 {
+	if first.Name != "Comida" || first.Spent != 11050 || !first.Over() || first.Prev != 8000 || first.Count != 2 {
 		t.Fatalf("comida: %+v", first)
 	}
 	var ropa, sin catSpend
@@ -132,16 +132,16 @@ func TestSummarize(t *testing.T) {
 			sin = cs
 		}
 	}
-	if ropa.Budget != 50 || ropa.Spent != 0 || ropa.Over() || !near(sin.Spent, 5) {
+	if ropa.Budget != 5000 || ropa.Spent != 0 || ropa.Over() || sin.Spent != 500 {
 		t.Fatalf("ropa %+v, sin categoría %+v", ropa, sin)
 	}
-	if len(sum.History) != 6 || !sum.History[0].Month.Equal(day("2026-06-01")) || !near(sum.History[0].Expenses, 10) ||
-		!near(sum.History[4].Expenses, 120) || !near(sum.History[5].Income, 1500) {
+	if len(sum.History) != 6 || !sum.History[0].Month.Equal(day("2026-06-01")) || sum.History[0].Expenses != 1000 ||
+		sum.History[4].Expenses != 12000 || sum.History[5].Income != 150000 {
 		t.Fatalf("últimos meses: %+v", sum.History)
 	}
 
 	for _, c := range []struct {
-		spent, budget, max float64
+		spent, budget, max int64
 		want               meter
 	}{
 		{50, 100, 0, meter{W: 50}},

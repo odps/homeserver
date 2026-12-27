@@ -7,17 +7,17 @@
 
 {{if .Subs}}
 <section class="stats" aria-label="Lo que cuestan">
-  <div class="stat main"><span class="stat-label">Al mes, unos</span><span class="stat-value tnum">{{euros .Month}}</span></div>
-  <div class="stat"><span class="stat-label">Al año, unos</span><span class="stat-value tnum">{{euros .Year}}</span></div>
+  <div class="stat main"><span class="stat-label">Al mes, unos</span><span class="stat-value tnum">{{mean .Month}}</span></div>
+  <div class="stat"><span class="stat-label">Al año, unos</span><span class="stat-value tnum">{{mean .Year}}</span></div>
 </section>
 <ul class="rows subs">
   {{range .Subs}}
   <li class="row{{if .Late}} late{{end}}">
     <a class="row-link" href="{{$.Base}}/suscripcion/{{.ID}}">
       <span class="row-main"><span class="row-title">{{.Name}}</span> <span class="muted">{{.Every}}</span></span>
-      <span class="row-side tnum">{{euros .Amount}}</span>
+      <span class="row-side tnum">{{euros .Cents}}</span>
       <span class="row-meta">{{if .Late}}<span class="chip warn">Sin registrar</span> era el {{.Short}} ({{.When}}){{else}}Próximo: {{.Short}} · <strong>{{.When}}</strong>{{end}} · {{.Cat}}{{with .Account}} · {{.}}{{end}} · {{.Ahead}}</span>
-      <span class="row-side2 tnum muted">{{euros .Monthly}}/mes</span>
+      <span class="row-side2 tnum muted">{{mean .Monthly}}/mes</span>
     </a>
     <form class="row-actions" method="post" action="{{$.Base}}/suscripcion/{{.ID}}/cobro">
       <button class="btn small{{if or .Late .Due}} primary{{end}}" aria-label="Registrar cobro de {{.Name}}">Registrar cobro</button>

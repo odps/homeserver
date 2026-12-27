@@ -5,16 +5,18 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/textx"
 )
 
@@ -23,13 +25,14 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	known   sync.Map // cuentas ya dadas de alta en esta ejecución
+	known   *sync.Map     // cuentas ya dadas de alta en esta ejecución; nil dentro de una operación
+	reg     *ops.Registry // para lo que escriben las tareas; lo pone newOps
 	tasks   *jobs.Loop
 	charges *jobs.Job // la de los avisos de los cobros que llegan
 }
 
 func newService(env *app.Env, now func() time.Time) *service {
-	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now}
+	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now, known: &sync.Map{}}
 	s.charges = &jobs.Job{Name: "avisos de cobros", Do: s.chargeNotices, From: 9 * time.Hour} // no de madrugada
 	s.tasks = jobs.New(env.Log, now, &jobs.Job{Name: "presupuestos y lo antiguo", Do: s.daily}, s.charges)
 	return s
@@ -37,8 +40,20 @@ func newService(env *app.Env, now func() time.Time) *service {
 
 func (s *service) today() time.Time { return fmtes.Day(s.now()) }
 
-// ready da de alta la cuenta (con lo de serie) la primera vez que se usa.
+// in es el servicio dentro de una transacción: todo lo que lee y escribe va por ella, y es
+// siempre la hora en que empezó.
+func (s *service) in(tx pgx.Tx, now time.Time) *service {
+	c := *s
+	c.store.db, c.now, c.known = tx, func() time.Time { return now }, nil
+	return &c
+}
+
+// ready da de alta la cuenta (con lo de serie) la primera vez que se usa. Dentro de una
+// operación no hace falta: el motor lo llama antes.
 func (s *service) ready(ctx context.Context, owner string) error {
+	if s.known == nil {
+		return nil
+	}
 	if _, ok := s.known.Load(owner); ok {
 		return nil
 	}
@@ -162,17 +177,23 @@ func (s *service) loadCats(ctx context.Context, owner string) (cats, error) {
 	return newCats(list), err
 }
 
-func checkBudget(v float64) error {
-	if v < 0 || math.IsNaN(v) || v > 1e8 {
-		return app.Bad("El presupuesto no es válido.")
+func checkBudget(v int64) error {
+	if v < 0 || v > maxAmount {
+		return ops.Invalid("budget_cents", "El presupuesto no es válido.")
 	}
 	return nil
 }
 
-func (s *service) addCategory(ctx context.Context, owner, name string, budget float64) (int64, error) {
+// Lo que dicen dos sitios cada uno.
+var (
+	errNoName = ops.Invalid("name", "Ponle un nombre a la categoría.")
+	errNoCat  = ops.Invalid("category", "Elige una categoría de la lista.")
+)
+
+func (s *service) addCategory(ctx context.Context, owner, name string, budget int64) (int64, error) {
 	name = textx.Line(name, 40)
 	if plain(name) == "" {
-		return 0, app.Bad("Ponle un nombre a la categoría.")
+		return 0, errNoName
 	}
 	if err := checkBudget(budget); err != nil {
 		return 0, err
@@ -180,7 +201,7 @@ func (s *service) addCategory(ctx context.Context, owner, name string, budget fl
 	if err := s.ready(ctx, owner); err != nil {
 		return 0, err
 	}
-	id, err := s.store.addCategory(ctx, owner, catData{Name: name, Budget: round2(budget)})
+	id, err := s.store.addCategory(ctx, owner, catData{Name: name, Budget: budget})
 	if err == nil && budget > 0 {
 		s.checkBudgets(ctx, owner)
 	}
@@ -189,7 +210,7 @@ func (s *service) addCategory(ctx context.Context, owner, name string, budget fl
 
 // updateCategory cambia el nombre y el presupuesto. Si cambia el
 // presupuesto, puede volver a avisar este mes.
-func (s *service) updateCategory(ctx context.Context, owner string, id int64, name string, budget float64) error {
+func (s *service) updateCategory(ctx context.Context, owner string, id int64, name string, budget int64) error {
 	c, err := s.loadCats(ctx, owner)
 	if err != nil {
 		return err
@@ -200,13 +221,13 @@ func (s *service) updateCategory(ctx context.Context, owner string, id int64, na
 	}
 	name = textx.Line(name, 40)
 	if plain(name) == "" {
-		return app.Bad("Ponle un nombre a la categoría.")
+		return errNoName
 	}
 	if err := checkBudget(budget); err != nil {
 		return err
 	}
 	x.Name = name
-	if budget = round2(budget); budget != x.Budget {
+	if budget != x.Budget {
 		x.Budget, x.Warned = budget, ""
 	}
 	if err := s.store.updateCategory(ctx, owner, x); err != nil {
@@ -217,7 +238,7 @@ func (s *service) updateCategory(ctx context.Context, owner string, id int64, na
 }
 
 // setBudgets guarda de una vez los presupuestos de varias categorías.
-func (s *service) setBudgets(ctx context.Context, owner string, budgets map[int64]float64) error {
+func (s *service) setBudgets(ctx context.Context, owner string, budgets map[int64]int64) error {
 	c, err := s.loadCats(ctx, owner)
 	if err != nil {
 		return err
@@ -226,11 +247,13 @@ func (s *service) setBudgets(ctx context.Context, owner string, budgets map[int6
 		if err := checkBudget(v); err != nil {
 			return err
 		}
-		x, ok := c.byID[id]
-		if !ok {
+		if _, ok := c.byID[id]; !ok {
 			return app.ErrNotFound
 		}
-		if v = round2(v); v == x.Budget {
+	}
+	for _, x := range c.list {
+		v, ok := budgets[x.ID]
+		if !ok || v == x.Budget {
 			continue
 		}
 		x.Budget, x.Warned = v, ""
@@ -243,38 +266,35 @@ func (s *service) setBudgets(ctx context.Context, owner string, budgets map[int6
 }
 
 // addRule guarda una regla y, si se pide, la aplica a lo ya apuntado que
-// esté en Otros, en Ingresos o sin categoría. Devuelve cuántos ha cambiado.
-func (s *service) addRule(ctx context.Context, owner, text string, catID int64, apply bool) (int, error) {
+// esté en Otros, en Ingresos o sin categoría. Devuelve su id y cuántos ha cambiado.
+func (s *service) addRule(ctx context.Context, owner, text string, catID int64, apply bool) (id int64, changed int, err error) {
 	text = textx.Line(text, 60)
 	if plain(text) == "" {
-		return 0, app.Bad("Escribe qué tiene que contener el concepto.")
+		return 0, 0, ops.Invalid("text", "Escribe qué tiene que contener el concepto.")
 	}
 	c, err := s.loadCats(ctx, owner)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if _, ok := c.byID[catID]; !ok {
-		return 0, app.Bad("Elige una categoría de la lista.")
+		return 0, 0, errNoCat
 	}
 	rules, err := s.store.rules(ctx, owner)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	key := plain(text)
 	for _, r := range rules {
 		if plain(r.Text) == key {
-			return 0, app.Bad("Ya hay una regla con ese texto (para " + c.name(r.CatID) + ").")
+			return 0, 0, ops.Invalid("text", "Ya hay una regla con ese texto (para "+c.name(r.CatID)+").")
 		}
 	}
-	if _, err := s.store.addRule(ctx, owner, rule{CatID: catID, ruleData: ruleData{Text: text}}); err != nil {
-		return 0, err
-	}
-	if !apply {
-		return 0, nil
+	if id, err = s.store.addRule(ctx, owner, rule{CatID: catID, ruleData: ruleData{Text: text}}); err != nil || !apply {
+		return id, 0, err
 	}
 	all, err := s.store.movements(ctx, owner, time.Time{}, time.Time{})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	loose := map[int64]bool{0: true, c.byKey[keyOther].ID: true, c.byKey[keyIncome].ID: true}
 	var ids []int64
@@ -284,12 +304,12 @@ func (s *service) addRule(ctx context.Context, owner, text string, catID int64, 
 		}
 	}
 	if err := s.store.setCategory(ctx, owner, ids, catID); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if len(ids) > 0 {
 		s.checkBudgets(ctx, owner)
 	}
-	return len(ids), nil
+	return id, len(ids), nil
 }
 
 // ---- Movimientos ----
@@ -298,7 +318,8 @@ func (s *service) addRule(ctx context.Context, owner, text string, catID int64, 
 type movInput struct {
 	Kind    string
 	Day     time.Time
-	Amount  float64
+	Until   time.Time // el último día que vale; cero, hoy
+	Cents   int64
 	Concept string
 	CatID   int64 // 0: la decide una regla
 	Account string
@@ -313,30 +334,32 @@ func (s *service) buildMov(c cats, rules []rule, in movInput) (movement, error) 
 	if m.Kind == "" {
 		m.Kind = kindExpense
 	}
-	today := s.today()
+	until := in.Until
+	if until.IsZero() {
+		until = s.today()
+	}
 	switch {
 	case m.Kind != kindExpense && m.Kind != kindIncome:
-		return m, app.Bad("El tipo es gasto o ingreso.")
+		return m, ops.Invalid("kind", "El tipo es gasto o ingreso.")
 	case m.Day.IsZero():
-		return m, app.Bad("Falta la fecha.")
-	case m.Day.After(today):
-		return m, app.Bad("La fecha no puede ser futura.")
+		return m, ops.Invalid("day", "Falta la fecha.")
+	case m.Day.After(until):
+		return m, ops.Invalid("day", "La fecha no puede ser futura.")
 	case m.Day.Year() < 2000:
-		return m, app.Bad("Esa fecha es demasiado antigua.")
-	case math.IsNaN(in.Amount) || in.Amount <= 0:
-		return m, app.Bad("Falta el importe.")
-	case in.Amount > 1e8:
-		return m, app.Bad("Ese importe es demasiado grande.")
+		return m, ops.Invalid("day", "Esa fecha es demasiado antigua.")
+	case in.Cents < 0:
+		return m, ops.Invalid("amount_cents", "El importe va en positivo: si es un gasto o un ingreso lo dice el tipo.")
+	case in.Cents == 0:
+		return m, ops.Invalid("amount_cents", "Falta el importe.")
+	case in.Cents > maxAmount:
+		return m, ops.Invalid("amount_cents", "Ese importe es demasiado grande.")
 	case m.Concept == "":
-		return m, app.Bad("Falta el concepto.")
+		return m, ops.Invalid("concept", "Falta el concepto.")
 	}
-	m.Amount = round2(in.Amount)
-	if m.Amount <= 0 {
-		return m, app.Bad("Falta el importe.")
-	}
+	m.Cents = in.Cents
 	if m.CatID != 0 {
 		if _, ok := c.byID[m.CatID]; !ok {
-			return m, app.Bad("Elige una categoría de la lista.")
+			return m, errNoCat
 		}
 	} else if m.CatID = classify(rules, m.Concept); m.CatID == 0 {
 		m.CatID = c.fallback(m.Kind)
@@ -384,7 +407,7 @@ func (s *service) updateMovement(ctx context.Context, owner string, id int64, in
 	if err != nil {
 		return m, err
 	}
-	m.ID, m.SubID = id, old.SubID
+	m.ID, m.SubID, m.SubUID = id, old.SubID, old.SubUID
 	if err := s.store.updateMovement(ctx, owner, m); err != nil {
 		return m, err
 	}
@@ -396,7 +419,7 @@ func (s *service) updateMovement(ctx context.Context, owner string, id int64, in
 
 type subInput struct {
 	Name    string
-	Amount  float64
+	Cents   int64
 	Period  string
 	Next    time.Time
 	Notice  int // días de antelación; -1 sin aviso
@@ -411,26 +434,26 @@ func (s *service) buildSub(c cats, in subInput) (subscription, error) {
 	_, valid := periodOf(x.Period)
 	switch {
 	case x.Name == "":
-		return x, app.Bad("Ponle un nombre (Netflix, el gimnasio, el seguro del coche…).")
-	case math.IsNaN(in.Amount) || in.Amount <= 0:
-		return x, app.Bad("Falta el importe de cada cobro.")
-	case in.Amount > 1e7:
-		return x, app.Bad("Ese importe es demasiado grande.")
+		return x, ops.Invalid("name", "Ponle un nombre (Netflix, el gimnasio, el seguro del coche…).")
+	case in.Cents <= 0:
+		return x, ops.Invalid("amount_cents", "Falta el importe de cada cobro.")
+	case in.Cents > maxSubAmount:
+		return x, ops.Invalid("amount_cents", "Ese importe es demasiado grande.")
 	case !valid:
-		return x, app.Bad("Elige cada cuánto se cobra.")
+		return x, ops.Invalid("period", "Elige cada cuánto se cobra.")
 	case x.Next.IsZero():
-		return x, app.Bad("Falta la fecha del próximo cobro.")
+		return x, ops.Invalid("next", "Falta la fecha del próximo cobro.")
 	case x.Next.Year() < 2000 || x.Next.After(s.today().AddDate(3, 0, 0)):
-		return x, app.Bad("La fecha del próximo cobro no es válida.")
+		return x, ops.Invalid("next", "La fecha del próximo cobro no es válida.")
 	case x.Notice < -1 || x.Notice > 60:
-		return x, app.Bad("El aviso va de 0 a 60 días antes.")
+		return x, ops.Invalid("notice_days", "El aviso va de 0 a 60 días antes.")
 	}
-	x.Amount = round2(in.Amount)
+	x.Cents = in.Cents
 	x.Anchor = x.Next.Day()
 	if x.CatID == 0 {
 		x.CatID = c.byKey[keySubs].ID
 	} else if _, ok := c.byID[x.CatID]; !ok {
-		return x, app.Bad("Elige una categoría de la lista.")
+		return x, errNoCat
 	}
 	return x, nil
 }
@@ -485,16 +508,7 @@ func (s *service) chargeSub(ctx context.Context, owner string, id int64) (moveme
 	if err != nil {
 		return movement{}, x, err
 	}
-	day := x.Next
-	if today := s.today(); day.After(today) {
-		day = today
-	}
-	m := movement{Day: day, CatID: x.CatID, movData: movData{Kind: kindExpense, Amount: x.Amount, Concept: x.Name, Account: x.Account,
-		Origin: originSub, SubID: x.ID}}
-	if _, ok := c.byID[m.CatID]; !ok {
-		m.CatID = c.fallback(kindExpense)
-	}
-	x.Next, x.Notified = x.after(x.Next), time.Time{}
+	m, x := s.chargeOf(c, x)
 	if m.ID, err = s.store.charge(ctx, owner, x, m); err != nil {
 		return m, x, err
 	}
@@ -503,7 +517,23 @@ func (s *service) chargeSub(ctx context.Context, owner string, id int64) (moveme
 	return m, x, nil
 }
 
-// subsCost es lo que cuestan al mes y al año todas las suscripciones.
+// chargeOf es el gasto de un cobro y cómo queda la suscripción.
+func (s *service) chargeOf(c cats, x subscription) (movement, subscription) {
+	day := x.Next
+	if today := s.today(); day.After(today) {
+		day = today
+	}
+	m := movement{Day: day, CatID: x.CatID, movData: movData{Kind: kindExpense, Cents: x.Cents, Concept: x.Name, Account: x.Account,
+		Origin: originSub, SubID: x.ID, SubUID: x.UID}}
+	if _, ok := c.byID[m.CatID]; !ok {
+		m.CatID = c.fallback(kindExpense)
+	}
+	x.Next, x.Notified = x.after(x.Next), time.Time{}
+	return m, x
+}
+
+// subsCost es lo que cuestan al mes y al año todas las suscripciones, en céntimos sin
+// redondear: se redondea al enseñarlo.
 func subsCost(list []subscription) (month, year float64) {
 	for _, x := range list {
 		month += x.Monthly()
@@ -517,38 +547,40 @@ func subsCost(list []subscription) (month, year float64) {
 type catSpend struct {
 	ID     int64
 	Name   string
-	Spent  float64 // gastos
-	Income float64 // ingresos
-	Budget float64
-	Prev   float64 // gastos del mes anterior
+	Spent  int64 // gastos
+	Income int64 // ingresos
+	Budget int64
+	Prev   int64 // gastos del mes anterior
 	Count  int
 }
 
 // Over dice si se ha pasado del presupuesto.
-func (c catSpend) Over() bool { return c.Budget > 0 && c.Spent > c.Budget+0.005 }
+func (c catSpend) Over() bool { return c.Budget > 0 && c.Spent > c.Budget }
 
-func (c catSpend) Left() float64     { return c.Budget - c.Spent } // negativo, lo que se ha pasado
-func (c catSpend) Used() float64     { return c.Spent / c.Budget * 100 }
-func (c catSpend) Diff() float64     { return c.Spent - c.Prev }
-func (c catSpend) DiffPct() float64  { return c.Diff() / c.Prev * 100 }
-func (c catSpend) DiffClass() string { return spendClass(c.Diff(), 0.005) }
+func (c catSpend) Left() int64       { return c.Budget - c.Spent } // negativo, lo que se ha pasado
+func (c catSpend) Used() float64     { return percent(c.Spent, c.Budget) }
+func (c catSpend) Diff() int64       { return c.Spent - c.Prev }
+func (c catSpend) DiffPct() float64  { return percent(c.Diff(), c.Prev) }
+func (c catSpend) DiffClass() string { return spendClass(float64(c.Diff()), 1) }
+
+func percent(part, of int64) float64 { return float64(part) / float64(of) * 100 }
 
 type monthTotal struct {
 	Month            time.Time
-	Expenses, Income float64
+	Expenses, Income int64
 }
 
 type summary struct {
 	Month                     time.Time
-	Expenses, Income, Balance float64
-	PrevExpenses, PrevIncome  float64
-	Budget, BudgetSpent       float64 // la suma de los presupuestos y lo gastado en esas categorías
+	Expenses, Income, Balance int64
+	PrevExpenses, PrevIncome  int64
+	Budget, BudgetSpent       int64 // la suma de los presupuestos y lo gastado en esas categorías
 	ByCat                     []catSpend
 	History                   []monthTotal // los últimos 6 meses, del más antiguo a este
 	Movs                      []movement   // los del mes
 }
 
-func (s *summary) Used() float64 { return s.BudgetSpent / s.Budget * 100 }
+func (s *summary) Used() float64 { return percent(s.BudgetSpent, s.Budget) }
 
 const historyMonths = 6
 
@@ -582,9 +614,9 @@ func summarize(c cats, movs []movement, month time.Time) *summary {
 			if h := &sum.History[i]; !h.Month.Equal(mm) {
 				continue
 			} else if m.Kind == kindIncome {
-				h.Income += m.Amount
+				h.Income += m.Cents
 			} else {
-				h.Expenses += m.Amount
+				h.Expenses += m.Cents
 			}
 		}
 		switch {
@@ -593,35 +625,29 @@ func summarize(c cats, movs []movement, month time.Time) *summary {
 			cs := get(m.CatID)
 			cs.Count++
 			if m.Kind == kindIncome {
-				cs.Income += m.Amount
-				sum.Income += m.Amount
+				cs.Income += m.Cents
+				sum.Income += m.Cents
 			} else {
-				cs.Spent += m.Amount
-				sum.Expenses += m.Amount
+				cs.Spent += m.Cents
+				sum.Expenses += m.Cents
 			}
 		case mm.Equal(prev):
 			if m.Kind == kindIncome {
-				sum.PrevIncome += m.Amount
+				sum.PrevIncome += m.Cents
 			} else {
-				sum.PrevExpenses += m.Amount
-				get(m.CatID).Prev += m.Amount
+				sum.PrevExpenses += m.Cents
+				get(m.CatID).Prev += m.Cents
 			}
 		}
 	}
-	for i := range sum.History {
-		sum.History[i].Expenses, sum.History[i].Income = round2(sum.History[i].Expenses), round2(sum.History[i].Income)
-	}
-	sum.Expenses, sum.Income, sum.PrevExpenses, sum.PrevIncome = round2(sum.Expenses), round2(sum.Income), round2(sum.PrevExpenses), round2(sum.PrevIncome)
-	sum.Balance = round2(sum.Income - sum.Expenses)
+	sum.Balance = sum.Income - sum.Expenses
 	for _, cs := range by {
-		cs.Spent, cs.Income, cs.Prev = round2(cs.Spent), round2(cs.Income), round2(cs.Prev)
 		if cs.Budget > 0 {
 			sum.Budget += cs.Budget
 			sum.BudgetSpent += cs.Spent
 		}
 		sum.ByCat = append(sum.ByCat, *cs)
 	}
-	sum.Budget, sum.BudgetSpent = round2(sum.Budget), round2(sum.BudgetSpent)
 	// Primero lo que más se ha gastado; luego lo que solo tiene presupuesto o ingresos.
 	slices.SortStableFunc(sum.ByCat, func(a, b catSpend) int {
 		return cmp.Or(cmp.Compare(b.Spent, a.Spent), cmp.Compare(b.Budget, a.Budget), cmp.Compare(b.Income, a.Income),
@@ -647,9 +673,11 @@ func (s *service) monthSummary(ctx context.Context, owner string, month time.Tim
 // ---- Avisos ----
 
 // checkBudgets es budgetNotices después de guardar algo: si falla, lo guardado sigue
-// guardado, y se repite con lo de cada día.
+// guardado (en una operación, porque va en un punto aparte de su transacción), y se repite
+// con lo de cada día.
 func (s *service) checkBudgets(ctx context.Context, owner string) {
-	if err := s.budgetNotices(ctx, owner); err != nil {
+	err := pgx.BeginFunc(ctx, s.store.db, func(tx pgx.Tx) error { return s.in(tx, s.now()).budgetNotices(ctx, owner) })
+	if err != nil {
 		s.log.Warn("gastos: presupuestos", "err", app.Cause(err))
 	}
 }
@@ -677,8 +705,8 @@ func (s *service) budgetNotices(ctx context.Context, owner string) error {
 		if !ok || !cs.Over() || x.Warned == isoMonth(month) {
 			continue
 		}
-		text := "⚠️ Has pasado el presupuesto de " + x.Name + " de " + fmtes.Month(month) + ": llevas " + fmtes.Euros(cs.Spent) + " de " +
-			fmtes.Euros(cs.Budget) + " (" + fmtes.Pct(cs.Used()) + ")."
+		text := "⚠️ Has pasado el presupuesto de " + x.Name + " de " + fmtes.Month(month) + ": llevas " + euros(cs.Spent) + " de " +
+			euros(cs.Budget) + " (" + fmtes.Pct(cs.Used()) + ")."
 		x.Warned = isoMonth(month)
 		if err := s.store.updateCategory(ctx, owner, x); err != nil {
 			return err
@@ -707,7 +735,7 @@ func (s *service) subNotices(ctx context.Context, owner string) error {
 		if when == "hoy" || when == "mañana" {
 			when += " (" + fmtes.ShortDate(x.Next, today) + ")"
 		}
-		text := "🔔 " + x.Name + ": cobro de " + fmtes.Euros(x.Amount) + " " + when + "."
+		text := "🔔 " + x.Name + ": cobro de " + euros(x.Cents) + " " + when + "."
 		x.Notified = x.Next
 		if err := s.store.updateSub(ctx, owner, x); err != nil {
 			return err
@@ -736,7 +764,7 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 	var days []time.Time
 	var late []string
 	for _, x := range subs {
-		item := x.Name + " " + fmtes.Euros(x.Amount)
+		item := x.Name + " " + euros(x.Cents)
 		switch {
 		case x.Next.Before(today) && !x.Next.Before(today.AddDate(0, 0, -14)):
 			late = append(late, item+" (era "+whenDay(x.Next, today)+")")
@@ -769,7 +797,7 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 	var over []string
 	for _, cs := range sum.ByCat {
 		if cs.Over() {
-			over = append(over, cs.Name+" "+fmtes.EurosRound(cs.Spent)+" de "+fmtes.EurosRound(cs.Budget))
+			over = append(over, cs.Name+" "+roundEuros(cs.Spent)+" de "+roundEuros(cs.Budget))
 		}
 	}
 	if len(over) > 0 {
@@ -778,7 +806,7 @@ func (s *service) todayLines(ctx context.Context, owner string) ([]string, error
 		}
 		lines = append(lines, "Presupuesto pasado en "+fmtes.Month(month)+": "+strings.Join(over, " · ")+".")
 		if sum.Budget > 0 {
-			lines = append(lines, "Este mes llevas "+fmtes.EurosRound(sum.Expenses)+" en gastos ("+fmtes.EurosRound(sum.BudgetSpent)+" de "+fmtes.EurosRound(sum.Budget)+" presupuestados).")
+			lines = append(lines, "Este mes llevas "+roundEuros(sum.Expenses)+" en gastos ("+roundEuros(sum.BudgetSpent)+" de "+roundEuros(sum.Budget)+" presupuestados).")
 		}
 	}
 	return lines, nil
@@ -792,31 +820,39 @@ const noticeDelay = 10 * time.Minute
 
 // daily es lo de cada día: borrar lo antiguo y mirar los presupuestos.
 func (s *service) daily(ctx context.Context) error {
-	n, err := s.store.purge(ctx, s.now())
-	if n > 0 {
-		s.log.Info("gastos: borrados movimientos antiguos", "n", n)
-	}
-	return errors.Join(err, s.eachOwner(ctx, s.budgetNotices))
+	return errors.Join(s.store.purgeNotices(ctx, s.now()), s.eachOwner(ctx, (*service).purgeOld), s.reg.Purge(ctx),
+		s.eachOwner(ctx, (*service).budgetNotices))
 }
 
-func (s *service) chargeNotices(ctx context.Context) error { return s.eachOwner(ctx, s.subNotices) }
-
-// eachOwner hace algo con cada cuenta. Que falle una no deja a las demás sin lo suyo.
-func (s *service) eachOwner(ctx context.Context, do func(ctx context.Context, owner string) error) error {
-	owners, err := s.store.owners(ctx)
-	for _, owner := range owners {
-		err = errors.Join(err, do(ctx, owner))
+func (s *service) purgeOld(ctx context.Context, owner string) error {
+	n, err := s.store.purgeMovements(ctx, owner, s.now())
+	if n > 0 {
+		s.log.Info("gastos: borrados movimientos antiguos", "n", n)
 	}
 	return err
 }
 
-// ---- Textos, fechas e importes ----
+func (s *service) chargeNotices(ctx context.Context) error {
+	return s.eachOwner(ctx, (*service).subNotices)
+}
+
+// eachOwner hace algo con cada cuenta, en su transacción y con su candado cogido (en el mismo
+// orden que las operaciones: si no, podrían esperarse la una a la otra). Que falle una no
+// deja a las demás sin lo suyo.
+func (s *service) eachOwner(ctx context.Context, do func(in *service, ctx context.Context, owner string) error) error {
+	owners, err := s.store.owners(ctx)
+	for _, owner := range owners {
+		err = errors.Join(err, s.reg.Write(ctx, owner, func(ctx context.Context, tx pgx.Tx) error {
+			return do(s.in(tx, s.now()), ctx, owner)
+		}))
+	}
+	return err
+}
+
+// ---- Textos y fechas ----
 
 // plain es un texto como se compara: en minúsculas, sin tildes ni signos.
 func plain(s string) string { return strings.Join(textx.Words(s), " ") }
-
-// round2 deja un importe en céntimos.
-func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func isoMonth(m time.Time) string { return m.Format("2006-01") }
 

@@ -1,8 +1,10 @@
 package gastos
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io"
 	"math"
@@ -28,10 +30,11 @@ var webFS embed.FS
 
 type web struct {
 	*httpx.Site
-	svc *service
+	svc *service    // las páginas leen con él
+	ops *operations // y los formularios escriben con ellas
 }
 
-func addWeb(env *app.Env, svc *service) error {
+func addWeb(env *app.Env, o *operations) error {
 	site, err := httpx.New(env, ui.App{
 		Title:  "Gastos",
 		Accent: ui.Accent{Light: "#1f6a66", Dark: "#72d1c8"},
@@ -44,8 +47,8 @@ func addWeb(env *app.Env, svc *service) error {
 		Foot: "Tus gastos, cifrados en tu servidor. Solo datos: ni mueve dinero ni aconseja.",
 		Web:  webFS,
 		Funcs: template.FuncMap{
-			"euros": fmtes.Euros, "signed": signedEuros, "pct": fmtes.Pct, "signedpct": fmtes.SignedPct, "plural": fmtes.Plural, "meter": newMeter, "chips": newChips,
-			"input": func(v float64) string { return fmtes.Input(v, 2) }, "neg": func(v float64) float64 { return -v },
+			"euros": euros, "mean": meanEuros, "signed": signedEuros, "input": inputEuros, "neg": func(c int64) int64 { return -c },
+			"pct": fmtes.Pct, "signedpct": fmtes.SignedPct, "plural": fmtes.Plural, "meter": newMeter, "chips": newChips,
 		},
 		Flashes: map[string]string{
 			"apuntado": "Apuntado.", "guardado": "Guardado.", "borrado": "Borrado.", "cobro": "Cobro registrado: apuntado como gasto.",
@@ -57,7 +60,7 @@ func addWeb(env *app.Env, svc *service) error {
 	if err != nil {
 		return err
 	}
-	w := &web{site, svc}
+	w := &web{site, o.svc, o}
 	w.Get("/{$}", w.listPage)
 	w.Post("/movimiento/nuevo", w.movNew)
 	w.Get("/movimiento/{id}", w.movPage)
@@ -116,9 +119,6 @@ func monthQuery(m time.Time) string { return "?mes=" + isoMonth(m) }
 
 // ---- Formatos y opciones ----
 
-// signedEuros pone el signo delante también a lo positivo: «+12,30 €».
-func signedEuros(v float64) string { return fmtes.Signed(v, 2) + " €" }
-
 func idStr(id int64) string { return strconv.FormatInt(id, 10) }
 
 func catOptions(c cats, sel int64) []ui.Option {
@@ -158,14 +158,15 @@ type meter struct {
 
 // newMeter compara spent con budget; sin presupuesto, con most, lo que más se ha gastado
 // en una categoría ese mes.
-func newMeter(spent, budget, most float64) meter {
+func newMeter(spent, budget, most int64) meter {
+	width := func(part, of int64) float64 { return math.Round(10*percent(part, of)) / 10 }
 	switch {
 	case budget > 0 && spent > budget:
-		return meter{W: 100, Mark: math.Round(1000*budget/spent) / 10, Over: true}
+		return meter{W: 100, Mark: width(budget, spent), Over: true}
 	case budget > 0:
-		return meter{W: math.Round(1000*spent/budget) / 10}
+		return meter{W: width(spent, budget)}
 	}
-	return meter{W: math.Round(1000*spent/max(most, 0.01)) / 10, Plain: true}
+	return meter{W: width(spent, max(most, 1)), Plain: true}
 }
 
 // ---- Movimientos ----
@@ -180,14 +181,14 @@ type listData struct {
 	Cats  []ui.Option // el filtro
 	Cat   string      // la categoría que se filtra; «0», lo que no tiene
 	Only  string      // y su nombre, lo que suma y cuántos son
-	Total float64
+	Total int64
 	Count int
 }
 
 type dayGroup struct {
 	Day   time.Time
 	Label string
-	Spent float64
+	Spent int64
 	Rows  []movRow
 }
 
@@ -215,7 +216,7 @@ func trendOf(sum *summary) trend {
 	if sum.PrevExpenses <= 0 || sum.Expenses <= 0 {
 		return trend{}
 	}
-	d := (sum.Expenses/sum.PrevExpenses - 1) * 100
+	d := percent(sum.Expenses-sum.PrevExpenses, sum.PrevExpenses)
 	return trend{fmtes.SignedPct(d) + " en gastos frente a " + fmtes.Month(sum.Month.AddDate(0, -1, 0)), spendClass(d, 0.5)}
 }
 
@@ -244,7 +245,7 @@ func byDay(c cats, list []movement, today time.Time) []dayGroup {
 		}
 		g := &out[len(out)-1]
 		if m.Kind == kindExpense {
-			g.Spent += m.Amount
+			g.Spent += m.Cents
 		}
 		g.Rows = append(g.Rows, movRow{m, c.name(m.CatID)})
 	}
@@ -291,40 +292,54 @@ func (w *web) renderList(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 // readMov lee el formulario de un movimiento.
-func readMov(r *http.Request) (movForm, movInput, error) {
+func readMov(r *http.Request) (movForm, movementCreateIn, error) {
 	f := movForm{Kind: r.PostForm.Get("tipo"), Day: r.PostForm.Get("fecha"), Amount: r.PostForm.Get("importe"), Concept: r.PostForm.Get("concepto"),
 		CatID: httpx.FormID(r, "categoria"), Account: r.PostForm.Get("cuenta"), Note: r.PostForm.Get("nota")}
-	in := movInput{Kind: f.Kind, Concept: f.Concept, CatID: f.CatID, Account: f.Account, Note: f.Note, Origin: originWeb}
-	var err error
-	if in.Day, err = fmtes.ParseDay(f.Day); err != nil {
+	in := movementCreateIn{Kind: apiName(kindNames, f.Kind), Concept: f.Concept, Account: f.Account, Note: f.Note}
+	day, err := fmtes.ParseDay(f.Day)
+	if err != nil {
 		return f, in, app.Bad("La fecha no es válida.")
 	}
+	in.Day = fmtes.ISODay(day)
 	if strings.TrimSpace(f.Amount) == "" {
 		return f, in, app.Bad("Falta el importe.")
 	}
-	in.Amount, err = amount(f.Amount, "El importe no es un número.")
+	in.AmountCents, err = amount(f.Amount, "El importe no es un número.")
 	return f, in, err
 }
 
-// amount lee un importe; el signo da igual, y vacío es 0.
-func amount(s, bad string) (float64, error) {
-	v, err := fmtes.Optional(s, fmtes.ParseMoney)
-	if err != nil {
-		return 0, app.Bad(bad)
+// apiName es el nombre en las operaciones de una opción de un formulario. Lo que no es
+// ninguna sigue igual, y lo rechaza la operación.
+func apiName(n names, option string) string { return cmp.Or(n[option], option) }
+
+// category es cómo se dice en las operaciones la categoría elegida en un formulario.
+func (w *web) category(r *http.Request, who app.Identity, id int64) (string, error) {
+	if id == 0 {
+		return "", nil
 	}
-	return math.Abs(v), nil
+	uid, err := w.svc.store.uidOf(r.Context(), "categories", who.User, id)
+	if errors.Is(err, app.ErrNotFound) {
+		return "-", nil // no es ninguna, ni por su nombre: lo dirá la operación
+	}
+	return uid, err
 }
+
+// monthOf es la dirección del mes de un movimiento.
+func monthOf(day string) string { return "/?mes=" + day[:len("2006-01")] }
 
 func (w *web) movNew(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f, in, err := readMov(r)
-	var m movement
 	if err == nil {
-		m, err = w.svc.addMovement(r.Context(), who.User, in)
+		in.Category, err = w.category(r, who, f.CatID)
+	}
+	var out movementCreated
+	if err == nil {
+		out, err = w.ops.movCreate.Do(r.Context(), who, in)
 	}
 	if err != nil {
 		return w.renderList(rw, r, who, r.PostForm.Get("mes"), f, err)
 	}
-	return httpx.Back(rw, r, "/"+monthQuery(m.Day), "apuntado")
+	return httpx.Back(rw, r, monthOf(out.Movement.Day), "apuntado")
 }
 
 func (w *web) movPage(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
@@ -332,7 +347,7 @@ func (w *web) movPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	if err != nil {
 		return err
 	}
-	return w.renderMov(rw, r, who, movForm{Kind: m.Kind, Day: fmtes.ISODay(m.Day), Amount: fmtes.Input(m.Amount, 2), Concept: m.Concept, CatID: m.CatID,
+	return w.renderMov(rw, r, who, movForm{Kind: m.Kind, Day: fmtes.ISODay(m.Day), Amount: inputEuros(m.Cents), Concept: m.Concept, CatID: m.CatID,
 		Account: m.Account, Note: m.Note, Origin: m.Origin}, nil)
 }
 
@@ -358,20 +373,28 @@ func (w *web) renderMov(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) movPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f, in, err := readMov(r)
-	var m movement
+	var uid string
 	if err == nil {
-		m, err = w.svc.updateMovement(r.Context(), who.User, httpx.ID(r), in)
+		uid, err = w.svc.store.uidOf(r.Context(), "movements", who.User, httpx.ID(r))
+	}
+	if err == nil {
+		in.Category, err = w.category(r, who, f.CatID)
+	}
+	var out movementOut
+	if err == nil {
+		out, err = w.ops.movUpdate.Do(r.Context(), who, movementUpdateIn{ID: uid, Kind: in.Kind, AmountCents: in.AmountCents, Concept: in.Concept, Day: in.Day,
+			Category: in.Category, Account: in.Account, Note: in.Note})
 	}
 	if err != nil {
 		return w.renderMov(rw, r, who, f, err)
 	}
-	return httpx.Back(rw, r, "/"+monthQuery(m.Day), "guardado")
+	return httpx.Back(rw, r, monthOf(out.Movement.Day), "guardado")
 }
 
 func (w *web) movDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	m, err := w.svc.store.movement(r.Context(), who.User, httpx.ID(r))
 	if err == nil {
-		err = w.svc.store.deleteMovement(r.Context(), who.User, m.ID)
+		_, err = w.ops.movDelete.Do(r.Context(), who, rowIn{ID: m.UID})
 	}
 	if err != nil {
 		return err
@@ -385,17 +408,17 @@ type budgetData struct {
 	ui.Page
 	Month        monthView
 	Sum          *summary
-	Left         float64 // lo que queda; negativo, lo que se ha pasado
-	Loose        float64 // lo gastado en categorías sin presupuesto
-	Most         float64 // lo que más se ha gastado en una categoría
-	Prev         string  // el nombre del mes anterior
+	Left         int64  // lo que queda; negativo, lo que se ha pasado
+	Loose        int64  // lo gastado en categorías sin presupuesto
+	Most         int64  // lo que más se ha gastado en una categoría
+	Prev         string // el nombre del mes anterior
 	Rows, Versus []catSpend
 	Chart        *ui.BarChart
 }
 
 func budgetOf(sum *summary) *budgetData {
-	d := &budgetData{Page: ui.Page{Tab: "presupuesto", Title: "Presupuesto"}, Sum: sum, Left: round2(sum.Budget - sum.BudgetSpent),
-		Loose: round2(sum.Expenses - sum.BudgetSpent), Prev: fmtes.Month(sum.Month.AddDate(0, -1, 0))}
+	d := &budgetData{Page: ui.Page{Tab: "presupuesto", Title: "Presupuesto"}, Sum: sum, Left: sum.Budget - sum.BudgetSpent,
+		Loose: sum.Expenses - sum.BudgetSpent, Prev: fmtes.Month(sum.Month.AddDate(0, -1, 0))}
 	for _, cs := range sum.ByCat {
 		d.Most = max(d.Most, cs.Spent)
 		if cs.Spent > 0 || cs.Budget > 0 {
@@ -409,7 +432,7 @@ func budgetOf(sum *summary) *budgetData {
 		Series: []ui.Series{{Name: "Gastos", Class: "out"}, {Name: "Ingresos", Class: "in"}}, Tick: tickLabel, Value: fmtes.Euros}
 	for _, h := range sum.History {
 		chart.Groups = append(chart.Groups, ui.BarGroup{Label: fmtes.MonthShort(h.Month), Title: monthLabel(h.Month), Now: h.Month.Equal(sum.Month),
-			Values: []float64{h.Expenses, h.Income}})
+			Values: []float64{toEuros(h.Expenses), toEuros(h.Income)}})
 	}
 	d.Chart = chart.Chart()
 	return d
@@ -442,7 +465,7 @@ func (w *web) budgetPage(rw http.ResponseWriter, r *http.Request, who app.Identi
 type subsData struct {
 	ui.Page
 	Subs        []subRow
-	Month, Year float64 // lo que cuestan todas
+	Month, Year float64 // lo que cuestan todas (subsCost)
 	Form        subForm
 }
 
@@ -514,19 +537,20 @@ func (w *web) renderSubs(rw http.ResponseWriter, r *http.Request, who app.Identi
 }
 
 // readSub lee el formulario de una suscripción.
-func readSub(r *http.Request) (*subForm, subInput, error) {
+func readSub(r *http.Request) (*subForm, subscriptionCreateIn, error) {
 	f := &subForm{Name: r.PostForm.Get("nombre"), Amount: r.PostForm.Get("importe"), Period: r.PostForm.Get("periodicidad"), Next: r.PostForm.Get("proximo"),
 		Notice: strings.TrimSpace(r.PostForm.Get("aviso")), CatID: httpx.FormID(r, "categoria"), Account: r.PostForm.Get("cuenta"), Note: r.PostForm.Get("nota")}
-	in := subInput{Name: f.Name, Period: f.Period, CatID: f.CatID, Account: f.Account, Note: f.Note, Notice: -1}
-	var err error
-	if in.Next, err = fmtes.ParseDay(f.Next); err != nil {
+	in := subscriptionCreateIn{Name: f.Name, Period: apiName(periodNames, f.Period), Account: f.Account, Note: f.Note, NoticeDays: new(noNotice)}
+	next, err := fmtes.ParseDay(f.Next)
+	if err != nil {
 		return f, in, app.Bad("La fecha del próximo cobro no es válida.")
 	}
-	if in.Amount, err = amount(f.Amount, "El importe no es un número."); err != nil {
+	in.Next = fmtes.ISODay(next)
+	if in.AmountCents, err = amount(f.Amount, "El importe no es un número."); err != nil {
 		return f, in, err
 	}
 	if f.Notice != "" {
-		if in.Notice, err = strconv.Atoi(f.Notice); err != nil {
+		if *in.NoticeDays, err = strconv.Atoi(f.Notice); err != nil {
 			return f, in, app.Bad("Los días de aviso son un número (vacío: sin aviso).")
 		}
 	}
@@ -536,7 +560,10 @@ func readSub(r *http.Request) (*subForm, subInput, error) {
 func (w *web) subNew(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f, in, err := readSub(r)
 	if err == nil {
-		_, err = w.svc.addSub(r.Context(), who.User, in)
+		in.Category, err = w.category(r, who, f.CatID)
+	}
+	if err == nil {
+		_, err = w.ops.subCreate.Do(r.Context(), who, in)
 	}
 	if err != nil {
 		return w.renderSubs(rw, r, who, f, err)
@@ -549,8 +576,8 @@ func (w *web) subPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	if err != nil {
 		return err
 	}
-	f := &subForm{Name: x.Name, Amount: fmtes.Input(x.Amount, 2), Period: x.Period, Next: fmtes.ISODay(x.Next), CatID: x.CatID, Account: x.Account, Note: x.Note,
-		Monthly: fmtes.Euros(x.Monthly()), After: fmtes.ShortDate(x.after(x.Next), w.svc.today())}
+	f := &subForm{Name: x.Name, Amount: inputEuros(x.Cents), Period: x.Period, Next: fmtes.ISODay(x.Next), CatID: x.CatID, Account: x.Account, Note: x.Note,
+		Monthly: meanEuros(x.Monthly()), After: fmtes.ShortDate(x.after(x.Next), w.svc.today())}
 	if x.Notice >= 0 {
 		f.Notice = strconv.Itoa(x.Notice)
 	}
@@ -573,8 +600,16 @@ func (w *web) renderSub(rw http.ResponseWriter, r *http.Request, who app.Identit
 
 func (w *web) subPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f, in, err := readSub(r)
+	var uid string
 	if err == nil {
-		_, err = w.svc.updateSub(r.Context(), who.User, httpx.ID(r), in)
+		uid, err = w.svc.store.uidOf(r.Context(), "subscriptions", who.User, httpx.ID(r))
+	}
+	if err == nil {
+		in.Category, err = w.category(r, who, f.CatID)
+	}
+	if err == nil {
+		_, err = w.ops.subUpdate.Do(r.Context(), who, subscriptionUpdateIn{ID: uid, Name: in.Name, AmountCents: in.AmountCents, Period: in.Period, Next: in.Next,
+			NoticeDays: in.NoticeDays, Category: in.Category, Account: in.Account, Note: in.Note})
 	}
 	if err != nil {
 		return w.renderSub(rw, r, who, f, err)
@@ -583,14 +618,22 @@ func (w *web) subPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 func (w *web) subCharge(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	if _, _, err := w.svc.chargeSub(r.Context(), who.User, httpx.ID(r)); err != nil {
+	uid, err := w.svc.store.uidOf(r.Context(), "subscriptions", who.User, httpx.ID(r))
+	if err == nil {
+		_, err = w.ops.subCharge.Do(r.Context(), who, rowIn{ID: uid})
+	}
+	if err != nil {
 		return w.renderSubs(rw, r, who, nil, err)
 	}
 	return httpx.Back(rw, r, "/suscripciones", "cobro")
 }
 
 func (w *web) subDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	if err := w.svc.store.deleteSub(r.Context(), who.User, httpx.ID(r)); err != nil {
+	uid, err := w.svc.store.uidOf(r.Context(), "subscriptions", who.User, httpx.ID(r))
+	if err == nil {
+		_, err = w.ops.subDelete.Do(r.Context(), who, rowIn{ID: uid})
+	}
+	if err != nil {
 		return err
 	}
 	return httpx.Back(rw, r, "/suscripciones", "borrado")
@@ -607,7 +650,7 @@ type catsData struct {
 
 type catRow struct {
 	category
-	Spent float64 // este mes
+	Spent int64 // este mes
 	Rules []rule
 }
 
@@ -686,7 +729,7 @@ func (w *web) catNew(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 	f := catForm{r.PostForm.Get("nombre"), r.PostForm.Get("presupuesto")}
 	budget, err := amount(f.Budget, "El presupuesto no es un número.")
 	if err == nil {
-		_, err = w.svc.addCategory(r.Context(), who.User, f.Name, budget)
+		_, err = w.ops.catCreate.Do(r.Context(), who, categoryCreateIn{f.Name, budget})
 	}
 	if err != nil {
 		return w.renderCats(rw, r, who, f, ruleForm{}, err)
@@ -696,7 +739,7 @@ func (w *web) catNew(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 
 // budgetsPost guarda los presupuestos de todas las categorías (campos p<id>).
 func (w *web) budgetsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	budgets := map[int64]float64{}
+	budgets := map[int64]int64{}
 	var err error
 	for k := range r.PostForm {
 		id, bad := strconv.ParseInt(strings.TrimPrefix(k, "p"), 10, 64)
@@ -707,8 +750,20 @@ func (w *web) budgetsPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 			break
 		}
 	}
+	var c cats
 	if err == nil {
-		err = w.svc.setBudgets(r.Context(), who.User, budgets)
+		c, err = w.svc.loadCats(r.Context(), who.User)
+	}
+	var in budgetSetIn
+	for id, v := range budgets {
+		x, ok := c.byID[id]
+		if err == nil && !ok {
+			err = app.ErrNotFound
+		}
+		in.Budgets = append(in.Budgets, budgetIn{x.UID, v})
+	}
+	if err == nil {
+		_, err = w.ops.budgetSet.Do(r.Context(), who, in)
 	}
 	if err != nil {
 		return w.renderCats(rw, r, who, catForm{}, ruleForm{}, err)
@@ -730,7 +785,7 @@ func (w *web) renderCat(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return app.ErrNotFound
 	}
 	if f == nil {
-		f = &catForm{x.Name, fmtes.Input(x.Budget, 2)}
+		f = &catForm{x.Name, inputEuros(x.Budget)}
 	}
 	rules, err := w.svc.store.rules(r.Context(), who.User)
 	if err != nil {
@@ -757,8 +812,12 @@ func (w *web) renderCat(rw http.ResponseWriter, r *http.Request, who app.Identit
 func (w *web) catPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f := &catForm{r.PostForm.Get("nombre"), r.PostForm.Get("presupuesto")}
 	budget, err := amount(f.Budget, "El presupuesto no es un número.")
+	var uid string
 	if err == nil {
-		err = w.svc.updateCategory(r.Context(), who.User, httpx.ID(r), f.Name, budget)
+		uid, err = w.svc.store.uidOf(r.Context(), "categories", who.User, httpx.ID(r))
+	}
+	if err == nil {
+		_, err = w.ops.catUpdate.Do(r.Context(), who, categoryUpdateIn{ID: uid, Name: f.Name, BudgetCents: budget})
 	}
 	if err != nil {
 		return w.renderCat(rw, r, who, httpx.ID(r), f, err)
@@ -767,7 +826,11 @@ func (w *web) catPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 func (w *web) catDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	if err := w.svc.store.deleteCategory(r.Context(), who.User, httpx.ID(r)); err != nil {
+	uid, err := w.svc.store.uidOf(r.Context(), "categories", who.User, httpx.ID(r))
+	if err == nil {
+		_, err = w.ops.catDelete.Do(r.Context(), who, rowIn{ID: uid})
+	}
+	if err != nil {
 		return err
 	}
 	return httpx.Back(rw, r, "/categorias", "borrado")
@@ -779,20 +842,28 @@ func (w *web) ruleNew(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	if one {
 		to = "/categoria/" + idStr(f.CatID)
 	}
-	n, err := w.svc.addRule(r.Context(), who.User, f.Text, f.CatID, f.Apply)
+	cat, err := w.category(r, who, f.CatID)
+	var out ruleCreated
+	if err == nil {
+		out, err = w.ops.ruleNew.Do(r.Context(), who, ruleCreateIn{f.Text, cat, f.Apply})
+	}
 	switch {
 	case err != nil && one:
 		return w.renderCat(rw, r, who, f.CatID, nil, err)
 	case err != nil:
 		return w.renderCats(rw, r, who, catForm{}, f, err)
-	case n > 0:
-		to += "?cambiados=" + strconv.Itoa(n)
+	case out.Changed > 0:
+		to += "?cambiados=" + strconv.Itoa(out.Changed)
 	}
 	return httpx.Back(rw, r, to+"#reglas", "regla")
 }
 
 func (w *web) ruleDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	if err := w.svc.store.deleteRule(r.Context(), who.User, httpx.ID(r)); err != nil {
+	uid, err := w.svc.store.uidOf(r.Context(), "rules", who.User, httpx.ID(r))
+	if err == nil {
+		_, err = w.ops.ruleDel.Do(r.Context(), who, idIn{uid})
+	}
+	if err != nil {
 		return err
 	}
 	to := "/categorias#reglas"

@@ -12,6 +12,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 	"homeserver/platform/hora"
+	"homeserver/platform/ops"
 )
 
 // Datos de ejemplo genéricos (el repositorio es público): conceptos, tiendas y
@@ -30,6 +31,7 @@ type testApp struct {
 	env  *app.Env
 	logs *apptest.Log
 	svc  *service
+	reg  *ops.Registry
 	c    *apptest.Clock
 	url  string
 }
@@ -39,11 +41,12 @@ func newTestApp(t *testing.T) *testApp {
 	env, logs := apptest.NewEnv(t, Spec())
 	c := apptest.NewClock(at(12, 0))
 	svc := newService(env, c.Now)
-	addTools(env, svc)
-	if err := addWeb(env, svc); err != nil {
+	o := newOps(env, svc)
+	o.reg.Mount()
+	if err := addWeb(env, o); err != nil {
 		t.Fatal(err)
 	}
-	return &testApp{t, env, logs, svc, c, apptest.Serve(t, env)}
+	return &testApp{t: t, env: env, logs: logs, svc: svc, reg: o.reg, c: c, url: apptest.Serve(t, env)}
 }
 
 func (e *testApp) get(path, user string) (int, string) {
@@ -72,17 +75,17 @@ func (e *testApp) seed() {
 			e.t.Fatal(err)
 		}
 	}
-	pets, err := e.svc.addCategory(ctx, "ana", "Mascotas", 40)
+	pets, err := e.svc.addCategory(ctx, "ana", "Mascotas", 4000)
 	must(err)
-	_, err = e.svc.addRule(ctx, "ana", "veterinario", pets, false)
+	_, _, err = e.svc.addRule(ctx, "ana", "veterinario", pets, false)
 	must(err)
 	c, err := e.svc.loadCats(ctx, "ana")
 	must(err)
-	must(e.svc.setBudgets(ctx, "ana", map[int64]float64{c.byKey["comida"].ID: 350, c.byKey["ocio"].ID: 120, c.byKey["transporte"].ID: 90}))
+	must(e.svc.setBudgets(ctx, "ana", map[int64]int64{c.byKey["comida"].ID: 35000, c.byKey["ocio"].ID: 12000, c.byKey["transporte"].ID: 9000}))
 	add := func(d time.Time, kind string, amount float64, concept, cat, account, note, origin string) {
 		e.t.Helper()
 		x, _ := c.find(cat)
-		_, err := e.svc.addMovement(ctx, "ana", movInput{Kind: kind, Day: d, Amount: amount, Concept: concept, CatID: x.ID, Account: account, Note: note, Origin: origin})
+		_, err := e.svc.addMovement(ctx, "ana", movInput{Kind: kind, Day: d, Cents: cents(amount), Concept: concept, CatID: x.ID, Account: account, Note: note, Origin: origin})
 		must(err)
 	}
 	today := e.svc.today()
@@ -105,11 +108,11 @@ func (e *testApp) seed() {
 		add(m.AddDate(0, 0, 14), kindExpense, 80-n*5, "Cine y cena", "ocio", "", "", originWeb)
 	}
 	for _, x := range []subInput{
-		{Name: "Gimnasio de ejemplo", Amount: 35, Period: "mensual", Next: day("2026-11-05"), Notice: 1},
-		{Name: "Plataforma de ejemplo", Amount: 12.99, Period: "mensual", Next: day("2026-11-09"), Notice: 3},
-		{Name: "Música de ejemplo", Amount: 10.99, Period: "mensual", Next: day("2026-11-12")},
-		{Name: "Clases semanales", Amount: 15, Period: "semanal", Next: day("2026-11-16"), Notice: -1},
-		{Name: "Seguro del coche de ejemplo", Amount: 420, Period: "anual", Next: day("2027-03-01"), Notice: 15, CatID: c.byKey["transporte"].ID},
+		{Name: "Gimnasio de ejemplo", Cents: 3500, Period: "mensual", Next: day("2026-11-05"), Notice: 1},
+		{Name: "Plataforma de ejemplo", Cents: 1299, Period: "mensual", Next: day("2026-11-09"), Notice: 3},
+		{Name: "Música de ejemplo", Cents: 1099, Period: "mensual", Next: day("2026-11-12")},
+		{Name: "Clases semanales", Cents: 1500, Period: "semanal", Next: day("2026-11-16"), Notice: -1},
+		{Name: "Seguro del coche de ejemplo", Cents: 42000, Period: "anual", Next: day("2027-03-01"), Notice: 15, CatID: c.byKey["transporte"].ID},
 	} {
 		_, err := e.svc.addSub(ctx, "ana", x)
 		must(err)

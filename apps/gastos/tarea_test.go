@@ -35,7 +35,7 @@ func TestNextRound(t *testing.T) {
 
 	// Una suscripción que se cobra mañana, apuntada por la tarde.
 	c.Set(at(15, 0))
-	if _, err := svc.addSub(ctx, "ana", subInput{Name: "Plataforma de ejemplo", Amount: 9.99, Period: "mensual", Next: day("2026-11-10"), Notice: 1}); err != nil {
+	if _, err := svc.addSub(ctx, "ana", subInput{Name: "Plataforma de ejemplo", Cents: 999, Period: "mensual", Next: day("2026-11-10"), Notice: 1}); err != nil {
 		t.Fatal(err)
 	}
 	next("09 15:10")

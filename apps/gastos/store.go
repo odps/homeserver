@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
@@ -32,8 +32,17 @@ const (
 // consultas filtran por el dueño, salvo owners, que da la lista de cuentas a
 // la tarea de los avisos.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
+}
+
+// conn es el pool o, dentro de una operación (platform/ops), su transacción: ahí Begin es
+// un punto al que volver.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -58,6 +67,31 @@ func unique(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return errDuplicate
+	}
+	return err
+}
+
+// Una fila tiene dos identificadores: el número, que va en las direcciones de la web y une
+// las tablas, y el uid, que es el id de la API y del asistente. Con idOf y uidOf se pasa de
+// uno a otro, y de paso se sabe que la fila es de la persona. table es siempre una constante.
+
+func (s store) idOf(ctx context.Context, table, owner, uid string) (id int64, err error) {
+	var u pgtype.UUID
+	if u.Scan(uid) != nil {
+		return 0, app.ErrNotFound // no lo ha dado la app: no es de ninguna fila
+	}
+	err = s.db.QueryRow(ctx, `SELECT id FROM `+table+` WHERE owner = $1 AND uid = $2`, owner, u).Scan(&id)
+	return id, missing(err)
+}
+
+func (s store) uidOf(ctx context.Context, table, owner string, id int64) (uid string, err error) {
+	err = s.db.QueryRow(ctx, `SELECT uid::text FROM `+table+` WHERE owner = $1 AND id = $2`, owner, id).Scan(&uid)
+	return uid, missing(err)
+}
+
+func missing(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.ErrNotFound
 	}
 	return err
 }
@@ -158,14 +192,16 @@ func (s store) owners(ctx context.Context) ([]string, error) {
 // ---- Categorías ----
 
 type catData struct {
-	Name   string  `json:"nombre"`
-	Key    string  `json:"clave,omitempty"`       // la de serie (comida, otros…); vacía en las suyas
-	Budget float64 `json:"presupuesto,omitempty"` // al mes, en euros; 0 sin presupuesto
-	Warned string  `json:"avisado,omitempty"`     // AAAA-MM del último aviso de presupuesto superado
+	Name   string `json:"nombre"`
+	Key    string `json:"clave,omitempty"`   // la de serie (comida, otros…); vacía en las suyas
+	Budget int64  `json:"-"`                 // al mes, en céntimos; 0 sin presupuesto (dinero.go)
+	Warned string `json:"avisado,omitempty"` // AAAA-MM del último aviso de presupuesto superado
 }
 
 type category struct {
-	ID int64
+	ID  int64
+	UID string
+	Rev int64
 	catData
 }
 
@@ -173,19 +209,20 @@ func (s store) catToken(name string) int64 {
 	return s.box.Token("categoria", strings.Join(textx.Words(name), " "))
 }
 
+func (c category) rank() int {
+	switch c.Key {
+	case keyIncome:
+		return 1
+	case keyOther:
+		return 2
+	}
+	return 0
+}
+
 // sortCats las ordena por nombre, con Ingresos y Otros al final.
 func sortCats(list []category) {
-	rank := func(c category) int {
-		switch c.Key {
-		case keyIncome:
-			return 1
-		case keyOther:
-			return 2
-		}
-		return 0
-	}
 	sort.SliceStable(list, func(i, j int) bool {
-		if ri, rj := rank(list[i]), rank(list[j]); ri != rj {
+		if ri, rj := list[i].rank(), list[j].rank(); ri != rj {
 			return ri < rj
 		}
 		return textx.Fold(list[i].Name) < textx.Fold(list[j].Name)
@@ -193,11 +230,11 @@ func sortCats(list []category) {
 }
 
 func (s store) categories(ctx context.Context, owner string) ([]category, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, sealed FROM categories WHERE owner = $1`, owner)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, sealed FROM categories WHERE owner = $1`, owner)
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (category, error) {
 		var c category
 		var sealed []byte
-		if err := r.Scan(&c.ID, &sealed); err != nil {
+		if err := r.Scan(&c.ID, &c.UID, &c.Rev, &sealed); err != nil {
 			return c, err
 		}
 		return c, s.box.OpenJSON(sealCat, sealed, &c.catData)
@@ -245,16 +282,18 @@ type ruleData struct {
 
 type rule struct {
 	ID    int64
+	UID   string
+	Rev   int64
 	CatID int64
 	ruleData
 }
 
 func (s store) rules(ctx context.Context, owner string) ([]rule, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, category_id, sealed FROM rules WHERE owner = $1 ORDER BY id`, owner)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, category_id, sealed FROM rules WHERE owner = $1 ORDER BY id`, owner)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (rule, error) {
 		var x rule
 		var sealed []byte
-		if err := r.Scan(&x.ID, &x.CatID, &sealed); err != nil {
+		if err := r.Scan(&x.ID, &x.UID, &x.Rev, &x.CatID, &sealed); err != nil {
 			return x, err
 		}
 		return x, s.box.OpenJSON(sealRule, sealed, &x.ruleData)
@@ -302,38 +341,43 @@ const (
 )
 
 type movData struct {
-	Kind    string  `json:"tipo"`
-	Amount  float64 `json:"importe"` // en euros, siempre positivo
-	Concept string  `json:"concepto"`
-	Account string  `json:"cuenta,omitempty"` // cuenta o medio de pago
-	Note    string  `json:"nota,omitempty"`
-	Origin  string  `json:"origen,omitempty"`
-	SubID   int64   `json:"suscripcion,omitempty"` // si salió de registrar un cobro
+	Kind    string `json:"tipo"`
+	Cents   int64  `json:"-"` // siempre positivo (dinero.go)
+	Concept string `json:"concepto"`
+	Account string `json:"cuenta,omitempty"` // cuenta o medio de pago
+	Note    string `json:"nota,omitempty"`
+	Origin  string `json:"origen,omitempty"`
+	// Si salió de registrar un cobro, la suscripción. El uid se guarda para que siga
+	// diciendo lo mismo cuando ya no esté: borrarla no toca sus movimientos.
+	SubID  int64  `json:"suscripcion,omitempty"`
+	SubUID string `json:"suscripcion_uid,omitempty"`
 }
 
 type movement struct {
 	ID    int64
+	UID   string
+	Rev   int64
 	Day   time.Time
 	CatID int64 // 0: sin categoría
 	movData
 }
 
 // Signed es el importe con signo: los gastos en negativo.
-func (m movement) Signed() float64 {
+func (m movement) Signed() int64 {
 	if m.Kind == kindIncome {
-		return m.Amount
+		return m.Cents
 	}
-	return -m.Amount
+	return -m.Cents
 }
 
-const movCols = `id, day, category_id, sealed`
+const movCols = `id, uid::text, rev, day, category_id, sealed`
 
 func (s store) scanMovs(rows pgx.Rows) ([]movement, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (movement, error) {
 		var m movement
 		var cat *int64
 		var sealed []byte
-		if err := r.Scan(&m.ID, &m.Day, &cat, &sealed); err != nil {
+		if err := r.Scan(&m.ID, &m.UID, &m.Rev, &m.Day, &cat, &sealed); err != nil {
 			return m, err
 		}
 		if cat != nil {
@@ -358,6 +402,12 @@ func (s store) movements(ctx context.Context, owner string, from, to time.Time) 
 		to = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
 	rows, _ := s.db.Query(ctx, `SELECT `+movCols+` FROM movements WHERE owner = $1 AND day >= $2 AND day < $3`, owner, from, to)
+	return s.scanMovs(rows)
+}
+
+// movementsByUID son los de esos uid; los que no estén, faltan.
+func (s store) movementsByUID(ctx context.Context, owner string, uids []string) ([]movement, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+movCols+` FROM movements WHERE owner = $1 AND uid = ANY($2::text[]::uuid[])`, owner, uids)
 	return s.scanMovs(rows)
 }
 
@@ -450,7 +500,7 @@ func periodOf(k string) (p period, ok bool) {
 
 type subData struct {
 	Name     string    `json:"nombre"`
-	Amount   float64   `json:"importe"`
+	Cents    int64     `json:"-"` // de cada cobro (dinero.go)
 	Period   string    `json:"periodicidad"`
 	Next     time.Time `json:"proximo"`       // próximo cobro
 	Anchor   int       `json:"dia,omitempty"` // día del mes en que cobra (si el mes no lo tiene, el último)
@@ -462,20 +512,22 @@ type subData struct {
 
 type subscription struct {
 	ID    int64
+	UID   string
+	Rev   int64
 	CatID int64
 	subData
 }
 
-// Monthly es lo que cuesta al mes, de media.
+// Monthly es lo que cuesta al mes, de media, en céntimos y partes de céntimo.
 func (x subData) Monthly() float64 {
 	p, ok := periodOf(x.Period)
 	switch {
 	case !ok:
 		return 0
 	case p.Days > 0:
-		return x.Amount * 365.25 / 12 / float64(p.Days)
+		return float64(x.Cents) * 365.25 / 12 / float64(p.Days)
 	}
-	return x.Amount / float64(p.Months)
+	return float64(x.Cents) / float64(p.Months)
 }
 
 // after es el cobro siguiente a d.
@@ -490,12 +542,14 @@ func (x subData) after(d time.Time) time.Time {
 	return fmtes.AddMonths(d, p.Months, x.Anchor)
 }
 
+const subCols = `id, uid::text, rev, category_id, sealed`
+
 func (s store) scanSubs(rows pgx.Rows) ([]subscription, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (subscription, error) {
 		var x subscription
 		var cat *int64
 		var sealed []byte
-		if err := r.Scan(&x.ID, &cat, &sealed); err != nil {
+		if err := r.Scan(&x.ID, &x.UID, &x.Rev, &cat, &sealed); err != nil {
 			return x, err
 		}
 		if cat != nil {
@@ -514,12 +568,12 @@ func (s store) scanSubs(rows pgx.Rows) ([]subscription, error) {
 
 // subscriptions son las de una persona, por fecha del próximo cobro.
 func (s store) subscriptions(ctx context.Context, owner string) ([]subscription, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, category_id, sealed FROM subscriptions WHERE owner = $1`, owner)
+	rows, _ := s.db.Query(ctx, `SELECT `+subCols+` FROM subscriptions WHERE owner = $1`, owner)
 	return s.scanSubs(rows)
 }
 
 func (s store) subscription(ctx context.Context, owner string, id int64) (subscription, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, category_id, sealed FROM subscriptions WHERE owner = $1 AND id = $2`, owner, id)
+	rows, _ := s.db.Query(ctx, `SELECT `+subCols+` FROM subscriptions WHERE owner = $1 AND id = $2`, owner, id)
 	list, err := s.scanSubs(rows)
 	if err != nil {
 		return subscription{}, err
@@ -633,12 +687,14 @@ func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]
 	return out, nil
 }
 
-// purge borra lo que ya no hay que guardar: los avisos de más de 7 días y
-// los movimientos de hace más de 5 años.
-func (s store) purge(ctx context.Context, now time.Time) (int64, error) {
-	if _, err := s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1`, now.Add(-keepNotice)); err != nil {
-		return 0, err
-	}
-	tag, err := s.db.Exec(ctx, `DELETE FROM movements WHERE day < $1`, fmtes.MonthOf(fmtes.Day(now)).AddDate(-keepYears, 0, 0))
+// purgeNotices borra los avisos de más de 7 días.
+func (s store) purgeNotices(ctx context.Context, now time.Time) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1`, now.Add(-keepNotice))
+	return err
+}
+
+// purgeMovements borra los movimientos de una persona de hace más de 5 años.
+func (s store) purgeMovements(ctx context.Context, owner string, now time.Time) (int64, error) {
+	tag, err := s.db.Exec(ctx, `DELETE FROM movements WHERE owner = $1 AND day < $2`, owner, fmtes.MonthOf(fmtes.Day(now)).AddDate(-keepYears, 0, 0))
 	return tag.RowsAffected(), err
 }

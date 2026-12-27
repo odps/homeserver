@@ -10,6 +10,7 @@
 //	hs serve --env-dir=<dir> --data-dir=<dir> --apps=<app>:<puerto>[,…]
 //	                           una unidad: varias apps en un proceso (app.RunUnit), cada
 //	                           una con <env>/<app>.env, <data>/<app> y su puerto
+//	hs openapi …               la API de las apps, para el repositorio y para CI (openapi.go)
 //
 // La línea de una unidad la escribe el updater de una versión y la puede leer el hs de
 // otra, si se corta un despliegue. Una app que no conoce se la salta, pero con una opción
@@ -72,6 +73,12 @@ func choose(args []string) (start func() int, err error) {
 	}
 	if len(args) == 0 {
 		return nil, errors.New("falta decir qué arrancar")
+	}
+	if args[0] == "openapi" {
+		if start, err = openAPI(args[1:]); err != nil {
+			return nil, fmt.Errorf("openapi: %w", err)
+		}
+		return start, nil
 	}
 	if args[0] != "serve" {
 		if services[args[0]] == nil {
@@ -206,6 +213,7 @@ func usage(w io.Writer) {
 	fmt.Fprintf(w, `Uso: hs serve --apps=<app>
      hs serve --env-dir=<dir> --data-dir=<dir> --apps=<app>:<puerto>[,…]
      hs <servicio> [argumentos]
+     hs openapi -w <dir> | -contra <dir>
      <app o servicio>, con un enlace a hs que se llame así
 Apps: %s
 Servicios: %s

@@ -18,12 +18,13 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "gastos", Title: "Gastos", Migrations: migrations, Keys: &app.Keys{}, Setup: setup}
+	return app.App{Name: "gastos", Title: "Gastos", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe}
 }
 
 func setup(env *app.Env) error {
 	svc := newService(env, time.Now)
+	o := newOps(env, svc)
+	o.reg.Mount()
 	env.Go("cobros y avisos", svc.tasks.Run)
-	addTools(env, svc)
-	return addWeb(env, svc)
+	return addWeb(env, o)
 }
