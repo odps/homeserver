@@ -38,6 +38,10 @@ type auditEvent struct {
 	Detail map[string]string `json:"detail,omitempty"`
 }
 
+// repetibles son los que una cuenta puede repetir sin límite y sin dar ninguna contraseña:
+// se agrupan también, pero se quedan en audit.jsonl.
+var repetibles = map[string]bool{"app_nombre": true, "app_sesiones_cerradas": true}
+
 // deFuera son los eventos que puede provocar cualquiera.
 var deFuera = map[string]bool{
 	"login_fallido": true, "login_bloqueado": true, "app_login_fallido": true, "app_login_bloqueado": true,
@@ -54,10 +58,10 @@ type auditLog struct {
 	mirado time.Time // la última vez que se buscó lo viejo
 }
 
-// grupoFallos es un fallo que se repite: el primero se escribe ya, y los demás solo se
-// cuentan.
+// grupoFallos es algo que se repite: lo primero se escribe ya, y lo demás solo se cuenta.
 type grupoFallos struct {
 	auditEvent           // el primero
+	path       string    // en qué fichero va
 	mas        int       // los que han venido después
 	hasta      time.Time // cuándo se cierra
 }
@@ -76,8 +80,12 @@ func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	defer a.mu.Unlock()
 	// Con la hora de escribirlo: quien busca lo nuevo (alertSecurity) para en lo viejo.
 	e := auditEvent{Time: a.ahora(), Event: evento, IP: ip, Detail: detalle}
-	if !deFuera[evento] {
-		a.escribe(a.path, e)
+	path := a.path
+	switch {
+	case deFuera[evento]:
+		path = a.fallos()
+	case !repetibles[evento]:
+		a.escribe(path, e)
 		return
 	}
 	a.cierra(e.Time, false)
@@ -92,11 +100,11 @@ func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	if a.grupos == nil {
 		a.grupos = map[string]*grupoFallos{}
 	}
-	a.grupos[clave] = &grupoFallos{auditEvent: e, hasta: e.Time.Add(ventanaFallos)}
-	a.escribe(a.fallos(), e)
+	a.grupos[clave] = &grupoFallos{auditEvent: e, path: path, hasta: e.Time.Add(ventanaFallos)}
+	a.escribe(path, e)
 }
 
-// cierra escribe cuántas veces se han repetido los fallos cuya ventana ha acabado; con
+// cierra escribe cuántas veces se ha repetido lo de cada grupo cuya ventana ha acabado; con
 // todos, los que haya. Con a.mu tomado.
 func (a *auditLog) cierra(now time.Time, todos bool) {
 	for clave, g := range a.grupos {
@@ -115,7 +123,7 @@ func (a *auditLog) cierra(now time.Time, todos bool) {
 		}
 		e.Detail["veces"], e.Detail["desde"] = strconv.Itoa(g.mas), g.Time.Format(time.RFC3339)
 		e.Time = now
-		a.escribe(a.fallos(), e)
+		a.escribe(g.path, e)
 	}
 }
 

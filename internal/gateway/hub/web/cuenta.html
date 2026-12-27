@@ -98,7 +98,7 @@
       <button type="button" class="btn small" data-copiar="clave" hidden>Copiar la clave</button></div></div></li>
   <li><h2>Escribe las 6 cifras que enseña</h2>
     <form method="post" action="{{.Base}}/_cuenta">
-      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="factor-confirm">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="factor-confirm"><input type="hidden" name="alta" value="{{.Resguardo}}">
       <label class="field">Código
         <input class="codigo" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required{{if .Error}} aria-invalid="true" autofocus{{end}}></label>
       <div class="actions"><button class="btn primary big">{{if .Cambia}}Cambiar{{else}}Activar{{end}}</button><a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a></div>

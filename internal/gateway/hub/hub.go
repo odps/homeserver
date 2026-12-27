@@ -84,8 +84,8 @@ type Clave struct {
 type Activar struct {
 	Marco
 	QR                template.URL
-	Manual            string
-	Cambia, Vinculada bool // ya tiene uno; abre Administración
+	Manual, Resguardo string // la clave, y con qué se demuestra que se ha visto esta página
+	Cambia, Vinculada bool   // ya tiene uno; abre Administración
 }
 
 // Codigos es «cuenta-codigos»: los de recuperación, que se ven una vez. Sin Lista,

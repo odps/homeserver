@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -176,8 +177,8 @@ func (g *gateway) sesionPropia(w http.ResponseWriter, r *http.Request, v visita,
 
 // ---- El código de verificación ----
 
-// abreAlta guarda el secreto que se va a estrenar en esa sesión.
-func (p *pasos) abreAlta(id, secreto string, now time.Time) {
+// abreAlta guarda el secreto que se va a estrenar en esa sesión y da su resguardo.
+func (p *pasos) abreAlta(id, secreto string, now time.Time) (resguardo string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for k, a := range p.altas {
@@ -186,15 +187,18 @@ func (p *pasos) abreAlta(id, secreto string, now time.Time) {
 		}
 	}
 	makeRoom(p.altas, func(a *altaCodigo) time.Time { return a.vence })
-	p.altas[id] = &altaCodigo{secreto: secreto, vence: now.Add(altaVida)}
+	resguardo = randomToken(16)
+	p.altas[id] = &altaCodigo{secreto: secreto, resguardo: resguardo, vence: now.Add(altaVida)}
+	return resguardo
 }
 
-// miraAlta da el secreto que está estrenando esa sesión.
-func (p *pasos) miraAlta(id string, now time.Time) (secreto string, ok bool) {
+// miraAlta da el secreto que está estrenando esa sesión a quien trae el resguardo.
+func (p *pasos) miraAlta(id, resguardo string, now time.Time) (secreto string, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a, ok := p.altas[id]
-	if !ok || now.After(a.vence) || a.vence.Sub(now) > altaVida+time.Minute {
+	if !ok || now.After(a.vence) || a.vence.Sub(now) > altaVida+time.Minute ||
+		subtle.ConstantTimeCompare([]byte(resguardo), []byte(a.resguardo)) != 1 {
 		return "", false
 	}
 	return a.secreto, true
@@ -225,19 +229,19 @@ func (g *gateway) empiezaCodigo(w http.ResponseWriter, r *http.Request, v visita
 		return
 	}
 	secreto := newTOTPSecret()
-	g.pasos.abreAlta(v.Ses.ID, secreto, g.clock())
-	g.enseñaCodigo(w, r, v, http.StatusOK, secreto, nil)
+	resguardo := g.pasos.abreAlta(v.Ses.ID, secreto, g.clock())
+	g.enseñaCodigo(w, r, v, http.StatusOK, secreto, resguardo, nil)
 }
 
 // enseñaCodigo pinta el QR y la clave.
-func (g *gateway) enseñaCodigo(w http.ResponseWriter, r *http.Request, v visita, status int, secreto string, mal error) {
+func (g *gateway) enseñaCodigo(w http.ResponseWriter, r *http.Request, v visita, status int, secreto, resguardo string, mal error) {
 	c, err := qr.Encode(otpauthURI(secreto, v.User), qr.M)
 	if err != nil {
 		g.log.Error("código QR", "err", err)
 		g.paginaCuenta(w, r, http.StatusInternalServerError, "", errDe("No se ha podido preparar el código QR."))
 		return
 	}
-	d := &hub.Activar{Marco: g.marco(r, "Código de verificación"), Manual: secreto, Cambia: v.Factor, Vinculada: v.Vinculada,
+	d := &hub.Activar{Marco: g.marco(r, "Código de verificación"), Manual: secreto, Resguardo: resguardo, Cambia: v.Factor, Vinculada: v.Vinculada,
 		QR: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(c.PNG()))}
 	d.Error = mal
 	g.pinta(w, r, status, kitHub(), "cuenta-codigo", d)
@@ -248,8 +252,8 @@ func (g *gateway) estrenaCodigo(w http.ResponseWriter, r *http.Request, v visita
 		g.paginaCuenta(w, r, http.StatusConflict, "", err)
 		return
 	}
-	now := g.clock()
-	secreto, ok := g.pasos.miraAlta(v.Ses.ID, now)
+	now, resguardo := g.clock(), r.PostFormValue("alta")
+	secreto, ok := g.pasos.miraAlta(v.Ses.ID, resguardo, now)
 	if !ok {
 		g.paginaCuenta(w, r, http.StatusBadRequest, "", errDe(caducado))
 		return
@@ -258,7 +262,7 @@ func (g *gateway) estrenaCodigo(w http.ResponseWriter, r *http.Request, v visita
 	paso, ok := compruebaTOTP(b, r.PostFormValue("code"), 0, now)
 	if err != nil || !ok {
 		// No hay nada que acertar: la clave la tiene delante quien escribe.
-		g.enseñaCodigo(w, r, v, http.StatusUnauthorized, secreto,
+		g.enseñaCodigo(w, r, v, http.StatusUnauthorized, secreto, resguardo,
 			errDe("Ese código no vale. En el servidor son las "+now.In(madrid).Format("15:04:05")+"; si no coincide con tu móvil, corrige su hora."))
 		return
 	}

@@ -291,6 +291,41 @@ func TestCookieNuevaEnCadaPaso(t *testing.T) {
 	}
 }
 
+// Con la cookie de antes todavía viva, otro da un código y la cambia también. De esa sesión
+// solo queda una abierta: no hay dos con el mismo id, una de ellas sin salir en la lista.
+func TestCookieCambiadaDosVeces(t *testing.T) {
+	i := de2c(t)
+	conf := func(n *persona) {
+		n.quiere(n.envia("/_confirmar?next=/administracion/", "/_confirmar", url.Values{"next": {"/administracion/"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
+	}
+	a, ladron := i.persona(), i.persona()
+	a.galleta[appCookie], ladron.galleta[appCookie] = "galleta-ana", "galleta-ana"
+	conf(a)
+	conf(ladron)
+	if a.get("/hola/x").StatusCode == http.StatusOK || a.get("/administracion/").StatusCode == http.StatusOK {
+		t.Fatal("las dos siguen abiertas con el mismo id")
+	}
+	vivas := 0
+	for _, s := range lee2c[session](i, "gateway-app-sessions.json") {
+		if s.User == "ana" && s.Hasta.IsZero() {
+			vivas++
+		}
+	}
+	if vivas != 1 {
+		t.Fatalf("%d vivas", vivas)
+	}
+	// Quien vuelve a entrar ve la otra y la cierra.
+	i.entra(a, "ana", "clave-de-ana-2c", i.secret)
+	if ses := i.g.sesionesDe(i.visitaDe(a)); len(ses) != 3 { // la suya, la del otro y la del panel
+		t.Fatalf("en la lista: %+v", ses)
+	}
+	a.quiere(a.envia("/_cuenta", "/_cuenta", url.Values{"action": {"logout-others"}}), http.StatusOK, "")
+	if ladron.get("/hola/x").StatusCode == http.StatusOK || ladron.get("/administracion/").StatusCode == http.StatusOK {
+		t.Fatal("«Cerrar las demás» deja dentro al otro")
+	}
+	a.quiere(a.get("/administracion/"), http.StatusOK, "")
+}
+
 // visitaDe es lo que la pasarela sabe de alguien.
 func (i *instalacion) visitaDe(n *persona) visita {
 	r, _ := http.NewRequest("GET", i.gw.URL+"/", nil)

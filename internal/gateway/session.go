@@ -276,6 +276,10 @@ func (s *sessionStore) abre(sess session, now time.Time) (string, *session, erro
 // cambia da a una sesión otra cookie, y lo que f le cambie es solo de la nueva: quien se
 // hubiera hecho con la de antes no gana nada. La de antes vale un rato más, tal como
 // estaba. Sigue siendo la misma sesión: su id, sus formularios y su fecha de apertura.
+//
+// De una sesión solo hay una cookie sin fecha de fin. Si una que ya se cambió se cambia otra
+// vez, la que salió de ella deja de valer: o no llegó, o la tiene otro. Con dos vivas y el
+// mismo id, la del otro ni saldría en la lista ni la cerraría «Cerrar las demás».
 func (s *sessionStore) cambia(cookie string, now time.Time, f func(*session)) (string, *session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -288,6 +292,12 @@ func (s *sessionStore) cambia(cookie string, now time.Time, f func(*session)) (s
 	f(&nueva)
 	if vieja.Hasta.IsZero() {
 		vieja.Hasta = now.Add(graciaCookie)
+	} else {
+		for h, sess := range s.byHash {
+			if sess != vieja && sess.ID == vieja.ID && sess.User == vieja.User {
+				delete(s.byHash, h)
+			}
+		}
 	}
 	otra := randomToken(32)
 	s.byHash[hashSession(otra)] = &nueva
@@ -448,13 +458,14 @@ func (s *sessionStore) revoke(id string, now time.Time) int {
 	return n
 }
 
-// revokeCookie cierra la sesión de esa cookie, con las demás cookies que haya tenido.
-func (s *sessionStore) revokeCookie(cookie string, now time.Time) {
+// revokeCookie cierra la sesión de esa cookie, con las demás cookies que haya tenido, y
+// dice si la había.
+func (s *sessionStore) revokeCookie(cookie string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	esta, ok := s.byHash[hashSession(cookie)]
 	if !ok {
-		return
+		return false
 	}
 	id, user := esta.ID, esta.User
 	for h, sess := range s.byHash {
@@ -463,6 +474,7 @@ func (s *sessionStore) revokeCookie(cookie string, now time.Time) {
 		}
 	}
 	s.flushLocked(now)
+	return true
 }
 
 func (s *sessionStore) flushLocked(now time.Time) error {

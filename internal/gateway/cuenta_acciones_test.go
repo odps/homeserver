@@ -15,6 +15,7 @@ import (
 
 var (
 	reManual  = regexp.MustCompile(`id="clave">([A-Z2-7 ]+)<`)
+	reAlta    = regexp.MustCompile(`name="alta" value="([^"]+)"`)
 	reCodigos = regexp.MustCompile(`<li>([a-z2-7]{4}(?:-[a-z2-7]{4}){3})</li>`)
 )
 
@@ -30,11 +31,11 @@ func (i *instalacion) activa(n *persona, clave string) (secreto []byte, codes []
 	if err != nil {
 		i.t.Fatal(err)
 	}
-	csrf := reCSRF.FindStringSubmatch(r.texto)[1]
-	if r = n.post("/_cuenta", url.Values{"action": {"factor-confirm"}, "csrf": {csrf}, "code": {"000000"}}); r.StatusCode != http.StatusUnauthorized || !strings.Contains(r.texto, m[1]) {
+	csrf, alta := reCSRF.FindStringSubmatch(r.texto)[1], reAlta.FindStringSubmatch(r.texto)[1]
+	if r = n.post("/_cuenta", url.Values{"action": {"factor-confirm"}, "csrf": {csrf}, "alta": {alta}, "code": {"000000"}}); r.StatusCode != http.StatusUnauthorized || !strings.Contains(r.texto, m[1]) {
 		i.t.Fatalf("con el código mal: %d", r.StatusCode)
 	}
-	if r = n.post("/_cuenta", url.Values{"action": {"factor-confirm"}, "csrf": {csrf}, "code": {i.codigo(secreto)}}); r.StatusCode != http.StatusOK {
+	if r = n.post("/_cuenta", url.Values{"action": {"factor-confirm"}, "csrf": {csrf}, "alta": {alta}, "code": {i.codigo(secreto)}}); r.StatusCode != http.StatusOK {
 		i.t.Fatalf("comprobar: %d %.900s", r.StatusCode, r.texto)
 	}
 	for _, c := range reCodigos.FindAllStringSubmatch(r.texto, -1) {
@@ -144,15 +145,43 @@ func TestActivarCambiarYQuitar(t *testing.T) {
 // Los diez minutos para comprobar un código nuevo.
 func TestAltaDeCodigoCaduca(t *testing.T) {
 	p, now := newPasos(), time.Now()
-	p.abreAlta("a", "s", now)
-	if _, ok := p.miraAlta("b", now); ok {
+	resguardo := p.abreAlta("a", "s", now)
+	if _, ok := p.miraAlta("b", resguardo, now); ok {
 		t.Error("vale en otra sesión")
 	}
-	if _, ok := p.miraAlta("a", now.Add(altaVida)); !ok {
+	if _, ok := p.miraAlta("a", resguardo, now.Add(altaVida)); !ok {
 		t.Error("caduca antes")
 	}
-	if _, ok := p.miraAlta("a", now.Add(altaVida+time.Second)); ok {
+	if _, ok := p.miraAlta("a", resguardo, now.Add(altaVida+time.Second)); ok {
 		t.Error("no caduca")
+	}
+}
+
+// Quien tenga la cookie robada mientras se activa el código no puede hacer que se lo
+// enseñen, ni acabar de activarlo.
+func TestAltaDeCodigoConLaCookieRobada(t *testing.T) {
+	i := de2c(t)
+	n, ladron := i.persona(), i.persona()
+	i.entra(n, "luis", "clave-de-luis-2c", nil)
+	r := n.envia("/_cuenta/codigo", "/_cuenta", url.Values{"action": {"factor-start"}, "current": {"clave-de-luis-2c"}})
+	clave, alta := reManual.FindStringSubmatch(r.texto)[1], reAlta.FindStringSubmatch(r.texto)[1]
+	secreto, _ := leeSecreto(strings.ReplaceAll(clave, " ", ""))
+	ladron.galleta[appCookie] = n.galleta[appCookie]
+	for _, resguardo := range []string{"", "x"} {
+		for _, code := range []string{"000000", i.codigo(secreto)} {
+			r := ladron.envia("/_cuenta", "/_cuenta", url.Values{"action": {"factor-confirm"}, "alta": {resguardo}, "code": {code}})
+			if r.StatusCode != http.StatusBadRequest || strings.Contains(r.texto, clave) || strings.Contains(r.texto, "data:image/png") || !strings.Contains(r.texto, "empieza otra vez") {
+				t.Fatalf("%q, %s: %d", resguardo, code, r.StatusCode)
+			}
+		}
+	}
+	if _, c := i.cuenta("luis"); c.Factor != nil {
+		t.Fatal("lo activa otro")
+	}
+	// Y a su dueño no se lo estropea.
+	n.quiere(n.envia("/_cuenta", "/_cuenta", url.Values{"action": {"factor-confirm"}, "alta": {alta}, "code": {i.codigo(secreto)}}), http.StatusOK, "")
+	if ladron.get("/hola/x").StatusCode == http.StatusOK {
+		t.Error("la cookie robada sigue abriendo sus apps")
 	}
 }
 

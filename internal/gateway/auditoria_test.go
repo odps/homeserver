@@ -3,6 +3,8 @@ package gateway
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -196,5 +198,60 @@ func TestAvisosDeSeguridad(t *testing.T) {
 	apunta("usuario_reset")
 	if got := ronda(); len(got) != 1 {
 		t.Errorf("tras arreglar el reloj: %q", got)
+	}
+}
+
+// Salir con una cookie inventada no apunta nada: cualquiera borraría la historia y, con
+// ella, los avisos que aún no han salido.
+func TestSalirSinSesionNoSeApunta(t *testing.T) {
+	i := de2c(t)
+	salidas := func() (n int) {
+		for _, e := range i.eventos() {
+			if e == "logout" {
+				n++
+			}
+		}
+		return n
+	}
+	antes, habia := i.lee("audit.jsonl"), salidas()
+	for _, ruta := range []string{"/logout", "/_logout", "/hola/_logout"} {
+		for range 50 {
+			n := i.persona()
+			n.galleta[cookieName], n.galleta[appCookie] = "inventada", "inventada"
+			n.quiere(n.post(ruta, url.Values{}), http.StatusSeeOther, strings.TrimSuffix(strings.Replace(ruta, "/logout", "/_logout", 1), "_logout")+"_login")
+		}
+	}
+	if i.lee("audit.jsonl") != antes {
+		t.Fatal("audit.jsonl crece")
+	}
+	// La de verdad sí, una vez.
+	n := i.persona()
+	n.quiere(n.post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
+	cookie := n.galleta[cookieName]
+	for range 2 {
+		n.galleta[cookieName] = cookie
+		n.post("/logout", url.Values{})
+	}
+	if got := salidas() - habia; got != 1 {
+		t.Fatalf("salir se apunta %d veces", got)
+	}
+}
+
+// Una cuenta tampoco la llena cambiándose el nombre: se agrupa, sin salir de audit.jsonl.
+func TestAuditoriaDeUnaCuentaQueRepite(t *testing.T) {
+	r := &reloj{t: ahora2c}
+	a := auditoriaDe(t, r)
+	for range 5000 {
+		a.add("app_nombre", "192.0.2.1", map[string]string{"usuario": "luis"})
+		a.add("app_sesiones_cerradas", "192.0.2.1", map[string]string{"usuario": "luis"})
+	}
+	r.pasa(ventanaFallos)
+	a.repaso(r.now())
+	got := tailJSONL[auditEvent](a.path, 99)
+	if len(got) != 4 || got[0].Detail["veces"] != "4999" || got[0].Detail["usuario"] != "luis" {
+		t.Fatalf("%d líneas: %+v", len(got), got[:min(4, len(got))])
+	}
+	if len(tailJSONL[auditEvent](a.fallos(), 9)) != 0 {
+		t.Error("van con los fallos de fuera")
 	}
 }

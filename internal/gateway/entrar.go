@@ -87,10 +87,11 @@ type paso struct {
 }
 
 // altaCodigo es un código de verificación que se está estrenando: hasta que se comprueba,
-// solo está aquí. Por sesión.
+// solo está aquí. Por sesión, y con un resguardo que solo va en la página que lo enseña:
+// quien tenga la cookie robada no puede pedirla y quedarse con la clave.
 type altaCodigo struct {
-	secreto string
-	vence   time.Time
+	secreto, resguardo string
+	vence              time.Time
 }
 
 type pasos struct {
@@ -589,8 +590,10 @@ func (g *gateway) cierraNavegador(w http.ResponseWriter, r *http.Request) {
 		g.appSessions.revokeCookie(c.Value, now)
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
-		g.sessions.revokeCookie(c.Value, now)
-		g.audit.add("logout", clientIP(r), nil)
+		// Solo si cierra algo: con una cookie inventada, cualquiera llenaría la auditoría.
+		if g.sessions.revokeCookie(c.Value, now) {
+			g.audit.add("logout", clientIP(r), nil)
+		}
 	}
 	quitaCookie(w, appCookie)
 	quitaCookie(w, cookieName)
