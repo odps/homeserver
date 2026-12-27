@@ -34,7 +34,8 @@ En la API son enteros (`amount_cents`). El modelo recibe y escribe `amount_eur`:
 
 ## Lo que cuesta
 
-- Gastos tiene un 37 % más de código que antes. A cambio tiene API, sincronización, repetición segura y confirmaciones, y el asistente puede borrar, preguntando. Una app nueva sale de `cmd/nueva` con todo eso.
+- Gastos tiene un 36 % más de código que antes. A cambio tiene API, sincronización, repetición segura y confirmaciones, y el asistente puede borrar, preguntando. Una app nueva sale de `cmd/nueva` con todo eso.
+- Borrar una fila no borra lo que se contestó al crearla: sigue cifrado hasta 30 días, para poder repetir la petición.
 - El asistente no admite más de 128 tools entre todas las apps y hay 125: al pasar otra app, cada tool nueva hay que ganársela.
 - Lo que comparten varias personas (calendarios, libros) aún no cabe: `changes` se ordena por persona.
 
