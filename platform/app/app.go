@@ -60,6 +60,9 @@ type App struct {
 	Steps func(*seal.Box) map[int]db.Step
 	// Setup registra las rutas HTTP y las tools MCP.
 	Setup func(*Env) error
+	// API da el OpenAPI de sus operaciones (platform/ops), sin abrir nada; nil, no tiene.
+	// Es para «hs openapi»: en marcha no se llama.
+	API func() ([]byte, error)
 	// MaxConns son las conexiones a PostgreSQL que puede tener a la vez; 0, las
 	// de casi todas (defaultMaxConns). Pedir más solo si de verdad tiene muchas
 	// consultas simultáneas: la suma de todas no puede pasar de max_connections

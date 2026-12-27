@@ -92,6 +92,9 @@ func Call(t testing.TB, sess *mcp.ClientSession, name string, args map[string]an
 	}
 	if out != nil {
 		b, _ := json.Marshal(res.StructuredContent)
+		if res.StructuredContent == nil { // las de platform/ops contestan solo texto
+			b = []byte(text(res))
+		}
 		if err := json.Unmarshal(b, out); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
