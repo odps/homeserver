@@ -36,7 +36,7 @@ type movementDTO struct {
 	Account        string `json:"account,omitempty" jsonschema:"cuenta o medio de pago"`
 	Note           string `json:"note,omitempty"`
 	Origin         string `json:"origin" jsonschema:"quién lo apuntó: person, assistant o subscription (el cobro de una suscripción)"`
-	SubscriptionID string `json:"subscription_id,omitempty" agent:"-" jsonschema:"la suscripción de la que salió, que puede estar ya borrada"`
+	SubscriptionID string `json:"subscription_id,omitempty" agent:"-" jsonschema:"la suscripción de la que salió, que puede estar ya borrada; falta en los cobros más antiguos"`
 }
 
 type categoryDTO struct {
@@ -273,29 +273,13 @@ func subscriptionOf(c cats, x subscription, today time.Time) subscriptionDTO {
 		MonthCents: int64(math.Round(x.Monthly())), Unregistered: x.Next.Before(today)}
 }
 
-// movementsOf pasa unos movimientos a la API.
-func (s *service) movementsOf(ctx context.Context, owner string, c cats, list []movement) ([]movementDTO, error) {
-	var subs map[int64]string // solo si hacen falta: el cobro que apuntó la versión anterior no lleva el uid
-	out := make([]movementDTO, 0, len(list))
-	for _, m := range list {
-		if m.SubID != 0 && m.SubUID == "" {
-			if subs == nil {
-				all, err := s.store.subscriptions(ctx, owner)
-				if err != nil {
-					return nil, err
-				}
-				subs = map[int64]string{}
-				for _, x := range all {
-					subs[x.ID] = x.UID
-				}
-			}
-			m.SubUID = subs[m.SubID]
-		}
-		out = append(out, movementDTO{ID: m.UID, Rev: m.Rev, Day: fmtes.ISODay(m.Day), Kind: kindNames[m.Kind], AmountCents: m.Cents, Concept: m.Concept,
-			CategoryID: c.byID[m.CatID].UID, Category: c.byID[m.CatID].Name, Account: m.Account, Note: m.Note,
-			Origin: cmp.Or(originNames[m.Origin], originNames[originWeb]), SubscriptionID: m.SubUID})
-	}
-	return out, nil
+// movementOf pasa un movimiento a la API. El cobro que apuntó la versión anterior no lleva el
+// uid de su suscripción, y se queda sin él: buscarlo daría algo que cambia al borrarla, sin que
+// cambie el movimiento, y quien sincroniza no se enteraría.
+func movementOf(c cats, m movement) movementDTO {
+	return movementDTO{ID: m.UID, Rev: m.Rev, Day: fmtes.ISODay(m.Day), Kind: kindNames[m.Kind], AmountCents: m.Cents, Concept: m.Concept,
+		CategoryID: c.byID[m.CatID].UID, Category: c.byID[m.CatID].Name, Account: m.Account, Note: m.Note,
+		Origin: cmp.Or(originNames[m.Origin], originNames[originWeb]), SubscriptionID: m.SubUID}
 }
 
 // ---- Las operaciones ----
@@ -350,11 +334,11 @@ func newOps(env *app.Env, svc *service) *operations {
 			return nil, err
 		}
 		list, err := s.store.movementsByUID(ctx, c.Owner(), ids)
-		if err != nil {
-			return nil, err
-		}
-		out, err := s.movementsOf(ctx, c.Owner(), cs, list)
-		return pick(out, ids, func(d movementDTO) movementDTO { d.Category = ""; return d }, func(d movementDTO) string { return d.ID }), err
+		return pick(list, ids, func(m movement) movementDTO {
+			d := movementOf(cs, m)
+			d.Category = ""
+			return d
+		}, func(d movementDTO) string { return d.ID }), err
 	})
 	ops.AddEntity(r, "subscription", func(ctx context.Context, c *ops.Call, ids []string) (map[string]subscriptionDTO, error) {
 		s, cs, err := o.load(ctx, c)
@@ -384,8 +368,8 @@ func newOps(env *app.Env, svc *service) *operations {
 		Doc:     "Borra un movimiento por su id, que da gastos_lista. No se puede deshacer",
 		Example: rowIn{ID: exampleID}, Ask: o.askMovementDelete, Handle: o.movementDelete})
 	ops.Add(r, ops.Op[monthIn, monthSummaryOut]{ID: "month.summary", Title: "Ver las cuentas de un mes", Kind: ops.Query, Tool: "gastos_resumen",
-		Doc:    "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; por categoría, lo gastado, su presupuesto, lo que queda, si se ha pasado y lo del mes anterior; la variación frente al mes anterior; los días que quedan; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa",
-		Handle: o.monthSummary})
+		Doc:     "Las cuentas de un mes (por defecto, este): gastos, ingresos y balance; por categoría, lo gastado, su presupuesto, lo que queda, si se ha pasado y lo del mes anterior; la variación frente al mes anterior; los días que quedan; los totales de los últimos 6 meses y lo que suman las suscripciones al mes. Todo calculado por el programa",
+		Example: monthIn{Month: "2026-01"}, Handle: o.monthSummary})
 
 	ops.Add(r, ops.Op[listIn, ops.Page[categoryDTO]]{ID: "category.list", Title: "Ver las categorías", Kind: ops.Query,
 		Doc: "Las categorías, por orden alfabético, con su presupuesto al mes", Handle: o.categoryList})
@@ -556,9 +540,7 @@ func (o *operations) movementList(ctx context.Context, c *ops.Call, in movementL
 	out.Total = len(list)
 	list, out.NextCursor, err = pageOf(c, in.PageIn, out.Month+"|"+strconv.FormatInt(only, 10)+"|"+text, list,
 		func(m movement) pos { return pos{Day: fmtes.ISODay(m.Day), ID: m.ID} }, -1)
-	if err == nil {
-		out.Items, err = s.movementsOf(ctx, c.Owner(), cs, list)
-	}
+	out.Items = each(list, func(m movement) movementDTO { return movementOf(cs, m) })
 	return out, err
 }
 
@@ -620,14 +602,7 @@ func (o *operations) movementCreate(ctx context.Context, c *ops.Call, in movemen
 // movementNow es un movimiento como ha quedado, con su rev.
 func (o *operations) movementNow(ctx context.Context, c *ops.Call, s *service, cs cats, id int64) (movementDTO, error) {
 	m, err := s.store.movement(ctx, c.Owner(), id)
-	if err != nil {
-		return movementDTO{}, err
-	}
-	list, err := s.movementsOf(ctx, c.Owner(), cs, []movement{m})
-	if err != nil {
-		return movementDTO{}, err
-	}
-	return list[0], nil
+	return movementOf(cs, m), err
 }
 
 // movementRow es el movimiento que se va a tocar, si no ha cambiado desde que se vio.

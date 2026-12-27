@@ -173,6 +173,54 @@ func TestChargeKeepsSubscription(t *testing.T) {
 	}
 }
 
+// El que apuntó la versión anterior no guarda el uid de la suscripción: tampoco puede cambiar
+// cuando ella se borra, ni en las listas ni en changes.
+func TestOldChargeStaysTheSame(t *testing.T) {
+	e := newTestApp(t)
+	var sub subscriptionOut
+	e.api("ana", "subscription.create", map[string]any{"name": "Plataforma de ejemplo", "amount_cents": 1299, "period": "monthly", "next": "2026-11-09"}, &sub)
+	var id int64
+	if err := e.env.DB.QueryRow(t.Context(), `SELECT id FROM subscriptions WHERE uid = $1`, sub.Subscription.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := e.env.Box.SealJSON("gastos/movements", oldMovement{Kind: kindExpense, Amount: 12.99, Concept: "Plataforma de ejemplo", Origin: originSub, SubID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.env.DB.Exec(t.Context(), `INSERT INTO movements (owner, day, sealed) VALUES ('ana', '2026-11-09', $1)`, sealed); err != nil {
+		t.Fatal(err)
+	}
+	see := func() (string, string) {
+		t.Helper()
+		var list, synced struct {
+			Items   []json.RawMessage
+			Changes []struct {
+				Entity string
+				Data   json.RawMessage
+			}
+		}
+		e.api("ana", "movement.list", map[string]any{}, &list)
+		e.api("ana", "changes", map[string]any{"limit": 500}, &synced)
+		for _, x := range synced.Changes {
+			if x.Entity == "movement" && len(list.Items) == 1 {
+				return string(list.Items[0]), string(x.Data)
+			}
+		}
+		t.Fatalf("no sale el cobro: %+v", list)
+		return "", ""
+	}
+	list, synced := see()
+	if !strings.Contains(list, `"origin":"subscription"`) {
+		t.Errorf("no dice que es de una suscripción: %s", list)
+	}
+	if code, body := e.api("ana", "subscription.delete", map[string]any{"id": sub.Subscription.ID}, nil); code != 200 {
+		t.Fatal(body)
+	}
+	if l, s := see(); l != list || s != synced {
+		t.Errorf("ha cambiado sin tocarlo:\n%s\n%s\n%s\n%s", list, l, synced, s)
+	}
+}
+
 // Lo que escribe el motor en las tablas de Gastos también va cifrado.
 func TestOpsTablesSealed(t *testing.T) {
 	e := newTestApp(t)

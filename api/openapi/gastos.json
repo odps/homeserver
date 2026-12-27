@@ -691,7 +691,9 @@
                 },
                 "additionalProperties": false
               },
-              "example": {}
+              "example": {
+                "month": "2026-01"
+              }
             }
           }
         },
@@ -2368,7 +2370,7 @@
           },
           "subscription_id": {
             "type": "string",
-            "description": "la suscripción de la que salió, que puede estar ya borrada"
+            "description": "la suscripción de la que salió, que puede estar ya borrada; falta en los cobros más antiguos"
           }
         },
         "required": [
