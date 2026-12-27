@@ -29,7 +29,7 @@ import (
 const cookieName = "__Host-hs_session"
 
 // Rutas propias de la pasarela; ninguna app puede llamarse así.
-var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true}
+var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true, "api": true}
 
 //go:embed web
 var webFS embed.FS
@@ -202,6 +202,7 @@ type gateway struct {
 	appLogins    *loginLimits
 	passChanges  *backoff // contraseña actual al cambiarla, por sesión
 	masCodigos   *limiter // códigos de recuperación nuevos, por sesión
+	apiLimite    *limiter // peticiones a la API, por token o por cuenta (api.go)
 	cuentas      *cuentaStore
 	pasos        *pasos              // entradas a medio hacer (entrar.go)
 	codigos      *limiteCodigos      // códigos de verificación, por cuenta (factor.go)
@@ -253,6 +254,7 @@ func (g *gateway) handler() http.Handler {
 		})
 	}
 	g.rutasInicio(mux)
+	mux.HandleFunc(rutaAPI, g.api)
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
 	normal := g.limitInflight(128, g.sameOrigin(mux))
@@ -268,6 +270,9 @@ func (g *gateway) handler() http.Handler {
 			if r.URL.Path == identidad.Ruta {
 				g.clavePublica(w, r)
 				return
+			}
+			if strings.HasPrefix(r.URL.Path, rutaAPI) {
+				r = comoAPI(r)
 			}
 			normal.ServeHTTP(w, r)
 		})))
@@ -455,6 +460,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			g.sinCredenciales(pr.Out, name, r)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if esAPI(r) {
+				return respuestaAPI(resp, r)
+			}
 			if esFlujo(resp) {
 				plazoDe(r).abrirFlujo()
 			}

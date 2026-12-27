@@ -32,8 +32,12 @@ const falloCSP = "default-src 'none'; style-src 'self'; img-src 'self'; frame-an
 const refresco = 5
 
 // falla responde con un error: a un navegador que va a enseñarlo, con una página; a
-// los demás, texto, que es lo que se contesta desde siempre.
+// los demás, texto, que es lo que se contesta desde siempre. En la API, JSON (api.go).
 func (g *gateway) falla(w http.ResponseWriter, r *http.Request, status int, texto string, f fallo) {
+	if esAPI(r) {
+		g.fallaAPI(w, r, status, "")
+		return
+	}
 	var page bytes.Buffer
 	if !esPagina(r) || templates().ExecuteTemplate(&page, "fallo.html", g.datosFallo(r, status, f)) != nil {
 		http.Error(w, texto, status)

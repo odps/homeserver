@@ -223,6 +223,7 @@ func newHarness(t testing.TB) *harness {
 		appLogins:    newLoginLimits(20, 100),
 		passChanges:  newBackoff(),
 		masCodigos:   newLimiter(maxCodigosNuevos, loginWindow),
+		apiLimite:    newLimiter(maxAPI, ventanaAPI),
 		tokens:       &tokenStore{path: filepath.Join(dir, "t.json")},
 		apps:         map[string]appSpec{"hola": {Name: "hola", Port: p}},
 		audit:        &auditLog{path: filepath.Join(dir, "audit.jsonl"), log: log},

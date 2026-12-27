@@ -17,6 +17,76 @@ const appCookie = "__Host-hs_app"
 // salidaCookie dice a Libros que en este navegador se ha pulsado «Salir» (cierraNavegador).
 const salidaCookie = "hs_salida"
 
+// entrada es cómo entra una petición a una app.
+type entrada int
+
+const (
+	noEntra     entrada = iota // ni sesión ni token, o no valen
+	entraToken                 // con un token
+	entraSesion                // con la cookie de una cuenta
+	sinPermiso                 // ha entrado, pero su cuenta no tiene la app
+)
+
+type pase struct {
+	como  entrada
+	clave string // de quién es, para contar sus peticiones: su token o su cuenta
+}
+
+// quienEntra dice con qué entra una petición a una app que existe, y deja en ella de quién
+// es (quienDe). No contesta nada: eso es de appAuth y de api. Un token rechazado queda
+// apuntado, y no lo arregla que venga además una cookie buena.
+func (g *gateway) quienEntra(r *http.Request, app string) (*http.Request, pase) {
+	now := g.clock()
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		name, entry, valid := g.tokens.check(tok, app, now)
+		p := pase{entraToken, "token:" + name}
+		if valid && entry.User != "" {
+			// Token de un usuario: el agente actúa en su nombre.
+			if u, ok := g.users.get(entry.User); ok && u.allows(app) {
+				return conQuien(r, g.quienToken(entry.User, u, "token")), p
+			}
+			valid = false
+		}
+		if valid {
+			return conQuien(r, quien{User: "token:" + name, Name: name, Role: "servicio", Via: "token", AMR: []string{"token"}}), p
+		}
+		g.audit.add("token_rechazado", clientIP(r), map[string]string{"app": app, "token": name})
+		return r, pase{}
+	}
+	if len(r.Header.Values("Authorization")) > 0 && esAPI(r) {
+		return r, pase{} // en la API solo valen los Bearer
+	}
+	if user, tok, ok := r.BasicAuth(); ok {
+		// Clientes CalDAV/CardDAV (el calendario del móvil), que solo
+		// saben de usuario y contraseña: el usuario y un token de la app
+		// creado en su nombre.
+		name, entry, valid := g.tokens.check(tok, app, now)
+		if u, okUser := g.users.get(entry.User); valid && entry.User != "" && strings.EqualFold(user, entry.User) && okUser && u.allows(app) {
+			return conQuien(r, g.quienToken(entry.User, u, "dav")), pase{entraToken, "token:" + name}
+		}
+		// Solo si existe: a veces alguien escribe la contraseña en su casilla.
+		d := map[string]string{"app": app, "token": name}
+		if _, ok := g.users.get(user); ok {
+			d["usuario"] = user
+		}
+		g.audit.add("token_rechazado", clientIP(r), d)
+		return r, pase{}
+	}
+	if c, err := r.Cookie(appCookie); err == nil {
+		if sess, ok := g.appSessions.get(c.Value, clientIP(r), now); ok {
+			if v, ok := g.visitaCon(sess, now); ok {
+				p := pase{entraSesion, "cuenta:" + sess.User}
+				if !v.usuario.allows(app) {
+					p.como = sinPermiso
+					return r, p
+				}
+				return conQuien(r.WithContext(context.WithValue(r.Context(), sessionKey, sess)), v.quien), p
+			}
+		}
+	}
+	return r, pase{}
+}
+
 // appAuth deja pasar a una app con una sesión de app de una cuenta que la
 // tenga permitida, o con un token válido para ella.
 func (g *gateway) appAuth(next http.Handler) http.Handler {
@@ -36,57 +106,18 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		now := g.clock()
-		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			name, entry, valid := g.tokens.check(tok, app, now)
-			if valid && entry.User != "" {
-				// Token de un usuario: el agente actúa en su nombre.
-				if u, ok := g.users.get(entry.User); ok && u.allows(app) {
-					next.ServeHTTP(w, conQuien(r, g.quienToken(entry.User, u, "token")))
-					return
-				}
-				valid = false
-			}
-			if valid {
-				next.ServeHTTP(w, conQuien(r, quien{User: "token:" + name, Name: name, Role: "servicio", Via: "token", AMR: []string{"token"}}))
-				return
-			}
-			g.audit.add("token_rechazado", clientIP(r), map[string]string{"app": app, "token": name})
+		r2, p := g.quienEntra(r, app)
+		switch p.como {
+		case entraSesion:
+			g.renuevaCookie(w, r)
+			next.ServeHTTP(w, r2)
+		case entraToken:
+			next.ServeHTTP(w, r2)
+		case sinPermiso:
+			g.sinEstaApp(w, r)
+		default:
 			g.appDenied(w, r, app)
-			return
 		}
-		if user, tok, ok := r.BasicAuth(); ok {
-			// Clientes CalDAV/CardDAV (el calendario del móvil), que solo
-			// saben de usuario y contraseña: el usuario y un token de la app
-			// creado en su nombre.
-			name, entry, valid := g.tokens.check(tok, app, now)
-			if u, okUser := g.users.get(entry.User); valid && entry.User != "" && strings.EqualFold(user, entry.User) && okUser && u.allows(app) {
-				next.ServeHTTP(w, conQuien(r, g.quienToken(entry.User, u, "dav")))
-				return
-			}
-			// Solo si existe: a veces alguien escribe la contraseña en su casilla.
-			d := map[string]string{"app": app, "token": name}
-			if _, ok := g.users.get(user); ok {
-				d["usuario"] = user
-			}
-			g.audit.add("token_rechazado", clientIP(r), d)
-			g.appDenied(w, r, app)
-			return
-		}
-		if c, err := r.Cookie(appCookie); err == nil {
-			if sess, ok := g.appSessions.get(c.Value, clientIP(r), now); ok {
-				if v, ok := g.visitaCon(sess, now); ok {
-					if !v.usuario.allows(app) {
-						g.sinEstaApp(w, r)
-						return
-					}
-					g.renuevaCookie(w, r)
-					next.ServeHTTP(w, conQuien(r.WithContext(context.WithValue(r.Context(), sessionKey, sess)), v.quien))
-					return
-				}
-			}
-		}
-		g.appDenied(w, r, app)
 	})
 }
 
@@ -127,6 +158,10 @@ func (g *gateway) appRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.siteMCP(w, r, a) || g.toSite(w, r, a) {
+		return
+	}
+	if rutaViejaAPI(r.PathValue("app"), r.URL.Path) {
+		g.noEncontrado(w, r)
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/"+r.PathValue("app")+"/")
