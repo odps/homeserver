@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -82,6 +84,7 @@ CREATE TABLE notes (
     rev    bigint NOT NULL DEFAULT 0,
     sealed bytea NOT NULL
 );
+CREATE TABLE extra (title text NOT NULL); -- solo la usa el fallo inClear
 CREATE TABLE labels (
     uid    uuid NOT NULL DEFAULT uuidv7(),
     owner  text NOT NULL REFERENCES owners ON DELETE CASCADE,
@@ -161,7 +164,20 @@ type fake struct {
 	update *ops.Action[updateIn, noteOut]
 	calls  atomic.Int64          // veces que se ha escrito una nota, también las deshechas
 	during func(context.Context) // dentro de Handle, con la transacción abierta
+	broken string                // un fallo puesto a propósito, de los de TestContractCatches
 }
+
+// Lo que se puede hacer mal en una app sin que se note al usarla.
+const (
+	othersRows    = "una lista con las filas de todos"
+	othersSum     = "una suma con lo de todos"
+	blindExample  = "un Example que no encuentra nada"
+	shownError    = "una lista que enseña el error de dentro"
+	shownNoTool   = "lo mismo en una operación sin tool"
+	inClear       = "un texto en claro en otra tabla"
+	deletingWrite = "un borrado que dice ser un Command"
+	askWithoutRev = "una pregunta sin el rev de la fila"
+)
 
 func (f *fake) box() *seal.Box { return f.env.Box }
 
@@ -228,6 +244,9 @@ func newRegistry(env *app.Env, f *fake) *ops.Registry {
 			if err := in.check(); err != nil {
 				return out, err
 			}
+			if f.broken == inClear {
+				c.Tx.Exec(ctx, `INSERT INTO extra VALUES ($1)`, strings.ReplaceAll(in.Title, "\x00", ""))
+			}
 			sealed, _ := f.box().SealJSON("fake/notes", in.noteFields)
 			out.Note, err = f.one(ctx, c, `INSERT INTO notes (owner, sealed) VALUES ($1, $2) RETURNING uid::text, rev, sealed`, c.Owner(), sealed)
 			if f.during != nil {
@@ -238,6 +257,9 @@ func newRegistry(env *app.Env, f *fake) *ops.Registry {
 	f.update = ops.Add(r, ops.Op[updateIn, noteOut]{ID: "note.update", Title: "Cambiar una nota", Doc: "Cambia una nota entera.", Kind: ops.Command, Example: updateIn{ID: id, noteFields: example},
 		Handle: func(ctx context.Context, c *ops.Call, in updateIn) (out noteOut, err error) {
 			old, err := f.get(ctx, c, in.ID)
+			if f.broken == shownNoTool && err != nil && !errors.Is(err, app.ErrNotFound) {
+				return out, ops.Invalid("title", err.Error())
+			}
 			if err == nil {
 				err = in.Check(old.Rev, old)
 			}
@@ -251,9 +273,19 @@ func newRegistry(env *app.Env, f *fake) *ops.Registry {
 			out.Note, err = f.one(ctx, c, `UPDATE notes SET sealed = $3 WHERE owner = $1 AND uid = $2 RETURNING uid::text, rev, sealed`, c.Owner(), in.ID, sealed)
 			return out, err
 		}})
-	ops.Add(r, ops.Op[deleteIn, ops.Empty]{ID: "note.delete", Title: "Borrar una nota", Doc: "Borra una nota.", Kind: ops.Destructive, Tool: "fake_borrar", Example: deleteIn{ID: id},
+	deletes, exampleList := ops.Destructive, listIn{}
+	switch f.broken {
+	case deletingWrite:
+		deletes = ops.Command
+	case blindExample:
+		exampleList.Text = "Té"
+	}
+	ops.Add(r, ops.Op[deleteIn, ops.Empty]{ID: "note.delete", Title: "Borrar una nota", Doc: "Borra una nota.", Kind: deletes, Tool: "fake_borrar", Example: deleteIn{ID: id},
 		Ask: func(ctx context.Context, c *ops.Call, in deleteIn) (ops.Ask, error) {
 			n, err := f.get(ctx, c, in.ID)
+			if f.broken == askWithoutRev {
+				n.Rev = 0
+			}
 			return ops.Ask{Text: n.ask(), Rev: n.Rev}, err
 		},
 		Handle: func(ctx context.Context, c *ops.Call, in deleteIn) (ops.Empty, error) {
@@ -266,14 +298,21 @@ func newRegistry(env *app.Env, f *fake) *ops.Registry {
 			}
 			return ops.Empty{}, err
 		}})
-	ops.Add(r, ops.Op[listIn, listOut]{ID: "note.list", Title: "Las notas", Doc: "Las notas, de la más nueva a la más antigua.", Tool: "fake_lista",
+	ops.Add(r, ops.Op[listIn, listOut]{ID: "note.list", Title: "Las notas", Doc: "Las notas, de la más nueva a la más antigua.", Tool: "fake_lista", Example: exampleList,
 		Handle: func(ctx context.Context, c *ops.Call, in listIn) (out listOut, err error) {
 			after := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 			if err := c.OpenCursor(in.Cursor, in.Text, &after); err != nil {
 				return out, err
 			}
-			rows, _ := c.Tx.Query(ctx, `SELECT uid::text, rev, sealed FROM notes WHERE owner = $1 AND uid < $2 ORDER BY uid DESC`, c.Owner(), after)
+			mine := `owner = $1`
+			if f.broken == othersRows {
+				mine = `$1 <> ''`
+			}
+			rows, _ := c.Tx.Query(ctx, `SELECT uid::text, rev, sealed FROM notes WHERE `+mine+` AND uid < $2 ORDER BY uid DESC`, c.Owner(), after)
 			all, err := pgx.CollectRows(rows, f.open)
+			if f.broken == shownError && err != nil {
+				return out, app.Bad("No se ha podido: " + err.Error())
+			}
 			if err != nil {
 				return out, err
 			}
@@ -287,10 +326,13 @@ func newRegistry(env *app.Env, f *fake) *ops.Registry {
 			for _, n := range all {
 				out.Total += n.Cents
 			}
+			if f.broken == othersSum {
+				c.Tx.QueryRow(ctx, `SELECT 120 * count(*) FROM notes`).Scan(&out.Total)
+			}
 			out.Items = all
 			return out, nil
 		}})
-	ops.Add(r, ops.Op[labelIn, labelOut]{ID: "label.create", Title: "Poner una etiqueta", Doc: "Pone una etiqueta, o cuenta otra vez la que ya está.", Kind: ops.Command, Example: labelIn{"Bares"},
+	ops.Add(r, ops.Op[labelIn, labelOut]{ID: "label.create", Title: "Poner una etiqueta", Doc: "Pone una etiqueta, o cuenta otra vez la que ya está.", Kind: ops.Command, Example: labelIn{"bares"},
 		Handle: func(ctx context.Context, c *ops.Call, in labelIn) (out labelOut, err error) {
 			if strings.ContainsRune(in.Name, 0) || len(in.Name) > 1000 {
 				return out, ops.Invalid("name", "Ese nombre no vale.")
@@ -321,7 +363,9 @@ func byID[T any](rows []T, err error) func(id func(T) string) (map[string]T, err
 	}
 }
 
-func newFake(t *testing.T) *fake {
+func newFake(t *testing.T) *fake { t.Helper(); return newBrokenFake(t, "") }
+
+func newBrokenFake(t *testing.T, broken string) *fake {
 	t.Helper()
 	_, pool := dbtest.Schema(t)
 	if _, err := pool.Exec(context.Background(), schema); err != nil {
@@ -331,7 +375,7 @@ func newFake(t *testing.T) *fake {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fake{clock: apptest.NewClock(time.Date(2026, 12, 27, 12, 0, 0, 0, hora.Madrid)), logs: &apptest.Log{}}
+	f := &fake{broken: broken, clock: apptest.NewClock(time.Date(2026, 12, 27, 12, 0, 0, 0, hora.Madrid)), logs: &apptest.Log{}}
 	f.env = &app.Env{Name: "fake", Title: "De mentira", DB: pool, Mux: http.NewServeMux(), Box: box,
 		MCP: mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "test"}, nil), Log: slog.New(slog.NewTextHandler(f.logs, nil))}
 	f.reg = newRegistry(f.env, f)
@@ -339,6 +383,40 @@ func newFake(t *testing.T) *fake {
 	return f
 }
 
+// Con FALLO, la app lleva ese: así la llama TestContractCatches.
 func TestContract(t *testing.T) {
-	apptest.Contract(t, func(t *testing.T) (*app.Env, *ops.Registry) { f := newFake(t); return f.env, f.reg })
+	apptest.Contract(t, func(t *testing.T) (*app.Env, *ops.Registry) {
+		f := newBrokenFake(t, os.Getenv("FALLO"))
+		return f.env, f.reg
+	})
+}
+
+// El contrato se da cuenta de cada uno de esos fallos. Como un test que falla no se puede
+// comprobar desde dentro, cada uno va en otro proceso.
+func TestContractCatches(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("sin TEST_DATABASE_URL")
+	}
+	for _, tc := range []struct{ broken, step, want string }{
+		{othersRows, "ConsultasConLoDeOtra", "note.list cuenta lo de otra persona"},
+		{othersRows, "ConsultasConLoDeOtra", "fake_lista cuenta lo de otra persona"},
+		{othersSum, "ConsultasConLoDeOtra", "note.list cuenta lo de otra persona"},
+		{blindExample, "ConsultasConLoDeOtra", "note.list no ve nada de lo que se ha creado"},
+		{blindExample, "Paginas", "su Example tiene que encontrar lo que crea el de note.create"},
+		{shownError, "BaseRota", "SQLSTATE"},
+		{shownNoTool, "BaseRota", "SQLSTATE"},
+		{inClear, "Repetir", "extra guarda «Café con leche» en claro"},
+		{deletingWrite, "Cambios", "note.delete borra algo y es un Command"},
+		{askWithoutRev, "BorrarConBoton", "fake_borrar, con otro rev"},
+	} {
+		t.Run(tc.broken+" en "+tc.step, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestContract$/^"+tc.step+"$")
+			cmd.Env = append(os.Environ(), "FALLO="+tc.broken)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "--- FAIL: TestContract/"+tc.step) || !strings.Contains(string(out), tc.want) {
+				t.Errorf("no se da cuenta (%v): %.2000s", err, out)
+			}
+		})
+	}
 }

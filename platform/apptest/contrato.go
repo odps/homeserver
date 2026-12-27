@@ -40,7 +40,9 @@ import (
 //     salir en lo que se le pregunta antes de hacerlo. Lo que va en minúsculas y sin
 //     espacios se toma por una palabra de una lista («expense»);
 //   - si lleva id, la fila la crea antes con <entidad>.create, que la devuelve en un campo
-//     con el nombre de la entidad. Las demás referencias, por su nombre.
+//     con el nombre de la entidad. Las demás referencias, por su nombre;
+//   - el de una consulta tiene que encontrar lo que crean los de las que escriben: el mismo
+//     mes, una palabra de su título. Si no, no se sabría si enseña lo de otra persona.
 func Contract(t *testing.T, mount func(t *testing.T) (*app.Env, *ops.Registry)) {
 	for _, c := range []struct {
 		name string
@@ -48,6 +50,7 @@ func Contract(t *testing.T, mount func(t *testing.T) (*app.Env, *ops.Registry)) 
 	}{
 		{"SinPersona", (*contract).nobody},
 		{"DeOtraPersona", (*contract).foreign},
+		{"ConsultasConLoDeOtra", (*contract).queries},
 		{"SinPermiso", (*contract).scopes},
 		{"CuerposMalos", (*contract).badBodies},
 		{"Repetir", (*contract).repeat},
@@ -436,6 +439,85 @@ func (c *contract) foreign() {
 	}
 }
 
+// queries mira lo que no lleva id: una lista, una suma. Lo que se le contesta a una persona
+// no cambia en nada por lo que escriba otra.
+func (c *contract) queries() {
+	ana, luis := c.person(), c.person()
+	sess := map[string]*mcp.ClientSession{ana: Session(c, c.env.MCP, ana), luis: Session(c, c.env.MCP, luis)}
+	bodies := map[string]map[string]any{}
+	for n, o := range c.ops {
+		if o.Kind != ops.Query {
+			continue
+		}
+		for _, who := range []string{ana, luis} {
+			body := c.example(o, 0)
+			if o.has("id") {
+				body["id"], _ = c.create(who, o.entity, 300+n)
+			}
+			if o.has("limit") {
+				body["limit"] = 200
+			}
+			bodies[who+" "+o.ID] = body
+		}
+	}
+	// El cursor va cifrado, y cada vez sale distinto.
+	clean := func(raw string) string {
+		var m map[string]any
+		json.Unmarshal([]byte(raw), &m)
+		delete(m, "next_cursor")
+		return mustJSON(m)
+	}
+	ask := func(who string) map[string]string {
+		out := map[string]string{}
+		for _, o := range c.ops {
+			body := bodies[who+" "+o.ID]
+			if body == nil {
+				continue
+			}
+			out[o.ID] = clean(c.must(who, o.ID, body).raw)
+			if o.Tool != "" {
+				_, s := c.tool(sess[who], o, body, false)
+				out[o.Tool] = clean(s)
+			}
+		}
+		return out
+	}
+	write := func(who string) {
+		for n, o := range c.ops {
+			if o.Kind != ops.Command {
+				continue
+			}
+			body := c.example(o, 100+n)
+			if o.has("id") {
+				body["id"], _ = c.create(who, o.entity, 200+n)
+			}
+			c.must(who, o.ID, body)
+		}
+	}
+	write(ana)
+	anas, luiss := ask(ana), ask(luis)
+	write(luis)
+	anasAfter, luissAfter := ask(ana), ask(luis)
+	for _, o := range c.ops {
+		if o.Kind != ops.Query {
+			continue
+		}
+		for _, name := range []string{o.ID, o.Tool} {
+			if anas[name] != anasAfter[name] {
+				c.Errorf("%s cuenta lo de otra persona: ha cambiado al escribir ella.\nAntes: %.1000s\nDespués: %.1000s", name, anas[name], anasAfter[name])
+			}
+		}
+		if o.has("id") || luiss[o.ID] != luissAfter[o.ID] {
+			continue
+		}
+		if _, ok := c.find(o.entity + ".create"); ok {
+			c.Errorf("%s no ve nada de lo que se ha creado, así que no se sabe si enseña lo de otra persona: su Example tiene que encontrar lo que crea el de %s.create", o.ID, o.entity)
+		} else {
+			c.Logf("%s no depende de nada de lo que se ha escrito: no se sabe si enseña lo de otra persona", o.ID)
+		}
+	}
+}
+
 func (c *contract) scopes() {
 	var now ops.Scopes
 	c.env.MCP.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -648,8 +730,20 @@ func escapedValue(v any) string {
 	return mustJSON(v)
 }
 
-// noPlain busca en una tabla del motor los textos de los ejemplos.
-func (c *contract) noPlain(table string) {
+// names son los nombres de tabla que da una consulta.
+func (c *contract) names(sql string) []string {
+	c.Helper()
+	rows, _ := c.env.DB.Query(c.Context(), sql)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		c.Fatal(err)
+	}
+	return out
+}
+
+// noPlain busca los textos de los ejemplos en todas las tablas que tengan algo, las de la
+// app y las del motor. written es la que se acaba de llenar.
+func (c *contract) noPlain(written string) {
 	c.Helper()
 	var texts []string
 	for _, o := range c.ops {
@@ -661,7 +755,33 @@ func (c *contract) noPlain(table string) {
 			}
 		}
 	}
-	NoPlain(c, c.env.DB, table, texts...)
+	for _, table := range c.names(`SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1`) {
+		var some bool
+		if err := c.env.DB.QueryRow(c.Context(), `SELECT EXISTS (SELECT FROM `+pgx.Identifier{table}.Sanitize()+`)`).Scan(&some); err != nil {
+			c.Fatal(err)
+		}
+		if some || table == written {
+			NoPlain(c, c.env.DB, table, texts...)
+		}
+	}
+}
+
+// touch cambia una fila sin cambiar nada de lo que se lee en ella: solo su rev, como si otra
+// pantalla hubiera tocado algo que no sale en la pregunta.
+func (c *contract) touch(id any) {
+	c.Helper()
+	touched := int64(0)
+	for _, table := range c.names(`SELECT table_name::text FROM information_schema.columns
+		WHERE table_schema = current_schema() AND column_name IN ('uid', 'rev') GROUP BY 1 HAVING count(*) = 2`) {
+		tag, err := c.env.DB.Exec(c.Context(), `UPDATE `+pgx.Identifier{table}.Sanitize()+` SET rev = rev WHERE uid::text = $1`, id)
+		if err != nil {
+			c.Fatal(err)
+		}
+		touched += tag.RowsAffected()
+	}
+	if touched != 1 {
+		c.Fatalf("el id %v está en %d filas", id, touched)
+	}
 }
 
 func (c *contract) ifRev() {
@@ -803,7 +923,7 @@ func (c *contract) pages() {
 		}
 		bad := []string{"x", "AQ", strings.Repeat("A", 200)}
 		if cursor == "" {
-			c.Errorf("%s: con %d filas no ha habido segunda página: esa parte no se comprueba", o.ID, len(all))
+			c.Errorf("%s: con %d filas no hay segunda página, y esa parte no se comprueba. Si filtra, su Example tiene que encontrar lo que crea el de %s.create", o.ID, len(all), o.entity)
 		} else {
 			flip := []byte(cursor)
 			if flip[len(flip)/2]++; !regexp.MustCompile(`^[\w-]+$`).Match(flip) {
@@ -868,6 +988,15 @@ func (c *contract) sync(user string, rows map[string]string, since string, limit
 	return "", false
 }
 
+// tombstones son cuántas filas borradas tiene apuntadas changes.
+func (c *contract) tombstones(user string) (n int) {
+	c.Helper()
+	if err := c.env.DB.QueryRow(c.Context(), `SELECT count(*) FROM changes WHERE owner = $1 AND deleted`, user).Scan(&n); err != nil {
+		c.Fatal(err)
+	}
+	return n
+}
+
 func (c *contract) changes() {
 	if _, ok := c.find("changes"); !ok {
 		c.Fatal("no hay ninguna entidad (ops.AddEntity)")
@@ -898,7 +1027,11 @@ func (c *contract) changes() {
 				c.Errorf("%s.create no sale en changes", o.entity)
 			}
 		}
+		gone := c.tombstones(who)
 		c.must(who, o.ID, body)
+		if o.Kind == ops.Command && c.tombstones(who) > gone {
+			c.Errorf("%s borra algo y es un Command: con Destructive pide otro permiso y se pregunta antes", o.ID)
+		}
 		next, _ := c.sync(who, rows, since, 3)
 		if next == since {
 			c.Errorf("%s no sale en changes: ¿tiene su tabla los dos disparadores?", o.ID)
@@ -1036,6 +1169,11 @@ func (c *contract) confirmDelete() {
 			c.must(who, up.ID, change)
 			refuse("con la fila cambiada", who, q.ID, 409)
 		}
+		if o.has("id") {
+			q = ask()
+			c.touch(body["id"])
+			refuse("con otro rev, aunque se lea igual (Ask da el de la fila en Rev)", who, q.ID, 409)
+		}
 		q = ask()
 		if code, r := c.confirm(who, q.ID, true); code != 200 || r.Done {
 			c.Errorf("%s, un «No»: %d %+v", o.Tool, code, r)
@@ -1089,12 +1227,24 @@ func (c *contract) confirmWrite() {
 				c.Errorf("%s no enseña «%s» antes de escribirlo: %s", o.Tool, want, q.Text)
 			}
 		}
+		if o.has("id") {
+			c.touch(body["id"])
+			before = c.state(who)
+			if code, _ := c.confirm(who, q.ID, false); code != http.StatusConflict || c.state(who) != before {
+				c.Errorf("%s con otro rev, aunque se lea igual (Ask da el de la fila en Rev): %d, quiero 409 y que no la haga", o.Tool, code)
+			}
+			if res, s = c.tool(sess, o, body, true); question(res) == nil {
+				c.Fatalf("%s no lo pregunta otra vez: %s", o.Tool, s)
+			}
+			q = question(res)
+		}
 		if code, r := c.confirm(who, q.ID, false); code != 200 || !r.Done {
 			c.Errorf("%s confirmada: %d %+v", o.Tool, code, r)
 		}
 		if c.state(who) == before {
 			c.Errorf("%s confirmada, y no ha escrito nada", o.Tool)
 		}
+		c.noPlain("confirmations")
 	}
 }
 
@@ -1173,30 +1323,60 @@ func (c *contract) agentView() {
 	}
 }
 
+// broken rompe la base dos veces. Primero, solo las tablas de la app: con las del motor en su
+// sitio se llega a Handle y a Ask, que es donde una app podría enseñar el error de dentro.
+// Después, todas.
 func (c *contract) broken() {
 	who := c.person()
-	c.state(who)
+	c.create(who, c.anyEntity(), 0) // para que «changes» tenga algo que leer
+	sess := Session(c, c.env.MCP, who)
 	logs := &Log{}
 	c.env.Log = slog.New(slog.NewTextHandler(logs, nil))
-	if err := pgx.BeginFunc(c.Context(), c.env.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(c.Context(), `DO $$ DECLARE t text; BEGIN
-			FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() LOOP
-				EXECUTE format('DROP TABLE %I CASCADE', t);
-			END LOOP; END $$`)
-		return err
-	}); err != nil {
-		c.Fatal(err)
-	}
-	for _, o := range c.ops {
-		body := c.example(o, 0)
-		r := c.do(who, o.ID, body)
-		if _, m, _ := r.error(); r.code != 500 && r.code != 503 || !strings.HasPrefix(m, "Algo ha fallado") && !strings.HasPrefix(m, "Ahora mismo no responde") {
-			c.Errorf("%s con la base rota: %d %s", o.ID, r.code, r.raw)
+	const engine = `'changes', 'sync_floor', 'idempotency', 'confirmations'`
+	for _, round := range []struct {
+		name   string
+		all    bool
+		tables string
+	}{
+		// Tampoco la de personas, de la que dependen las del motor: ready fallaría antes.
+		{"sin las tablas de la app", false, `SELECT t.relname::text FROM pg_class t WHERE t.relnamespace = current_schema()::regnamespace AND t.relkind = 'r'
+			AND t.relname NOT IN (` + engine + `) AND NOT EXISTS (SELECT FROM pg_constraint f JOIN pg_class e ON e.oid = f.conrelid
+				WHERE f.contype = 'f' AND f.confrelid = t.oid AND e.relname IN (` + engine + `))`},
+		{"sin ninguna tabla", true, `SELECT tablename FROM pg_tables WHERE schemaname = current_schema()`},
+	} {
+		for _, table := range c.names(round.tables) {
+			c.sql(`DROP TABLE IF EXISTS ` + pgx.Identifier{table}.Sanitize() + ` CASCADE`)
 		}
-		for _, s := range spoken(body) {
-			if len(s) > 4 && strings.Contains(logs.String(), s) {
-				c.Errorf("%s: el registro lleva %q", o.ID, s)
+		failed := 0
+		for _, o := range c.ops {
+			body := c.example(o, 0)
+			r := c.do(who, o.ID, body)
+			_, m, _ := r.error()
+			// Lo que no usa las tablas de la app puede salir bien. Decir que la culpa es de
+			// quien lo pide, o que la fila no existe, no.
+			generic := (r.code == 500 || r.code == 503) && (strings.HasPrefix(m, "Algo ha fallado") || strings.HasPrefix(m, "Ahora mismo no responde"))
+			if generic {
+				failed++
+			} else if r.code != 200 || round.all {
+				c.Errorf("%s, %s: %d %s", o.ID, round.name, r.code, r.raw)
 			}
+			for _, outside := range []bool{false, true} { // con true, también pregunta lo que escribe
+				if o.Tool == "" {
+					break
+				}
+				res, s := c.tool(sess, o, body, outside)
+				if fine := !res.IsError || question(res) != nil; fine && round.all || !fine && !strings.HasPrefix(s, "algo ha fallado") {
+					c.Errorf("%s, %s: %s", o.Tool, round.name, s)
+				}
+			}
+			for _, s := range spoken(body) {
+				if len(s) > 4 && strings.Contains(logs.String(), s) {
+					c.Errorf("%s: el registro lleva %q", o.ID, s)
+				}
+			}
+		}
+		if failed == 0 {
+			c.Errorf("%s no ha fallado ninguna operación: la prueba no comprueba nada", round.name)
 		}
 	}
 	if s := logs.String(); !strings.Contains(s, "SQLSTATE") || strings.Contains(s, who) {
