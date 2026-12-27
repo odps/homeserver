@@ -9,6 +9,7 @@ Todas las apps van en un solo binario, `cmd/hs`, que elige cuál ser por el nomb
 ```
 go run ./cmd/nueva recetas "Recetas"                                        # -acento "#2b5c86,#8db8f2"
 go run ./cmd/hs openapi -w api/openapi                                      # y cada vez que cambies una operación
+ANOTAR_HERRAMIENTAS=1 go test ./cmd/hs -run TestEvaluationTools             # igual, para el examen del asistente (con TEST_DATABASE_URL)
 go test ./apps/recetas ./cmd/hs                                             # con TEST_DATABASE_URL
 HS_VER=127.0.0.1:8899 go test ./apps/recetas -run TestSee -timeout 0        # para verla
 go run ./platform/ui/iconos apps/recetas                                    # al acabar su icon.svg

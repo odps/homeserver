@@ -39,6 +39,10 @@ func TestNewApp(t *testing.T) {
 	}
 	run("", "go", "vet", "./apps/"+name, "./cmd/hs", "./platform/app")
 	run("", "go", "run", "./cmd/hs", "openapi", "-w", "api/openapi")
+	// La evaluación del asistente lleva la lista de herramientas de todas las apps.
+	t.Setenv("ANOTAR_HERRAMIENTAS", "1")
+	run("ok", "go", "test", "-run", "TestEvaluationTools", "./cmd/hs")
+	t.Setenv("ANOTAR_HERRAMIENTAS", "") // vacía, no se anota
 	run("ok", "go", "test", "./apps/"+name, "./cmd/hs")
 	run("ok", "go", "test", "-run", "TestInternalCalls", "./platform/app")
 	if os.Getenv("TEST_DATABASE_URL") != "" { // sin base de datos no prueban nada

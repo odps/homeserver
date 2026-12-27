@@ -617,8 +617,8 @@ func (a *agent) cierraTurno(ctx context.Context, t turno, f cierre, preguntas []
 // sePasa dice si un fallo de la base es de no llegar a ella, y no de lo que se le pide.
 func sePasa(err error) bool {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) { // se para o arranca, sin sitio, la conexión, otra a la vez
-		return slices.Contains([]string{"57", "53", "08", "40"}, pg.Code[:min(2, len(pg.Code))])
+	if errors.As(err, &pg) { // se para o arranca, sin sitio, la conexión, otra a la vez, esperando un bloqueo
+		return pg.Code == "55P03" || slices.Contains([]string{"57", "53", "08", "40"}, pg.Code[:min(2, len(pg.Code))])
 	}
 	var conn *pgconn.ConnectError
 	var red net.Error

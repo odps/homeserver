@@ -47,6 +47,7 @@ func main() {
 	fmt.Printf(`Hecha: apps/%[1]s, en el puerto %[2]d.
 
   go run ./cmd/hs openapi -w api/openapi                                   y cada vez que cambies una operación
+  ANOTAR_HERRAMIENTAS=1 go test ./cmd/hs -run TestEvaluationTools          igual, para el examen del asistente
   go test ./apps/%[1]s ./cmd/hs                                            con TEST_DATABASE_URL
   HS_VER=127.0.0.1:8899 go test ./apps/%[1]s -run TestSee -timeout 0       para verla
   go run ./platform/ui/iconos apps/%[1]s                                   al acabar su icon.svg

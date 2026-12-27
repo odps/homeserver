@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // sinBase hace que cerrar un turno falle como si PostgreSQL se estuviera reiniciando.
@@ -197,5 +199,14 @@ func TestTextosDeLaWeb(t *testing.T) {
 	otra := ana().con("X-Auth-User", "luis").con("Accept", "text/html").con("X-Forwarded-Prefix", "/asistente")
 	if code, pag := x.pide(otra, "GET", "/", "", ""); code != 403 || !strings.Contains(pag, `<a href="/">Ir al inicio</a>`) || strings.Contains(pag, "Ir al inicio de") {
 		t.Errorf("%d %s", code, pag)
+	}
+}
+
+// Qué fallos de la base se pasan solos: con esos se insiste en guardar la respuesta.
+func TestQueFallosSePasan(t *testing.T) {
+	for codigo, quiere := range map[string]bool{"57P03": true, "08006": true, "40001": true, "55P03": true, "23505": false, "42P01": false, "": false} {
+		if got := sePasa(fmt.Errorf("guardar: %w", &pgconn.PgError{Code: codigo})); got != quiere {
+			t.Errorf("%q: %v", codigo, got)
+		}
 	}
 }

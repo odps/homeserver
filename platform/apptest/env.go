@@ -87,3 +87,6 @@ func (w *behindGateway) WriteHeader(status int) {
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
+
+// Unwrap deja que lo que va llegando poco a poco (SSE) salga al momento.
+func (w *behindGateway) Unwrap() http.ResponseWriter { return w.ResponseWriter }
