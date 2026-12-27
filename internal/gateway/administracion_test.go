@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -186,5 +187,39 @@ func TestInicioConLasCuentasRotas(t *testing.T) {
 	resp, _ = otra.Get(h.gw.URL + "/")
 	if page := body(t, resp); resp.StatusCode != http.StatusOK || strings.Contains(page, "reparación") || strings.Contains(page, "/administracion/") {
 		t.Errorf("a los demás se les cuenta: %d", resp.StatusCode)
+	}
+}
+
+// Quien pide una contraseña nueva para su cuenta, que es la que abre Administración, se
+// queda sin sesión con ella: la página lo dice, y el refresco no se la lleva (panel.js,
+// testdata/panel_prueba.mjs).
+func TestAdministracionSinSesion(t *testing.T) {
+	i := de2c(t)
+	p := i.persona()
+	p.quiere(p.post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
+	pide := func(user string) string {
+		r := p.envia("/administracion/", "/panel/users", url.Values{"action": {"reset"}, "username": {user}})
+		m := regexp.MustCompile(`id="new-secret">([^<]+)<`).FindStringSubmatch(r.texto)
+		if r.StatusCode != http.StatusOK || m == nil {
+			t.Fatalf("%s: %d", user, r.StatusCode)
+		}
+		if avisa := strings.Contains(r.texto, "Cópiala antes de salir de aquí"); avisa != (user == "ana") {
+			t.Errorf("%s: avisa de que se cierra la sesión: %v", user, avisa)
+		}
+		return m[1]
+	}
+	pide("luis")
+	clave := pide("ana")
+	if r := p.get("/panel/frag/users"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("el refresco: %d", r.StatusCode)
+	}
+	i.entra(i.persona(), "ana", clave, i.secret)
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/panel_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -47,6 +47,7 @@ type panelData struct {
 	Cuentas   map[string]cuentaVista // por usuario: su código y si abre Administración
 	Vinculada string                 // la cuenta que abre Administración; vacía, ninguna
 	Problema  string                 // lo que hay que arreglar en las cuentas
+	Reparable bool                   // y lo arregla «Reparar las cuentas»
 	Alta      altaForm               // lo escrito en «Crear cuenta», si no ha valido
 	Uso       []usoVista             // cómo le llega a cada app quién pide (identidad.go)
 	UsoListas int
@@ -54,6 +55,7 @@ type panelData struct {
 	AppSess   []session // sesiones abiertas de las cuentas de apps
 	NewSecret string    // contraseña temporal recién creada (se muestra una vez)
 	SecretFor string
+	Cerrada   bool // y con ella se ha cerrado esta sesión: es la cuenta de quien la pide
 	Assistant assistantView
 	Alerts    alertsView
 	Backups   backupView
@@ -98,7 +100,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		d.Sessions = g.sessions.list(now)
 		d.Audit = g.audit.recientes(40)
 		d.Recovery = g.recovery.remaining()
-		d.Vinculada, d.Problema = g.estadoCuentas()
+		d.Vinculada, d.Problema, d.Reparable = g.estadoCuentas()
 		if d.Apps == nil {
 			d.Apps = g.appStatuses(r.Context())
 		}
@@ -125,7 +127,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		d.AppNames = g.appNames()
 		d.Offered = slices.DeleteFunc(g.appNames(), func(n string) bool { return g.apps[n].Hidden })
 		d.Users = g.userViews()
-		d.Vinculada, d.Problema = g.estadoCuentas()
+		d.Vinculada, d.Problema, d.Reparable = g.estadoCuentas()
 		d.Cuentas = map[string]cuentaVista{}
 		for _, u := range d.Users {
 			if c, err := g.cuentaDe(u.Username); err == nil {
@@ -393,6 +395,10 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 	g.panelEntero(w, r, http.StatusOK, func(d *panelData) {
 		d.NewSecret, d.SecretFor = secret, username
 		d.Flash = "Contraseña temporal de «" + username + "». Pásasela por un canal seguro; la puede cambiar en Mi cuenta."
+		// La de quien abre Administración cierra también esta sesión (claveNueva).
+		if c, err := g.cuentaDe(username); err == nil && c.Vinculada {
+			d.Cerrada, d.Flash = true, "Contraseña temporal de «"+username+"». Cópiala antes de salir de esta página: se han cerrado sus sesiones, y esta también."
+		}
 	})
 }
 

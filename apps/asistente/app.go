@@ -30,7 +30,7 @@ func setup(env *app.Env) error {
 	env.Go("asistente", a.run)
 	env.Mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte("Asistente del homeserver: se usa desde Telegram y se configura en el panel.\n"))
+		w.Write([]byte("Asistente del homeserver: se usa desde Telegram y se configura en Administración, Asistente.\n"))
 	})
 	env.Mux.HandleFunc("POST /interno/resumir", a.internalSummary)
 	return nil

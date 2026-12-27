@@ -50,7 +50,7 @@ func muestras(t testing.TB) []muestra {
 			}
 			out = append(out, c)
 		}
-		return append(out, Tarjeta{Titulo: "Asistente", Href: "/asistente/", Letra: "A", Nota: "Por Telegram"})[:n]
+		return append(out, Tarjeta{Titulo: "Asistente", Href: "/administracion/#asistente", Letra: "A", Nota: "Por Telegram"})[:n]
 	}
 	sesiones := []Sesion{
 		{ID: "a", Aparato: "Chrome en Android", IP: "192.0.2.10", Vista: now, Esta: true},

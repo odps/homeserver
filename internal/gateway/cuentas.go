@@ -611,10 +611,15 @@ func (g *gateway) cuentaDe(usuario string) (cuentaVista, error) {
 }
 
 // estadoCuentas dice qué cuenta abre Administración y qué hay que arreglar, si algo.
-func (g *gateway) estadoCuentas() (vinculada string, problema string) {
+// reparable es que lo arregla «Reparar las cuentas» (reparaCuentas), y nada más lo arregla.
+func (g *gateway) estadoCuentas() (vinculada, problema string, reparable bool) {
+	_, hay, errUsuarios := g.users.todas()
 	m, err := g.cuentas.lee()
+	if errUsuarios != nil || !hay && len(m) > 1 {
+		return "", "El fichero de los usuarios (state/gateway-users.json) falta o está dañado: restáuralo de una copia. Mientras tanto nadie puede usar sus apps ni entrar en ellas.", false
+	}
 	if err != nil {
-		return "", "Las cuentas necesitan una reparación: su fichero no se entiende. Mientras tanto se puede usar lo que ya está abierto, pero no entrar."
+		return "", "Las cuentas necesitan una reparación: su fichero no se entiende. Mientras tanto se puede usar lo que ya está abierto, pero no entrar.", true
 	}
 	for id, c := range m {
 		if c.Factor != nil && c.Deleted.IsZero() && g.cuentas.secretoDe(id) == nil {
@@ -633,7 +638,7 @@ func (g *gateway) estadoCuentas() (vinculada string, problema string) {
 	case g.cuentas.enMemoria() || g.sessions.sinGuardar() || g.appSessions.sinGuardar():
 		problema = "No se han podido guardar las cuentas o las sesiones: mira el espacio libre."
 	}
-	return vinculada, problema
+	return vinculada, problema, false
 }
 
 // altaCuenta crea una cuenta con una contraseña temporal. El nombre de una borrada solo

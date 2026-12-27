@@ -33,8 +33,8 @@ var ordenInicio = []string{"libros", "dossier", "agenda", "entreno", "noticias",
 func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	v, _ := g.visitaDe(r)
 	u, _ := g.users.get(v.User)
-	d := &hub.Inicio{Marco: g.marco(r, ""), Nombre: v.Name, Apps: g.tarjetas(r, u), Administra: v.administra(), Recomienda: !v.Factor}
-	_, problema := g.estadoCuentas()
+	d := &hub.Inicio{Marco: g.marco(r, ""), Nombre: v.Name, Apps: g.tarjetas(r, u, v.administra()), Administra: v.administra(), Recomienda: !v.Factor}
+	_, problema, _ := g.estadoCuentas()
 	if problema != "" && (v.administra() || v.Role == "admin") {
 		d.Notas = append(d.Notas, problema)
 		// Allí se repara. Con las cuentas rotas no la abre ninguna, y esa página dice cómo entrar.
@@ -49,7 +49,7 @@ func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 }
 
 // tarjetas son las apps de la cuenta, en su orden. Las ocultas y las retiradas, no.
-func (g *gateway) tarjetas(r *http.Request, u appUser) (out []hub.Tarjeta) {
+func (g *gateway) tarjetas(r *http.Request, u appUser, administra bool) (out []hub.Tarjeta) {
 	type puesta struct {
 		hub.Tarjeta
 		puesto int
@@ -73,8 +73,11 @@ func (g *gateway) tarjetas(r *http.Request, u appUser) (out []hub.Tarjeta) {
 		if p < 0 {
 			p = len(ordenInicio)
 		}
-		if name == "asistente" { // su sitio es Telegram: aquí solo hay una página que lo dice
-			c.Nota, p = "Por Telegram", len(ordenInicio)+1
+		if name == "asistente" { // su sitio es Telegram: aquí solo se configura
+			if !administra {
+				continue
+			}
+			c.Nota, c.Href, p = "Por Telegram", rutaAdministracion+"#asistente", len(ordenInicio)+1
 		}
 		list = append(list, puesta{c, p})
 	}

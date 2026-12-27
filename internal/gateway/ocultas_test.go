@@ -25,12 +25,17 @@ func TestAppsOcultas(t *testing.T) {
 	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, caida), Hidden: true}
 	h.g.apps["cartera"], h.g.apps["zeta"], h.g.apps["asistente"] = appSpec{Name: "cartera"}, appSpec{Name: "zeta", Title: "Álbum"}, appSpec{Name: "asistente"}
 	// El inicio: ni ocultas ni retiradas, las más usadas delante y el asistente al final.
-	var salen []string
-	for _, a := range h.g.tarjetas(httptest.NewRequest("GET", "/", nil), appUser{Apps: []string{"hola", "retirada", "zeta", "asistente", "cartera", "libros"}}) {
-		salen = append(salen, a.Titulo+a.Nota)
-	}
-	if got := strings.Join(salen, " "); got != "Libros Cartera Álbum AsistentePor Telegram" {
-		t.Errorf("en el inicio: %s", got)
+	// Este lleva a donde se configura, así que solo le sale a quien puede.
+	for administra, quiere := range map[bool]string{
+		true: "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/administracion/#asistente", false: "Libros/libros/ Cartera/cartera/ Álbum/zeta/",
+	} {
+		var salen []string
+		for _, a := range h.g.tarjetas(httptest.NewRequest("GET", "/", nil), appUser{Apps: []string{"hola", "retirada", "zeta", "asistente", "cartera", "libros"}}, administra) {
+			salen = append(salen, a.Titulo+a.Href)
+		}
+		if got := strings.Join(salen, " "); got != quiere {
+			t.Errorf("en el inicio, administra %v: %s", administra, got)
+		}
 	}
 	delete(h.g.apps, "cartera")
 	delete(h.g.apps, "zeta")

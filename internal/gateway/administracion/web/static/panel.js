@@ -7,18 +7,27 @@
 // llevarse a nadie de la página: puede tener un formulario a medias, que además no se
 // pierde, porque al mandarlo se pide el código y se repite.
 let parado = false;
-const caduca = () => {
+const para = (texto, boton, href) => {
   if (parado) return;
   parado = true;
   const p = document.createElement("p");
   p.className = "caducado";
   p.setAttribute("role", "status");
   const a = document.createElement("a");
-  a.href = "/_confirmar?next=" + encodeURIComponent("/administracion/");
+  a.href = href + "?next=" + encodeURIComponent("/administracion/");
   a.className = "button small";
-  a.textContent = "Escribir el código";
-  p.append("Han pasado 10 minutos: confirma con tu código para seguir viendo datos al día. ", a);
+  a.textContent = boton;
+  p.append(texto, a);
   document.querySelector(".content").prepend(p);
+};
+const caduca = () =>
+  para("Han pasado 10 minutos: confirma con tu código para seguir viendo datos al día. ", "Escribir el código", "/_confirmar");
+
+// Sin sesión, a entrar. Menos si la página es lo que ha contestado un formulario: puede
+// llevar una contraseña o un token que solo están en ella, y recargarla los perdería.
+const cerrada = () => {
+  if (location.pathname === "/administracion/") return location.reload();
+  para("Tu sesión se ha cerrado. Antes de irte, copia lo que solo se enseña una vez. ", "Entrar", "/_login");
 };
 
 // Una sección con [data-soon] espera un cambio inminente: se mira cada 3 s.
@@ -31,7 +40,7 @@ for (const el of document.querySelectorAll("[data-refresh]")) {
     if (!(document.hidden || el.contains(document.activeElement) || el.querySelector("details[open]"))) {
       try {
         const r = await fetch(el.dataset.refresh, { headers: { Accept: "text/html" } });
-        if (r.status === 401) return location.reload(); // sin sesión: a entrar
+        if (r.status === 401) return cerrada();
         if (r.status === 403) return caduca();
         if (r.ok) el.innerHTML = await r.text();
       } catch {

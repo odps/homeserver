@@ -37,7 +37,7 @@ plantilla «sec-…» que también se pide suelta (/panel/frag/…), para refres
       {{with .NewSecret}}
       <div class="reveal" role="alert">
         <p class="reveal-title">Contraseña temporal de <strong>{{$.SecretFor}}</strong> · solo se muestra ahora</p>
-        <p class="hint">Pásasela por un canal seguro; podrá cambiarla en Mi cuenta.</p>
+        <p class="hint">{{if $.Cerrada}}Cópiala antes de salir de aquí: se han cerrado tus sesiones, y esta también. Entra con ella y cámbiala en Mi cuenta.{{else}}Pásasela por un canal seguro; podrá cambiarla en Mi cuenta.{{end}}</p>
         <div class="copy-row"><code id="new-secret">{{.}}</code><button type="button" class="small" data-copy="new-secret">Copiar</button></div>
       </div>
       {{end}}
@@ -287,11 +287,11 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 <header class="sec-head">
   <div><h2 id="h-security">Seguridad</h2><p class="sec-desc">Quién tiene la puerta abierta: sesiones de administración, tokens de acceso y el registro de lo que ha pasado.</p></div>
 </header>
-{{with .Problema}}<div class="alert"><div class="grow"><strong>{{.}}</strong>
+{{with .Problema}}{{if not $.Reparable}}<p class="alert"><strong>{{.}}</strong></p>{{else}}<div class="alert"><div class="grow"><strong>{{.}}</strong>
   <p class="small">Mientras tanto, las sesiones abiertas siguen en sus apps, y aquí se entra con la contraseña de administración. «Reparar» aparta el fichero dañado y rehace las cuentas: quien tenga su propio código de verificación se queda sin él y tendrá que activarlo otra vez.</p></div>
   <form method="post" action="/panel/users" data-confirm="¿Reparar las cuentas? Quien tenga su propio código de verificación tendrá que activarlo otra vez.">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="reparar">
-    <button class="danger-ghost small">Reparar las cuentas</button></form></div>{{end}}
+    <button class="danger-ghost small">Reparar las cuentas</button></form></div>{{end}}{{end}}
 <div class="grid two">
   <div>
     <h3 class="sub">Sesiones con la contraseña de administración</h3>

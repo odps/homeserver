@@ -551,7 +551,7 @@ func TestUnirElAdministrador(t *testing.T) {
 			os.Remove(i.fichero("gateway-accounts.json"))
 			reescribe2c(i, "gateway-users.json", c.pon)
 			i.arranca()
-			vinculada, problema := i.g.estadoCuentas()
+			vinculada, problema, _ := i.g.estadoCuentas()
 			if vinculada != c.unir || (problema == "") != (c.unir != "") {
 				t.Fatalf("%q %q", vinculada, problema)
 			}
@@ -564,7 +564,7 @@ func TestUnirElAdministrador(t *testing.T) {
 				}
 			})
 			i.arranca()
-			if v, _ := i.g.estadoCuentas(); v != c.unir {
+			if v, _, _ := i.g.estadoCuentas(); v != c.unir {
 				t.Fatalf("después se une a %q", v)
 			}
 			// Tener el rol no da Administración; ser la unida, sí. /login, siempre.
@@ -592,7 +592,7 @@ func TestUnidaSinRol(t *testing.T) {
 	if r := n.get("/administracion/"); r.StatusCode != http.StatusForbidden || !strings.Contains(r.texto, "/login?next=") {
 		t.Fatalf("%d %s", r.StatusCode, r.texto)
 	}
-	if v, problema := i.g.estadoCuentas(); v != "" || problema == "" {
+	if v, problema, reparable := i.g.estadoCuentas(); v != "" || problema == "" || reparable {
 		t.Fatalf("no lo dice: %q %q", v, problema)
 	}
 }
@@ -683,13 +683,13 @@ func (i *instalacion) comprobarRotas() {
 		t.Errorf("vale un código que ya se pudo usar: %d", r.StatusCode)
 	}
 	p.quiere(p.post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
-	p.quiere(p.get("/administracion/"), http.StatusOK, "")
+	i.seguridadDice("Las cuentas necesitan una reparación", true)
 
 	sin, err := i.g.reparaCuentas()
 	if err != nil || strings.Join(sin, ",") != "eva,luis" {
 		t.Fatalf("reparar: %v %v", sin, err)
 	}
-	if v, problema := i.g.estadoCuentas(); v != "ana" || problema != "" {
+	if v, problema, _ := i.g.estadoCuentas(); v != "ana" || problema != "" {
 		t.Errorf("tras reparar: %q %q", v, problema)
 	}
 	if _, err := i.g.reparaCuentas(); !errors.Is(err, errSanas) {
@@ -700,6 +700,17 @@ func (i *instalacion) comprobarRotas() {
 	}
 	i.entra(otro, "luis", "clave-de-luis-2c", nil)
 	i.entra(i.persona(), "ana", "clave-de-ana-2c", i.secret)
+}
+
+// seguridadDice: Administración cuenta qué pasa, y solo ofrece «Reparar» si lo arregla.
+func (i *instalacion) seguridadDice(que string, repara bool) {
+	i.t.Helper()
+	p := i.persona()
+	p.quiere(p.post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
+	texto := p.get("/panel/frag/security").texto
+	if !strings.Contains(texto, que) || strings.Contains(texto, `value="reparar"`) != repara || strings.Contains(texto, "aparta el fichero") != repara {
+		i.t.Errorf("Seguridad, con «%s» (reparar: %v): %.900s", que, repara, texto)
+	}
 }
 
 // Se estropea con la pasarela en marcha: lo mismo.
@@ -714,9 +725,7 @@ func TestClaveDeCuentasPerdida(t *testing.T) {
 	secreto, codes := i.conCodigo("luis")
 	os.Remove(filepath.Join(i.srv, "env", claveCuentas))
 	i.arranca()
-	if _, problema := i.g.estadoCuentas(); !strings.Contains(problema, claveCuentas) {
-		t.Errorf("no lo dice: %q", problema)
-	}
+	i.seguridadDice(claveCuentas, false)
 	// A la unida no le afecta.
 	i.entra(i.persona(), "ana", "clave-de-ana-2c", i.secret)
 	// Luis no puede con la app de códigos, pero sí con uno de recuperación.
@@ -764,6 +773,7 @@ func TestUsuariosIlegibles(t *testing.T) {
 			}
 			p := i.persona()
 			p.quiere(p.post("/login", url.Values{"password": {"panel-de-prueba-largo"}, "code": {i.codigo(i.secret)}}), http.StatusSeeOther, "/administracion/")
+			i.seguridadDice("state/gateway-users.json", false)
 			i.g.repaso(i.reloj.now())
 			if len(lee2c[sesion2c](i, "gateway-app-sessions.json")) != sesiones {
 				t.Error("se cierran sesiones")
