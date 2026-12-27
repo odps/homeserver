@@ -4,12 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/httpx"
 	"homeserver/platform/ops"
+	"homeserver/platform/ui"
 )
 
 // usaMemoria llama a una herramienta de la memoria como lo haría el bucle.
@@ -461,6 +473,126 @@ func TestRecuerdosCifradosYConTope(t *testing.T) {
 	}
 }
 
+// ---- La página ----
+
+// webMemoria sirve la página como si entrara ana; con otra persona, la que diga entra.
+func webMemoria(t *testing.T, a *agent, entra quienEntra) func(method, path, form string) *httptest.ResponseRecorder {
+	t.Helper()
+	plantilla, err := os.ReadFile("web/recuerdos.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &app.Env{Name: "asistente", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Mux: http.NewServeMux()}
+	site, err := httpx.New(env, ui.App{Title: "Asistente", Accent: ui.Accent{Light: "#1f6a66", Dark: "#72d1c8"}, Web: fstest.MapFS{
+		"web/recuerdos.html":  {Data: plantilla},
+		"web/static/icon.svg": {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.rutasRecuerdos(site, entra)
+	return func(method, path, form string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form))
+		r.Header.Set("X-Auth-User", "ana")
+		r.Header.Set("X-Auth-Name", "Ana")
+		r.Header.Set("X-Forwarded-Prefix", "/asistente")
+		r.Header.Set("Accept", "text/html")
+		if method == "POST" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		rec := httptest.NewRecorder()
+		env.Mux.ServeHTTP(rec, r)
+		return rec
+	}
+}
+
+func TestPaginaRecuerdos(t *testing.T) {
+	a, _, _ := newTestAgent(t)
+	pide := webMemoria(t, a, func(http.ResponseWriter, *http.Request) (config, bool) { return config{AppsUser: "ana"}, true })
+	luis := pon(t, a, "luis", "gusto", "Le gusta el fútbol")
+	tiene := func(rec *httptest.ResponseRecorder, code int, quiere ...string) string {
+		t.Helper()
+		body := rec.Body.String()
+		if rec.Code != code {
+			t.Errorf("estado %d, quiero %d", rec.Code, code)
+		}
+		for _, q := range quiere {
+			if !strings.Contains(body, q) {
+				t.Errorf("falta %q", q)
+			}
+		}
+		if regexp.MustCompile(`(?i)<script|\sstyle=|\son[a-z]+=`).MatchString(body) || strings.Contains(body, "fútbol") {
+			t.Error("lleva scripts, algo en línea o lo de otra cuenta")
+		}
+		return body
+	}
+	form := func(kv ...string) string {
+		v := url.Values{}
+		for i := 0; i < len(kv); i += 2 {
+			v.Set(kv[i], kv[i+1])
+		}
+		return v.Encode()
+	}
+	tiene(pide("GET", "/recuerdos", ""), 200, "Todavía no recuerdo nada", `action="/asistente/recuerdos/nuevo"`)
+	if rec := pide("POST", "/recuerdos/nuevo", form("texto", "Le gusta <b>el té</b>", "categoria", "gusto")); rec.Code != 303 || rec.Header().Get("Location") != "/recuerdos?ok=recordado" {
+		t.Fatalf("añadir: %d %v", rec.Code, rec.Header())
+	}
+	id := mustID(t, a, "ana", 1)
+	tiene(pide("GET", "/recuerdos?ok=recordado", ""), 200, "Guardado.", "Gustos", "Le gusta &lt;b&gt;el té", `href="/asistente/recuerdos/`+id+`"`)
+	tiene(pide("POST", "/recuerdos/nuevo", form("texto", "mira https://ejemplo.com")), 422, `role="alert"`, "direcciones web", "mira https://ejemplo.com")
+	tiene(pide("GET", "/recuerdos/"+id, ""), 200, "&lt;b&gt;el té", `<option value="gusto" selected>`, "?borrar=1")
+	if rec := pide("POST", "/recuerdos/"+id, form("texto", "Soy celíaco", "categoria", "persona")); rec.Code != 303 || textos(t, a, "ana") != "Soy celíaco" {
+		t.Errorf("cambiar: %d %s", rec.Code, textos(t, a, "ana"))
+	}
+	if m, _, _ := a.store.recuerdo(t.Context(), "ana", id); !m.Delicado || m.Categoria != "persona" || m.Num != 1 {
+		t.Errorf("al cambiarlo a mano: %+v", m)
+	}
+	tiene(pide("POST", "/recuerdos/"+id, form("texto", "")), 422, `role="alert"`)
+	// Lo de otra cuenta no está.
+	for _, c := range [][2]string{{"GET", ""}, {"POST", ""}} {
+		tiene(pide(c[0], "/recuerdos/"+luis.ID, form("texto", "x")), 404)
+	}
+	pide("POST", "/recuerdos/"+luis.ID+"/borrar", form("confirmar", "1"))
+	if textos(t, a, "luis") == "" {
+		t.Error("borra lo de otra cuenta")
+	}
+	// Olvidar, en dos pasos.
+	if pide("POST", "/recuerdos/"+id+"/borrar", ""); textos(t, a, "ana") == "" {
+		t.Error("olvida sin confirmar")
+	}
+	tiene(pide("GET", "/recuerdos/"+id+"?borrar=1", ""), 200, `name="confirmar" value="1"`)
+	if pide("POST", "/recuerdos/"+id+"/borrar", form("confirmar", "1")); textos(t, a, "ana") != "" {
+		t.Error("no lo olvida")
+	}
+	pon(t, a, "ana", "otro", "Uno")
+	pon(t, a, "ana", "otro", "Dos")
+	if pide("POST", "/recuerdos/borrar", ""); textos(t, a, "ana") == "" {
+		t.Error("olvida todo sin confirmar")
+	}
+	if pide("POST", "/recuerdos/borrar", form("confirmar", "1")); textos(t, a, "ana") != "" || textos(t, a, "luis") == "" {
+		t.Error("olvidar todo")
+	}
+}
+
+// Sin ser la persona no se ve ni se toca nada, en ninguna de las rutas.
+func TestRecuerdosSoloLaPersona(t *testing.T) {
+	a, _, _ := newTestAgent(t)
+	id := pon(t, a, "ana", "gusto", "Le gusta el té").ID
+	pide := webMemoria(t, a, func(rw http.ResponseWriter, _ *http.Request) (config, bool) {
+		http.Error(rw, "no", http.StatusForbidden)
+		return config{AppsUser: "ana"}, false
+	})
+	for _, c := range [][2]string{{"GET", "/recuerdos"}, {"GET", "/recuerdos/" + id}, {"POST", "/recuerdos/nuevo"}, {"POST", "/recuerdos/" + id}, {"POST", "/recuerdos/" + id + "/borrar"}, {"POST", "/recuerdos/borrar"}} {
+		rec := pide(c[0], c[1], "confirmar=1&texto=Otra+cosa")
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "té") {
+			t.Errorf("%s %s: %d", c[0], c[1], rec.Code)
+		}
+	}
+	if textos(t, a, "ana") != "Le gusta el té" {
+		t.Errorf("queda %q", textos(t, a, "ana"))
+	}
+}
+
 // Entero, desde Telegram: lo que dice la persona se guarda y se avisa, se le da al modelo en
 // el mensaje siguiente, y lo que pide un correo no se guarda sin su botón.
 func TestRecordarDesdeTelegram(t *testing.T) {
@@ -537,5 +669,13 @@ func TestAvisoAunqueFalle(t *testing.T) {
 	said := strings.Join(tgf.sent[antes:], "\n")
 	if !strings.Contains(said, "No he podido responder") || !strings.Contains(said, "He recordado: «Tiene una hermana, Luz»") {
 		t.Errorf("falla sin decir lo que ha recordado: %q", said)
+	}
+	evs, _, _, err := a.pendientes(ctx, c, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(evs, func(e enviado) bool { return e.Tipo == evOrden })
+	if i < 0 || !strings.Contains(string(evs[i].Datos), "Luz") || !strings.Contains(string(evs[i].Datos), botonOlvida) {
+		t.Errorf("en la página no sale: %+v", evs)
 	}
 }

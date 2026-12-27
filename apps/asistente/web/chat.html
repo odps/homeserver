@@ -1,0 +1,57 @@
+{{define "bloques"}}{{$lista := false}}{{range .}}{{if eq .B "li"}}{{if not $lista}}{{$lista = true}}<ul>{{end}}<li>{{template "trozos" .T}}</li>{{else}}{{if $lista}}{{$lista = false}}</ul>{{end}}<p>{{template "trozos" .T}}</p>{{end}}{{end}}{{if $lista}}</ul>{{end}}{{end}}
+
+{{define "trozos"}}{{range .}}{{if .U}}<a href="{{.U}}"{{if ne (slice .U 0 1) "/"}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}</a>{{else if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}{{end}}{{end}}
+
+{{define "chat.html"}}{{template "head" .}}
+<h1 class="vh">Chat con el asistente</h1>
+{{with .Falta}}<p class="note warn">{{.}}</p>{{end}}
+{{if .Antes}}<p class="mas"><a class="btn small" href="{{.Base}}/?antes={{.Antes}}">Ver lo anterior</a></p>{{end}}
+<div class="hilo" id="hilo" role="log" aria-label="Conversación" aria-live="off" data-base="{{.Base}}" data-seq="{{.Seq}}" data-cuenta="{{.Cuenta}}"{{if .Viejos}} data-viejos{{end}}>
+{{if .Vacio}}<section class="empty" id="vacia">
+  <p class="big">¿En qué te ayudo?</p>
+  <p>Es la misma conversación que en Telegram. Puedes preguntarme, por ejemplo:</p>
+  <ul class="ejemplos"><li>¿Qué tengo mañana por la tarde?</li><li>Apunta 20 € de gasolina y dime cómo va el mes</li><li>Recuerda que prefiero entrenar por la tarde</li></ul>
+</section>{{end}}
+{{range .Hilo}}{{if .Dia}}<p class="raya" data-dia="{{.Dia}}"><span>{{.Dia}}</span></p>
+{{else if .Raya}}<p class="raya nueva"><span>{{.Raya}}</span></p>
+{{else if .Mensaje}}{{with .Mensaje}}<article class="msj {{.De}}" data-id="{{.ID}}" data-turno="{{.Turno}}">
+  <p class="vh">{{if eq .De "talia"}}Talia{{else}}Tú{{end}}:</p>
+  <div class="burbuja">{{with .Etiqueta}}<span class="etiqueta">{{.}}</span>{{end}}{{template "bloques" .Texto}}</div>
+  <p class="pie"><time>{{.Hora}}</time>{{if and (eq .De "persona") (eq .Via "telegram")}} · Telegram{{end}}</p>
+  {{range .Avisos}}<div class="aviso">{{template "bloques" .Texto}}{{if .Botones}}<div class="botones">{{range .Botones}}<form method="post" action="{{$.Base}}/acciones"><button class="btn small" name="dato" value="{{.Dato}}">{{.Texto}}</button></form>{{end}}</div>{{end}}</div>
+  {{end}}{{if .Opciones}}{{$id := .ID}}<form class="botones opciones" method="post" action="{{$.Base}}/"><input type="hidden" name="id_cliente" value="{{$.IDCliente}}">{{range .Opciones}}<button class="btn small" name="opcion" value="{{$id}}:{{.N}}">{{.Texto}}</button>{{end}}</form>{{end}}
+</article>
+{{end}}{{else if .Pregunta}}{{with .Pregunta}}<section class="pregunta{{if .Borra}} borra{{end}}" data-ask="{{.ID}}" data-turno="{{.Turno}}" aria-label="{{.Titulo}}">
+  {{if eq .Estado "pendiente"}}<p class="que">{{.Titulo}}</p>
+  <p class="texto">{{.Texto}}</p>
+  {{with .Porque}}<p class="porque">{{.}}</p>{{end}}
+  <form class="botones" method="post" action="{{$.Base}}/preguntas/{{.ID}}"><button class="btn small {{if .Borra}}danger{{else}}primary{{end}}" name="si" value="1">{{if .Borra}}Borrar{{else}}Confirmar{{end}}</button><button class="btn small" name="si" value="0">No</button></form>
+  {{else}}<p class="que">{{.Titulo}}</p>
+  <p class="fin">{{if .Fin}}{{.Fin}}{{else}}Ya está contestado.{{end}}</p>{{end}}
+</section>
+{{end}}{{else if .Orden}}{{with .Orden}}<article class="msj orden" data-seq="{{.Seq}}">
+  {{with .Pide}}<p class="pide"><code>{{.}}</code></p>{{end}}
+  <div class="aviso">{{template "bloques" .Texto}}{{if .Botones}}<div class="botones">{{range .Botones}}<form method="post" action="{{$.Base}}/acciones"><button class="btn small" name="dato" value="{{.Dato}}">{{.Texto}}</button></form>{{end}}</div>{{end}}</div>
+</article>
+{{end}}{{else if .Error}}{{with .Error}}<section class="fallido" data-turno="{{.Turno}}">
+  <p>{{.Mensaje}}{{if .Hecho}} Antes ya había hecho esto: {{range $i, $h := .Hecho}}{{if $i}}, {{end}}{{$h}}{{end}}.{{end}}</p>
+  {{if .Reintentable}}<form class="botones" method="post" action="{{$.Base}}/turnos/{{.Turno}}/reintentar"><button class="btn small">Reintentar</button></form>{{end}}
+</section>
+{{end}}{{else if .Espera}}<section class="pensando" data-turno="{{.Espera}}">
+  <p>Pensando…</p>
+  <form method="post" action="{{$.Base}}/turnos/{{.Espera}}/parar"><button class="btn small">Parar</button></form>
+</section>
+{{end}}{{end}}</div>
+{{if .EnMarcha}}<noscript><meta http-equiv="refresh" content="5"></noscript>{{end}}
+{{if .Viejos}}<p class="mas"><a class="btn small" href="{{.Base}}/#fin">Volver a lo último</a></p>{{else}}
+<div class="pide-abajo" id="fin">
+  <p class="estado" id="estado" role="status"></p>
+  <form class="escribe" id="escribe" method="post" action="{{.Base}}/">
+    <input type="hidden" name="id_cliente" value="{{.IDCliente}}">
+    <label class="vh" for="texto">Mensaje</label>
+    <textarea id="texto" name="texto" rows="1" maxlength="8000" placeholder="Escribe a Talia" autocomplete="off" enterkeyhint="send" aria-describedby="ayuda">{{.Borrador}}</textarea>
+    <button class="btn primary enviar" id="enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
+  </form>
+  <p class="help" id="ayuda">Fotos, PDF y notas de voz: por ahora, por Telegram. <code>/ayuda</code> para ver las órdenes.</p>
+</div>{{end}}
+{{template "foot" .}}{{end}}

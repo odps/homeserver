@@ -1,0 +1,1082 @@
+package asistente
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"homeserver/platform/app"
+	"homeserver/platform/httpx"
+	"homeserver/platform/ui"
+)
+
+// La página del chat. Es la misma conversación que Telegram; lo que se escribe aquí no se
+// copia allí. Sin JavaScript funciona con formularios.
+
+const (
+	maxPagina   = 60               // mensajes de una vez
+	maxTexto    = 8000             // letras de un mensaje
+	maxCuerpo   = 32 << 10         // de una petición JSON
+	latido      = 20 * time.Second // para que nadie dé el stream por muerto
+	vidaStream  = 30 * time.Minute
+	maxLarga    = 25 * time.Second
+	esperaForma = 20 * time.Second // lo que espera la página sin JavaScript a la respuesta
+)
+
+const soloWeb = "web" // identidad.Quien.Via de una sesión en el navegador
+
+// persona dice si quien pide es la cuenta unida al asistente, con su sesión en el navegador:
+// ni un token, tampoco el del propio asistente, ni otra cuenta. Si no lo es, contesta ella
+// (una página que lo explica, o el error en JSON) y ok es false.
+func (a *agent) persona(rw http.ResponseWriter, r *http.Request) (c config, ok bool) {
+	c, who := a.cfg(), app.User(r)
+	status, why := http.StatusForbidden, ""
+	switch {
+	case !who.IsUser():
+		status, why = http.StatusUnauthorized, "Entra con tu cuenta para hablar con el asistente."
+	case c.AppsUser == "":
+		why = "El asistente todavía no está unido a ninguna cuenta. Se hace en Administración, Asistente."
+	case who.User != c.AppsUser:
+		why = "Este asistente es de otra cuenta, y sus conversaciones solo las ve ella."
+	case who.Via == "": // aún no se tiene la clave con la que firma la pasarela
+		status, why = http.StatusServiceUnavailable, "El asistente acaba de arrancar y todavía no puede comprobar quién eres. Vuelve a cargar la página en un momento."
+	case who.Via != soloWeb:
+		why = "El chat solo se abre entrando con tu cuenta en el navegador. Con un token no se puede."
+	default:
+		return c, true
+	}
+	if quiereJSON(r) {
+		fallaJSON(rw, status, "sin_permiso", why)
+	} else {
+		rw.Header().Set("Cache-Control", "no-store")
+		noPuede(rw, status, why)
+	}
+	return config{}, false
+}
+
+// noPuede explica por qué no se atiende algo; httpx lo pone en una página.
+func noPuede(rw http.ResponseWriter, status int, why string) { http.Error(rw, why, status) }
+
+func quiereJSON(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, "/chat/")
+}
+
+func fallaJSON(rw http.ResponseWriter, status int, codigo, mensaje string) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
+	json.NewEncoder(rw).Encode(map[string]any{"error": map[string]string{"codigo": codigo, "mensaje": mensaje}})
+}
+
+func daJSON(rw http.ResponseWriter, status int, v any) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
+	json.NewEncoder(rw).Encode(v)
+}
+
+// propia dice si la petición sale de una página de aquí. Los navegadores ponen la cabecera
+// en todas, y una página no la puede cambiar.
+func propia(r *http.Request) bool { return r.Header.Get("Sec-Fetch-Site") == "same-origin" }
+
+// pideJSON comprueba una petición de chat.js y lee su cuerpo en in.
+func (a *agent) pideJSON(rw http.ResponseWriter, r *http.Request, in any) (c config, ok bool) {
+	if c, ok = a.persona(rw, r); !ok {
+		return c, false
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" || !propia(r) {
+		fallaJSON(rw, http.StatusForbidden, "sin_permiso", "Esto solo se puede pedir desde la página del chat.")
+		return c, false
+	}
+	err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, maxCuerpo)).Decode(in)
+	var grande *http.MaxBytesError
+	switch {
+	case errors.As(err, &grande):
+		fallaJSON(rw, http.StatusRequestEntityTooLarge, "demasiado_largo", muyLargo)
+		return c, false
+	case err != nil && !errors.Is(err, io.EOF):
+		fallaJSON(rw, http.StatusBadRequest, "interno", "No se ha entendido la petición.")
+		return c, false
+	}
+	return c, true
+}
+
+const muyLargo = "Es demasiado largo: caben 8.000 letras."
+
+// chatRutas pone las rutas del chat.
+func (a *agent) chatRutas(site *httpx.Site) {
+	w := chatWeb{a, site}
+	site.HandleFunc("GET /{$}", w.pagina)
+	site.HandleFunc("POST /{$}", w.formEscribe)
+	site.HandleFunc("POST /preguntas/{id}", w.formPregunta)
+	site.HandleFunc("POST /turnos/{id}/{que}", w.formTurno)
+	site.HandleFunc("POST /acciones", w.formAccion)
+	site.HandleFunc("POST /chat/mensajes", w.escribe)
+	site.HandleFunc("POST /chat/turnos/{id}/{que}", w.turno)
+	site.HandleFunc("POST /chat/preguntas/{id}", w.pregunta)
+	site.HandleFunc("POST /chat/acciones", w.accion)
+	site.HandleFunc("GET /chat/directo", w.directo)
+	site.HandleFunc("GET /chat/sync", w.sync)
+}
+
+type chatWeb struct {
+	a    *agent
+	site *httpx.Site
+}
+
+// ---- Escribir ----
+
+type opcionElegida struct {
+	Mensaje int64 `json:"mensaje"`
+	N       int   `json:"n"`
+}
+
+type pedido struct {
+	IDCliente string         `json:"id_cliente"`
+	Texto     string         `json:"texto"`
+	Hace      float64        `json:"hace"` // segundos que ha esperado en la página, sin red
+	Opcion    *opcionElegida `json:"opcion"`
+}
+
+// errPedido es algo que hay que corregir de lo que ha llegado.
+type errPedido struct {
+	status          int
+	codigo, mensaje string
+}
+
+func (e errPedido) Error() string { return e.mensaje }
+
+// deWeb es el destino de un turno escrito aquí: lo que hay que enseñar ya va en los eventos.
+type deWeb struct{}
+
+func (deWeb) empieza(context.Context, turno) func()            { return func() {} }
+func (deWeb) contesta(context.Context, turno, respuesta) error { return nil }
+func (deWeb) falla(context.Context, turno, string, []aviso)    {}
+
+// recibeWeb es lo que hacen el formulario y chat.js. seq es el evento de una orden.
+func (a *agent) recibeWeb(ctx context.Context, c config, in pedido) (r recibo, seq int64, err error) {
+	texto := strings.TrimSpace(strings.ReplaceAll(in.Texto, "\r\n", "\n"))
+	if n := len(in.IDCliente); n < 8 || n > 64 || strings.HasPrefix(in.IDCliente, "tg:") {
+		return r, 0, errPedido{http.StatusBadRequest, codInterno, "No se ha entendido la petición."}
+	}
+	e := entrada{Texto: texto, Dicho: a.ahora(), Via: viaWeb, IDCliente: in.IDCliente}
+	if in.Hace > 0 && in.Hace <= 48*3600 {
+		e.Dicho = e.Dicho.Add(-time.Duration(in.Hace * float64(time.Second)))
+	}
+	if in.Opcion != nil {
+		// Lo que pone en un botón lo escribió el modelo: el texto sale de lo guardado, y entra
+		// diciendo que es un botón. La página no lo puede hacer pasar por escrito.
+		op, err := a.store.opcionDe(ctx, conversacion(c), c.AppsUser, *in.Opcion)
+		if err != nil {
+			return r, 0, err
+		}
+		e.Texto, e.Etiqueta = op, buttonLabel
+	}
+	switch n := utf8.RuneCountInString(e.Texto); {
+	case n == 0:
+		return r, 0, errPedido{http.StatusBadRequest, codInterno, "Escribe algo primero."}
+	case n > maxTexto:
+		return r, 0, errPedido{http.StatusRequestEntityTooLarge, "demasiado_largo", muyLargo}
+	}
+	if in.Opcion == nil && strings.HasPrefix(texto, "/") {
+		if seq, ok, err := a.ordenWeb(ctx, c, in.IDCliente, texto); ok || err != nil {
+			return recibo{Fin: yaEsta}, seq, err
+		}
+	}
+	r, err = a.recibe(ctx, c, e, deWeb{})
+	switch {
+	case errors.Is(err, errColaLlena):
+		err = errPedido{http.StatusConflict, "cola_llena", "Ya hay varios mensajes esperando. Espera a que conteste."}
+	case errors.Is(err, errOtroMensaje):
+		err = errPedido{http.StatusConflict, "repetido", "Ese mensaje ya se había mandado con otro texto."}
+	}
+	return r, 0, err
+}
+
+// ordenWeb atiende una orden escrita en la página. No entra en el hilo: es un evento.
+func (a *agent) ordenWeb(ctx context.Context, c config, id, texto string) (seq int64, ok bool, err error) {
+	chat, q := conversacion(c), &a.piezas().cola
+	q.entra.Lock()
+	defer q.entra.Unlock()
+	if i := slices.IndexFunc(q.ordenes, func(o ordenAtendida) bool { return o.id == id }); i >= 0 {
+		return q.ordenes[i].seq, true, nil
+	}
+	var r aviso
+	if cmd, _ := parteOrden(texto); (cmd == "/nuevo" || cmd == "/new") && a.ocupada(chat) {
+		r, ok = aviso{Texto: "Espera a que conteste, o páralo, y luego empezamos de nuevo."}, true
+	} else {
+		r, ok = a.orden(ctx, c, viaWeb, texto)
+	}
+	if !ok {
+		return 0, false, nil
+	}
+	p := newPseudonyms(a.store, chat, false)
+	g := evOrdenDada{Pide: p.hideText(ctx, cutClean(texto, 200))}
+	if !ordenViva(texto) {
+		if cmd, _ := parteOrden(texto); cmd == "/memoria" { // de lo olvidado no queda copia
+			r.Texto = reCitado().ReplaceAllString(r.Texto, "…")
+		}
+		g.Aviso = avisoGuardado{Texto: p.hideText(ctx, r.Texto), Botones: r.Botones}
+	}
+	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
+		if err := a.store.ponDueno(ctx, tx, chat, c.AppsUser); err != nil {
+			return err
+		}
+		seq, err = a.store.publica(ctx, tx, chat, c.AppsUser, 0, evOrden, g)
+		return err
+	})
+	if err != nil {
+		return 0, true, err
+	}
+	if q.ordenes = append(q.ordenes, ordenAtendida{id, seq}); len(q.ordenes) > 20 {
+		q.ordenes = q.ordenes[1:]
+	}
+	a.avisaPaginas(chat)
+	return seq, true, nil
+}
+
+var reCitado = lazyRe(`«[^»]*»`)
+
+// ordenViva dice si una orden solo enseña lo que hay. De esas no se guarda la respuesta: se
+// vuelve a mirar, y así no queda copia de una nota o un recuerdo que se ha borrado.
+func ordenViva(texto string) bool {
+	cmd, resto := parteOrden(texto)
+	return resto == "" && slices.Contains([]string{"/notas", "/memoria", "/ubicacion", "/ubicación"}, cmd)
+}
+
+// contestaErr responde en JSON a un error.
+func (w chatWeb) contestaErr(rw http.ResponseWriter, err error) {
+	var mal errPedido
+	if errors.As(err, &mal) {
+		fallaJSON(rw, mal.status, mal.codigo, mal.mensaje)
+		return
+	}
+	w.a.log.Error("chat", "err", app.Cause(err))
+	fallaJSON(rw, http.StatusInternalServerError, codInterno, "Algo ha fallado. Prueba otra vez.")
+}
+
+func (w chatWeb) escribe(rw http.ResponseWriter, r *http.Request) {
+	var in pedido
+	c, ok := w.a.pideJSON(rw, r, &in)
+	if !ok {
+		return
+	}
+	rec, seq, err := w.a.recibeWeb(r.Context(), c, in)
+	if err != nil {
+		w.contestaErr(rw, err)
+		return
+	}
+	status := http.StatusAccepted
+	if rec.Repetido {
+		status = http.StatusOK
+	}
+	daJSON(rw, status, map[string]any{"turno": rec.Turno, "seq": seq})
+}
+
+// formEscribe es el formulario sin JavaScript: espera un rato a la respuesta y vuelve a la
+// página, que la enseña o se recarga sola hasta que esté.
+func (w chatWeb) formEscribe(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.formulario(rw, r)
+	if !ok {
+		return
+	}
+	in := pedido{IDCliente: r.PostForm.Get("id_cliente"), Texto: r.PostForm.Get("texto")}
+	if m, n, ok := strings.Cut(r.PostForm.Get("opcion"), ":"); ok {
+		id, _ := strconv.ParseInt(m, 10, 64)
+		num, err := strconv.Atoi(n)
+		if err != nil {
+			num = -1
+		}
+		in.Opcion = &opcionElegida{id, num}
+	}
+	rec, _, err := w.a.recibeWeb(r.Context(), c, in)
+	var mal errPedido
+	switch {
+	case errors.As(err, &mal):
+		w.pinta(rw, r, c, app.Bad(mal.mensaje), in.Texto)
+		return
+	case err != nil:
+		w.site.Fail(rw, r, "escribir", err)
+		return
+	}
+	select {
+	case <-rec.Fin:
+	case <-time.After(esperaForma):
+	case <-r.Context().Done():
+	case <-w.a.piezas().directo.parando:
+	}
+	httpx.Back(rw, r, "/#fin", "")
+}
+
+// formulario comprueba un POST de la página sin JavaScript. Que venga de aquí lo mira ya la
+// pasarela; si el navegador lo dice, se mira también.
+func (w chatWeb) formulario(rw http.ResponseWriter, r *http.Request) (c config, ok bool) {
+	if c, ok = w.a.persona(rw, r); !ok {
+		return c, false
+	}
+	if r.Header.Get("Sec-Fetch-Site") != "" && !propia(r) {
+		noPuede(rw, http.StatusForbidden, "Esto solo se puede pedir desde la página del chat.")
+		return c, false
+	}
+	return c, httpx.Form(rw, r, 64<<10) // 8.000 letras con tilde, escapadas, pasan de 32 KB
+}
+
+// ---- Los turnos ----
+
+func (a *agent) sobreTurno(ctx context.Context, c config, id int64, que string) error {
+	switch que {
+	case "parar":
+		var mio bool
+		if err := a.store.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM turns WHERE id = $1 AND chat_id = $2 AND owner = $3)`,
+			id, conversacion(c), c.AppsUser).Scan(&mio); err != nil {
+			return err
+		}
+		if !mio || !a.para(ctx, id) {
+			return errPedido{http.StatusConflict, "ya_no_vale", "Eso ya no se está contestando."}
+		}
+		return nil
+	case "reintentar":
+		_, err := a.reintenta(ctx, c, id, deWeb{})
+		switch {
+		case errors.Is(err, errNoReintenta):
+			return errPedido{http.StatusConflict, "ya_no_vale", "Eso ya no se puede reintentar. Escríbemelo otra vez."}
+		case errors.Is(err, errColaLlena):
+			return errPedido{http.StatusConflict, "cola_llena", "Ya hay varios mensajes esperando. Espera a que conteste."}
+		}
+		return err
+	}
+	return errPedido{http.StatusNotFound, "ya_no_vale", "Eso no existe."}
+}
+
+func (w chatWeb) turno(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.a.pideJSON(rw, r, &struct{}{})
+	if !ok {
+		return
+	}
+	que := r.PathValue("que")
+	if err := w.a.sobreTurno(r.Context(), c, httpx.ID(r), que); err != nil {
+		w.contestaErr(rw, err)
+		return
+	}
+	status := http.StatusOK
+	if que == "reintentar" {
+		status = http.StatusAccepted
+	}
+	daJSON(rw, status, map[string]any{"turno": httpx.ID(r)})
+}
+
+func (w chatWeb) formTurno(rw http.ResponseWriter, r *http.Request) {
+	if c, ok := w.formulario(rw, r); ok {
+		w.vuelve(rw, r, c, w.a.sobreTurno(r.Context(), c, httpx.ID(r), r.PathValue("que")))
+	}
+}
+
+// vuelve a la página después de un formulario, o la enseña con lo que ha ido mal.
+func (w chatWeb) vuelve(rw http.ResponseWriter, r *http.Request, c config, err error) {
+	var mal errPedido
+	switch {
+	case errors.As(err, &mal):
+		w.pinta(rw, r, c, app.Bad(mal.mensaje), "")
+	case err != nil:
+		w.site.Fail(rw, r, "chat", err)
+	default:
+		httpx.Back(rw, r, "/#fin", "")
+	}
+}
+
+// ---- Las preguntas ----
+
+// sobrePregunta contesta a una confirmación. id es el nuestro: el código de la app no sale
+// nunca del servidor.
+func (a *agent) sobrePregunta(ctx context.Context, c config, id string, si bool) (filaAsk, error) {
+	var q filaAsk
+	if !reUUIDEntero().MatchString(id) {
+		return q, errPedido{http.StatusNotFound, "ya_no_vale", saidGone}
+	}
+	list, err := a.store.asks(ctx, conversacion(c), c.AppsUser, `x.id = $3`, id)
+	if err != nil {
+		return q, err
+	}
+	if len(list) == 0 {
+		return q, errPedido{http.StatusNotFound, "ya_no_vale", saidGone}
+	}
+	q, err = a.resuelveAsk(ctx, c, list[0], si, viaWeb)
+	if errors.Is(err, errRetry) {
+		return q, errPedido{http.StatusServiceUnavailable, codInterno, saidRetry}
+	}
+	return q, err
+}
+
+var reUUIDEntero = lazyRe(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+func (w chatWeb) pregunta(rw http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Si *bool `json:"si"`
+	}
+	c, ok := w.a.pideJSON(rw, r, &in)
+	if !ok {
+		return
+	}
+	if in.Si == nil {
+		fallaJSON(rw, http.StatusBadRequest, codInterno, "No se ha entendido la petición.")
+		return
+	}
+	q, err := w.a.sobrePregunta(r.Context(), c, r.PathValue("id"), *in.Si)
+	if err != nil {
+		w.contestaErr(rw, err)
+		return
+	}
+	v := w.a.vistaAsk(q)
+	daJSON(rw, http.StatusOK, map[string]string{"estado": v.Estado, "texto": v.Fin})
+}
+
+func (w chatWeb) formPregunta(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.formulario(rw, r)
+	if !ok {
+		return
+	}
+	si := r.PostForm.Get("si")
+	if si != "1" && si != "0" {
+		http.Error(rw, "error", http.StatusBadRequest)
+		return
+	}
+	_, err := w.a.sobrePregunta(r.Context(), c, r.PathValue("id"), si == "1")
+	w.vuelve(rw, r, c, err)
+}
+
+// ---- Los botones de los avisos ----
+
+// sobreAviso atiende un botón de los que pone el programa («Olvidar»).
+func (a *agent) sobreAviso(ctx context.Context, c config, dato string) (aviso, error) {
+	if len(dato) <= 64 {
+		if r, ok := a.accionMemoria(ctx, c, dato); ok {
+			return r, nil
+		}
+	}
+	return aviso{}, errPedido{http.StatusConflict, "ya_no_vale", saidGone}
+}
+
+func (w chatWeb) accion(rw http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Dato string `json:"dato"`
+	}
+	c, ok := w.a.pideJSON(rw, r, &in)
+	if !ok {
+		return
+	}
+	v, err := w.a.sobreAviso(r.Context(), c, in.Dato)
+	if err != nil {
+		w.contestaErr(rw, err)
+		return
+	}
+	daJSON(rw, http.StatusOK, vistaAviso{Texto: trozos(v.Texto, c.Apps), Botones: botones(v.Botones)})
+}
+
+// formAccion, además de hacerlo, tiene que enseñar lo que se contesta: puede ser otra
+// pregunta («¿Olvido todo?»).
+func (w chatWeb) formAccion(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.formulario(rw, r)
+	if !ok {
+		return
+	}
+	v, err := w.a.sobreAviso(r.Context(), c, r.PostForm.Get("dato"))
+	if err == nil {
+		err = w.a.avisoSuelto(r.Context(), c, v)
+	}
+	w.vuelve(rw, r, c, err)
+}
+
+func (a *agent) avisoSuelto(ctx context.Context, c config, v aviso) error {
+	chat := conversacion(c)
+	g := evOrdenDada{Aviso: avisoGuardado{Texto: newPseudonyms(a.store, chat, false).hideText(ctx, v.Texto), Botones: v.Botones}}
+	err := pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
+		_, err := a.store.publica(ctx, tx, chat, c.AppsUser, 0, evOrden, g)
+		return err
+	})
+	a.avisaPaginas(chat)
+	return err
+}
+
+// ---- En directo ----
+
+// directo es el stream de eventos (SSE). No se queda con una conexión a la base: la usa el
+// momento de leer y espera a que lo despierten.
+func (w chatWeb) directo(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.a.persona(rw, r)
+	if !ok {
+		return
+	}
+	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+		fallaJSON(rw, http.StatusForbidden, "sin_permiso", "Esto solo se puede pedir desde la página del chat.")
+		return
+	}
+	chat, d := conversacion(c), &w.a.piezas().directo
+	desde := numero(r.URL.Query().Get("desde"))
+	if n := numero(r.Header.Get("Last-Event-ID")); n > desde { // el navegador, al volver solo
+		desde = n
+	}
+	o, sale, ok := d.entra(chat, &d.streams, maxStreams)
+	if !ok {
+		rw.Header().Set("Retry-After", "10")
+		fallaJSON(rw, http.StatusServiceUnavailable, codInterno, "Hay demasiadas páginas del chat abiertas.")
+		return
+	}
+	defer sale()
+	h := rw.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(rw)
+	manda := func(id int64, tipo tipoEvento, datos any) error {
+		b, err := json.Marshal(datos)
+		if err != nil {
+			return err
+		}
+		if id > 0 {
+			fmt.Fprintf(rw, "id: %d\n", id)
+		}
+		_, err = fmt.Fprintf(rw, "event: %s\ndata: %s\n\n", tipo, b)
+		return err
+	}
+	fmt.Fprint(rw, "retry: 3000\n\n")
+	latir := time.NewTicker(latido)
+	defer latir.Stop()
+	fin := time.NewTimer(vidaStream)
+	defer fin.Stop()
+	primera, leer := true, true
+	for {
+		if leer {
+			if w.a.cfg().AppsUser != c.AppsUser || conversacion(w.a.cfg()) != chat {
+				manda(0, evResinc, struct{}{}) // el asistente es ahora de otra cuenta
+				rc.Flush()
+				return
+			}
+			evs, hasta, falta, err := w.a.pendientes(r.Context(), c, desde)
+			if err != nil {
+				if r.Context().Err() == nil {
+					w.a.log.Error("chat en directo", "err", app.Cause(err))
+				}
+				return // el navegador vuelve solo
+			}
+			if falta {
+				manda(0, evResinc, struct{}{})
+				rc.Flush()
+				return
+			}
+			for _, e := range evs {
+				if manda(e.Seq, e.Tipo, e.Datos) != nil {
+					return
+				}
+			}
+			leer, desde = hasta > desde, hasta // hasta que no quede nada
+			if leer {
+				continue
+			}
+			if primera {
+				primera = false
+				if m, ok := d.ahora(chat); ok {
+					manda(0, evTurnoInicio, enMarcha{Turno: m.Turno})
+					if m.Texto != "" {
+						manda(0, evHerrInicio, m)
+					}
+				}
+			}
+			if rc.Flush() != nil {
+				return
+			}
+		}
+		select {
+		case <-o.despierta:
+			leer = true
+			// Lo de progreso que quede es de antes de esto.
+			for vacio := false; !vacio; {
+				select {
+				case v := <-o.vivos:
+					manda(0, v.Tipo, v.Datos)
+				default:
+					vacio = true
+				}
+			}
+		case v := <-o.vivos:
+			manda(0, v.Tipo, v.Datos)
+			if rc.Flush() != nil {
+				return
+			}
+		case <-latir.C:
+			fmt.Fprint(rw, ": .\n\n")
+			if rc.Flush() != nil {
+				return
+			}
+		case <-fin.C:
+			manda(0, evReconectar, map[string]string{"motivo": "maximo"})
+			rc.Flush()
+			return
+		case <-d.parando:
+			manda(0, evReconectar, map[string]string{"motivo": "despliegue"})
+			rc.Flush()
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func numero(s string) int64 {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// sync es el respaldo del stream: espera a que haya algo, como mucho lo que se le diga.
+func (w chatWeb) sync(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.a.persona(rw, r)
+	if !ok {
+		return
+	}
+	if !propia(r) {
+		fallaJSON(rw, http.StatusForbidden, "sin_permiso", "Esto solo se puede pedir desde la página del chat.")
+		return
+	}
+	chat, d, q := conversacion(c), &w.a.piezas().directo, r.URL.Query()
+	desde := numero(q.Get("desde"))
+	o, sale, ok := d.entra(chat, &d.largas, maxLargas)
+	if !ok {
+		rw.Header().Set("Retry-After", "10")
+		fallaJSON(rw, http.StatusServiceUnavailable, codInterno, "Hay demasiadas páginas del chat abiertas.")
+		return
+	}
+	defer sale()
+	tope := time.NewTimer(min(time.Duration(numero(q.Get("esperar")))*time.Second, maxLarga))
+	defer tope.Stop()
+	for espera := true; ; {
+		evs, hasta, falta, err := w.a.pendientes(r.Context(), c, desde)
+		if err != nil {
+			w.contestaErr(rw, err)
+			return
+		}
+		if falta || len(evs) > 0 || !espera {
+			if evs == nil {
+				evs = []enviado{}
+			}
+			out := map[string]any{"eventos": evs, "hasta": hasta, "resincronizar": falta}
+			if m, ok := d.ahora(chat); ok {
+				out["marcha"] = m
+			}
+			daJSON(rw, http.StatusOK, out)
+			return
+		}
+		desde = hasta
+		select {
+		case <-o.despierta:
+		case <-o.vivos:
+			espera = false
+		case <-tope.C:
+			espera = false
+		case <-d.parando:
+			espera = false
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+// ---- Lo que se ve ----
+
+type (
+	vistaMensaje struct {
+		ID       int64         `json:"id"`
+		Turno    int64         `json:"turno"`
+		De       string        `json:"de"` // persona | talia
+		Via      string        `json:"via,omitempty"`
+		Cuando   time.Time     `json:"cuando"`
+		Texto    []bloque      `json:"texto"`
+		Etiqueta string        `json:"etiqueta,omitempty"`
+		Opciones []vistaOpcion `json:"opciones,omitempty"`
+		Avisos   []vistaAviso  `json:"avisos,omitempty"`
+	}
+	vistaOpcion struct {
+		N     int    `json:"n"`
+		Texto string `json:"texto"`
+	}
+	vistaBoton struct {
+		Texto string `json:"texto"`
+		Dato  string `json:"dato"`
+	}
+	vistaAviso struct {
+		Texto   []bloque     `json:"texto"`
+		Botones []vistaBoton `json:"botones,omitempty"`
+	}
+	vistaError struct {
+		Turno        int64    `json:"turno"`
+		Codigo       string   `json:"codigo"`
+		Mensaje      string   `json:"mensaje"`
+		Reintentable bool     `json:"reintentable"`
+		Hecho        []string `json:"hecho,omitempty"`
+	}
+	vistaAsk struct {
+		ID     string    `json:"id"`
+		Turno  int64     `json:"turno"`
+		Titulo string    `json:"titulo"`
+		Texto  string    `json:"texto"`
+		Porque string    `json:"porque,omitempty"`
+		Borra  bool      `json:"borra"`
+		Caduca time.Time `json:"caduca"`
+		Estado string    `json:"estado"`
+		Fin    string    `json:"fin,omitempty"`
+	}
+	vistaOrden struct {
+		Seq     int64        `json:"seq"`
+		Pide    string       `json:"pide,omitempty"`
+		Texto   []bloque     `json:"texto"`
+		Botones []vistaBoton `json:"botones,omitempty"`
+		Cuando  time.Time    `json:"cuando"`
+	}
+)
+
+// Hora y Dia son los de España, vaya como vaya el reloj de quien mira.
+func (v *vistaMensaje) Hora() string { return v.Cuando.In(madrid).Format("15:04") }
+func (v *vistaOrden) Hora() string   { return v.Cuando.In(madrid).Format("15:04") }
+
+func botones(ops []opcion) []vistaBoton {
+	var out []vistaBoton
+	for _, o := range ops {
+		out = append(out, vistaBoton{o.Texto, o.Dato})
+	}
+	return out
+}
+
+// mensajeGuardado es una fila de messages con lo que se sabe de su turno.
+type mensajeGuardado struct {
+	ID       int64
+	Role     string
+	Texto    string
+	Cuando   time.Time
+	Guardado time.Time
+	Turno    int64
+	Via      string
+	Estado   string
+	Codigo   string
+	Repite   bool
+}
+
+// mensajes lee los de la cuenta que cumplan where, del más nuevo al más viejo. No están los
+// que solo cuentan cómo acabó una pregunta (sin turno, pero con said_at): se ven en ella.
+func (s store) mensajes(ctx context.Context, chat int64, dueno, where string, args ...any) ([]mensajeGuardado, error) {
+	rows, err := s.db.Query(ctx, `SELECT x.id, x.role, x.sealed, coalesce(x.said_at, x.created_at), x.created_at, coalesce(x.turn_id, 0),
+			coalesce(t.via, 'telegram'), coalesce(t.state, ''), coalesce(t.error_code, ''), coalesce(`+sePuedeReintentar+`, false)
+		FROM chats c, messages x LEFT JOIN turns t ON t.id = x.turn_id
+		WHERE `+deEstaCuenta+` AND NOT (x.turn_id IS NULL AND x.said_at IS NOT NULL) AND `+where+`
+		ORDER BY x.id DESC LIMIT `+strconv.Itoa(maxPagina), append([]any{chat, dueno}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (m mensajeGuardado, err error) {
+		var sealed []byte
+		if err := r.Scan(&m.ID, &m.Role, &sealed, &m.Cuando, &m.Guardado, &m.Turno, &m.Via, &m.Estado, &m.Codigo, &m.Repite); err != nil {
+			return m, err
+		}
+		m.Texto, err = s.box.OpenString(sealTurn, sealed)
+		return m, err
+	})
+}
+
+var (
+	rePendiente = lazyRe(`\n\(Pendiente de que la persona pulse el botón: [^\n]*\)\s*$`)
+	reOpciones  = lazyRe(`\n\(Opciones: ([^\n]*)\)\s*$`)
+)
+
+// separaRespuesta quita de una respuesta guardada lo que solo es para el modelo.
+func separaRespuesta(s string) (texto string, opciones []string) {
+	s = rePendiente().ReplaceAllString(stripToolsMark(s), "")
+	if m := reOpciones().FindStringSubmatchIndex("\n" + s); m != nil {
+		s = "\n" + s
+		opciones, s = strings.Split(s[m[2]:m[3]], " | "), s[:m[0]]
+	}
+	return strings.TrimSpace(s), opciones
+}
+
+func (a *agent) vistaMensaje(ctx context.Context, c config, p *pseudonyms, m mensajeGuardado) *vistaMensaje {
+	v := &vistaMensaje{ID: m.ID, Turno: m.Turno, De: "persona", Via: m.Via, Cuando: m.Cuando.In(madrid)}
+	texto := m.Texto
+	if m.Role == "user" {
+		v.Etiqueta, texto = separaEtiqueta(texto)
+		v.Etiqueta = p.reveal(ctx, strings.Trim(v.Etiqueta, "[]"))
+		v.Texto = sinFormato(p.reveal(ctx, texto))
+		return v
+	}
+	v.De = "talia"
+	texto, opciones := separaRespuesta(texto)
+	v.Texto = trozos(p.reveal(ctx, texto), c.Apps)
+	for i, o := range opciones {
+		v.Opciones = append(v.Opciones, vistaOpcion{i, p.reveal(ctx, o)})
+	}
+	return v
+}
+
+func (a *agent) vistaAvisos(ctx context.Context, c config, p *pseudonyms, avisos []avisoGuardado) []vistaAviso {
+	var out []vistaAviso
+	for _, g := range avisos {
+		texto, bs := p.reveal(ctx, g.Texto), g.Botones
+		if g.Recuerdo != "" {
+			// ok, aunque ya no esté: entonces dice que se ha olvidado, y sin botón.
+			v, _ := a.avisoRecuerdo(ctx, c.AppsUser, "m:o:"+g.Recuerdo)
+			if texto, bs = v.Texto, v.Botones; g.Cambio && len(bs) > 0 {
+				texto = strings.Replace(texto, "He recordado: ", "He cambiado un recuerdo. Ahora es: ", 1)
+			}
+		}
+		out = append(out, vistaAviso{trozos(texto, c.Apps), botones(bs)})
+	}
+	return out
+}
+
+func (a *agent) vistaAsk(q filaAsk) *vistaAsk {
+	v := &vistaAsk{ID: q.ID, Turno: q.Turno, Titulo: q.Titulo, Texto: q.Texto, Porque: q.Porque, Borra: q.Borra,
+		Caduca: q.Caduca.In(madrid), Estado: q.Estado, Fin: q.Fin}
+	if v.Estado == askPendiente && !time.Now().Before(q.Caduca) {
+		v.Estado, v.Fin = askCaducada, "Ha caducado. "+saidNotDone
+	}
+	return v
+}
+
+func (a *agent) vistaOrden(ctx context.Context, c config, p *pseudonyms, e evento, g evOrdenDada) *vistaOrden {
+	v := &vistaOrden{Seq: e.Seq, Pide: p.reveal(ctx, g.Pide), Cuando: e.Cuando.In(madrid)}
+	if g.Aviso.Recuerdo != "" { // de un turno que no llegó al final
+		o := a.vistaAvisos(ctx, c, p, []avisoGuardado{g.Aviso})[0]
+		v.Texto, v.Botones = o.Texto, o.Botones
+		return v
+	}
+	texto, bs := p.reveal(ctx, g.Aviso.Texto), g.Aviso.Botones
+	if ordenViva(v.Pide) {
+		if r, ok := a.orden(ctx, c, viaWeb, v.Pide); ok {
+			texto, bs = r.Texto, r.Botones
+		}
+	}
+	v.Texto, v.Botones = trozos(texto, c.Apps), botones(bs)
+	return v
+}
+
+// opcionDe da el texto (con etiquetas) de un botón que puso el modelo.
+func (s store) opcionDe(ctx context.Context, chat int64, dueno string, o opcionElegida) (string, error) {
+	ms, err := s.mensajes(ctx, chat, dueno, `x.role = 'assistant' AND x.id = $3`, o.Mensaje)
+	if err != nil {
+		return "", err
+	}
+	if len(ms) == 1 {
+		if _, ops := separaRespuesta(ms[0].Texto); o.N >= 0 && o.N < len(ops) {
+			return ops[o.N], nil
+		}
+	}
+	return "", errPedido{http.StatusConflict, "ya_no_vale", "Ese botón ya no vale. Escríbemelo."}
+}
+
+// elemento es una cosa de la conversación, en su orden. Solo lleva una.
+type elemento struct {
+	Dia      string // una raya con la fecha
+	Raya     string // o con otra cosa
+	Mensaje  *vistaMensaje
+	Pregunta *vistaAsk
+	Orden    *vistaOrden
+	Error    *vistaError
+	Espera   int64 // turno sin contestar todavía
+}
+
+type paginaChat struct {
+	ui.Page
+	Cuenta    string
+	Hilo      []elemento
+	Seq       int64 // lo último que ya está pintado
+	Antes     int64 // hay más, de antes de este
+	Viejos    bool  // se están viendo los de antes
+	EnMarcha  bool
+	Borrador  string
+	IDCliente string
+	Falta     string // qué falta por configurar
+	Vacio     bool
+}
+
+func (w chatWeb) pagina(rw http.ResponseWriter, r *http.Request) {
+	if c, ok := w.a.persona(rw, r); ok {
+		w.pinta(rw, r, c, nil, "")
+	}
+}
+
+func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal error, borrador string) {
+	p := &paginaChat{Cuenta: c.AppsUser, Borrador: borrador, IDCliente: nuevoUUID()}
+	p.Tab, p.Script, p.Error, p.Class = "chat", "chat.js", mal, "con-chat"
+	if mal != nil {
+		p.Status = http.StatusUnprocessableEntity
+	}
+	if c.BaseURL == "" || c.APIKey == "" {
+		p.Falta = "Falta elegir el modelo en Administración, Asistente. Hasta entonces no puedo contestar."
+	}
+	antes := int64(0)
+	if r.Method == http.MethodGet {
+		antes = numero(r.URL.Query().Get("antes"))
+	}
+	if err := w.a.monta(r.Context(), c, p, antes); err != nil {
+		w.site.Fail(rw, r, "chat", err)
+		return
+	}
+	if err := w.site.Render(rw, r, "chat.html", p); err != nil {
+		w.site.Fail(rw, r, "chat", err)
+	}
+}
+
+// monta lee la conversación para la página.
+func (a *agent) monta(ctx context.Context, c config, d *paginaChat, antes int64) error {
+	chat := conversacion(c)
+	// El número, lo primero: lo que llegue mientras se lee lo volverá a mandar el stream, y
+	// chat.js no pinta dos veces lo mismo.
+	var reset time.Time
+	err := a.store.db.QueryRow(ctx, `SELECT last_seq, greatest(reset_at, '0001-01-02'::timestamptz) FROM chats WHERE chat_id = $1`, chat).Scan(&d.Seq, &reset)
+	if errors.Is(err, pgx.ErrNoRows) {
+		d.Vacio = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	where, args := `true`, []any{}
+	if d.Viejos = antes > 0; d.Viejos {
+		where, args = `x.id < $3`, []any{antes}
+	}
+	ms, err := a.store.mensajes(ctx, chat, c.AppsUser, where, args...)
+	if err != nil {
+		return err
+	}
+	if len(ms) == maxPagina {
+		d.Antes = ms[len(ms)-1].ID
+	}
+	slices.Reverse(ms)
+	turnos := []int64{}
+	for _, m := range ms {
+		if m.Turno != 0 && !slices.Contains(turnos, m.Turno) {
+			turnos = append(turnos, m.Turno)
+		}
+	}
+	asks, err := a.store.asks(ctx, chat, c.AppsUser, `x.turn_id = ANY($3)`, turnos)
+	if err != nil {
+		return err
+	}
+	rows, err := a.store.db.Query(ctx, `SELECT x.seq, x.kind, coalesce(x.turn_id, 0), x.created_at, x.sealed FROM events x, chats c
+		WHERE `+deEstaCuenta+` AND x.owner = $2 AND x.kind IN ('mensaje.fin', 'turno.error', 'orden') ORDER BY x.seq`, chat, c.AppsUser)
+	if err != nil {
+		return err
+	}
+	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (e evento, err error) {
+		var tipo string
+		err = r.Scan(&e.Seq, &tipo, &e.Turno, &e.Cuando, &e.sealed)
+		e.Tipo = tipoEvento(tipo)
+		return e, err
+	})
+	if err != nil {
+		return err
+	}
+	p := newPseudonyms(a.store, chat, false)
+	avisos, errores, ordenes := map[int64][]avisoGuardado{}, map[int64]evError{}, []*vistaOrden{}
+	for _, e := range evs {
+		var err error
+		switch e.Tipo {
+		case evMensajeFin:
+			var g evMensaje
+			err = a.store.abreEvento(e, &g)
+			avisos[g.ID] = g.Avisos
+		case evTurnoError:
+			var g evError
+			err = a.store.abreEvento(e, &g)
+			errores[e.Turno] = g // el último intento
+		case evOrden:
+			var g evOrdenDada
+			if err = a.store.abreEvento(e, &g); err == nil && !d.Viejos {
+				ordenes = append(ordenes, a.vistaOrden(ctx, c, p, e, g))
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	dia := ""
+	pon := func(cuando time.Time, e elemento) {
+		if s := diaTexto(cuando); s != dia {
+			dia = s
+			d.Hilo = append(d.Hilo, elemento{Dia: s})
+		}
+		d.Hilo = append(d.Hilo, e)
+	}
+	nuevo := func(cuando time.Time) { // la raya de /nuevo, antes de lo primero que hay detrás
+		if !reset.IsZero() && reset.Year() > 1 && cuando.After(reset) {
+			if len(d.Hilo) > 0 {
+				d.Hilo = append(d.Hilo, elemento{Raya: "Conversación nueva"})
+			}
+			reset = time.Time{}
+		}
+	}
+	ponOrdenes := func(hasta time.Time) {
+		for len(ordenes) > 0 && ordenes[0].Cuando.Before(hasta) {
+			nuevo(ordenes[0].Cuando)
+			pon(ordenes[0].Cuando, elemento{Orden: ordenes[0]})
+			ordenes = ordenes[1:]
+		}
+	}
+	contestado := map[int64]bool{}
+	for _, m := range ms {
+		if m.Role == "assistant" {
+			contestado[m.Turno] = true
+		}
+	}
+	for i, m := range ms {
+		ponOrdenes(m.Guardado)
+		nuevo(m.Guardado)
+		v := a.vistaMensaje(ctx, c, p, m)
+		v.Avisos = a.vistaAvisos(ctx, c, p, avisos[m.ID])
+		if i < len(ms)-1 || d.Viejos {
+			v.Opciones = nil // ya se ha seguido hablando
+		}
+		pon(m.Cuando, elemento{Mensaje: v})
+		if m.Role == "assistant" {
+			for _, q := range asks {
+				if q.Turno == m.Turno && m.Turno != 0 {
+					d.Hilo = append(d.Hilo, elemento{Pregunta: a.vistaAsk(q)})
+				}
+			}
+			continue
+		}
+		switch estadoTurno(m.Estado) {
+		case turnoEspera, turnoEnCurso:
+			d.Hilo, d.EnMarcha = append(d.Hilo, elemento{Espera: m.Turno}), true
+		case turnoFallido, turnoParado, turnoInterrumpido:
+			if contestado[m.Turno] {
+				continue
+			}
+			g, ok := errores[m.Turno]
+			if !ok {
+				g = evError{Codigo: m.Codigo, Mensaje: textoDeCodigo(m.Codigo)}
+			}
+			d.Hilo = append(d.Hilo, elemento{Error: &vistaError{m.Turno, g.Codigo, p.reveal(ctx, g.Mensaje), m.Repite, g.Hecho}})
+		}
+	}
+	ponOrdenes(time.Now().Add(time.Hour))
+	d.Vacio = len(d.Hilo) == 0
+	// Sin JavaScript, la página se recarga hasta que esté la respuesta (chat.html).
+	return nil
+}
+
+// diaTexto es la fecha de una raya: «martes 3 de noviembre».
+func diaTexto(t time.Time) string {
+	s, _, _ := strings.Cut(nowText(t), " de 2") // sin el año ni la hora
+	return s
+}

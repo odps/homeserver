@@ -1,0 +1,53 @@
+/* El chat. La página se desplaza entera y el campo se queda pegado abajo, encima de las
+   pestañas del móvil. */
+.con-chat .foot { display: none; }
+body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, que da el pie */
+.con-chat main { display: flex; flex-direction: column; min-height: calc(100vh - 4rem); min-height: calc(100dvh - 4rem - var(--tabbar)); }
+.hilo { flex: 1; display: flex; flex-direction: column; gap: .7rem; padding: 1rem 0 1.2rem; }
+.mas { margin: 1rem 0 0; text-align: center; }
+.raya { display: flex; align-items: center; gap: .8rem; margin: .8rem 0 .2rem; color: var(--muted); font-size: var(--t-small); }
+.raya::before, .raya::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
+.raya.nueva { color: var(--accent); }
+
+.msj { display: flex; flex-direction: column; align-items: flex-start; max-width: min(100%, 38rem); }
+.msj.persona { align-self: flex-end; align-items: flex-end; max-width: min(88%, 34rem); }
+.burbuja { max-width: 100%; padding: .65rem .95rem; border: 1px solid var(--rule-soft); border-radius: var(--r-l) var(--r-l) var(--r-l) 5px; background: var(--card); overflow-wrap: anywhere; }
+.persona .burbuja { border-color: transparent; border-radius: var(--r-l) var(--r-l) 5px; background: var(--accent-soft); }
+:is(.burbuja, .aviso) :is(p, ul) { margin: 0; white-space: pre-line; }
+:is(.burbuja, .aviso) :is(p, ul) + :is(p, ul) { margin-top: .55rem; }
+:is(.burbuja, .aviso) ul { padding-left: 1.15rem; }
+:is(.burbuja, .aviso) li + li { margin-top: .2rem; }
+.burbuja a, .aviso a { color: var(--accent); font-weight: 550; }
+.persona .burbuja a { color: inherit; }
+.etiqueta { display: block; color: var(--ink-2); font-size: var(--t-small); font-weight: 650; }
+.pie { margin: .2rem .3rem 0; color: var(--muted); font-size: .75rem; }
+.msj.guardado .burbuja { opacity: .65; }
+.aviso, .fallido, .pensando, .pregunta { max-width: min(100%, 38rem); margin: .5rem 0 0; padding: .65rem .95rem; border-radius: var(--r); background: var(--rule-soft); font-size: var(--t-body); overflow-wrap: anywhere; }
+.hilo > :is(.fallido, .pensando, .pregunta) { align-self: flex-start; margin: 0; }
+.orden .aviso { margin: .3rem 0 0; }
+.pide { align-self: flex-end; margin: 0; color: var(--ink-2); }
+.orden { max-width: 100%; }
+.pregunta { border: 1px solid var(--field); background: var(--card); }
+.pregunta.borra { border-color: color-mix(in srgb, var(--danger) 45%, var(--rule)); }
+.pregunta p { margin: 0; }
+.pregunta .que { font-weight: 700; }
+.pregunta .porque { margin-top: .35rem; color: var(--muted); font-size: var(--t-small); }
+.pregunta .fin { color: var(--ink-2); }
+.fallido { background: var(--danger-soft); }
+.fallido p, .pensando p { margin: 0; }
+.pensando { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; color: var(--ink-2); }
+.pensando form { margin: 0; }
+.botones { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 0; }
+.botones form { margin: 0; }
+.ejemplos { margin: .8rem 0 0; padding-left: 1.15rem; }
+
+.pide-abajo { position: sticky; bottom: var(--tabbar); margin-inline: calc(-1 * var(--gutter)); padding: .5rem var(--gutter) max(.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule-soft); background: var(--paper); scroll-margin-bottom: 1rem; }
+.escribe { display: flex; align-items: flex-end; gap: .5rem; margin: 0; }
+.escribe textarea { flex: 1; min-height: var(--tap); max-height: 40vh; resize: none; border-radius: 1.35rem; padding: .7rem 1rem; background: var(--card); }
+.enviar { flex: none; width: var(--tap); padding: 0; border-radius: 50%; }
+.enviar svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.estado { margin: 0; color: var(--ink-2); font-size: var(--t-small); }
+.estado:not(:empty) { margin-bottom: .4rem; }
+.pide-abajo .help { margin: .35rem .3rem 0; font-size: .75rem; }
+@media (max-width: 47.99rem) { .pide-abajo { padding-bottom: .5rem; } }
+@media print { .pide-abajo, .mas, .botones { display: none; } }

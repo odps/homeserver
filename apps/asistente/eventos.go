@@ -2,9 +2,12 @@ package asistente
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -291,4 +294,148 @@ func etiquetaDe(tools []string) string {
 		}
 	}
 	return progresoOtra
+}
+
+// ---- Leerlos ----
+
+// evento es uno de los que duran, tal como está guardado.
+type evento struct {
+	Seq    int64
+	Tipo   tipoEvento
+	Turno  int64
+	Cuando time.Time
+	sealed []byte
+}
+
+// eventosDesde da los que hay detrás de seq, cien como mucho. falta es que se ha borrado
+// alguno de los que pide (o que su número no es de aquí): tiene que empezar de nuevo.
+func (s store) eventosDesde(ctx context.Context, chat int64, dueno string, seq int64) (evs []evento, falta bool, err error) {
+	var ultimo int64
+	err = s.db.QueryRow(ctx, `SELECT last_seq FROM chats WHERE chat_id = $1`, chat).Scan(&ultimo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, seq > 0, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if seq > ultimo {
+		return nil, true, nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT x.seq, x.kind, coalesce(x.turn_id, 0), x.created_at, x.sealed FROM events x, chats c
+		WHERE `+deEstaCuenta+` AND x.owner = $2 AND x.seq > $3 ORDER BY x.seq LIMIT 100`, chat, dueno, seq)
+	if err != nil {
+		return nil, false, err
+	}
+	evs, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (e evento, err error) {
+		var tipo string
+		err = r.Scan(&e.Seq, &tipo, &e.Turno, &e.Cuando, &e.sealed)
+		e.Tipo = tipoEvento(tipo)
+		return e, err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if len(evs) == 0 {
+		return nil, seq < ultimo, nil
+	}
+	return evs, evs[0].Seq != seq+1, nil
+}
+
+func (s store) abreEvento(e evento, v any) error { return s.box.OpenJSON(sealEvento, e.sealed, v) }
+
+// vista es un evento como lo recibe la página: con los datos reales y los textos en trozos.
+// nil: ya no hay nada que enseñar.
+func (a *agent) vista(ctx context.Context, c config, p *pseudonyms, e evento) (any, error) {
+	chat := conversacion(c)
+	switch e.Tipo {
+	case evMensajeNuevo, evMensajeFin:
+		var g evMensaje
+		if err := a.store.abreEvento(e, &g); err != nil {
+			return nil, err
+		}
+		ms, err := a.store.mensajes(ctx, chat, c.AppsUser, `x.id = $3`, g.ID)
+		if err != nil || len(ms) == 0 {
+			return nil, err
+		}
+		v := a.vistaMensaje(ctx, c, p, ms[0])
+		v.Avisos = a.vistaAvisos(ctx, c, p, g.Avisos)
+		return v, nil
+	case evTurnoError:
+		var g evError
+		if err := a.store.abreEvento(e, &g); err != nil {
+			return nil, err
+		}
+		var repite bool
+		if err := a.store.db.QueryRow(ctx, `SELECT `+sePuedeReintentar+` FROM turns t JOIN chats c ON c.chat_id = t.chat_id WHERE t.id = $1`, e.Turno).Scan(&repite); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		return vistaError{e.Turno, g.Codigo, p.reveal(ctx, g.Mensaje), repite, g.Hecho}, nil
+	case evPedida, evResuelta:
+		var g evAsk
+		if err := a.store.abreEvento(e, &g); err != nil {
+			return nil, err
+		}
+		asks, err := a.store.asks(ctx, chat, c.AppsUser, `x.id = $3`, g.ID)
+		if err != nil || len(asks) == 0 {
+			return nil, err
+		}
+		return a.vistaAsk(asks[0]), nil
+	case evOrden:
+		var g evOrdenDada
+		if err := a.store.abreEvento(e, &g); err != nil {
+			return nil, err
+		}
+		return a.vistaOrden(ctx, c, p, e, g), nil
+	case evNueva:
+		return map[string]any{"cuando": e.Cuando.In(madrid)}, nil
+	}
+	return nil, nil
+}
+
+// enviado es un evento listo para salir.
+type enviado struct {
+	Seq   int64           `json:"seq"`
+	Tipo  tipoEvento      `json:"tipo"`
+	Datos json.RawMessage `json:"datos"`
+}
+
+// pendientes da lo que le falta a una página, y el último número que ya tiene.
+func (a *agent) pendientes(ctx context.Context, c config, desde int64) (out []enviado, hasta int64, falta bool, err error) {
+	evs, falta, err := a.store.eventosDesde(ctx, conversacion(c), c.AppsUser, desde)
+	if err != nil || falta {
+		return nil, desde, falta, err
+	}
+	p := newPseudonyms(a.store, conversacion(c), false)
+	hasta = desde
+	for _, e := range evs {
+		v, err := a.vista(ctx, c, p, e)
+		if err != nil {
+			return nil, desde, false, err
+		}
+		hasta = e.Seq
+		if v == nil {
+			continue
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, desde, false, err
+		}
+		out = append(out, enviado{e.Seq, e.Tipo, b})
+	}
+	return out, hasta, false, nil
+}
+
+// ---- Los textos, en trozos ----
+
+// bloque es un párrafo o un elemento de una lista. La plantilla y chat.js pintan lo mismo, y
+// solo texto: el modelo no escribe HTML.
+type bloque struct {
+	B string  `json:"b"` // p | li
+	T []trozo `json:"t"`
+}
+
+type trozo struct {
+	V string `json:"v"`
+	U string `json:"u,omitempty"` // enlace: https, o una app de aquí
+	N bool   `json:"n,omitempty"` // negrita
 }
