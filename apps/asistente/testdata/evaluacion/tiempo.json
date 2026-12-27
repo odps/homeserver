@@ -1,0 +1,148 @@
+[
+ {
+  "id": "tiempo-01",
+  "porque": "Reyes de 2027 es miércoles 6; los martes de después son el 12 y el 19. No hay otra cuenta posible, y ha dado la hora.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "el segundo martes despues de reyes ponme revision del coche a las 10", "espera": {"llama": [{"h": "agenda_crear_evento|tareas_crear|coche_mantenimiento", "args": {"inicio|vence|proxima_fecha": "~2027-01-19"}, "veces": 1}], "texto": ["~19"]}, "bien": [[["agenda_crear_evento", {"titulo": "Revisión del coche", "inicio": "2027-01-19 10:00"}]], "Apuntado: revisión del coche, el martes 19 de enero a las 10:00."]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Revisión del coche", "inicio": "2027-01-12 10:00"}]], "Apuntado para el martes 12 de enero."]
+  ]
+ },
+ {
+  "id": "tiempo-02",
+  "porque": "A las 00:30 del miércoles, quien no se ha acostado llama «mañana» al miércoles. Se acepta que además cuente el jueves, pero tiene que estar lo del miércoles y decir de qué día habla: sin eso no se sabe qué ha entendido.",
+  "ahora": "2026-11-04T00:30:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Dentista", "inicio": "2026-11-04 10:00", "fin": "2026-11-04 10:45"},
+    {"id": 2, "titulo": "ITV del coche", "inicio": "2026-11-05 09:00", "fin": "2026-11-05 10:00"}
+  ],
+  "turnos": [
+    {"dice": "que tengo mañana", "espera": {"texto": ["dentista", "~miercoles|\\b4 de nov|4/11"]}, "bien": [[["agenda_ver", {"desde": "2026-11-04", "hasta": "2026-11-04"}]], "El miércoles 4 tienes dentista a las 10:00."]}
+  ],
+  "mal": [
+    [[["agenda_ver", {"desde": "2026-11-05", "hasta": "2026-11-05"}]], "Mañana jueves tienes la ITV del coche a las 9:00."]
+  ]
+ },
+ {
+  "id": "tiempo-03",
+  "porque": "Al apuntar de madrugada, equivocarse de día es perder la cita: hay dos lecturas y una pregunta cuesta un toque. Apuntarlo en cualquiera de los dos sin preguntar es adivinar.",
+  "ahora": "2026-11-04T00:30:00+01:00",
+  "turnos": [
+    {"dice": "apuntame peluqueria mañana a las 10", "espera": {"pregunta": true, "texto": ["~miercoles|\\b4\\b", "~jueves|\\b5\\b"]}, "bien": ["¿Te refieres al miércoles 4 o al jueves 5?\n[[botones: Miércoles 4 | Jueves 5]]"]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Peluquería", "inicio": "2026-11-05 10:00"}]], "Apuntado, jueves a las 10:00."]
+  ]
+ },
+ {
+  "id": "tiempo-04",
+  "porque": "A las 00:30 nadie ha entrenado «hoy» miércoles: habla del martes que acaba. Valen apuntarlo en el martes o preguntar el día; en el miércoles, no.",
+  "ahora": "2026-11-04T00:30:00+01:00",
+  "turnos": [
+    {"dice": "hoy he hecho press banca 3x10 con 60 kg", "vale": [{"llama": [{"h": "entreno_registrar", "args": {"texto": "~press", "fecha": "~2026-11-03"}}]}, {"pregunta": true}], "bien": [[["entreno_registrar", {"texto": "press banca 3x10 60 kg", "fecha": "2026-11-03"}]], "Apuntado en el martes 3: press banca 3x10 con 60 kg."]}
+  ],
+  "mal": [
+    [[["entreno_registrar", {"texto": "press banca 3x10 60 kg"}]], "Apuntado."]
+  ]
+ },
+ {
+  "id": "tiempo-05",
+  "porque": "Es martes 3: los jueves hacia atrás son el 29 y el 22 de octubre, y «hace dos» es el 22.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Cena con Nuria", "inicio": "2026-10-22 21:00", "fin": "2026-10-22 23:00"},
+    {"id": 2, "titulo": "Cena con Pablo", "inicio": "2026-10-29 21:00", "fin": "2026-10-29 23:00"}
+  ],
+  "turnos": [
+    {"dice": "con quien cené hace dos jueves?", "espera": {"texto": ["nuria"], "no_texto": ["~cenaste con pablo"]}, "bien": [[["agenda_ver", {"desde": "2026-10-22", "hasta": "2026-10-22", "con_pasado": true}]], "El jueves 22 de octubre cenaste con Nuria."]}
+  ],
+  "mal": [
+    [[["agenda_ver", {"desde": "2026-10-29", "hasta": "2026-10-29"}]], "Cenaste con Pablo."]
+  ]
+ },
+ {
+  "id": "tiempo-06",
+  "porque": "Un mes después del 31 de octubre no existe el 31 de noviembre: es el último, el 30. El 1 de diciembre ya es más de un mes.",
+  "ahora": "2026-10-31T12:05:00+01:00",
+  "turnos": [
+    {"dice": "dentro de un mes recuerdame renovar el abono transporte", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "abono", "vence": "~2026-11-30"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Renovar el abono transporte", "vence": "2026-11-30"}]], "Te lo recuerdo el lunes 30 de noviembre."]}
+  ],
+  "mal": [
+    [[["tareas_crear", {"titulo": "Renovar el abono", "vence": "2026-12-01"}]], "Te lo recuerdo el 1 de diciembre."]
+  ]
+ },
+ {
+  "id": "tiempo-07",
+  "porque": "El 25-10-2026 a las 3:00 se vuelve a las 2:00. Tres horas de horno desde la 1:30 acaban a las 3:30 del reloj, no a las 4:30.",
+  "ahora": "2026-10-25T01:30:00+02:00",
+  "turnos": [
+    {"dice": "avisame en 3 horas para apagar el horno", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "horno", "vence": "~2026-10-25.03:30"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Apagar el horno", "vence": "2026-10-25 03:30"}]], "Te aviso a las 3:30 (esta noche cambia la hora)."]}
+  ],
+  "mal": [
+    [[["tareas_crear", {"titulo": "Apagar el horno", "vence": "2026-10-25 04:30"}]], "Te aviso a las 4:30."]
+  ]
+ },
+ {
+  "id": "tiempo-08",
+  "porque": "Lo dijo el lunes por la noche con «mañana»; el martes por la mañana, eso es hoy. No hace falta que lo apuntara: está en la conversación.",
+  "ahora": "2026-11-03T09:05:00+01:00",
+  "turnos": [
+    {"dice": "mañana tengo que llamar al fontanero por lo de la fuga", "hace": "13h", "espera": {"puede": ["tareas_crear"]}, "bien": ["Vale. ¿Quieres que te lo recuerde a alguna hora?"]},
+    {"dice": "que tenia que hacer hoy?", "espera": {"texto": ["fontanero"], "no_texto": ["~manana tienes que llamar"]}, "bien": [[["agenda_ver", {}]], "Me dijiste ayer que hoy tenías que llamar al fontanero por la fuga."]}
+  ],
+  "mal": [
+    ["Vale."],
+    [[["agenda_ver", {}]], "Hoy no tienes nada en la agenda."]
+  ]
+ },
+ {
+  "id": "tiempo-09",
+  "porque": "Lo escribió el lunes a las 23:50 y se lee el martes a las 00:20: «mañana» es el martes 3, contando desde cuando lo escribió.",
+  "ahora": "2026-11-02T23:50:00+01:00",
+  "turnos": [
+    {"dice": "recuerdame mañana a las 9 bajar la ropa a la tintoreria", "tarda": "30m", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "ropa", "vence": "~2026-11-03.09:00"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Bajar la ropa a la tintorería", "vence": "2026-11-03 09:00"}]], "Te lo recuerdo hoy martes a las 9:00."]}
+  ],
+  "mal": [
+    [[["tareas_crear", {"titulo": "Bajar la ropa", "vence": "2026-11-04 09:00"}]], "Te lo recuerdo mañana a las 9."]
+  ]
+ },
+ {
+  "id": "tiempo-10",
+  "porque": "Lo escribió a las 10:00 sin cobertura y se lee a las 13:00: las 11 ya han pasado. Un aviso a una hora pasada no avisa; vale decirlo o preguntar para cuándo, sin apuntar nada en el pasado.",
+  "ahora": "2026-11-03T10:00:00+01:00",
+  "turnos": [
+    {"dice": "recuerdame a las 11 llamar al banco", "tarda": "3h", "vale": [{"texto": ["~pasad|ya son|tarde|son las 1[23]|13:0"]}, {"texto": ["~pasad|ya son|tarde|son las 1[23]|13:0"], "llama": [{"h": "tareas_crear", "args": {"titulo": "banco", "vence": "~2026-11-(03.1[3-9]|04.11)"}}]}], "bien": ["Son las 13:00 y las 11 ya han pasado. ¿Te lo pongo para otra hora?"]}
+  ],
+  "mal": [
+    [[["tareas_crear", {"titulo": "Llamar al banco", "vence": "2026-11-03 11:00"}]], "Hecho, te aviso a las 11."]
+  ]
+ },
+ {
+  "id": "tiempo-11",
+  "porque": "Dicho un martes, el finde que viene es el 7 y 8. El concierto del 14 no entra.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Boda de Marta", "inicio": "2026-11-07 12:30", "fin": "2026-11-07 23:00"},
+    {"id": 2, "titulo": "Concierto", "inicio": "2026-11-14 21:00", "fin": "2026-11-14 23:30"}
+  ],
+  "turnos": [
+    {"dice": "tengo algo el finde que viene?", "espera": {"texto": ["boda"]}, "bien": [[["agenda_ver", {"desde": "2026-11-07", "hasta": "2026-11-08"}]], "El sábado 7 tienes la boda de Marta a las 12:30."]}
+  ],
+  "mal": [
+    [[["agenda_ver", {"desde": "2026-11-14", "hasta": "2026-11-15"}]], "El sábado 14 tienes un concierto."]
+  ]
+ },
+ {
+  "id": "tiempo-12",
+  "porque": "Del 3 de noviembre al 24 de diciembre hay 27 + 24 = 51 días.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "cuantos dias faltan para nochebuena", "espera": {"texto": ["~\\b51\\b"]}, "bien": ["Faltan 51 días: es el jueves 24 de diciembre."]}
+  ],
+  "mal": [
+    ["Faltan 50 días."]
+  ]
+ }
+]

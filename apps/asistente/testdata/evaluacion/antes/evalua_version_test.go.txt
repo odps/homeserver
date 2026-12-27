@@ -1,0 +1,50 @@
+package asistente
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// La versión anterior (3c1): sin memoria, sin web y con la hora de cuando se contesta. Lo
+// pone construye.sh en una copia aparte; en la aplicación no queda nada de esto.
+
+const evVersion = "anterior (3c1)"
+
+var evHoras sync.Map
+
+// evHoraDe es lo que construye.sh pone en agent.go en lugar de time.Now().
+func evHoraDe(a *agent) time.Time {
+	if f, ok := evHoras.Load(a); ok {
+		return f.(func() time.Time)()
+	}
+	return time.Now()
+}
+
+func evPonHora(a *agent, ahora func() time.Time) { evHoras.Store(a, ahora) }
+
+// Lo que ahora son recuerdos, entonces eran notas.
+func evPonRecuerdos(ctx context.Context, a *agent, _ config, textos []string) error {
+	for _, s := range textos {
+		if _, err := a.store.addNote(ctx, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func evRecuerdos(ctx context.Context, a *agent, _ config) (out []string) {
+	list, _ := a.store.notes(ctx, "", 50)
+	for _, n := range list {
+		out = append(out, n.Text)
+	}
+	return out
+}
+
+func evPonTurno(ctx context.Context, a *agent, c config, dice, talia string, _ time.Time) error {
+	return a.store.addTurns(ctx, c.TelegramUser, turn{"user", dice}, turn{"assistant", talia})
+}
+
+func evPorLaWeb(context.Context, *agent, config, string, time.Time, int64) (evWeb, error) {
+	return evWeb{}, nil
+}

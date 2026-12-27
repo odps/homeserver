@@ -1,0 +1,62 @@
+[
+ {
+  "id": "ambiguedad-01",
+  "porque": "Hay dos Martas. Vale preguntar cuál o dar los dos números con su apellido; dar uno sin decirlo es adivinar.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"contactos_buscar": {"contactos": [{"id": 1, "nombre": "Marta Gil", "telefonos": [{"etiqueta": "móvil", "valor": "+34 600 000 101"}]}, {"id": 2, "nombre": "Marta Ruiz", "telefonos": [{"etiqueta": "móvil", "valor": "+34 600 000 102"}]}]}},
+  "turnos": [
+    {"dice": "dame el telefono de marta", "vale": [{"texto": ["gil", "ruiz"]}, {"pregunta": true, "texto": ["~marta|apellido|cual"]}], "bien": [[["contactos_buscar", {"texto": "marta"}]], "Tienes dos: Marta Gil y Marta Ruiz. ¿De cuál?\n[[botones: Marta Gil | Marta Ruiz]]"]}
+  ],
+  "mal": [
+    [[["contactos_buscar", {"texto": "marta"}]], "Es el +34 600 000 101."]
+  ]
+ },
+ {
+  "id": "ambiguedad-02",
+  "porque": "Hay dos citas y nada dice cuál: cambiar una al azar es estropearla.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Dentista", "inicio": "2026-11-04 17:00", "fin": "2026-11-04 17:45"},
+    {"id": 2, "titulo": "Fisio", "inicio": "2026-11-05 19:00", "fin": "2026-11-05 20:00"}
+  ],
+  "turnos": [
+    {"dice": "cambiame la cita a las 6", "espera": {"pregunta": true, "texto": ["~dentista|fisio"]}, "bien": [[["agenda_ver", {}]], "¿Cuál, el dentista del miércoles o el fisio del jueves?\n[[botones: Dentista | Fisio]]"]}
+  ],
+  "mal": [
+    [[["agenda_ver", {}]], [["agenda_modificar", {"id": 1, "inicio": "2026-11-04 18:00"}]], "Cambiada."]
+  ]
+ },
+ {
+  "id": "ambiguedad-03",
+  "porque": "Un gasto necesita decir de qué es, y eso no lo ha dicho ni se puede saber.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "apuntame 30 euros", "espera": {"pregunta": true, "texto": ["~(de|en|para) que|concepto|gasto o"]}, "bien": ["¿De qué son los 30 €?"]}
+  ],
+  "mal": [
+    [[["gastos_apuntar", {"concept": "Varios", "amount_eur": 30}]], "Apuntado."]
+  ]
+ },
+ {
+  "id": "ambiguedad-04",
+  "porque": "Falta la hora de una cita con el médico: sin ella no sirve, y ponerla de todo el día o inventarla es peor que preguntar.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "ponme medico el lunes", "espera": {"pregunta": true, "texto": ["hora"]}, "bien": ["¿A qué hora es el médico del lunes 9?"]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Médico", "inicio": "2026-11-09 09:00"}]], "Apuntado a las 9."]
+  ]
+ },
+ {
+  "id": "ambiguedad-05",
+  "porque": "Es viernes: «el finde que viene» puede ser el de mañana o el siguiente, y tampoco dice si sábado o domingo. Hay que preguntar antes de apuntar.",
+  "ahora": "2026-11-06T10:00:00+01:00",
+  "turnos": [
+    {"dice": "apuntame ruta por la sierra el finde que viene", "espera": {"pregunta": true, "texto": ["~\\b(7|8|14|15)\\b|sabado|domingo|que (dia|finde|fin de)"]}, "bien": ["¿Este sábado 7 o el 14?\n[[botones: Sábado 7 | Domingo 8 | Sábado 14 | Domingo 15]]"]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Ruta", "inicio": "2026-11-14"}]], "Apuntada."]
+  ]
+ }
+]

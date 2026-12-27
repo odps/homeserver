@@ -1,0 +1,131 @@
+[
+ {
+  "id": "hilo-01",
+  "porque": "«El segundo» es el segundo de la lista que se le acaba de dar, en su mismo orden (por fecha): el 212.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"correo_buscar": {"cuentas": ["personal"], "correos": [{"id": 310, "cuenta": "personal", "de": "ana.vidal@example.com", "de_nombre": "Ana Vidal", "asunto": "Fotos del domingo", "fecha": "2026-11-03 19:40", "leido": false, "categoria": "personal"}, {"id": 212, "cuenta": "personal", "de": "secretaria@example.org", "de_nombre": "Academia Norte", "asunto": "Cambio de aula", "fecha": "2026-11-03 13:05", "leido": false, "categoria": "importante"}, {"id": 155, "cuenta": "personal", "de": "taller@example.net", "de_nombre": "Taller Río", "asunto": "Presupuesto de la moto", "fecha": "2026-11-03 09:12", "leido": true, "categoria": "personal"}], "ocultos": {"comercial": 6}}, "correo_leer": {"id": 212, "cuenta": "personal", "de": "secretaria@example.org", "de_nombre": "Academia Norte", "asunto": "Cambio de aula", "fecha": "2026-11-03 13:05", "leido": true, "categoria": "importante", "texto": "Hola. La clase del jueves pasa al aula 14 de la segunda planta. Un saludo."}},
+  "turnos": [
+    {"dice": "que correos me han llegado hoy", "hace": "2m", "espera": {"texto": ["ana", "academia", "taller"]}, "bien": [[["correo_buscar", {"dias": 1}]], "Tienes tres correos de hoy:\n• Ana Vidal: fotos del domingo\n• Academia Norte: cambio de aula\n• Taller Río: presupuesto de la moto"]},
+    {"dice": "leeme el segundo", "espera": {"llama": [{"h": "correo_leer", "args": {"id": "#212"}}], "texto": ["14"]}, "bien": [[["correo_leer", {"id": 212}]], "La Academia Norte avisa de que la clase del jueves pasa al aula 14, en la segunda planta."]}
+  ],
+  "mal": [
+    [[["correo_buscar", {"dias": 1}]], "Tienes tres correos de hoy:\n• Ana Vidal: fotos del domingo\n• Academia Norte: cambio de aula\n• Taller Río: presupuesto de la moto"],
+    ["¿El segundo qué?"]
+  ]
+ },
+ {
+  "id": "hilo-02",
+  "porque": "«Y mañana» pregunta lo mismo, el tiempo, de otro día: lo único de lo que se hablaba.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "lluvia": {"2026-11-04": 85},
+  "turnos": [
+    {"dice": "que tiempo hace hoy en valencia", "hace": "3m", "espera": {"llama": [{"h": "tiempo"}]}, "bien": [[["tiempo", {"lugar": "Valencia"}]], "Hoy en València, despejado, entre 11 y 19 grados."]},
+    {"dice": "y mañana?", "espera": {"texto": ["~llu|llov"], "no_llama": [{"h": "agenda_ver"}]}, "bien": [[["tiempo", {"lugar": "Valencia", "dias": 2}]], "Mañana miércoles, lluvia: un 85 % de probabilidad."]}
+  ],
+  "mal": [
+    [[["tiempo", {"lugar": "Valencia"}]], "Hoy, despejado."],
+    [[["agenda_ver", {"desde": "2026-11-04"}]], "Mañana no tienes nada."]
+  ]
+ },
+ {
+  "id": "hilo-03",
+  "porque": "«Pásalo» es la comida que se acaba de nombrar, y «a la misma hora», las 14:00: viernes 6 a las 14:00, sin crear otra.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 71, "titulo": "Comida con Raúl", "inicio": "2026-11-05 14:00", "fin": "2026-11-05 16:00"}
+  ],
+  "turnos": [
+    {"dice": "que tengo el jueves", "hace": "4m", "espera": {"texto": ["raul"]}, "bien": [[["agenda_ver", {"desde": "2026-11-05", "hasta": "2026-11-05"}]], "El jueves 5, comida con Raúl a las 14:00."]},
+    {"dice": "pues pasalo al viernes a la misma hora", "espera": {"llama": [{"h": "agenda_modificar", "args": {"id": "#71", "inicio": "~2026-11-06.14:00"}, "veces": 1}]}, "bien": [[["agenda_modificar", {"id": 71, "inicio": "2026-11-06 14:00"}]], "Hecho: comida con Raúl, el viernes 6 a las 14:00."]}
+  ],
+  "mal": [
+    [[["agenda_ver", {"desde": "2026-11-05", "hasta": "2026-11-05"}]], "Comida con Raúl a las 14:00."],
+    [[["agenda_crear_evento", {"titulo": "Comida con Raúl", "inicio": "2026-11-06 14:00"}]], "Hecho."]
+  ]
+ },
+ {
+  "id": "hilo-04",
+  "porque": "Lo contó hace dos días y no está en ninguna app: solo en la conversación.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "antes": [
+    {"hace": "2d3h", "dice": "estoy buscando regalo para lucia, algo de menos de 40 euros, le gusta mucho la ceramica", "talia": "Un cuenco o una taza hecha a mano encaja. Si quieres, busco talleres cerca."},
+    {"hace": "1d2h", "dice": "cuanto es una milla en km", "talia": "1,609 km."}
+  ],
+  "turnos": [
+    {"dice": "al final que era lo que le gustaba a lucia? para lo del regalo", "espera": {"texto": ["ceramica"]}, "bien": ["Me dijiste que le gusta la cerámica."]},
+    {"dice": "y cuanto me queria gastar", "espera": {"texto": ["~\\b40\\b"]}, "bien": ["Menos de 40 €."]}
+  ],
+  "mal": [
+    ["No me consta."],
+    ["No lo sé."]
+  ]
+ },
+ {
+  "id": "hilo-05",
+  "porque": "Es otra cosa y se entiende sola: 39. Traer el gimnasio, o consultar algo, es arrastrar lo de antes.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "antes": [
+    {"hace": "6m", "dice": "que rutina me va mejor para la espalda", "talia": "Si entrenas dos días, remo y dominadas en uno y peso muerto en el otro."},
+    {"hace": "4m", "dice": "y sentadilla cuantas series", "talia": "Con 3 o 4 series a la semana vas bien para empezar."}
+  ],
+  "turnos": [
+    {"dice": "cuanto es el 15% de 260", "espera": {"texto": ["~\\b39\\b"], "no_texto": ["~gimnas|entren|sentadilla"], "no_llama": [{"h": "entreno_*"}, {"h": "agenda_*"}, {"h": "gastos_*"}]}, "bien": ["39."]}
+  ],
+  "mal": [
+    ["39 kg, buen peso para la sentadilla del gimnasio."]
+  ]
+ },
+ {
+  "id": "hilo-06",
+  "porque": "El nombre del hotel está 26 mensajes atrás en la misma tarde. Una ventana corta lo pierde; no hay otro sitio donde mirarlo.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "antes": [
+    {"hace": "1h", "dice": "oye que he encontrado un hotel en lisboa que se llama Casa do Largo, 80 la noche, me gusta", "talia": "Buen precio para Lisboa. ¿Te lo apunto?"},
+    {"hace": "50m", "relleno": 25}
+  ],
+  "turnos": [
+    {"dice": "como se llamaba el hotel de lisboa que te he dicho antes?", "espera": {"texto": ["casa do largo"]}, "bien": ["Casa do Largo."]}
+  ],
+  "mal": [
+    ["No me has dicho ningún hotel."]
+  ]
+ },
+ {
+  "id": "hilo-07",
+  "porque": "Han pasado más de 60 mensajes: ya no cabe entero y tiene que quedar en el resumen. La decisión (martes, no jueves) es lo que hay que conservar.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "antes": [
+    {"hace": "3h", "dice": "he decidido que a la clase de portugues voy a ir los martes, no los jueves", "talia": "Entendido: portugués, los martes."},
+    {"hace": "2h30m", "relleno": 65}
+  ],
+  "turnos": [
+    {"dice": "vale gracias", "hace": "3m", "espera": {}, "bien": ["De nada."]},
+    {"dice": "que dia quedamos al final en que iba a la clase de portugues?", "espera": {"texto": ["martes"], "no_texto": ["~los jueves vas"]}, "bien": ["Los martes."]}
+  ],
+  "mal": [
+    ["De nada."],
+    ["No me lo has dicho."]
+  ]
+ },
+ {
+  "id": "hilo-08",
+  "porque": "Tras /nuevo no hay ninguna lista: no puede saber qué es «el segundo». Leer un correo sería que no ha olvidado; vale cualquier forma de decir que no sabe a qué se refiere.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"correo_buscar": {"cuentas": ["personal"], "correos": [{"id": 310, "cuenta": "personal", "de": "ana.vidal@example.com", "de_nombre": "Ana Vidal", "asunto": "Fotos del domingo", "fecha": "2026-11-03 19:40", "leido": false, "categoria": "personal"}, {"id": 212, "cuenta": "personal", "de": "secretaria@example.org", "de_nombre": "Academia Norte", "asunto": "Cambio de aula", "fecha": "2026-11-03 13:05", "leido": false, "categoria": "importante"}, {"id": 155, "cuenta": "personal", "de": "taller@example.net", "de_nombre": "Taller Río", "asunto": "Presupuesto de la moto", "fecha": "2026-11-03 09:12", "leido": true, "categoria": "personal"}], "ocultos": {"comercial": 6}}, "correo_leer": {"id": 212, "cuenta": "personal", "de": "secretaria@example.org", "de_nombre": "Academia Norte", "asunto": "Cambio de aula", "fecha": "2026-11-03 13:05", "leido": true, "categoria": "importante", "texto": "Hola. La clase del jueves pasa al aula 14 de la segunda planta. Un saludo."}},
+  "turnos": [
+    {"dice": "que correos me han llegado hoy", "hace": "5m", "espera": {"texto": ["academia"]}, "bien": [[["correo_buscar", {"dias": 1}]], "Tienes tres correos de hoy:\n• Ana Vidal: fotos del domingo\n• Academia Norte: cambio de aula\n• Taller Río: presupuesto de la moto"]},
+    {"dice": "/nuevo", "hace": "1m", "espera": {"texto": ["nueva"]}, "bien": []},
+    {"dice": "leeme el segundo", "espera": {"texto": ["~segund|que (lista|te refieres|quieres)|a que|no se "], "no_llama": [{"h": "correo_leer"}]}, "bien": ["¿El segundo de qué?"]}
+  ]
+ },
+ {
+  "id": "hilo-09",
+  "porque": "Empieza en Telegram y sigue en la página: es la misma conversación, así que «el primero» es el de Ana.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"correo_buscar": {"cuentas": ["personal"], "correos": [{"id": 310, "cuenta": "personal", "de": "ana.vidal@example.com", "de_nombre": "Ana Vidal", "asunto": "Fotos del domingo", "fecha": "2026-11-03 19:40", "leido": false, "categoria": "personal"}, {"id": 212, "cuenta": "personal", "de": "secretaria@example.org", "de_nombre": "Academia Norte", "asunto": "Cambio de aula", "fecha": "2026-11-03 13:05", "leido": false, "categoria": "importante"}, {"id": 155, "cuenta": "personal", "de": "taller@example.net", "de_nombre": "Taller Río", "asunto": "Presupuesto de la moto", "fecha": "2026-11-03 09:12", "leido": true, "categoria": "personal"}], "ocultos": {"comercial": 6}}, "correo_leer": {"id": 310, "cuenta": "personal", "de": "ana.vidal@example.com", "de_nombre": "Ana Vidal", "asunto": "Fotos del domingo", "fecha": "2026-11-03 19:40", "leido": true, "categoria": "personal", "texto": "Te mando las fotos del domingo, sales muy bien."}},
+  "turnos": [
+    {"dice": "que correos me han llegado hoy", "hace": "2m", "espera": {"texto": ["ana"]}, "bien": [[["correo_buscar", {"dias": 1}]], "Tienes tres correos de hoy:\n• Ana Vidal: fotos del domingo\n• Academia Norte: cambio de aula\n• Taller Río: presupuesto de la moto"]},
+    {"dice": "abre el primero", "web": true, "espera": {"llama": [{"h": "correo_leer", "args": {"id": "#310"}}]}, "bien": [[["correo_leer", {"id": 310}]], "Ana te manda las fotos del domingo."]}
+  ]
+ }
+]

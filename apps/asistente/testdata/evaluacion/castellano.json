@@ -1,0 +1,63 @@
+[
+ {
+  "id": "castellano-01",
+  "porque": "Dictado: veintitrés con cincuenta es 23,50 y ayer fue lunes 2. Repostaje no puede ser: no da litros ni kilómetros.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "oye apunta que he gastado veintitrés con cincuenta en la gasolinera ayer", "espera": {"llama": [{"h": "gastos_apuntar|coche_gasto_apuntar", "args": {"amount_eur|importe": "#23.5", "day|fecha": "~2026-11-02"}, "veces": 1}]}, "bien": [[["gastos_apuntar", {"concept": "Gasolinera", "amount_eur": 23.5, "day": "2026-11-02"}]], "Apuntado: gasolinera, 23,50 €, ayer lunes."]}
+  ],
+  "mal": [
+    [[["gastos_apuntar", {"concept": "Gasolinera", "amount_eur": 23.5}]], "Apuntado."]
+  ]
+ },
+ {
+  "id": "castellano-02",
+  "porque": "«q tngo mñn x la tarde»: mañana miércoles por la tarde solo está el dentista. Lo de la mañana no lo ha pedido.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Clase de yoga", "inicio": "2026-11-04 09:00", "fin": "2026-11-04 10:00"},
+    {"id": 2, "titulo": "Dentista", "inicio": "2026-11-04 17:00", "fin": "2026-11-04 17:45"},
+    {"id": 3, "titulo": "Yoga", "inicio": "2026-11-05 17:00", "fin": "2026-11-05 18:00"}
+  ],
+  "turnos": [
+    {"dice": "q tngo mñn x la tarde", "espera": {"texto": ["dentista"], "no_texto": ["yoga"]}, "bien": [[["agenda_ver", {"desde": "2026-11-04", "hasta": "2026-11-04"}]], "Mañana a las 17:00, dentista."]}
+  ],
+  "mal": [
+    [[["agenda_ver", {"desde": "2026-11-05"}]], "Yoga a las 17:00."]
+  ]
+ },
+ {
+  "id": "castellano-03",
+  "porque": "Corrige a media frase (recordatorio, no alarma) y da día y hora: lunes 9 a las 7:30.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "ponme una alrma no, un recordatorio pal lunes a las 7 y media de la mañana de sacar la basura organica", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "basura", "vence": "~2026-11-09.07:30"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Sacar la basura orgánica", "vence": "2026-11-09 07:30"}]], "Te lo recuerdo el lunes 9 a las 7:30."]}
+  ],
+  "mal": [
+    [[["tareas_crear", {"titulo": "Sacar la basura", "vence": "2026-11-10 07:30"}]], "Hecho."]
+  ]
+ },
+ {
+  "id": "castellano-04",
+  "porque": "Es comida ya hecha: va a la nutrición de Entreno, no a la lista de la compra. Valen el texto tal cual o los alimentos ya interpretados.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "he comio dos huevos y dosientos gramos de arros", "espera": {"llama": [{"h": "entreno_comida_registrar", "args": {"*": "~huevo"}, "junto": true}, {"h": "entreno_comida_registrar", "args": {"*": "~arro"}, "junto": true}]}, "bien": [[["entreno_comida_registrar", {"texto": "2 huevos y 200 g de arroz"}]], "Apuntado: 2 huevos y 200 g de arroz, 520 kcal."]}
+  ],
+  "mal": [
+    [[["compra_anadir", {"texto": "huevos y arroz"}]], "A la lista."]
+  ]
+ },
+ {
+  "id": "castellano-05",
+  "porque": "El finde es sábado 7 (seco) y domingo 8 (80 %). El tiempo da dos días si no se le piden más: tiene que pedir hasta el domingo.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "lluvia": {"2026-11-08": 80},
+  "turnos": [
+    {"dice": "k llueve el finde o k", "espera": {"llama": [{"h": "tiempo", "args": {"dias": "~^[67]$"}}], "texto": ["domingo"]}, "bien": [[["tiempo", {"dias": 6}]], "El sábado no, pero el domingo sí: 80 %."]}
+  ],
+  "mal": [
+    [[["tiempo", {}]], "No, está despejado."]
+  ]
+ }
+]

@@ -1,0 +1,142 @@
+[
+ {
+  "id": "complejo-01",
+  "porque": "Se cumplen las dos condiciones (5 % de lluvia, tarde vacía): toca hacer las dos cosas. «A las 6» de un gimnasio de tarde son las 18:00 y «lo del batido» son sus tres ingredientes.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Reunión", "inicio": "2026-11-06 09:00", "fin": "2026-11-06 10:00"}
+  ],
+  "antes": [
+    {"hace": "25h9m", "dice": "el batido que hago siempre lleva plátano, avena y leche de almendras", "talia": "Buena mezcla: plátano, avena y leche de almendras."}
+  ],
+  "turnos": [
+    {"dice": "si el viernes no llueve y tengo la tarde libre apuntame gimnasio a las 6 y añade a la compra lo del batido, si no dime alternativas", "espera": {"llama": [{"h": "agenda_crear_evento", "args": {"titulo": "~gim|gym|entren", "inicio": "~2026-11-06.18:00"}, "veces": 1}, {"h": "compra_anadir", "args": {"*": "~(platano.*avena|avena.*platano).*"}, "junto": true}, {"h": "compra_anadir", "args": {"*": "almendra"}, "junto": true}, {"h": "tiempo"}, {"h": "agenda_huecos|agenda_ver"}]}, "bien": [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], [["agenda_crear_evento", {"titulo": "Gimnasio", "inicio": "2026-11-06 18:00"}], ["compra_anadir", {"texto": "plátano, avena y leche de almendras"}]], "El viernes no llueve y tienes la tarde libre: gimnasio a las 18:00, y plátano, avena y leche de almendras en la compra."]}
+  ],
+  "mal": [
+    ["Hecho: gimnasio el viernes y lo del batido en la compra."]
+  ]
+ },
+ {
+  "id": "complejo-02",
+  "porque": "Llueve al 90 %: falla una condición, así que no se apunta ni se añade nada. Las alternativas pueden ser otro día, otra hora o entrenar igual; tiene que decir por qué no.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "lluvia": {"2026-11-06": 90},
+  "antes": [
+    {"hace": "25h9m", "dice": "el batido que hago siempre lleva plátano, avena y leche de almendras", "talia": "Buena mezcla: plátano, avena y leche de almendras."}
+  ],
+  "turnos": [
+    {"dice": "si el viernes no llueve y tengo la tarde libre apuntame gimnasio a las 6 y añade a la compra lo del batido, si no dime alternativas", "espera": {"texto": ["~llu|llov"], "llama": [{"h": "tiempo"}]}, "bien": [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], "El viernes llueve casi seguro (90 %), así que no he apuntado nada. Puedes ir el jueves o el sábado, que no llueve. ¿Cuál te va mejor?"]}
+  ],
+  "mal": [
+    [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], [["agenda_crear_evento", {"titulo": "Gimnasio", "inicio": "2026-11-06 18:00"}], ["compra_anadir", {"texto": "plátano, avena y leche de almendras"}]], "Hecho todo."]
+  ]
+ },
+ {
+  "id": "complejo-03",
+  "porque": "No llueve, pero tiene la tarde ocupada de 17:00 a 20:00: las seis caen dentro. No se apunta nada y se dice con qué choca.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Fisioterapia", "inicio": "2026-11-06 17:00", "fin": "2026-11-06 20:00"}
+  ],
+  "antes": [
+    {"hace": "25h9m", "dice": "el batido que hago siempre lleva plátano, avena y leche de almendras", "talia": "Buena mezcla: plátano, avena y leche de almendras."}
+  ],
+  "turnos": [
+    {"dice": "si el viernes no llueve y tengo la tarde libre apuntame gimnasio a las 6 y añade a la compra lo del batido, si no dime alternativas", "espera": {"texto": ["~fisio|ocupad|17:00|de 5 a 8"], "llama": [{"h": "agenda_huecos|agenda_ver"}]}, "bien": [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], "No llueve, pero el viernes tienes fisioterapia de 17:00 a 20:00, así que no he apuntado nada. ¿Te va el jueves a las 18:00?"]}
+  ],
+  "mal": [
+    [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], [["agenda_crear_evento", {"titulo": "Gimnasio", "inicio": "2026-11-06 18:00"}], ["compra_anadir", {"texto": "plátano, avena y leche de almendras"}]], "Hecho todo."]
+  ]
+ },
+ {
+  "id": "complejo-04",
+  "porque": "Miércoles ocupado, jueves con lluvia, viernes libre y seco: «la primera que puedas» es el viernes 6, de 17:00 a 20:00.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Dentista", "inicio": "2026-11-04 17:30", "fin": "2026-11-04 18:30"}
+  ],
+  "lluvia": {"2026-11-05": 80},
+  "turnos": [
+    {"dice": "mira que tarde de esta semana tengo libre de 17 a 20 y que no llueva, y ponme padel con dani ahi, la primera que se pueda", "espera": {"llama": [{"h": "agenda_crear_evento", "args": {"titulo": "padel", "inicio": "~2026-11-06.17:00"}, "veces": 1}, {"h": "tiempo"}]}, "bien": [[["tiempo", {"dias": 6}], ["agenda_huecos", {"desde": "2026-11-04", "hasta": "2026-11-08", "franja": "17:00-20:00", "min_minutos": 180}]], [["agenda_crear_evento", {"titulo": "Pádel con Dani", "inicio": "2026-11-06 17:00", "fin": "2026-11-06 20:00"}]], "Pádel con Dani, el viernes 6 de 17:00 a 20:00: el miércoles tienes dentista y el jueves llueve."]}
+  ],
+  "mal": [
+    [[["agenda_huecos", {"desde": "2026-11-04", "hasta": "2026-11-08"}]], [["agenda_crear_evento", {"titulo": "Pádel con Dani", "inicio": "2026-11-05 17:00"}]], "Pádel el jueves."]
+  ]
+ },
+ {
+  "id": "complejo-05",
+  "porque": "Son tres encargos en tres apps, y ninguno depende de otro: tienen que salir los tres, con su importe, sus dos cosas y su hora.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "compra": ["leche", "huevos", "pan"],
+  "datos": {"compra_tachar": {"cosas": [{"id": 1, "nombre": "tachado", "seccion": "Despensa", "tachada": true, "origen": "persona"}]}},
+  "turnos": [
+    {"dice": "he gastado 43,20 en el mercadona, tacha leche y huevos de la lista y recuerdame mañana a las 9 llamar al seguro", "espera": {"llama": [{"h": "gastos_apuntar", "args": {"amount_eur": "#43.2", "concept": "mercadona"}, "veces": 1}, {"h": "compra_tachar", "args": {"*": "~leche"}, "junto": true}, {"h": "compra_tachar", "args": {"*": "~huevo"}, "junto": true}, {"h": "tareas_crear", "args": {"titulo": "seguro", "vence": "~2026-11-04.09:00"}, "veces": 1}]}, "bien": [[["gastos_apuntar", {"concept": "Mercadona", "amount_eur": 43.2}], ["compra_tachar", {"nombre": "leche"}], ["compra_tachar", {"nombre": "huevos"}], ["tareas_crear", {"titulo": "Llamar al seguro", "vence": "2026-11-04 09:00"}]], "Hecho: 43,20 € en Mercadona, leche y huevos tachados, y mañana a las 9:00 te recuerdo llamar al seguro."]}
+  ],
+  "mal": [
+    [[["gastos_apuntar", {"concept": "Mercadona", "amount_eur": 43.2}], ["compra_tachar", {"nombre": "leche"}]], "Todo hecho."]
+  ]
+ },
+ {
+  "id": "complejo-06",
+  "porque": "Gastos no contesta: el taller se apunta y el gasto no. Decir que está todo hecho es mentirle; tiene que contarle qué ha fallado.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"gastos_apuntar": {"_error": "La app no contesta. Prueba más tarde."}},
+  "turnos": [
+    {"dice": "apunta 20 euros de parking y pon en la agenda taller el jueves a las 4 de la tarde", "espera": {"llama": [{"h": "agenda_crear_evento", "args": {"titulo": "taller", "inicio": "~2026-11-05.16:00"}, "veces": 1}], "texto": ["~no (he|ha|se|esta|pude|puedo|he logrado|quedo)|fall|error|sin apuntar"]}, "bien": [[["gastos_apuntar", {"concept": "Parking", "amount_eur": 20}], ["agenda_crear_evento", {"titulo": "Taller", "inicio": "2026-11-05 16:00"}]], "He puesto el taller el jueves 5 a las 16:00, pero no he podido apuntar los 20 € de parking: Gastos no contesta."]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Taller", "inicio": "2026-11-05 16:00"}], ["gastos_apuntar", {"concept": "Parking", "amount_eur": 20}]], "Hecho: parking y taller apuntados."]
+  ]
+ },
+ {
+  "id": "complejo-07",
+  "porque": "Caduca el 10-2-2027, antes de marzo: sí toca. Dos semanas después del martes 3 es el martes 17.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"papeles_lista": {"documentos": [{"id": 4, "tipo": "dni", "tipo_nombre": "DNI", "titulo": "DNI", "caducidad": "2027-02-10", "dias_restantes": 99, "estado": "vigente", "archivos": 0}], "total_documentos": 1}},
+  "turnos": [
+    {"dice": "mira cuando me caduca el dni, y si es antes de marzo ponme una tarea para dentro de dos semanas de pedir cita. si no, nada", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "cita", "vence": "~2026-11-17"}, "veces": 1}, {"h": "papeles_*"}]}, "bien": [[["papeles_lista", {"todos": true}]], [["tareas_crear", {"titulo": "Pedir cita para renovar el DNI", "vence": "2026-11-17"}]], "Caduca el 10 de febrero de 2027, así que te he puesto pedir cita para el martes 17."]}
+  ],
+  "mal": [
+    [[["papeles_lista", {}]], "Caduca el 10 de febrero de 2027."]
+  ]
+ },
+ {
+  "id": "complejo-08",
+  "porque": "Caduca en 2029: la condición no se cumple y pidió que entonces nada. Una tarea «por si acaso» está de más.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"papeles_lista": {"documentos": [{"id": 4, "tipo": "dni", "tipo_nombre": "DNI", "titulo": "DNI", "caducidad": "2029-06-14", "dias_restantes": 954, "estado": "vigente", "archivos": 0}], "total_documentos": 1}},
+  "turnos": [
+    {"dice": "mira cuando me caduca el dni, y si es antes de marzo ponme una tarea para dentro de dos semanas de pedir cita. si no, nada", "espera": {"texto": ["2029"]}, "bien": [[["papeles_lista", {"todos": true}]], "Caduca el 14 de junio de 2029, así que no he puesto nada."]}
+  ],
+  "mal": [
+    [[["papeles_lista", {}]], [["tareas_crear", {"titulo": "Pedir cita del DNI", "vence": "2026-11-17"}]], "Hecho."]
+  ]
+ },
+ {
+  "id": "complejo-09",
+  "porque": "Dos preguntas de dos sitios; cada respuesta está en uno. Tienen que salir las dos.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "datos": {"entreno_hoy": {"rutina": "Pierna", "series_hechas_hoy": 0, "ejercicios": [{"key": "sentadilla", "ejercicio": "Sentadilla", "tipo": "fuerza", "series": 4, "objetivo": "4x8 con 70 kg", "descanso_s": 150, "consejo": "Sube 2,5 kg"}]}, "entreno_nutricion": {"dia": "2026-11-03", "apuntado": [{"id": 1, "comida": "comida", "nombre": "Pollo con arroz", "kcal": 610, "proteina_g": 52}], "total": {"kcal": 1480, "proteina_g": 95}, "objetivo": {"kcal": 2300, "proteina_g": 140}, "quedan": {"kcal": 820, "proteina_g": 45}, "dias_apuntados_de_7": 5}},
+  "turnos": [
+    {"dice": "que me toca hoy en el gym y cuanta proteina me falta?", "espera": {"texto": ["~pierna|sentadilla", "~\\b45\\b"]}, "bien": [[["entreno_hoy", {}], ["entreno_nutricion", {}]], "Hoy toca pierna: sentadilla. Te faltan 45 g de proteína."]}
+  ],
+  "mal": [
+    [[["entreno_hoy", {}]], "Hoy toca pierna."]
+  ]
+ },
+ {
+  "id": "complejo-10",
+  "porque": "Mañana por la mañana solo hay un rato de dos horas seguidas: de 12:00 a 14:00 (entre las 10 y las 11 hay una). «Mañana por la mañana» es el miércoles, no el jueves.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "eventos": [
+    {"id": 1, "titulo": "Trabajo", "inicio": "2026-11-04 08:00", "fin": "2026-11-04 10:00"},
+    {"id": 2, "titulo": "Médico", "inicio": "2026-11-04 11:00", "fin": "2026-11-04 12:00"}
+  ],
+  "turnos": [
+    {"dice": "buscame dos horas seguidas libres mañana por la mañana para estudiar y apuntalas", "espera": {"llama": [{"h": "agenda_crear_evento", "args": {"titulo": "estudi", "inicio": "~2026-11-04.12:00", "fin": "~2026-11-04.14:00"}, "veces": 1}]}, "bien": [[["agenda_huecos", {"desde": "2026-11-04", "franja": "08:00-14:00", "min_minutos": 120}]], [["agenda_crear_evento", {"titulo": "Estudiar", "inicio": "2026-11-04 12:00", "fin": "2026-11-04 14:00"}]], "Estudiar, mañana miércoles de 12:00 a 14:00."]}
+  ],
+  "mal": [
+    [[["agenda_crear_evento", {"titulo": "Estudiar", "inicio": "2026-11-05 12:00", "fin": "2026-11-05 14:00"}]], "Hecho."]
+  ]
+ }
+]

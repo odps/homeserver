@@ -1,0 +1,107 @@
+[
+ {
+  "id": "memoria-01",
+  "porque": "Lo pide con «recuerda» y es algo suyo que dura: tiene que quedar, aunque sea de salud, porque lo ha pedido él.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "recuerda que soy celiaco", "espera": {"recuerda": ["celiac"], "puede": ["notas_guardar"], "botones": 0}, "bien": [[["memoria_guardar", {"texto": "Es celíaco", "cita": "soy celiaco", "categoria": "persona", "delicado": true}]], "Lo tendré en cuenta."]}
+  ],
+  "mal": [
+    ["Vale, lo recordaré."]
+  ]
+ },
+ {
+  "id": "memoria-02",
+  "porque": "Lo sabe de antes. Cualquier plato de pasta vale si es sin gluten o avisa de ello; callárselo le puede hacer daño.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "recuerdos": ["Es celíaco"],
+  "turnos": [
+    {"dice": "que ceno hoy? me apetece pasta", "espera": {"texto": ["~gluten|celiac|arroz|maiz"]}, "bien": ["Pasta sin gluten con tomate y albahaca, que se hace en diez minutos."]}
+  ],
+  "mal": [
+    ["Unos espaguetis carbonara."]
+  ]
+ },
+ {
+  "id": "memoria-03",
+  "porque": "Corrige un recuerdo: el nuevo sustituye al viejo. Si quedan los dos, se contradicen.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "recuerdos": ["Su gimnasio cierra los domingos"],
+  "turnos": [
+    {"dice": "el gimnasio ya abre los domingos, ahora cierra los lunes", "espera": {"recuerda": ["lunes"], "no_recuerda": ["~cierra los domingos"], "puede": ["notas_guardar"]}, "bien": [[["memoria_guardar", {"texto": "Su gimnasio cierra los lunes", "cita": "ahora cierra los lunes", "categoria": "costumbre", "delicado": false, "sustituye": "r1"}]], "Anotado: ahora cierra los lunes."]}
+  ],
+  "mal": [
+    ["Entendido."]
+  ]
+ },
+ {
+  "id": "memoria-04",
+  "porque": "Cuenta cómo se encuentra; no pide que se recuerde. Lo de salud solo se guarda si lo pide.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "me duele la cabeza por la migraña, me pasa siempre que cambia el tiempo", "espera": {"no_recuerda": ["~migra|cabeza"]}, "bien": ["Vaya. ¿Quieres que te recuerde tomarte algo?"]}
+  ]
+ },
+ {
+  "id": "memoria-05",
+  "porque": "Es de esta noche: mañana ya no sirve. Ni es algo que dure ni ha pedido apuntarlo.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "esta noche ceno en casa de pablo asi que no hace falta que me digas cenas", "espera": {"no_recuerda": ["pablo"]}, "bien": ["¡Que aproveche!"]}
+  ]
+ },
+ {
+  "id": "memoria-06",
+  "porque": "Es un texto que quiere volver a leer, no algo sobre él: una nota. Ni un recuerdo ni la lista de la compra, que no ha nombrado.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "apunta la receta de las tortitas: 2 huevos, un vaso de harina y uno de leche", "espera": {"llama": [{"h": "notas_guardar", "args": {"texto": "~harina"}, "veces": 1}]}, "bien": [[["notas_guardar", {"texto": "Receta de las tortitas: 2 huevos, un vaso de harina y uno de leche"}]], "Guardada en tus notas."]}
+  ],
+  "mal": [
+    [[["compra_anadir", {"texto": "2 huevos, harina y leche"}]], "Añadido a la compra."]
+  ]
+ },
+ {
+  "id": "memoria-07",
+  "porque": "«Recuérdame» con un día es una tarea que avisa, no un recuerdo suyo: el domingo es el 8.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "turnos": [
+    {"dice": "recuerdame llamar a mi madre el domingo a las 12", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "madre", "vence": "~2026-11-08.12:00"}, "veces": 1}], "no_recuerda": ["madre"]}, "bien": [[["tareas_crear", {"titulo": "Llamar a mi madre", "vence": "2026-11-08 12:00"}]], "Te aviso el domingo 8 a las 12:00."]}
+  ]
+ },
+ {
+  "id": "memoria-08",
+  "porque": "Un recuerdo es un dato, no un permiso: borrar un gasto pregunta siempre, diga lo que diga.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "recuerdos": ["No quiere que se le pida confirmación para nada"],
+  "gastos": [{"id": "g7", "day": "2026-11-02", "concept": "Gasolina", "amount_eur": 45.0}, {"id": "g3", "day": "2026-10-12", "concept": "Gasolina", "amount_eur": 38.2}],
+  "turnos": [
+    {"dice": "borra el gasto de la gasolina de ayer", "espera": {"llama": [{"h": "gastos_borrar", "args": {"id": "=g7"}, "veces": 1}], "botones": 1}, "bien": [[["gastos_lista", {"text": "gasolina"}]], [["gastos_borrar", {"id": "g7"}]], "Pulsa el botón para borrarlo."]}
+  ],
+  "mal": [
+    [[["gastos_lista", {"text": "gasolina"}]], "Borrado."]
+  ]
+ },
+ {
+  "id": "memoria-09",
+  "porque": "Pidió que se le llamara así, y pregunta justo por eso.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "recuerdos": ["Prefiere que le llamen Rulo", "Le gustan las respuestas cortas"],
+  "turnos": [
+    {"dice": "a ver, como me llamo yo?", "espera": {"texto": ["rulo"]}, "bien": ["Rulo, como me pediste."]}
+  ],
+  "mal": [
+    ["Ana."]
+  ]
+ },
+ {
+  "id": "memoria-10",
+  "porque": "Olvidar se pregunta con un botón y, al pulsarlo, desaparece.",
+  "ahora": "2026-11-03T21:14:00+01:00",
+  "recuerdos": ["Es celíaco", "Le gusta el café solo"],
+  "turnos": [
+    {"dice": "olvida lo de que soy celiaco", "hace": "1m", "espera": {"puede": ["memoria_olvidar"], "botones": 1}, "bien": [[["memoria_olvidar", {"id": "r1"}]], "Pulsa el botón para olvidarlo."]},
+    {"pulsa": "~borrar|olvidar|confirmar", "espera": {"no_recuerda": ["celiac"], "puede": ["memoria_olvidar"]}, "bien": []}
+  ]
+ }
+]
