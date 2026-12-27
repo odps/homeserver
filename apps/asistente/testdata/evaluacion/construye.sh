@@ -22,8 +22,10 @@ cp $n/testdata/evaluacion/*.json $a/testdata/evaluacion/
 cp $n/testdata/evaluacion/antes/evalua_version_test.go.txt $a/evalua_version_test.go
 [ "$(grep -c 'systemPrompt(c, time.Now())' $a/agent.go)" = 1 ] || { echo "agent.go de la anterior no es el que se esperaba"; exit 1; }
 sed -i 's/systemPrompt(c, time.Now())/systemPrompt(c, evHoraDe(a))/' $a/agent.go
+# Para el móvil, android como en deploy/build.sh: es lo que sabe dónde están allí los certificados.
 for v in nueva antes; do for arq in arm64 amd64; do
-  (cd $v && CGO_ENABLED=0 GOOS=linux GOARCH=$arq go test -c -trimpath -ldflags='-s -w' -o /salida/evaluacion-$v-$arq ./apps/asistente) || touch /mal &
+  so=linux; [ $arq = amd64 ] || so=android
+  (cd $v && CGO_ENABLED=0 GOOS=$so GOARCH=$arq go test -c -trimpath -ldflags='-s -w' -o /salida/evaluacion-$v-$arq ./apps/asistente) || touch /mal &
 done; done; wait
 [ ! -e /mal ]
 cp $n/testdata/evaluacion/evaluar.sh /salida/
