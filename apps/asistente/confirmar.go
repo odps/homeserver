@@ -164,22 +164,66 @@ func (a *agent) showAsk(ctx context.Context, tg telegram, chat int64, q ask) {
 		return
 	}
 	a.log.Warn("enviar una confirmación", "err", err)
+	// Puede haber llegado aunque Telegram no lo haya dicho. Se retira: si no, al pedirlo otra
+	// vez habría dos botones que valen, y un gasto se apuntaría dos veces.
+	reply, _, err := a.confirm(ctx, a.cfg(), q.app, q.ID, true)
+	if err != nil {
+		a.log.Warn("retirar una confirmación", "app", q.app, "err", toolErr(err))
+	}
+	if reply.Done {
+		return // ha llegado, y ya lo ha pulsado
+	}
 	if err := tg.send(ctx, chat, line(q.Title)+": no he podido enseñarte el botón, así que no se ha hecho. Pídemelo otra vez, o hazlo en la web."); err != nil {
 		a.log.Warn("avisar de que falta un botón", "err", err)
 	}
+	// Sin esto, el modelo seguiría creyendo que hay un botón esperando.
+	saved := newPseudonyms(a.store, chat, false).hideText(ctx, "No se ha hecho, porque el botón no ha llegado: "+line(q.Text)+". Si lo vuelve a pedir, hay que llamar otra vez a la herramienta")
+	if err := a.store.addTurns(ctx, chat, turn{"user", buttonLabel + " (no ha llegado)"}, turn{"assistant", saved + askMark(q.why() == whyOutside, "")}); err != nil {
+		a.log.Error("guardar conversación", "err", err)
+	}
+}
+
+// askMark es la marca del turno que cuenta cómo ha acabado una pregunta. outside: se
+// preguntó por haber leído algo de fuera, así que su texto puede ser de otro, y ya no tiene
+// por qué estar en el historial lo que se leyó.
+func askMark(outside bool, tool string) string {
+	var used []string
+	if validToolName().MatchString(tool) {
+		used = append(used, tool)
+	}
+	if outside {
+		used = append(used, outsideText)
+	}
+	return toolsMark(used)
+}
+
+const (
+	whyOutside = "Lo pregunto porque en esta conversación he leído algo de fuera."
+	whyButton  = "Lo pregunto porque has contestado con un botón, y lo que pone en los botones lo escribo yo."
+)
+
+// why es el motivo que se le da a la persona; vacío si se borra, que siempre se pregunta.
+func (q ask) why() string {
+	switch {
+	case q.Kind == kindDestructive:
+		return ""
+	case q.byButton:
+		return whyButton
+	}
+	return whyOutside
 }
 
 const askRetry = time.Second
 
-// sendAsk manda el mensaje con los dos botones. El texto va tal cual, sin pasar por plainText: es lo que la
-// persona tiene que poder leer entero antes de decir que sí.
+// sendAsk manda el mensaje con los dos botones. El texto va tal cual, sin pasar por
+// plainText: es lo que la persona tiene que poder leer entero antes de decir que sí.
 func (t telegram) sendAsk(ctx context.Context, chat int64, q ask, now time.Time) error {
-	yes, why := "Confirmar", "Lo pregunto porque en esta conversación he leído algo de fuera.\n"
-	switch {
-	case q.Kind == kindDestructive:
-		yes, why = "Borrar", ""
-	case q.byButton:
-		why = "Lo pregunto porque has contestado con un botón, y lo que pone en los botones lo escribo yo.\n"
+	yes, why := "Confirmar", q.why()
+	if q.Kind == kindDestructive {
+		yes = "Borrar"
+	}
+	if why != "" {
+		why += "\n"
 	}
 	left := "1 minuto"
 	if n := int(q.ExpiresAt.Sub(now).Round(time.Minute) / time.Minute); n > 1 {
@@ -259,16 +303,14 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 	if again {
 		return // ya está en el historial
 	}
-	pressed, mark := "Confirmar", ""
+	pressed, tool := "Confirmar", ""
 	if act == actCancel {
 		pressed = "No"
 	}
 	if reply.Done {
-		outcome = "Hecho"
-		if validToolName().MatchString(reply.Tool) {
-			mark = toolsMark([]string{reply.Tool})
-		}
+		outcome, tool = "Hecho", reply.Tool
 	}
+	mark := askMark(slices.Contains(strings.Split(m.Text, "\n"), whyOutside), tool)
 	saved := strings.TrimSuffix(outcome, ".") + ": " + cmp.Or(what, "lo que te pregunté")
 	saved = newPseudonyms(a.store, m.Chat.ID, false).hideText(ctx, saved) + mark
 	if err := a.store.addTurns(ctx, m.Chat.ID, turn{"user", buttonLabel + " " + pressed}, turn{"assistant", saved}); err != nil {

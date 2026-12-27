@@ -758,7 +758,9 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 				continue
 			}
 			a.log.Info("herramienta", "nombre", call.Function.Name)
-			if !slices.Contains(used, call.Function.Name) {
+			// Solo las que existen: un nombre inventado, con un «]», rompería la marca del
+			// historial, y con ella se olvidaría que se ha leído algo de fuera.
+			if _, ok := byName[call.Function.Name]; ok && !slices.Contains(used, call.Function.Name) {
 				used = append(used, call.Function.Name)
 			}
 			q := &asking{outside: st.tainted}

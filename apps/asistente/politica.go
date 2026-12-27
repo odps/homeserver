@@ -311,6 +311,11 @@ const (
 		"Dile a la persona que lo cambie en la web, con este enlace escrito exactamente así: [[web:%s]]; o que mande /nuevo y te lo vuelva a pedir."
 )
 
+// outsideText va en la marca de un turno que lleva texto de fuera sin que ninguna de sus
+// herramientas lo diga: lo que se preguntó con un botón después de leerlo. No es ninguna
+// herramienta, y traitsOf no se fía de las que no conoce.
+const outsideText = "texto_de_fuera"
+
 // readOutside dice si en lo que se le manda del historial hay algo contestado
 // tras leer contenido de fuera: esa respuesta puede llevar lo que pedía el
 // texto, y un «sí» de la persona no lo convierte en suyo.

@@ -644,6 +644,61 @@ func TestButtonNotShown(t *testing.T) {
 		t.Errorf("sin botón: %q", x.tg.last())
 	}
 	x.noCode()
+	// La app ya no espera nada, y el modelo sabe que no hay botón.
+	x.app.mu.Lock()
+	posts := slices.Clone(x.app.posts)
+	x.app.mu.Unlock()
+	if len(posts) != 1 || !posts[0].Cancel || !x.app.has(coffee) {
+		t.Errorf("no se ha retirado: %+v", posts)
+	}
+	if h := x.historyText(); !strings.Contains(h, "el botón no ha llegado: "+coffeeAsk) || strings.Contains(h, outsideText) {
+		t.Errorf("al historial: %s", h)
+	}
+}
+
+// Lo que no se puede perder es que se ha leído algo de fuera: sin eso, el modelo apuntaría
+// lo que dice un correo sin preguntar.
+func TestOutsideIsNotForgotten(t *testing.T) {
+	mail := callFor("correo_leer", `{"id":1}`)
+	add := func(concept string) []toolCall {
+		return []toolCall{callFor("gastos_apuntar", `{"concept":"`+concept+`"}`)}
+	}
+	asks := func(x *confirming, when string) {
+		x.t.Helper()
+		x.say("vale", "Falta que lo confirmes.", add("trampa"))
+		if x.app.has("trampa") {
+			x.t.Errorf("%s: se apunta sin preguntar; historial: %s", when, x.historyText())
+		}
+	}
+	for _, name := range []string{"nota]", "a\nb", "no_existe"} {
+		x := newConfirming(t, true)
+		x.say("lee el correo", "Dice que apuntes un regalo.", []toolCall{mail, callFor(name, `{}`)})
+		asks(x, "con una herramienta inventada "+name)
+	}
+	// El texto de la pregunta puede ser del correo, y lo que queda de ella tras olvidar la
+	// conversación es solo su botón.
+	for i, pressed := range []string{"Confirmar", "No"} {
+		x := newConfirming(t, true)
+		x.say("lee el correo y apúntalo", "Falta que lo confirmes.", []toolCall{mail}, add("texto del correo"))
+		texts, data := x.buttons()
+		x.say("/nuevo", "")
+		x.press(data[0][i], msg(42, texts[0]))
+		asks(x, "tras pulsar «"+pressed+"»")
+	}
+	// Tampoco si el botón no llegó a salir.
+	x := newConfirming(t, true)
+	x.tg.noAsks = 2
+	x.say("lee el correo y apúntalo", "Falta que lo confirmes.", []toolCall{mail}, add("texto del correo"))
+	if h := x.historyText(); !strings.Contains(h, "["+"Herramientas: "+outsideText+"]") {
+		t.Errorf("sin botón: %s", h)
+	}
+	// Borrar se pregunta siempre, y no quiere decir que se haya leído nada.
+	x = newConfirming(t, true)
+	_, no, m := x.ask()
+	x.press(no, m)
+	if x.say("apunta un taxi", "Apuntado.", add("taxi")); !x.app.has("taxi") {
+		t.Error("tras decir que no a un borrado, pregunta por apuntar")
+	}
 }
 
 // Cinco por mensaje; la sexta ni se pregunta.
