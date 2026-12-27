@@ -464,7 +464,8 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 	}
 	// Una foto o un PDF también son contenido de terceros. Un botón puede ser de
 	// una conversación que ya no está en el historial.
-	st.tainted = len(parts) > 0 || label == buttonLabel
+	st.byButton = label == buttonLabel
+	st.tainted = len(parts) > 0 || st.byButton
 	reply, used, err := a.answer(ctx, c, chat, hidden, p, parts, st)
 	stopTyping()
 	var opts, data []string
@@ -504,9 +505,7 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 		return // lo que haya preguntado caduca solo
 	}
 	for _, q := range st.asked {
-		if err := tg.sendAsk(ctx, chat, q, time.Now()); err != nil {
-			a.log.Warn("enviar una confirmación", "err", err)
-		}
+		a.showAsk(ctx, tg, chat, q)
 	}
 	a.speakReply(ctx, tg, chat, reply, voiceIn)
 }
@@ -676,7 +675,9 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 			st.wrote(h.Content)
 		}
 	}
-	st.tainted = st.tainted || readOutside(hist)
+	if readOutside(hist) {
+		st.readOutside()
+	}
 	a.foundBefore(chat, st)
 	var recent []string
 	for i := len(hist) - 1; i >= 0 && len(recent) < 4; i-- {
@@ -763,7 +764,7 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 			q := &asking{outside: st.tainted}
 			out := a.callTool(withAsking(ctx, q), byName, call, p)
 			if q.got != nil {
-				st.asked = append(st.asked, ask{byName[call.Function.Name].app, call.Function.Name + call.Function.Arguments, *q.got})
+				st.asked = append(st.asked, ask{byName[call.Function.Name].app, call.Function.Name + call.Function.Arguments, st.byButton, *q.got})
 			}
 			st.done(byName[call.Function.Name], call.Function.Name, out)
 			if tr := byName[call.Function.Name].traits; tr&(pages|gives) != 0 {

@@ -41,6 +41,7 @@ const maxAsks = 5
 // ask es algo que falta por confirmar.
 type ask struct {
 	app, call string // call: la llamada que lo pidió
+	byButton  bool   // no se ha leído nada de fuera: solo se ha contestado con un botón
 	ops.ConfirmMeta
 }
 
@@ -147,12 +148,38 @@ func line(s string) string { return textx.Line(s, 2000) }
 
 // ---- Los botones ----
 
-// sendAsk enseña una pregunta. El texto va tal cual, sin pasar por plainText: es lo que la
+// showAsk enseña una pregunta. La respuesta que habla del botón ya se ha mandado: si él no
+// llega, hay que decirlo.
+func (a *agent) showAsk(ctx context.Context, tg telegram, chat int64, q ask) {
+	err := tg.sendAsk(ctx, chat, q, time.Now())
+	if err != nil {
+		select {
+		case <-time.After(askRetry):
+		case <-ctx.Done():
+			return // se está parando, y tampoco llegaría el aviso
+		}
+		err = tg.sendAsk(ctx, chat, q, time.Now()) // si llegan los dos, valen por uno
+	}
+	if err == nil {
+		return
+	}
+	a.log.Warn("enviar una confirmación", "err", err)
+	if err := tg.send(ctx, chat, line(q.Title)+": no he podido enseñarte el botón, así que no se ha hecho. Pídemelo otra vez, o hazlo en la web."); err != nil {
+		a.log.Warn("avisar de que falta un botón", "err", err)
+	}
+}
+
+const askRetry = time.Second
+
+// sendAsk manda el mensaje con los dos botones. El texto va tal cual, sin pasar por plainText: es lo que la
 // persona tiene que poder leer entero antes de decir que sí.
 func (t telegram) sendAsk(ctx context.Context, chat int64, q ask, now time.Time) error {
 	yes, why := "Confirmar", "Lo pregunto porque en esta conversación he leído algo de fuera.\n"
-	if q.Kind == kindDestructive {
+	switch {
+	case q.Kind == kindDestructive:
 		yes, why = "Borrar", ""
+	case q.byButton:
+		why = "Lo pregunto porque has contestado con un botón, y lo que pone en los botones lo escribo yo.\n"
 	}
 	left := "1 minuto"
 	if n := int(q.ExpiresAt.Sub(now).Round(time.Minute) / time.Minute); n > 1 {

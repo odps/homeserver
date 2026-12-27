@@ -601,6 +601,51 @@ func TestConfirmAfterReadingOutside(t *testing.T) {
 	x.noCode()
 }
 
+// Lo que se elige con un botón también se pregunta: su texto lo escribió el modelo. Pero sin
+// decir que se ha leído algo de fuera, si no es verdad: la persona dejaría de creérselo.
+func TestConfirmAfterButton(t *testing.T) {
+	const byButton, outside = "has contestado con un botón", "he leído algo de fuera"
+	x := newConfirming(t, true)
+	add := []toolCall{callFor("gastos_apuntar", `{"concept":"gasolina"}`)}
+	why := func(when, want, not string) {
+		t.Helper()
+		texts, _ := x.buttons()
+		if last := texts[len(texts)-1]; x.app.has("gasolina") || !strings.HasPrefix(last, "Apuntar un movimiento\n") || !strings.Contains(last, want) || strings.Contains(last, not) {
+			t.Errorf("%s: %q", when, last)
+		}
+	}
+	x.say("he gastado 23 en gasolina", "¿Con qué cuenta?\n[[botones: Tarjeta | Efectivo]]")
+	x.llm.play("Falta que lo confirmes.", add)
+	x.press("b:Tarjeta", msg(42, "¿Con qué cuenta?"))
+	why("sin leer nada", byButton, outside)
+	// Si después lee algo en el mismo mensaje, el motivo es ese.
+	x.llm.play("Falta que lo confirmes.", []toolCall{callFor("correo_leer", `{"id":1}`)}, add)
+	x.press("b:Efectivo", msg(42, "¿Con qué cuenta?"))
+	why("tras leer un correo", outside, byButton)
+	// Y si lo había leído en uno de antes, también.
+	x.llm.play("Falta que lo confirmes.", add)
+	x.press("b:Tarjeta", msg(42, "¿Con qué cuenta?"))
+	why("en el mensaje siguiente", outside, byButton)
+}
+
+// Si Telegram no admite el mensaje del botón, se intenta otra vez, y si tampoco, se dice: la
+// respuesta que habla de él ya se ha mandado.
+func TestButtonNotShown(t *testing.T) {
+	x := newConfirming(t, true)
+	x.tg.noAsks = 1
+	x.ask() // sale a la segunda
+	if n := len(x.tg.sent); x.tg.sent[n-2] != "Falta que pulses el botón." {
+		t.Errorf("a la segunda: %q", x.tg.sent)
+	}
+	x.tg.noAsks = 2
+	before, _ := x.buttons()
+	x.say("borra el café", "Falta que pulses el botón.", []toolCall{callFor("gastos_borrar", `{"id":"`+coffee+`"}`)})
+	if after, _ := x.buttons(); len(after) != len(before) || !strings.HasPrefix(x.tg.last(), "Borrar un movimiento: no he podido enseñarte el botón") {
+		t.Errorf("sin botón: %q", x.tg.last())
+	}
+	x.noCode()
+}
+
 // Cinco por mensaje; la sexta ni se pregunta.
 func TestConfirmFiveAtATime(t *testing.T) {
 	x := newConfirming(t, true)

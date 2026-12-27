@@ -281,6 +281,7 @@ type turnState struct {
 	open        map[string]struct{} // lo que puede abrir web_leer
 	results     map[string]struct{} // y, además, lo que ha salido de las apps
 	tainted     bool                // el modelo ya ha leído texto de terceros, en este mensaje o en los de antes
+	byButton    bool                // tainted, pero solo porque la persona ha contestado con un botón
 	reading     bool                // lo leerá en la próxima vuelta
 	asked       []ask               // lo que falta que confirme la persona
 }
@@ -439,7 +440,14 @@ func (s *turnState) done(t tool, name, out string) {
 
 // nextRound: el modelo va a leer los resultados. Las llamadas de una misma
 // vuelta las pidió todas sin haberlos visto.
-func (s *turnState) nextRound() { s.tainted = s.tainted || s.reading }
+func (s *turnState) nextRound() {
+	if s.reading {
+		s.readOutside()
+	}
+}
+
+// readOutside apunta que ha leído texto de terceros.
+func (s *turnState) readOutside() { s.tainted, s.byButton = true, false }
 
 // ---- Enlaces ----
 

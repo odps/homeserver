@@ -35,6 +35,7 @@ type fakeTelegram struct {
 	alerts []string          // lo que dice cada answerCallbackQuery
 	files  map[string][]byte // ficheros que se pueden bajar (file_id → datos)
 	voices [][]byte          // notas de voz enviadas
+	noAsks int               // cuántos mensajes con una confirmación va a rechazar
 }
 
 func (f *fakeTelegram) server(t *testing.T) *httptest.Server {
@@ -72,6 +73,12 @@ func (f *fakeTelegram) server(t *testing.T) *httptest.Server {
 			w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"mibot"}}`))
 		case "sendMessage":
 			f.mu.Lock()
+			if f.noAsks > 0 && strings.Contains(toJSON(body["reply_markup"]), `"callback_data":"c:`) {
+				f.noAsks--
+				f.mu.Unlock()
+				w.Write([]byte(`{"ok":false,"description":"Bad Request"}`))
+				return
+			}
 			f.sent = append(f.sent, body["text"].(string))
 			f.markup = append(f.markup, body["reply_markup"])
 			f.bodies = append(f.bodies, body)
