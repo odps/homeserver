@@ -224,6 +224,26 @@ func TestCodigoUnaSolaVez(t *testing.T) {
 	}
 }
 
+// Al entrar en dos sitios en el mismo medio minuto, el segundo código es el bueno, pero ya
+// está usado: se dice, en vez de mandar a mirar el reloj o a gastar uno de recuperación.
+func TestCodigoYaUsado(t *testing.T) {
+	i := de2c(t)
+	suyo, _ := i.conCodigo("luis")
+	for user, secreto := range map[string][]byte{"ana": i.secret, "luis": suyo} {
+		movil, pc := i.persona(), i.persona()
+		i.entra(movil, user, "clave-de-"+user+"-2c", secreto)
+		pc.quiere(pc.post("/_login", url.Values{"username": {user}, "password": {"clave-de-" + user + "-2c"}}), http.StatusSeeOther, "/_codigo")
+		mismo := totpCode(secreto, pasoDe(i.reloj.now()))
+		if r := pc.post("/_codigo", url.Values{"code": {mismo}}); r.StatusCode != http.StatusUnauthorized || !strings.Contains(r.texto, "ya se ha usado. Espera") || strings.Contains(r.texto, "En el servidor son") {
+			t.Fatalf("%s: %d %.900s", user, r.StatusCode, r.texto)
+		}
+		if r := pc.post("/_codigo", url.Values{"code": {"000000"}}); !strings.Contains(r.texto, "En el servidor son") {
+			t.Errorf("%s: uno malo no dice la hora", user)
+		}
+		pc.quiere(pc.post("/_codigo", url.Values{"code": {i.codigo(secreto)}}), http.StatusSeeOther, "/")
+	}
+}
+
 // Con el reloj atrás ningún código vale, y se puede salir: con uno de recuperación o con
 // «gateway totp», que empieza de cero.
 func TestRelojAtras(t *testing.T) {
@@ -232,8 +252,8 @@ func TestRelojAtras(t *testing.T) {
 	i.reloj.pasa(-48 * time.Hour)
 	n := i.persona()
 	n.post("/_login", url.Values{"username": {"ana"}, "password": {"clave-de-ana-2c"}})
-	if r := n.post("/_codigo", url.Values{"code": {i.codigo(i.secret)}}); r.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("%d", r.StatusCode)
+	if r := n.post("/_codigo", url.Values{"code": {i.codigo(i.secret)}}); r.StatusCode != http.StatusUnauthorized || !strings.Contains(r.texto, "En el servidor son") {
+		t.Fatalf("%d: esperar no arregla nada, y hay que decir la hora", r.StatusCode)
 	}
 	n.quiere(n.post("/_codigo", url.Values{"code": {"abcdefgh"}, "con": {"recuperacion"}}), http.StatusSeeOther, "/")
 	nuevo := i.totpPorConsola()

@@ -204,10 +204,7 @@ func (g *gateway) prueba(c codigoDe, code string, now time.Time) (how string) {
 		return ""
 	}
 	if formaRecuperacion(code) == "" {
-		if c.clave != clavePanel {
-			c.secreto = g.cuentas.secretoDe(c.clave)
-		}
-		if g.cuentas.gasta(c.clave, c.factor, code, now) {
+		if g.cuentas.gasta(c.clave, g.conSecreto(c), code, now) {
 			return amrOTP
 		}
 		return ""
@@ -236,11 +233,34 @@ func (g *gateway) prueba(c codigoDe, code string, now time.Time) (how string) {
 
 var errCodigo = errors.New("el código no vale")
 
-// textoCodigoMal lo que se dice cuando un código no vale. Lleva la hora del servidor
-// porque, si está mal, ninguno valdrá y no hay otra forma de saberlo.
-func (g *gateway) textoCodigoMal(now time.Time, recuperacion bool) string {
-	if recuperacion {
+// conSecreto es el factor con su secreto a mano.
+func (g *gateway) conSecreto(c codigoDe) factor {
+	if c.clave != clavePanel {
+		c.secreto = g.cuentas.secretoDe(c.clave)
+	}
+	return c.factor
+}
+
+// yaUsado dice si es un código bueno que ya se ha gastado y pronto valdrá otro. Con el
+// reloj atrás no: ninguno vale hasta pasar del último.
+func (s *cuentaStore) yaUsado(clave string, f factor, code string, now time.Time) bool {
+	if _, ok := compruebaTOTP(f.secreto, code, 0, now); !ok {
+		return false
+	}
+	s.pasoMu.Lock()
+	defer s.pasoMu.Unlock()
+	return s.ultimoPaso(clave, f.id, now) <= pasoDe(now)+1
+}
+
+// textoCodigoMal es lo que se dice cuando un código no vale. Lleva la hora del servidor
+// porque, si está mal, ninguno valdrá y no hay otra forma de saberlo. El que ya se ha
+// usado, no: es lo que pasa al entrar en el móvil y en el PC a la vez.
+func (g *gateway) textoCodigoMal(c codigoDe, code string, now time.Time) string {
+	if formaRecuperacion(code) != "" {
 		return "Ese código de recuperación no vale, o ya se ha usado."
+	}
+	if g.cuentas.yaUsado(c.clave, g.conSecreto(c), code, now) {
+		return "Ese código ya se ha usado. Espera a que salga el siguiente: cambia cada medio minuto."
 	}
 	return "Ese código no vale. En el servidor son las " + now.In(madrid).Format("15:04:05") +
 		"; si no coincide con tu móvil, usa un código de recuperación."

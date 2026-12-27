@@ -427,7 +427,7 @@ func (g *gateway) compruebaCodigo(w http.ResponseWriter, r *http.Request, c codi
 	if how = g.prueba(c, code, now); how == "" {
 		g.audit.add(malo, ip, detalle)
 		g.cuentaFallo(c.clave, user, ip, now)
-		return "", http.StatusUnauthorized, g.textoCodigoMal(now, formaRecuperacion(code) != "")
+		return "", http.StatusUnauthorized, g.textoCodigoMal(c, code, now)
 	}
 	try.bien()
 	if how == amrRec {
