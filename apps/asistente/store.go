@@ -3,12 +3,15 @@ package asistente
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
 
@@ -28,36 +31,20 @@ type turn struct {
 	Content string
 }
 
-// history devuelve los últimos turnos desde el último /nuevo, del más antiguo
-// al más reciente.
-func (s store) history(ctx context.Context, chat int64, limit int) ([]turn, error) {
-	rows, err := s.db.Query(ctx, `SELECT role, sealed FROM (
-			SELECT m.id, m.role, m.sealed FROM messages m LEFT JOIN chats c ON c.chat_id = m.chat_id
-			WHERE m.chat_id = $1 AND m.created_at > coalesce(c.reset_at, '-infinity')
-			ORDER BY m.id DESC LIMIT $2) t ORDER BY id`, chat, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (turn, error) {
-		var t turn
-		var sealed []byte
-		if err := r.Scan(&t.Role, &sealed); err != nil {
-			return t, err
-		}
-		var err error
-		t.Content, err = s.box.OpenString(sealTurn, sealed)
-		return t, err
-	})
-}
+// deEstaCuenta limita una consulta a lo que es de la cuenta: $1 es la conversación y $2, la
+// cuenta. x es la tabla que se lee (c, la fila de chats).
+const deEstaCuenta = `c.chat_id = $1 AND coalesce(c.owner, $2) = $2 AND x.chat_id = c.chat_id AND x.created_at >= coalesce(c.owner_since, '-infinity')`
 
 // maxTurn son los caracteres que se guardan de un turno.
 const maxTurn = 20000
 
+// addTurns añade a la conversación algo que no es un turno: lo que se pulsa en una pregunta de
+// una app. Lleva said_at para distinguirlo de lo que guardó la versión anterior (marcaFuera).
 func (s store) addTurns(ctx context.Context, chat int64, turns ...turn) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		for _, t := range turns {
 			c := cutClean(t.Content, maxTurn)
-			if _, err := tx.Exec(ctx, `INSERT INTO messages (chat_id, role, sealed) VALUES ($1, $2, $3)`, chat, t.Role, s.box.SealString(sealTurn, c)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO messages (chat_id, role, sealed, said_at) VALUES ($1, $2, $3, now())`, chat, t.Role, s.box.SealString(sealTurn, c)); err != nil {
 				return err
 			}
 		}
@@ -76,10 +63,24 @@ func (s store) addTurns(ctx context.Context, chat int64, turns ...turn) error {
 	})
 }
 
-func (s store) reset(ctx context.Context, chat int64) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO chats (chat_id, reset_at) VALUES ($1, now())
-		ON CONFLICT (chat_id) DO UPDATE SET reset_at = now()`, chat)
-	return err
+// limpia borra lo caducado. Corre al arrancar y cada hora, sin el modelo, y siempre con la
+// hora de la base, que es la que llevan las filas.
+func (s store) limpia(ctx context.Context, log *slog.Logger) {
+	for _, q := range []string{
+		`DELETE FROM events WHERE created_at < now() - interval '48 hours'`,
+		`DELETE FROM tool_results WHERE created_at < now() - interval '7 days'`,
+		`DELETE FROM summaries WHERE last_at < now() - interval '30 days'`,
+		`DELETE FROM asks WHERE created_at < now() - interval '30 days'`,
+		`DELETE FROM memories WHERE expires_at < now()`,
+		`DELETE FROM messages WHERE created_at < now() - interval '30 days'`,
+		`DELETE FROM turns WHERE created_at < now() - interval '30 days' AND state NOT IN ('espera', 'en_curso')`,
+		`DELETE FROM pseudonyms WHERE used_at < now() - interval '30 days'`,
+		`DELETE FROM locations WHERE until < now()`,
+	} {
+		if _, err := s.db.Exec(ctx, q); err != nil && ctx.Err() == nil {
+			log.Warn("borrar lo caducado", "err", app.Cause(err))
+		}
+	}
 }
 
 func (s store) lastChat(ctx context.Context) time.Time {
@@ -139,10 +140,14 @@ func (s store) deleteNote(ctx context.Context, id int64) error {
 
 // --- Uso del modelo ---
 
-func (s store) addUsage(ctx context.Context, prompt, completion int) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO usage (day, requests, prompt_tokens, completion_tokens) VALUES (current_date, 1, $1, $2)
+// apuntaUso suma una petición al día. micros es lo que ha costado, en millonésimas de euro.
+func (s store) apuntaUso(ctx context.Context, u llmUsage, micros int64) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO usage (day, requests, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cost_micros)
+			VALUES (current_date, 1, $1, $2, $3, $4, $5)
 		ON CONFLICT (day) DO UPDATE SET requests = usage.requests + 1, prompt_tokens = usage.prompt_tokens + excluded.prompt_tokens,
-			completion_tokens = usage.completion_tokens + excluded.completion_tokens`, prompt, completion)
+			completion_tokens = usage.completion_tokens + excluded.completion_tokens, cached_tokens = usage.cached_tokens + excluded.cached_tokens,
+			reasoning_tokens = usage.reasoning_tokens + excluded.reasoning_tokens, cost_micros = usage.cost_micros + excluded.cost_micros`,
+		u.PromptTokens, u.CompletionTokens, u.PromptDetails.Cached, u.CompletionDetails.Reasoning, micros)
 	return err
 }
 
@@ -163,12 +168,21 @@ func (s store) usageToday(ctx context.Context) (usageDay, error) {
 	return u, err
 }
 
-// usageMonth son los tokens de lo que va de mes.
-func (s store) usageMonth(ctx context.Context) (int64, error) {
-	var n int64
-	err := s.db.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0)::bigint FROM usage
-		WHERE day >= date_trunc('month', current_date)`).Scan(&n)
-	return n, err
+// usoMes es lo gastado en lo que va de mes.
+type usoMes struct{ Tokens, Micros int64 }
+
+// euros es lo que ha costado, si se sabe el precio del modelo.
+func (u usoMes) euros() string {
+	if u.Micros == 0 {
+		return ""
+	}
+	return " (unos " + strings.Replace(strconv.FormatFloat(float64(u.Micros)/1e6, 'f', 2, 64), ".", ",", 1) + " €)"
+}
+
+func (s store) usageMonth(ctx context.Context) (u usoMes, err error) {
+	err = s.db.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0)::bigint, coalesce(sum(cost_micros), 0)::bigint FROM usage
+		WHERE day >= date_trunc('month', current_date)`).Scan(&u.Tokens, &u.Micros)
+	return u, err
 }
 
 // --- Valores sueltos ---

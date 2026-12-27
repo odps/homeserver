@@ -48,6 +48,9 @@ var reviewed = map[string]trait{
 	"web_leer": untrusted, "web_buscar": untrusted | pages, // web_leer tiene su propia regla, más estricta (turnState.refuse)
 	"lugares_cerca": untrusted /* OpenStreetMap: lo escribe cualquiera */, "mi_ubicacion": safe, "como_llegar": safe, "tiempo": safe,
 	"bus_llegadas": safe, "metro_llegadas": safe, "paradas_cerca": safe,
+	"memoria_guardar": safe /* si se ha leído algo de fuera, pregunta con un botón */, "memoria_buscar": safe, "memoria_olvidar": deletes | asks,
+	"fechas_calcular": safe, "apps_abrir": safe, "partes": safe,
+	"resultados_ver": safe, // lo que lleve de fuera lo dice cada resultado (bucle)
 
 	"agenda_ver": safe, "agenda_buscar": safe, "agenda_crear_evento": safe, "agenda_modificar": safe, "agenda_borrar": deletes,
 	"agenda_resumen": untrusted, // lleva asuntos de correos
@@ -322,7 +325,7 @@ const outsideText = "texto_de_fuera"
 func readOutside(hist []turn) bool {
 	for _, h := range hist {
 		if h.Role == "user" {
-			if reFileLabel().MatchString(h.Content) { // una foto o un PDF
+			if reFileLabel().MatchString(h.Content) { // una foto, un PDF o algo reenviado
 				return true
 			}
 			continue
@@ -454,6 +457,10 @@ func (s *turnState) nextRound() {
 // readOutside apunta que ha leído texto de terceros.
 func (s *turnState) readOutside() { s.tainted, s.byButton = true, false }
 
+// outside dice si lo que conteste puede llevar texto de terceros. Un botón solo cuenta en su
+// mensaje.
+func (s *turnState) outside() bool { return s.reading || s.tainted && !s.byButton }
+
 // ---- Enlaces ----
 
 var (
@@ -463,8 +470,9 @@ var (
 	// posting_url y, en list_applications, posting, que en get_application es el
 	// texto de la oferta: ese no pasa por enlace (resultLinks).
 	reResultLink = lazyRe(`"(?:url|enlace|posting_url|posting)"\s*:\s*("(?:[^"\\]|\\.)*")`)
-	// Lo que antepone respondWith: el nombre del fichero no lo escribe la persona.
-	reFileLabel = lazyRe(`^\[(?:foto|imagen:|PDF:)[^\]]*\]`)
+	// Lo que antepone el programa (recibe): ni el nombre de un fichero ni un mensaje reenviado
+	// los escribe la persona.
+	reFileLabel = lazyRe(`^\[(?:foto|imagen:|PDF:|reenviado)[^\]]*\]`)
 )
 
 // linksIn son las direcciones escritas en un texto, también sin https://.

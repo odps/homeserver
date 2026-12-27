@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,12 +47,71 @@ type toolDef struct {
 
 type llmUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
+	CompletionTokens int `json:"completion_tokens"` // con las de razonar
+	PromptDetails    struct {
+		Cached int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionDetails struct {
+		Reasoning int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 type llm struct {
 	base, key, model string
 	http             *http.Client
+	rechaza          *rechazos // nil, no se recuerda nada
+}
+
+// peticion es cómo se le pide una respuesta.
+type peticion struct {
+	eleccion string // «auto» o «none» (contestar ya, sin más herramientas)
+	esfuerzo string // cuánto razona: none, low, medium; vacío, no se le dice nada
+	salida   int    // tokens de salida como mucho, con los de razonar
+}
+
+// rechazos son los esfuerzos que un modelo no admite, para no volver a pedírselos.
+type rechazos struct {
+	mu sync.Mutex
+	no map[string]bool
+}
+
+func (r *rechazos) tiene(k string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.no[k]
+}
+
+func (r *rechazos) apunta(k string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.no == nil {
+		r.no = map[string]bool{}
+	}
+	r.no[k] = true
+}
+
+// precios, en dólares por millón de tokens: entrada, entrada en caché y salida. De un modelo
+// que no esté aquí no se sabe lo que cuesta.
+var precios = map[string][3]float64{"gpt-5.4-mini": {0.75, 0.075, 4.50}}
+
+const eurosPorDolar = 0.86
+
+// micros es lo que ha costado una petición, en millonésimas de euro; ok es false si el
+// modelo no está en la tabla.
+func micros(model string, u llmUsage) (n int64, ok bool) {
+	p, ok := precios[model]
+	if !ok {
+		return 0, false
+	}
+	cached := min(u.PromptDetails.Cached, u.PromptTokens)
+	usd := float64(u.PromptTokens-cached)*p[0] + float64(cached)*p[1] + float64(u.CompletionTokens)*p[2]
+	return int64(math.Ceil(usd * eurosPorDolar)), true
 }
 
 type badToolCall struct{ msg string }
@@ -72,12 +132,24 @@ func (l llm) text(m chatMessage) string {
 	return s
 }
 
-// chat pide la siguiente respuesta. choice es «auto» o «none» (contestar ya,
-// sin más herramientas).
+// chat pide la siguiente respuesta sin razonar. choice es «auto» o «none».
 func (l llm) chat(ctx context.Context, msgs []chatMessage, tools []toolDef, choice string) (chatMessage, llmUsage, error) {
-	req := map[string]any{"model": l.model, "messages": msgs, "max_completion_tokens": 2048, "temperature": 0.3}
+	m, _, u, err := l.pide(ctx, msgs, tools, peticion{eleccion: choice, salida: 2048})
+	return m, u, err
+}
+
+// pide pide la siguiente respuesta. fin es por qué ha acabado («length», si no le cabía). Lo
+// que haya razonado no se lee: de ello solo se sabe cuántos tokens son.
+func (l llm) pide(ctx context.Context, msgs []chatMessage, tools []toolDef, q peticion) (m chatMessage, fin string, u llmUsage, err error) {
+	req := map[string]any{"model": l.model, "messages": msgs, "max_completion_tokens": q.salida}
+	refused := l.base + "|" + l.model + "|" + q.esfuerzo
+	if q.esfuerzo == "" || l.rechaza.tiene(refused) {
+		req["temperature"] = 0.3
+	} else {
+		req["reasoning_effort"] = q.esfuerzo // con él no se admite temperature
+	}
 	if len(tools) > 0 {
-		req["tools"], req["tool_choice"] = tools, choice
+		req["tools"], req["tool_choice"] = tools, q.eleccion
 	}
 	var out struct {
 		Choices []struct {
@@ -86,39 +158,68 @@ func (l llm) chat(ctx context.Context, msgs []chatMessage, tools []toolDef, choi
 		} `json:"choices"`
 		Usage llmUsage `json:"usage"`
 	}
-	for attempt := 0; ; attempt++ {
+	for attempt := 0; ; {
 		err := l.post(ctx, "/chat/completions", req, &out)
-		// Los modelos de razonamiento de OpenAI (gpt-5…, Azure incluido) solo
-		// aceptan max_completion_tokens; si un proveedor solo conoce max_tokens,
-		// se repite con ese.
-		if n, ok := req["max_completion_tokens"]; ok && err != nil && strings.Contains(err.Error(), "max_completion_tokens") {
-			delete(req, "max_completion_tokens")
-			req["max_tokens"] = n
+		// Cada proveedor admite unos parámetros: el que nombre al rechazar la petición se
+		// quita, una vez cada uno.
+		if err != nil && l.without(req, err) {
+			if _, still := req["reasoning_effort"]; !still && q.esfuerzo != "" {
+				l.rechaza.apunta(refused)
+			}
 			continue
 		}
 		var rl rateLimit
 		// Los límites por minuto de las capas gratuitas se pasan esperando un poco
 		// (Telegram sigue mostrando «escribiendo…»); los diarios, no.
 		if errors.As(err, &rl) && attempt < 2 && rl.wait <= time.Minute {
+			attempt++
 			select {
 			case <-time.After(rl.wait):
 				continue
 			case <-ctx.Done():
-				return chatMessage{}, llmUsage{}, ctx.Err()
+				return m, "", u, ctx.Err()
 			}
 		}
 		if errors.As(err, &rl) {
-			return chatMessage{}, llmUsage{}, errRateLimited
+			return m, "", u, errRateLimited
 		}
 		if err != nil {
-			return chatMessage{}, llmUsage{}, err
+			return m, "", u, err
 		}
 		break
 	}
 	if len(out.Choices) == 0 {
-		return chatMessage{}, out.Usage, said("el modelo no ha devuelto respuesta")
+		return m, "", out.Usage, said("el modelo no ha devuelto respuesta")
 	}
-	return out.Choices[0].Message, out.Usage, nil
+	return out.Choices[0].Message, out.Choices[0].FinishReason, out.Usage, nil
+}
+
+// without quita de la petición el parámetro que el proveedor dice que no admite. false, si
+// no es eso.
+func (l llm) without(req map[string]any, err error) bool {
+	var pe providerError
+	var bad badToolCall
+	if !errors.As(err, &bad) && (!errors.As(err, &pe) || !strings.HasPrefix(pe.status, "400") && !strings.HasPrefix(pe.status, "422")) {
+		return false
+	}
+	msg := err.Error()
+	if _, ok := req["reasoning_effort"]; ok && strings.Contains(msg, "reasoning") {
+		delete(req, "reasoning_effort")
+		req["temperature"] = 0.3
+		return true
+	}
+	// Los modelos de razonamiento de OpenAI (gpt-5…, Azure incluido) solo aceptan
+	// max_completion_tokens; si un proveedor solo conoce max_tokens, se repite con ese.
+	if n, ok := req["max_completion_tokens"]; ok && strings.Contains(msg, "max_completion_tokens") {
+		delete(req, "max_completion_tokens")
+		req["max_tokens"] = n
+		return true
+	}
+	if _, ok := req["temperature"]; ok && strings.Contains(msg, "temperature") {
+		delete(req, "temperature")
+		return true
+	}
+	return false
 }
 
 type rateLimit struct{ wait time.Duration }

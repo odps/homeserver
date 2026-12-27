@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -47,6 +48,8 @@ var piiFields = map[string]string{
 // pseudonyms cambia datos por etiquetas y al revés, para una conversación.
 // Sin base de datos (resúmenes internos), las etiquetas viven en memoria.
 type pseudonyms struct {
+	mu sync.Mutex // solo lo toma llama: varias herramientas a la vez
+
 	st      store
 	chat    int64
 	memory  bool

@@ -3,6 +3,7 @@ package asistente
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -64,10 +65,17 @@ func toJSON(v any) string {
 }
 
 func (a *agent) builtinTools() []tool {
-	tools := append(a.baseTools(), a.geoTools()...)
+	tools := append(a.baseTools(), a.memoriaTools()...)
+	tools = append(tools, a.hiloTools()...)
+	tools = append(tools, a.geoTools()...)
 	tools = append(tools, a.transitTools()...)
 	if a.cfg().BraveKey != "" {
 		tools = append(tools, a.searchTool())
+	}
+	for i := range tools { // como con las de las apps: la que borra pero pregunta antes, se ofrece
+		if asksFirst(tools[i].def.Function.Name, tools[i].op) {
+			tools[i].traits |= asks
+		}
 	}
 	return tools
 }
@@ -133,27 +141,37 @@ func (a *agent) baseTools() []tool {
 	}
 }
 
-// runTool ejecuta una herramienta con un plazo y devuelve el resultado como
-// texto (también los errores: así puede corregirse). Es el resultado entero y
-// con los datos reales: al modelo se lo pasa callTool.
-func (a *agent) runTool(ctx context.Context, tools map[string]tool, call toolCall) string {
+// noSeSabe dice si de una llamada fallida no se sabe si llegó a hacerse.
+func noSeSabe(err error) bool {
+	var gone sinRespuesta
+	return errors.As(err, &gone) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// runToolErr ejecuta una herramienta con un plazo y devuelve el resultado como
+// texto (también los errores: así puede corregirse) y, además, el error. Es el resultado
+// entero y con los datos reales: al modelo se lo pasa llama.
+func (a *agent) runToolErr(ctx context.Context, tools map[string]tool, call toolCall) (string, error) {
+	fail := func(msg string) (string, error) { return toJSON(map[string]string{"error": msg}), errors.New(msg) }
 	t, ok := tools[call.Function.Name]
 	if !ok {
-		return toJSON(map[string]string{"error": "herramienta desconocida: " + call.Function.Name})
+		return fail("herramienta desconocida: " + call.Function.Name)
 	}
 	args := json.RawMessage(call.Function.Arguments)
 	if len(strings.TrimSpace(call.Function.Arguments)) == 0 {
 		args = json.RawMessage("{}")
 	}
 	if !json.Valid(args) {
-		return toJSON(map[string]string{"error": "argumentos no válidos (JSON mal formado)"})
+		return fail("argumentos no válidos (JSON mal formado)")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	out, err := t.run(ctx, args)
 	if err != nil {
 		a.log.Warn("herramienta", "nombre", call.Function.Name, "err", toolErr(err))
-		return toJSON(map[string]string{"error": err.Error()})
+		if noSeSabe(err) && !soloLee[call.Function.Name] {
+			return toJSON(map[string]string{"error": "La app no ha contestado: no se sabe si se ha hecho. No lo repitas: compruébalo con una consulta y díselo a la persona."}), err
+		}
+		return toJSON(map[string]string{"error": err.Error()}), err
 	}
-	return out
+	return out, nil
 }

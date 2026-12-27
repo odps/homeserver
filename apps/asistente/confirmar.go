@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/ops"
@@ -27,7 +29,8 @@ import (
 //
 // El modelo no puede confirmar: no hay herramienta para ello, el código no le llega (viaja
 // en _meta, no en el resultado) y los botones que pinta él llevan siempre «b:» delante.
-// Aquí no se guarda nada: quien sabe si el código vale, caduca o ya se usó es la app.
+// Quien sabe si el código vale, caduca o ya se usó es la app. Aquí se guarda qué se ha
+// preguntado (asks), para que se vea y se pueda contestar igual en Telegram y en la web.
 
 // opsApp es una app a la que se le puede confirmar algo: su dirección y env.SignTo.
 type opsApp struct {
@@ -151,27 +154,35 @@ func line(s string) string { return textx.Line(s, 2000) }
 // showAsk enseña una pregunta. La respuesta que habla del botón ya se ha mandado: si él no
 // llega, hay que decirlo.
 func (a *agent) showAsk(ctx context.Context, tg telegram, chat int64, q ask) {
-	err := tg.sendAsk(ctx, chat, q, time.Now())
+	id, err := tg.sendAsk(ctx, chat, q, time.Now())
 	if err != nil {
 		select {
 		case <-time.After(askRetry):
 		case <-ctx.Done():
 			return // se está parando, y tampoco llegaría el aviso
 		}
-		err = tg.sendAsk(ctx, chat, q, time.Now()) // si llegan los dos, valen por uno
+		id, err = tg.sendAsk(ctx, chat, q, time.Now()) // si llegan los dos, valen por uno
 	}
 	if err == nil {
+		if id > 0 { // para poder quitar los botones si se contesta en la web
+			if _, err := a.store.db.Exec(ctx, `UPDATE asks SET tg_message = $3 WHERE chat_id = $1 AND code_key = $2`, chat, a.store.askKey(q.app, q.ID), id); err != nil {
+				a.log.Error("apuntar una pregunta", "err", toolErr(err))
+			}
+		}
 		return
 	}
 	a.log.Warn("enviar una confirmación", "err", err)
 	// Puede haber llegado aunque Telegram no lo haya dicho. Se retira: si no, al pedirlo otra
 	// vez habría dos botones que valen, y un gasto se apuntaría dos veces.
-	reply, _, err := a.confirm(ctx, a.cfg(), q.app, q.ID, true)
+	reply, _, err := a.confirmAny(ctx, a.cfg(), q.app, q.ID, true)
 	if err != nil {
 		a.log.Warn("retirar una confirmación", "app", q.app, "err", toolErr(err))
 	}
 	if reply.Done {
 		return // ha llegado, y ya lo ha pulsado
+	}
+	if err := a.retiraAsk(ctx, chat, q); err != nil {
+		a.log.Error("retirar una pregunta", "err", toolErr(err))
 	}
 	if err := tg.send(ctx, chat, line(q.Title)+": no he podido enseñarte el botón, así que no se ha hecho. Pídemelo otra vez, o hazlo en la web."); err != nil {
 		a.log.Warn("avisar de que falta un botón", "err", err)
@@ -217,7 +228,8 @@ const askRetry = time.Second
 
 // sendAsk manda el mensaje con los dos botones. El texto va tal cual, sin pasar por
 // plainText: es lo que la persona tiene que poder leer entero antes de decir que sí.
-func (t telegram) sendAsk(ctx context.Context, chat int64, q ask, now time.Time) error {
+// Devuelve el número del mensaje, si Telegram lo dice.
+func (t telegram) sendAsk(ctx context.Context, chat int64, q ask, now time.Time) (int64, error) {
 	yes, why := "Confirmar", q.why()
 	if q.Kind == kindDestructive {
 		yes = "Borrar"
@@ -232,10 +244,12 @@ func (t telegram) sendAsk(ctx context.Context, chat int64, q ask, now time.Time)
 	button := func(text, act string) map[string]string {
 		return map[string]string{"text": text, "callback_data": act + ":" + q.app + ":" + q.ID}
 	}
-	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chat,
+	var sent tgMessage
+	err := t.call(ctx, "sendMessage", map[string]any{"chat_id": chat,
 		"text":                 line(q.Title) + "\n" + line(q.Text) + "\n" + why + "Caduca en " + left + ".",
 		"link_preview_options": map[string]bool{"is_disabled": true},
-		"reply_markup":         map[string]any{"inline_keyboard": [][]map[string]string{{button(yes, actConfirm), button("No", actCancel)}}}}, nil)
+		"reply_markup":         map[string]any{"inline_keyboard": [][]map[string]string{{button(yes, actConfirm), button("No", actCancel)}}}}, &sent)
+	return sent.MessageID, err
 }
 
 const (
@@ -263,18 +277,37 @@ const (
 // repite.
 var errRetry = errors.New("sin respuesta de la app")
 
+// esDueno dice si un botón lo ha pulsado la persona dueña, en su chat privado con el bot.
+func esDueno(c config, cb *tgCallback) bool {
+	m := cb.Message
+	return c.TelegramUser != 0 && cb.From.ID == c.TelegramUser && m != nil && m.Chat.Type == "private" && m.Chat.ID == cb.From.ID
+}
+
 // answerAsk atiende la pulsación de uno de esos botones. Vale si es la persona dueña, en su
 // chat privado con el bot: un privado tiene su mismo número, así que un mensaje reenviado o
 // un grupo no sirven.
 func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act, app, id string) {
 	c := a.cfg() // la de ahora, no la de cuando se empezó a escuchar
 	m := cb.Message
-	if c.TelegramUser == 0 || cb.From.ID != c.TelegramUser || m == nil || m.Chat.Type != "private" || m.Chat.ID != cb.From.ID {
+	if !esDueno(c, cb) {
 		a.log.Warn("botón de confirmar pulsado por otra persona o en otro chat")
 		tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
 		return
 	}
-	reply, outcome, err := a.confirm(ctx, c, app, id, act == actCancel)
+	// Si está apuntada, puede que ya se haya contestado en la web.
+	if list, err := a.store.asks(ctx, m.Chat.ID, c.AppsUser, `x.code_key = $3`, a.store.askKey(app, id)); err != nil {
+		a.log.Error("buscar una pregunta", "err", toolErr(err))
+	} else if len(list) == 1 {
+		q, err := a.resuelveAsk(ctx, c, list[0], act == actConfirm, viaTelegram)
+		if err != nil {
+			tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID, "text": saidRetry, "show_alert": true}, nil)
+			return
+		}
+		tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
+		a.quitaBotones(ctx, tg, m.Chat.ID, m.MessageID, q.Fin)
+		return
+	}
+	reply, outcome, err := a.confirmAny(ctx, c, app, id, act == actCancel)
 	if err != nil {
 		a.log.Warn("confirmar", "app", app, "err", toolErr(err))
 		tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID, "text": saidRetry, "show_alert": true}, nil)
@@ -295,11 +328,7 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 	if again && !reply.Done {
 		text = before // dos toques seguidos en «No»: el segundo ya no encuentra nada
 	}
-	if err := tg.call(ctx, "editMessageText", map[string]any{"chat_id": m.Chat.ID, "message_id": m.MessageID, "text": text,
-		"link_preview_options": map[string]bool{"is_disabled": true},
-		"reply_markup":         map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil); err != nil {
-		a.log.Warn("quitar los botones", "err", err)
-	}
+	a.quitaBotones(ctx, tg, m.Chat.ID, m.MessageID, text)
 	if again {
 		return // ya está en el historial
 	}
@@ -318,6 +347,15 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 	}
 }
 
+// quitaBotones deja en el mensaje de una pregunta cómo ha acabado.
+func (a *agent) quitaBotones(ctx context.Context, tg telegram, chat, message int64, text string) {
+	if err := tg.call(ctx, "editMessageText", map[string]any{"chat_id": chat, "message_id": message, "text": text,
+		"link_preview_options": map[string]bool{"is_disabled": true},
+		"reply_markup":         map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil); err != nil {
+		a.log.Warn("quitar los botones", "err", err)
+	}
+}
+
 // answeredBefore dice si ya se contestó a ese código, y con qué; si no, apunta text. En
 // memoria: lo peor que pasa al reiniciar es que salga dos veces en el historial.
 func (a *agent) answeredBefore(id, text string) (string, bool) {
@@ -331,6 +369,204 @@ func (a *agent) answeredBefore(id, text string) (string, bool) {
 	}
 	a.answered[id] = text
 	return "", false
+}
+
+// confirmAny es confirm, también para lo que pregunta el propio asistente.
+func (a *agent) confirmAny(ctx context.Context, c config, app, id string, cancel bool) (ops.ConfirmReply, string, error) {
+	if app == appPropia {
+		return a.confirmaRecuerdo(ctx, c, id, cancel)
+	}
+	return a.confirm(ctx, c, app, id, cancel)
+}
+
+// ---- Las preguntas, apuntadas ----
+
+const sealAsk = "asistente/asks"
+
+// Los estados de asks.
+const (
+	askPendiente = "pendiente"
+	askHecha     = "hecha"
+	askNo        = "no"
+	askCaducada  = "caducada"
+)
+
+// askGuardada es lo que va cifrado. El texto es el que ve la persona, con sus datos reales:
+// lo tiene que poder leer entero, y al modelo no llega (a él le va pendingNote).
+type askGuardada struct {
+	App    string `json:"app"`
+	Codigo string `json:"codigo"`
+	Titulo string `json:"titulo"`
+	Texto  string `json:"texto"`
+	Porque string `json:"porque,omitempty"`
+	Borra  bool   `json:"borra,omitempty"`
+	Fin    string `json:"fin,omitempty"` // cómo ha acabado, para enseñarlo
+}
+
+// filaAsk es una pregunta apuntada. ID es lo que conoce la página; Codigo no sale de aquí.
+type filaAsk struct {
+	ID        string
+	Chat      int64
+	Dueno     string
+	Turno     int64
+	Estado    string
+	TgMessage int64
+	Caduca    time.Time
+	askGuardada
+}
+
+func (s store) askKey(app, code string) int64 { return s.box.Token("pregunta", app+"\x00"+code) }
+
+// ponAsk apunta una pregunta y su evento.
+func (s store) ponAsk(ctx context.Context, tx pgx.Tx, t turno, q ask) error {
+	sealed, err := s.box.SealJSON(sealAsk, askGuardada{App: q.app, Codigo: q.ID, Titulo: line(q.Title), Texto: line(q.Text), Porque: q.why(), Borra: q.Kind == kindDestructive})
+	if err != nil {
+		return err
+	}
+	id := nuevoUUID()
+	tag, err := tx.Exec(ctx, `INSERT INTO asks (id, chat_id, owner, turn_id, code_key, sealed, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (chat_id, code_key) DO NOTHING`, id, t.Chat, t.Dueno, t.ID, s.askKey(q.app, q.ID), sealed, q.ExpiresAt)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = s.publica(ctx, tx, t.Chat, t.Dueno, t.ID, evPedida, evAsk{id})
+	return err
+}
+
+// asks lee las de la cuenta que cumplan where.
+func (s store) asks(ctx context.Context, chat int64, dueno, where string, args ...any) ([]filaAsk, error) {
+	rows, err := s.db.Query(ctx, `SELECT x.id::text, coalesce(x.turn_id, 0), x.state, coalesce(x.tg_message, 0), x.expires_at, x.sealed
+		FROM asks x, chats c WHERE `+deEstaCuenta+` AND x.owner = $2 AND `+where+` ORDER BY x.created_at, x.id`, append([]any{chat, dueno}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (q filaAsk, err error) {
+		var sealed []byte
+		q.Chat, q.Dueno = chat, dueno
+		if err := r.Scan(&q.ID, &q.Turno, &q.Estado, &q.TgMessage, &q.Caduca, &sealed); err != nil {
+			return q, err
+		}
+		return q, s.box.OpenJSON(sealAsk, sealed, &q.askGuardada)
+	})
+}
+
+// resuelveAsk es el único camino para contestar una pregunta apuntada, se pulse donde se
+// pulse: se lo dice a la app, apunta cómo ha acabado y lo enseña en los dos sitios. Si ya se
+// había contestado, devuelve lo que pasó. Con errRetry no se sabe si se ha hecho, y se puede
+// volver a pulsar: los códigos son de un uso.
+func (a *agent) resuelveAsk(ctx context.Context, c config, q filaAsk, si bool, por via) (filaAsk, error) {
+	mu := &a.piezas().cola.preguntas
+	mu.Lock()
+	defer mu.Unlock()
+	list, err := a.store.asks(ctx, q.Chat, q.Dueno, `x.id = $3`, q.ID) // como esté ahora
+	if err != nil {
+		return q, err
+	}
+	if len(list) == 0 {
+		return q, errRetry
+	}
+	if q = list[0]; q.Estado != askPendiente {
+		return q, nil
+	}
+	reply, outcome, err := a.confirmAny(ctx, c, q.App, q.Codigo, !si)
+	if err != nil {
+		a.log.Warn("confirmar", "app", q.App, "err", toolErr(err))
+		return q, errRetry
+	}
+	a.log.Info("confirmar", "app", q.App, "hecho", reply.Done)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	what := cmp.Or(line(reply.Text), q.Texto)
+	switch {
+	case reply.Done:
+		q.Estado = askHecha
+	case outcome == saidGone || outcome == saidChanged:
+		q.Estado = askCaducada
+	default:
+		q.Estado = askNo
+	}
+	pulsado, tool := "Confirmar", ""
+	if !si {
+		pulsado = "No"
+	}
+	contado := strings.TrimSuffix(outcome, ".")
+	if reply.Done {
+		contado, tool = "Hecho", reply.Tool
+	}
+	fuera := q.Porque == whyOutside
+	guardado := newPseudonyms(a.store, q.Chat, false).hideText(ctx, contado+": "+what) + marcaAsk(fuera, tool)
+	q.Fin = what + " — " + outcome
+	alGuardar := q.askGuardada
+	if q.App == appPropia { // lo que se recuerda está en memories: aquí, y olvidado, ya no
+		alGuardar.Texto, alGuardar.Fin = "", outcome
+	}
+	sealed, err := a.store.box.SealJSON(sealAsk, alGuardar)
+	if err != nil {
+		return q, err
+	}
+	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE asks SET state = $2, sealed = $3, resolved_at = now() WHERE id = $1`, q.ID, q.Estado, sealed); err != nil {
+			return err
+		}
+		now := a.ahora()
+		if _, err := a.store.ponMensaje(ctx, tx, q.Chat, 0, "user", buttonLabel+" "+pulsado, now, false); err != nil {
+			return err
+		}
+		if _, err := a.store.ponMensaje(ctx, tx, q.Chat, 0, "assistant", guardado, now, fuera); err != nil {
+			return err
+		}
+		_, err := a.store.publica(ctx, tx, q.Chat, q.Dueno, q.Turno, evResuelta, evAsk{q.ID})
+		return err
+	})
+	if err != nil {
+		// En la app ya está. Si se vuelve a pulsar, contestará lo mismo sin repetirlo.
+		a.log.Error("apuntar una confirmación", "err", toolErr(err))
+		return q, errRetry
+	}
+	a.avisaPaginas(q.Chat)
+	if por != viaTelegram && q.TgMessage != 0 && c.TelegramToken != "" {
+		a.once("quitar botones", func(ctx context.Context) { a.quitaBotones(ctx, a.tg(c), q.Chat, q.TgMessage, q.Fin) })
+	}
+	return q, nil
+}
+
+// marcaAsk es askMark sin lo que la versión anterior no conoce (soloAqui).
+func marcaAsk(fuera bool, tool string) string {
+	if soloAqui[tool] {
+		tool = ""
+	}
+	return askMark(fuera, tool)
+}
+
+// retiraAsk da por caducada una pregunta que no se ha podido enseñar.
+func (a *agent) retiraAsk(ctx context.Context, chat int64, q ask) error {
+	list, err := a.store.asks(ctx, chat, a.cfg().AppsUser, `x.code_key = $3 AND x.state = 'pendiente'`, a.store.askKey(q.app, q.ID))
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	f := list[0]
+	f.Fin = f.Texto + " — " + saidNotDone
+	sealed, err := a.store.box.SealJSON(sealAsk, f.askGuardada)
+	if err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE asks SET state = 'caducada', sealed = $2, resolved_at = now() WHERE id = $1`, f.ID, sealed); err != nil {
+			return err
+		}
+		_, err := a.store.publica(ctx, tx, chat, f.Dueno, f.Turno, evResuelta, evAsk{f.ID})
+		return err
+	})
+	a.avisaPaginas(chat)
+	return err
+}
+
+// nuevoUUID es un identificador al azar (UUID v4).
+func nuevoUUID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // confirm lleva la respuesta de la persona a la app. Con error no se sabe si se ha hecho.

@@ -72,21 +72,29 @@ func TestPanicSkipsMessage(t *testing.T) {
 	a.model = "openai/gpt-oss-120b"
 
 	ctx, cancel := context.WithCancel(context.Background())
+	pctx, stop := context.WithCancel(ctx) // el de recibir, que se para antes
 	var loop, typing sync.WaitGroup
-	defer func() { cancel(); loop.Wait() }()
+	defer func() { cancel(); loop.Wait(); typing.Wait() }()
 	a.once = func(_ string, f func(context.Context)) { typing.Go(func() { f(ctx) }) }
 	a.loop = func(_ string, f func(context.Context)) { // como env.Go, sin la espera
 		loop.Go(func() {
 			for again := true; again; {
 				func() {
 					defer func() { again = recover() != nil }()
-					f(ctx)
+					f(pctx)
 				}()
 			}
 		})
 	}
-	a.startPoll(ctx, c)
-	for end := time.Now().Add(20 * time.Second); tgf.last() == ""; time.Sleep(20 * time.Millisecond) {
+	a.startPoll(pctx, c)
+	// Los dos acabados: del malo se dice que ha fallado, y el otro se contesta.
+	finished := func() (n int) {
+		if err := a.store.db.QueryRow(ctx, `SELECT count(*) FROM turns WHERE finished_at IS NOT NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for end := time.Now().Add(20 * time.Second); finished() < 2; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("no contesta al mensaje siguiente")
 		}
@@ -94,6 +102,8 @@ func TestPanicSkipsMessage(t *testing.T) {
 	if len(hits) != 1 {
 		t.Errorf("el mensaje malo se ha intentado %d veces", len(hits))
 	}
+	stop() // que no entre nadie más mientras se espera a los que quedan
+	loop.Wait()
 	done := make(chan struct{})
 	go func() { typing.Wait(); close(done) }()
 	select {

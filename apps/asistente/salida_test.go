@@ -484,7 +484,7 @@ func TestNoLeakThroughConversation(t *testing.T) {
 	other.BaseURL = asks.URL
 	a.config.Store(&other)
 	a.refresh(ctx, true)
-	a.respond(ctx, tg, other, 42, "¿adónde voy?", nil)
+	a.handle(ctx, tg, other, msg(42, "¿adónde voy?"))
 	a.config.Store(&c)
 	markup := toJSON(tgf.markup[len(tgf.markup)-1])
 	if !strings.Contains(markup, `"text":"Ir a `+fakeAddr) || !strings.Contains(markup, `"callback_data":"b:Ir a «DIR_1:Madrid»"`) {
@@ -554,7 +554,7 @@ func TestProviderErrorsWithoutText(t *testing.T) {
 	defer srv.Close()
 	c.BaseURL = srv.URL
 	a.config.Store(&c)
-	a.respond(ctx, a.tg(c), c, 42, "cita con Lucía", nil)
+	a.handle(ctx, a.tg(c), c, msg(42, "cita con Lucía"))
 	req := httptest.NewRequest("POST", "/interno/resumir", strings.NewReader(`{"prompt":"cita con Lucía"}`))
 	_, err := a.summarize(req, "cita con Lucía")
 	if err == nil || strings.Contains(err.Error(), "Lucía") || !strings.Contains(err.Error(), "422") {

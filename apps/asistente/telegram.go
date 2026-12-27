@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +35,8 @@ type tgMessage struct {
 		ID   int64  `json:"id"`
 		Type string `json:"type"`
 	} `json:"chat"`
+	// Date es cuándo lo escribió, en segundos.
+	Date     int64         `json:"date"`
 	Text     string        `json:"text"`
 	Location *tgLocation   `json:"location"`
 	Photo    []tgPhotoSize `json:"photo"`
@@ -41,6 +44,24 @@ type tgMessage struct {
 	Voice    *tgFileRef    `json:"voice"`
 	Audio    *tgFileRef    `json:"audio"`
 	Caption  string        `json:"caption"`
+	// ForwardOrigin viene en lo reenviado: lo escribió otro (etiquetaReenviado).
+	ForwardOrigin json.RawMessage `json:"forward_origin"`
+}
+
+// dicho es cuándo se escribió; sin fecha, now.
+func (m *tgMessage) dicho(now time.Time) time.Time {
+	if m.Date <= 0 {
+		return now
+	}
+	return time.Unix(m.Date, 0)
+}
+
+// idCliente es lo que hace que el mismo mensaje dos veces valga por uno.
+func (m *tgMessage) idCliente() string {
+	if m.MessageID <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("tg:%d", m.MessageID)
 }
 
 type tgLocation struct {
@@ -135,4 +156,122 @@ func splitMessage(s string, max int) []string {
 		parts = append(parts, s)
 	}
 	return parts
+}
+
+// ---- Contestar un turno ----
+
+// porTelegram contesta por Telegram: «escribiendo…», el texto con sus botones, las preguntas
+// y, si toca, la nota de voz.
+func (a *agent) porTelegram(tg telegram) destino { return aTelegram{a, tg} }
+
+type aTelegram struct {
+	a  *agent
+	tg telegram
+}
+
+func (d aTelegram) empieza(ctx context.Context, t turno) (para func()) {
+	done := make(chan struct{})
+	d.a.once("escribiendo", func(context.Context) {
+		tick := time.NewTicker(4 * time.Second)
+		defer tick.Stop()
+		for {
+			d.tg.typing(ctx, t.Chat)
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	})
+	return sync.OnceFunc(func() { close(done) })
+}
+
+func (d aTelegram) contesta(ctx context.Context, t turno, r respuesta) error {
+	textos, datos := make([]string, len(r.Opciones)), make([]string, len(r.Opciones))
+	for i, o := range r.Opciones {
+		textos[i], datos[i] = o.Texto, o.Dato
+	}
+	if err := d.tg.sendButtons(ctx, t.Chat, r.Texto, textos, datos); err != nil {
+		return err
+	}
+	d.avisa(ctx, t.Chat, r.Avisos)
+	for _, q := range r.Preguntas {
+		d.a.showAsk(ctx, d.tg, t.Chat, q)
+	}
+	d.a.speakReply(ctx, d.tg, t.Chat, r.Texto, t.Voz)
+	return nil
+}
+
+func (d aTelegram) avisa(ctx context.Context, chat int64, avisos []aviso) {
+	for _, v := range avisos {
+		if err := d.tg.sendAviso(ctx, chat, v); err != nil {
+			d.a.log.Warn("enviar un aviso", "err", err)
+		}
+	}
+}
+
+func (d aTelegram) falla(ctx context.Context, t turno, texto string, avisos []aviso) {
+	ctx = context.WithoutCancel(ctx)
+	if err := d.tg.send(ctx, t.Chat, texto); err != nil {
+		d.a.log.Warn("enviar", "err", err)
+	}
+	d.avisa(ctx, t.Chat, avisos)
+}
+
+// sendAviso manda una línea del programa con sus botones, cada uno en su fila.
+func (t telegram) sendAviso(ctx context.Context, chat int64, v aviso) error {
+	if len(v.Botones) == 0 {
+		return t.send(ctx, chat, v.Texto)
+	}
+	parts := splitMessage(plainText(v.Texto), 3500)
+	if len(parts) == 0 {
+		return nil
+	}
+	for _, part := range parts[:len(parts)-1] {
+		if err := t.send(ctx, chat, part); err != nil {
+			return err
+		}
+	}
+	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": parts[len(parts)-1],
+		"link_preview_options": map[string]bool{"is_disabled": true},
+		"reply_markup":         map[string]any{"inline_keyboard": teclado(v.Botones)}}, nil)
+}
+
+func teclado(botones []opcion) [][]map[string]string {
+	filas := [][]map[string]string{}
+	for _, b := range botones {
+		filas = append(filas, []map[string]string{{"text": b.Texto, "callback_data": b.Dato}})
+	}
+	return filas
+}
+
+// botonReintenta vuelve a poner en la cola el turno que lleva detrás.
+const botonReintenta = "t:r:"
+
+// avisaInterrumpido cuenta que se quedó algo sin contestar por un reinicio.
+func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sealed []byte, repite bool, hecho []string) {
+	que := "tu último mensaje"
+	if s, err := a.store.box.OpenString(sealTurn, sealed); err == nil {
+		if _, texto := separaEtiqueta(s); texto != "" {
+			texto = newPseudonyms(a.store, t.Chat, false).reveal(ctx, texto)
+			if c := cutClean(texto, 80); c != texto {
+				texto = c + "…"
+			}
+			que = "«" + line(texto) + "»"
+		}
+	}
+	v := aviso{Texto: "Me he reiniciado antes de contestarte a " + que + "."}
+	if len(hecho) > 0 {
+		v.Texto += " Ya había hecho esto: " + strings.Join(hecho, ", ") + "."
+	}
+	if repite {
+		v.Botones = []opcion{{"Reintentar", fmt.Sprint(botonReintenta, t.ID)}}
+	} else {
+		v.Texto += " Vuelve a mandármela."
+	}
+	if err := tg.sendAviso(ctx, t.Chat, v); err != nil {
+		a.log.Warn("avisar de un turno interrumpido", "err", err)
+	}
 }

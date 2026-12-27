@@ -34,26 +34,40 @@ func oneConn(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
 	return one
 }
 
-// El proveedor reutiliza (y cobra menos) el comienzo que se repite: la fecha va
-// al final y nada de lo anterior cambia con ella. Lo de no borrar sigue siendo
-// la última norma.
+// systemPrompt son todas las instrucciones juntas, con todas las apps abiertas.
+func systemPrompt(c config, now time.Time) string {
+	return normas(c) + "\n" + guias(slices.Clone(appOrder)) + "\n" + presenteTiempo("", now, now)
+}
+
+// El proveedor reutiliza (y cobra menos) el comienzo que se repite: con otra hora, otro
+// mensaje, otros recuerdos y otros resultados, las normas, las guías y el hilo son los mismos
+// bytes, y el turno siguiente empieza por ellos. Lo de no borrar sigue siendo la última norma.
 func TestPromptStablePrefix(t *testing.T) {
+	at := time.Date(2026, 11, 3, 9, 14, 0, 0, madrid)
+	hilo := []mensaje{{ID: 1, Turno: 1, Orden: 1, Role: "user", Texto: "qué tengo hoy en la agenda", Dicho: at}, {ID: 2, Turno: 1, Orden: 1, Role: "assistant", Texto: "Nada.", Dicho: at}}
+	tools := append(fakeTools("", "notas", 5), append(fakeTools("agenda", "agenda", 30), fakeTools("libros", "libros", 40)...)...)
 	for _, c := range []config{{AppsUser: "ana", Apps: []string{"agenda", "libros"}}, {AllowDelete: true}} {
-		one := systemPrompt(c, time.Date(2026, 11, 3, 9, 14, 0, 0, madrid))
-		two := systemPrompt(c, time.Date(2027, 2, 28, 23, 59, 0, 0, madrid))
-		p1, end1, ok1 := strings.Cut(one, "\n\nAhora es ")
-		p2, end2, ok2 := strings.Cut(two, "\n\nAhora es ")
-		if !ok1 || !ok2 || p1 != p2 || len(p1) < 10000 {
-			t.Fatalf("lo de antes de la fecha cambia o falta: %d y %d bytes", len(p1), len(p2))
+		mount := func(text, memory string, now time.Time, rs []resultado) prompt {
+			return montaPrompt(paraMontar{c: c, t: turno{ID: 9, entrada: entrada{Texto: text, Dicho: now}, Oculto: text, Intento: 1}, ahora: now, hilo: hilo, memoria: memory, result: rs}, newSeleccion(tools))
 		}
-		if want := "martes 3 de noviembre de 2026, 09:14 (hora de España).\nPróximos días: hoy martes 2026-11-03, miércoles 2026-11-04, "; !strings.HasPrefix(end1, want) || !strings.HasSuffix(end1, "martes 2026-11-10.") {
-			t.Fatalf("fecha: %q", end1)
+		one := mount("¿y mañana?", "", at.Add(time.Minute), nil)
+		two := mount("vale", "Recuerdas: x", at.Add(time.Hour), []resultado{{ID: 3, Turno: 1, Tool: "agenda_ver", Estado: resHecha, resultadoCifrado: resultadoCifrado{Resultado: `{"eventos":[1]}`}}})
+		if a, b := toJSON(one.msgs[:4]), toJSON(two.msgs[:4]); a != b || len(a) < 6000 {
+			i := 0
+			for i < min(len(a), len(b)) && a[i] == b[i] {
+				i++
+			}
+			t.Fatalf("el comienzo cambia:\n%.300s\n%.300s", a[i:], b[i:])
 		}
-		if end1 == end2 {
-			t.Fatal("la fecha no cambia")
+		if a, b := toolNames(one.sel.lista()), toolNames(two.sel.lista()); !slices.Equal(a, b) {
+			t.Fatalf("las herramientas cambian: %d y %d", len(a), len(b))
 		}
-		rules := strings.Split(p1, "\n- ")
-		if last := rules[len(rules)-1]; strings.HasPrefix(last, "Ahora mismo no puedes borrar nada") == c.AllowDelete {
+		last := one.msgs[len(one.msgs)-2:]
+		if p, _ := last[0].Content.(string); last[0].Role != "system" || !strings.HasPrefix(p, "PRESENTE") || !strings.Contains(p, "martes 2026-11-03") || last[1].Role != "user" {
+			t.Fatalf("el presente no va al final: %+v", last)
+		}
+		rules := strings.Split(strings.TrimSpace(normas(c)), "\n- ")
+		if last := rules[len(rules)-1]; strings.Contains(last, "Ahora mismo no puedes borrar nada") == c.AllowDelete {
 			t.Fatalf("última norma con borrar=%v: %.60q", c.AllowDelete, last)
 		}
 	}
@@ -96,41 +110,27 @@ func TestToolOrderFixed(t *testing.T) {
 	if len(a) <= maxTools {
 		t.Fatalf("el caso debe pasar del máximo: %d", len(a))
 	}
-	full := toolNames(a)
-	for _, text := range []string{"hola", "¿Qué libro estoy leyendo?", "¿cuánto cuesta la luz de casa?", "actualiza mi currículum"} {
-		got := toolNames(pickTools(a, text, nil))
-		at := -1
-		for _, n := range got {
-			i := slices.Index(full, n)
-			if i <= at {
-				t.Fatalf("%q: %s cambia de sitio", text, n)
-			}
-			at = i
-		}
+	// Lo que se abre va detrás: lo que ya había no se mueve.
+	sel := newSeleccion(a)
+	sel.abrePorTexto("¿Qué libro estoy leyendo?")
+	before := toolNames(sel.lista())
+	sel.abrePorTexto("¿cuánto cuesta la luz de casa?")
+	if after := toolNames(sel.lista()); len(after) != len(before)+6 || !slices.Equal(after[:len(before)], before) {
+		t.Fatalf("cambian de sitio:\n%v\n%v", before, after)
 	}
 }
 
-// Sin pistas caben todas las apps menos Dossier; ninguna de las que se usan se
-// queda fuera por ir la última.
-func TestAllAppsFitWithoutDossier(t *testing.T) {
-	if appOrder[len(appOrder)-1] != "dossier" {
-		t.Fatalf("Dossier debe ir la última: %v", appOrder)
-	}
-	for app := range appWords {
-		if !slices.Contains(appOrder, app) {
-			t.Errorf("%s no está en appOrder", app)
+// Cada grupo tiene su orden, sus palabras y su línea en el catálogo.
+func TestGroupsComplete(t *testing.T) {
+	for _, g := range appOrder {
+		if len(appWords[g]) == 0 || queHace[g] == "" || guiaApp[g] == "" && g != "dossier" {
+			t.Errorf("a %s le falta algo", g)
 		}
 	}
-	var all []tool
-	all = append(all, fakeTools("", "notas", 11)...)
-	n := 0
-	for app, count := range map[string]int{"noticias": 7, "libros": 9, "entreno": 19, "agenda": 22, "cartera": 8, "papeles": 4, "compra": 4,
-		"casa": 6, "habitos": 6, "series": 9, "coche": 6, "leer": 5, "gastos": 9, "dossier": 46} {
-		all = append(all, fakeTools(app, app, count)...)
-		n++
-	}
-	if c := count(pickTools(sortTools(all), "hola", nil)); len(c) != n || c["dossier"] != 0 {
-		t.Fatalf("%v", c)
+	for g := range appWords {
+		if !slices.Contains(appOrder, g) {
+			t.Errorf("%s no está en appOrder", g)
+		}
 	}
 }
 
@@ -247,7 +247,7 @@ func TestStatusOnlyWhenChanged(t *testing.T) {
 	if again, _ := read(); !again.Equal(first) {
 		t.Fatal("escribe sin cambios")
 	}
-	a.store.addUsage(ctx, 10, 5)
+	a.store.apuntaUso(ctx, llmUsage{PromptTokens: 10, CompletionTokens: 5}, 0)
 	a.writeStatus(ctx, false)
 	changed, today := read()
 	if !changed.After(first) || today != 1 {

@@ -143,7 +143,7 @@ func (m *appTools) caller(app, name, token string) func(context.Context, json.Ra
 		res, err := s.CallTool(ctx, params)
 		if err != nil {
 			m.drop(app) // la próxima vez se vuelve a conectar
-			return "", err
+			return "", sinRespuesta{err}
 		}
 		// Antes que nada: que no parezca un resultado bueno.
 		if withOps && q.take(res.Meta) {
@@ -160,6 +160,11 @@ func (m *appTools) caller(app, name, token string) func(context.Context, json.Ra
 		return text, nil
 	}
 }
+
+// sinRespuesta es que la app no ha contestado: puede que lo haya hecho.
+type sinRespuesta struct{ error }
+
+func (e sinRespuesta) Unwrap() error { return e.error }
 
 func textOf(res *mcp.CallToolResult) string {
 	var parts []string

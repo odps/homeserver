@@ -62,9 +62,7 @@ func retrata(all map[string]comoSeTrata) foto {
 // no está en él; si se cambia a propósito cómo se trata una, -anotar-politica.
 func TestOtherAppsAsBefore(t *testing.T) {
 	names := append(appToolNames(t), dossierTools...)
-	for _, tl := range append(quietAgent().baseTools(), append(quietAgent().geoTools(), append(quietAgent().transitTools(), quietAgent().searchTool())...)...) {
-		names = append(names, tl.def.Function.Name)
-	}
+	names = append(names, propias()...)
 	path := filepath.Join("testdata", "politica.json")
 	var before foto
 	if !*anotar {

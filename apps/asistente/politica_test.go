@@ -3,6 +3,7 @@ package asistente
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,44 @@ func appToolNames(t *testing.T) []string {
 	return names
 }
 
+// propias son los nombres de todas las herramientas que no son de una app.
+func propias() []string {
+	a := quietAgent()
+	var names []string
+	for _, l := range [][]tool{a.baseTools(), a.memoriaTools(), a.hiloTools(), a.geoTools(), a.transitTools(), {a.searchTool()}} {
+		names = append(names, toolNames(l)...)
+	}
+	return names
+}
+
+// De cada herramienta hay que decir si solo consulta (soloLee): esas van a la vez y no se
+// apuntan como hechas. Aquí están las que escriben o piden algo a la persona.
+func TestReadOrWrite(t *testing.T) {
+	names := append(append(appToolNames(t), dossierTools...), propias()...)
+	write := regexp.MustCompile(`guardar|crear|borrar|cambiar|anadir|quitar|marcar|mover|registrar|poner|apuntar|olvidar|editar|deshacer|completar|valorar|_(?:save|update|delete|set|switch|create|rename|reorder|test|run)$|^(?:draft|save|set|update)_`)
+	for _, n := range names {
+		if soloLee[n] && write.MatchString(n) {
+			t.Errorf("%s escribe y está en soloLee", n)
+		}
+		if soloLee[n] && reviewed[n]&deletes != 0 {
+			t.Errorf("%s borra y está en soloLee", n)
+		}
+		if !soloLee[n] && !write.MatchString(n) && !slices.Contains(tambienEscriben, n) {
+			t.Errorf("%s: di si consulta (soloLee) o escribe (tambienEscriben)", n)
+		}
+	}
+	for n := range soloLee {
+		if !slices.Contains(names, n) {
+			t.Errorf("%s ya no existe: quítala de soloLee", n)
+		}
+	}
+}
+
+// tambienEscriben son las que escriben, o piden algo a la persona, y no lo dice su nombre.
+var tambienEscriben = strings.Fields(`agenda_modificar agenda_saltar correo_borrador correo_remitente cartera_seguimiento casa_mantenimiento_hecho
+	coche_mantenimiento coche_mantenimiento_hecho compra_tachar compra_terminar entreno_alias entreno_comida_copiar entreno_nutricion_objetivos
+	gastos_presupuesto gastos_suscripcion_cobrar hola_saludar libros_estado papeles_renovar series_seguir series_visto apps_abrir partes`)
+
 // Una herramienta nueva hay que clasificarla antes de que la use el modelo.
 func TestEveryToolReviewed(t *testing.T) {
 	names := appToolNames(t)
@@ -72,9 +111,7 @@ func TestEveryToolReviewed(t *testing.T) {
 		t.Fatalf("solo se ven %d herramientas de las apps", len(names))
 	}
 	names = append(names, dossierTools...)
-	for _, tl := range append(quietAgent().baseTools(), append(quietAgent().geoTools(), append(quietAgent().transitTools(), quietAgent().searchTool())...)...) {
-		names = append(names, tl.def.Function.Name)
-	}
+	names = append(names, propias()...)
 	// Se llaman como si borraran, pero no borran.
 	innocent := []string{"correo_borrador"}
 	for _, n := range names {
@@ -151,15 +188,20 @@ func TestAnnotationFromApp(t *testing.T) {
 // script es un modelo que sigue un guion: en cada vuelta pide unas llamadas y,
 // cuando se acaban, contesta.
 type script struct {
-	mu     sync.Mutex
-	rounds [][]toolCall
-	final  string
-	usage  llmUsage
-	n      int
-	tools  []string // ofrecidas en la última petición
-	defs   string
-	system string
-	got    []string // resultados de las herramientas
+	mu        sync.Mutex
+	rounds    [][]toolCall
+	final     string
+	usage     llmUsage
+	n         int
+	tools     []string // ofrecidas en la última petición
+	defs      string
+	system    string
+	got       []string // resultados de las herramientas
+	msgs      []chatMessage
+	resumidos []string // las peticiones de resumir
+	cuerpo    string   // la última petición, tal cual
+	cae       bool     // al acabarse el guion, el proveedor falla
+	fines     []string // finish_reason de cada respuesta
 }
 
 func (s *script) play(final string, rounds ...[]toolCall) {
@@ -179,21 +221,32 @@ func (s *script) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(b, &req)
 	s.n++
 	s.tools, s.got = nil, nil
+	s.msgs, s.cuerpo = req.Messages, string(b)
+	if strings.HasPrefix(fmt.Sprint(req.Messages[0].Content), "Resume una") {
+		s.resumidos = append(s.resumidos, s.cuerpo)
+	}
 	for _, d := range req.Tools {
 		s.tools = append(s.tools, d.Function.Name)
 	}
 	s.defs = toJSON(req.Tools)
 	s.system, _ = req.Messages[0].Content.(string)
 	for _, m := range req.Messages {
-		if c, ok := m.Content.(string); ok && m.Role == "tool" {
+		if c, ok := m.Content.(string); ok && m.Role == "tool" && !strings.HasPrefix(m.ToolCallID, prefijoGuardado) {
 			s.got = append(s.got, c)
 		}
 	}
-	m := chatMessage{Role: "assistant", Content: s.final}
-	if len(s.rounds) > 0 {
+	m, fin := chatMessage{Role: "assistant", Content: s.final}, "stop"
+	if len(s.fines) > 0 {
+		if fin, s.fines = s.fines[0], s.fines[1:]; fin == "length" {
+			m.Content = ""
+		}
+	} else if s.cae && len(s.rounds) == 0 {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	} else if len(s.rounds) > 0 {
 		m.Content, m.ToolCalls, s.rounds = nil, s.rounds[0], s.rounds[1:]
 	}
-	json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": m}}, "usage": s.usage})
+	json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": m, "finish_reason": fin}}, "usage": s.usage})
 }
 
 // scripted es un asistente con ese modelo y las herramientas que se le den.

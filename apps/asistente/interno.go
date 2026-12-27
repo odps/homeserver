@@ -57,7 +57,8 @@ func (a *agent) summarize(r *http.Request, prompt string) (string, error) {
 	p := newPseudonyms(a.store, 0, true)
 	reply, usage, err := l.chat(ctx, []chatMessage{{Role: "system", Content: summarySystem + " Los datos personales vienen como etiquetas («TEL_1», «EMAIL_2»…): si los necesitas, cópialas tal cual."},
 		{Role: "user", Content: p.hideText(ctx, prompt)}}, nil, "auto")
-	a.store.addUsage(ctx, usage.PromptTokens, usage.CompletionTokens)
+	cost, _ := micros(l.model, usage)
+	a.store.apuntaUso(ctx, usage, cost)
 	if err != nil {
 		return "", errors.New(modelErr(err)) // la otra app lo registra
 	}

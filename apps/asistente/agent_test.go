@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/dbtest"
@@ -377,14 +378,14 @@ func TestAgentConversation(t *testing.T) {
 	if !strings.Contains(tgf.last(), "comprar pan") {
 		t.Fatalf("/notas: %q", tgf.last())
 	}
-	// La conversación se recuerda (sistema + 2 turnos por pregunta + la nueva) y /nuevo la olvida.
+	// La conversación se recuerda (normas y guías, 2 turnos por pregunta, 2 resultados con su llamada, el presente y la nueva) y /nuevo la olvida.
 	a.handle(ctx, tg, c, msg(42, "hola"))
-	if !strings.Contains(tgf.last(), "Recuerdo 6 mensajes") || !strings.HasPrefix(tgf.last(), "Hola, ") {
+	if !strings.Contains(tgf.last(), "Recuerdo 11 mensajes") || !strings.HasPrefix(tgf.last(), "Hola, ") {
 		t.Fatalf("historial o formato: %q", tgf.last())
 	}
 	a.handle(ctx, tg, c, msg(42, "/nuevo"))
 	a.handle(ctx, tg, c, msg(42, "hola"))
-	if !strings.Contains(tgf.last(), "Recuerdo 2 mensajes") {
+	if !strings.Contains(tgf.last(), "Recuerdo 4 mensajes") {
 		t.Fatalf("tras /nuevo: %q", tgf.last())
 	}
 	// Una llamada rechazada por el proveedor se corrige en vez de fallar.
@@ -525,4 +526,39 @@ func TestInternalSummary(t *testing.T) {
 	if rec := call("192.168.1.20:5555", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("desde fuera: %d", rec.Code)
 	}
+}
+
+// Atajos de los tests.
+
+// history devuelve los últimos turnos desde el último /nuevo, del más antiguo
+// al más reciente.
+func (s store) history(ctx context.Context, chat int64, limit int) ([]turn, error) {
+	rows, err := s.db.Query(ctx, `SELECT role, sealed FROM (
+			SELECT m.id, m.role, m.sealed FROM messages m LEFT JOIN chats c ON c.chat_id = m.chat_id
+			WHERE m.chat_id = $1 AND m.created_at > coalesce(c.reset_at, '-infinity')
+			ORDER BY m.id DESC LIMIT $2) t ORDER BY id`, chat, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (turn, error) {
+		var t turn
+		var sealed []byte
+		if err := r.Scan(&t.Role, &sealed); err != nil {
+			return t, err
+		}
+		var err error
+		t.Content, err = s.box.OpenString(sealTurn, sealed)
+		return t, err
+	})
+}
+
+// callTool es lo que le llega al modelo de una llamada.
+func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) string {
+	out, _ := a.llama(ctx, tools, call, p)
+	return cutMarked(out, maxToolResult)
+}
+
+func (a *agent) runTool(ctx context.Context, tools map[string]tool, call toolCall) string {
+	out, _ := a.runToolErr(ctx, tools, call)
+	return out
 }

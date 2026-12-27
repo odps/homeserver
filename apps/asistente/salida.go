@@ -50,28 +50,39 @@ const maxToolResult = 12000
 const refusedLabel = "No se ha llamado: esta herramienta manda lo que le pasas fuera del servidor y lleva un dato personal (una etiqueta como «TEL_1»). " +
 	"Repite la llamada sin él, con palabras corrientes (de una dirección, solo la localidad). Si no tiene sentido sin el dato, dile a la persona que no lo mandas a internet."
 
-// callTool ejecuta una llamada del modelo: decide si la herramienta recibe los
-// datos reales y devuelve el resultado con los datos ocultos. Primero se
-// oculta y después se recorta: al revés, el JSON partido pierde los nombres de
+// llama ejecuta una llamada del modelo: decide si la herramienta recibe los
+// datos reales y devuelve el resultado con los datos ocultos, entero. Primero se
+// oculta y después se recorta (vueltas.herramientas): al revés, el JSON partido pierde los nombres de
 // los campos y un dato a medias no se reconoce.
-func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) string {
+//
+// Se puede llamar varias veces a la vez con los mismos seudónimos: se ocultan de uno en uno, y
+// la herramienta corre fuera del cerrojo.
+func (a *agent) llama(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) (string, error) {
 	t := tools[call.Function.Name]
-	if p.leaks(ctx, call.Function.Name, call.Function.Arguments, t.reveal) {
+	reveal := func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.leaks(ctx, call.Function.Name, call.Function.Arguments, t.reveal) {
+			return false
+		}
+		if t.reveal {
+			call.Function.Arguments = p.revealJSON(ctx, call.Function.Arguments)
+		}
+		return true
+	}
+	if !reveal() {
 		a.log.Warn("herramienta rechazada: llevaba datos personales fuera", "nombre", call.Function.Name)
-		return toJSON(map[string]string{"error": refusedLabel})
+		return toJSON(map[string]string{"error": refusedLabel}), errors.New("llevaba datos personales fuera")
 	}
-	if t.reveal {
-		call.Function.Arguments = p.revealJSON(ctx, call.Function.Arguments)
-	}
-	out := a.runTool(ctx, tools, call)
+	out, err := a.runToolErr(ctx, tools, call)
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if t.public {
-		out = p.hideText(ctx, out)
-	} else {
-		p.uuids = t.op.ID != ""
-		defer func() { p.uuids = false }()
-		out = p.hideJSON(ctx, out)
+		return p.hideText(ctx, out), err
 	}
-	return cutMarked(out, maxToolResult)
+	p.uuids = t.op.ID != ""
+	defer func() { p.uuids = false }()
+	return p.hideJSON(ctx, out), err
 }
 
 // reURLField son los argumentos que llevan una dirección que alguien abrirá.

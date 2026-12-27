@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,6 +41,9 @@ type tgFileRef struct {
 	FileSize int    `json:"file_size"`
 	Duration int    `json:"duration"`
 }
+
+// etiquetaReenviado va delante de lo que la persona reenvía: no lo ha escrito ella.
+const etiquetaReenviado = "[reenviado]"
 
 type tgCallback struct {
 	ID      string     `json:"id"`
@@ -154,6 +158,10 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 		a.answerAsk(ctx, tg, cb, act, app, id)
 		return
 	}
+	if strings.HasPrefix(cb.Data, "m:") || strings.HasPrefix(cb.Data, botonReintenta) {
+		a.pressedAviso(ctx, tg, cb)
+		return
+	}
 	tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
 	if c.TelegramUser == 0 || cb.From.ID != c.TelegramUser || cb.Message == nil || !strings.HasPrefix(cb.Data, "b:") {
 		return
@@ -163,7 +171,46 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 		"reply_markup": map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil)
 	choice := strings.TrimPrefix(cb.Data, "b:")
 	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).reveal(ctx, choice))
-	a.respondWith(ctx, tg, c, chat, choice, buttonLabel, nil, false)
+	a.atiende(ctx, tg, c, chat, entrada{Texto: choice, Dicho: a.ahora(), Via: viaTelegram, Etiqueta: buttonLabel})
+}
+
+// pressedAviso atiende los botones de lo que dice el programa: un recuerdo, o reintentar.
+func (a *agent) pressedAviso(ctx context.Context, tg telegram, cb *tgCallback) {
+	c := a.cfg() // la de ahora, no la de cuando se empezó a escuchar
+	m := cb.Message
+	tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
+	if !esDueno(c, cb) {
+		a.log.Warn("botón pulsado por otra persona o en otro chat")
+		return
+	}
+	edita := func(texto string, botones []opcion) {
+		if err := tg.call(ctx, "editMessageText", map[string]any{"chat_id": m.Chat.ID, "message_id": m.MessageID, "text": plainText(texto),
+			"link_preview_options": map[string]bool{"is_disabled": true},
+			"reply_markup":         map[string]any{"inline_keyboard": teclado(botones)}}, nil); err != nil {
+			a.log.Warn("cambiar un aviso", "err", err)
+		}
+	}
+	if s, ok := strings.CutPrefix(cb.Data, botonReintenta); ok {
+		id, _ := strconv.ParseInt(s, 10, 64)
+		r, err := a.reintenta(ctx, c, id, a.porTelegram(tg))
+		switch {
+		case errors.Is(err, errNoReintenta):
+			edita("Eso ya no se puede reintentar. Escríbemelo otra vez.", nil)
+		case err != nil:
+			a.log.Warn("reintentar", "err", toolErr(err))
+			tg.send(ctx, m.Chat.ID, "Ahora no puedo. Vuelve a pulsarlo en un momento.")
+		default:
+			edita(strings.SplitN(m.Text, "\n", 2)[0]+" Lo intento otra vez.", nil)
+			select {
+			case <-r.Fin:
+			case <-ctx.Done():
+			}
+		}
+		return
+	}
+	if v, ok := a.accionMemoria(ctx, c, cb.Data); ok {
+		edita(v.Texto, v.Botones)
+	}
 }
 
 // ---- Fotos y documentos ----
@@ -224,7 +271,8 @@ func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage
 	if text == "" {
 		text = "Mira esto y dime qué es y si hay algo que convenga apuntar (una cita, un plazo, un gasto)."
 	}
-	a.respondWith(ctx, tg, c, chat, text, label, []map[string]any{part}, false)
+	a.atiende(ctx, tg, c, chat, entrada{Texto: text, Dicho: m.dicho(a.ahora()), Via: viaTelegram, IDCliente: m.idCliente(),
+		Etiqueta: label, Partes: []map[string]any{part}})
 }
 
 // fileName es el nombre de un fichero para el historial, sin corchetes: cierran
@@ -350,5 +398,9 @@ func (a *agent) gotVoice(ctx context.Context, tg telegram, c config, m *tgMessag
 		return
 	}
 	tg.send(ctx, chat, "🎙 «"+text+"»")
-	a.respondWith(ctx, tg, c, chat, text, "", nil, true)
+	e := entrada{Texto: text, Dicho: m.dicho(a.ahora()), Via: viaTelegram, IDCliente: m.idCliente(), Voz: true}
+	if len(m.ForwardOrigin) > 0 { // la grabó otra persona
+		e.Etiqueta = etiquetaReenviado
+	}
+	a.atiende(ctx, tg, c, chat, e)
 }
