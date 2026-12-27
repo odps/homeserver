@@ -155,6 +155,8 @@ func (a *agent) fallaTurno(ctx context.Context, c config, t turno, d destino, v 
 	switch {
 	case errors.Is(err, errParado):
 		f.Codigo, f.Texto = codCancelado, textoDeCodigo(codCancelado)
+	case errors.Is(err, errFiltro):
+		f.Codigo = codFiltro
 	case errors.As(err, &tope):
 		f.Codigo = codPresupuesto
 	case errors.Is(err, errPasos):
@@ -213,7 +215,8 @@ type vueltas struct {
 	msgs     []chatMessage
 	guia     int
 	esfuerzo string
-	enModelo bool // el fallo es del modelo, no nuestro
+	enModelo bool          // el fallo es del modelo, no nuestro
+	suelto   []chatMessage // lo mismo sin la conversación, por si es ella la que no pasa el filtro
 
 	usadas  []string // para la marca del historial
 	hechas  int      // llamadas que han contestado algo
@@ -298,6 +301,10 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	}
 	a.foundBefore(t.Chat, v.st)
 	v.msgs, v.guia = pr.msgs, pr.guia
+	if len(x.hilo)+len(x.result) > 0 || x.resumen.Texto != "" {
+		x.hilo, x.result, x.resumen = nil, nil, resumenHilo{}
+		v.suelto = montaPrompt(x, v.sel).msgs
+	}
 	v.ofrece()
 	if !v.sel.todas {
 		a.log.Info("herramientas elegidas", "total", len(tools), "enviadas", len(v.defs), "apps", strings.Join(v.sel.abiertos, ","))
@@ -350,7 +357,7 @@ func (v *vueltas) caro() bool {
 }
 
 func (v *vueltas) corre(ctx context.Context) (string, error) {
-	fixed, short := false, false
+	fixed, short, leido := false, false, false
 	nudged := map[string]bool{}
 	limit := maxRounds
 	if v.esfuerzo == esfuerzoMedio {
@@ -377,6 +384,21 @@ func (v *vueltas) corre(ctx context.Context) (string, error) {
 			v.a.log.Warn("llamada a herramienta rechazada")
 			v.system("Tu última llamada a una herramienta no era válida y no se ejecutó: " + bad.msg + "\nRevisa el esquema de parámetros y vuelve a llamarla bien.")
 			continue
+		}
+		if errors.Is(err, errFiltro) && round < limit-1 {
+			// No dice qué es lo que no le gusta. Lo que se ha dicho antes o lo que se acaba de
+			// leer se quita, una vez; si es el mensaje, no hay más que hacer.
+			if round == 0 && v.suelto != nil {
+				v.a.log.Warn("el filtro del proveedor no deja pasar la conversación")
+				v.msgs, v.suelto = v.suelto, nil
+				v.system("La conversación de antes no se te puede enseñar esta vez. Si el mensaje se refiere a ella, dilo y pide que te lo repita.")
+				continue
+			}
+			if round > 0 && !leido && v.tapaLeido() {
+				v.a.log.Warn("el filtro del proveedor no deja pasar lo que se ha leído")
+				leido = true
+				continue
+			}
 		}
 		if err != nil {
 			return "", err
@@ -414,12 +436,39 @@ func (v *vueltas) corre(ctx context.Context) (string, error) {
 	return "", errPasos
 }
 
+// tapaLeido quita lo que han contestado las herramientas en la última vuelta, menos si alguna
+// ha escrito: eso el modelo tiene que saberlo. false, si no hay nada que quitar.
+func (v *vueltas) tapaLeido() bool {
+	v.msgs = slices.Clone(v.msgs)
+	n, last := 0, len(v.msgs)-1
+	for last >= 0 && v.msgs[last].Role != "assistant" {
+		last--
+	}
+	if last < 0 {
+		return false
+	}
+	reads := map[string]bool{}
+	for _, call := range v.msgs[last].ToolCalls {
+		reads[call.ID] = soloLee[call.Function.Name]
+	}
+	for i := last + 1; i < len(v.msgs); i++ {
+		if m := &v.msgs[i]; m.Role == "tool" && reads[m.ToolCallID] {
+			m.Content = toJSON(map[string]string{"aviso": "La herramienta ha contestado, pero el filtro de contenido del proveedor del modelo no deja que lo leas. Dilo; no lo des por vacío ni la repitas igual."})
+			n++
+		}
+	}
+	return n > 0
+}
+
 // repasa mira si una respuesta cuadra con lo que se ha hecho; motivo vacío, sí.
 func (v *vueltas) repasa(out string) (motivo, text string) {
 	switch {
 	case v.hechas == 0 && claimsAction(out):
 		// Copia el «apuntado» de turnos anteriores.
 		return "sin herramientas", nudgeNoTools
+	case reHechoAhora().MatchString(out) && len(v.previas) == 0 && len(v.st.asked) == 0 &&
+		!slices.ContainsFunc(v.usadas, func(n string) bool { return !soloLee[n] }):
+		return "solo ha consultado", "En este mensaje solo has consultado: no has apuntado, añadido, cambiado ni quitado nada, y tu respuesta dice que sí. Si te lo ha pedido, llama ahora a la herramienta. Si cuentas algo que ya estaba hecho de antes, dilo así."
 	case len(v.fallos) > 0 && !reNiega().MatchString(out):
 		return "calla un fallo", "No ha salido bien: " + strings.Join(v.fallos, ", ") + ". Tu respuesta no lo dice. Dilo con claridad, sin darlo por hecho; si puedes arreglarlo, hazlo antes."
 	case v.esfuerzo == esfuerzoMedio && !v.partes && v.byName[toolPartes].run != nil && (v.hechas > 0 || !strings.Contains(out, "?")):
@@ -427,6 +476,10 @@ func (v *vueltas) repasa(out string) (motivo, text string) {
 	}
 	return "", ""
 }
+
+// reHechoAhora es dar algo por hecho en este momento: «he añadido», «queda apuntado», o la
+// frase que empieza por ello. «Tienes apuntado el dentista» no lo es.
+var reHechoAhora = lazyRe(`(?i)(?:(?:^|[^\p{L}])(?:he|queda|quedan|dejo)\s+(?:\p{L}+\s+)?|(?:^|[\n.!:;])[\s•✅]*(?:(?:listo|hecho|vale|ok|perfecto)[,.:]?\s+)?)(?:apuntad|anotad|guardad|registrad|tachad|borrad|cambiad|movid|cread|quitad|añadid|actualizad|marcad|programad)[oa]s?(?:[^\p{L}]|$)`)
 
 var reNiega = lazyRe(`(?i)(?:^|[^\p{L}])(?:no|sin|falta|falló|fallado|error|tampoco|imposible|pendiente)(?:[^\p{L}]|$)`)
 

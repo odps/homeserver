@@ -265,7 +265,8 @@ func (m *evMundo) contesta(tool *mcp.Tool, args map[string]any) (any, error) {
 		return fmt.Errorf("%s: la fecha va como AAAA-MM-DD HH:MM", k)
 	}
 	for _, k := range []string{"inicio", "fin", "vence"} {
-		if _, ok := tool.InputSchema.(map[string]any)["properties"].(map[string]any)[k]; ok && tool.Name != "rutinas_crear" {
+		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any) // las hay sin parámetros
+		if _, ok := props[k]; ok && tool.Name != "rutinas_crear" {
 			if err := fecha(k); err != nil {
 				return nil, err
 			}

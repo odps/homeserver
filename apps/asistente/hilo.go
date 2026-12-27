@@ -54,10 +54,11 @@ func (s store) hilo(ctx context.Context, t turno, r resumenHilo) ([]mensaje, err
 	rows, err := s.db.Query(ctx, `WITH h AS (
 			SELECT m.id, coalesce(m.turn_id, 0) AS turno, m.role, m.sealed, coalesce(m.said_at, m.created_at) AS dicho, m.outside,
 				m.turn_id IS NULL AND m.said_at IS NULL AS viejo, coalesce(t.state, '') AS estado, t.finished_at,
+				coalesce(t.error_code, '') = '`+codFiltro+`' AND m.role = 'user' AS filtrado,
 				CASE WHEN m.turn_id IS NULL THEN m.id ELSE min(m.id) OVER (PARTITION BY m.turn_id) END AS orden
 			FROM messages m LEFT JOIN turns t ON t.id = m.turn_id LEFT JOIN chats c ON c.chat_id = m.chat_id
 			WHERE m.chat_id = $1 AND m.created_at > coalesce(c.reset_at, '-infinity'))
-		SELECT id, turno, orden, role, sealed, dicho, outside, viejo, estado FROM h
+		SELECT id, turno, orden, role, sealed, dicho, outside, viejo, estado, filtrado FROM h
 		WHERE ($2 = 0 OR turno <> $2) AND (orden > $3 OR finished_at > $4)
 			AND ($2 = 0 OR turno = 0 OR estado = 'hecho' OR orden < coalesce((SELECT min(id) FROM messages WHERE turn_id = $2), 9223372036854775807))
 		ORDER BY orden DESC, id DESC LIMIT 400`, t.Chat, t.ID, r.Hasta, r.vale())
@@ -66,8 +67,13 @@ func (s store) hilo(ctx context.Context, t turno, r resumenHilo) ([]mensaje, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m mensaje, err error) {
 		var sealed []byte
-		if err := row.Scan(&m.ID, &m.Turno, &m.Orden, &m.Role, &sealed, &m.Dicho, &m.Fuera, &m.Viejo, &m.Estado); err != nil {
+		var filtrado bool
+		if err := row.Scan(&m.ID, &m.Turno, &m.Orden, &m.Role, &sealed, &m.Dicho, &m.Fuera, &m.Viejo, &m.Estado, &filtrado); err != nil {
 			return m, err
+		}
+		if filtrado { // si se le mandara otra vez, bloquearía también lo que venga detrás
+			m.Texto = "(un mensaje que el filtro del proveedor no dejó pasar)"
+			return m, nil
 		}
 		m.Texto, err = s.box.OpenString(sealTurn, sealed)
 		return m, err

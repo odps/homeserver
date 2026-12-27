@@ -202,6 +202,7 @@ type script struct {
 	cuerpo    string   // la última petición, tal cual
 	cae       bool     // al acabarse el guion, el proveedor falla
 	fines     []string // finish_reason de cada respuesta
+	filtra    string   // lo que el filtro del proveedor no deja pasar
 }
 
 func (s *script) play(final string, rounds ...[]toolCall) {
@@ -234,6 +235,11 @@ func (s *script) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c, ok := m.Content.(string); ok && m.Role == "tool" && !strings.HasPrefix(m.ToolCallID, prefijoGuardado) {
 			s.got = append(s.got, c)
 		}
+	}
+	if s.filtra != "" && strings.Contains(s.cuerpo, s.filtra) { // como Azure
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":{"message":"The response was filtered","code":"content_filter"}}`))
+		return
 	}
 	m, fin := chatMessage{Role: "assistant", Content: s.final}, "stop"
 	if len(s.fines) > 0 {

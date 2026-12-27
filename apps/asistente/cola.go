@@ -485,6 +485,7 @@ const (
 	codCancelado       = "cancelado"
 	codInterrumpido    = "interrumpido"
 	codInterno         = "interno"
+	codFiltro          = "filtro" // el del proveedor; lo que se escribió no se le vuelve a mandar
 )
 
 // textoDeCodigo es lo que se le dice a la persona si no hay nada mejor guardado.
@@ -498,6 +499,8 @@ func textoDeCodigo(codigo string) string {
 		return "La pregunta necesitaba demasiados pasos; prueba a concretarla."
 	case codCancelado:
 		return "Lo has parado."
+	case codFiltro:
+		return "El filtro del modelo ha bloqueado este mensaje; prueba a escribirlo de otra forma."
 	case codInterrumpido:
 		return "Me he reiniciado antes de contestarte."
 	}

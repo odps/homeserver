@@ -342,6 +342,61 @@ func TestPodaJSON(t *testing.T) {
 	}
 }
 
+// El filtro del proveedor se equivoca con frases normales: se dice, y ese mensaje no vuelve a
+// salir, porque bloquearía los siguientes. Si lo que no pasa es lo de antes o lo que se acaba
+// de leer, se contesta sin ello.
+func TestProviderFilter(t *testing.T) {
+	var ran []string
+	a, tgf, c, s := scripted(t, echoTool("tareas_crear", "agenda", true, &ran), tool{def: echoTool("tareas_ver", "agenda", true, &ran).def, app: "agenda",
+		run: func(context.Context, json.RawMessage) (string, error) { return `{"tareas":["zurriburri"]}`, nil }})
+	ctx := t.Context()
+	say := func(text string) string {
+		t.Helper()
+		a.handle(ctx, a.tg(c), c, msg(42, text))
+		return tgf.last()
+	}
+	s.filtra = "zurriburri"
+	s.play("Hola.")
+	if got := say("ponme zurriburri el lunes"); !strings.Contains(got, "filtro de contenido") {
+		t.Fatalf("no lo dice: %q", got)
+	}
+	n := s.n
+	if got := say("¿qué tal?"); got != "Hola." || s.n != n+1 || strings.Contains(s.cuerpo, "zurriburri") {
+		t.Fatalf("el mensaje siguiente: %q, %d peticiones", got, s.n-n)
+	}
+	// Lo que ha leído.
+	s.play("No me lo dejan leer.", []toolCall{callFor("tareas_ver", `{}`)})
+	if got := say("¿qué tareas tengo?"); got != "No me lo dejan leer." || !strings.Contains(s.cuerpo, "no deja que lo leas") {
+		t.Fatalf("lo leído: %q", got)
+	}
+	// Ha quedado guardado, así que ahora es la conversación la que no pasa.
+	s.play("Dime cuál.")
+	if got := say("¿y la segunda?"); got != "Dime cuál." || !strings.Contains(s.cuerpo, "no se te puede enseñar") || !strings.Contains(s.cuerpo, "¿y la segunda?") {
+		t.Fatalf("la conversación: %q", got)
+	}
+}
+
+// Dice que ha añadido algo y solo ha mirado la lista: se le hace volver.
+func TestClaimsAfterOnlyReading(t *testing.T) {
+	var ran []string
+	a, tgf, c, s := scripted(t, echoTool("compra_lista", "compra", true, &ran), echoTool("compra_anadir", "compra", true, &ran))
+	s.play("He añadido café.", []toolCall{callFor("compra_lista", `{}`)})
+	a.handle(t.Context(), a.tg(c), c, msg(42, "añade café a la compra"))
+	if !strings.Contains(s.cuerpo, "solo has consultado") {
+		t.Fatalf("no se le ha dicho: %q", tgf.last())
+	}
+	for _, x := range []string{"He añadido café.", "Queda apuntado para el lunes.", "Añadido: café.", "Listo, apuntada la cena.", "• Tachado el pan"} {
+		if !reHechoAhora().MatchString(x) {
+			t.Errorf("lo da por hecho: %q", x)
+		}
+	}
+	for _, x := range []string{"Tienes apuntado el dentista el jueves.", "No hay nada guardado.", "El pan estaba tachado.", "Son 3 tareas creadas ayer."} {
+		if reHechoAhora().MatchString(x) {
+			t.Errorf("solo lo cuenta: %q", x)
+		}
+	}
+}
+
 // Un turno que se corta y se reintenta no hace dos veces lo que ya hizo.
 func TestRetryDoesNotRepeat(t *testing.T) {
 	var ran []string

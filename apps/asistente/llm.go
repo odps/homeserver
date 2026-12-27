@@ -125,6 +125,10 @@ func (e providerError) Error() string {
 	return "el proveedor del modelo respondió " + e.status + ": " + e.msg
 }
 
+// errFiltro: el filtro de contenido del proveedor no ha dejado pasar la petición. Se equivoca:
+// Azure ha visto «violencia» en un recordatorio de sacar la basura escrito con erratas.
+var errFiltro error = said("el filtro de contenido del proveedor del modelo ha bloqueado este mensaje; a veces se equivoca con frases normales. Prueba a escribirlo de otra forma")
+
 var errRateLimited error = said("el proveedor del modelo está limitando las peticiones; prueba en un rato")
 
 func (l llm) text(m chatMessage) string {
@@ -191,7 +195,10 @@ func (l llm) pide(ctx context.Context, msgs []chatMessage, tools []toolDef, q pe
 	if len(out.Choices) == 0 {
 		return m, "", out.Usage, said("el modelo no ha devuelto respuesta")
 	}
-	return out.Choices[0].Message, out.Choices[0].FinishReason, out.Usage, nil
+	if fin = out.Choices[0].FinishReason; fin == "content_filter" { // ha cortado la respuesta
+		return m, fin, out.Usage, errFiltro
+	}
+	return out.Choices[0].Message, fin, out.Usage, nil
 }
 
 // without quita de la petición el parámetro que el proveedor dice que no admite. false, si
@@ -258,6 +265,9 @@ func (l llm) do(req *http.Request, out any) error {
 			msg = strings.TrimSpace(string(data))
 		}
 		msg = cutClean(msg, 600)
+		if e.Error.Code == "content_filter" {
+			return errFiltro
+		}
 		// El proveedor rechaza una llamada a herramienta mal formada (Groq la
 		// valida contra el esquema): el modelo puede corregirla.
 		if resp.StatusCode == http.StatusBadRequest && (e.Error.Code == "tool_use_failed" || strings.Contains(strings.ToLower(msg), "tool call")) {
