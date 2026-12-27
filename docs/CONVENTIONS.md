@@ -150,7 +150,7 @@ _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formu
 
 - `Kind`: `Query` lee, `Command` escribe y `Destructive` borra. De él salen el permiso que hace falta, si se puede repetir y si se pregunta antes. Lo que borra algo es `Destructive`, aunque se llame de otra forma.
 - `Tool` vacío: no se ofrece al asistente. Cada una le cuesta en todos los mensajes, y no caben más de 128 entre todas las apps: solo lo que alguien pediría hablando.
-- `Doc` es para el modelo; `Example`, para OpenAPI y para los tests, con todos los campos que se escriben.
+- `Doc` es para el modelo; `Example`, para OpenAPI y para los tests, con todos los campos que se escriben. El de una consulta que filtra tiene que encontrar lo que crea el del `*.create`: si uno apunta «Llamar al taller», el otro busca «taller», y si va por meses, los dos en el mismo.
 - Lo que crea o cambia una cosa la devuelve en un campo con el nombre de su entidad (`{"item": {…}}`). Para lo que no devuelve nada, `ops.Empty`.
 
 ### Dentro de `Handle`
@@ -173,7 +173,7 @@ _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formu
 
 ### Lo que se pregunta antes
 
-- Lo que borra y pide el asistente no se hace: la persona ve un botón con lo que dice `Ask` y lo hace ella. Lo mismo con un `Command` si la conversación ha leído algo de fuera (un correo, una página).
+- Lo que borra y pide el asistente no se hace: la persona ve un botón con lo que dice `Ask` y lo hace ella. Lo mismo con un `Command` si la conversación ha leído algo de fuera (un correo, una página) o si se ha contestado con un botón de los que escribe el modelo.
 - `Ask` saca el texto de lo guardado, nunca de lo que dice el modelo, y lleva **todo** lo que se va a escribir, con cada campo por su nombre: una nota que no sale en la pregunta es algo que nadie ha aceptado. Una línea de 600 letras; si no cabe, no se pregunta y se hace en la web.
 - `Ask.Rev` es el `rev` de la fila: si cambia entre la pregunta y el botón, no se hace.
 - En una app nueva, el botón de borrar no sale hasta que alguien lo permite a mano: la línea de `/interno/ops/confirmar` en `internalCalls` (`platform/app/internas.go`), la app en la lista del asistente y su `<APP>_URL`. Hasta entonces, lo que borra no se le ofrece.
@@ -183,7 +183,7 @@ _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formu
 - Lo que sale en `changes` se apunta con `ops.AddEntity(r, "item", load)`: `load` da lo que hay ahora de unos ids. No lleva nada que cambie sin que cambie su fila, como el nombre de una categoría o lo que depende del día.
 - Su tabla necesita `uid`, `rev` y **los dos disparadores**, `change_rev` y `change_log`: si faltan, sus cambios no se ven, y eso lo caza `TestContract`. Los números los pone la base y no el código, así que también cuentan lo que escribe una tarea y lo que escribe la versión anterior.
 - El SQL está en `cmd/nueva/_plantilla/migrations/001_plantilla.sql` y se copia en cada app: las migraciones no se tocan, y un arreglo de `note_change` será una por app. Si la app tiene una tabla de personas, como `owners` en Gastos, las cuatro tablas la referencian con `ON DELETE CASCADE` y el disparador solo apunta a quien sigue en ella (`apps/gastos/migrations/002_sync.sql`).
-- `reg.Purge`, una vez al día: las respuestas guardadas duran 30 días; las confirmaciones, uno; las lápidas, 90.
+- `reg.Purge`, una vez al día: las respuestas guardadas duran 30 días; las confirmaciones, uno; las lápidas, 90. **Borrar una fila no se adelanta a esos plazos**: lo que se contestó al crearla o cambiarla por la API sigue cifrado, y quien repita aquella petición con su clave lo vuelve a leer. Es lo que cuesta poder repetir. En Gastos, si se borra a la persona se va todo con ella.
 - Las escrituras de la API llevan `Idempotency-Key`: la misma con lo mismo contesta lo mismo, sin hacerlo otra vez. Las lecturas llevan `ETag`. De nada de esto se ocupa la app.
 
 ### Lo que cumple cualquiera
@@ -194,7 +194,15 @@ func TestContract(t *testing.T) {
 }
 ```
 
-Llama a todas las operaciones con su `Example` y mira lo de otra persona, los permisos, los cuerpos mal hechos, repetir, no pisar, las páginas, `changes`, las confirmaciones, lo que ve el modelo, la base caída y que nada quede en claro. No sabe si la app hace bien las cuentas: eso va aparte.
+Llama a todas las operaciones con su `Example` y mira:
+
+- lo de otra persona: ni por su id, ni en ninguna consulta, que tienen que contestar lo mismo antes y después de que ella escriba; y los permisos;
+- los cuerpos mal hechos, repetir, no pisar, las páginas y `changes`;
+- que lo que borra sea `Destructive`, lo que se pregunta y que no se haga si cambia el `rev` de la fila;
+- lo que ve el modelo, y que un fallo de la base no cuente por qué, dentro de `Handle` y fuera;
+- que los textos de los ejemplos no queden en claro en ninguna tabla.
+
+Solo sabe lo que enseñan los ejemplos: una rama a la que no llegan (un filtro, un borrado que depende de un campo), un número en claro o lo que la app escriba por su cuenta (una tarea, un aviso) llevan su test. Y si las cuentas están bien, también.
 
 ### Lo que no es una operación
 
