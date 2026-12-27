@@ -38,8 +38,11 @@ func TestNewApp(t *testing.T) {
 		t.Errorf("sin gofmt: %s %v", out, err)
 	}
 	run("", "go", "vet", "./apps/"+name, "./cmd/hs", "./platform/app")
+	run("", "go", "run", "./cmd/hs", "openapi", "-w", "api/openapi")
 	run("ok", "go", "test", "./apps/"+name, "./cmd/hs")
+	run("ok", "go", "test", "-run", "TestInternalCalls", "./platform/app")
 	if os.Getenv("TEST_DATABASE_URL") != "" { // sin base de datos no prueban nada
+		run("--- PASS: TestContract", "go", "test", "-v", "-run", "TestContract", "./apps/"+name)
 		run("--- PASS: TestWeb", "go", "test", "-v", "-run", "TestWeb", "./apps/"+name)
 		run("--- PASS: TestAppsWithPreviousSchema/"+name, "go", "test", "-v", "-run", "TestAppsWithPreviousSchema/^"+name+"$", "./platform/app")
 	}
@@ -65,7 +68,7 @@ func TestNewApp(t *testing.T) {
 func copyModule(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, d := range []string{"apps", "cmd", "internal", "platform", "deploy"} {
+	for _, d := range []string{"api", "apps", "cmd", "internal", "platform", "deploy"} {
 		if err := os.CopyFS(filepath.Join(dir, d), os.DirFS(filepath.Join(root, d))); err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +88,7 @@ func copyModule(t *testing.T) string {
 // Lo que no vale se dice antes de escribir nada.
 func TestRejects(t *testing.T) {
 	for _, c := range [][3]string{
-		{"Recetas", "Recetas", templateAccent}, {"../x", "X", templateAccent}, {"func", "X", templateAccent}, {"gateway", "X", templateAccent}, {"administracion", "X", templateAccent},
+		{"Recetas", "Recetas", templateAccent}, {"../x", "X", templateAccent}, {"func", "X", templateAccent}, {"gateway", "X", templateAccent}, {"api", "X", templateAccent}, {"administracion", "X", templateAccent},
 		{"pg_x", "X", templateAccent}, {"gastos", "Gastos", templateAccent}, {"recetas", `X"`, templateAccent}, {"recetas", "<b>", templateAccent},
 		{"recetas", "X", "azul"},
 	} {

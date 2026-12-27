@@ -22,9 +22,10 @@ var webFS embed.FS
 type web struct {
 	*httpx.Site
 	store *store
+	ops   *operations
 }
 
-func addWeb(env *app.Env, s *store) error {
+func addWeb(env *app.Env, s *store, o *operations) error {
 	site, err := httpx.New(env, ui.App{
 		Title:   "Plantilla",
 		Accent:  ui.Accent{Light: "#5b4b8a", Dark: "#c3b6f0"},
@@ -37,7 +38,7 @@ func addWeb(env *app.Env, s *store) error {
 	if err != nil {
 		return err
 	}
-	w := &web{site, s}
+	w := &web{site, s, o}
 	w.Get("/{$}", w.listPage)
 	w.Post("/nuevo", w.create)
 	w.Get("/apunte/{id}", w.itemPage)
@@ -71,7 +72,7 @@ func readItem(r *http.Request) itemData {
 
 func (w *web) create(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f := readItem(r)
-	if _, err := w.store.add(r.Context(), who.User, f); err != nil {
+	if _, err := w.ops.create.Do(r.Context(), who, createIn{Title: f.Title, Note: f.Note}); err != nil {
 		return w.renderList(rw, r, who, f, err)
 	}
 	return httpx.Back(rw, r, "/", "guardado")
@@ -99,6 +100,8 @@ func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, who app.Identi
 	return w.Render(rw, r, "apunte.html", &itemPageData{ui.Page{Title: it.Title, Error: bad}, it, *f})
 }
 
+// save no es una operación, porque solo se cambia desde aquí. Aun así sale en «changes»: lo
+// apunta la base, escriba quien escriba.
 func (w *web) save(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f, id := readItem(r), httpx.ID(r)
 	if err := w.store.update(r.Context(), who.User, id, f); err != nil {
@@ -108,7 +111,11 @@ func (w *web) save(rw http.ResponseWriter, r *http.Request, who app.Identity) er
 }
 
 func (w *web) remove(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	if err := w.store.delete(r.Context(), who.User, httpx.ID(r)); err != nil {
+	it, err := w.store.get(r.Context(), who.User, httpx.ID(r))
+	if err != nil {
+		return err
+	}
+	if _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: it.UID}); err != nil {
 		return err
 	}
 	return httpx.Back(rw, r, "/", "borrado")

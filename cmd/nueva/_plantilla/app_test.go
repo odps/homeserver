@@ -1,36 +1,46 @@
 package plantilla
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 	"homeserver/platform/hora"
+	"homeserver/platform/ops"
 )
 
 // Los datos de los tests son inventados: el repositorio es público.
 
-func newTestApp(t *testing.T) (env *app.Env, s *store, logs *apptest.Log) {
+func newTestApp(t *testing.T) (env *app.Env, s *store, o *operations, logs *apptest.Log) {
 	t.Helper()
 	env, logs = apptest.NewEnv(t, Spec())
 	c := apptest.NewClock(time.Date(2026, 11, 9, 12, 0, 0, 0, hora.Madrid))
 	s = &store{db: env.DB, box: env.Box, now: c.Now}
-	addTools(env, s)
-	if err := addWeb(env, s); err != nil {
+	o = newOps(env, s)
+	o.reg.Mount()
+	if err := addWeb(env, s, o); err != nil {
 		t.Fatal(err)
 	}
-	return env, s, logs
+	return env, s, o, logs
+}
+
+// TestContract es lo que cumple cualquier app con operaciones (platform/apptest).
+func TestContract(t *testing.T) {
+	apptest.Contract(t, func(t *testing.T) (*app.Env, *ops.Registry) { env, _, o, _ := newTestApp(t); return env, o.reg })
 }
 
 // TestSee enseña la app en un navegador con datos de ejemplo:
 //
 //	HS_VER=127.0.0.1:8899 go test ./apps/plantilla -run TestSee -timeout 0
 func TestSee(t *testing.T) {
-	env, s, _ := newTestApp(t)
+	env, s, _, _ := newTestApp(t)
 	for _, d := range []itemData{
 		{"Llamar al taller", ""},
 		{"Ideas para el viaje de ejemplo", "Mirar trenes, reservar pronto y llevar poco equipaje."},
@@ -44,7 +54,7 @@ func TestSee(t *testing.T) {
 }
 
 func TestWeb(t *testing.T) {
-	env, s, _ := newTestApp(t)
+	env, s, _, _ := newTestApp(t)
 	base := apptest.Serve(t, env)
 	get := func(user, path string) (int, string) {
 		t.Helper()
@@ -108,36 +118,33 @@ func TestWeb(t *testing.T) {
 	}
 }
 
+// Lo que TestContract no sabe: qué dice cada tool y qué se le pregunta a la persona.
 func TestTools(t *testing.T) {
-	env, _, _ := newTestApp(t)
-	ana, luis, nadie := apptest.Session(t, env.MCP, "ana"), apptest.Session(t, env.MCP, "luis"), apptest.Session(t, env.MCP, "")
-	var it itemOut
-	if e := apptest.Call(t, ana, "plantilla_apuntar", map[string]any{"titulo": "Uno"}, &it); e != "" || it.Titulo != "Uno" || it.ID == 0 {
-		t.Fatalf("apuntar: %+v %s", it, e)
+	env, s, _, _ := newTestApp(t)
+	ana := apptest.Session(t, env.MCP, "ana")
+	var out itemOut
+	if e := apptest.Call(t, ana, "plantilla_apuntar", map[string]any{"title": "Uno", "note": "nota secreta"}, &out); e != "" || out.Item.Title != "Uno" || out.Item.ID == "" {
+		t.Fatalf("apuntar: %+v %s", out, e)
 	}
-	if e := apptest.Call(t, ana, "plantilla_apuntar", map[string]any{"titulo": ""}, nil); !strings.Contains(e, "Falta el título") {
+	if e := apptest.Call(t, ana, "plantilla_apuntar", map[string]any{"title": " "}, nil); !strings.Contains(e, "Falta el título") {
 		t.Errorf("sin título: %q", e)
 	}
-	if e := apptest.Call(t, nadie, "plantilla_lista", nil, nil); !strings.Contains(e, "no está asociado") {
-		t.Errorf("sin persona: %q", e)
+	// Borrar no borra: pregunta, y lo que se pregunta no lo ve el modelo.
+	res, err := ana.CallTool(t.Context(), &mcp.CallToolParams{Name: "plantilla_borrar", Arguments: map[string]any{"id": out.Item.ID}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	var out listOut
-	if e := apptest.Call(t, luis, "plantilla_lista", nil, &out); e != "" || len(out.Apuntes) != 0 {
-		t.Errorf("luis ve lo de ana: %+v %s", out, e)
+	q, _ := json.Marshal(res.Meta[ops.MetaConfirm])
+	if !res.IsError || !strings.Contains(string(q), "«Uno» · nota «nota secreta»") {
+		t.Errorf("no pregunta: %s", q)
 	}
-	if e := apptest.Call(t, luis, "plantilla_borrar", map[string]any{"id": it.ID}, nil); e == "" {
-		t.Error("luis borra lo de ana")
-	}
-	if e := apptest.Call(t, ana, "plantilla_lista", nil, &out); e != "" || len(out.Apuntes) != 1 {
-		t.Errorf("lista: %+v %s", out, e)
-	}
-	if e := apptest.Call(t, ana, "plantilla_borrar", map[string]any{"id": it.ID}, nil); e != "" {
-		t.Error(e)
+	if items, _ := s.list(t.Context(), "ana"); len(items) != 1 {
+		t.Error("lo ha borrado sin preguntar")
 	}
 }
 
 // TestInternalErrors: un fallo no cuenta por qué, y el registro no lleva datos de nadie.
 func TestInternalErrors(t *testing.T) {
-	env, _, logs := newTestApp(t)
+	env, _, _, logs := newTestApp(t)
 	apptest.BrokenDatabase(t, env.DB, apptest.Serve(t, env)+"/", env.MCP, logs)
 }

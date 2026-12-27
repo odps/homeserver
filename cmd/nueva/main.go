@@ -1,5 +1,6 @@
 // Command nueva hace una app a partir de _plantilla y la apunta donde hace falta:
-// cmd/hs/apps.go, deploy/apps.json y la lista de apps que cifran (platform/app).
+// cmd/hs/apps.go, deploy/apps.json, la lista de apps que cifran (platform/app) y la de las
+// que tienen API (internal/gateway).
 //
 //	go run ./cmd/nueva recetas "Recetas"
 //	go run ./cmd/nueva -acento "#2b5c86,#8db8f2" recetas "Recetas"
@@ -45,12 +46,14 @@ func main() {
 	}
 	fmt.Printf(`Hecha: apps/%[1]s, en el puerto %[2]d.
 
+  go run ./cmd/hs openapi -w api/openapi                                   y cada vez que cambies una operación
   go test ./apps/%[1]s ./cmd/hs                                            con TEST_DATABASE_URL
   HS_VER=127.0.0.1:8899 go test ./apps/%[1]s -run TestSee -timeout 0       para verla
   go run ./platform/ui/iconos apps/%[1]s                                   al acabar su icon.svg
 
 Antes de publicarla, revisa sus tools en apps/asistente/politica.go: el asistente tiene
-que saber cuáles borran. Lo demás, en docs/CONVENTIONS.md.
+que saber cuáles borran. Desde el chat no se podrá borrar nada de ella hasta que alguien
+lo permita a mano. Lo demás, en docs/CONVENTIONS.md, «Operaciones».
 `, name, port)
 }
 
@@ -72,7 +75,7 @@ var (
 
 // notNames no pueden ser una app: son otra cosa en cmd/hs, en el móvil, en PostgreSQL o en
 // la dirección (reserved, en internal/gateway).
-var notNames = []string{templateName, "app", "apps", "main", "hs", "public", "static", "login", "logout", "panel", "administracion", "healthz", "gateway", "updater", "netwatch", "tailscale", "tailscaled", "tailscale_web", "current"}
+var notNames = []string{templateName, "app", "apps", "main", "hs", "api", "public", "static", "login", "logout", "panel", "administracion", "healthz", "gateway", "updater", "netwatch", "tailscale", "tailscaled", "tailscale_web", "current"}
 
 // create hace la app en el módulo de root y dice qué puerto le ha tocado. Lo prepara todo
 // antes de escribir nada: si algo no cuadra, el código se queda como estaba.
@@ -114,6 +117,9 @@ func create(root, name, title, accent string) (port int, err error) {
 	edit("deploy/apps.json", func(s string) (out string, err error) { out, port, err = addToDeploy(s, name, title); return })
 	edit("platform/app/clave_apps_test.go", func(s string) (string, error) {
 		return insert(s, "var sealedApps = map[string]map[string]string{\n", "\t\""+name+"\": {},\n")
+	})
+	edit("internal/gateway/api.go", func(s string) (string, error) {
+		return insert(s, "var conAPI = map[string]bool{\n", "\t\""+name+"\": true,\n")
 	})
 	if err != nil {
 		return 0, err
