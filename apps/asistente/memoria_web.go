@@ -203,7 +203,7 @@ func (w *webRecuerdos) cambia(rw http.ResponseWriter, r *http.Request, dueno str
 
 func (w *webRecuerdos) olvida(rw http.ResponseWriter, r *http.Request, dueno string) error {
 	// Si ya no estaba, está como se quería.
-	if err := w.a.store.olvida(r.Context(), dueno, strings.ToLower(r.PathValue("cual"))); err != nil && !errors.Is(err, errNoEsta) {
+	if err := w.a.olvida(r.Context(), dueno, strings.ToLower(r.PathValue("cual"))); err != nil && !errors.Is(err, errNoEsta) {
 		return err
 	}
 	return httpx.Back(rw, r, rutaRecuerdos, "olvidado")
@@ -212,7 +212,7 @@ func (w *webRecuerdos) olvida(rw http.ResponseWriter, r *http.Request, dueno str
 func (w *webRecuerdos) olvidaTodo(rw http.ResponseWriter, r *http.Request, dueno string) error {
 	now, err := w.a.store.ahora(r.Context())
 	if err == nil {
-		_, err = w.a.store.olvidaTodo(r.Context(), dueno, now)
+		_, err = w.a.olvidaTodo(r.Context(), dueno, now)
 	}
 	if err != nil {
 		return err

@@ -242,6 +242,7 @@ type Fallo struct {
 	Page
 	What, Text string
 	Again      bool // tiene sentido pedir otra vez la misma página
+	Cerrada    bool // es la portada de la app la que no se deja ver: volver a ella no lleva a nada
 }
 
 // Fallo pinta la página de un error.

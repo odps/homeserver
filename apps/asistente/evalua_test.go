@@ -927,6 +927,10 @@ func (g *evGuion) servidor(t testing.TB) *httptest.Server {
 				msg["content"] = g.pasos[n-1].Texto
 			}
 			g.pasos = nil
+		case hay["condiciones"] && len(g.pasos) > 0 && slices.ContainsFunc(g.pasos[0].Llamas, func(l evLlamaGuion) bool {
+			return evAppDe(l.H) != "" && evAppDe(l.H) != "lugares" && !strings.HasPrefix(l.H, "agenda_huecos")
+		}) && strings.Contains(string(raw), "Depende de condiciones:") && !strings.Contains(string(raw), "Se cumplen: haz todo"):
+			llama(evLlamaGuion{"condiciones", json.RawMessage(`{"condiciones":[{"que":"lo que ha pedido","dato":"mirado","se_cumple":true}]}`)})
 		case len(g.pasos) > 0 && len(g.pasos[0].Llamas) > 0:
 			// Lo que no se le ha ofrecido, lo abre antes, como tiene que hacer el de verdad.
 			var abrir []string

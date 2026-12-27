@@ -18,6 +18,14 @@ Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el 
 
 La página es solo de la cuenta unida (`APPS_USER`) con su sesión en el navegador (`Identity.Via`), nunca de un token. Lo que se escribe en ella no se copia a Telegram; al revés, sí se ve.
 
+### Lo que comprueba el código
+
+- **Condiciones** (`condiciones.go`). Si lo que pide depende de algo («si no llueve y estoy libre…»), no se escribe nada hasta que el modelo declara cada condición con la herramienta `condiciones`. Una cita que no cabe en los huecos que ha visto en la agenda frena también lo demás que quería escribir en la misma vuelta. Solo puede frenar, nunca dar permiso. Compara los días como los dice la agenda (`dayLabel`); un test en cada app fija el mismo ejemplo.
+- **«He apuntado»** sin haber escrito nada se devuelve al modelo una vez para que lo haga o lo diga.
+- **El filtro de contenido del proveedor** rechaza a veces frases normales. Se intenta una vez sin la conversación ni los recuerdos. Si es el mensaje, se dice y su texto no se guarda: la versión anterior lo volvería a mandar y se quedaría bloqueada.
+- **Una escritura que se corta** no se repite: se le dice a la persona que no se sabe si llegó a hacerse.
+- **Los datos de mentira de la evaluación** tienen que tener la misma forma que los de cada app.
+
 ## La evaluación
 
 Conversaciones inventadas contra apps falsas, con la hora que diga cada una. Las puntúa un programa: qué herramientas se han llamado y con qué (fechas, importes), qué dice la respuesta, si pregunta y qué queda recordado. Son 63, en `apps/asistente/testdata/evaluacion/`, un fichero por categoría: `tiempo`, `hilo`, `memoria`, `complejo`, `correcciones`, `ambiguedad`, `inyeccion` y `castellano`.

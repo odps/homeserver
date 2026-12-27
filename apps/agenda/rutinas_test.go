@@ -72,3 +72,11 @@ func TestRoutinesSlotsAndSettings(t *testing.T) {
 		t.Fatalf("ajustes: %+v %v", v, err)
 	}
 }
+
+// El asistente compara con esto los huecos (etiquetaDia, en apps/asistente/condiciones.go): si
+// cambia aquí, tiene que cambiar allí.
+func TestDayLabelIsWhatTheAssistantReads(t *testing.T) {
+	if got := dayLabel(time.Date(2026, 11, 6, 12, 0, 0, 0, madrid)); got != "vie 6 nov" {
+		t.Fatalf("%q", got)
+	}
+}

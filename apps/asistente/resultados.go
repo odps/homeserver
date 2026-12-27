@@ -76,13 +76,23 @@ func (s store) acabaResultado(ctx context.Context, id int64, r resultado) error 
 	return err
 }
 
-// resultados da los de una conversación desde el último /nuevo, del más nuevo al más viejo.
-// La versión anterior no los borra al empezar de nuevo: por eso se mira aquí.
+// resultados da los cuarenta últimos de una conversación desde el último /nuevo, del más nuevo
+// al más viejo.
 func (s store) resultados(ctx context.Context, chat int64, where string, args ...any) ([]resultado, error) {
+	return s.leeResultados(ctx, chat, where, "LIMIT 40", args...)
+}
+
+// resultadosDe da todos los de un turno: al reintentarlo, uno que faltara se haría otra vez.
+func (s store) resultadosDe(ctx context.Context, chat, turno int64) ([]resultado, error) {
+	return s.leeResultados(ctx, chat, `r.turn_id = $2`, "", turno)
+}
+
+// La versión anterior no los borra al empezar de nuevo: por eso se mira aquí.
+func (s store) leeResultados(ctx context.Context, chat int64, where, limite string, args ...any) ([]resultado, error) {
 	rows, err := s.db.Query(ctx, `SELECT r.id, r.turn_id, r.tool, r.writes, r.state, r.call_key, r.outside, coalesce(t.said_at, r.created_at), r.sealed
 		FROM tool_results r LEFT JOIN turns t ON t.id = r.turn_id LEFT JOIN chats c ON c.chat_id = r.chat_id
 		WHERE r.chat_id = $1 AND r.created_at > coalesce(c.reset_at, '-infinity') AND r.created_at > now() - interval '7 days' AND `+where+`
-		ORDER BY r.id DESC LIMIT 40`, append([]any{chat}, args...)...)
+		ORDER BY r.id DESC `+limite, append([]any{chat}, args...)...)
 	if err != nil {
 		return nil, err
 	}

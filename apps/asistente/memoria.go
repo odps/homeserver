@@ -210,19 +210,86 @@ func (s store) cambiaRecuerdo(ctx context.Context, tx pgx.Tx, dueno string, m re
 	return err
 }
 
-func (s store) olvida(ctx context.Context, dueno, id string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM memories WHERE owner = $1 AND id::text = $2`, dueno, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNoEsta
-	}
+// olvida borra uno, y lo que esperaba su botón para cambiarlo. pregunta es el código de la que
+// lo ha pedido, si ha sido con un botón: de esa se encarga quien la contesta.
+func (a *agent) olvida(ctx context.Context, dueno, id string, pregunta ...string) error {
+	_, err := a.borraRecuerdos(ctx, dueno, pregunta, func(m recuerdo) bool {
+		return m.ID == id || m.Estado == recuerdoPendiente && m.Sustituye == id
+	})
 	return err
 }
 
 // olvidaTodo borra lo apuntado hasta un momento: lo que se recuerde después de preguntar no
 // estaba en la pregunta. También lo que esperaba su botón.
-func (s store) olvidaTodo(ctx context.Context, dueno string, hasta time.Time) (int, error) {
-	tag, err := s.db.Exec(ctx, `DELETE FROM memories WHERE owner = $1 AND created_at <= $2`, dueno, hasta)
-	return int(tag.RowsAffected()), err
+func (a *agent) olvidaTodo(ctx context.Context, dueno string, hasta time.Time, pregunta ...string) (int, error) {
+	n, err := a.borraRecuerdos(ctx, dueno, pregunta, func(m recuerdo) bool { return !m.Creado.After(hasta) })
+	if errors.Is(err, errNoEsta) {
+		err = nil
+	}
+	return n, err
+}
+
+func (a *agent) borraRecuerdos(ctx context.Context, dueno string, salvo []string, cual func(recuerdo) bool) (n int, err error) {
+	err = a.store.enRecuerdos(ctx, dueno, func(tx pgx.Tx, hay []recuerdo) error {
+		quedan := map[string]bool{}
+		borra := []string{}
+		for _, m := range hay {
+			if quedan[m.ID] = !cual(m); !quedan[m.ID] {
+				borra = append(borra, m.ID)
+			}
+		}
+		n = len(borra)
+		if _, err := tx.Exec(ctx, `DELETE FROM memories WHERE owner = $1 AND id::text = ANY($2)`, dueno, borra); err != nil {
+			return err
+		}
+		return a.store.cierraPreguntas(ctx, tx, dueno, quedan, salvo)
+	})
+	if err != nil {
+		return 0, err
+	}
+	a.avisaPaginas(conversacion(a.cfg()))
+	if n == 0 {
+		return 0, errNoEsta
+	}
+	return n, nil
+}
+
+// cierraPreguntas da por caducadas las que hablan de un recuerdo que ya no está, y les quita
+// el texto: si no, lo olvidado seguiría ahí, y a la vista, hasta treinta días.
+func (s store) cierraPreguntas(ctx context.Context, tx pgx.Tx, dueno string, quedan map[string]bool, salvo []string) error {
+	rows, _ := tx.Query(ctx, `SELECT id::text, chat_id, coalesce(turn_id, 0), sealed FROM asks WHERE owner = $1 AND state = 'pendiente' ORDER BY created_at, id`, dueno)
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (q filaAsk, err error) {
+		var sealed []byte
+		if err := r.Scan(&q.ID, &q.Chat, &q.Turno, &sealed); err != nil {
+			return q, err
+		}
+		return q, s.box.OpenJSON(sealAsk, sealed, &q.askGuardada)
+	})
+	if err != nil {
+		return err
+	}
+	for _, q := range list {
+		id := q.Codigo
+		if que, _, ok := leeOlvido(id); ok {
+			id = que
+		}
+		// La de olvidarlo todo no lleva dentro ninguno.
+		if q.App != appPropia || id == todos || quedan[id] || slices.Contains(salvo, q.Codigo) {
+			continue
+		}
+		q.Texto, q.Fin = "", saidGone
+		sealed, err := s.box.SealJSON(sealAsk, q.askGuardada)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE asks SET state = 'caducada', sealed = $2, resolved_at = now() WHERE id = $1 AND state = 'pendiente'`, q.ID, sealed); err != nil {
+			return err
+		}
+		if _, err := s.publica(ctx, tx, q.Chat, dueno, q.Turno, evResuelta, evAsk{q.ID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- Qué se puede guardar ----
@@ -595,9 +662,11 @@ func (a *agent) preguntaRecuerdo(ctx context.Context, t *enTurno, m, antes recue
 	return toJSON(map[string]any{"pendiente": true, "aviso": faltaPulsar + q.Text}), nil
 }
 
+const loRecordare = "Lo recordaré: "
+
 // recordado es lo que dice el programa al guardar algo. El modelo no lo puede callar.
 func recordado(m recuerdo, antes string) aviso {
-	r := aviso{Texto: "He recordado: " + comillas(m.Texto), Botones: []opcion{{"Olvidar", botonOlvida + m.ID}}}
+	r := aviso{Texto: loRecordare + comillas(m.Texto), Botones: []opcion{{"Olvidar", botonOlvida + m.ID}}}
 	if antes != "" {
 		r.Texto = "He cambiado " + comillas(antes) + " por " + comillas(m.Texto)
 	}
@@ -788,7 +857,7 @@ func (a *agent) confirmaOlvido(ctx context.Context, dueno, id string, cuando tim
 		return reply, saidGone, nil
 	}
 	if id == todos {
-		_, err = a.store.olvidaTodo(ctx, dueno, cuando.Add(time.Second)) // el código no lleva fracciones
+		_, err = a.olvidaTodo(ctx, dueno, cuando.Add(time.Second), codigoOlvido(id, cuando)) // el código no lleva fracciones
 	} else {
 		var m recuerdo
 		var ok bool
@@ -799,7 +868,7 @@ func (a *agent) confirmaOlvido(ctx context.Context, dueno, id string, cuando tim
 		case err == nil && m.Cambiado.After(cuando.Add(time.Second)):
 			return reply, saidChanged, nil
 		case err == nil:
-			err = a.store.olvida(ctx, dueno, id)
+			err = a.olvida(ctx, dueno, id, codigoOlvido(id, cuando))
 		}
 	}
 	if err != nil && !errors.Is(err, errNoEsta) {
@@ -807,7 +876,7 @@ func (a *agent) confirmaOlvido(ctx context.Context, dueno, id string, cuando tim
 		return ops.ConfirmReply{}, "", errRetry
 	}
 	reply.Done = true
-	return reply, "Hecho.", nil
+	return reply, "Hecho. " + quedaHilo, nil
 }
 
 // ---- /memoria y los botones de sus avisos ----
@@ -843,7 +912,7 @@ func (a *agent) ordenMemoria(ctx context.Context, c config, arg string) aviso {
 		if !ok {
 			return aviso{Texto: "No hay ningún recuerdo con ese número. Con /memoria los ves todos."}
 		}
-		if err := a.store.olvida(ctx, c.AppsUser, m.ID); err != nil && !errors.Is(err, errNoEsta) {
+		if err := a.olvida(ctx, c.AppsUser, m.ID); err != nil && !errors.Is(err, errNoEsta) {
 			a.log.Error("olvidar", "err", err)
 			return aviso{Texto: "No he podido olvidarlo. Prueba otra vez."}
 		}
@@ -891,7 +960,7 @@ func (a *agent) accionMemoria(ctx context.Context, c config, dato string) (r avi
 		return aviso{Texto: "No he podido olvidarlo. Prueba otra vez."}, true
 	}
 	if id, uno := strings.CutPrefix(dato, botonOlvida); uno {
-		if err := a.store.olvida(ctx, c.AppsUser, id); err != nil && !errors.Is(err, errNoEsta) {
+		if err := a.olvida(ctx, c.AppsUser, id); err != nil && !errors.Is(err, errNoEsta) {
 			return falla(err)
 		}
 		return aviso{Texto: "Olvidado."}, true // sin repetir el qué: no queda copia
@@ -909,7 +978,7 @@ func (a *agent) accionMemoria(ctx context.Context, c config, dato string) (r avi
 		if cuando.After(now) || now.After(cuando.Add(duraPregunta)) {
 			return aviso{Texto: saidGone}, true
 		}
-		n, err := a.store.olvidaTodo(ctx, c.AppsUser, cuando)
+		n, err := a.olvidaTodo(ctx, c.AppsUser, cuando)
 		if err != nil {
 			return falla(err)
 		}

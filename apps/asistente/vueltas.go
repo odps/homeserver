@@ -133,18 +133,23 @@ func (a *agent) resuelve(ctx context.Context, c config, t turno, d destino) {
 		return
 	}
 	text, opts := splitButtons(reply)
-	r := respuesta{Texto: a.webLinks(c, v.p.reveal(ctx, text)), Preguntas: v.st.asked, Avisos: avisos}
+	r := respuesta{Texto: a.webLinks(c, v.p.revealAnswer(ctx, text)), Preguntas: v.st.asked, Avisos: avisos}
 	f.Texto = v.p.hideText(ctx, text) // lo que haya leído en una foto viene en claro
 	for _, o := range opts {
 		o = v.p.hideText(ctx, o)
 		f.Opciones = append(f.Opciones, opcion{o, o}) // al pulsarlo vuelve la etiqueta, no el dato
 		r.Opciones = append(r.Opciones, opcion{v.p.reveal(ctx, o), o})
 	}
-	if err := a.acabaTurno(ctx, t, f, v.st.asked); err != nil {
-		a.log.Error("guardar la respuesta", "err", app.Cause(err))
-	}
+	err = a.acabaTurno(ctx, t, f, v.st.asked)
 	if err := d.contesta(ctx, t, r); err != nil {
 		a.log.Warn("enviar", "err", err)
+	}
+	if err != nil { // a Telegram ya ha llegado; la web solo tiene lo guardado
+		a.log.Warn("guardar la respuesta: se insiste", "err", app.Cause(err))
+		if err = a.cierraTurno(ctx, t, f, v.st.asked); err != nil {
+			a.log.Error("guardar la respuesta", "err", app.Cause(err))
+			return
+		}
 	}
 	a.resume(ctx, c, t.Chat)
 }
@@ -159,7 +164,7 @@ func (a *agent) fallaTurno(ctx context.Context, c config, t turno, d destino, v 
 	switch {
 	case errors.Is(err, errParado):
 		f.Codigo, f.Texto = codCancelado, textoDeCodigo(codCancelado)
-	case errors.Is(err, errFiltro):
+	case errors.Is(err, errFiltro) && v.filtrado:
 		f.Codigo = codFiltro
 	case errors.As(err, &tope):
 		f.Codigo = codPresupuesto
@@ -188,8 +193,14 @@ func (a *agent) fallaTurno(ctx context.Context, c config, t turno, d destino, v 
 		}
 	}
 	f.Hecho = a.yaHecho(ctx, t.ID)
+	f.Texto += a.dudoso(ctx, t.ID)
 	if err := a.acabaTurno(ctx, t, f, nil); err != nil {
-		a.log.Error("guardar un fallo", "err", app.Cause(err))
+		a.log.Warn("guardar un fallo: se insiste", "err", app.Cause(err))
+		defer func() { // después de decirlo en Telegram
+			if err := a.cierraTurno(ctx, t, f, nil); err != nil {
+				a.log.Error("guardar un fallo", "err", app.Cause(err))
+			}
+		}()
 	}
 	said := f.Texto
 	if len(f.Hecho) > 0 {
@@ -220,6 +231,7 @@ type vueltas struct {
 	guia     int
 	esfuerzo string
 	enModelo bool          // el fallo es del modelo, no nuestro
+	filtrado bool          // lo que no pasa el filtro es el mensaje, no lo de alrededor
 	suelto   []chatMessage // lo mismo sin la conversación, por si es ella la que no pasa el filtro
 
 	usadas  []string // para la marca del historial
@@ -230,6 +242,8 @@ type vueltas struct {
 	previas []resultado // de un intento anterior de este mismo turno
 	avisada map[string]bool
 	partes  bool // ya ha dado cuenta de las partes
+	encargo bool // tiene varias: hay que pedírselo
+	cond    condiciones
 	g       gasto
 }
 
@@ -237,13 +251,13 @@ type vueltas struct {
 func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	a, c, t := v.a, v.c, v.t
 	if c.BaseURL == "" || c.APIKey == "" {
-		return "", said("falta configurar el modelo en el panel")
+		return "", said("falta configurar el modelo en Administración, Asistente")
 	}
 	if err := a.overBudget(ctx, c); err != nil {
 		return "", err
 	}
 	if v.l = a.llm(c); v.l.model == "" {
-		return "", said("no hay modelo elegido: revisa el panel")
+		return "", said("falta elegir el modelo en Administración, Asistente")
 	}
 	a.mu.Lock()
 	tools := a.tools
@@ -255,17 +269,17 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 
 	x := paraMontar{c: c, t: t, ahora: a.ahora()}
 	var err error
-	if x.resumen, err = a.store.resumen(ctx, t.Chat); err != nil {
+	if x.resumen, err = a.resumenDe(ctx, t.Chat); err != nil {
 		return "", err
 	}
 	if x.hilo, err = a.store.hilo(ctx, t, x.resumen); err != nil {
 		return "", err
 	}
-	if x.result, err = a.store.resultados(ctx, t.Chat, `r.turn_id <> $2 AND r.state = 'hecha'`, t.ID); err != nil {
+	if x.result, err = a.store.resultados(ctx, t.Chat, `r.turn_id <> $2 AND (r.state = 'hecha' OR r.state = 'empezada' AND r.writes)`, t.ID); err != nil {
 		return "", err
 	}
 	if t.Intento > 1 {
-		if v.previas, err = a.store.resultados(ctx, t.Chat, `r.turn_id = $2`, t.ID); err != nil {
+		if v.previas, err = a.store.resultadosDe(ctx, t.Chat, t.ID); err != nil {
 			return "", err
 		}
 		slices.Reverse(v.previas)
@@ -285,7 +299,11 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	if len(t.Partes) > 0 { // primero hay que ver qué es
 		v.esfuerzo = esfuerzoPoco
 	}
-	x.encargo = v.esfuerzo == esfuerzoMedio
+	v.encargo = v.esfuerzo == esfuerzoMedio
+	if v.cond.hay = t.Etiqueta == "" && pideCondicion(t.Texto); v.cond.hay && len(t.Partes) == 0 {
+		v.esfuerzo = esfuerzoMedio
+	}
+	x.encargo, x.condicion = v.encargo, v.cond.hay
 
 	// Lo que cuenta para lo que se le deja hacer (politica.go).
 	if t.Etiqueta != buttonLabel { // el texto de un botón lo escribió el modelo
@@ -293,6 +311,15 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	}
 	v.st.byButton = t.Etiqueta == buttonLabel
 	v.st.tainted = v.st.byButton
+	if v.st.byButton {
+		ajeno, err := a.store.botonAjeno(ctx, t)
+		if err != nil {
+			return "", err
+		}
+		if ajeno { // lo puso una respuesta con algo de fuera, aunque ya no esté a la vista
+			v.st.readOutside()
+		}
+	}
 	if len(t.Partes) > 0 || reFileLabel().MatchString(t.Etiqueta) {
 		v.st.readOutside() // una foto, un PDF y lo reenviado también son de otro
 	}
@@ -305,9 +332,10 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	}
 	a.foundBefore(t.Chat, v.st)
 	v.msgs, v.guia = pr.msgs, pr.guia
-	if len(x.hilo)+len(x.result) > 0 || x.resumen.Texto != "" {
-		x.hilo, x.result, x.resumen = nil, nil, resumenHilo{}
-		v.suelto = montaPrompt(x, v.sel).msgs
+	if len(x.hilo)+len(x.result) > 0 || x.resumen.Texto != "" || x.memoria != "" {
+		pending := sinCerrar(x.hilo, x.result)
+		x.hilo, x.result, x.resumen, x.memoria = nil, nil, resumenHilo{}, ""
+		v.suelto = append(montaPrompt(x, v.sel).msgs, chatMessage{Role: "system", Content: "La conversación de antes y lo que recuerdas no se te pueden enseñar esta vez. Si el mensaje se refiere a ello, dilo y pide que te lo repita." + pending})
 	}
 	v.ofrece()
 	if !v.sel.todas {
@@ -395,9 +423,9 @@ func (v *vueltas) corre(ctx context.Context) (string, error) {
 			if round == 0 && v.suelto != nil {
 				v.a.log.Warn("el filtro del proveedor no deja pasar la conversación")
 				v.msgs, v.suelto = v.suelto, nil
-				v.system("La conversación de antes no se te puede enseñar esta vez. Si el mensaje se refiere a ella, dilo y pide que te lo repita.")
 				continue
 			}
+			v.filtrado = round == 0
 			if round > 0 && !leido && v.tapaLeido() {
 				v.a.log.Warn("el filtro del proveedor no deja pasar lo que se ha leído")
 				leido = true
@@ -440,6 +468,27 @@ func (v *vueltas) corre(ctx context.Context) (string, error) {
 	return "", errPasos
 }
 
+// sinCerrar dice, solo con nombres de herramientas, lo que quedó hecho o a medias en mensajes
+// que no se llegaron a contestar: sin saberlo, lo haría otra vez.
+func sinCerrar(hilo []mensaje, rs []resultado) string {
+	answered := map[int64]bool{}
+	for _, m := range hilo {
+		if m.Role == "assistant" {
+			answered[m.Turno] = true
+		}
+	}
+	var names []string
+	for _, r := range rs {
+		if r.Escribe && !answered[r.Turno] && !slices.Contains(names, r.Tool) {
+			names = append(names, r.Tool)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " En un mensaje anterior que no se llegó a contestar ya se usó, o pudo usarse: " + strings.Join(names, ", ") + ". Si te pide lo mismo, compruébalo antes de repetirlo."
+}
+
 // tapaLeido quita lo que han contestado las herramientas en la última vuelta, menos si alguna
 // ha escrito: eso el modelo tiene que saberlo. false, si no hay nada que quitar.
 func (v *vueltas) tapaLeido() bool {
@@ -475,7 +524,7 @@ func (v *vueltas) repasa(out string) (motivo, text string) {
 		return "solo ha consultado", "En este mensaje solo has consultado: no has apuntado, añadido, cambiado ni quitado nada, y tu respuesta dice que sí. Si te lo ha pedido, llama ahora a la herramienta. Si cuentas algo que ya estaba hecho de antes, dilo así."
 	case len(v.fallos) > 0 && !reNiega().MatchString(out):
 		return "calla un fallo", "No ha salido bien: " + strings.Join(v.fallos, ", ") + ". Tu respuesta no lo dice. Dilo con claridad, sin darlo por hecho; si puedes arreglarlo, hazlo antes."
-	case v.esfuerzo == esfuerzoMedio && !v.partes && v.byName[toolPartes].run != nil && (v.hechas > 0 || !strings.Contains(out, "?")):
+	case v.encargo && !v.partes && v.byName[toolPartes].run != nil && (v.hechas > 0 || !strings.Contains(out, "?")):
 		return "sin partes", "Antes de contestar, llama a partes con cada parte de lo que ha pedido y cómo ha quedado; si falta alguna, hazla."
 	}
 	return "", ""
@@ -559,6 +608,8 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 		}
 		wg.Wait()
 	}
+	frenada := false
+	v.cond.miraHoras(calls)
 	for i, call := range calls {
 		name, args := call.Function.Name, call.Function.Arguments
 		if err := ctx.Err(); err != nil {
@@ -577,6 +628,15 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 				}
 				fail(call, why)
 				continue
+			}
+			if v.byName[name].app != "" && !soloLee[name] {
+				if why := v.cond.frena(name, args); why != "" {
+					v.a.log.Info("escritura frenada", "nombre", name)
+					frenada = true
+					v.apuntaFallo(name)
+					fail(call, why)
+					continue
+				}
 			}
 			if delBucle[name] && v.byName[name].run != nil {
 				answer(call, v.propia(ctx, name, args))
@@ -601,7 +661,7 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 			v.guarda(ctx, call, h.out)
 		}
 		if h.got != nil {
-			v.st.asked = append(v.st.asked, ask{cmp.Or(t.app, appPropia), name + args, v.st.byButton, *h.got})
+			v.st.asked = append(v.st.asked, ask{cmp.Or(t.app, appPropia), name + args, v.st.byButton, t.app == "" && !v.st.tainted && !v.leido, *h.got})
 		}
 		out := cutMarked(h.out, maxToolResult)
 		v.st.done(t, name, out)
@@ -612,7 +672,13 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 			v.hechas++
 			v.leido = v.leido || !strings.HasPrefix(name, "memoria_")
 		}
+		if name == "agenda_huecos" && h.err == nil {
+			v.cond.apuntaHuecos(args, h.out, v.t.Dicho)
+		}
 		answer(call, out)
+	}
+	if frenada && v.cond.estado == condFalla {
+		v.cond.avisado = true
 	}
 	v.st.nextRound()
 	return nil
@@ -746,7 +812,7 @@ const (
 )
 
 // delBucle son las herramientas que cambian o miran el turno: no corren como las demás.
-var delBucle = map[string]bool{toolApps: true, toolResultados: true, toolPartes: true}
+var delBucle = map[string]bool{toolApps: true, toolResultados: true, toolPartes: true, toolCondiciones: true}
 
 // hiloTools son las herramientas propias de la conversación.
 func (a *agent) hiloTools() []tool {
@@ -756,8 +822,11 @@ func (a *agent) hiloTools() []tool {
 	list := func(desc string, items any) map[string]any {
 		return map[string]any{"type": "array", "description": desc, "items": items}
 	}
+	cond := condicionesTool()
+	cond.run = inside
 	return []tool{
 		a.fechasTool(),
+		cond,
 		newTool(toolApps, "Abre las herramientas de una o varias apps del catálogo cuando te falten. Después, úsalas.",
 			object([]string{"apps"}, map[string]map[string]any{"apps": list("Los nombres, como salen en el catálogo.", map[string]any{"type": "string"})}), inside),
 		newTool(toolResultados, "Da entero un resultado guardado de una consulta anterior, por su número (los del PRESENTE o los del hilo). Puede haber cambiado desde entonces.",
@@ -785,6 +854,8 @@ func (v *vueltas) propia(ctx context.Context, name, args string) string {
 		return v.abreApps(args)
 	case toolResultados:
 		return v.verResultado(ctx, args)
+	case toolCondiciones:
+		return v.cond.comprueba(args)
 	}
 	return v.cuentaPartes(args)
 }

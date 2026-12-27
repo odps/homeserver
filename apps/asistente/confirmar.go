@@ -45,6 +45,7 @@ const maxAsks = 5
 type ask struct {
 	app, call string // call: la llamada que lo pidió
 	byButton  bool   // no se ha leído nada de fuera: solo se ha contestado con un botón
+	deSuyo    bool   // ni una cosa ni otra: es un recuerdo que no lo ha dicho con esas palabras
 	ops.ConfirmMeta
 }
 
@@ -211,6 +212,7 @@ func askMark(outside bool, tool string) string {
 const (
 	whyOutside = "Lo pregunto porque en esta conversación he leído algo de fuera."
 	whyButton  = "Lo pregunto porque has contestado con un botón, y lo que pone en los botones lo escribo yo."
+	whyOwn     = "Lo pregunto porque no lo has dicho con esas palabras."
 )
 
 // why es el motivo que se le da a la persona; vacío si se borra, que siempre se pregunta.
@@ -220,6 +222,8 @@ func (q ask) why() string {
 		return ""
 	case q.byButton:
 		return whyButton
+	case q.deSuyo:
+		return whyOwn
 	}
 	return whyOutside
 }
@@ -546,6 +550,9 @@ func (a *agent) retiraAsk(ctx context.Context, chat int64, q ask) error {
 	}
 	f := list[0]
 	f.Fin = f.Texto + " — " + saidNotDone
+	if f.App == appPropia { // como en resuelveAsk: de un recuerdo no queda copia
+		f.Texto, f.Fin = "", saidNotDone
+	}
 	sealed, err := a.store.box.SealJSON(sealAsk, f.askGuardada)
 	if err != nil {
 		return err

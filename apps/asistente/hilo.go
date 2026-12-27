@@ -38,6 +38,7 @@ type mensaje struct {
 	Dicho            time.Time
 	Fuera            bool
 	Viejo            bool // lo escribió la versión anterior
+	Cubierto         bool // por el resumen: solo para marcaFuera
 	Estado           estadoTurno
 }
 
@@ -51,6 +52,30 @@ type resumenHilo struct {
 // del más antiguo al más reciente, hasta el turno t (sin él). Por número de mensaje no vale:
 // con dos en la cola, la respuesta al primero va detrás del segundo.
 func (s store) hilo(ctx context.Context, t turno, r resumenHilo) ([]mensaje, error) {
+	list, err := s.leeHilo(ctx, t, r, false)
+	// Para saber si es de fuera lo de la versión anterior, o un botón, hace falta lo que había
+	// antes, aunque lo cubra el resumen.
+	if err == nil && r.Hasta > 0 && slices.ContainsFunc(list, func(m mensaje) bool {
+		return m.Viejo || m.Role == "user" && strings.HasPrefix(m.Texto, buttonLabel)
+	}) {
+		list, err = s.leeHilo(ctx, t, r, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == maxHilo { // hay más, sin leer
+		for i := range list[:16] {
+			list[i].Fuera = list[i].Fuera || list[i].Viejo && list[i].Role == "assistant"
+		}
+	}
+	marcaFuera(list)
+	return slices.DeleteFunc(list, func(m mensaje) bool { return m.Cubierto }), nil
+}
+
+const maxHilo = 400 // mensajes
+
+// leeHilo lee los mensajes; todo, también los que cubre el resumen.
+func (s store) leeHilo(ctx context.Context, t turno, r resumenHilo, todo bool) ([]mensaje, error) {
 	rows, err := s.db.Query(ctx, `WITH h AS (
 			SELECT m.id, coalesce(m.turn_id, 0) AS turno, m.role, m.sealed, coalesce(m.said_at, m.created_at) AS dicho, m.outside,
 				m.turn_id IS NULL AND m.said_at IS NULL AS viejo, coalesce(t.state, '') AS estado, t.finished_at,
@@ -58,28 +83,27 @@ func (s store) hilo(ctx context.Context, t turno, r resumenHilo) ([]mensaje, err
 				CASE WHEN m.turn_id IS NULL THEN m.id ELSE min(m.id) OVER (PARTITION BY m.turn_id) END AS orden
 			FROM messages m LEFT JOIN turns t ON t.id = m.turn_id LEFT JOIN chats c ON c.chat_id = m.chat_id
 			WHERE m.chat_id = $1 AND m.created_at > coalesce(c.reset_at, '-infinity'))
-		SELECT id, turno, orden, role, sealed, dicho, outside, viejo, estado, filtrado FROM h
-		WHERE ($2 = 0 OR turno <> $2) AND (orden > $3 OR finished_at > $4)
+		SELECT id, turno, orden, role, sealed, dicho, outside, viejo, estado, filtrado, (orden > $3 OR finished_at > $4) IS NOT TRUE FROM h
+		WHERE ($2 = 0 OR turno <> $2) AND ($5 OR orden > $3 OR finished_at > $4)
 			AND ($2 = 0 OR turno = 0 OR estado = 'hecho' OR orden < coalesce((SELECT min(id) FROM messages WHERE turn_id = $2), 9223372036854775807))
-		ORDER BY orden DESC, id DESC LIMIT 400`, t.Chat, t.ID, r.Hasta, r.vale())
+		ORDER BY orden DESC, id DESC LIMIT $6`, t.Chat, t.ID, r.Hasta, r.vale(), todo, maxHilo)
 	if err != nil {
 		return nil, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m mensaje, err error) {
 		var sealed []byte
 		var filtrado bool
-		if err := row.Scan(&m.ID, &m.Turno, &m.Orden, &m.Role, &sealed, &m.Dicho, &m.Fuera, &m.Viejo, &m.Estado, &filtrado); err != nil {
+		if err := row.Scan(&m.ID, &m.Turno, &m.Orden, &m.Role, &sealed, &m.Dicho, &m.Fuera, &m.Viejo, &m.Estado, &filtrado, &m.Cubierto); err != nil {
 			return m, err
 		}
 		if filtrado { // si se le mandara otra vez, bloquearía también lo que venga detrás
-			m.Texto = "(un mensaje que el filtro del proveedor no dejó pasar)"
+			m.Texto = textoFiltrado
 			return m, nil
 		}
 		m.Texto, err = s.box.OpenString(sealTurn, sealed)
 		return m, err
 	})
 	slices.Reverse(list)
-	marcaFuera(list)
 	return list, err
 }
 
@@ -93,7 +117,8 @@ func (r resumenHilo) vale() time.Time {
 
 // marcaFuera completa la marca de lo contestado con algo de fuera. La versión anterior solo
 // apuntaba las herramientas de cada respuesta: lo que contestara después, con ese texto aún a
-// la vista, no lo dice. Miraba dieciséis mensajes atrás.
+// la vista, no lo dice. Miraba dieciséis mensajes atrás. Y el texto de un botón es de quien fuera
+// la respuesta que lo puso, se pulse cuando se pulse.
 func marcaFuera(list []mensaje) {
 	for i := range list {
 		m := &list[i]
@@ -101,7 +126,36 @@ func marcaFuera(list []mensaje) {
 		if m.Viejo && m.Role == "assistant" && !m.Fuera {
 			m.Fuera = slices.ContainsFunc(list[max(0, i-16):i], func(o mensaje) bool { return o.Fuera })
 		}
+		if etiqueta, texto := separaEtiqueta(m.Texto); m.Role == "user" && etiqueta == buttonLabel {
+			m.Fuera = !botonDeFiar(list[:i], texto)
+		}
 	}
+}
+
+// botonDeFiar dice si el texto de un botón es del programa o de una respuesta sin nada de fuera.
+// Si no se encuentra cuál lo puso, no lo es. En Telegram solo se sabe el texto, y puede llegar
+// recortado y sin las pistas de las etiquetas (sendButtons).
+func botonDeFiar(antes []mensaje, texto string) bool {
+	switch texto {
+	case "":
+		return false
+	case "Confirmar", "No", "(no ha llegado)": // confirmar.go
+		return true
+	}
+	sinPista := func(s string) string { return reLabel().ReplaceAllString(s, "«$1$2»") }
+	return slices.ContainsFunc(antes, func(m mensaje) bool {
+		if m.Role != "assistant" || m.Fuera {
+			return false
+		}
+		_, ops := separaRespuesta(m.Texto)
+		return slices.ContainsFunc(ops, func(o string) bool { return strings.HasPrefix(sinPista(o), sinPista(texto)) })
+	})
+}
+
+// botonAjeno dice si el turno t, que viene de un botón, lleva texto de fuera.
+func (s store) botonAjeno(ctx context.Context, t turno) (bool, error) {
+	list, err := s.hilo(ctx, t, resumenHilo{})
+	return !botonDeFiar(list, t.Oculto), err
 }
 
 // resumen da el de la conversación. Uno de antes del último /nuevo no vale: la versión
@@ -177,14 +231,18 @@ func deAntes(m mensaje, dudoso bool, nums map[int64][]string) string {
 	}
 	etiqueta, texto := separaEtiqueta(m.Texto)
 	switch {
+	case etiqueta == "" && m.Fuera: // un nombre de fichero que rompe su etiqueta
+		return "(mandó un fichero)"
 	case etiqueta == "":
 		return m.Texto
-	case etiqueta == buttonLabel && dudoso:
+	case etiqueta == buttonLabel && (dudoso || m.Fuera):
 		return "(pulsó un botón)"
 	case etiqueta == buttonLabel:
 		return m.Texto
 	case etiqueta == etiquetaReenviado:
 		return "(reenvió un mensaje de otra persona)"
+	case m.Viejo: // no miraba si era reenviado: el pie puede ser de otro
+		return "(mandó una foto o un PDF)"
 	case strings.HasPrefix(etiqueta, "[PDF"):
 		return "[PDF] " + texto
 	}
@@ -204,15 +262,16 @@ type prompt struct {
 
 // paraMontar es lo que hace falta para montar un turno.
 type paraMontar struct {
-	c       config
-	t       turno
-	ahora   time.Time
-	resumen resumenHilo
-	hilo    []mensaje
-	result  []resultado // de la conversación, sin los de este turno
-	hecho   []resultado // de este turno, si se reintenta
-	memoria string
-	encargo bool // tiene varias partes
+	c         config
+	t         turno
+	ahora     time.Time
+	resumen   resumenHilo
+	hilo      []mensaje
+	result    []resultado // de la conversación, sin los de este turno
+	hecho     []resultado // de este turno, si se reintenta
+	memoria   string
+	encargo   bool // tiene varias partes
+	condicion bool // y depende de algo (condiciones.go)
 }
 
 // montaPrompt junta lo que se le manda al modelo. Lo que cambia va al final.
@@ -223,8 +282,11 @@ func montaPrompt(x paraMontar, sel *seleccion) prompt {
 		ref = x.ahora
 	}
 	start := inicioCharla(x.hilo, ref)
-	nums, wrote := map[int64][]string{}, map[int64][]string{}
+	nums, wrote, unsure := map[int64][]string{}, map[int64][]string{}, map[int64][]string{}
 	for _, r := range x.result {
+		if r.Escribe && r.Estado == resEmpezada && !slices.Contains(unsure[r.Turno], r.Tool) {
+			unsure[r.Turno] = append(unsure[r.Turno], r.Tool)
+		}
 		if r.Escribe && r.Estado == resHecha && !slices.Contains(wrote[r.Turno], r.Tool) {
 			wrote[r.Turno] = append(wrote[r.Turno], r.Tool)
 		}
@@ -256,6 +318,9 @@ func montaPrompt(x paraMontar, sel *seleccion) prompt {
 				s += "\n(no se llegó a contestar"
 				if done := wrote[m.Turno]; len(done) > 0 {
 					s += "; ya se había hecho: " + strings.Join(done, ", ")
+				}
+				if maybe := unsure[m.Turno]; len(maybe) > 0 {
+					s += "; no se sabe si se hizo: " + strings.Join(maybe, ", ")
 				}
 				s += ")"
 			}
@@ -340,9 +405,12 @@ func montaPrompt(x paraMontar, sel *seleccion) prompt {
 	if x.encargo {
 		b.WriteString("\nEs un encargo con varias partes o condiciones: comprueba primero las condiciones, haz lo que toque y, antes de contestar, llama a partes con cada una.")
 	}
+	if x.condicion {
+		b.WriteString(notaCondiciones)
+	}
 	system(b.String())
 	text := x.t.Oculto
-	if x.t.Etiqueta == etiquetaReenviado {
+	if x.t.Etiqueta == etiquetaReenviado || x.t.Etiqueta == etiquetaFicheroReenviado {
 		text = etiquetaReenviado + " " + text // lo ha escrito otro: que no lo tome por suyo
 	}
 	if len(x.t.Partes) > 0 {
@@ -360,7 +428,7 @@ func paraHoy(list []mensaje, dicho time.Time) string {
 	var out []string
 	for i := len(list) - 1; i >= 0 && len(out) < 3; i-- {
 		m := list[i]
-		if etiqueta, _ := separaEtiqueta(m.Texto); m.Role != "user" || etiqueta != "" || !medianoche(m.Dicho.In(madrid)).Before(today) {
+		if etiqueta, _ := separaEtiqueta(m.Texto); m.Role != "user" || etiqueta != "" || m.Fuera || !medianoche(m.Dicho.In(madrid)).Before(today) {
 			continue
 		}
 		if slices.ContainsFunc(fechasEn(m.Texto, m.Dicho), func(f fecha) bool {

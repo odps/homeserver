@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"homeserver/platform/textx"
 )
 
 // Lo que sale del servidor no lleva datos personales. El modelo mezcla textos
@@ -83,6 +85,48 @@ func (a *agent) llama(ctx context.Context, tools map[string]tool, call toolCall,
 	p.uuids = t.op.ID != ""
 	defer func() { p.uuids = false }()
 	return p.hideJSON(ctx, out), err
+}
+
+var (
+	// reEnSitio es que lo escrito desde el último espacio ya es una dirección, también sin
+	// https: Telegram las convierte en enlaces igual.
+	reEnSitio = lazyRe(`://|[\p{L}\d-]\.\p{L}[\p{L}\d-]+(?::\d+)?[/?#]`)
+	// reSitioDetras es que lo que sigue lo haría parte del nombre de un sitio.
+	reSitioDetras = lazyRe(`(?i)^[\p{L}\d_-]*\.[\p{L}\d_-]+\.\p{L}{2,}`)
+	sinMarkdown   = strings.NewReplacer("*", "", "_", "", "`", "")
+)
+
+// revealAnswer es reveal para lo que ha escrito el modelo y va a ver la persona. Dentro de una
+// dirección la etiqueta se queda: puede haberla copiado de un correo o de una página, y al
+// abrirla el dato se iría a ese sitio. Una etiqueta que es ella sola el enlace sí se pone.
+func (p *pseudonyms) revealAnswer(ctx context.Context, s string) string {
+	// Lo que no se ve, fuera antes de mirar: al quitarlo después, lo de los lados se juntaría.
+	s = sinMarcas.Replace(textx.Clip(s, len(s)))
+	var b strings.Builder
+	junto := "" // lo escrito desde el último espacio, que es lo que puede ser una dirección
+	pon := func(t string) {
+		b.WriteString(t)
+		junto += t
+		if i := strings.LastIndexAny(junto, " \t\n"); i >= 0 { // los mismos que \s: los demás no la cortan
+			junto = junto[i+1:]
+		}
+		// Y estos la acaban, en la página y en Telegram, menos en un [texto](dirección).
+		if i := strings.LastIndexAny(junto, `"<>`); i >= 0 && !strings.Contains(junto, "](") {
+			junto = junto[i+1:]
+		}
+	}
+	last := 0
+	for _, at := range reLabel().FindAllStringIndex(s, -1) {
+		pon(s[last:at[0]])
+		m, resto := s[at[0]:at[1]], sinMarkdown.Replace(s[at[1]:min(at[1]+300, len(s))])
+		if last = at[1]; reEnSitio().MatchString(sinMarkdown.Replace(junto)) || reSitioDetras().MatchString(resto) {
+			b.WriteString(m) // sin pasar por pon: la pista puede llevar espacios
+			continue
+		}
+		pon(p.reveal(ctx, m))
+	}
+	pon(s[last:])
+	return b.String()
 }
 
 // reURLField son los argumentos que llevan una dirección que alguien abrirá.

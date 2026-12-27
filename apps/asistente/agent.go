@@ -125,7 +125,11 @@ func (a *agent) run(ctx context.Context) {
 		case <-tick.C:
 		case <-cleanTick.C:
 			a.store.limpia(ctx, a.log)
+			a.recoge(ctx, a.cfg(), false)
 		case <-statusTick.C:
+			if a.piezas().cola.sueltos.Swap(false) {
+				a.recoge(ctx, a.cfg(), false)
+			}
 			a.refresh(ctx, false)
 			a.writeStatus(ctx, false)
 		}
@@ -451,9 +455,9 @@ func (a *agent) overBudget(ctx context.Context, c config) error {
 	case err != nil:
 		return err
 	case u.Requests >= c.DailyLimit:
-		return errTope{said(fmt.Sprintf("he llegado al límite de %d peticiones de hoy (se puede cambiar en el panel); mañana sigo", c.DailyLimit))}
+		return errTope{said(fmt.Sprintf("he llegado al límite de %d peticiones de hoy (se puede cambiar en Administración, Asistente); mañana sigo", c.DailyLimit))}
 	case c.DailyTokens > 0 && u.tokens() >= int64(c.DailyTokens):
-		return errTope{said(fmt.Sprintf("he llegado al límite de %s tokens de hoy (se puede cambiar en el panel); mañana sigo", thousands(int64(c.DailyTokens))))}
+		return errTope{said(fmt.Sprintf("he llegado al límite de %s tokens de hoy (se puede cambiar en Administración, Asistente); mañana sigo", thousands(int64(c.DailyTokens))))}
 	}
 	return nil
 }

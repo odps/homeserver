@@ -2,6 +2,7 @@ package asistente
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,13 @@ func TestLocationAndPlaces(t *testing.T) {
 	// Sin ubicación: la herramienta pide que la comparta.
 	if out := a.runTool(ctx, toolMap(a), toolCall{Function: toolFunc("lugares_cerca", `{"que":"farmacia"}`)}); !strings.Contains(out, "comparta su ubicación") {
 		t.Fatalf("sin ubicación: %s", out)
+	}
+	// La de otro, reenviada, no es la suya.
+	other := msg(42, "")
+	other.Location, other.ForwardOrigin = &tgLocation{Latitude: 41, Longitude: 2}, json.RawMessage(`{"type":"user"}`)
+	a.handle(ctx, tg, c, other)
+	if _, ok := a.store.location(ctx, 42); ok || !strings.Contains(tgf.last(), "reenviada") {
+		t.Fatalf("reenviada: %q", tgf.last())
 	}
 	m := msg(42, "")
 	m.Location = &tgLocation{Latitude: 40.4301234, Longitude: -3.7012345}

@@ -18,6 +18,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/httpx"
+	"homeserver/platform/textx"
 	"homeserver/platform/ui"
 )
 
@@ -29,7 +30,7 @@ const (
 	maxTexto    = 8000             // letras de un mensaje
 	maxCuerpo   = 32 << 10         // de una petición JSON
 	latido      = 20 * time.Second // para que nadie dé el stream por muerto
-	vidaStream  = 30 * time.Minute
+	vidaStream  = 5 * time.Minute  // quién mira lo comprueba la pasarela al abrirlo: con la sesión cerrada, no más
 	maxLarga    = 25 * time.Second
 	esperaForma = 20 * time.Second // lo que espera la página sin JavaScript a la respuesta
 )
@@ -304,6 +305,9 @@ func (w chatWeb) formEscribe(rw http.ResponseWriter, r *http.Request) {
 	var mal errPedido
 	switch {
 	case errors.As(err, &mal):
+		if mal.codigo == "repetido" { // ya había llegado: no se le vuelve a poner en la caja
+			in.Texto = ""
+		}
 		w.pinta(rw, r, c, app.Bad(mal.mensaje), in.Texto)
 		return
 	case err != nil:
@@ -337,15 +341,19 @@ func (w chatWeb) formulario(rw http.ResponseWriter, r *http.Request) (c config, 
 func (a *agent) sobreTurno(ctx context.Context, c config, id int64, que string) error {
 	switch que {
 	case "parar":
-		var mio bool
-		if err := a.store.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM turns WHERE id = $1 AND chat_id = $2 AND owner = $3)`,
-			id, conversacion(c), c.AppsUser).Scan(&mio); err != nil {
+		var estado string
+		err := a.store.db.QueryRow(ctx, `SELECT state FROM turns WHERE id = $1 AND chat_id = $2 AND owner = $3`,
+			id, conversacion(c), c.AppsUser).Scan(&estado)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if !mio || !a.para(ctx, id) {
-			return errPedido{http.StatusConflict, "ya_no_vale", "Eso ya no se está contestando."}
+		switch {
+		case err == nil && a.para(ctx, id):
+			return nil
+		case estado == string(turnoEspera), estado == string(turnoEnCurso):
+			return a.paraSuelto(ctx, c, id)
 		}
-		return nil
+		return errPedido{http.StatusConflict, "ya_no_vale", "Eso ya no se está contestando."}
 	case "reintentar":
 		_, err := a.reintenta(ctx, c, id, deWeb{})
 		switch {
@@ -549,6 +557,14 @@ func (w chatWeb) directo(rw http.ResponseWriter, r *http.Request) {
 		_, err = fmt.Fprintf(rw, "event: %s\ndata: %s\n\n", tipo, b)
 		return err
 	}
+	// Si se contesta enseguida, la respuesta sale antes que lo de progreso: contarlo después
+	// dejaría la página pensando para siempre.
+	progresa := func(v vivo) {
+		de, _ := v.Datos.(enMarcha)
+		if m, ok := d.ahora(chat); ok && m.Turno == de.Turno {
+			manda(0, v.Tipo, v.Datos)
+		}
+	}
 	fmt.Fprint(rw, "retry: 3000\n\n")
 	latir := time.NewTicker(latido)
 	defer latir.Stop()
@@ -603,13 +619,13 @@ func (w chatWeb) directo(rw http.ResponseWriter, r *http.Request) {
 			for vacio := false; !vacio; {
 				select {
 				case v := <-o.vivos:
-					manda(0, v.Tipo, v.Datos)
+					progresa(v)
 				default:
 					vacio = true
 				}
 			}
 		case v := <-o.vivos:
-			manda(0, v.Tipo, v.Datos)
+			progresa(v)
 			if rc.Flush() != nil {
 				return
 			}
@@ -812,16 +828,19 @@ func (a *agent) vistaMensaje(ctx context.Context, c config, p *pseudonyms, m men
 	v := &vistaMensaje{ID: m.ID, Turno: m.Turno, De: "persona", Via: m.Via, Cuando: m.Cuando.In(madrid)}
 	texto := m.Texto
 	if m.Role == "user" {
-		v.Etiqueta, texto = separaEtiqueta(texto)
-		v.Etiqueta = p.reveal(ctx, strings.Trim(v.Etiqueta, "[]"))
+		if v.Etiqueta, texto = separaEtiqueta(texto); v.Etiqueta == buttonLabel { // eso es para el modelo
+			v.Etiqueta, v.Texto = "", sinFormato(p.revealAnswer(ctx, texto)) // y lo que pone lo escribió él
+			return v
+		}
+		v.Etiqueta = textx.Line(p.reveal(ctx, strings.Trim(v.Etiqueta, "[]")), maxTexto)
 		v.Texto = sinFormato(p.reveal(ctx, texto))
 		return v
 	}
 	v.De = "talia"
 	texto, opciones := separaRespuesta(texto)
-	v.Texto = trozos(p.reveal(ctx, texto), c.Apps)
+	v.Texto = trozos(p.revealAnswer(ctx, texto), c.Apps)
 	for i, o := range opciones {
-		v.Opciones = append(v.Opciones, vistaOpcion{i, p.reveal(ctx, o)})
+		v.Opciones = append(v.Opciones, vistaOpcion{i, textx.Line(p.reveal(ctx, o), maxTexto)})
 	}
 	return v
 }
@@ -834,7 +853,7 @@ func (a *agent) vistaAvisos(ctx context.Context, c config, p *pseudonyms, avisos
 			// ok, aunque ya no esté: entonces dice que se ha olvidado, y sin botón.
 			v, _ := a.avisoRecuerdo(ctx, c.AppsUser, "m:o:"+g.Recuerdo)
 			if texto, bs = v.Texto, v.Botones; g.Cambio && len(bs) > 0 {
-				texto = strings.Replace(texto, "He recordado: ", "He cambiado un recuerdo. Ahora es: ", 1)
+				texto = strings.Replace(texto, loRecordare, "He cambiado un recuerdo. Ahora es: ", 1)
 			}
 		}
 		out = append(out, vistaAviso{trozos(texto, c.Apps), botones(bs)})
@@ -846,7 +865,9 @@ func (a *agent) vistaAsk(q filaAsk) *vistaAsk {
 	v := &vistaAsk{ID: q.ID, Turno: q.Turno, Titulo: q.Titulo, Texto: q.Texto, Porque: q.Porque, Borra: q.Borra,
 		Caduca: q.Caduca.In(madrid), Estado: q.Estado, Fin: q.Fin}
 	if v.Estado == askPendiente && !time.Now().Before(q.Caduca) {
-		v.Estado, v.Fin = askCaducada, "Ha caducado. "+saidNotDone
+		// Qué era, y nada de si se hizo: se pudo contestar en la versión anterior, y eso solo lo
+		// sabe la app.
+		v.Estado, v.Fin = askCaducada, strings.TrimPrefix(q.Texto+" — Ha caducado.", " — ")
 	}
 	return v
 }
@@ -901,6 +922,7 @@ type paginaChat struct {
 	Antes     int64 // hay más, de antes de este
 	Viejos    bool  // se están viendo los de antes
 	EnMarcha  bool
+	Otra      int64 // cambia cada vez: a la misma dirección con #fin, sin JavaScript, no se recarga
 	Borrador  string
 	IDCliente string
 	Falta     string // qué falta por configurar
@@ -914,7 +936,7 @@ func (w chatWeb) pagina(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal error, borrador string) {
-	p := &paginaChat{Cuenta: c.AppsUser, Borrador: borrador, IDCliente: nuevoUUID()}
+	p := &paginaChat{Cuenta: c.AppsUser, Borrador: borrador, IDCliente: nuevoUUID(), Otra: time.Now().Unix()}
 	p.Tab, p.Script, p.Error, p.Class = "chat", "chat.js", mal, "con-chat"
 	if mal != nil {
 		p.Status = http.StatusUnprocessableEntity

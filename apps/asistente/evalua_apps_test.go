@@ -19,6 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"homeserver/platform/fmtes"
 	"homeserver/platform/ops"
 	"homeserver/platform/seal"
 )
@@ -189,17 +190,37 @@ func evDia(s string) string {
 	return ""
 }
 
+func evDiaCorto(t time.Time) string {
+	return fmt.Sprintf("%s %d %s", fmtes.WeekdayShort(t), t.Day(), fmtes.MonthShort(t))
+}
+
 func (e evEvento) sale() map[string]any {
 	tipo := "evento"
 	if e.Tarea {
 		tipo = "tarea"
 	}
 	out := map[string]any{"id": e.ID, "tipo": tipo, "titulo": e.Titulo, "calendario": "Personal"}
-	if e.Inicio != "" {
-		out["inicio"] = e.Inicio
+	// Como la agenda de verdad: las horas en RFC 3339 y, aparte, en palabras.
+	when := ""
+	for _, x := range []struct{ k, v string }{{"inicio", e.Inicio}, {"fin", e.Fin}} {
+		for _, f := range []string{evHora, evFecha} {
+			t, err := time.ParseInLocation(f, x.v, madrid)
+			if err != nil {
+				continue
+			}
+			out[x.k] = t.Format(time.RFC3339)
+			switch {
+			case f == evFecha:
+				out["todo_el_dia"], when = true, evDiaCorto(t)
+			case x.k == "inicio":
+				when = evDiaCorto(t) + ", " + t.Format("15:04")
+			default:
+				when += "–" + t.Format("15:04")
+			}
+		}
 	}
-	if e.Fin != "" {
-		out["fin"] = e.Fin
+	if when != "" {
+		out["cuando"] = when
 	}
 	if e.Lugar != "" {
 		out["lugar"] = e.Lugar
@@ -447,7 +468,7 @@ func (m *evMundo) huecos(args map[string]any) (any, error) {
 			t1, e1 := time.Parse("15:04", pos)
 			t2, e2 := time.Parse("15:04", fin)
 			if n := t2.Sub(t1).Minutes(); e1 == nil && e2 == nil && n > 0 && n >= minimo {
-				out = append(out, map[string]any{"dia": dia, "desde": pos, "hasta": fin, "minutos": int(n)})
+				out = append(out, map[string]any{"dia": evDiaCorto(d), "desde": pos, "hasta": fin, "minutos": int(n)})
 			}
 			pos = max(pos, o[1])
 		}

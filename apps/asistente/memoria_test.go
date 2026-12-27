@@ -610,7 +610,7 @@ func TestRecordarDesdeTelegram(t *testing.T) {
 
 	s.play("Vale.", guarda("Prefiere el tren", "prefiero el tren"))
 	a.handle(ctx, tg, c, msg(42, "recuerda que prefiero el tren"))
-	if textos(t, a, "ana") != "Prefiere el tren" || tgf.last() != "He recordado: «Prefiere el tren»" || !strings.Contains(botones(0), botonOlvida+mustID(t, a, "ana", 1)) {
+	if textos(t, a, "ana") != "Prefiere el tren" || tgf.last() != "Lo recordaré: «Prefiere el tren»" || !strings.Contains(botones(0), botonOlvida+mustID(t, a, "ana", 1)) {
 		t.Fatalf("recordar: %q, %q, %s", textos(t, a, "ana"), tgf.last(), botones(0))
 	}
 	s.play("Hola.")
@@ -667,7 +667,7 @@ func TestAvisoAunqueFalle(t *testing.T) {
 	s.play("", guarda("Tiene una hermana, Luz", otroRecuerdo))
 	a.handle(ctx, tg, c, msg(42, "mi hermana mayor es Luz"))
 	said := strings.Join(tgf.sent[antes:], "\n")
-	if !strings.Contains(said, "No he podido responder") || !strings.Contains(said, "He recordado: «Tiene una hermana, Luz»") {
+	if !strings.Contains(said, "No he podido responder") || !strings.Contains(said, "Lo recordaré: «Tiene una hermana, Luz»") {
 		t.Errorf("falla sin decir lo que ha recordado: %q", said)
 	}
 	evs, _, _, err := a.pendientes(ctx, c, 0)

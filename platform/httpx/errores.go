@@ -95,7 +95,8 @@ func (s *Site) showError(rw http.ResponseWriter, r *http.Request, status int, te
 		h.Del(k)
 	}
 	h.Set("Cache-Control", "no-store")
-	f := &ui.Fallo{What: e.what, Text: e.text, Again: r.Method == http.MethodGet && status >= 500}
+	f := &ui.Fallo{What: e.what, Text: e.text, Again: r.Method == http.MethodGet && status >= 500,
+		Cerrada: status == http.StatusForbidden && r.Method == http.MethodGet && r.URL.Path == "/"}
 	f.Status, f.Title = status, e.what
 	s.prepare(r, f)
 	var b bytes.Buffer

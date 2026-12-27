@@ -67,7 +67,7 @@ func aResumir(list []mensaje) []mensaje {
 
 // resume condensa lo más viejo si el hilo se ha hecho largo. Si falla, se sigue sin ello.
 func (a *agent) resume(ctx context.Context, c config, chat int64) {
-	old, err := a.store.resumen(ctx, chat)
+	old, err := a.resumenDe(ctx, chat)
 	if err != nil {
 		a.log.Warn("resumen", "err", app.Cause(err))
 		return
@@ -131,6 +131,44 @@ func (a *agent) resume(ctx context.Context, c config, chat int64) {
 	if err := a.store.ponResumen(ctx, chat, max(maxOrden, old.Hasta), text); err != nil {
 		a.log.Warn("guardar el resumen", "err", app.Cause(err))
 	}
+}
+
+// resumenDe da el resumen sin las líneas que ya han pasado su mes: cada una dura lo que los
+// mensajes de los que salió, no lo que el último que cubre.
+func (a *agent) resumenDe(ctx context.Context, chat int64) (resumenHilo, error) {
+	r, err := a.store.resumen(ctx, chat)
+	r.Texto = limpiaResumen(r.Texto, a.ahora())
+	return r, err
+}
+
+// caducaResumenes quita esas mismas líneas de lo guardado. La fila se queda, aunque sea vacía, y
+// con su fecha: dice hasta dónde está resumido (hilo).
+func (s store) caducaResumenes(ctx context.Context) error {
+	type fila struct {
+		Chat   int64
+		Cuando time.Time
+		Sealed []byte
+	}
+	rows, err := s.db.Query(ctx, `SELECT chat_id, updated_at, sealed FROM summaries`)
+	if err != nil {
+		return err
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[fila])
+	if err != nil {
+		return err
+	}
+	for _, f := range list {
+		text, err := s.box.OpenString(sealSummary, f.Sealed)
+		if err != nil {
+			return err
+		}
+		if left := limpiaResumen(text, time.Now()); left != text {
+			if _, err := s.db.Exec(ctx, `UPDATE summaries SET sealed = $3 WHERE chat_id = $1 AND updated_at = $2`, f.Chat, f.Cuando, s.box.SealString(sealSummary, left)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // limpiaResumen deja las líneas con su fecha, que sea de este último mes, y sus títulos.

@@ -81,6 +81,9 @@ func (s store) limpia(ctx context.Context, log *slog.Logger) {
 			log.Warn("borrar lo caducado", "err", app.Cause(err))
 		}
 	}
+	if err := s.caducaResumenes(ctx); err != nil && ctx.Err() == nil {
+		log.Warn("borrar lo caducado de los resúmenes", "err", app.Cause(err))
+	}
 }
 
 func (s store) lastChat(ctx context.Context) time.Time {

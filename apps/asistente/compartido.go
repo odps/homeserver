@@ -56,7 +56,7 @@ type respuesta struct {
 	Texto     string
 	Opciones  []opcion // las que propone el modelo
 	Preguntas []ask    // lo que falta por confirmar (confirmar.go)
-	Avisos    []aviso  // lo que dice el programa, no el modelo: «He recordado…»
+	Avisos    []aviso  // lo que dice el programa, no el modelo: «Lo recordaré…»
 }
 
 // opcion es un botón. Dato es lo que vuelve al pulsarlo, con etiquetas.

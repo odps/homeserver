@@ -26,7 +26,7 @@ func chatErr(err error) string {
 	case errors.As(err, &pe):
 		switch {
 		case strings.HasPrefix(pe.status, "401"), strings.HasPrefix(pe.status, "403"):
-			return "el proveedor del modelo no acepta la clave; revísala en el panel"
+			return "el proveedor del modelo no acepta la clave; revísala en Administración, Asistente"
 		case strings.HasPrefix(pe.status, "5"):
 			return "el proveedor del modelo está fallando; prueba en un rato"
 		}

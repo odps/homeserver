@@ -74,6 +74,10 @@ func pruneLocations(ctx context.Context, tx pgx.Tx) error {
 // gotLocation guarda la ubicación que llega por Telegram. quiet: las
 // actualizaciones de la ubicación en tiempo real no se contestan.
 func (a *agent) gotLocation(ctx context.Context, tg telegram, chat int64, m *tgMessage, quiet bool) {
+	if len(m.ForwardOrigin) > 0 { // es dónde está otro: con ella, «cerca de mí» sería mentira
+		tg.send(ctx, chat, "Esa ubicación es reenviada, así que no la guardo como la tuya.")
+		return
+	}
 	now := time.Now()
 	l := location{Lat: m.Location.Latitude, Lon: m.Location.Longitude, At: now, Until: now.Add(locationTTL)}
 	if old, ok := a.store.location(ctx, chat); ok && old.Live && quiet {

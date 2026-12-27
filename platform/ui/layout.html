@@ -60,7 +60,7 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
   <h1>{{.What}}</h1>
   <p class="fallo-texto">{{.Text}}</p>
   <div class="fallo-ir">
-    <a href="{{.Base}}/">Ir al inicio de {{.App.Title}}</a>
+    {{if and .Cerrada .Hub}}<a href="{{.Hub}}">Ir al inicio</a>{{else}}<a href="{{.Base}}/">Ir al inicio de {{.App.Title}}</a>{{end}}
     {{if .Again}}<a href="">Probar otra vez</a>{{end}}
   </div>
 </section>

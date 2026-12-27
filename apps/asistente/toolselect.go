@@ -52,7 +52,7 @@ var appWords = map[string][]string{
 	"libros":     {"libro", "leyendo", "novela", "autor", "capitulo", "comic", "manga", "manhwa", "biblioteca", "isbn"},
 	"noticias":   {"noticia", "titular", "prensa", "periodico", "actualidad"},
 	"cartera":    {"cartera", "accion", "acciones", "etf", "fondo", "cripto", "bitcoin", "btc", "eth", "kraken", "binance", "degiro", "inversion", "cotiza", "bolsa"},
-	"gastos":     {"gast", "pague", "pagado", "pagar", "costado", "cobrado", "ingreso", "cobro", "suscripcion", "presupuesto", "dinero", "euros", "nomina", "factura"},
+	"gastos":     {"gast", "pague", "pagado", "pagar", "costado", "cobrado", "gasolina", "ingreso", "cobro", "suscripcion", "presupuesto", "dinero", "euros", "nomina", "factura"},
 	"casa":       {"casa", "luz", "electricidad", "kwh", "pvpc", "lavadora", "mantenimiento", "caldera", "filtro", "contador", "lectura", "agua", "gas", "consumo"},
 	"coche":      {"coche", "vehiculo", "gasolina", "gasoil", "diesel", "repost", "gasolinera", "litros", "km", "kilometros", "taller", "aceite", "neumatico", "itv"},
 	"habitos":    {"habito", "racha", "diario", "animo", "energia", "dormido", "sueno", "medita", "vasos", "hecho"},

@@ -49,7 +49,7 @@ var reviewed = map[string]trait{
 	"lugares_cerca": untrusted /* OpenStreetMap: lo escribe cualquiera */, "mi_ubicacion": safe, "como_llegar": safe, "tiempo": safe,
 	"bus_llegadas": safe, "metro_llegadas": safe, "paradas_cerca": safe,
 	"memoria_guardar": safe /* si se ha leído algo de fuera, pregunta con un botón */, "memoria_buscar": safe, "memoria_olvidar": deletes | asks,
-	"fechas_calcular": safe, "apps_abrir": safe, "partes": safe,
+	"fechas_calcular": safe, "apps_abrir": safe, "partes": safe, "condiciones": safe,
 	"resultados_ver": safe, // lo que lleve de fuera lo dice cada resultado (bucle)
 
 	"agenda_ver": safe, "agenda_buscar": safe, "agenda_crear_evento": safe, "agenda_modificar": safe, "agenda_borrar": deletes,

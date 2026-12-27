@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"homeserver/platform/textx"
 )
 
 // plainText deja la respuesta en texto plano, como en cualquier chat: el
@@ -86,9 +88,10 @@ var sinMarcas = strings.NewReplacer(marcaNegrita, "", marcaTexto, "", marcaURL, 
 
 // trozos parte un texto del asistente en lo poco que pinta la página: párrafos, listas,
 // negritas y enlaces. De lo que escribe el modelo solo salen textos, y solo es un enlace lo
-// que lleva a una dirección https o a una de las apps.
+// que lleva a una dirección https o a una de las apps. Los caracteres que no se ven se quitan
+// (textx): los que dan la vuelta al texto harían leer otro sitio al lado de un enlace.
 func trozos(s string, apps []string) []bloque {
-	s = sinMarcas.Replace(s)
+	s = sinMarcas.Replace(textx.Clip(s, len(s)))
 	s = reWebMark().ReplaceAllStringFunc(s, func(m string) string {
 		app := strings.ToLower(reWebMark().FindStringSubmatch(m)[1])
 		if !slices.Contains(apps, app) {
@@ -110,7 +113,7 @@ func trozos(s string, apps []string) []bloque {
 }
 
 // sinFormato es lo que ha escrito la persona: tal cual, con sus enlaces.
-func sinFormato(s string) []bloque { return bloques(sinMarcas.Replace(strings.TrimSpace(s)), false) }
+func sinFormato(s string) []bloque { return bloques(sinMarcas.Replace(textx.Clip(s, len(s))), false) }
 
 func bloques(s string, listas bool) []bloque {
 	out := []bloque{}

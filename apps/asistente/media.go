@@ -45,6 +45,10 @@ type tgFileRef struct {
 // etiquetaReenviado va delante de lo que la persona reenvía: no lo ha escrito ella.
 const etiquetaReenviado = "[reenviado]"
 
+// etiquetaFicheroReenviado es la misma para una foto o un PDF. La versión anterior no conoce la
+// otra, y esta la toma por la de una foto: también para ella es de fuera.
+const etiquetaFicheroReenviado = "[foto reenviada]"
+
 type tgCallback struct {
 	ID      string     `json:"id"`
 	From    tgUser     `json:"from"`
@@ -170,7 +174,7 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 	tg.call(ctx, "editMessageReplyMarkup", map[string]any{"chat_id": chat, "message_id": cb.Message.MessageID,
 		"reply_markup": map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil)
 	choice := strings.TrimPrefix(cb.Data, "b:")
-	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).reveal(ctx, choice))
+	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).revealAnswer(ctx, choice))
 	a.atiende(ctx, tg, c, chat, entrada{Texto: choice, Dicho: a.ahora(), Via: viaTelegram, Etiqueta: buttonLabel})
 }
 
@@ -271,14 +275,17 @@ func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage
 	if text == "" {
 		text = "Mira esto y dime qué es y si hay algo que convenga apuntar (una cita, un plazo, un gasto)."
 	}
+	if len(m.ForwardOrigin) > 0 { // el pie, y el nombre del fichero, son de otra persona
+		label, text = etiquetaFicheroReenviado, "("+strings.Trim(label, "[]")+") "+text
+	}
 	a.atiende(ctx, tg, c, chat, entrada{Texto: text, Dicho: m.dicho(a.ahora()), Via: viaTelegram, IDCliente: m.idCliente(),
 		Etiqueta: label, Partes: []map[string]any{part}})
 }
 
-// fileName es el nombre de un fichero para el historial, sin corchetes: cierran
-// la marca y lo de detrás parecería escrito por la persona.
+// fileName es el nombre de un fichero para el historial, sin corchetes ni saltos de línea:
+// cierran la marca y lo de detrás parecería escrito por la persona.
 func fileName(f *tgFileRef) string {
-	return strings.NewReplacer("[", "(", "]", ")").Replace(f.FileName)
+	return strings.NewReplacer("[", "(", "]", ")").Replace(strings.Join(strings.Fields(f.FileName), " "))
 }
 
 // fileErr es lo que se cuenta de un fichero que no se ha podido bajar.

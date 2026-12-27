@@ -78,6 +78,12 @@
     return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
   }
   function alFinal() { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); }
+  // alPrincipio enseña el comienzo de algo que no cabe entero: se lee desde ahí.
+  function alPrincipio(n) {
+    var barra = document.querySelector('header.bar'), arriba = barra ? Math.max(0, barra.getBoundingClientRect().bottom) : 0;
+    var sobra = n.getBoundingClientRect().top - arriba - 8;
+    if (sobra < 0) window.scrollBy({ top: sobra, behavior: 'instant' });
+  }
 
   // pon añade algo al final. Lo que se está pensando y lo que espera red van siempre detrás.
   function pon(n, siempreAbajo) {
@@ -119,7 +125,9 @@
       a.appendChild(ops);
     }
     if (m.de === 'persona') quitaOpciones();
+    var abajo = cercaDelFinal();
     pon(a);
+    if (abajo && m.de === 'talia') alPrincipio(a);
   }
   function quitaOpciones() {
     hilo.querySelectorAll('.opciones').forEach(function (n) { n.remove(); });
@@ -193,7 +201,7 @@
     if (falta > 0 && falta < 24 * 3600 * 1000) {
       setTimeout(function () {
         var n = busca('.pregunta[data-ask="' + q.id + '"] .botones');
-        if (n) { q.estado = 'caducada'; q.fin = 'Ha caducado. No se ha hecho.'; pintaPregunta(q); }
+        if (n) { q.estado = 'caducada'; q.fin = (q.texto ? q.texto + ' — ' : '') + 'Ha caducado.'; pintaPregunta(q); }
       }, falta + 1000);
     }
   }
@@ -230,7 +238,11 @@
         r.appendChild(nodo('span', '', 'Conversación nueva'));
         pon(r);
         break;
-      case 'turno.inicio': delete acabados[d.turno]; pensando(d.turno); break;
+      case 'turno.inicio':
+        delete acabados[d.turno];
+        pensando(d.turno);
+        if (llena) vacia(); // acaba de quedar un sitio
+        break;
       case 'herramienta.inicio': pensando(d.turno, d.texto); break;
       case 'herramienta.fin': pensando(d.turno); break;
     }
@@ -308,6 +320,25 @@
     } catch (e) { return []; }
   }
   function ponCola(c) { guarda('cola', c.length ? JSON.stringify(c) : ''); }
+  // Lo que el servidor no ha querido se queda, con su motivo, hasta que se diga qué hacer.
+  function porMandar(c) { return c.filter(function (m) { return !m.motivo; }); }
+  function rechaza(m) {
+    var n = busca('[data-cliente="' + m.cuerpo.id_cliente + '"]');
+    if (!n) { provisional(m); n = busca('[data-cliente="' + m.cuerpo.id_cliente + '"]'); }
+    n.classList.add('rechazado');
+    pie(m.cuerpo.id_cliente, 'No se ha enviado: ' + m.motivo);
+    var bs = nodo('div', 'botones');
+    if (m.cuerpo.texto) bs.appendChild(boton('Volver a escribirlo', function () {
+      campo.value = campo.value.trim() ? campo.value + '\n' + m.cuerpo.texto : m.cuerpo.texto;
+      guarda('borrador', campo.value);
+      crece();
+      saca(m.cuerpo.id_cliente);
+      n.remove();
+      campo.focus();
+    }));
+    bs.appendChild(boton('Quitar', function () { saca(m.cuerpo.id_cliente); n.remove(); campo.focus(); }));
+    n.appendChild(bs);
+  }
   function saca(id) { ponCola(cola().filter(function (m) { return m.cuerpo.id_cliente !== id; })); }
 
   function uuid() {
@@ -328,13 +359,13 @@
     if (n) n.textContent = texto;
   }
   function soltado(d) { // ha llegado el de verdad: el provisional con ese turno sobra
-    var n = busca('[data-cliente][data-turno="' + d.turno + '"]') || (d.via === 'web' && busca('[data-cliente]:not([data-turno])'));
+    var n = busca('[data-cliente][data-turno="' + d.turno + '"]') || (d.via === 'web' && busca('[data-cliente]:not([data-turno]):not(.rechazado)'));
     if (n) n.remove();
   }
 
   function manda(cuerpo, ve) {
     var c = cola();
-    if (c.length >= 5) { avisa('Hay cinco mensajes esperando a que vuelva la red. Espera a que salgan.'); return false; }
+    if (porMandar(c).length >= 5) { avisa('Hay cinco mensajes esperando para salir. Espera un poco.'); return false; }
     cuerpo.id_cliente = uuid();
     var m = { cuerpo: cuerpo, ve: ve, hora: Date.now() };
     c.push(m);
@@ -343,16 +374,16 @@
     vacia();
     return true;
   }
-  var vaciando = false, otraVez = 0;
+  var vaciando = false, otraVez = 0, llena = false; // llena: el servidor ya tiene varios esperando
   function vacia() { // de uno en uno y en su orden
-    var m = cola()[0];
+    var m = porMandar(cola())[0];
     if (vaciando || !m) return;
     vaciando = true;
     clearTimeout(otraVez);
     var id = m.cuerpo.id_cliente;
     var cuerpo = Object.assign({ hace: Math.round((Date.now() - m.hora) / 1000) }, m.cuerpo);
     pide('/chat/mensajes', cuerpo).then(function (d) {
-      vaciando = false;
+      vaciando = llena = false;
       saca(id);
       if (estado.dataset.fijo) di('');
       var n = busca('[data-cliente="' + id + '"]');
@@ -365,17 +396,34 @@
     }, function (e) {
       vaciando = false;
       if (e.sesion) return;
+      if ((llena = e.codigo === 'cola_llena')) {
+        pie(id, 'Se enviará cuando conteste');
+        if (estado.dataset.fijo) di('');
+        otraVez = setTimeout(vacia, 5000);
+        return;
+      }
       if (e.repetir) {
         pie(id, 'Se enviará al volver la red');
         avisa(e.red ? 'Sin conexión: lo que escribas se enviará al volver.' : e.mensaje);
         otraVez = setTimeout(vacia, 5000);
         return;
       }
+      if (e.codigo !== 'repetido' && m.cuerpo.texto && campo.value) { // hay otra cosa escrita: ni se pisa, ni se pierde este
+        m.motivo = e.mensaje;
+        ponCola(cola().map(function (o) { return o.cuerpo.id_cliente === id ? m : o; }));
+        rechaza(m);
+        vacia();
+        return;
+      }
       saca(id);
       var n = busca('[data-cliente="' + id + '"]');
       if (n) n.remove();
-      if (m.cuerpo.texto && !campo.value) { campo.value = m.cuerpo.texto; crece(); }
-      avisa(e.mensaje);
+      // Si ya había llegado, no vuelve a la caja: mandarlo otra vez lo haría dos veces.
+      if (e.codigo === 'repetido') avisa('Ese mensaje ya me había llegado. Míralo antes de mandarlo otra vez.');
+      else {
+        if (m.cuerpo.texto && !campo.value) { campo.value = m.cuerpo.texto; crece(); }
+        avisa(e.mensaje);
+      }
       vacia();
     });
   }
@@ -508,7 +556,8 @@
   if (!campo.value) campo.value = lee('borrador');
   crece();
   cola().forEach(function (m) {
-    if (m.ve.charAt(0) !== '/') { provisional(m); pie(m.cuerpo.id_cliente, 'Se enviará al volver la red'); }
+    if (m.motivo) rechaza(m);
+    else if (m.ve.charAt(0) !== '/') { provisional(m); pie(m.cuerpo.id_cliente, 'Se enviará al volver la red'); }
   });
   ponCola(cola());
   alFinal();

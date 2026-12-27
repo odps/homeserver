@@ -42,14 +42,15 @@
   <form method="post" action="{{$.Base}}/turnos/{{.Espera}}/parar"><button class="btn small">Parar</button></form>
 </section>
 {{end}}{{end}}</div>
-{{if .EnMarcha}}<noscript><meta http-equiv="refresh" content="5"></noscript>{{end}}
+<div class="fin-hilo" id="fin"></div>
+{{if .EnMarcha}}<noscript><meta http-equiv="refresh" content="5; url={{.Base}}/?r={{.Otra}}#fin"></noscript>{{end}}
 {{if .Viejos}}<p class="mas"><a class="btn small" href="{{.Base}}/#fin">Volver a lo último</a></p>{{else}}
-<div class="pide-abajo" id="fin">
+<div class="pide-abajo" id="abajo">
   <p class="estado" id="estado" role="status"></p>
   <form class="escribe" id="escribe" method="post" action="{{.Base}}/">
     <input type="hidden" name="id_cliente" value="{{.IDCliente}}">
     <label class="vh" for="texto">Mensaje</label>
-    <textarea id="texto" name="texto" rows="1" maxlength="8000" placeholder="Escribe a Talia" autocomplete="off" enterkeyhint="send" aria-describedby="ayuda">{{.Borrador}}</textarea>
+    <textarea id="texto" name="texto" rows="1" maxlength="8000" placeholder="Escribe a Talia" autocomplete="off" enterkeyhint="enter" aria-describedby="ayuda">{{.Borrador}}</textarea>
     <button class="btn primary enviar" id="enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
   </form>
   <p class="help" id="ayuda">Fotos, PDF y notas de voz: por ahora, por Telegram. <code>/ayuda</code> para ver las órdenes.</p>

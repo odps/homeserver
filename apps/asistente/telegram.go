@@ -251,7 +251,7 @@ func teclado(botones []opcion) [][]map[string]string {
 const botonReintenta = "t:r:"
 
 // avisaInterrumpido cuenta que se quedó algo sin contestar por un reinicio.
-func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sealed []byte, repite bool, hecho []string) {
+func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sealed []byte, repite bool, hecho []string, duda string) {
 	que := "tu último mensaje"
 	if s, err := a.store.box.OpenString(sealTurn, sealed); err == nil {
 		if _, texto := separaEtiqueta(s); texto != "" {
@@ -266,6 +266,7 @@ func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sea
 	if len(hecho) > 0 {
 		v.Texto += " Ya había hecho esto: " + strings.Join(hecho, ", ") + "."
 	}
+	v.Texto += duda
 	if repite {
 		v.Botones = []opcion{{"Reintentar", fmt.Sprint(botonReintenta, t.ID)}}
 	} else {

@@ -100,7 +100,7 @@ func TestReadOrWrite(t *testing.T) {
 }
 
 // tambienEscriben son las que escriben, o piden algo a la persona, y no lo dice su nombre.
-var tambienEscriben = strings.Fields(`agenda_modificar agenda_saltar correo_borrador correo_remitente cartera_seguimiento casa_mantenimiento_hecho
+var tambienEscriben = strings.Fields(`condiciones agenda_modificar agenda_saltar correo_borrador correo_remitente cartera_seguimiento casa_mantenimiento_hecho
 	coche_mantenimiento coche_mantenimiento_hecho compra_tachar compra_terminar entreno_alias entreno_comida_copiar entreno_nutricion_objetivos
 	gastos_presupuesto gastos_suscripcion_cobrar hola_saludar libros_estado papeles_renovar series_seguir series_visto apps_abrir partes`)
 

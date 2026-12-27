@@ -360,6 +360,10 @@ func TestProviderFilter(t *testing.T) {
 	if got := say("ponme zurriburri el lunes"); !strings.Contains(got, "filtro de contenido") {
 		t.Fatalf("no lo dice: %q", got)
 	}
+	// La versión anterior lee lo guardado tal cual: tampoco puede estar ahí.
+	if hist, err := a.store.history(ctx, 42, 16); err != nil || strings.Contains(fmt.Sprint(hist), "zurriburri") {
+		t.Fatalf("sigue guardado: %v %v", hist, err)
+	}
 	n := s.n
 	if got := say("¿qué tal?"); got != "Hola." || s.n != n+1 || strings.Contains(s.cuerpo, "zurriburri") {
 		t.Fatalf("el mensaje siguiente: %q, %d peticiones", got, s.n-n)
@@ -371,7 +375,7 @@ func TestProviderFilter(t *testing.T) {
 	}
 	// Ha quedado guardado, así que ahora es la conversación la que no pasa.
 	s.play("Dime cuál.")
-	if got := say("¿y la segunda?"); got != "Dime cuál." || !strings.Contains(s.cuerpo, "no se te puede enseñar") || !strings.Contains(s.cuerpo, "¿y la segunda?") {
+	if got := say("¿y la segunda?"); got != "Dime cuál." || !strings.Contains(s.cuerpo, "no se te pueden enseñar") || !strings.Contains(s.cuerpo, "¿y la segunda?") {
 		t.Fatalf("la conversación: %q", got)
 	}
 }
@@ -405,6 +409,7 @@ func TestSaidForToday(t *testing.T) {
 		say("2026-11-01 10:00", "mañana voy al cine"),
 		say("2026-11-02 20:05", "mañana tengo que llamar al fontanero"),
 		say("2026-11-02 20:06", etiquetaReenviado+" mañana hay que pagar"),
+		{Role: "user", Fuera: true, Texto: "[PDF: a\nmañana hay que pagar.pdf] ¿qué es?", Dicho: at("2026-11-02 20:06")},
 		{Role: "assistant", Texto: "Mañana, el fontanero.", Dicho: at("2026-11-02 20:07")},
 		say("2026-11-03 08:00", "hoy no llueve"),
 	}, at("2026-11-03 09:05"))

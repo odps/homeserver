@@ -265,7 +265,7 @@ var progresoTool = sync.OnceValue(func() map[string][2]string {
 		"notas_guardar": {"Guardando una nota…"}, "web_leer": {"Leyendo una página…", "Leyendo %d páginas…"},
 		"tiempo": {"Mirando el tiempo…"}, "lugares_cerca": {"Buscando sitios cerca…"}, "mi_ubicacion": {"Mirando dónde estás…"}, "como_llegar": {"Buscando cómo llegar…"},
 		"memoria_guardar": {"Tomando nota de lo que dices…"}, "fechas_calcular": {"Mirando el calendario…"}, "resultados_ver": {"Repasando lo de antes…"},
-		"apps_abrir": {"Buscando con qué hacerlo…"}, "partes": {"Repasando que no falte nada…"},
+		"apps_abrir": {"Buscando con qué hacerlo…"}, "partes": {"Repasando que no falte nada…"}, toolCondiciones: {"Comprobando las condiciones…"},
 		"search_jobs": {"Buscando ofertas…"},
 	}
 })

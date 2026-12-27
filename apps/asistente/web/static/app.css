@@ -22,6 +22,8 @@ body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, q
 .etiqueta { display: block; color: var(--ink-2); font-size: var(--t-small); font-weight: 650; }
 .pie { margin: .2rem .3rem 0; color: var(--muted); font-size: .75rem; }
 .msj.guardado .burbuja { opacity: .65; }
+.msj.rechazado .burbuja { border-color: var(--danger); background: var(--danger-soft); opacity: 1; }
+.msj.rechazado .pie { color: var(--danger); }
 .aviso, .fallido, .pensando, .pregunta { max-width: min(100%, 38rem); margin: .5rem 0 0; padding: .65rem .95rem; border-radius: var(--r); background: var(--rule-soft); font-size: var(--t-body); overflow-wrap: anywhere; }
 .hilo > :is(.fallido, .pensando, .pregunta) { align-self: flex-start; margin: 0; }
 .orden .aviso { margin: .3rem 0 0; }
@@ -41,7 +43,9 @@ body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, q
 .botones form { margin: 0; }
 .ejemplos { margin: .8rem 0 0; padding-left: 1.15rem; }
 
-.pide-abajo { position: sticky; bottom: var(--tabbar); margin-inline: calc(-1 * var(--gutter)); padding: .5rem var(--gutter) max(.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule-soft); background: var(--paper); scroll-margin-bottom: 1rem; }
+.pide-abajo { position: sticky; bottom: var(--tabbar); margin-inline: calc(-1 * var(--gutter)); padding: .5rem var(--gutter) max(.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule-soft); background: var(--paper); }
+.fin-hilo { scroll-margin-bottom: 9rem; } /* sin JavaScript se vuelve aquí, y la barra tapa eso */
+html:has(> .con-chat) { scroll-behavior: auto; } /* si no, recorre la conversación entera en cada recarga */
 .escribe { display: flex; align-items: flex-end; gap: .5rem; margin: 0; }
 .escribe textarea { flex: 1; min-height: var(--tap); max-height: 40vh; resize: none; border-radius: 1.35rem; padding: .7rem 1rem; background: var(--card); }
 .enviar { flex: none; width: var(--tap); padding: 0; border-radius: 50%; }
