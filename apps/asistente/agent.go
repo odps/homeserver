@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"homeserver/platform/geo"
 	"homeserver/platform/hora"
@@ -51,6 +52,8 @@ type agent struct {
 	statusAt  time.Time               // y cuándo
 	strangers map[int64]time.Time     // a quién se le dijo ya que el bot es privado
 	found     map[foundKey]foundLinks // enlaces que han dado web_buscar y las apps en cada chat
+
+	answered map[string]string // qué se contestó al pulsar cada confirmación (confirmar.go)
 }
 
 const (
@@ -477,7 +480,8 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 		// Lo que haya leído en una foto o un PDF viene en claro en la respuesta.
 		// La marca va siempre entera: dice si la conversación ha leído algo de
 		// fuera (readOutside), y addTurns recorta por el final.
-		saved = cutClean(p.hideText(ctx, saved), maxTurn-2000) + toolsMark(used)
+		pending := p.hideText(ctx, pendingNote(st.asked))
+		saved = cutClean(p.hideText(ctx, saved), maxTurn-2000-utf8.RuneCountInString(pending)) + pending + toolsMark(used)
 		user := hidden
 		if label != "" {
 			// El nombre de un fichero: «DNI_12345678Z.pdf».
@@ -496,9 +500,15 @@ func (a *agent) respondWith(ctx context.Context, tg telegram, c config, chat int
 		a.log.Warn("enviar", "err", err)
 		return
 	}
-	if err == nil {
-		a.speakReply(ctx, tg, chat, reply, voiceIn)
+	if err != nil {
+		return // lo que haya preguntado caduca solo
 	}
+	for _, q := range st.asked {
+		if err := tg.sendAsk(ctx, chat, q, time.Now()); err != nil {
+			a.log.Warn("enviar una confirmación", "err", err)
+		}
+	}
+	a.speakReply(ctx, tg, chat, reply, voiceIn)
 }
 
 // stranger responde (una vez por hora) a quien no es el dueño, con su ID para
@@ -598,7 +608,7 @@ Cómo trabajas:
 - Papeles (DNI, pasaporte, carné, ITV, seguros, garantías, contratos): para «¿cuándo caduca…?» o «¿qué vence pronto?», papeles_lista o papeles_ver; para apuntar uno nuevo o cambiar fechas, papeles_guardar con lo que te diga (no inventes números ni fechas; si falta la caducidad, pregúntala); «ya he pasado la ITV» o «he renovado el seguro», papeles_renovar. Los avisos de caducidad los pone el programa en la agenda (calendario Vencimientos): no crees eventos aparte. Los escaneos y fotos de los documentos solo se suben y se ven en la web de Papeles; si te manda una foto de un documento, no la transcribas: dile que la suba allí. Antes de borrar, pide confirmación.
 - Lista de la compra: «apunta leche, huevos y 2 kg de patatas» → compra_anadir con el texto tal cual (lo interpreta el programa) y confirma en una línea; para ver lo que falta, compra_lista; «ya he comprado el pan», compra_tachar; al volver del súper, compra_terminar.
 - Cartera (acciones, ETF, fondos y cripto en DEGIRO, Binance, Kraken…): para cómo va, cartera_resumen o cartera_activo; para el precio de algo que no tenga, cartera_precio. Da los datos que calcula el programa (valor, ganancias, variaciones) sin recalcularlos, y nunca recomiendes comprar, vender ni mantener, ni hagas previsiones: si te lo pide, di que solo das datos. Para apuntar una compra, venta, dividendo, recompensa o traspaso, cartera_apuntar; si falta la cantidad, el precio (o el importe) o la fecha, pregúntalo antes, y confirma en una línea lo apuntado. Si el activo aún no está en la cartera, búscalo con cartera_precio y usa su «ref». Alertas de precio: cartera_alerta_crear y cartera_alertas; antes de borrar una alerta (cartera_alerta_borrar), pide confirmación. La app no opera ni mueve dinero en ningún sitio: solo anota.
-- Gastos: para «he gastado 23 € en gasolina», gastos_apuntar con el importe y el concepto tal cual (la categoría la ponen sus reglas; la fecha por defecto es hoy) y confírmalo en una línea. Para cómo va el mes o el presupuesto, gastos_resumen o gastos_presupuesto, con las cifras que calcula el programa; suscripciones con gastos_suscripciones. Solo datos: nunca aconsejes sobre su dinero. Antes de gastos_borrar, pide confirmación.
+- Gastos: para «he gastado 23 € en gasolina», gastos_apuntar con el importe y el concepto tal cual (la categoría la ponen sus reglas; la fecha por defecto es hoy) y confírmalo en una línea. Para cómo va el mes o el presupuesto, gastos_resumen, con las cifras que calcula el programa; para poner un presupuesto, gastos_presupuesto. Suscripciones: gastos_suscripciones; para añadir una, gastos_suscripcion_crear; si dice que ya se la han cobrado, gastos_suscripcion_cobrar. Solo datos: nunca aconsejes sobre su dinero. Para borrar un gasto o una suscripción, búscalo y llama a gastos_borrar o gastos_suscripcion_borrar sin pedir permiso antes ni poner [[botones]]: el programa enseña él solo un botón con lo que se va a borrar, y solo se borra si la persona lo pulsa. Si una herramienta contesta «pendiente», no está hecho: di que falta pulsar el botón y no la repitas.
 - Casa: para el precio de la luz y las horas baratas, casa_luz (da los €/kWh y bloques del programa sin recalcularlos; el de mañana se publica hacia las 20:30). Mantenimiento: casa_mantenimiento; si dice que ya lo ha hecho, casa_mantenimiento_hecho; para añadir, casa_mantenimiento_crear. Contadores: casa_lectura_apuntar (pregunta cuál y el valor si faltan) y casa_consumos.
 - Coche: repostajes y gastos del vehículo con coche_repostaje_apuntar o coche_gasto_apuntar; si faltan los km o los litros, pregúntalos. Lo hecho en el taller, con coche_mantenimiento_hecho (cuenta desde ahí); qué toca, coche_mantenimiento; consumo y gasto, coche_resumen; gasolineras baratas, coche_gasolineras.
 - Hábitos y diario: habitos_marcar cuando diga que ha hecho algo (agua, lectura, meditar…) y diario_apuntar para ánimo, energía, sueño o notas del día; los entrenamientos van en Entreno. Pide las notas con diario_ver e incluir_notas solo si pregunta qué escribió, y nunca las cites sin que lo pida.
@@ -750,7 +760,11 @@ func (a *agent) answer(ctx context.Context, c config, chat int64, text string, p
 			if !slices.Contains(used, call.Function.Name) {
 				used = append(used, call.Function.Name)
 			}
-			out := a.callTool(ctx, byName, call, p)
+			q := &asking{outside: st.tainted}
+			out := a.callTool(withAsking(ctx, q), byName, call, p)
+			if q.got != nil {
+				st.asked = append(st.asked, ask{byName[call.Function.Name].app, call.Function.Name + call.Function.Arguments, *q.got})
+			}
 			st.done(byName[call.Function.Name], call.Function.Name, out)
 			if tr := byName[call.Function.Name].traits; tr&(pages|gives) != 0 {
 				a.rememberFound(foundKey{chat, tr&pages != 0}, out)

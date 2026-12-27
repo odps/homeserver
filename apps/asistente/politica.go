@@ -18,8 +18,9 @@ import (
 // las frases del prompt no son una barrera. Estas sí:
 //
 //   - Lo que borra no se le ofrece y, si lo pide igual, no se ejecuta. Es
-//     provisional, hasta que las confirmaciones sean botones de verdad:
-//     TALIA_BORRAR=1 en claves.env lo permite otra vez.
+//     provisional, hasta que todas las apps pregunten con un botón de verdad:
+//     TALIA_BORRAR=1 en claves.env lo permite otra vez. Lo que ya pregunta
+//     (confirmar.go) sí se le ofrece: quien borra es quien pulsa.
 //   - web_leer solo abre lo que ha escrito la persona, lo que ha dado web_buscar
 //     o los enlaces de las noticias (los de sus campos, no los de sus textos).
 //   - Cuando ya ha leído contenido de fuera en la conversación, las apps
@@ -35,6 +36,7 @@ const (
 	redirects                         // cambia adónde manda datos una app
 	gives                             // los enlaces de su resultado los puede abrir otra app (no web_leer)
 	pages                             // y también web_leer: son páginas públicas, para leerlas
+	asks                              // aunque borre se puede ofrecer: la app pregunta antes a la persona (asksFirst)
 )
 
 // reviewed son las herramientas revisadas una a una. TestEveryToolReviewed
@@ -78,7 +80,8 @@ var reviewed = map[string]trait{
 	"entreno_comida_registrar": safe, "entreno_nutricion": safe, "entreno_comida_borrar": deletes, "entreno_comida_copiar": safe,
 	"entreno_alimentos_buscar": safe, "entreno_nutricion_objetivos": safe,
 
-	"gastos_apuntar": safe, "gastos_lista": safe, "gastos_resumen": safe, "gastos_presupuesto": safe, "gastos_suscripciones": safe, "gastos_borrar": deletes,
+	"gastos_apuntar": safe, "gastos_lista": safe, "gastos_resumen": safe, "gastos_presupuesto": safe, "gastos_suscripciones": safe,
+	"gastos_suscripcion_crear": safe, "gastos_suscripcion_cobrar": safe, "gastos_borrar": deletes | asks, "gastos_suscripcion_borrar": deletes | asks,
 
 	"habitos_hoy": safe, "habitos_marcar": safe, "habitos_crear": safe, "habitos_estadisticas": safe, "diario_apuntar": safe, "diario_ver": safe,
 
@@ -143,6 +146,7 @@ var (
 // que se le pasan.
 func traitsOf(name, description string, ann *mcp.ToolAnnotations) trait {
 	t, known := reviewed[name]
+	t &^= asks // eso no lo dice el nombre: asksFirst
 	changes := ann != nil && !ann.ReadOnlyHint
 	if changes && ann.DestructiveHint != nil && *ann.DestructiveHint {
 		t |= deletes
@@ -162,7 +166,7 @@ func traitsOf(name, description string, ann *mcp.ToolAnnotations) trait {
 func withoutDeleting(tools []tool) (offered []tool, withheld map[string]tool) {
 	withheld = map[string]tool{}
 	for _, t := range tools {
-		if t.traits&deletes != 0 {
+		if t.traits&(deletes|asks) == deletes {
 			withheld[t.def.Function.Name] = t
 			continue
 		}
@@ -214,8 +218,20 @@ func deletesWith(name, args string) bool {
 		if name == "series_visto" && given(field(m, "desmarcar")) && (given(field(m, "hasta")) || !given(field(m, "episodio"))) {
 			return true
 		}
-		// Un presupuesto de 0 (o menos) lo quita.
+		// Un presupuesto de 0 (o menos) lo quita. La app también lo rechaza.
 		if name == "gastos_presupuesto" {
+			list, _ := field(m, "budgets").([]any)
+			for _, b := range list {
+				b, _ := b.(map[string]any)
+				for k, val := range b {
+					if n, ok := val.(json.Number); ok && strings.EqualFold(k, "budget_eur") {
+						if f, err := n.Float64(); err != nil || f < 0.005 { // en céntimos, 0
+							return true
+						}
+					}
+				}
+			}
+			// Como era en la versión anterior de Gastos.
 			for k, val := range m {
 				if n, ok := val.(json.Number); ok && strings.EqualFold(k, "presupuesto") {
 					if f, err := n.Float64(); err != nil || f <= 0 {
@@ -266,6 +282,7 @@ type turnState struct {
 	results     map[string]struct{} // y, además, lo que ha salido de las apps
 	tainted     bool                // el modelo ya ha leído texto de terceros, en este mensaje o en los de antes
 	reading     bool                // lo leerá en la próxima vuelta
+	asked       []ask               // lo que falta que confirme la persona
 }
 
 func newTurnState(allowDelete bool) *turnState {
@@ -322,7 +339,7 @@ func (s *turnState) refuse(tools map[string]tool, name, args string) string {
 		if w, ok := s.withheld[name]; ok {
 			return refusedDelete + whereToDelete(name, w.app)
 		}
-		if t.traits&deletes != 0 || deletesWith(name, args) {
+		if t.traits&(deletes|asks) == deletes || deletesWith(name, args) {
 			return refusedDelete + whereToDelete(name, t.app)
 		}
 		// Una que no existe (o que no ha entrado en el mensaje).
@@ -332,6 +349,9 @@ func (s *turnState) refuse(tools map[string]tool, name, args string) string {
 	}
 	if !offered {
 		return ""
+	}
+	if why := s.refuseAsk(t, name, args); why != "" {
+		return why
 	}
 	if name == "web_leer" {
 		var in struct{ URL string }
@@ -562,8 +582,12 @@ func (a *agent) forgetFound(chat int64) {
 // normas (detrás solo queda la fecha) y manda sobre las líneas que hablan de
 // borrar con confirmación.
 func noDelete(c config) string {
+	except := ""
+	if slices.Contains(c.Apps, "gastos") {
+		except = " La excepción es Gastos: si tienes gastos_borrar y gastos_suscripcion_borrar, úsalas como se dice arriba."
+	}
 	return `
-- Ahora mismo no puedes borrar nada desde el chat, aunque otras líneas de arriba hablen de borrar: no tienes herramientas para ello. Si te piden borrar, eliminar o quitar algo, no pidas confirmación ni digas que lo has hecho: di en una línea que se borra en la web y pon el enlace de su app escribiendo exactamente [[web:APP]] con el nombre de la app (` + strings.Join(c.Apps, ", ") + `), por ejemplo [[web:` + firstApp(c) + `]]; el programa lo cambia por la dirección. Las notas se borran con la orden /borrarnota y su número (sale en /notas). No vacíes ni sobrescribas algo para que parezca borrado. Tachar, completar, archivar o marcar sí puedes.`
+- Ahora mismo no puedes borrar nada desde el chat, aunque otras líneas de arriba hablen de borrar: no tienes herramientas para ello. Si te piden borrar, eliminar o quitar algo, no pidas confirmación ni digas que lo has hecho: di en una línea que se borra en la web y pon el enlace de su app escribiendo exactamente [[web:APP]] con el nombre de la app (` + strings.Join(c.Apps, ", ") + `), por ejemplo [[web:` + firstApp(c) + `]]; el programa lo cambia por la dirección. Las notas se borran con la orden /borrarnota y su número (sale en /notas). No vacíes ni sobrescribas algo para que parezca borrado.` + except + ` Tachar, completar, archivar o marcar sí puedes.`
 }
 
 func firstApp(c config) string {

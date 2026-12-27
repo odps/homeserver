@@ -29,6 +29,9 @@ var (
 	reNumber = lazyRe(`\d+`)
 	reISIN   = lazyRe(`(?i)\b[A-Z]{2}[A-Z0-9]{9}\d\b`)
 
+	// reUUID es un texto que es un UUID, y nada más.
+	reUUID = lazyRe(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 	// reHidden es una etiqueta como las que pone tag(): la pista solo lleva
 	// letras. Lo que no sea exactamente así no se da por oculto: un correo
 	// puede traer escrito «TEL_1:612…».

@@ -18,7 +18,8 @@ import (
 // Lo que no es texto: botones, fotos y documentos, y notas de voz.
 //
 //   - Botones: el modelo termina su respuesta con [[botones: Sí | No]] y aquí
-//     se pintan bajo el mensaje. Pulsar uno es como escribir esa respuesta.
+//     se pintan bajo el mensaje. Pulsar uno es como escribir esa respuesta. Los que
+//     confirman algo son otros, y los pone el programa: confirmar.go.
 //   - Fotos e imágenes, y PDF: se mandan al modelo tal cual (decisión del
 //     02-11-2026: lee mejor que un OCR, aunque la IA ve lo que haya en ellas).
 //     En el historial queda solo «[foto]» y el pie, no la imagen.
@@ -149,6 +150,10 @@ func (t telegram) sendButtons(ctx context.Context, chat int64, text string, opts
 // pressed atiende la pulsación de un botón: quita los botones del mensaje y
 // sigue la conversación como si se hubiera escrito esa opción.
 func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallback) {
+	if act, app, id, ok := askData(cb.Data); ok {
+		a.answerAsk(ctx, tg, cb, act, app, id)
+		return
+	}
 	tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
 	if c.TelegramUser == 0 || cb.From.ID != c.TelegramUser || cb.Message == nil || !strings.HasPrefix(cb.Data, "b:") {
 		return

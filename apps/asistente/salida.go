@@ -67,6 +67,8 @@ func (a *agent) callTool(ctx context.Context, tools map[string]tool, call toolCa
 	if t.public {
 		out = p.hideText(ctx, out)
 	} else {
+		p.uuids = t.op.ID != ""
+		defer func() { p.uuids = false }()
 		out = p.hideJSON(ctx, out)
 	}
 	return cutMarked(out, maxToolResult)

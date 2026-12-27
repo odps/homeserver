@@ -58,6 +58,10 @@ type pseudonyms struct {
 	// texto («nota guardada: …») o en un error.
 	loaded bool
 	known  []knownValue // de más largo a más corto
+
+	// uuids: lo que se está mirando viene de una app con operaciones, donde los ids son
+	// UUID. Uno de cada treinta lleva dentro algo que parece un teléfono.
+	uuids bool
 }
 
 func newPseudonyms(st store, chat int64, memory bool) *pseudonyms {
@@ -212,6 +216,9 @@ var (
 // hideText cambia por etiquetas lo que se reconoce en un texto libre: los
 // datos que ya tienen una y los que se conocen por su forma.
 func (p *pseudonyms) hideText(ctx context.Context, s string) string {
+	if p.uuids && reUUID().MatchString(s) {
+		return s
+	}
 	p.load(ctx)
 	s = replaceKnown(s, slices.Clone(p.known), func(k knownValue) string { return p.tag(ctx, k.kind, k.value) })
 	tag := func(kind string) func(string) string {

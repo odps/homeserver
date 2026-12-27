@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"homeserver/platform/ops"
 )
 
 // Herramientas que el modelo puede usar. Lista cerrada: nada ejecuta órdenes
@@ -22,7 +24,8 @@ type tool struct {
 	// public: lo que devuelve no es de la persona, y sus campos no se ocultan
 	// por el nombre (el «numero» de una parada no es el de un documento).
 	public bool
-	traits trait // qué puede hacer: politica.go
+	traits trait      // qué puede hacer: politica.go
+	op     ops.OpMeta // la operación que hay detrás, si su app las tiene (confirmar.go)
 }
 
 // own marca una herramienta que trabaja en el servidor con datos de la persona.

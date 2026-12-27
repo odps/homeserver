@@ -27,6 +27,8 @@ func Spec() app.App {
 func setup(env *app.Env) error {
 	a := newAgent(store{env.DB, env.Box}, env.Log, env.DataDir, env.Config)
 	a.loop, a.once = env.Go, env.Once
+	// Poder borrar desde el chat en otra app es otra línea aquí, a propósito.
+	a.apps.ops = map[string]opsApp{"gastos": {env.Config("GASTOS_URL", "http://127.0.0.1:8110"), env.SignTo("gastos")}}
 	env.Go("asistente", a.run)
 	env.Mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

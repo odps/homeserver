@@ -125,7 +125,7 @@ func TestAllAppsFitWithoutDossier(t *testing.T) {
 	all = append(all, fakeTools("", "notas", 11)...)
 	n := 0
 	for app, count := range map[string]int{"noticias": 7, "libros": 9, "entreno": 19, "agenda": 22, "cartera": 8, "papeles": 4, "compra": 4,
-		"casa": 6, "habitos": 6, "series": 9, "coche": 6, "leer": 5, "gastos": 5, "dossier": 46} {
+		"casa": 6, "habitos": 6, "series": 9, "coche": 6, "leer": 5, "gastos": 9, "dossier": 46} {
 		all = append(all, fakeTools(app, app, count)...)
 		n++
 	}

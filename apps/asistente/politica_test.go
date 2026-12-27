@@ -36,6 +36,8 @@ func appToolNames(t *testing.T) []string {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no se encuentra el código de las apps: %v", err)
 	}
+	// Las de las apps con operaciones (platform/ops) van en su definición.
+	reOp := regexp.MustCompile(`\bTool:\s*"([a-z_]+)"`)
 	reTool := regexp.MustCompile(`mcp\.Tool\{\s*(?:Name:\s*(?:"([^"]+)"|name \+ "(_[a-z]+)"))?`)
 	var names []string
 	for _, f := range files {
@@ -45,6 +47,9 @@ func appToolNames(t *testing.T) []string {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, m := range reOp.FindAllStringSubmatch(string(b), -1) {
+			names = append(names, m[1])
 		}
 		for _, m := range reTool.FindAllStringSubmatch(string(b), -1) {
 			switch {
@@ -299,6 +304,12 @@ func TestDeletingArguments(t *testing.T) {
 		{"gastos_presupuesto", `{"mes":"2026-12"}`, false},
 		{"gastos_presupuesto", `{"presupuesto":null}`, false},
 		{"gastos_apuntar", `{"presupuesto":0}`, false},
+		{"gastos_presupuesto", `{"budgets":[{"category":"ocio","budget_eur":80},{"category":"casa","budget_eur":0}]}`, true},
+		{"gastos_presupuesto", `{"Budgets":[{"category":"ocio","Budget_EUR":0.0}]}`, true},
+		{"gastos_presupuesto", `{"budgets":[{"category":"ocio","budget_eur":0.004}]}`, true},
+		{"gastos_presupuesto", `{"budgets":[{"category":"ocio","budget_eur":-5}]}`, true},
+		{"gastos_presupuesto", `{"budgets":[{"category":"ocio","budget_eur":80.5}]}`, false},
+		{"gastos_presupuesto", `{"budgets":["x",null,{"budget_eur":null}]}`, false},
 	} {
 		if got := deletesWith(tc.name, tc.args); got != tc.want {
 			t.Errorf("%s %s: borra=%v", tc.name, tc.args, got)

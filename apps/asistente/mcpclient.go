@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"homeserver/platform/ops"
 	"homeserver/platform/version"
 )
 
@@ -22,6 +23,7 @@ import (
 type appTools struct {
 	gateway string
 	log     *slog.Logger
+	ops     map[string]opsApp // a las que se les puede confirmar algo (confirmar.go)
 
 	mu       sync.Mutex
 	token    string
@@ -98,6 +100,9 @@ func (m *appTools) tools(ctx context.Context, apps []string, token string) ([]to
 			}
 			nt := newTool(t.Name, t.Description, schemaFor(t.InputSchema), m.caller(app, t.Name, token))
 			nt.app, nt.reveal, nt.traits = app, !outsideTools[t.Name], traitsOf(t.Name, t.Description, t.Annotations)
+			if nt.op = m.opOf(app, t.Meta); asksFirst(t.Name, nt.op) {
+				nt.traits |= asks
+			}
 			out = append(out, nt)
 		}
 	}
@@ -129,25 +134,39 @@ func (m *appTools) caller(app, name, token string) func(context.Context, json.Ra
 		if err != nil {
 			return "", fmt.Errorf("%s no responde ahora", app) // el error lleva direcciones internas
 		}
-		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: a})
+		params := &mcp.CallToolParams{Name: name, Arguments: a}
+		_, withOps := m.ops[app]
+		q := askingFrom(ctx)
+		if withOps {
+			params.Meta = mcp.Meta{ops.MetaOutside: q.outside}
+		}
+		res, err := s.CallTool(ctx, params)
 		if err != nil {
 			m.drop(app) // la próxima vez se vuelve a conectar
 			return "", err
+		}
+		// Antes que nada: que no parezca un resultado bueno.
+		if withOps && q.take(res.Meta) {
+			return toJSON(map[string]string{"pendiente": textOf(res)}), nil
 		}
 		if res.StructuredContent != nil {
 			b, _ := json.Marshal(res.StructuredContent)
 			return string(b), nil
 		}
-		var parts []string
-		for _, c := range res.Content {
-			if t, ok := c.(*mcp.TextContent); ok {
-				parts = append(parts, t.Text)
-			}
-		}
-		text := strings.Join(parts, "\n")
+		text := textOf(res)
 		if res.IsError {
 			return "", fmt.Errorf("%s", text)
 		}
 		return text, nil
 	}
+}
+
+func textOf(res *mcp.CallToolResult) string {
+	var parts []string
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			parts = append(parts, t.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }

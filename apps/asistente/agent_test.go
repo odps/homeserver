@@ -30,6 +30,9 @@ type fakeTelegram struct {
 	sent   []string
 	markup []any             // reply_markup de cada envío (nil si no lleva)
 	edited int               // botones quitados
+	bodies []map[string]any  // cada sendMessage, entero
+	edits  []map[string]any  // y cada editMessageText
+	alerts []string          // lo que dice cada answerCallbackQuery
 	files  map[string][]byte // ficheros que se pueden bajar (file_id → datos)
 	voices [][]byte          // notas de voz enviadas
 }
@@ -71,11 +74,23 @@ func (f *fakeTelegram) server(t *testing.T) *httptest.Server {
 			f.mu.Lock()
 			f.sent = append(f.sent, body["text"].(string))
 			f.markup = append(f.markup, body["reply_markup"])
+			f.bodies = append(f.bodies, body)
 			f.mu.Unlock()
 			w.Write([]byte(`{"ok":true,"result":{}}`))
 		case "getFile":
 			id, _ := body["file_id"].(string)
 			w.Write([]byte(`{"ok":true,"result":{"file_path":"` + id + `","file_size":10}}`))
+		case "editMessageText":
+			f.mu.Lock()
+			f.edits = append(f.edits, body)
+			f.mu.Unlock()
+			w.Write([]byte(`{"ok":true,"result":true}`))
+		case "answerCallbackQuery":
+			f.mu.Lock()
+			text, _ := body["text"].(string)
+			f.alerts = append(f.alerts, text)
+			f.mu.Unlock()
+			w.Write([]byte(`{"ok":true,"result":true}`))
 		case "editMessageReplyMarkup":
 			f.mu.Lock()
 			f.edited++
