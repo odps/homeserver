@@ -42,7 +42,7 @@ func TestFechas(t *testing.T) {
 		{mar, "en Semana Santa", "2027-03-21..2027-03-28"}, {mar, "el Viernes Santo", "2027-03-26"}, {mar, "el black friday", "2026-11-27"}, {mar, "en nochevieja", "2026-12-31"}, {mar, "en año nuevo", "2027-01-01"},
 		// Madrugada del miércoles 4.
 		{"2026-11-04 00:30", "mañana tengo dentista", "2026-11-04|2026-11-05"}, {"2026-11-04 00:30", "pasado mañana", "2026-11-05|2026-11-06"}, {"2026-11-04 00:30", "mañana jueves", "2026-11-05"},
-		{"2026-11-04 00:30", "hoy he hecho pierna", "2026-11-03|2026-11-04"}, {"2026-11-04 00:30", "qué tengo hoy", "2026-11-04"}, {"2026-11-05 00:30", "el jueves", "2026-11-05|2026-11-12"}, {"2026-11-05 12:00", "el jueves", "2026-11-12"},
+		{"2026-11-04 00:30", "hoy he hecho pierna", "2026-11-03"}, {"2026-11-04 00:30", "qué tengo hoy", "2026-11-04"}, {"2026-11-05 00:30", "el jueves", "2026-11-05|2026-11-12"}, {"2026-11-05 12:00", "el jueves", "2026-11-12"},
 		// Fin de año, y sin contar de 24 en 24 horas al cambiar la hora.
 		{"2026-12-31 23:50", "mañana", "2027-01-01"}, {"2027-03-27 23:30", "mañana", "2027-03-28"}, {"2027-10-30 23:30", "dentro de dos días", "2027-11-01"},
 	} {

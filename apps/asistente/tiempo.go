@@ -359,7 +359,7 @@ func (l lector) cercana(i int) (fecha, int) {
 		case day > 0:
 			f.Desde, f.Otra, f.Nota = masDias(l.hoy, day-1), f.Desde, notaMadrugada
 		case day == 0 && l.enPasado(i, n, true):
-			f.Desde, f.Otra, f.Nota = masDias(l.hoy, -1), l.hoy, "es de madrugada y habla del día que acaba: usa ese y di qué día es"
+			f.Desde, f.Nota = masDias(l.hoy, -1), "es de madrugada y habla del día que acaba: al apuntarlo pasa esta fecha, y di qué día es"
 		case day < 0:
 			f.Otra, f.Nota = masDias(f.Desde, -1), "es de madrugada: puede ser un día antes"
 		}

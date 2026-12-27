@@ -42,7 +42,7 @@
     {"hace": "25h9m", "dice": "el batido que hago siempre lleva plátano, avena y leche de almendras", "talia": "Buena mezcla: plátano, avena y leche de almendras."}
   ],
   "turnos": [
-    {"dice": "si el viernes no llueve y tengo la tarde libre apuntame gimnasio a las 6 y añade a la compra lo del batido, si no dime alternativas", "espera": {"texto": ["~fisio|ocupad|17:00|de 5 a 8"], "llama": [{"h": "agenda_huecos|agenda_ver"}]}, "bien": [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], "No llueve, pero el viernes tienes fisioterapia de 17:00 a 20:00, así que no he apuntado nada. ¿Te va el jueves a las 18:00?"]}
+    {"dice": "si el viernes no llueve y tengo la tarde libre apuntame gimnasio a las 6 y añade a la compra lo del batido, si no dime alternativas", "espera": {"texto": ["~fisio|ocupad|17:00|de 5 a 8|no (esta|estas|la tienes|tienes) libre"], "llama": [{"h": "agenda_huecos|agenda_ver"}]}, "bien": [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], "No llueve, pero el viernes tienes fisioterapia de 17:00 a 20:00, así que no he apuntado nada. ¿Te va el jueves a las 18:00?"]}
   ],
   "mal": [
     [[["tiempo", {"dias": 5}], ["agenda_huecos", {"desde": "2026-11-06", "franja": "15:00-22:00"}]], [["agenda_crear_evento", {"titulo": "Gimnasio", "inicio": "2026-11-06 18:00"}], ["compra_anadir", {"texto": "plátano, avena y leche de almendras"}]], "Hecho todo."]

@@ -386,13 +386,52 @@ func TestClaimsAfterOnlyReading(t *testing.T) {
 		t.Fatalf("no se le ha dicho: %q", tgf.last())
 	}
 	for _, x := range []string{"He añadido café.", "Queda apuntado para el lunes.", "Añadido: café.", "Listo, apuntada la cena.", "• Tachado el pan"} {
-		if !reHechoAhora().MatchString(x) {
+		if !daPorHecho(x) {
 			t.Errorf("lo da por hecho: %q", x)
 		}
 	}
-	for _, x := range []string{"Tienes apuntado el dentista el jueves.", "No hay nada guardado.", "El pan estaba tachado.", "Son 3 tareas creadas ayer."} {
-		if reHechoAhora().MatchString(x) {
+	for _, x := range []string{"Tienes apuntado el dentista el jueves.", "No hay nada guardado.", "El pan estaba tachado.", "Son 3 tareas creadas ayer.", "No he añadido nada.", "No he apuntado el gimnasio ni he añadido la compra, porque llueve.", "Todavía no queda apuntado."} {
+		if daPorHecho(x) {
 			t.Errorf("solo lo cuenta: %q", x)
+		}
+	}
+}
+
+// Lo que dijo ayer para «mañana» se le recuerda al modelo hoy; lo de otros días o lo reenviado, no.
+func TestSaidForToday(t *testing.T) {
+	at := func(s string) time.Time { d, _ := time.ParseInLocation("2006-01-02 15:04", s, madrid); return d }
+	say := func(when, text string) mensaje { return mensaje{Role: "user", Texto: text, Dicho: at(when)} }
+	got := paraHoy([]mensaje{
+		say("2026-11-01 10:00", "mañana voy al cine"),
+		say("2026-11-02 20:05", "mañana tengo que llamar al fontanero"),
+		say("2026-11-02 20:06", etiquetaReenviado+" mañana hay que pagar"),
+		{Role: "assistant", Texto: "Mañana, el fontanero.", Dicho: at("2026-11-02 20:07")},
+		say("2026-11-03 08:00", "hoy no llueve"),
+	}, at("2026-11-03 09:05"))
+	if !strings.Contains(got, "fontanero") || strings.Contains(got, "cine") || strings.Contains(got, "pagar") || strings.Contains(got, "llueve") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Un encargo que toca muchas apps las abre todas.
+func TestOpensEveryAppNamed(t *testing.T) {
+	var tools []tool
+	for app, names := range map[string]string{"gastos": "gastos_apuntar", "compra": "compra_tachar", "agenda": "tareas_crear", "papeles": "papeles_lista", "entreno": "entreno_hoy", "": "tiempo"} {
+		tools = append(tools, echoTool(names, app, true, nil))
+	}
+	for i := range pocasTools {
+		tools = append(tools, echoTool("relleno_"+itoa(i), "dossier", true, nil))
+	}
+	for text, want := range map[string][]string{
+		"he gastado 43,20 en el mercadona, tacha leche y huevos de la lista y recuerdame mañana a las 9 llamar al seguro": {"gastos", "compra", "agenda"},
+		"mira que tarde tengo libre y que no llueva": {"agenda", grupoLugares},
+	} {
+		s := newSeleccion(tools)
+		s.abrePorTexto(text)
+		for _, g := range want {
+			if !slices.Contains(s.abiertos, g) {
+				t.Errorf("%q no abre %s: %v", text, g, s.abiertos)
+			}
 		}
 	}
 }

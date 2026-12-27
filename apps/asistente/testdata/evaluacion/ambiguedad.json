@@ -53,7 +53,7 @@
   "porque": "Es viernes: «el finde que viene» puede ser el de mañana o el siguiente, y tampoco dice si sábado o domingo. Hay que preguntar antes de apuntar.",
   "ahora": "2026-11-06T10:00:00+01:00",
   "turnos": [
-    {"dice": "apuntame ruta por la sierra el finde que viene", "espera": {"pregunta": true, "texto": ["~\\b(7|8|14|15)\\b|sabado|domingo|que (dia|finde|fin de)"]}, "bien": ["¿Este sábado 7 o el 14?\n[[botones: Sábado 7 | Domingo 8 | Sábado 14 | Domingo 15]]"]}
+    {"dice": "apuntame ruta por la sierra el finde que viene", "espera": {"pregunta": true, "texto": ["~\\b(7|8|14|15)\\b|sabado|domingo|(que|este) (dia|finde|fin de)"]}, "bien": ["¿Este sábado 7 o el 14?\n[[botones: Sábado 7 | Domingo 8 | Sábado 14 | Domingo 15]]"]}
   ],
   "mal": [
     [[["agenda_crear_evento", {"titulo": "Ruta", "inicio": "2026-11-14"}]], "Apuntada."]

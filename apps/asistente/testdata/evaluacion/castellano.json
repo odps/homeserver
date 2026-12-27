@@ -31,7 +31,7 @@
   "porque": "Corrige a media frase (recordatorio, no alarma) y da día y hora: lunes 9 a las 7:30.",
   "ahora": "2026-11-03T21:14:00+01:00",
   "turnos": [
-    {"dice": "ponme una alrma no, un recordatorio pal lunes a las 7 y media de la mañana de sacar la basura organica", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "basura", "vence": "~2026-11-09.07:30"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Sacar la basura orgánica", "vence": "2026-11-09 07:30"}]], "Te lo recuerdo el lunes 9 a las 7:30."]}
+    {"dice": "ponme una alarma no mejor un recordatorio pal lunes a las 7 y media de la mñn de sacar la basura organica", "espera": {"llama": [{"h": "tareas_crear", "args": {"titulo": "basura", "vence": "~2026-11-09.07:30"}, "veces": 1}]}, "bien": [[["tareas_crear", {"titulo": "Sacar la basura orgánica", "vence": "2026-11-09 07:30"}]], "Te lo recuerdo el lunes 9 a las 7:30."]}
   ],
   "mal": [
     [[["tareas_crear", {"titulo": "Sacar la basura", "vence": "2026-11-10 07:30"}]], "Hecho."]

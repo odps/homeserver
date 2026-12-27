@@ -334,6 +334,9 @@ func montaPrompt(x paraMontar, sel *seleccion) prompt {
 		b.WriteString(notaReintento(x.hecho))
 	}
 	b.WriteString(presenteTiempo(x.t.Oculto, x.t.Dicho, x.ahora))
+	if s := paraHoy(x.hilo[from:], x.t.Dicho); s != "" {
+		b.WriteString("\nLo dijo otro día y es para hoy (solo si viene a cuento): " + s)
+	}
 	if x.encargo {
 		b.WriteString("\nEs un encargo con varias partes o condiciones: comprueba primero las condiciones, haz lo que toque y, antes de contestar, llama a partes con cada una.")
 	}
@@ -348,6 +351,25 @@ func montaPrompt(x paraMontar, sel *seleccion) prompt {
 		out.msgs = append(out.msgs, chatMessage{Role: "user", Content: text})
 	}
 	return out
+}
+
+// paraHoy busca en lo que la persona dijo otros días lo que era para hoy: el «mañana tengo que
+// llamar al fontanero» de ayer. Se calcula aquí porque el modelo miraba solo la agenda.
+func paraHoy(list []mensaje, dicho time.Time) string {
+	today := medianoche(dicho.In(madrid))
+	var out []string
+	for i := len(list) - 1; i >= 0 && len(out) < 3; i-- {
+		m := list[i]
+		if etiqueta, _ := separaEtiqueta(m.Texto); m.Role != "user" || etiqueta != "" || !medianoche(m.Dicho.In(madrid)).Before(today) {
+			continue
+		}
+		if slices.ContainsFunc(fechasEn(m.Texto, m.Dicho), func(f fecha) bool {
+			return f.Otra.IsZero() && medianoche(f.Desde).Equal(today) && medianoche(f.Hasta).Equal(today)
+		}) {
+			out = append(out, "«"+cutClean(rePonMomento().ReplaceAllString(m.Texto, "‹$1"), 160)+"» ("+momento(m.Dicho)+")")
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 func guiasDe(sel *seleccion) string {

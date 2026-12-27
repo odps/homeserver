@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,6 +75,9 @@ func esfuerzoDe(text string, grupos int, espera bool) string {
 		points++
 	}
 	if grupos >= 2 {
+		points++
+	}
+	if grupos >= 3 && len(verbs) >= 2 {
 		points++
 	}
 	if len([]rune(text)) > 280 {
@@ -425,7 +429,7 @@ func (v *vueltas) corre(ctx context.Context) (string, error) {
 			nudged[why] = true
 			v.a.log.Warn("respuesta por repasar", "motivo", why)
 			v.msgs = append(v.msgs, chatMessage{Role: "assistant", Content: out})
-			v.system(text)
+			v.system(text + " La persona no ha visto esa respuesta: escríbele la buena entera, sin disculparte ni decir que corriges.")
 			continue
 		}
 		if out == "" {
@@ -466,7 +470,7 @@ func (v *vueltas) repasa(out string) (motivo, text string) {
 	case v.hechas == 0 && claimsAction(out):
 		// Copia el «apuntado» de turnos anteriores.
 		return "sin herramientas", nudgeNoTools
-	case reHechoAhora().MatchString(out) && len(v.previas) == 0 && len(v.st.asked) == 0 &&
+	case daPorHecho(out) && len(v.previas) == 0 && len(v.st.asked) == 0 &&
 		!slices.ContainsFunc(v.usadas, func(n string) bool { return !soloLee[n] }):
 		return "solo ha consultado", "En este mensaje solo has consultado: no has apuntado, añadido, cambiado ni quitado nada, y tu respuesta dice que sí. Si te lo ha pedido, llama ahora a la herramienta. Si cuentas algo que ya estaba hecho de antes, dilo así."
 	case len(v.fallos) > 0 && !reNiega().MatchString(out):
@@ -480,6 +484,21 @@ func (v *vueltas) repasa(out string) (motivo, text string) {
 // reHechoAhora es dar algo por hecho en este momento: «he añadido», «queda apuntado», o la
 // frase que empieza por ello. «Tienes apuntado el dentista» no lo es.
 var reHechoAhora = lazyRe(`(?i)(?:(?:^|[^\p{L}])(?:he|queda|quedan|dejo)\s+(?:\p{L}+\s+)?|(?:^|[\n.!:;])[\s•✅]*(?:(?:listo|hecho|vale|ok|perfecto)[,.:]?\s+)?)(?:apuntad|anotad|guardad|registrad|tachad|borrad|cambiad|movid|cread|quitad|añadid|actualizad|marcad|programad)[oa]s?(?:[^\p{L}]|$)`)
+
+// daPorHecho dice si una respuesta cuenta algo como hecho ahora. «No he añadido nada» no.
+func daPorHecho(s string) bool {
+	for _, at := range reHechoAhora().FindAllStringIndex(s, -1) {
+		before := s[:at[0]]
+		if i := strings.LastIndexAny(before, ".\n;:!?"); i >= 0 {
+			before = before[i+1:]
+		}
+		ws := seal.Words(before + " " + s[at[0]:at[1]])
+		if !slices.ContainsFunc(ws, func(w string) bool { return w == "no" || w == "tampoco" || w == "ni" || w == "si" || w == "cuando" }) {
+			return true
+		}
+	}
+	return false
+}
 
 var reNiega = lazyRe(`(?i)(?:^|[^\p{L}])(?:no|sin|falta|falló|fallado|error|tampoco|imposible|pendiente)(?:[^\p{L}]|$)`)
 
@@ -823,11 +842,11 @@ func (v *vueltas) cuentaPartes(args string) string {
 	again := v.partes
 	v.partes = true
 	n := map[string]int{}
-	writes := false
+	writes := 0
 	for _, p := range in.Partes {
 		n[p.Estado]++
 		if p.Estado == parteHecha && (claimsAction(p.Que) || pideEscribir(p.Que)) {
-			writes = true
+			writes++
 		}
 	}
 	var wrong []string
@@ -837,7 +856,10 @@ func (v *vueltas) cuentaPartes(args string) string {
 	if len(v.fallos) > 0 && n[parteNo]+n[partePregunta]+n[parteBoton] == 0 {
 		wrong = append(wrong, "no ha salido bien: "+strings.Join(v.fallos, ", "))
 	}
-	if writes && len(v.escrito) == 0 && len(v.previas) == 0 && !slices.ContainsFunc(v.usadas, func(n string) bool { return !soloLee[n] }) {
+	if len(v.escrito) > 0 && writes > len(v.escrito) && len(v.previas) == 0 {
+		wrong = append(wrong, fmt.Sprintf("das por hechas %d cosas que se apuntan o cambian y solo han salido bien estas llamadas: %s; mira si falta alguna", writes, strings.Join(v.escrito, ", ")))
+	}
+	if writes > 0 && len(v.escrito) == 0 && len(v.previas) == 0 && !slices.ContainsFunc(v.usadas, func(n string) bool { return !soloLee[n] }) {
 		wrong = append(wrong, "das por hecho algo que hay que apuntar o cambiar y no has llamado a ninguna herramienta que lo haga")
 	}
 	if len(wrong) > 0 && !again {

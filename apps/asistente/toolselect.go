@@ -45,14 +45,14 @@ func grupoDe(t tool) string {
 var appWords = map[string][]string{
 	"agenda":     {"agenda", "evento", "cita", "reunion", "calendario", "tarea", "recuerdame", "recordatorio", "avisa", "cumple", "rutina", "hoy", "manana", "semana", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo", "finde", "resumen", "hueco", "libre", "quedar", "quedado", "dentista", "medico"},
 	grupoCorreo:  {"correo", "email", "mail", "gmail", "bandeja", "remitente", "contacto", "telefono", "direccion", "llamar", "envio", "paquete", "pedido"},
-	grupoLugares: {"cerca", "ubicacion", "llueve", "llover", "llovera", "lluvia", "tiempo", "temperatura", "calor", "frio", "paraguas", "bus", "autobus", "metro", "tranvia", "parada", "farmacia", "restaurante", "llegar"},
-	"entreno":    {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "corrido", "comida", "comido", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion", "progres", "analisis", "volumen", "1rm", "plan"},
+	grupoLugares: {"cerca", "ubicacion", "llue", "llov", "lluv", "tiempo", "temperatura", "calor", "frio", "paraguas", "bus", "autobus", "metro", "tranvia", "parada", "farmacia", "restaurante", "llegar"},
+	"entreno":    {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "corrido", "comi", "huevo", "arroz", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion", "progres", "analisis", "volumen", "1rm", "plan"},
 	"compra":     {"compra", "lista", "super", "mercadona", "leche", "huevos", "pan", "comprar"},
 	"papeles":    {"papeles", "documento", "dni", "pasaporte", "carne", "nie", "tie", "itv", "seguro", "garantia", "contrato", "caduca", "vence", "renovar"},
 	"libros":     {"libro", "leyendo", "novela", "autor", "capitulo", "comic", "manga", "manhwa", "biblioteca", "isbn"},
 	"noticias":   {"noticia", "titular", "prensa", "periodico", "actualidad"},
 	"cartera":    {"cartera", "accion", "acciones", "etf", "fondo", "cripto", "bitcoin", "btc", "eth", "kraken", "binance", "degiro", "inversion", "cotiza", "bolsa"},
-	"gastos":     {"gasto", "gastado", "gaste", "pague", "pagado", "ingreso", "cobro", "suscripcion", "presupuesto", "dinero", "euros", "nomina", "factura"},
+	"gastos":     {"gast", "pague", "pagado", "pagar", "costado", "cobrado", "ingreso", "cobro", "suscripcion", "presupuesto", "dinero", "euros", "nomina", "factura"},
 	"casa":       {"casa", "luz", "electricidad", "kwh", "pvpc", "lavadora", "mantenimiento", "caldera", "filtro", "contador", "lectura", "agua", "gas", "consumo"},
 	"coche":      {"coche", "vehiculo", "gasolina", "gasoil", "diesel", "repost", "gasolinera", "litros", "km", "kilometros", "taller", "aceite", "neumatico", "itv"},
 	"habitos":    {"habito", "racha", "diario", "animo", "energia", "dormido", "sueno", "medita", "vasos", "hecho"},
@@ -64,7 +64,7 @@ var appWords = map[string][]string{
 
 // appOrder es el orden de los grupos, de más a menos usado: en él van al modelo cuando caben
 // todos, y desempata cuando un mensaje nombra varios.
-var appOrder = []string{"noticias", "libros", "entreno", "agenda", grupoCorreo, grupoLugares, "cartera", "papeles", "compra", "casa", "habitos", "series", "coche", "leer", "gastos", "dossier"}
+var appOrder = []string{"noticias", "libros", "entreno", "agenda", grupoCorreo, grupoLugares, "cartera", "papeles", "compra", "gastos", "casa", "habitos", "series", "coche", "leer", "dossier"}
 
 func appRank(app string) int {
 	if i := slices.Index(appOrder, app); i >= 0 {
@@ -100,8 +100,10 @@ var reUsedTools = lazyRe(`\[Herramientas:([^\]\n]*)\]`)
 const (
 	// pocasTools son las que se mandan todas, sin elegir.
 	pocasTools = 60
-	// abreSolas son los grupos que abre un mensaje por lo que dice.
-	abreSolas = 4
+	// abreSolas son los grupos que abre un mensaje por lo que dice. Con cuatro, en «he gastado
+	// 43 en el súper, tacha la leche y recuérdame llamar al seguro» se quedaba fuera Gastos, y
+	// el modelo decía que lo había apuntado.
+	abreSolas = 6
 )
 
 // seleccion son las herramientas de un turno: la base, que va siempre y en el mismo orden, y
