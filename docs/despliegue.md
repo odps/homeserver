@@ -38,7 +38,7 @@ Para mirar sin publicar: `go run ./cmd/release aprobar -solo-comprobar`. Para un
 - **«El paquete del móvil lleva algo que no debería: ./builds.json».** Tu copia guardada de la herramienta es de antes de que todo fuera en un solo programa y no entiende el paquete nuevo. No pasa nada y no ha publicado nada: ponla al día con los pasos de [La copia de la herramienta](#la-copia-de-la-herramienta) y repite. Si después de eso dice que el paquete lleva **otra cosa** que no debería, o que falta o sobra algo, no lo publiques.
 - **«El borrador no sale de este código».** CI ha compilado otra cosa. Si lo único que no cuadra es `builds.json` y esa versión cambia `cmd/release`, puede ser que tu copia de la herramienta sea más antigua: ponla al día y repite. Si no, no lo publiques: pide otro borrador con `gh workflow run ci.yml` y, si vuelve a pasar, hay que averiguar por qué. La opción `-aunque-no-cuadre "el motivo"` existe para cuando ya se sabe la causa y es inofensiva; el motivo queda apuntado en `%USERPROFILE%\.homeserver\aprobaciones.log`.
 - **«No se ha podido compilar aquí».** Suele ser que no hay conexión para bajar Go o una dependencia. Repite la orden.
-- **«El borrador no tiene release.json».** Es de antes de que hubiera firmas, o CI no terminó. Pide otro con `gh workflow run ci.yml`. (Un commit que solo cambie documentación, o vacío, no crea borrador.)
+- **«El borrador no tiene release.json».** Es de antes de que hubiera firmas, o CI no terminó. Pide otro con `gh workflow run ci.yml`. (Un commit que solo cambie documentación o la app de Android, o vacío, no crea borrador.)
 - **«Lleva el campo … que la versión que hay en el móvil no conoce».** Si se publicara, el móvil rechazaría esa versión y todas las siguientes. Primero hay que desplegar un updater que entienda ese campo, y después lo que lo usa.
 - **«No puedo comprobar que la publicada la aprobaras tú».** Lo que cambia se cuenta desde la publicada, así que tiene que llevar tu firma.
   - Si es un fallo de conexión, repite la orden.
@@ -115,6 +115,59 @@ El panel dice «El updater no da señales» o «El updater falla en todas las vu
 
 Para saber si un updater funciona en el móvil sin cambiar nada: `<carpeta>/bin/updater comprobar`. Es lo que hace el móvil con cada versión nueva antes de instalarla. Arranca también, sin que hagan nada, todas las apps y servicios de esa versión, solas y juntas, y dice cuál falla.
 
+## La app de Android
+
+Va aparte: ni la instala el servidor ni pasa por `aprobar`. Se compila y se firma en tu PC, y se publica en GitHub en una release fija, `app`, de la que la baja el móvil desde `/descargas/`. Hacen falta un JDK y el SDK de Android, en `ANDROID_HOME` o en `~/Android`.
+
+Las órdenes son nuevas: la primera vez, pon al día [la copia de la herramienta](#la-copia-de-la-herramienta).
+
+### La clave (una sola vez)
+
+```
+& "$HOME\.homeserver\release.exe" app claves
+```
+
+Crea `app.p12` en `%USERPROFILE%\.homeserver`. La frase puede ser la de siempre si no lleva tildes, eñes ni signos raros. **Cópialo ese mismo día a las dos memorias USB**: sin él no se puede actualizar la app.
+
+### Publicar una versión
+
+```
+& "$HOME\.homeserver\release.exe" app publicar
+```
+
+1. exige que no haya cambios sin commit, que estés en lo último de `main` y que el CI de Android haya acabado bien con ese código;
+2. compila la app, en una copia aparte de ese commit;
+3. te enseña la versión, el tamaño, los permisos (los nuevos, marcados) y los commits desde la publicada;
+4. te pide la frase, la firma y comprueba que lleva tu certificado y el mismo que la publicada;
+5. te pide un «sí» y la publica. La app dirá que hay una nueva.
+
+Para mirar sin publicar, `-solo-comprobar`. Mira sobre todo los **permisos**: uno nuevo que no esperabas es motivo para parar. Si la subida se corta a medias, repite la orden: si la app ya está arriba, no la compila otra vez y solo sube `app.json`, que es lo que falta.
+
+Si lo que cambia en la app necesita algo nuevo del servidor, despliega antes el servidor.
+
+### Volver atrás
+
+Android no deja bajar de versión. Se publica una más nueva con el código de antes:
+
+```
+git revert <commit>
+git push
+gh run watch                       # el CI de Android
+& "$HOME\.homeserver\release.exe" app publicar
+```
+
+No borres la release `app` ni la quites de prerelease: la página de descargas apunta a ella, y como versión normal taparía la del servidor.
+
+### Se ha perdido la clave, o la frase
+
+Busca `app.p12` en las memorias USB. Si no aparece, no hay forma de actualizar la app que ya está instalada:
+
+1. borra la release: `gh release delete app --cleanup-tag`;
+2. aparta el `app.p12` que ya no se abre, si lo hay, crea otro con `app claves` y publica;
+3. en cada móvil, desinstala la app, instala la nueva y vuelve a unirla a la cuenta. Lo que no se había mandado al servidor se pierde; lo demás está en él.
+
+**Si alguien ha podido llevarse el fichero y sabe la frase**, puede hacer una app que Android tome por una actualización de la tuya, pero no ponerla en tu GitHub: haz lo mismo, y no instales la app de ningún otro sitio.
+
 ## No se puede entrar
 
 Qué hacer en cada caso, también sin contraseñas ni códigos: [Las cuentas, y cómo volver a entrar](cuentas.md#no-se-puede-entrar).
@@ -128,6 +181,7 @@ Están en `%USERPROFILE%\.homeserver`, cifradas con tu frase de paso:
 | `firma-actual.age` | firma los despliegues |
 | `firma-siguiente.age` | la de repuesto; el móvil ya la acepta |
 | `copias.age` | abre las copias de seguridad |
+| `app.p12` | firma la app de Android ([La app de Android](#la-app-de-android)); se crea aparte |
 | `claves-publicas.json` | las partes públicas; no es secreto |
 
 ### Crearlas (una sola vez)

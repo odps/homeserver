@@ -30,7 +30,7 @@ import (
 const cookieName = "__Host-hs_session"
 
 // Rutas propias de la pasarela; ninguna app puede llamarse así.
-var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true, "api": true, "avisos": true}
+var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true, "api": true, "avisos": true, "hub": true, "_app": true, "descargas": true}
 
 //go:embed web
 var webFS embed.FS
@@ -260,6 +260,7 @@ func (g *gateway) handler() http.Handler {
 	}
 	g.rutasInicio(mux)
 	g.rutasAvisos(mux)
+	g.rutasApp(mux)
 	mux.HandleFunc(rutaAPI, g.api)
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
@@ -389,9 +390,11 @@ func (g *gateway) pinta(w http.ResponseWriter, r *http.Request, status int, k *u
 }
 
 // manda es para todas las páginas de la pasarela. Ninguna se guarda: enseñan sesiones,
-// direcciones y claves recién creadas.
+// direcciones y claves recién creadas. Quien necesite otra CSP la pone antes.
 func (g *gateway) manda(w http.ResponseWriter, r *http.Request, status int, name string, pinta func(*bytes.Buffer) error) {
-	w.Header().Set("Content-Security-Policy", gatewayCSP)
+	if w.Header().Get("Content-Security-Policy") == "" {
+		w.Header().Set("Content-Security-Policy", gatewayCSP)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	var page bytes.Buffer
 	if err := pinta(&page); err != nil {

@@ -66,7 +66,8 @@ type cuentaStore struct {
 	clave string // la que cifra los códigos de verificación (caja)
 	panel *factorPanel
 
-	llaves *llaveStore // las llaves de acceso, en su fichero (llaves.go)
+	llaves  *llaveStore // las llaves de acceso, en su fichero (llaves.go)
+	moviles *movilStore // y los móviles con la app (moviles.go)
 
 	op      sync.Mutex // operaciones de varios ficheros y el repaso, de una en una
 	avisada bool       // ya se ha dicho que están rotas; con op
@@ -84,7 +85,7 @@ func newCuentaStore(state, env, secreto string) *cuentaStore {
 	return &cuentaStore{
 		path: filepath.Join(state, "gateway-accounts.json"), clave: filepath.Join(env, claveCuentas),
 		panel: nuevoFactorPanel(filepath.Join(env, "gateway.env"), secreto), pasos: map[string]pasoUsado{},
-		llaves: newLlaveStore(state, env),
+		llaves: newLlaveStore(state, env), moviles: newMovilStore(state, env),
 	}
 }
 
@@ -359,6 +360,7 @@ func (g *gateway) repaso(now time.Time) {
 	defer g.cuentas.op.Unlock()
 	g.repasoCuentas(now)
 	g.repasoLlaves()
+	g.repasoMoviles(now)
 	g.repasoSesiones(now)
 	g.repasoAvisos(now)
 	if err := g.cuentas.guardaPasos(); err != nil && !errors.Is(err, errCuentasRotas) {
@@ -406,7 +408,7 @@ func (g *gateway) repasoSesiones(now time.Time) {
 			}
 			sess.Fac, sess.AMR = e.f.id, amr2c
 		}
-		return !cuadra(sess, credCuenta(u.Hash), e) || sinSuLlave(sess, u, e)
+		return !cuadra(sess, credCuenta(u.Hash), e) || sinSuLlave(sess, u, e) || g.sesionSinMovil(sess, u, e)
 	})
 	f := g.cuentas.panel.actual()
 	g.sessions.repasa(now, func(sess *session) bool {
@@ -823,6 +825,7 @@ func (g *gateway) reparaCuentas() (sinCodigo []string, err error) {
 	if err == nil {
 		g.cuentas.avisada = false
 		g.repasoLlaves() // las cuentas tienen otro id
+		g.repasoMoviles(g.clock())
 		g.repasoSesiones(g.clock())
 	}
 	return sinCodigo, err

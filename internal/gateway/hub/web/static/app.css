@@ -34,6 +34,7 @@
 .protege h2 { margin: 0; font: 600 1.15rem/1.2 var(--serif); }
 .protege p { margin: .3rem 0 0; color: var(--ink-2); font-size: var(--t-body); }
 .sigue { margin-top: 2.2rem; }
+.descargar { margin: 1.6rem 0 0; }
 
 /* Filas que llevan a otra página. */
 .ir { color: var(--accent); font-size: var(--t-small); font-weight: 600; text-align: right; }
@@ -51,6 +52,11 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .puerta .btn { width: 100%; margin-top: 1.5rem; }
 .puerta .btn.ghost { width: auto; margin: .6rem 0 -.6rem; padding-inline: 0; color: var(--accent); }
 .puerta-nota { margin: 1.4rem 0 0; color: var(--muted); font-size: var(--t-small); }
+.puerta .datos { margin: 1.4rem 0 0; border-top: 1px solid var(--rule); }
+.puerta .datos div { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem 0; border-bottom: 1px solid var(--rule); }
+.puerta .datos dt { color: var(--muted); }
+.puerta .datos dd { margin: 0; min-width: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.puerta .datos .quiet { font-weight: 400; }
 .puerta-otras { list-style: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.2rem; margin: 1rem 0 0; padding: 0; }
 .puerta-otras a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent); font-size: var(--t-body); font-weight: 600; }
 .codigo { font: 500 1.5rem/1.2 var(--mono); letter-spacing: .22em; font-variant-numeric: tabular-nums; }
@@ -84,6 +90,7 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .salir { margin-top: 2.2rem; }
 .salir .help { max-width: 30rem; margin: .7rem 0 0; }
 .pasos { list-style: none; counter-reset: paso; margin: 0; padding: 0; }
+.note + .pasos { margin-top: 1.6rem; }
 .pasos > li { counter-increment: paso; padding: 1.4rem 0 1.6rem; border-top: 1px solid var(--rule); }
 .pasos h2 { margin: 0 0 1rem; font: 600 1.25rem/1.2 var(--serif); letter-spacing: -.012em; }
 .pasos h2::before { content: counter(paso) ". "; color: var(--accent); }

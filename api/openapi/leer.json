@@ -1,0 +1,418 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Leer después",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/leer/item.save": {
+      "post": {
+        "operationId": "item.save",
+        "summary": "Guardar un enlace",
+        "description": "Guarda un enlace para leerlo después. La página se descarga luego: no hay que esperar",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "https://…"
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "el título que ya se sabe; luego manda el de la página"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "url": "https://medio.example/noticia",
+                "title": "Una noticia de ejemplo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "description": "saved (guardado) o already (ya estaba; si estaba archivado, vuelve a pendientes)"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/leer/item.saved": {
+      "post": {
+        "operationId": "item.saved",
+        "summary": "Ver cuáles están guardados",
+        "description": "Cuáles de esos enlaces están ya en sus pendientes",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "urls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "300 como mucho, y 64 KB en total"
+                  }
+                },
+                "required": [
+                  "urls"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "urls": [
+                  "https://medio.example/noticia"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "saved": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "los que tiene en pendientes, escritos como se han mandado; los archivados, no"
+                    }
+                  },
+                  "required": [
+                    "saved"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

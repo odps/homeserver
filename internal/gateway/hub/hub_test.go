@@ -167,6 +167,24 @@ func muestras(t testing.TB) []muestra {
 				"wxyz-abcd-6723-efgh", "ijkl-mnop-4567-qrst", "uvwx-yzab-2345-cdef", "ghij-klmn-6723-opqr"}}
 		}},
 		{"codigos-antes", "cuenta-codigos", "", "Ana", func() ui.Data { return &Codigos{Marco: marco("Códigos de recuperación")} }},
+		{"moviles", "cuenta-moviles", "", "Ana", func() ui.Data {
+			return &Moviles{Marco: bien(marco("Móviles con la app"), "Móvil quitado."), Lista: []MovilVer{
+				{ID: "dev_1", Nombre: "Pixel 9", SO: "Android 16", Alta: "28/12/2026", Uso: "hace menos de una hora"},
+				{ID: "dev_2", Nombre: "Un móvil con un nombre de modelo larguísimo que no cabe", Alta: "20/11/2026", Uso: "hace 12 días"}}}
+		}},
+		{"moviles-vacia", "cuenta-moviles", "/libros", "Luis", func() ui.Data { return &Moviles{Marco: marco("Móviles con la app"), SinCodigo: true} }},
+		{"vincular", "app-vincular", "", "Ana", func() ui.Data {
+			return &Vincular{Marco: marco("Unir este móvil"), Modelo: "Pixel 9", Usuario: "ana", Nombre: "Ana", Reto: "r", State: "s", No: "app.prueba://vinculado?error=cancelled"}
+		}},
+		{"vincular-vuelve", "app-vincular", "", "Ana", func() ui.Data {
+			return &Vincular{Marco: marco("Unir este móvil"), Modelo: "Pixel 9", Usuario: "ana", Reto: "r", State: "s", Vuelve: "app.prueba://vinculado?code=x"}
+		}},
+		{"abrir-otra-cuenta", "app-abrir", "", "Ana", func() ui.Data {
+			return &CambiaCuenta{Marco: marco("Cambiar de cuenta"), De: "Ana", A: "Un nombre bastante largo de verdad", Codigo: "c"}
+		}},
+		{"descargas", "descargas", "", "Ana", func() ui.Data {
+			return &Descargas{Marco: marco("La app para Android"), APK: "https://prueba.example/homeserver.apk", Origen: "https://prueba.example", Abrir: "app.prueba://servidor?u=x"}
+		}},
 		{"aviso", "aviso", "", "Luis", func() ui.Data {
 			return &Aviso{Marco: marco("Administración"), Que: "Tu cuenta no abre Administración", Texto: "Solo la abre la cuenta de quien lleva el servidor. También se puede entrar con su contraseña de administración.",
 				Href: "/login?next=/administracion/", Boton: "Entrar con esa contraseña"}

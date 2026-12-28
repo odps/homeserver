@@ -34,13 +34,29 @@ En Mi cuenta, «Llaves de acceso», cada persona añade su móvil o su PC y desd
 
 Van cifradas en `~/srv/state/llaves.json`, que entra en la copia de cada noche. El dispositivo se queda la clave secreta: con ese fichero no puede entrar nadie. Qué pasa si se daña está en [Si se pierde un fichero](#si-se-pierde-un-fichero).
 
+## Móviles con la app
+
+La app para Android abre tu cuenta sin contraseña. Se descarga en `/descargas/`, y hay un enlace en el inicio y en Mi cuenta.
+
+**Cómo se une un móvil.** Desde él, abre `/descargas/`, instala la app y toca «Abrir la app». La app pregunta si une el móvil: se entra en la cuenta, se da el código y se dice que sí. Hace falta tener el código activado. Desde entonces no pide nada, y lo que abre en el navegador va con la sesión puesta, menos lo delicado, que sigue pidiendo el código. Si en ese navegador está abierta la cuenta de otra persona, antes pregunta si se cambia.
+
+- Lo que abre tu cuenta es una clave que el móvil guarda y no deja salir. Quien pueda desbloquearlo puede abrir tus apps.
+- Mi cuenta, «Móviles con la app», dice cuáles hay y cuándo se usaron. «Quitar» vale al momento, y cierra las sesiones que hubiera abierto en el navegador.
+- Caben 10 por cuenta. Uno que pasa 90 días sin usarse se quita solo. Si reinstalas la app, o la desvinculas sin conexión, al unirlo sale otra vez, con un «(2)»: quita el que no se haya usado hoy.
+- **«Cerrar las demás» no los quita**, y cambiar tú la contraseña o el código, tampoco. Se van en los mismos casos que las [llaves de acceso](#llaves-de-acceso): al quitar el código, con «Nueva contraseña»… En una cuenta desactivada no valen: la app borra lo suyo en cuanto se conecta, y hay que unirlo otra vez.
+- La app solo puede usar la API. Su permiso no abre páginas, ni el MCP, ni el calendario.
+
+**Si pierdes el móvil**, quítalo ahí desde otro dispositivo. La app borra lo que tenga guardado la próxima vez que se conecte; si no se conecta, lo que ya había bajado (el digest, los avisos) sigue en él, detrás de su bloqueo de pantalla. Si tenía también una llave de acceso o una sesión del navegador, [quítalas](#no-se-puede-entrar).
+
+Van cifrados en `~/srv/state/dispositivos.json`, que entra en la copia de cada noche. Ahí solo están las claves públicas: con ese fichero no puede entrar nadie. Los permisos que usa la app duran media hora y no se guardan: al reiniciar la pasarela, pide otro sola.
+
 ## Las de los demás
 
 Se crean en Administración, Cuentas, con las apps que tendrá cada una. La contraseña temporal sale una sola vez. El código de verificación lo activa cada persona en Mi cuenta. Si alguien pierde su contraseña o su código, ahí están «Nueva contraseña» y «Quitar su código».
 
 Borrar una cuenta cierra sus sesiones y anula sus tokens, pero no borra lo que tenía en las apps. Por eso su nombre no se puede dar a otra persona: solo se vuelve a usar marcando «Es la misma persona».
 
-Con «Entradas desde un dispositivo nuevo…», en Avisos, llega un [aviso](avisos.md) cuando alguien entra desde un navegador que no conoce, o cambia una contraseña o un código. Si no has sido tú: Mi cuenta, «Cerrar las demás», cambia la contraseña y quita las llaves de acceso que no conozcas.
+Con «Entradas desde un dispositivo nuevo…», en Avisos, llega un [aviso](avisos.md) cuando alguien entra desde un navegador que no conoce, o cambia una contraseña o un código. Si no has sido tú: Mi cuenta, «Cerrar las demás», cambia la contraseña y quita las llaves de acceso y los móviles con la app que no conozcas. También llega uno cuando se une un móvil a una cuenta.
 
 ## No se puede entrar
 
@@ -50,6 +66,8 @@ Primero, lo que se arregla desde el navegador:
 | --- | --- |
 | Has perdido la app de códigos | «No tengo el código» y uno de recuperación. Después, Mi cuenta, Código de verificación, «Cambiar» |
 | Has perdido un dispositivo con una llave de acceso | Desde otro: Mi cuenta, Llaves de acceso, y «Quitar» en la suya, que también cierra sus sesiones. Si no sabes cuál es, quítalas todas y añade otra vez las de los que tienes. En «Dónde has entrado», cierra lo que quede suyo |
+| Has perdido un móvil con la app | Desde otro dispositivo: Mi cuenta, Móviles con la app, y «Quitar» en el suyo |
+| La app dice que el móvil no puede demostrar que es el suyo | En la app, «Desvincular este móvil», y únelo otra vez |
 | «Esa llave de acceso no vale aquí» | Entra con tu contraseña y el código. Borra la llave del dispositivo y añádela otra vez |
 | Has olvidado la contraseña de tu cuenta | Entra por `/login` y, en Administración, Cuentas, pide otra. Cópiala antes de salir de esa página: al pedirla se cierran tus sesiones, también esa |
 | «Demasiados intentos» | Espera los minutos que dice. Lo que ya estaba abierto sigue abierto |
@@ -82,7 +100,7 @@ Entra con las tres cosas y cambia la contraseña en Mi cuenta. Quien tenga ese m
 **Si lo que falta es el móvil**, lo que hay que recuperar es una copia: `go run ./cmd/copias` en el PC. Las cuentas, sus códigos y sus claves van dentro, así que al restaurarla se entra como antes. Pero vuelve también lo que habías quitado después de esa copia:
 
 - Los códigos de recuperación que gastaste: haz otros.
-- **Las llaves de acceso que quitaste, también la del móvil perdido**, y las sesiones que cerraste. Mira Mi cuenta, Llaves de acceso, y quita las que no toquen; después, «Cerrar las demás». Ante la duda, `gateway cuenta clave <usuario>` y `gateway totp`, que se las llevan todas.
+- **Las llaves de acceso y los móviles con la app que quitaste, también los del móvil perdido**, y las sesiones que cerraste. Mira Mi cuenta, Llaves de acceso y Móviles con la app, y quita los que no toquen; después, «Cerrar las demás». Ante la duda, `gateway cuenta clave <usuario>` y `gateway totp`, que se las llevan todas.
 
 ### Si se pierde un fichero
 
@@ -92,9 +110,17 @@ Entra con las tres cosas y cambia la contraseña en Mi cuenta. Quien tenga ese m
 
 **`~/srv/state/llaves.json`** son las llaves de acceso. Si no se entiende, la pasarela lo aparta (`llaves.json.roto-…`), llega un aviso y se entra con contraseña y código. Nadie se queda fuera ni se cierra ninguna sesión: basta con añadirlas otra vez, y borrar del dispositivo las de antes. Lo mismo si se pierde `~/srv/env/clave-datos`, que es la clave que lo cifra. Si esa clave está dañada, el fichero no se toca: restáurala de una copia y las llaves vuelven a valer.
 
+**`~/srv/state/dispositivos.json`** son los móviles con la app. Si no se entiende, llega un aviso y las apps esperan, sin borrar nada: restáuralo de una copia y siguen como estaban. Si no se puede, desvincula y une otra vez cada móvil. Al unir el primero, el fichero dañado se aparta (`dispositivos.json.roto-…`) y los demás móviles quedan fuera. Si el fichero falta, también: hay que unirlos otra vez.
+
 **`~/srv/state/gateway-users.json`** son los usuarios, sus contraseñas y sus apps. Sin él nadie abre sus apps, y no se puede rehacer: restáuralo de una copia y todo sigue como estaba, sin reiniciar nada. Mientras tanto se entra en Administración por `/login`.
 
 ## Al volver a una versión anterior
+
+### A la de antes de la app para Android
+
+`dispositivos.json` se queda como está, y al volver aquí los móviles valen otra vez sin tocar nada, con las mismas excepciones que las llaves: los de una cuenta cuya contraseña o cuyo código hayan cambiado allí se quitan.
+
+Mientras tanto la app no puede entrar: enseña lo último que bajó y dice que el servidor no responde, sin borrar nada. Lo que se marque o se guarde espera en la app, y sale al volver aquí. Las sesiones que hubiera abierto en el navegador siguen allí, pero piden el código para lo delicado; al volver aquí se cierran, porque aquella versión no guarda de qué móvil son. Allí los móviles no se pueden ver ni quitar: si has perdido uno, quítalo al volver.
 
 ### A la de antes de las llaves de acceso
 

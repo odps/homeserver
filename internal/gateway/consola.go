@@ -138,7 +138,7 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		if len(sin) > 0 {
 			fmt.Fprintf(c.out, "Sin código de verificación, lo tuvieran o no: %s\n", strings.Join(sin, ", "))
 		}
-		fmt.Fprintln(c.out, "Las llaves de acceso que hubiera ya no valen: cada uno añade las suyas en Mi cuenta.")
+		fmt.Fprintln(c.out, "Las llaves de acceso y los móviles con la app que hubiera ya no valen: cada uno añade los suyos otra vez.")
 		fmt.Fprintf(c.out, "Abre Administración: %s\n", quienAbre(c.cuentas))
 	default:
 		return errors.New(usoCuenta)
@@ -147,9 +147,18 @@ func (c *consolaCuentas) cuenta(args []string) error {
 }
 
 // quitaLlaves quita las llaves de acceso de una cuenta que acaba de quedarse sin código, o
-// que recupera otro. Si no se pueden borrar tampoco valen, y las borra la pasarela.
+// que recupera otro, y sus móviles con la app. Si no se pueden borrar tampoco valen, y las
+// borra la pasarela.
 func (c *consolaCuentas) quitaLlaves(id, user string) {
-	n, err := c.cuentas.llaves.quitaTodas(id)
+	n, err := c.cuentas.moviles.quitaTodos(id)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.out, "Los móviles con la app de %s ya no valen; los borrará la pasarela.\n", user)
+	case n > 0:
+		c.apunta("movil_quitado", map[string]string{"usuario": user, "cuantos": strconv.Itoa(n)})
+		fmt.Fprintf(c.out, "Se han quitado los móviles con la app de %s.\n", user)
+	}
+	n, err = c.cuentas.llaves.quitaTodas(id)
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.out, "Las llaves de acceso de %s ya no valen; las borrará la pasarela.\n", user)

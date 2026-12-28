@@ -11,7 +11,8 @@
 # compila siempre.
 #
 # Es documentación docs/ y cualquier .md, menos los de una carpeta web/, que se
-# incrusta entera en su binario.
+# incrusta entera en su binario. Y android/ no va en la release: la app se publica aparte
+# (docs/despliegue.md).
 set -euo pipefail
 
 compilar=true
@@ -22,9 +23,9 @@ elif ! base=$(gh run list --workflow ci.yml --branch main --event push --status 
 	echo "::warning::GitHub no dice cuál fue la última ejecución buena: se compila"
 elif [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
 	echo "No hay una ejecución buena anterior a este commit: se compila"
-elif git diff --quiet "$base" HEAD -- . ':(exclude)docs' ':(exclude)*.md' &&
-	git diff --quiet "$base" HEAD -- ':(glob)**/web/**/*.md'; then
-	echo "Desde $base solo ha cambiado la documentación: no se crea borrador"
+elif git diff --quiet "$base" HEAD -- . ':(exclude)docs' ':(exclude)*.md' ':(exclude)android' &&
+	git diff --quiet "$base" HEAD -- ':(glob)**/web/**/*.md' ':(exclude)android'; then
+	echo "Desde $base solo han cambiado la documentación o la app de Android: no se crea borrador"
 	compilar=false
 else
 	echo "Hay cambios de código desde $base: se compila"

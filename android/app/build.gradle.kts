@@ -1,0 +1,115 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "io.github.odps.homeserver"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "io.github.odps.homeserver"
+        minSdk = 29
+        targetSdk = 36
+        // Los pone «release app publicar»; sin ellos es una compilación de prueba.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("versionName").orNull ?: "prueba"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    androidResources { localeFilters += "es" }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "reglas.pro")
+            buildConfigField("boolean", "LOCAL", "false")
+        }
+        debug { buildConfigField("boolean", "LOCAL", "true") }
+        // La de verdad, con R8, pero que habla con un servidor de este PC. Sale sin firmar.
+        create("prueba") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "LOCAL", "true")
+            matchingFallbacks += "release"
+        }
+    }
+
+    sourceSets.getByName("prueba").res.directories.add("src/debug/res")
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // Quién dependía de qué va cifrado para Google Play; aquí no pinta nada.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        // La 36 es la del encargo, y una versión nueva de algo no puede poner en rojo lo que no ha cambiado.
+        disable += setOf("OldTargetApi", "GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget = JvmTarget.JVM_17 }
+}
+
+dependencies {
+    implementation(project(":nucleo"))
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.compose.preview)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.compose)
+    implementation(libs.navigation.compose)
+    implementation(libs.browser)
+    implementation(libs.work)
+    debugImplementation(libs.compose.tooling)
+    testImplementation(libs.junit)
+}
+
+/** Los icon.svg de las apps, dentro de esta: así no hay dos dibujos que mantener. */
+abstract class CopiaIconos : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val dibujos: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val salida: DirectoryProperty
+
+    @TaskAction
+    fun copia() {
+        val destino = salida.get().asFile.resolve("iconos")
+        destino.deleteRecursively()
+        // <app>/web/static/icon.svg → iconos/<app>.svg; el del servidor es «hub»
+        dibujos.forEach { it.copyTo(destino.resolve(it.parentFile.parentFile.parentFile.name + ".svg")) }
+    }
+}
+
+val copiaIconos = tasks.register<CopiaIconos>("copiaIconos") {
+    dibujos.from(fileTree(rootDir.resolve("../apps")) { include("*/web/static/icon.svg", "*/web/assets/icon.svg") })
+    dibujos.from(rootDir.resolve("../internal/gateway/hub/web/static/icon.svg"))
+}
+
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copiaIconos, CopiaIconos::salida) }
+
+tasks.withType<Test>().configureEach {
+    // Tokens.kt se compara con lo que pone la web.
+    val raiz = rootDir.resolve("..")
+    listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go").forEach {
+        inputs.file(raiz.resolve(it)).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    systemProperty("raiz", raiz.path)
+}

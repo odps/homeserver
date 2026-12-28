@@ -168,6 +168,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	// Las recogidas en segundo plano acaban antes de deshacer los cambios de arriba.
 	t.Cleanup(bg.Wait)
+	newOps(env, svc).Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)

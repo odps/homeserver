@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El fondo mientras arranca. El resto está en Tokens.kt, y TokensTest compara los dos. -->
+<resources>
+    <color name="paper">#f3f2ee</color>
+</resources>

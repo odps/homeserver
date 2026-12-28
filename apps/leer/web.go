@@ -679,7 +679,7 @@ func (w *web) internalSaved(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "demasiados enlaces", http.StatusBadRequest)
 		return
 	}
-	list, err := w.svc.pending(r.Context(), in.User, in.URLs)
+	list, err := w.svc.pending(r.Context(), w.svc.store, in.User, in.URLs)
 	if err != nil {
 		w.svc.log.Error("enlaces guardados", "err", app.Cause(err))
 		http.Error(rw, "error", http.StatusInternalServerError)

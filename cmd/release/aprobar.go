@@ -178,8 +178,8 @@ func (r *revision) gh(args ...string) ([]byte, error) {
 
 var reGitHub = regexp.MustCompile(`^(?:https://(?:[^/@]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$`)
 
-// situar averigua el repositorio, el borrador y la versión publicada.
-func (r *revision) situar() (err error) {
+// ubicar averigua dónde está el repositorio, en este PC y en GitHub.
+func (r *revision) ubicar() (err error) {
 	if r.raiz, err = r.git("rev-parse", "--show-toplevel"); err != nil {
 		return fmt.Errorf("hay que ejecutarlo dentro de la carpeta del repositorio: %w", err)
 	}
@@ -193,6 +193,14 @@ func (r *revision) situar() (err error) {
 			return errors.New("origin no es un repositorio de GitHub; dilo con -repo dueño/nombre")
 		}
 		r.repo = p[1]
+	}
+	return nil
+}
+
+// situar averigua el repositorio, el borrador y la versión publicada.
+func (r *revision) situar() error {
+	if err := r.ubicar(); err != nil {
+		return err
 	}
 	out, err := r.gh("release", "list", "--limit", "100", "--json", "tagName,isDraft,isLatest")
 	if err != nil {

@@ -1,0 +1,242 @@
+package io.github.odps.homeserver.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.odps.homeserver.nucleo.Dato
+import io.github.odps.homeserver.nucleo.Estado
+import java.time.Instant
+import java.time.ZonedDateTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Con la letra muy grande, lo que iba al lado pasa debajo. */
+val letraGrande: Boolean @Composable get() = LocalDensity.current.fontScale > 1.4f
+
+@Composable
+fun Titulo(texto: String, modifier: Modifier = Modifier, sobre: String? = null) {
+    Column(modifier) {
+        if (sobre != null) Etiqueta(sobre, Modifier.padding(bottom = Medida.s1), aspecto.accent)
+        Text(texto, Modifier.semantics { heading() }, style = Estilo.titulo, color = color.ink)
+    }
+}
+
+/** En versalitas; TalkBack la lee como está escrita. */
+@Composable
+fun Etiqueta(texto: String, modifier: Modifier = Modifier, tinta: Color = color.muted) {
+    Text(texto.uppercase(), modifier.semantics { contentDescription = texto }, style = Estilo.etiqueta, color = tinta)
+}
+
+enum class Clase { PRINCIPAL, NORMAL, PELIGRO }
+
+@Composable
+fun Boton(texto: String, modifier: Modifier = Modifier, clase: Clase = Clase.NORMAL, ocupado: Boolean = false, onClick: () -> Unit) {
+    val toque = remember { MutableInteractionSource() }
+    val pulsado by toque.collectIsPressedAsState()
+    val forma = RoundedCornerShape(Medida.rS)
+    val c = color
+    val (fondo, tinta, borde) = when (clase) {
+        Clase.PRINCIPAL -> Triple(c.ink, c.paper, c.ink)
+        Clase.NORMAL -> Triple(c.card, c.ink, c.field)
+        Clase.PELIGRO -> Triple(Color.Transparent, c.danger, c.danger.copy(alpha = .75f))
+    }
+    Box(
+        modifier.scale(if (pulsado) .98f else 1f).defaultMinSize(minHeight = Medida.tap).clip(forma).background(fondo)
+            .border(BorderStroke(1.dp, borde), forma)
+            .clickable(toque, androidx.compose.material3.ripple(), enabled = !ocupado, role = Role.Button, onClick = onClick)
+            .alpha(if (ocupado) .7f else 1f).padding(horizontal = 18.dp, vertical = 10.dp),
+        Alignment.Center,
+    ) { Text(texto, style = Estilo.boton, color = tinta, textAlign = TextAlign.Center) }
+}
+
+/** Un botón que es solo un dibujo: [nombre] es lo que dice TalkBack. */
+@Composable
+fun BotonIcono(icono: ImageVector, nombre: String, modifier: Modifier = Modifier, tinta: Color = color.ink2, estado: String? = null, onClick: () -> Unit) {
+    Box(
+        modifier.size(Medida.tap).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics {
+            contentDescription = nombre
+            if (estado != null) stateDescription = estado
+        },
+        Alignment.Center,
+    ) { Icon(icono, null, Modifier.size(23.dp * crece), tinta) }
+}
+
+@Composable
+fun Pildora(texto: String, elegida: Boolean?, icono: ImageVector? = null, onClick: () -> Unit) {
+    val si = elegida == true
+    Box(
+        Modifier.defaultMinSize(minHeight = Medida.tap).clip(CircleShape).clickable(role = if (elegida == null) Role.Button else Role.Switch, onClick = onClick)
+            .semantics { if (elegida != null) selected = si },
+        Alignment.Center,
+    ) {
+        Row(
+            Modifier.clip(CircleShape).background(if (si) aspecto.accentSoft else Color.Transparent)
+                .border(1.dp, if (si) aspecto.accent else color.rule, CircleShape).padding(horizontal = 13.dp, vertical = 7.dp),
+            Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
+        ) {
+            if (icono != null && si) Icon(icono, null, Modifier.size(15.dp), aspecto.accent)
+            Text(texto, style = Estilo.menor, color = if (si) aspecto.accent else color.ink2)
+        }
+    }
+}
+
+/** Un punto a la altura de la primera línea de lo que lleva al lado. */
+@Composable
+fun Punto(tinta: Color, lado: Dp, de: TextStyle) {
+    val linea = with(LocalDensity.current) { (de.fontSize * de.lineHeight.value).toDp() }
+    Box(Modifier.height(linea), Alignment.Center) { Box(Modifier.size(lado).background(tinta, CircleShape)) }
+}
+
+/** Un icono crece con la letra, pero dentro de su botón. */
+val crece: Float @Composable get() = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+
+/** Una frase con su punto de color, como las notas de la web. */
+@Composable
+fun Nota(texto: String, modifier: Modifier = Modifier, mal: Boolean = false) {
+    val c = color
+    Row(
+        modifier.fillMaxWidth().background(if (mal) c.dangerSoft else c.warnSoft, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Punto(if (mal) c.danger else c.warn, 8.dp, Estilo.cuerpo)
+        Text(texto, Modifier.weight(1f), style = Estilo.cuerpo, color = c.ink)
+    }
+}
+
+/** Por qué se ve lo de antes, y de cuándo es. */
+@Composable
+fun NotaVieja(e: Estado<*>, ahora: ZonedDateTime, modifier: Modifier = Modifier) {
+    val fallo = e.fallo ?: return
+    if (e.valor == null) return
+    // Qué pasa, sin el consejo: aquí ya hay algo que leer.
+    Nota(listOfNotNull(fallo.texto.substringBefore(". ").trimEnd('.'), e.de?.let { deCuando(it, ahora) }).joinToString(". ", postfix = "."), modifier)
+}
+
+@Composable
+fun Vacio(grande: String, texto: String, modifier: Modifier = Modifier, boton: String? = null, onClick: () -> Unit = {}) {
+    Column(modifier.fillMaxWidth().padding(vertical = Medida.s5), Arrangement.spacedBy(Medida.s2)) {
+        Text(grande, Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
+        Text(texto, style = Estilo.texto, color = color.ink2)
+        if (boton != null) Boton(boton, Modifier.padding(top = Medida.s2), onClick = onClick)
+    }
+}
+
+/** Mientras no hay nada que enseñar. Tarda un poco en salir: lo guardado llega antes. */
+@Composable
+fun Esperando(modifier: Modifier = Modifier) {
+    val sale by produceState(false) {
+        delay(300)
+        value = true
+    }
+    if (!sale) return
+    Column(modifier.fillMaxWidth().padding(vertical = Medida.s4).semantics { contentDescription = "Cargando" }, Arrangement.spacedBy(12.dp)) {
+        for (ancho in listOf(.9f, .7f, .35f, 0f, .85f, .55f, .3f)) Renglon(ancho, if (ancho < .4f) 12.dp else 20.dp)
+    }
+}
+
+@Composable
+private fun Renglon(ancho: Float, alto: Dp) =
+    Box(Modifier.fillMaxWidth(ancho).height(alto).background(color.ruleSoft, RoundedCornerShape(6.dp)))
+
+@Composable
+fun Linea(modifier: Modifier = Modifier, tinta: Color = color.ruleSoft, alto: Dp = 1.dp) =
+    Box(modifier.fillMaxWidth().height(alto).background(tinta))
+
+/** Lo que hay, y pedirlo de nuevo cada vez que la pantalla vuelve a verse. */
+@Composable
+fun <T> mira(dato: Dato<T>): Estado<T> {
+    val quien = LocalLifecycleOwner.current
+    LaunchedEffect(dato, quien) {
+        quien.repeatOnLifecycle(Lifecycle.State.STARTED) { dato.refresca() }
+    }
+    return dato.estado.collectAsStateWithLifecycle().value
+}
+
+/** La hora, que pasa mientras se mira. */
+@Composable
+fun ahora(): ZonedDateTime = produceState(ZonedDateTime.now()) {
+    while (true) {
+        delay(60_000)
+        value = ZonedDateTime.now()
+    }
+}.value
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Tirable(refresca: suspend () -> Unit, modifier: Modifier = Modifier, dentro: @Composable BoxScope.() -> Unit) {
+    val ambito = rememberCoroutineScope()
+    var tirando by remember { mutableStateOf(false) }
+    val estado = rememberPullToRefreshState()
+    PullToRefreshBox(
+        tirando,
+        {
+            ambito.launch {
+                tirando = true
+                try {
+                    refresca()
+                } finally {
+                    tirando = false
+                }
+            }
+        },
+        modifier, estado,
+        indicator = {
+            PullToRefreshDefaults.Indicator(estado, tirando, Modifier.align(Alignment.TopCenter), containerColor = color.card, color = aspecto.accent)
+        },
+        content = dentro,
+    )
+}

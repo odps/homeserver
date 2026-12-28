@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La casa de internal/gateway/hub/web/static/icon.svg, dentro del círculo que nunca se corta. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.1"
+        android:scaleY="1.1"
+        android:translateX="18.8"
+        android:translateY="19.35">
+        <path
+            android:pathData="M32 14 13 29.5h5.5V49h27V29.5H51Z"
+            android:strokeWidth="4"
+            android:strokeColor="#fff"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#fff"
+            android:pathData="M28 34h8a2 2 0 0 1 0 4h-8a2 2 0 0 1 0-4zM28 41h8a2 2 0 0 1 0 4h-8a2 2 0 0 1 0-4z" />
+    </group>
+</vector>

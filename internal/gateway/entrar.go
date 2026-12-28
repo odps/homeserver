@@ -83,6 +83,7 @@ type paso struct {
 	f           codigoDe
 	sitio, next string
 	llave       string // con cuál se entra, si es con llave de acceso; entonces no hay dos pasos
+	movil       string // o desde qué móvil, si es desde la app
 	vence       time.Time
 	fallos      int
 }
@@ -303,8 +304,8 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 	ip := clientIP(r)
 	antes, _ := g.visitaDe(r)
 	conocido := g.reconoce(w, r, p.f.clave, p.user, now)
-	sess := session{User: p.user, IP: ip, Agent: r.UserAgent(), Cred: p.cred, Fac: p.f.id, AMR: amr, Llave: p.llave}
-	if amr != amrPwd {
+	sess := session{User: p.user, IP: ip, Agent: r.UserAgent(), Cred: p.cred, Fac: p.f.id, AMR: amr, Llave: p.llave, Movil: p.movil}
+	if amr != amrPwd && amr != amrMovil {
 		sess.FactorAt = now
 	}
 	cookie, abierta, err := g.appSessions.abre(sess, now)
@@ -325,7 +326,7 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 		detalle["app"] = app
 	}
 	g.audit.add("app_login", ip, detalle)
-	if !conocido {
+	if !conocido && amr != amrMovil { // de un móvil se avisa al unirlo
 		nuevo := map[string]string{"usuario": p.user}
 		if amr == amrLlave {
 			nuevo["factor"] = amr // se agrupa, como la entrada

@@ -77,6 +77,8 @@ type session struct {
 	// Llave es la llave de acceso (su id corto) con la que se entró o, si fue sin código,
 	// con la que se confirmó: al quitarla, la sesión se cierra.
 	Llave string `json:"llave,omitempty"`
+	// Movil es el móvil con la app desde el que se abrió: al quitarlo, se cierra.
+	Movil string `json:"movil,omitempty"`
 	// Renovada es cuándo se mandó la cookie por última vez.
 	Renovada time.Time `json:"renovada,omitzero"`
 	// Hasta: la cookie se cambió por otra, y esta deja de valer entonces.
@@ -91,10 +93,17 @@ const (
 
 	// Una llave de acceso que ha pedido la huella, la cara o el PIN: vale por las dos cosas.
 	amrLlave = "llave"
+
+	// La abrió la app de un móvil unido. Es completa, pero no ha dado el código: nunca es
+	// reciente. Para la versión anterior es una sin código.
+	amrMovil = "movil"
 )
 
-// conCodigo dice si en esta sesión se ha dado alguna vez el código.
-func (s *session) conCodigo() bool { return s.AMR == amrOTP || s.AMR == amrRec || s.AMR == amrLlave }
+// conCodigo dice si en esta sesión se ha dado alguna vez el código. La de un móvil cuenta:
+// para unirlo hubo que darlo.
+func (s *session) conCodigo() bool {
+	return s.AMR == amrOTP || s.AMR == amrRec || s.AMR == amrLlave || s.AMR == amrMovil
+}
 
 // reciente dice si el código se dio hace poco. Un minuto de margen hacia delante, por
 // si el reloj se corrige; si salta más atrás, se vuelve a pedir.

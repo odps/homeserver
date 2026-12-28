@@ -70,21 +70,29 @@ type Call struct {
 	Now time.Time
 	Tx  pgx.Tx // toda consulta va por aquí; nunca por env.DB
 
-	reg *Registry // para los cursores
-	op  string
+	reg   *Registry // para los cursores
+	op    string
+	after []func()
 }
+
+// After apunta algo que hacer cuando ya esté guardado (despertar una tarea que lo va a
+// leer). Si la transacción falla o se repite, lo de esa vez no se hace.
+func (c *Call) After(do func()) { c.after = append(c.after, do) }
 
 // Owner es el dueño de los datos.
 func (c *Call) Owner() string { return c.Who.User }
 
 // Op es una operación.
 type Op[In, Out any] struct {
-	ID      string // «movement.create»: <entidad>.<verbo>
-	Title   string // «Borrar un movimiento»: encabeza el botón y OpenAPI
-	Doc     string // para el modelo y OpenAPI
-	Kind    Kind
-	Tool    string // nombre de la tool; vacío, no se ofrece al asistente
-	Example In     // para OpenAPI y los tests; obligatorio si escribe
+	ID    string // «movement.create»: <entidad>.<verbo>
+	Title string // «Borrar un movimiento»: encabeza el botón y OpenAPI
+	Doc   string // para el modelo y OpenAPI
+	Kind  Kind
+	Tool  string // nombre de la tool; vacío, no se ofrece al asistente
+	// Live es una consulta que depende de algo que no sale en changes (los titulares que se
+	// recogen, tablas sin disparadores): su ETag es la huella de la respuesta.
+	Live    bool
+	Example In // para OpenAPI y los tests; obligatorio si escribe
 	// Ask dice qué se va a hacer, para preguntárselo a la persona; obligatorio si la
 	// operación escribe y tiene Tool.
 	Ask    func(ctx context.Context, c *Call, in In) (Ask, error)
@@ -113,6 +121,7 @@ type operation struct {
 	id, title, doc, tool string
 
 	kind     Kind
+	live     bool
 	in, out  reflect.Type
 	inShape  *shape
 	outShape func() *shape
@@ -147,7 +156,7 @@ func New(env *app.Env, now func() time.Time, ready func(ctx context.Context, own
 
 // Add apunta una operación. Entra en pánico si está mal declarada, y la app no arranca.
 func Add[In, Out any](r *Registry, op Op[In, Out]) *Action[In, Out] {
-	o := &operation{id: op.ID, title: op.Title, doc: op.Doc, tool: op.Tool, kind: op.Kind,
+	o := &operation{id: op.ID, title: op.Title, doc: op.Doc, tool: op.Tool, kind: op.Kind, live: op.Live,
 		in: reflect.TypeFor[In](), out: reflect.TypeFor[Out](), newIn: func() any { return new(In) }}
 	if op.Ask != nil {
 		o.ask = func(ctx context.Context, c *Call, in any) (Ask, error) { return op.Ask(ctx, c, *in.(*In)) }

@@ -1,0 +1,93 @@
+package io.github.odps.homeserver.ui
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// Los valores de platform/ui/tokens.json, que también hace el CSS de la web. TokensTest
+// compara los dos.
+
+class Colores(
+    val paper: Color,
+    val card: Color,
+    val ink: Color,
+    val ink2: Color,
+    val muted: Color,
+    val field: Color,
+    val rule: Color,
+    val ruleSoft: Color,
+    val danger: Color,
+    val dangerSoft: Color,
+    val ok: Color,
+    val okSoft: Color,
+    val warn: Color,
+    val warnSoft: Color,
+)
+
+val Claro = Colores(
+    paper = Color(0xfff3f2ee),
+    card = Color(0xfffbfaf7),
+    ink = Color(0xff14161a),
+    ink2 = Color(0xff43474e),
+    muted = Color(0xff62656c),
+    field = Color(0xff87898d),
+    rule = Color(0xffd6d5cf),
+    ruleSoft = Color(0xffe6e4de),
+    danger = Color(0xffb42318),
+    dangerSoft = Color(0xfffbe6e3),
+    ok = Color(0xff1d7a46),
+    okSoft = Color(0xffe0f0e6),
+    warn = Color(0xff9a5a07),
+    warnSoft = Color(0xfff8ead3),
+)
+
+val Oscuro = Colores(
+    paper = Color(0xff0f1113),
+    card = Color(0xff181b1e),
+    ink = Color(0xffeef0f2),
+    ink2 = Color(0xffc4c8ce),
+    muted = Color(0xff959aa1),
+    field = Color(0xff656970),
+    rule = Color(0xff30343a),
+    ruleSoft = Color(0xff22262a),
+    danger = Color(0xffff8a7a),
+    dangerSoft = Color(0xff331a16),
+    ok = Color(0xff6fd49a),
+    okSoft = Color(0xff13261b),
+    warn = Color(0xfff2b45c),
+    warnSoft = Color(0xff33250f),
+)
+
+/** El acento de una app en la web (ui.Accent). El de encima y el suave salen de él. */
+class Acento(val claro: Color, val oscuro: Color)
+
+val AcentoInicio = Acento(Color(0xff4a55cc), Color(0xff8c9bff))
+val AcentoNoticias = Acento(Color(0xffb53c0b), Color(0xfffb7a3c))
+
+object Letra {
+    val label = 11.68.sp
+    val small = 13.44.sp
+    val body = 15.04.sp
+    val text = 16.sp
+    val value = 20.sp
+    val head = 27.2.sp
+    val title = 33.6.sp
+}
+
+object Medida {
+    val rS = 10.dp
+    val r = 14.dp
+    val rL = 18.dp
+    val s1 = 5.6.dp
+    val s2 = 9.6.dp
+    val s3 = 16.dp
+    val s4 = 28.8.dp
+    val s5 = 48.dp
+
+    /** Donde se toca: el mínimo de Android, que es más que el de la web. */
+    val tap = 48.dp
+}
+
+val Suave = CubicBezierEasing(.2f, .7f, .2f, 1f)
+const val RAPIDO = 180

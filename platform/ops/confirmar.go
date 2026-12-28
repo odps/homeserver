@@ -141,6 +141,7 @@ func (r *Registry) confirm(ctx context.Context, in ConfirmRequest, now time.Time
 	in.ID = textx.Line(in.ID, 64) // con el mismo se busca y se marca: si no, se haría dos veces
 	gone := &Error{Code: codeNotFound, Message: "Ya no vale. Pídemelo otra vez."}
 	changed := &Error{Code: codeConflict, Message: errChanged}
+	var after []func()
 	err = pgx.BeginFunc(ctx, r.env.DB, func(tx pgx.Tx) error {
 		if err := lockOwner(ctx, tx, in.User); err != nil {
 			return err
@@ -183,6 +184,7 @@ func (r *Registry) confirm(ctx context.Context, in ConfirmRequest, now time.Time
 			return gone // la operación ya no se pide así
 		}
 		c := &Call{Who: app.Identity{User: in.User, Name: in.User}, Via: Agent, Now: now, Tx: tx, reg: r, op: o.id}
+		defer func() { after = c.after }()
 		a, err := question(ctx, c, o, args)
 		if errors.Is(err, app.ErrNotFound) || app.IsBad(err) {
 			return changed
@@ -207,6 +209,10 @@ func (r *Registry) confirm(ctx context.Context, in ConfirmRequest, now time.Time
 	})
 	if err != nil {
 		reply = ConfirmReply{}
+		return op, reply, err
 	}
-	return op, reply, err
+	for _, do := range after {
+		do()
+	}
+	return op, reply, nil
 }

@@ -61,6 +61,7 @@ type Cuenta struct {
 	Factor, Vinculada, Completa bool
 	Quedan                      int // códigos de recuperación sin usar
 	Llaves                      int // llaves de acceso que tiene
+	Moviles                     int // móviles con la app unidos
 	Sesiones                    []Sesion
 	// Volver es la app en la que se está y VolverA, su dirección. Vacío en el inicio.
 	Volver, VolverA string
@@ -118,6 +119,39 @@ type LlaveVer struct {
 	Sincroniza            bool   // la guarda un gestor y vale en más de un dispositivo
 }
 
+// Moviles es «cuenta-moviles»: los móviles con la app de Android unidos a la cuenta.
+type Moviles struct {
+	Marco
+	SinCodigo bool // hay que activar antes el código de verificación
+	Lista     []MovilVer
+}
+
+// MovilVer es uno.
+type MovilVer struct{ ID, Nombre, SO, Alta, Uso string }
+
+// Vincular es «app-vincular»: la pregunta antes de unir un móvil. Con Vuelve, ya se ha dicho
+// que sí, y es el enlace para volver a la app.
+type Vincular struct {
+	Marco
+	Modelo, Usuario, Nombre, Reto, State string
+	No, Vuelve                           template.URL
+}
+
+// CambiaCuenta es «app-abrir»: la app va a abrir una página con la cuenta A en un navegador
+// que tiene abierta la de otra persona.
+type CambiaCuenta struct {
+	Marco
+	De, A, Codigo string
+}
+
+// Descargas es «descargas»: la app de Android, en dos pasos.
+type Descargas struct {
+	Marco
+	APK, Origen string
+	Abrir       template.URL
+	EnMovil     bool
+}
+
 // Aviso es «aviso»: una página que explica por qué no se puede seguir y qué hacer.
 type Aviso struct {
 	Marco
@@ -136,8 +170,8 @@ type Inicio struct {
 	AvisosSinLeer int
 }
 
-// Tarjeta es una app del inicio. Letra es lo que se ve si no hay icono o no llega.
-type Tarjeta struct{ Titulo, Href, Icono, Letra, Nota string }
+// Tarjeta es una app del inicio. App es su nombre en las rutas. Letra es lo que se ve si no hay icono o no llega.
+type Tarjeta struct{ App, Titulo, Href, Icono, Letra, Nota string }
 
 // Avisos es «avisos»: la bandeja. No tiene nada que ver con el chat, ni al revés.
 type Avisos struct {

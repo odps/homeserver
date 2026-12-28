@@ -2,11 +2,14 @@
 # que se incrusta en los binarios tiene que ser igual aquí y en CI, o la
 # comprobación de la release antes de firmarla (deploy/build.sh --binarios) fallaría.
 * text=auto eol=lf
+# cmd se pierde buscando etiquetas en un .bat con LF.
+*.bat text eol=crlf
 
 # Estos, byte a byte: que git no tenga que adivinar que no son texto.
 *.bcmap binary
 *.epub binary
 *.gz binary
+*.jar binary
 *.pfb binary
 *.png binary
 *.ttf binary

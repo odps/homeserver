@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo lo que enseña Android; lo demás está con su pantalla. -->
+<resources>
+    <string name="app">Homeserver</string>
+    <string name="leer_despues">Leer después</string>
+</resources>

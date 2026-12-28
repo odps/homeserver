@@ -35,7 +35,7 @@ var paginaDe = map[string]string{
 	"password": "/_cuenta/clave", "factor-start": "/_cuenta/codigo", "factor-confirm": "/_cuenta/codigo",
 	"factor-remove": "/_cuenta/codigo", "recovery-new": "/_cuenta/codigos",
 	"logout-others": "/_cuenta", "logout-all": "/_cuenta", "logout-one": "/_cuenta",
-	"key-add": "/_cuenta/llaves", "key-remove": "/_cuenta/llaves",
+	"key-add": "/_cuenta/llaves", "key-remove": "/_cuenta/llaves", "device-remove": "/_cuenta/moviles",
 }
 
 func (g *gateway) avisaRotas(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +79,8 @@ func (g *gateway) postCuenta(w http.ResponseWriter, r *http.Request) {
 		g.ponLlave(w, r, v)
 	case action == "key-remove":
 		g.quitaMiLlave(w, r, v)
+	case action == "device-remove":
+		g.quitaMiMovil(w, r, v)
 	case action == "factor-start":
 		g.empiezaCodigo(w, r, v)
 	case action == "factor-confirm":
@@ -363,8 +365,11 @@ func (g *gateway) quitaMiCodigo(w http.ResponseWriter, r *http.Request, v visita
 	if len(g.llavesDe(v)) > 0 { // la visita es la de antes de quitarlo
 		aviso = "Código quitado, y con él tus llaves de acceso. Se han cerrado las sesiones de los demás dispositivos."
 	}
+	if len(g.movilesDeCuenta(v)) > 0 {
+		aviso += " Los móviles con la app ya no están unidos."
+	}
 	g.quitaLlaves(v.Cuenta, v.User, "sin código")
-	r, ok := g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt, s.Llave = "", amrPwd, time.Time{}, "" })
+	r, ok := g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt, s.Llave, s.Movil = "", amrPwd, time.Time{}, "", "" })
 	g.audit.add("codigo_quitado", clientIP(r), map[string]string{"usuario": v.User})
 	if ok {
 		g.paginaCuenta(w, r, http.StatusOK, aviso, nil)
@@ -445,6 +450,9 @@ func (g *gateway) cierraSesiones(w http.ResponseWriter, r *http.Request, v visit
 	if len(g.llavesDe(v)) > 0 {
 		aviso += " Tus llaves de acceso siguen valiendo: si has perdido un dispositivo, quita la suya."
 	}
+	if len(g.movilesDeCuenta(v)) > 0 {
+		aviso += " Los móviles con la app siguen unidos: si has perdido uno, quítalo."
+	}
 	if g.appSessions.sinGuardar() || g.sessions.sinGuardar() {
 		aviso += " No se ha podido guardar en el disco: si el servidor se reinicia antes de tener sitio, volverían a valer."
 	}
@@ -516,7 +524,7 @@ func (g *gateway) rutasCuenta(w http.ResponseWriter, r *http.Request, rest strin
 		g.conVisita(http.HandlerFunc(g.postNombre)).ServeHTTP(w, r)
 	case rest == "_cuenta" && !post:
 		g.conVisita(http.HandlerFunc(g.verCuenta)).ServeHTTP(w, r)
-	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos" || rest == "_cuenta/llaves"):
+	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos" || rest == "_cuenta/llaves" || rest == "_cuenta/moviles"):
 		g.conVisita(g.conReciente(http.HandlerFunc(g.verCuenta))).ServeHTTP(w, r)
 	default:
 		return false

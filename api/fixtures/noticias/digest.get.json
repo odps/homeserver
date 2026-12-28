@@ -1,0 +1,99 @@
+{
+  "day": "2026-11-09",
+  "created_at": "2026-11-09T06:02:00Z",
+  "summary": [
+    {
+      "title": "España",
+      "lines": [
+        "El Congreso vota el plan de vivienda.",
+        "Lluvias fuertes en el este."
+      ]
+    },
+    {
+      "title": "En el mundo",
+      "lines": [
+        "Acuerdo sobre el clima."
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "title": "Lo más importante",
+      "kind": "spain",
+      "items": [
+        {
+          "title": "El Congreso vota hoy el plan de vivienda",
+          "link": "https://medio-a.example/vivienda",
+          "source": "Medio A",
+          "excerpt": "El plan incluye ayudas para jóvenes.",
+          "published_at": "2026-11-09T05:02:00Z",
+          "others": [
+            "Medio B",
+            "Medio C"
+          ],
+          "read": true
+        },
+        {
+          "title": "Lluvias fuertes en el este",
+          "link": "https://medio-b.example/lluvias",
+          "source": "Medio B",
+          "published_at": "2026-11-09T03:02:00Z",
+          "read": false
+        }
+      ]
+    },
+    {
+      "title": "En el mundo",
+      "kind": "world",
+      "items": [
+        {
+          "title": "Acuerdo sobre el clima «histórico»",
+          "link": "https://world.example/clima?a=1&b=2",
+          "source": "World",
+          "published_at": "2026-11-09T01:02:00Z",
+          "read": false
+        }
+      ]
+    },
+    {
+      "title": "Tecnología",
+      "kind": "topic",
+      "items": [
+        {
+          "title": "Nuevo récord de un chip",
+          "link": "https://tec.example/chip",
+          "source": "Tec",
+          "published_at": "2026-11-08T21:02:00Z",
+          "read": false
+        }
+      ]
+    },
+    {
+      "title": "Programación",
+      "kind": "interest",
+      "items": [
+        {
+          "title": "Sale Go 1.27",
+          "link": "https://news.google.com/rss/articles/ejemplo",
+          "source": "Blog Go",
+          "published_at": "2026-11-08T20:02:00Z",
+          "read": false
+        }
+      ]
+    },
+    {
+      "title": "Hacker News",
+      "kind": "network",
+      "items": [
+        {
+          "title": "Show HN: un reloj de sol",
+          "link": "https://hn.example/1",
+          "source": "Hacker News",
+          "published_at": "2026-11-09T06:02:00Z",
+          "read": false
+        }
+      ]
+    }
+  ],
+  "all_read": false
+}

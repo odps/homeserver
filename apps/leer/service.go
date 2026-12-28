@@ -151,36 +151,40 @@ func (s *service) saveLater(ctx context.Context, owner, raw, title, origin strin
 	} else if !ok {
 		return false, errNoReader
 	}
+	if existed, err = s.queue(ctx, s.store, owner, raw, title, origin); err == nil && !existed {
+		s.retries.Soon(0)
+	}
+	return existed, err
+}
+
+// queue apunta el enlace. Si es nuevo, falta despertar a la tarea que lo descarga cuando ya
+// esté guardado.
+func (s *service) queue(ctx context.Context, st store, owner, raw, title, origin string) (existed bool, err error) {
 	u, err := s.fetch.cleanURL(raw)
 	if err != nil {
 		return false, err
 	}
 	now := s.clock()
-	a, existed, err := s.store.insert(ctx, owner, meta{URL: u, Title: textx.Line(title, 300), Origin: origin}, now, &now)
-	switch {
-	case err != nil:
-		return false, err
-	case !existed:
-		s.retries.Soon(0)
-	case a.Archived:
+	a, existed, err := st.insert(ctx, owner, meta{URL: u, Title: textx.Line(title, 300), Origin: origin}, now, &now)
+	if err == nil && a.Archived {
 		no := false
-		err = s.store.setFlags(ctx, owner, a.ID, flags{Archived: &no, Read: &no}, now)
+		err = st.setFlags(ctx, owner, a.ID, flags{Archived: &no, Read: &no}, now)
 	}
 	return existed, err
 }
 
 // pending son, de esos enlaces, los que la persona tiene guardados y sin archivar.
-func (s *service) pending(ctx context.Context, owner string, urls []string) ([]string, error) {
+func (s *service) pending(ctx context.Context, st store, owner string, urls []string) ([]string, error) {
 	byToken := map[int64][]string{}
 	tokens := []int64{}
 	for _, raw := range urls {
 		if u, err := s.fetch.cleanURL(raw); err == nil {
-			t := s.store.urlToken(u)
+			t := st.urlToken(u)
 			byToken[t] = append(byToken[t], raw)
 			tokens = append(tokens, t)
 		}
 	}
-	found, err := s.store.pendingTokens(ctx, owner, tokens)
+	found, err := st.pendingTokens(ctx, owner, tokens)
 	out := []string{}
 	for _, t := range found {
 		out = append(out, byToken[t]...)

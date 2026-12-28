@@ -162,6 +162,7 @@ _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formu
 - Se puede ejecutar dos veces (un interbloqueo): lo que no esté en la base, fuera de `Handle`. Nada de red, ni de IA, ni esperas: mientras dura, esa persona no puede escribir otra cosa, y a los 5 s la siguiente recibe un 503.
 - Si devuelve un error no queda nada hecho. Lo que pueda fallar sin importar va en un punto de guardado (`c.Tx.Begin`), porque un error de SQL estropea la transacción entera.
 - Los errores: `ops.Invalid("day", "La fecha va como AAAA-MM-DD.")`, `app.ErrNotFound` (también lo que es de otra persona), `ops.Conflict(…)`, y lo demás es un 500 que no cuenta por qué. El texto se le enseña a la persona.
+- Lo que hay que hacer cuando ya esté guardado, como despertar una tarea que lo va a leer, con `c.After(func() {…})`: antes de tiempo, no lo encontraría.
 - Una tarea de fondo que escribe lo hace con `reg.Write(ctx, owner, …)`, que toma el mismo cerrojo.
 
 ### Lo que entra y lo que sale
@@ -187,7 +188,8 @@ _, err := w.ops.delete.Do(r.Context(), who, deleteIn{ID: uid}) // desde un formu
 - Su tabla necesita `uid`, `rev` y **los dos disparadores**, `change_rev` y `change_log`: si faltan, sus cambios no se ven, y eso lo caza `TestContract`. Los números los pone la base y no el código, así que también cuentan lo que escribe una tarea y lo que escribe la versión anterior.
 - El SQL está en `cmd/nueva/_plantilla/migrations/001_plantilla.sql` y se copia en cada app: las migraciones no se tocan, y un arreglo de `note_change` será una por app. Si la app tiene una tabla de personas, como `owners` en Gastos, las cuatro tablas la referencian con `ON DELETE CASCADE` y el disparador solo apunta a quien sigue en ella (`apps/gastos/migrations/002_sync.sql`).
 - `reg.Purge`, una vez al día: las respuestas guardadas duran 30 días; las confirmaciones, uno; las lápidas, 90. **Borrar una fila no se adelanta a esos plazos**: lo que se contestó al crearla o cambiarla por la API sigue cifrado, y quien repita aquella petición con su clave lo vuelve a leer. Es lo que cuesta poder repetir. En Gastos, si se borra a la persona se va todo con ella.
-- Las escrituras de la API llevan `Idempotency-Key`: la misma con lo mismo contesta lo mismo, sin hacerlo otra vez. Las lecturas llevan `ETag`. De nada de esto se ocupa la app.
+- Las escrituras de la API llevan `Idempotency-Key`: la misma con lo mismo contesta lo mismo, sin hacerlo otra vez. Las lecturas llevan `ETag`. De nada de esto se ocupa la app, salvo de decir `Live: true` en una consulta que depende de algo que no sale en `changes`: titulares que se recogen para todos, o una tabla sin disparadores. Sin eso contestaría «no ha cambiado» cuando sí. Con ello, el `ETag` es la huella de la respuesta.
+- Una app sin entidades (`apps/noticias`, `apps/leer`) no tiene `changes` ni pasa `TestContract`: lo que promete el contrato lo miran sus propios tests. Las cuatro tablas del motor las necesita igual.
 
 ### Lo que cumple cualquiera
 
@@ -206,6 +208,17 @@ Llama a todas las operaciones con su `Example` y mira:
 - que los textos de los ejemplos no queden en claro en ninguna tabla.
 
 Solo sabe lo que enseñan los ejemplos: una rama a la que no llegan (un filtro, un borrado que depende de un campo), un número en claro o lo que la app escriba por su cuenta (una tarea, un aviso) llevan su test. Y si las cuentas están bien, también.
+
+### Ejemplos para la app de Android
+
+`api/fixtures/<app>/<op>.json` es lo que contesta cada operación que usa la app. Los escribe y los compara un test de Go, y los de Kotlin leen los mismos ficheros, así que ninguno de los dos lados puede cambiar solo.
+
+```go
+code, _, body := apptest.API(t, url, "ana", "digest.get", map[string]any{})
+apptest.Fixture(t, "noticias", "digest.get", []byte(body)) // -update lo escribe
+```
+
+Con el reloj parado y datos de mentira: es público, y tiene que salir siempre igual.
 
 ### Lo que no es una operación
 

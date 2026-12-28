@@ -74,6 +74,9 @@ caso "no toca prereleases ni tags hechos a mano" \
 	'[(range(3) | rel(.)), (range(3; 14) | rel(.)), bor(20)] | .[13] |= latest
 		| .[0].tagName = "v1.0" | .[1].isPrerelease = true | .[14].tagName = "v0-prueba"' \
 	"(2, 3) | tag(.) + $pub"
+caso "la release de la app de Android no se toca, ni mal marcada" \
+	'[(range(13) | rel(.)), (rel(0) | .tagName = "app" | .isPrerelease = true), (rel(0) | .tagName = "app"), (bor(0) | .tagName = "app")] | .[12] |= latest' \
+	"range(3) | tag(.) + $pub"
 caso "un borrador con el tag de una publicada no se toca" \
 	'[rel(0), bor(0), (range(1; 11) | bor(.))] | .[0] |= latest' 'empty'
 ESTADO=1 GH_FALLA_LISTA=1 caso "si falla la lista, no borra nada" '[range(13) | rel(.)] | .[12] |= latest' 'empty'

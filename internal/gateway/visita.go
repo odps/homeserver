@@ -21,7 +21,7 @@ import (
 // quien es de quién es una petición, para las apps y para firmarla (identidad.go).
 type quien struct {
 	Cuenta, User, Name, Role string    // Cuenta vacía: token de servicio, panel o cuentas rotas
-	Via                      string    // web, token, dav, avisos
+	Via                      string    // web, app, token, dav, avisos
 	AMR                      []string  // pwd, otp, rec, token; con llave de acceso, hwk y user (RFC 8176)
 	Auth                     time.Time // cuándo dio lo último; cero en los tokens
 }
@@ -121,6 +121,9 @@ func (g *gateway) visitaCon(sess *session, now time.Time) (visita, bool) {
 		v.AMR, v.Auth = strings.Split(sess.AMR, "+"), sess.FactorAt
 		if sess.AMR == amrLlave {
 			v.AMR = []string{"hwk", "user"}
+		}
+		if sess.AMR == amrMovil { // firmó el móvil; la persona aún no ha dado nada
+			v.AMR = []string{"hwk"}
 		}
 	}
 	if v.rotas {

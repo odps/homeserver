@@ -51,8 +51,16 @@ export BASE=$sha
 commit README.md docs/uso.md docs/esquema.png apps/a/LEEME.md
 caso "solo documentación" false
 caso_doc=$sha
+commit android/app/a.kt android/README.md android/web/a.md docs/uso.md
+caso "la app de Android y documentación" false
 commit main.go
 caso "código" true
+commit android/app/a.kt
+caso "la app de Android detrás de un código sin borrador" true
+BASE=$sha
+commit android/app/a.kt main.go
+caso "la app de Android y código" true
+BASE=$caso_doc
 commit README.md
 caso "documentación detrás de un código que no llegó a tener borrador" true
 BASE=$sha

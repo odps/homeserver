@@ -1,0 +1,21 @@
+{
+  "notices": [
+    {
+      "id": "aviso-3",
+      "at": "2026-12-26T09:00:00Z",
+      "title": "Noticias",
+      "body": "Ya está el resumen de hoy.",
+      "app": "noticias",
+      "link": "/noticias/",
+      "read": false
+    },
+    {
+      "id": "aviso-2",
+      "at": "2026-12-26T08:00:00.5Z",
+      "title": "Copia hecha",
+      "read": false
+    }
+  ],
+  "next": "aviso-2.1798272000500000000",
+  "unread": 2
+}

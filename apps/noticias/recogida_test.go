@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"homeserver/platform/dbtest"
 )
 
@@ -108,7 +106,7 @@ func newSimulation(t *testing.T, start time.Time) (*harness, *simulation) {
 }
 
 // countWrites cuenta las filas que se escriben en items y feeds, con triggers.
-func countWrites(t *testing.T, pool *pgxpool.Pool) func(table, op string) int {
+func countWrites(t *testing.T, pool conn) func(table, op string) int {
 	t.Helper()
 	ctx := context.Background()
 	for _, q := range []string{

@@ -38,6 +38,9 @@ type pase struct {
 func (g *gateway) quienEntra(r *http.Request, app string) (*http.Request, pase) {
 	now := g.clock()
 	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		if strings.HasPrefix(tok, prefijoAcceso) && esAPI(r) { // en lo demás es uno que no vale
+			return g.entraMovil(r, app)
+		}
 		name, entry, valid := g.tokens.check(tok, app, now)
 		p := pase{entraToken, "token:" + name}
 		if valid && entry.User != "" {

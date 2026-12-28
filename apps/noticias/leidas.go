@@ -54,21 +54,28 @@ func (s store) readBefore(ctx context.Context, user string, t time.Time) (map[in
 // readLinks dice qué noticias de un digest, por su enlace, ha leído una persona: en
 // cualquiera de los medios que la cuentan, que el principal cambia al rehacer el digest.
 func (s store) readLinks(ctx context.Context, user string, d digest) (map[string]bool, error) {
-	links := d.links()
-	byLink := make([][]int64, len(links))
-	for i, l := range links {
-		byLink[i] = s.readTokens(d.group(l))
-	}
-	tokens := slices.Concat(byLink...)
-	rows, _ := s.db.Query(ctx, `SELECT link_token FROM reads WHERE username = $1 AND link_token = ANY($2)`, user, tokens)
-	read, err := tokenSet(rows)
+	read, err := s.readAll(ctx, user)
+	return s.readIn(d, read), err
+}
+
+// readAll son las huellas de todo lo leído por una persona: lo de keepDays, como mucho.
+func (s store) readAll(ctx context.Context, user string) (map[int64]bool, error) {
+	rows, _ := s.db.Query(ctx, `SELECT link_token FROM reads WHERE username = $1`, user)
+	return tokenSet(rows)
+}
+
+// readIn son las noticias de un digest, por su enlace, que están entre lo leído.
+func (s store) readIn(d digest, read map[int64]bool) map[string]bool {
 	out := map[string]bool{}
-	for i, l := range links {
-		if slices.ContainsFunc(byLink[i], func(t int64) bool { return read[t] }) {
+	if len(read) == 0 {
+		return out
+	}
+	for _, l := range d.links() {
+		if slices.ContainsFunc(s.readTokens(d.group(l)), func(t int64) bool { return read[t] }) {
 			out[l] = true
 		}
 	}
-	return out, err
+	return out
 }
 
 func tokenSet(rows pgx.Rows) (map[int64]bool, error) {
@@ -106,14 +113,20 @@ func (s store) digestLink(ctx context.Context, user, day, link string) (d digest
 	if d, err = s.digest(ctx, user, day); err != nil {
 		return d, 0, 0, err
 	}
+	sec, n, err = d.find(link)
+	return d, sec, n, err
+}
+
+// find es dónde está la noticia que cuenta ese enlace, o errNotFound.
+func (d digest) find(link string) (sec, n int, err error) {
 	for i, x := range d.Sections {
 		for j, it := range x.Items {
 			if slices.Contains(d.group(it.Link), link) {
-				return d, i, j, nil
+				return i, j, nil
 			}
 		}
 	}
-	return d, 0, 0, errNotFound
+	return 0, 0, errNotFound
 }
 
 // known dice si una persona ha entrado alguna vez en Noticias.

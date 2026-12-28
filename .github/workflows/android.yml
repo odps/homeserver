@@ -1,0 +1,56 @@
+name: android
+
+# La app de Android: pruebas, lint y que compile. Ni la firma ni la publica: eso se hace en
+# el PC de quien manda, que es donde está la clave (docs/despliegue.md, «La app de Android»).
+# «release app publicar» exige que esto haya acabado bien; si cambia lo que se mira aquí,
+# cambia también loDeAndroid, en cmd/release/app.go.
+on:
+  push:
+    branches: [main]
+    paths:
+      - android/**
+      - api/fixtures/**
+      - platform/ui/tokens.json
+      - internal/gateway/hub/hub.go
+      - internal/gateway/hub/web/static/icon.svg
+      - apps/noticias/web.go
+      - apps/*/web/*/icon.svg
+      - .github/workflows/android.yml
+  pull_request:
+    paths:
+      - android/**
+      - api/fixtures/**
+      - platform/ui/tokens.json
+      - internal/gateway/hub/hub.go
+      - internal/gateway/hub/web/static/icon.svg
+      - apps/noticias/web.go
+      - apps/*/web/*/icon.svg
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Fijadas por SHA, como en ci.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      # En el PC, Gradle no baja paquetes del SDK por su cuenta (gradle.properties). Aquí sí:
+      # la máquina es de usar y tirar.
+      - run: >-
+          bash ./gradlew --no-daemon --console=plain -Pandroid.builder.sdkDownload=true
+          test :app:lintRelease :app:assembleRelease
+        working-directory: android

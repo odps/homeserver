@@ -8,23 +8,29 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
 )
+
+// conn es el pool o la transacción de una operación.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 // store guarda las noticias recogidas (públicas, en claro) y lo de cada
 // persona. Sus intereses, feeds propios y digests van cifrados
 // (platform/seal): de los nombres y direcciones solo queda una huella para no
 // repetirlos.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
 	mem *memory
 }
 
-func newStore(db *pgxpool.Pool, box *seal.Box) store {
+func newStore(db conn, box *seal.Box) store {
 	return store{db: db, box: box, mem: &memory{feeds: map[int64]*feedMem{}}}
 }
 
@@ -494,23 +500,37 @@ func (s store) digestHours(ctx context.Context) (hours []string, empty bool, err
 }
 
 func (s store) digest(ctx context.Context, user, day string) (digest, error) {
-	var d digest
-	var sealed []byte
-	var t time.Time
-	err := s.db.QueryRow(ctx, `SELECT day, sealed, created_at FROM digests WHERE username = $1 AND day = $2`, user, day).
-		Scan(&t, &sealed, &d.Created)
+	rows, _ := s.db.Query(ctx, `SELECT day, sealed, created_at FROM digests WHERE username = $1 AND day = $2`, user, day)
+	d, err := pgx.CollectExactlyOneRow(rows, s.openDigest)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return d, errNotFound
+		err = errNotFound
 	}
-	if err != nil {
+	return d, err
+}
+
+// in es el mismo store dentro de una transacción.
+func (s store) in(tx pgx.Tx) store {
+	s.db = tx
+	return s
+}
+
+// digests son los últimos de una persona, del más nuevo al más viejo.
+func (s store) digests(ctx context.Context, user string, limit int) ([]digest, error) {
+	rows, _ := s.db.Query(ctx, `SELECT day, sealed, created_at FROM digests WHERE username = $1 ORDER BY day DESC LIMIT $2`, user, limit)
+	return pgx.CollectRows(rows, s.openDigest)
+}
+
+func (s store) openDigest(row pgx.CollectableRow) (d digest, err error) {
+	var day time.Time
+	var sealed []byte
+	var data digestData
+	if err := row.Scan(&day, &sealed, &d.Created); err != nil {
 		return d, err
 	}
-	d.Day = t.Format(time.DateOnly)
-	var data digestData
 	if err := s.box.OpenJSON(sealDigest, sealed, &data); err != nil {
 		return d, err
 	}
-	d.Summary, d.Blocks, d.Sections, d.groups = data.Summary, data.Blocks, data.Sections, data.Groups
+	d.Day, d.Summary, d.Blocks, d.Sections, d.groups = day.Format(time.DateOnly), data.Summary, data.Blocks, data.Sections, data.Groups
 	return d, nil
 }
 

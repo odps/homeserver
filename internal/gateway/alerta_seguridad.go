@@ -27,11 +27,13 @@ func textoSeguridad(evento string) string {
 		return avisoCodigo
 	case "llave_nueva", "llave_quitada":
 		return avisoLlave
+	case "movil_nuevo":
+		return "Seguridad: se ha unido un móvil con la app a una cuenta. Si no has sido tú, quítalo en Mi cuenta."
 	case "codigo_recuperacion":
 		return "Seguridad: se ha usado un código de recuperación."
 	case "codigos_fallados":
 		return "Seguridad: alguien sabe una contraseña, o tiene una sesión abierta, y ha fallado el código. Cámbiala si no has sido tú."
-	case "cuenta_vinculada", "cuenta_desvinculada", "cuenta_recreada", "cuentas_rotas", "cuentas_reparadas", "sesiones_rotas", "llaves_rotas":
+	case "cuenta_vinculada", "cuenta_desvinculada", "cuenta_recreada", "cuentas_rotas", "cuentas_reparadas", "sesiones_rotas", "llaves_rotas", "moviles_rotos":
 		return avisoMira
 	}
 	return ""

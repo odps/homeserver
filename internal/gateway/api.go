@@ -25,7 +25,7 @@ import (
 
 // conAPI son las apps con operaciones. cmd/nueva añade aquí las suyas.
 var conAPI = map[string]bool{
-	"gastos": true,
+	"gastos": true, "leer": true, "noticias": true,
 }
 
 // AppsConAPI da sus nombres, en orden. Un test de cmd/hs los compara con las que tienen
@@ -94,6 +94,11 @@ var erroresAPI = map[int]errorAPI{
 
 // fallaAPI contesta un error. mensaje vacío, el de siempre para ese estado.
 func (g *gateway) fallaAPI(w http.ResponseWriter, r *http.Request, status int, mensaje string) {
+	g.fallaCon(w, r, status, "", mensaje)
+}
+
+// fallaCon es fallaAPI con otro código que el de siempre para ese estado.
+func (g *gateway) fallaCon(w http.ResponseWriter, r *http.Request, status int, code, mensaje string) {
 	switch status {
 	case http.StatusBadGateway, http.StatusGatewayTimeout:
 		// Para quien llama es lo mismo: no se sabe si se ha hecho, y se repite con la
@@ -103,6 +108,9 @@ func (g *gateway) fallaAPI(w http.ResponseWriter, r *http.Request, status int, m
 	e, ok := erroresAPI[status]
 	if !ok {
 		e = errorAPI{Code: "internal", Message: "Algo ha fallado. Prueba otra vez."}
+	}
+	if code != "" {
+		e.Code = code
 	}
 	if mensaje != "" {
 		e.Message = mensaje
@@ -146,6 +154,10 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 	app, op := m[1], m[2]
 	if r.Method != http.MethodPost { // tampoco OPTIONS: nadie de otra web tiene nada que preguntar
 		g.fallaAPI(w, r, http.StatusMethodNotAllowed, "")
+		return
+	}
+	if app == appHub {
+		g.apiHub(w, r, op)
 		return
 	}
 	// Antes de mirar el token: si no, cualquiera llenaría la auditoría de nombres

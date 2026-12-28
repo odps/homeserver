@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 )
@@ -240,7 +242,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"tomates", "balcón", "balcon", "Huerto de Ejemplo", "masa madre", "Ana Ejemplo", "127.0.0.1", "articulo/", "https://",
 		"huerto", "Verano", "jardín", "deporte", "paciencia", "Solo un título", "Canción", "pendientes"}
 	for _, tb := range []string{"articles", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), tb, words...)
 	}
 
 	// Borrar se lleva el texto.

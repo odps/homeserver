@@ -35,6 +35,8 @@
       <span class="row-meta">{{if eq .Quedan 0}}No te queda ninguno: haz otros, por si pierdes la app de códigos.{{else if eq .Quedan 1}}Te queda 1.{{else}}Te quedan {{.Quedan}}.{{end}}</span></a></li>{{end}}
     <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/llaves"><span class="row-main row-title">Llaves de acceso</span><span class="ir">{{if .Llaves}}Ver{{else}}Añadir{{end}}</span>
       <span class="row-meta">{{if eq .Llaves 0}}Para entrar con tu huella, tu cara o un PIN.{{else if eq .Llaves 1}}Tienes 1.{{else}}Tienes {{.Llaves}}.{{end}}</span></a></li>
+    <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/moviles"><span class="row-main row-title">Móviles con la app</span><span class="ir">Ver</span>
+      <span class="row-meta">{{if eq .Moviles 0}}La app para Android abre tu cuenta sin contraseña.{{else if eq .Moviles 1}}Tienes 1.{{else}}Tienes {{.Moviles}}.{{end}}</span></a></li>
   </ul>
 </section>
 
@@ -53,6 +55,7 @@
     <button class="btn" name="action" value="logout-others">Cerrar las demás</button>
   </form>{{end}}
   {{if .Llaves}}<p class="help">¿Has perdido un dispositivo? Cerrar su sesión no basta: <a class="link" href="{{.Base}}/_cuenta/llaves">quita también su llave de acceso</a>.</p>{{end}}
+  {{if .Moviles}}<p class="help">Los <a class="link" href="{{.Base}}/_cuenta/moviles">móviles con la app</a> siguen unidos aunque cierres las demás sesiones.</p>{{end}}
   {{else}}<div class="panel inline">
     <p>Para verlo y cerrar sesiones hace falta tu código de verificación.</p>
     <a class="btn" href="{{.Base}}/_confirmar?next={{.Base}}/_cuenta">Escribir el código</a>
@@ -137,7 +140,7 @@
   <p class="quiet">Donde guardes tus contraseñas, o en papel. No solo en este móvil.</p>
   <div class="actions"><button type="button" class="btn" data-copiar="codigos" hidden>Copiarlos</button><a class="btn primary" href="{{.Base}}/_cuenta">Ya los he guardado</a></div>
 </div>
-{{with .Llaves}}<p class="note">{{.}} <a class="link" href="{{$.Base}}/_cuenta/llaves">Ver tus llaves</a></p>
+{{with .Llaves}}<p class="note">{{.}} <a class="link" href="{{$.Base}}/_cuenta">Verlo en Mi cuenta</a></p>
 {{end}}<script src="{{.Static "copiar.js"}}" defer></script>
 {{else}}<form class="actions" method="post" action="{{.Base}}/_cuenta">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

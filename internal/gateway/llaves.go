@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,7 +18,6 @@ import (
 
 	"homeserver/internal/gateway/hub"
 	"homeserver/platform/llave"
-	"homeserver/platform/statefile"
 )
 
 // Las llaves de acceso de las cuentas (passkeys): una puerta más, nunca la única. Una
@@ -95,13 +91,7 @@ type usoLlave struct {
 }
 
 type llaveStore struct {
-	f  ficheroSellado
-	mu sync.Mutex // cambios
-
-	leidoMu sync.Mutex
-	m       map[string]llavero // compartido: no se modifica
-	mod     time.Time
-	size    int64
+	mapaSellado[llavero]
 
 	// Lo que vale aunque el disco esté lleno.
 	memoMu sync.Mutex
@@ -119,86 +109,22 @@ type llaveStore struct {
 
 func newLlaveStore(state, env string) *llaveStore {
 	return &llaveStore{
-		f:    ficheroSellado{filepath.Join(state, "llaves.json"), llavesSeal, &cajaAvisos{dir: env}},
-		usos: map[string]usoLlave{}, fuera: map[string]string{},
+		mapaSellado: mapaSellado[llavero]{f: ficheroSellado{filepath.Join(state, "llaves.json"), llavesSeal, &cajaAvisos{dir: env}}, roto: errLlavesRotas},
+		usos:        map[string]usoLlave{}, fuera: map[string]string{},
 		retos: llave.NuevosRetos(), red: newBackoff(), buenas: newLimiter(maxUsos, loginWindow), nuevas: newLimiter(maxLlaves, loginWindow), apuntes: newLimiter(1, loginWindow),
 	}
 }
 
 // ---- El fichero ----
 
-// leeDisco lee el fichero entero, sin apartarlo si está mal. st nil: no está.
-func (s *llaveStore) leeDisco() (m map[string]llavero, st fs.FileInfo, err error) {
-	f, err := os.Open(s.f.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]llavero{}, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
-	if st, err = f.Stat(); err != nil {
-		return nil, nil, err
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return nil, nil, err
-	}
-	if ok, err := s.f.descifra(b, &m); err != nil {
-		return nil, nil, err
-	} else if !ok || m == nil {
-		return nil, nil, errLlavesRotas
-	}
-	return m, st, nil
-}
-
-// lee da lo que hay ahora, también lo que acabe de hacer la consola. hay dice si está el
-// fichero: sin él no se sabe qué llaves había.
-func (s *llaveStore) lee() (m map[string]llavero, hay bool, err error) {
-	s.leidoMu.Lock()
-	defer s.leidoMu.Unlock()
-	st, err := os.Stat(s.f.path)
-	if err == nil && s.m != nil && st.ModTime().Equal(s.mod) && st.Size() == s.size {
-		return s.m, true, nil
-	}
-	s.m = nil
-	m, st, err = s.leeDisco()
-	if err != nil {
-		return nil, false, err
-	}
-	if st != nil && time.Since(st.ModTime()) > recienEscrito { // leido.go
-		s.m, s.mod, s.size = m, st.ModTime(), st.Size()
-	}
-	return m, st != nil, nil
-}
-
-// cambia relee el fichero con el candado que comparte con la consola, le pone lo que solo
-// estaba en memoria, le pasa f y lo guarda.
+// cambia pone al día el fichero con lo que solo estaba en memoria, le pasa f y lo guarda.
 func (s *llaveStore) cambia(f func(map[string]llavero) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	soltar, err := statefile.Lock(candado(s.f.path))
-	if err != nil {
-		return err
-	}
-	defer soltar()
-	m, _, err := s.leeDisco()
-	if err != nil {
-		return err
-	}
-	usos, fuera := s.vuelca(m)
-	if err := f(m); err != nil {
-		return err
-	}
-	s.leidoMu.Lock()
-	s.m = nil
-	err = s.f.guarda(m)
-	s.leidoMu.Unlock()
-	if err != nil {
-		return err
-	}
-	s.guardado(m, usos, fuera)
-	return nil
+	var usos map[string]usoLlave
+	var fuera map[string]string
+	return s.cambiaCon(func(m map[string]llavero) error {
+		usos, fuera = s.vuelca(m)
+		return f(m)
+	}, func(m map[string]llavero) { s.guardado(m, usos, fuera) })
 }
 
 // vuelca pone en m los usos y las bajas que no han llegado al disco.
@@ -260,26 +186,6 @@ func (s *llaveStore) pendiente() bool {
 		}
 	}
 	return len(s.fuera) > 0
-}
-
-// aparta quita de en medio un fichero que no se entiende. Lo vuelve a mirar con el candado
-// puesto: puede que ya lo haya arreglado otro.
-func (s *llaveStore) aparta() (apartado bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	soltar, err := statefile.Lock(candado(s.f.path))
-	if err != nil {
-		return false, err
-	}
-	defer soltar()
-	if _, _, err := s.leeDisco(); !errors.Is(err, errLlavesRotas) {
-		return false, err
-	}
-	s.leidoMu.Lock()
-	defer s.leidoMu.Unlock()
-	s.m = nil
-	_, err = statefile.Aside(s.f.path)
-	return err == nil, err
 }
 
 // de son las llaves de una cuenta que valen ahora. Es una copia, con los últimos usos.
@@ -387,8 +293,9 @@ func (s *llaveStore) religa(id, cred, fac, credNueva, facNuevo string) error {
 // ---- Que no quede ninguna que no deba ----
 
 // quitaLlaves quita las de una cuenta que se ha quedado sin código o que ha recuperado otro
-// por ella. Si no se puede guardar, tampoco valen (llavero), y las borra el repaso.
+// por ella, y sus móviles con la app. Si no se puede guardar, tampoco valen (llavero), y las borra el repaso.
 func (g *gateway) quitaLlaves(id, user, origen string) {
+	g.quitaMoviles(id, user, origen)
 	n, err := g.cuentas.llaves.quitaTodas(id)
 	if err != nil {
 		g.log.Error("llaves de acceso", "err", err)
@@ -948,17 +855,19 @@ func (g *gateway) quitaMiLlave(w http.ResponseWriter, r *http.Request, v visita)
 	g.verLlaves(w, r, http.StatusOK, aviso, nil)
 }
 
-// siguenLlaves ata las llaves a la contraseña y el código nuevos que acaba de poner su
-// dueño, y da lo que hay que decirle; vacío, no tiene ninguna. Con cuentas.op tomado.
+// siguenLlaves ata las llaves y los móviles con la app a la contraseña y el código nuevos que
+// acaba de poner su dueño, y da lo que hay que decirle; vacío, no tiene ninguno. Con
+// cuentas.op tomado.
 func (g *gateway) siguenLlaves(v visita, cred, fac string) string {
+	moviles := g.siguenMoviles(v, cred, fac)
 	if len(g.llavesDe(v)) == 0 {
-		return ""
+		return moviles
 	}
 	if err := g.cuentas.llaves.religa(v.Cuenta, credCuenta(v.usuario.Hash), v.f.id, cred, fac); err != nil {
 		g.log.Error("llaves de acceso", "err", err)
-		return "No se ha podido guardar el cambio en tus llaves de acceso y ya no valen: añádelas otra vez."
+		return strings.TrimSpace("No se ha podido guardar el cambio en tus llaves de acceso y ya no valen: añádelas otra vez. " + moviles)
 	}
-	return "Tus llaves de acceso siguen valiendo: si no conoces alguna, quítala."
+	return strings.TrimSpace("Tus llaves de acceso siguen valiendo: si no conoces alguna, quítala. " + moviles)
 }
 
 // gestores son los AAGUID de quien guarda casi todas, de la lista de la comunidad
@@ -994,6 +903,8 @@ func (s *session) como() string {
 		return "con un código de recuperación"
 	case amrPwd:
 		return "solo con contraseña"
+	case amrMovil:
+		return "desde la app"
 	}
 	return "" // la abrió una versión anterior: no se sabe
 }

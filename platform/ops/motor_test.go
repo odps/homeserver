@@ -1142,3 +1142,32 @@ func TestToolSchema(t *testing.T) {
 		}
 	}
 }
+
+// After: una vez, con todo ya guardado, y nunca si al final no se ha hecho nada.
+func TestAfter(t *testing.T) {
+	f := newFake(t)
+	f.exec(t, `INSERT INTO owners VALUES ('ana')`)
+	var seen []int64
+	r := ops.New(f.env, f.clock.Now, nil)
+	add := ops.Add(r, ops.Op[titleIn, ops.Empty]{ID: "note.after", Title: "x", Doc: "x", Kind: ops.Command, Example: titleIn{"x"},
+		Handle: func(ctx context.Context, c *ops.Call, in titleIn) (ops.Empty, error) {
+			c.After(func() { seen = append(seen, f.count(t, `SELECT count(*) FROM extra`)) })
+			if _, err := c.Tx.Exec(ctx, `INSERT INTO extra VALUES ('x')`); err != nil {
+				return ops.Empty{}, err
+			}
+			if in.Title == "mal" {
+				return ops.Empty{}, app.Bad("no")
+			}
+			return ops.Empty{}, nil
+		}})
+	for _, title := range []string{"bien", "mal"} {
+		add.Do(t.Context(), app.Identity{User: "ana"}, titleIn{title})
+	}
+	if len(seen) != 1 || seen[0] != 1 {
+		t.Fatalf("lo de después: %v", seen)
+	}
+}
+
+type titleIn struct {
+	Title string `json:"title"`
+}

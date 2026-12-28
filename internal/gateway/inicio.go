@@ -72,7 +72,7 @@ func (g *gateway) tarjetas(r *http.Request, user string, u appUser, administra b
 		}
 		title := g.appTitle(name)
 		letra, _ := utf8.DecodeRuneInString(title)
-		c := hub.Tarjeta{Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra)), Icono: g.iconoSuyo(name)}
+		c := hub.Tarjeta{App: name, Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra)), Icono: g.iconoSuyo(name)}
 		if a.Site != nil {
 			c.Href = siteURL(r, a.Site)
 		}

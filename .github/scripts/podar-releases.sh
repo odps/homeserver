@@ -9,7 +9,7 @@
 #   - borradores: los 10 más recientes. Se cuentan aparte: por muchos que se
 #     acumulen, no empujan fuera a ninguna publicada.
 # No toca prereleases ni tags que no tengan el formato de CI: las hizo alguien a
-# mano. Si GitHub no dice cuál es la «latest», no borra ninguna publicada.
+# mano, o es «app», la de la app de Android. Si GitHub no dice cuál es la «latest», no borra ninguna publicada.
 set -euo pipefail
 
 seleccion='

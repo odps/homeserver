@@ -244,6 +244,8 @@ func TestFirmaRechazos(t *testing.T) {
 			g.firma(t, buena, nil)
 		}, quiere: "no es más nueva que " + tag1},
 		"tag sin fecha": {tag: "v9", prepara: func(*testing.T, *updater, *ghFalso, func(string) []byte) {}, quiere: "no es más nueva que " + tag1},
+		// Va marcada como prerelease y GitHub no la da como «latest»; pero si un día la diera…
+		"la app de Android": {tag: "app", prepara: func(*testing.T, *updater, *ghFalso, func(string) []byte) {}, quiere: "no es más nueva que " + tag1},
 		"hay que pasar antes por otra": {tag: tag3, prepara: func(t *testing.T, _ *updater, g *ghFalso, _ func(string) []byte) {
 			g.firma(t, buena, func(m *firma.Manifest) { m.MinFrom = tag2 })
 		}, quiere: "hay que pasar antes por " + tag2},

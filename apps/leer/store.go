@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
@@ -36,11 +35,19 @@ const (
 	stateError  = "error"
 )
 
+// conn es el pool o la transacción de una operación.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // store guarda lo de cada persona cifrado (platform/seal). Todas las
 // consultas filtran por el dueño, salvo la de la tarea de reintentos
 // (toRetry) y la del aviso semanal (weeklyOwners), que recorren a todos.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
 }
 
@@ -73,7 +80,7 @@ type meta struct {
 	Truncated bool     `json:"recortado,omitempty"`
 	Tags      []string `json:"etiquetas,omitempty"`
 	Err       string   `json:"error,omitempty"`
-	Origin    string   `json:"origen,omitempty"` // web, asistente o noticias
+	Origin    string   `json:"origen,omitempty"` // web, asistente, noticias o app
 }
 
 type article struct {
@@ -475,12 +482,7 @@ func (s store) addNotice(ctx context.Context, owner, text string, at time.Time) 
 	return s.insertNotice(ctx, s.db, owner, text, at)
 }
 
-// execer es el pool o una transacción.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func (s store) insertNotice(ctx context.Context, db execer, owner, text string, at time.Time) error {
+func (s store) insertNotice(ctx context.Context, db conn, owner, text string, at time.Time) error {
 	_, err := db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ($1, $2, $3)`,
 		owner, at, s.box.SealString(sealNotice, text))
 	return err

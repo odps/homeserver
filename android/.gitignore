@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+# Una clave de firma no entra aquí nunca: vive en ~/.homeserver.
+*.p12
+*.jks
+*.keystore
+*.apk

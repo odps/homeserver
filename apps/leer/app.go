@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/jobs"
 )
 
 //go:embed migrations/*.sql
@@ -18,12 +19,15 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "leer", Title: "Leer después", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup}
+	return app.App{Name: "leer", Title: "Leer después", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup, API: describe}
 }
 
 func setup(env *app.Env) error {
 	svc := newService(env, newFetcher(), time.Now)
 	env.Go("reintentos y aviso semanal", svc.tasks.Run)
+	reg := newOps(env, svc)
+	reg.Mount()
+	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: reg.Purge}).Run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)
 	return err

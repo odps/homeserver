@@ -139,14 +139,15 @@ func (r *Registry) once(ctx context.Context, q *request, now time.Time) (res res
 	if o.kind == Query { // una sola foto: la respuesta y su ETag dicen lo mismo
 		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	}
+	c := &Call{Who: q.who, Via: q.via, Now: now, reg: r, op: o.id}
 	err = pgx.BeginTxFunc(ctx, r.env.DB, opts, func(tx pgx.Tx) error {
-		c := &Call{Who: q.who, Via: q.via, Now: now, Tx: tx, reg: r, op: o.id}
+		c.Tx = tx
 		if o.kind != Query {
 			if err := lockOwner(ctx, tx, c.Owner()); err != nil {
 				return err
 			}
 		}
-		if q.via == API && o.kind == Query {
+		if q.via == API && o.kind == Query && !o.live {
 			at, err := r.position(ctx, tx, c.Owner())
 			if err != nil {
 				return err
@@ -189,8 +190,17 @@ func (r *Registry) once(ctx context.Context, q *request, now time.Time) (res res
 		if o.kind != Query {
 			return r.remember(ctx, tx, q, now, res.body)
 		}
+		if o.live {
+			res.etag = `W/"` + r.hash("etag", q.who.User+"\n"+o.id+"\n"+string(res.body)) + `"`
+			res.notModified = etagMatches(q.match, res.etag)
+		}
 		return nil
 	})
+	if err == nil {
+		for _, do := range c.after {
+			do()
+		}
+	}
 	return res, err
 }
 

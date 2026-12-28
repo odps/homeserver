@@ -31,6 +31,13 @@ const uso = `Uso, desde la carpeta del repositorio:
                                            herramienta: cuando la hay, lo que pide la
                                            frase se hace con ella y no con «go run»
 
+La app de Android:
+
+  go run ./cmd/release app claves          crea la clave con la que se firma (una sola vez)
+  go run ./cmd/release app publicar        la compila, la firma y la publica
+  go run ./cmd/release app publicar -solo-comprobar
+                                           lo mismo, pero se para antes de firmar
+
 Las usan deploy/build.sh y CI:
 
   go run ./cmd/release paquete -tag T -bin <binarios> -dir dist
@@ -161,6 +168,25 @@ func run(args []string, c *consola) error {
 			}
 		}
 		return aprobar(c, ejecutar, a, o)
+	case "app":
+		repo, comprobar := fs.String("repo", "", ""), fs.Bool("solo-comprobar", false, "")
+		pos, err := parse(fs, args)
+		if err != nil || len(pos) != 1 || pos[0] != "claves" && pos[0] != "publicar" || pos[0] == "claves" && *comprobar {
+			return usoMal(err)
+		}
+		a, err := almacenPropio()
+		if err != nil {
+			return err
+		}
+		if !*comprobar {
+			if err := conLaGuardada(a, todo); err != nil {
+				return err
+			}
+		}
+		if pos[0] == "claves" {
+			return a.crearApp(c, ejecutarCon)
+		}
+		return publicarApp(c, ejecutar, ejecutarCon, a, *repo, *comprobar)
 	case "verificar":
 		repo := fs.String("repo", "", "")
 		pos, err := parse(fs, args)
@@ -264,8 +290,23 @@ func secretoTerminal(out io.Writer, prompt string) (string, error) {
 type ejecutor func(dir string, env []string, name string, args ...string) ([]byte, error)
 
 func ejecutar(dir string, env []string, name string, args ...string) ([]byte, error) {
+	return ejecutarComo(dir, env, "", name, args...)
+}
+
+// conFrase lanza un programa que lee la frase de paso por la entrada estándar: en la línea
+// de órdenes, en un fichero o en el entorno la vería cualquier otro programa del PC.
+type conFrase func(entrada, name string, args ...string) ([]byte, error)
+
+func ejecutarCon(entrada, name string, args ...string) ([]byte, error) {
+	return ejecutarComo("", nil, entrada, name, args...)
+}
+
+func ejecutarComo(dir string, env []string, entrada, name string, args ...string) ([]byte, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir, cmd.Env = dir, env
+	if entrada != "" {
+		cmd.Stdin = strings.NewReader(entrada)
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

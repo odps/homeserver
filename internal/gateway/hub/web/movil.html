@@ -1,0 +1,83 @@
+{{define "app-vincular"}}{{template "head" .}}
+<section class="puerta">
+  <h1>{{if .Vuelve}}Ya casi está{{else}}¿Unir este móvil a tu cuenta?{{end}}</h1>
+  <p class="lead">{{if .Vuelve}}Vuelve a la app para terminar.{{else}}Desde ahora la app abrirá tu cuenta sin pedirte la contraseña.{{end}}</p>
+  <dl class="datos">
+    <div><dt>Móvil</dt><dd>{{.Modelo}}</dd></div>
+    <div><dt>Cuenta</dt><dd>{{or .Nombre .Usuario}}{{if .Nombre}} <span class="quiet">({{.Usuario}})</span>{{end}}</dd></div>
+  </dl>
+  <form method="post" action="/_app/vincular" data-vincular>
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="code_challenge" value="{{.Reto}}">
+    <input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="model" value="{{.Modelo}}">
+    {{if .Vuelve}}<a class="btn primary big" href="{{.Vuelve}}">Volver a la app</a>
+    {{else}}<button class="btn primary big">Unir este móvil</button>
+    <a class="btn ghost" href="{{.No}}">No</a>
+    <div data-vuelve hidden>
+      <p class="puerta-nota" role="status">¿No se ha abierto la app?</p>
+      <button class="btn big" name="vuelve" value="1">Volver a la app</button>
+    </div>{{end}}
+  </form>
+  <p class="puerta-nota">{{if .Vuelve}}El enlace dura un minuto. Si se pasa, empieza otra vez en la app.{{else}}Si no lo has pedido tú desde la app, pulsa «No». Quien pueda desbloquear este móvil podrá abrir tus apps; si lo pierdes, quítalo en Mi cuenta.{{end}}</p>
+</section>
+{{if not .Vuelve}}<script src="{{.Static "vincular.js"}}" defer></script>
+{{end}}{{template "foot" .}}{{end}}
+
+{{define "app-abrir"}}{{template "head" .}}
+<section class="puerta">
+  <h1>¿Cambiar de cuenta?</h1>
+  <p class="lead">En este navegador está abierta la cuenta de {{.De}}. Si sigues, se cierra y se abre la de {{.A}}.</p>
+  <form method="post" action="/_app/abrir">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="c" value="{{.Codigo}}">
+    <button class="btn primary big">Entrar como {{.A}}</button>
+    <a class="btn ghost" href="/">Seguir como {{.De}}</a>
+  </form>
+  <p class="puerta-nota">Si no lo has abierto tú desde la app, no sigas: lo que guardes quedaría en la cuenta de otra persona. Los avisos de {{.De}} dejarían de llegar a este navegador.</p>
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "cuenta-moviles"}}{{template "head" .}}
+{{$m := .}}<header class="hero">{{template "volver-cuenta" .}}
+  <h1>Móviles con la app</h1>
+  <p class="lead">Abren tu cuenta sin contraseña. Si pierdes uno, quítalo aquí.</p>
+</header>
+{{with .Lista}}<ul class="rows llaves" aria-label="Tus móviles con la app">
+  {{range .}}<li class="row"><div class="row-body"><span class="row-main row-title">{{.Nombre}}</span>
+      <span class="row-meta">{{with .SO}}{{.}} · {{end}}Unido el {{.Alta}} · usado {{.Uso}}</span></div>
+    <details class="quitar">
+      <summary>Quitar<span class="vh"> {{.Nombre}}, unido el {{.Alta}}</span></summary>
+      <form method="post" action="{{$m.Base}}/_cuenta">
+        <input type="hidden" name="csrf" value="{{$m.CSRF}}"><input type="hidden" name="action" value="device-remove"><input type="hidden" name="id" value="{{.ID}}">
+        <p class="quiet">La app dejará de abrir tu cuenta, borrará lo que tenga guardado en cuanto se conecte, y se cerrarán las sesiones que haya abierto en el navegador.</p>
+        <button class="btn danger">Quitar el móvil</button>
+      </form>
+    </details></li>
+  {{end}}
+</ul>
+<p class="help">Uno que pasa 90 días sin usarse se quita solo.</p>
+{{else}}<p class="quiet">Todavía no tienes ninguno.</p>
+{{end}}
+{{if .SinCodigo}}<div class="panel inline">
+  <p>Antes de unir uno, activa el código de verificación: es con lo que entrarás si pierdes el móvil.</p>
+  <a class="btn primary" href="{{.Base}}/_cuenta/codigo">Activar el código</a>
+</div>
+{{else}}<div class="actions"><a class="btn" href="/descargas/">La app para Android</a></div>
+{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "descargas"}}{{template "head" .}}
+<header class="hero">
+  <h1>La app para Android</h1>
+  <p class="lead">Tus apps, Noticias y tus avisos, sin escribir la contraseña cada vez. Para Android 10 o posterior.</p>
+</header>
+{{if not .EnMovil}}<p class="note">Abre esta página en el móvil donde la quieras: <span class="usuario">{{.Origen}}/descargas/</span></p>
+{{end}}<ol class="pasos">
+  <li><h2>Descargar</h2>
+    <p>Descárgala y ábrela para instalarla. La primera vez, Android dirá que tu navegador no puede instalar apps: toca <strong>Ajustes</strong>, activa <strong>Permitir desde esta fuente</strong> (o «Autorizar descargas de esta fuente») y vuelve atrás.</p>
+    <div class="actions"><a class="btn primary big" href="{{.APK}}" rel="noreferrer">Descargar la app</a></div></li>
+  <li><h2>Abrir la app</h2>
+    <p>Cuando esté instalada, vuelve aquí. Así la app ya sabe cuál es tu servidor, y solo queda unir el móvil a tu cuenta.</p>
+    <div class="actions"><a class="btn big" href="{{.Abrir}}">Abrir la app</a></div>
+    <p class="help">¿No pasa nada? Es que todavía no está instalada. También puedes abrirla y escribir la dirección: {{.Origen}}</p></li>
+</ol>
+<p class="help">Para actualizarla, repite el primer paso: no se pierde nada. Los móviles que ya has unido están en <a class="link" href="/_cuenta/moviles">Mi cuenta</a>.</p>
+{{template "foot" .}}{{end}}

@@ -42,16 +42,16 @@ type auditEvent struct {
 // se agrupan también, pero se quedan en audit.jsonl.
 var repetibles = map[string]bool{"app_nombre": true, "app_sesiones_cerradas": true, "push_alta": true, "push_baja": true}
 
-// repetible: con una llave de acceso también se entra y se confirma sin esperar a otro código.
+// repetible: con una llave de acceso, o desde la app, también se entra sin esperar a otro código.
 func repetible(evento string, detalle map[string]string) bool {
-	return repetibles[evento] || detalle["factor"] == amrLlave
+	return repetibles[evento] || detalle["factor"] == amrLlave || detalle["factor"] == amrMovil
 }
 
 // deFuera son los eventos que puede provocar cualquiera.
 var deFuera = map[string]bool{
 	"login_fallido": true, "login_bloqueado": true, "app_login_fallido": true, "app_login_bloqueado": true,
 	"codigo_fallido": true, "codigo_bloqueado": true, "confirmacion_fallida": true, "token_rechazado": true,
-	"llave_fallida": true, "llave_bloqueada": true,
+	"llave_fallida": true, "llave_bloqueada": true, "movil_fallido": true,
 }
 
 type auditLog struct {
@@ -219,7 +219,7 @@ func (a *auditLog) recientes(n int) []auditEvent {
 // categoria es de qué trata un evento, para enseñarlos por grupos. No se guarda.
 func categoria(evento string) string {
 	switch {
-	case deFuera[evento], textoSeguridad(evento) != "", strings.HasPrefix(evento, "token_"), strings.HasPrefix(evento, "sesion"),
+	case deFuera[evento], textoSeguridad(evento) != "", strings.HasPrefix(evento, "token_"), strings.HasPrefix(evento, "sesion"), strings.HasPrefix(evento, "movil"),
 		evento == "login", evento == "logout", evento == "app_login", evento == "app_logout", evento == "confirmacion", evento == "app_sesiones_cerradas":
 		return "Seguridad"
 	case strings.HasPrefix(evento, "usuario_"), strings.HasPrefix(evento, "app_"), strings.HasPrefix(evento, "push_"):
