@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"homeserver/platform/fmtes"
 )
 
 // Asistente (bot de Telegram): sus claves se escriben desde el panel en
@@ -36,6 +38,8 @@ const (
 	// Por debajo no cabe ni un mensaje con herramientas.
 	minDailyTokens = 100_000
 	maxDailyTokens = 100_000_000
+	// El mismo que pone el asistente si no hay ninguno (topeDeFabrica).
+	defaultMonthlyEUR = "4.00"
 )
 
 // Proveedores retirados: la capa gratuita usa los datos para entrenar, o
@@ -129,7 +133,13 @@ type assistantStatus struct {
 	Tokens    int64     `json:"tokens_today"` // de entrada y salida
 	TokensMax int64     `json:"tokens_limit"` // 0: sin tope
 	LastChat  time.Time `json:"last_chat"`
+	Month     int64     `json:"month_micros"` // gastado este mes, en millonésimas de euro
+	MonthMax  int64     `json:"month_limit"`  // 0: un asistente de antes, que no lo dice
+	PriceNote string    `json:"price_note"`   // si no sabe lo que cuesta el modelo
 }
+
+func (s assistantStatus) Gastado() string    { return fmtes.Euros(float64(s.Month) / 1e6) }
+func (s assistantStatus) TopeDelMes() string { return fmtes.Euros(float64(s.MonthMax) / 1e6) }
 
 type assistantView struct {
 	Installed bool              // la app está desplegada
@@ -165,7 +175,7 @@ func (g *gateway) assistantView() assistantView {
 	for _, k := range []string{"TELEGRAM_TOKEN", "LLM_API_KEY", "BRAVE_API_KEY", "APPS_TOKEN"} {
 		v.Masked[k] = mask(m[k])
 	}
-	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT", "DAILY_TOKENS", allowDeleteKey} {
+	for _, k := range []string{"TELEGRAM_USER_ID", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "APPS_USER", "DAILY_LIMIT", "DAILY_TOKENS", "MONTHLY_EUR", allowDeleteKey} {
 		v.Values[k] = m[k]
 	}
 	v.Removed = removedProvider(m)
@@ -175,6 +185,10 @@ func (g *gateway) assistantView() assistantView {
 	if v.Values["DAILY_LIMIT"] == "" {
 		v.Values["DAILY_LIMIT"] = "200"
 	}
+	if v.Values["MONTHLY_EUR"] == "" {
+		v.Values["MONTHLY_EUR"] = defaultMonthlyEUR
+	}
+	v.Values["MONTHLY_EUR"] = strings.Replace(v.Values["MONTHLY_EUR"], ".", ",", 1)
 	if b, err := os.ReadFile(g.assistantPath("estado.json")); err == nil {
 		var s assistantStatus
 		if json.Unmarshal(b, &s) == nil {
@@ -329,12 +343,40 @@ func applyAssistantForm(m map[string]string, f url.Values) ([]string, error) {
 		return nil, fmt.Errorf("el límite de tokens al día debe estar entre %d y %d, o vacío para no tener", minDailyTokens, maxDailyTokens)
 	}
 	set("DAILY_TOKENS", tokens)
+	// Sin tope no se puede dejar: vacío vuelve al de fábrica. Si el campo no viene (una página
+	// abierta desde antes), se queda como está.
+	if f.Has("monthly_eur") {
+		eur, err := monthlyEUR(f.Get("monthly_eur"))
+		if err != nil {
+			return nil, err
+		}
+		set("MONTHLY_EUR", eur)
+	}
 	if f.Get("allow_delete") == "1" {
 		set(allowDeleteKey, "1")
 	} else {
 		set(allowDeleteKey, "")
 	}
 	return changed, nil
+}
+
+var reMonthlyEUR = regexpAlUsar(`^([0-9]{1,3})(?:[.,]([0-9]{1,2}))?$`)
+
+// monthlyEUR lee el tope de gasto al mes, con coma o con punto, y lo deja como «4.50».
+func monthlyEUR(s string) (string, error) {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "€"))
+	if s == "" {
+		return defaultMonthlyEUR, nil
+	}
+	m := reMonthlyEUR().FindStringSubmatch(s)
+	if m == nil {
+		return "", errors.New("el tope de gasto al mes no es un importe: escribe, por ejemplo, 4 o 4,50")
+	}
+	cents, _ := strconv.Atoi(m[1] + (m[2] + "00")[:2])
+	if cents < 10 || cents > 100_00 {
+		return "", errors.New("el tope de gasto al mes debe estar entre 0,10 y 100 €: sin tope no se puede dejar")
+	}
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100), nil
 }
 
 // appsDelAsistente son las apps que ve el asistente en nombre de una cuenta.

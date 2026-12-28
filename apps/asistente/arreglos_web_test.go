@@ -183,7 +183,7 @@ func TestTextosDeLaWeb(t *testing.T) {
 	if v := x.vistaMensaje(t.Context(), x.conf, p, mensajeGuardado{Role: "user", Texto: buttonLabel + " El jueves"}); v.Etiqueta != "" || fmt.Sprint(v.Texto) != fmt.Sprint(sinFormato("El jueves")) {
 		t.Errorf("un botón: %+v", v)
 	}
-	if v := x.vistaMensaje(t.Context(), x.conf, p, mensajeGuardado{Role: "user", Texto: "[foto] mira"}); v.Etiqueta != "foto" {
+	if v := x.vistaMensaje(t.Context(), x.conf, p, mensajeGuardado{Role: "user", Texto: "[foto] mira"}); v.Etiqueta != "Foto" {
 		t.Errorf("una foto: %+v", v)
 	}
 	if s := recordado(recuerdo{Texto: "Prefiere el tren"}, "").Texto; s != "Lo recordaré: «Prefiere el tren»" {

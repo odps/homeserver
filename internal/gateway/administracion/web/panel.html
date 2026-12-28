@@ -427,6 +427,9 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
           <input name="llm_key" type="password" autocomplete="new-password" placeholder="{{if $a.Masked.LLM_API_KEY}}Déjala vacía para no cambiarla{{end}}"></label>
         <label class="field"><span class="field-label">Límite de peticiones al día</span><input name="daily_limit" type="number" min="10" max="5000" value="{{$a.Values.DAILY_LIMIT}}"></label>
       </div>
+      <label class="field"><span class="field-label">Tope de gasto al mes, en euros{{with $a.Status}}{{if .MonthMax}} <span class="saved">este mes, {{.Gastado}} de {{.TopeDelMes}}</span>{{end}}{{end}}</span>
+        <input name="monthly_eur" inputmode="decimal" autocomplete="off" pattern=" *[0-9]{1,3}([.,][0-9]{1,2})? *€? *" value="{{$a.Values.MONTHLY_EUR}}" placeholder="4,00">
+        <span class="hint">Cuenta todo lo que se le pide al modelo, también los resúmenes de las demás apps. Avisa al 80 %; al llegar, la IA para hasta el día 1 y lo demás sigue.{{with $a.Status}}{{with .PriceNote}} {{.}}{{end}}{{end}}</span></label>
       <label class="field"><span class="field-label">Límite de tokens al día</span><input name="daily_tokens" type="number" min="100000" max="100000000" value="{{$a.Values.DAILY_TOKENS}}" placeholder="sin límite">
         <span class="hint">Opcional. Al llegar, el asistente y los resúmenes con IA de las demás apps paran hasta mañana. Vacío: solo se cuentan.</span></label>
     </fieldset>

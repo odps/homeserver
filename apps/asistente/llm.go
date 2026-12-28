@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,21 +99,61 @@ func (r *rechazos) apunta(k string) {
 }
 
 // precios, en dólares por millón de tokens: entrada, entrada en caché y salida. De un modelo
-// que no esté aquí no se sabe lo que cuesta.
-var precios = map[string][3]float64{"gpt-5.4-mini": {0.75, 0.075, 4.50}}
+// que no esté aquí no se sabe lo que cuesta: se cuenta a precioCauto.
+var (
+	precios = map[string][3]float64{"gpt-5.4-mini": {0.75, 0.075, 4.50}}
+	// cuatro veces el que se sabe, y sin rebaja por lo repetido
+	precioCauto = [3]float64{3, 3, 18}
+)
 
 const eurosPorDolar = 0.86
+
+// sinPrecio lo cuenta donde se enseña el gasto; vacío, si se sabe lo que cuesta.
+func sinPrecio(model string) string {
+	if _, ok := precios[model]; ok || model == "" {
+		return ""
+	}
+	return fmt.Sprintf("No sé lo que cuesta el modelo «%s»: lo cuento caro, a %g $ por millón de tokens de entrada y %g $ de salida.", model, precioCauto[0], precioCauto[2])
+}
 
 // micros es lo que ha costado una petición, en millonésimas de euro; ok es false si el
 // modelo no está en la tabla.
 func micros(model string, u llmUsage) (n int64, ok bool) {
 	p, ok := precios[model]
 	if !ok {
-		return 0, false
+		p = precioCauto
 	}
 	cached := min(u.PromptDetails.Cached, u.PromptTokens)
 	usd := float64(u.PromptTokens-cached)*p[0] + float64(cached)*p[1] + float64(u.CompletionTokens)*p[2]
-	return int64(math.Ceil(usd * eurosPorDolar)), true
+	return int64(math.Ceil(usd * eurosPorDolar)), ok
+}
+
+// perdida dice si una petición se envió y no se sabe qué pasó con ella: se paró, o se cortó. El
+// proveedor puede cobrarla igual.
+func perdida(err error) bool {
+	var ue *url.Error
+	var op *net.OpError
+	return errors.As(err, &ue) && !(errors.As(err, &op) && op.Op == "dial")
+}
+
+// pesaPeticion estima los tokens de entrada de una petición.
+func pesaPeticion(msgs []chatMessage, tools []toolDef) int {
+	n := 0
+	if len(tools) > 0 {
+		n = pesa(toJSON(tools))
+	}
+	for _, m := range msgs {
+		switch c := m.Content.(type) {
+		case string:
+			n += pesa(c)
+		case []map[string]any: // con una foto o un PDF, que no van por letras
+			n += 3000 * len(c)
+		}
+		if len(m.ToolCalls) > 0 {
+			n += pesa(toJSON(m.ToolCalls))
+		}
+	}
+	return n
 }
 
 type badToolCall struct{ msg string }
@@ -192,6 +234,12 @@ func (l llm) pide(ctx context.Context, msgs []chatMessage, tools []toolDef, q pe
 		}
 		break
 	}
+	if out.Usage.PromptTokens == 0 { // no lo dice: si contara cero, el tope no llegaría nunca
+		out.Usage.PromptTokens = pesaPeticion(msgs, tools)
+		if out.Usage.CompletionTokens == 0 && len(out.Choices) > 0 {
+			out.Usage.CompletionTokens = pesaPeticion([]chatMessage{out.Choices[0].Message}, nil)
+		}
+	}
 	if len(out.Choices) == 0 {
 		return m, "", out.Usage, said("el modelo no ha devuelto respuesta")
 	}
@@ -247,7 +295,10 @@ func (l llm) do(req *http.Request, out any) error {
 		return fmt.Errorf("el proveedor del modelo no responde: %w", err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fmt.Errorf("el proveedor del modelo no responde: %w", &url.Error{Op: "leer", Err: err})
+	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		wait, _ := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64)
 		return rateLimit{time.Duration(math.Ceil(max(wait, 1))) * time.Second}

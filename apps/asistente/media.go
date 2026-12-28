@@ -14,6 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/app"
+	"homeserver/platform/images"
+	"homeserver/platform/textx"
 )
 
 // Lo que no es texto: botones, fotos y documentos, y notas de voz.
@@ -61,7 +65,12 @@ const (
 	// Una foto o un PDF van enteros al modelo y se pagan por tamaño (un PDF,
 	// por página).
 	maxAttachment = 5 << 20
+
+	fotoLado, fotoCalidad = 1600, 85 // como lo que manda Telegram: se lee un documento
 )
+
+// miraEsto es lo que se pide cuando llega un fichero sin decir nada.
+const miraEsto = "Mira esto y dime qué es y si hay algo que convenga apuntar (una cita, un plazo, un gasto)."
 
 const (
 	tooBigVoice      = said("el audio es demasiado grande")
@@ -231,6 +240,26 @@ func pdfPart(data []byte) map[string]any {
 		"filename": "documento.pdf", "file_data": "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)}}
 }
 
+// limpiaFoto vuelve a codificar una foto, derecha y sin metadatos: el sitio y la hora en que
+// se hizo no le llegan al modelo. Sus errores se pueden enseñar si app.IsBad.
+func limpiaFoto(ctx context.Context, raw []byte) ([]byte, error) {
+	switch http.DetectContentType(raw) {
+	case "image/jpeg", "image/png", "image/webp":
+	default:
+		return nil, app.Bad("No es una foto que sepa leer: valen JPEG, PNG y WebP.")
+	}
+	done, err := images.Turn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	img, err := images.Open(raw, fotoLado)
+	if err != nil {
+		return nil, err
+	}
+	return images.JPEG(img, fotoCalidad)
+}
+
 // bestPhoto elige el tamaño más grande que no pase de 1600 px (suficiente
 // para leer un documento sin gastar de más).
 func bestPhoto(sizes []tgPhotoSize) tgPhotoSize {
@@ -267,14 +296,24 @@ func (a *agent) gotFile(ctx context.Context, tg telegram, c config, m *tgMessage
 		tg.send(ctx, chat, "No he podido abrir el fichero: "+fileErr(err)+".")
 		return
 	}
-	part := imagePart(mime, data)
-	if mime == "application/pdf" {
+	var part map[string]any
+	switch {
+	case mime == "application/pdf":
 		part = pdfPart(data)
+	case m.Document != nil: // Telegram solo le quita los metadatos a lo que se manda como foto
+		if data, err = limpiaFoto(ctx, data); err != nil {
+			why := "No he podido abrir el fichero. Vuelve a mandarlo."
+			if app.IsBad(err) {
+				why = err.Error()
+			}
+			tg.send(ctx, chat, why)
+			return
+		}
+		part = imagePart("image/jpeg", data)
+	default:
+		part = imagePart(mime, data)
 	}
-	text := strings.TrimSpace(m.Caption)
-	if text == "" {
-		text = "Mira esto y dime qué es y si hay algo que convenga apuntar (una cita, un plazo, un gasto)."
-	}
+	text := orText(strings.TrimSpace(m.Caption), miraEsto)
 	if len(m.ForwardOrigin) > 0 { // el pie, y el nombre del fichero, son de otra persona
 		label, text = etiquetaFicheroReenviado, "("+strings.Trim(label, "[]")+") "+text
 	}
@@ -329,11 +368,64 @@ func (t transcriber) ready() bool {
 	return e1 == nil && e2 == nil && e3 == nil
 }
 
-// transcribe convierte el audio (OGG/Opus de Telegram u otro) a WAV de 16 kHz
-// y lo transcribe en español. Los ficheros temporales se borran al acabar.
+// turnoVoz: se transcribe una nota a la vez en todo el programa, venga de donde venga.
+// Whisper ocupa medio móvil.
+var turnoVoz = make(chan struct{}, 1)
+
+const errVozOcupada = said("estoy transcribiendo otra nota")
+
+// cogeVoz coge el turno si está libre; suelta lo devuelve.
+func cogeVoz() (suelta func(), err error) {
+	select {
+	case turnoVoz <- struct{}{}:
+		return func() { <-turnoVoz }, nil
+	default:
+		return nil, errVozOcupada
+	}
+}
+
+// transcribe pasa a texto un audio en español, cuando le toca.
 func (t transcriber) transcribe(ctx context.Context, audio []byte) (string, error) {
 	if !t.ready() {
 		return "", errNoWhisper
+	}
+	select {
+	case turnoVoz <- struct{}{}:
+		defer func() { <-turnoVoz }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	return t.transcribeYa(ctx, audio)
+}
+
+// formatoAudio dice por sus primeros bytes con qué lo tiene que abrir ffmpeg: lo que graba
+// un navegador o Telegram, y MP3, que también se manda por Telegram. Vacío, otra cosa: si
+// ffmpeg lo adivinara, un fichero podría hacerse pasar por una lista de otros.
+func formatoAudio(b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, []byte("OggS")):
+		return "ogg"
+	case bytes.HasPrefix(b, []byte("\x1a\x45\xdf\xa3")):
+		return "webm"
+	case len(b) > 12 && string(b[4:8]) == "ftyp":
+		return "mp4"
+	case bytes.HasPrefix(b, []byte("ID3")), len(b) > 2 && b[0] == 0xff && b[1]&0xe6 == 0xe2: // capa III
+		return "mp3"
+	}
+	return ""
+}
+
+const (
+	errAudio     = said("no puedo leer ese audio: está dañado o es de otro tipo")
+	errNotaLarga = said("la nota es demasiado larga para transcribirla aquí")
+	errNotaVacia = said("no he entendido nada en la nota")
+)
+
+// transcribeYa es transcribe para quien ya tiene el turno (cogeVoz). Lo convierte a WAV de
+// 16 kHz; los ficheros temporales se borran al acabar.
+func (t transcriber) transcribeYa(ctx context.Context, audio []byte) (string, error) {
+	if formatoAudio(audio) == "" {
+		return "", errAudio
 	}
 	text := ""
 	err := withTemp(t.tmp, "voz-", func(dir string) (err error) {
@@ -344,7 +436,7 @@ func (t transcriber) transcribe(ctx context.Context, audio []byte) (string, erro
 }
 
 func (t transcriber) transcribeIn(ctx context.Context, dir string, audio []byte) (string, error) {
-	in, wav := filepath.Join(dir, "nota.ogg"), filepath.Join(dir, "nota.wav")
+	in, wav := filepath.Join(dir, "nota"), filepath.Join(dir, "nota.wav")
 	if err := os.WriteFile(in, audio, 0o600); err != nil {
 		return "", err
 	}
@@ -354,23 +446,52 @@ func (t transcriber) transcribeIn(ctx context.Context, dir string, audio []byte)
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	// Los errores no llevan lo que escriben los programas: puede ser la nota.
-	if err := exec.CommandContext(ctx, t.ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", in, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav).Run(); err != nil {
+	err := exec.CommandContext(ctx, t.ffmpeg, ffmpegArgs(formatoAudio(audio), in, wav)...).Run()
+	var salida *exec.ExitError
+	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		return "", errNotaLarga
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case errors.As(err, &salida):
+		return "", errAudio
+	case err != nil:
 		return "", fmt.Errorf("ffmpeg: %w", err)
 	}
 	var stdout bytes.Buffer
 	cmd := exec.CommandContext(ctx, t.whisper, "-m", t.model, "-l", "es", "-t", fmt.Sprint(t.threads), "-nt", "-np", "-f", wav)
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return "", said("la nota es demasiado larga para transcribirla aquí")
+		switch ctx.Err() {
+		case nil:
+			return "", fmt.Errorf("whisper: %w", err)
+		case context.DeadlineExceeded:
+			return "", errNotaLarga
 		}
-		return "", fmt.Errorf("whisper: %w", err)
+		return "", ctx.Err()
 	}
 	text := strings.Join(strings.Fields(stdout.String()), " ")
-	if text == "" || text == "[BLANK_AUDIO]" {
-		return "", said("no he entendido nada en la nota")
+	if !seHaHablado(text) {
+		return "", errNotaVacia
 	}
 	return text, nil
+}
+
+// ffmpegArgs: el fichero viene de fuera. Se abre como lo que dicen sus primeros bytes, sin
+// red ni otros ficheros, solo su primera pista de audio y diez minutos como mucho.
+func ffmpegArgs(formato, in, wav string) []string {
+	return []string{"-nostdin", "-y", "-loglevel", "error",
+		"-protocol_whitelist", "file,pipe", "-f", formato, "-t", "600", "-i", in,
+		"-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
+		"-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", wav}
+}
+
+// reRuido es lo que whisper pone entre corchetes o paréntesis cuando no habla nadie.
+var reRuido = lazyRe(`\[[^\]]*\]|\([^)]*\)|\*[^*]*\*`)
+
+// seHaHablado dice si en lo transcrito hay palabras: «[MÚSICA]» es un silencio.
+func seHaHablado(text string) bool {
+	return len(textx.Words(reRuido().ReplaceAllString(text, " "))) > 0
 }
 
 // gotVoice transcribe una nota de voz (o un audio) y la contesta como texto.

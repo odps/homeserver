@@ -85,9 +85,16 @@ func (a *agent) resume(ctx context.Context, c config, chat int64) {
 		}
 	}
 	gone := aResumir(list)
-	if len(gone) == 0 || a.overBudget(ctx, c) != nil {
+	if len(gone) == 0 {
 		return
 	}
+	l := a.llm(c)
+	peor, _ := micros(l.model, llmUsage{PromptTokens: 2 * tokensAResumir, CompletionTokens: maxResumen})
+	r, err := a.aparta(ctx, c, peor)
+	if err != nil {
+		return
+	}
+	defer r.suelta()
 	var lines []string
 	used := 0
 	for i := len(gone) - 1; i >= 0; i-- {
@@ -111,13 +118,12 @@ func (a *agent) resume(ctx context.Context, c config, chat int64) {
 		if old.Texto != "" {
 			prev = "Resumen que había:\n" + old.Texto + "\n\n"
 		}
-		l := a.llm(c)
 		ctx, cancel := context.WithTimeout(ctx, plazoResumen)
 		defer cancel()
-		reply, _, usage, err := l.pide(ctx, []chatMessage{{Role: "system", Content: summaryPrompt},
-			{Role: "user", Content: prev + "Conversación:\n" + strings.Join(lines, "\n")}}, nil, peticion{esfuerzo: esfuerzoNada, salida: maxResumen})
-		cost, _ := micros(l.model, usage)
-		a.store.apuntaUso(context.WithoutCancel(ctx), usage, cost)
+		msgs := []chatMessage{{Role: "system", Content: summaryPrompt},
+			{Role: "user", Content: prev + "Conversación:\n" + strings.Join(lines, "\n")}}
+		reply, _, usage, err := l.pide(ctx, msgs, nil, peticion{esfuerzo: esfuerzoNada, salida: maxResumen})
+		r.apunta(ctx, l, msgs, nil, usage, err)
 		if err != nil {
 			a.log.Warn("resumir la conversación", "err", modelErr(err))
 			return

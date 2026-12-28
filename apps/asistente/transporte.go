@@ -57,7 +57,7 @@ func (a *agent) transitTools() []tool {
 				}
 				return transitArrivals(ctx, a.log, transit.Metro, in.Estacion, in.Linea)
 			}).open(),
-		newTool("paradas_cerca", "Paradas de autobús de la EMT y estaciones de Metrovalencia (metro y tranvía) cerca de donde está ahora la persona en València: nombre, número, líneas y distancia en metros. Usa la ubicación que compartió en Telegram. Para ver cuándo pasan, después bus_llegadas (con el número) o metro_llegadas.",
+		newTool("paradas_cerca", "Paradas de autobús de la EMT y estaciones de Metrovalencia (metro y tranvía) cerca de donde está ahora la persona en València: nombre, número, líneas y distancia en metros. Usa la ubicación que ha compartido. Para ver cuándo pasan, después bus_llegadas (con el número) o metro_llegadas.",
 			object(nil, map[string]map[string]any{
 				"radio_m": integer("Radio en metros (100 a 2000; por defecto 500)."),
 				"linea":   str("Solo paradas de esta línea (opcional), p. ej. «19»."),
@@ -68,7 +68,7 @@ func (a *agent) transitTools() []tool {
 					Linea  string
 				}
 				json.Unmarshal(raw, &in)
-				l, ok := a.store.location(ctx, a.cfg().TelegramUser)
+				l, ok := a.store.location(ctx, conversacion(a.cfg()))
 				if !ok {
 					return "", errNoLocation
 				}

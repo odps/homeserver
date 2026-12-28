@@ -68,7 +68,11 @@
     pintaBloques(d, v.texto);
     if (v.botones && v.botones.length) {
       var bs = nodo('div', 'botones');
-      v.botones.forEach(function (o) { bs.appendChild(boton(o.texto, function (b) { accion(b, o.dato); })); });
+      v.botones.forEach(function (o) {
+        var b = boton(o.texto, function (b) { accion(b, o.dato); });
+        b.value = o.dato; // para olvida()
+        bs.appendChild(b);
+      });
       d.appendChild(bs);
     }
     return d;
@@ -155,7 +159,8 @@
     acabados[turno] = true;
     quita('.pensando', turno);
     quita('.fallido', turno);
-    di('');
+    // Lo que ha fallado con otra cosa sigue ahí; lo de un botón de este turno ya no importa.
+    if (estado.dataset.fijo !== '1') di('');
   }
 
   function pintaError(e) {
@@ -219,12 +224,25 @@
     pon(a);
   }
 
+  // olvida quita de la vista lo que se ha olvidado en otra ventana, o por Telegram.
+  function olvida(d) {
+    hilo.querySelectorAll('button[value^="m:o:"]').forEach(function (b) {
+      if (d.ids.indexOf(b.value.slice(4)) >= 0) b.closest('.aviso').replaceWith(cajaAviso(enBloque('Lo que recordé ya está olvidado.')));
+    });
+    hilo.querySelectorAll('.pide code').forEach(function (c) {
+      if (c.textContent !== '/memoria') return;
+      c.closest('.orden').querySelector('.aviso').replaceWith(cajaAviso(enBloque('Lo que recuerdo ha cambiado. Con /memoria lo vuelves a ver.')));
+    });
+  }
+  function enBloque(texto) { return { texto: [{ b: 'p', t: [{ v: texto }] }] }; }
+
   // recibe un evento, venga por donde venga.
   function llega(tipo, d) {
     switch (tipo) {
       case 'mensaje.nuevo':
         soltado(d);
         pintaMensaje(d);
+        if (fich && d.id_cliente === fich.id) entregado(fich);
         if (d.turno && !acabados[d.turno]) pensando(d.turno);
         break;
       case 'mensaje.fin': acaba(d.turno); pintaMensaje(d); break;
@@ -232,6 +250,7 @@
       case 'aprobacion.pedida':
       case 'aprobacion.resuelta': pintaPregunta(d); break;
       case 'orden': pintaOrden(d); break;
+      case 'recuerdo.olvidado': olvida(d); break;
       case 'conversacion.nueva':
         quitaOpciones();
         var r = nodo('p', 'raya nueva');
@@ -253,12 +272,14 @@
     if (texto === dicho) return;
     // Un aviso de verdad no lo pisa el progreso.
     if (deProgreso && estado.dataset.fijo) return;
+    var abajo = !deProgreso && texto && cercaDelFinal();
     dicho = texto;
     delete estado.dataset.fijo;
     estado.textContent = texto;
     estado.className = 'estado' + (deProgreso ? ' vh' : '');
+    if (abajo) alFinal(); // la barra ha crecido, y taparía lo último
   }
-  function avisa(texto) { di(texto); estado.dataset.fijo = '1'; }
+  function avisa(texto, deBoton) { di(texto); estado.dataset.fijo = deBoton ? 'boton' : '1'; }
 
   // ---- Pedir ----
 
@@ -287,15 +308,15 @@
   function deBoton(b, promesa, luego) {
     if (b.getAttribute('aria-busy') === 'true') return;
     b.setAttribute('aria-busy', 'true');
-    promesa().then(function (d) { b.removeAttribute('aria-busy'); if (luego) luego(d); }, function (e) {
+    promesa().then(function (d) { b.removeAttribute('aria-busy'); if (estado.dataset.fijo === 'boton') di(''); if (luego) luego(d); }, function (e) {
       b.removeAttribute('aria-busy');
-      if (!e.sesion) avisa(e.red ? 'Sin conexión. Vuelve a pulsarlo cuando haya red.' : e.mensaje);
+      if (!e.sesion) avisa(e.red ? 'Sin conexión. Vuelve a pulsarlo cuando haya red.' : e.mensaje, true);
     });
   }
   function accion(b, dato) {
     deBoton(b, function () { return pide('/chat/acciones', { dato: dato }); }, function (v) {
-      var caja = b.closest('.aviso');
-      caja.replaceWith(cajaAviso(v));
+      var caja = b.closest('.aviso'); // no está si el evento ha llegado antes
+      if (caja) caja.replaceWith(cajaAviso(v));
     });
   }
   function contesta(b, q, si) {
@@ -356,8 +377,9 @@
   }
   function pie(id, texto) {
     var n = busca('[data-cliente="' + id + '"] .pie');
-    if (n) n.textContent = texto;
+    if (n && n.textContent !== texto) n.textContent = texto;
   }
+  function pieTodos(texto) { porMandar(cola()).forEach(function (m) { pie(m.cuerpo.id_cliente, texto); }); }
   function soltado(d) { // ha llegado el de verdad: el provisional con ese turno sobra
     var n = busca('[data-cliente][data-turno="' + d.turno + '"]') || (d.via === 'web' && busca('[data-cliente]:not([data-turno]):not(.rechazado)'));
     if (n) n.remove();
@@ -397,13 +419,13 @@
       vaciando = false;
       if (e.sesion) return;
       if ((llena = e.codigo === 'cola_llena')) {
-        pie(id, 'Se enviará cuando conteste');
+        pieTodos('Se enviará cuando conteste');
         if (estado.dataset.fijo) di('');
         otraVez = setTimeout(vacia, 5000);
         return;
       }
       if (e.repetir) {
-        pie(id, 'Se enviará al volver la red');
+        pieTodos('Se enviará al volver la red');
         avisa(e.red ? 'Sin conexión: lo que escribas se enviará al volver.' : e.mensaje);
         otraVez = setTimeout(vacia, 5000);
         return;
@@ -431,11 +453,16 @@
   function crece() {
     campo.style.height = 'auto';
     campo.style.height = Math.min(campo.scrollHeight + 2, window.innerHeight * 0.4) + 'px';
+    cara();
   }
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     var texto = campo.value.trim();
-    if (!texto) return;
+    if (fich && !fich.pide) return subeFichero(texto);
+    if (!texto) {
+      if (e.submitter && enviar.classList.contains('voz')) graba();
+      return;
+    }
     if (manda({ texto: texto }, texto)) {
       campo.value = '';
       guarda('borrador', '');
@@ -455,10 +482,294 @@
     alEscribir = setTimeout(function () { guarda('borrador', campo.value); }, 400);
   });
 
+  // ---- Fotos, PDF y voz. Van de uno en uno y no se guardan: sin red se quedan en la ficha,
+  // mientras esté la página ----
+
+  var enviar = document.getElementById('enviar');
+  var ficha = document.getElementById('ficha'), quitar = document.getElementById('ficha-quitar');
+  var grabando = document.getElementById('grabando'), tiempo = document.getElementById('tiempo');
+  var adjuntar = document.getElementById('adjuntar'), abreMenu = document.getElementById('abre-menu'), menu = document.getElementById('menu-adjuntar');
+  var topes = { foto: 10 << 20, pdf: 5 << 20, voz: 15 << 20 }; // los del servidor, para no subirlo en balde
+  var LETRAS_PIE = 2000, DURA_VOZ = 600;
+  var fich = null; // { tipo, que, fichero, nombre, dato, id, hora, pide (la petición, si se está mandando), sinRed,
+  // llego (ya está en el hilo), vuelto (cómo quedó la caja al devolver el pie), tenia (y cómo estaba) }
+  var voz = null;  // la grabación
+
+  function deja(que) { // lo que la pasarela no abre a esta página no se ofrece
+    var p = document.featurePolicy;
+    return window.isSecureContext && !(p && p.allowsFeature && !p.allowsFeature(que));
+  }
+  var formato = window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && deja('microphone') &&
+    ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].filter(function (f) { return MediaRecorder.isTypeSupported(f); })[0];
+
+  // cara pone en el botón la flecha o el micrófono.
+  function cara() {
+    var v = !!formato && !fich && !campo.value.trim();
+    enviar.classList.toggle('voz', v);
+    enviar.setAttribute('aria-label', v ? 'Grabar una nota de voz' : 'Enviar');
+  }
+  function tamano(n) {
+    return n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / (1 << 20)).toFixed(1).replace('.', ',') + ' MB';
+  }
+  function reloj(s) { return Math.floor(s / 60) + ':' + ('0' + Math.floor(s % 60)).slice(-2); }
+
+  function dato(texto) { document.getElementById('ficha-dato').textContent = texto; }
+  function ponFichero(tipo, fichero, nombre, d) {
+    fich = { tipo: tipo, fichero: fichero, nombre: nombre, dato: d, id: uuid(), hora: Date.now(),
+      que: tipo === 'foto' ? 'la foto' : tipo === 'pdf' ? 'el PDF' : 'la nota de voz' };
+    document.getElementById('ficha-nombre').textContent = nombre;
+    pintaFicha();
+    if (estado.dataset.fijo) di('');
+  }
+  function pintaFicha() {
+    var abajo = cercaDelFinal();
+    ficha.hidden = !fich;
+    if (fich) {
+      dato(fich.dato);
+      quitar.textContent = fich.pide ? 'Cancelar' : 'Quitar';
+      quitar.setAttribute('aria-label', quitar.textContent + ' ' + fich.que);
+    }
+    campo.placeholder = !fich || fich.pide || fich.tipo === 'voz' ? 'Escribe a Talia' : 'Di algo de ' + fich.que + ', si quieres';
+    cara();
+    if (abajo) alFinal(); // la barra ha crecido, y taparía lo último
+  }
+  function quitaFichero() {
+    fich = null;
+    pintaFicha();
+    if (porRecargar) recarga();
+  }
+  function eligeFichero(f) {
+    if (!f) return;
+    if (voz) return avisa('Termina antes la nota de voz.');
+    if (fich && fich.pide) return avisa('Espera a que acabe de mandarse ' + fich.que + '.');
+    if (fich && fich.tipo === 'voz') return avisa('Manda o quita antes la nota de voz.');
+    var tipo = f.type.indexOf('image/') === 0 ? 'foto' : f.type === 'application/pdf' ? 'pdf' : '';
+    if (!tipo) return avisa('Solo puedo mirar fotos y PDF.');
+    if (!f.size) return avisa('Ese fichero está vacío. Elige otro.');
+    if (f.size > topes[tipo]) return avisa((tipo === 'foto' ? 'La foto' : 'El PDF') + ' pesa ' + tamano(f.size) + ' y el máximo es ' + (topes[tipo] >> 20) + ' MB. ' +
+      (tipo === 'foto' ? 'Hazle una captura de pantalla y manda la captura.' : 'Manda solo las páginas que hagan falta.'));
+    ponFichero(tipo, f, f.name || 'Imagen pegada', tamano(f.size));
+    campo.focus();
+  }
+
+  // entregado: ha llegado, aunque la respuesta se haya perdido por el camino.
+  function entregado(f) {
+    f.llego = true;
+    if (f.pide) return; // lo acaba su respuesta, o su fallo
+    if (f.vuelto && campo.value === f.vuelto) {
+      campo.value = f.tenia;
+      guarda('borrador', campo.value);
+      crece();
+    }
+    quitaFichero();
+    if (estado.dataset.fijo) di('');
+  }
+
+  function subeFichero(pie) { // la voz va sola: lo escrito, detrás en otro mensaje
+    var f = fich, esVoz = f.tipo === 'voz';
+    f.vuelto = '';
+    if (!esVoz && pie.length > LETRAS_PIE) return avisa('Con un fichero caben 2.000 letras. Acorta el texto, o mándalo aparte.');
+    // El orden importa: el servidor lee el fichero según llega y antes ha de saber qué es.
+    var datos = new FormData();
+    datos.append('id_cliente', f.id);
+    datos.append('hace', Math.round((Date.now() - f.hora) / 1000));
+    datos.append('texto', esVoz ? '' : pie);
+    datos.append('tipo', f.tipo);
+    datos.append('fichero', f.fichero, esVoz ? 'voz' : f.nombre);
+    var x = f.pide = new XMLHttpRequest(); // fetch no dice cuánto lleva subido
+    f.sinRed = false;
+    if (pie) {
+      campo.value = '';
+      guarda('borrador', '');
+      crece();
+    }
+    pintaFicha();
+    dato('Subiendo…');
+    di('');
+    di('Subiendo ' + f.que + '…', true);
+    x.upload.onprogress = function (e) { if (fich === f && e.lengthComputable) dato('Subiendo… ' + Math.floor(100 * e.loaded / e.total) + ' %'); };
+    x.upload.onload = function () {
+      if (fich !== f) return;
+      var t = esVoz ? 'Transcribiendo…' : 'Comprobando…';
+      dato(t);
+      di(t, true);
+    };
+    function hecho() {
+      f.pide = null;
+      quitaFichero();
+      di('');
+      if (esVoz && pie && !manda({ texto: pie }, pie)) devuelve();
+    }
+    function devuelve() {
+      var tenia = campo.value;
+      if (pie) campo.value = campo.value.trim() ? pie + '\n' + campo.value : pie;
+      if (pie && !esVoz) { f.tenia = tenia; f.vuelto = campo.value; }
+      guarda('borrador', campo.value);
+      crece();
+    }
+    function vuelve(mensaje, sigue) { // lo escrito vuelve a su sitio; el fichero, si aún vale
+      if (f.llego) return hecho();
+      f.pide = null;
+      devuelve();
+      if (sigue) pintaFicha(); else quitaFichero();
+      if (mensaje) avisa(mensaje);
+    }
+    x.onload = function () {
+      var d = null;
+      try { d = JSON.parse(x.responseText); } catch (e) { /* no era de aquí */ }
+      if (x.status === 401 || !d && x.status < 400) { vuelve('', true); return caducada(); }
+      if (x.status < 300) {
+        hecho();
+        if (d.turno && !busca('.msj[data-id][data-turno="' + d.turno + '"]')) pensando(d.turno);
+        if (!directo && !larga) abre();
+        return;
+      }
+      var e = d && d.error || {};
+      if (e.codigo === 'repetido') { hecho(); return avisa('Eso ya me había llegado. Míralo antes de mandarlo otra vez.'); }
+      vuelve(e.mensaje || 'El servidor no contesta. Pulsa Enviar en un momento.', ['demasiado_grande', 'no_se_lee', 'sin_voz', 'sin_permiso'].indexOf(e.codigo) < 0);
+    };
+    x.onerror = function () {
+      f.sinRed = true;
+      vuelve('Sin conexión. ' + f.que.charAt(0).toUpperCase() + f.que.slice(1) + ' sigue aquí: pulsa Enviar cuando vuelva la red. Si cierras la página, se pierde.', true);
+    };
+    x.onabort = function () { vuelve('', false); campo.focus(); };
+    x.open('POST', base + '/chat/adjuntos');
+    x.send(datos);
+  }
+  quitar.addEventListener('click', function () {
+    if (fich && fich.pide) return fich.pide.abort();
+    quitaFichero();
+    if (estado.dataset.fijo) di('');
+    campo.focus();
+  });
+
+  function graba() {
+    if (voz) return;
+    var v = voz = { trozos: [], dura: 0, suelta: function () {} };
+    di('');
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (son) {
+      var rec = new MediaRecorder(son, { mimeType: formato, audioBitsPerSecond: 32000 });
+      var desde = Date.now(), cada = setInterval(function () {
+        v.dura = Math.min((Date.now() - desde) / 1000, DURA_VOZ);
+        tiempo.textContent = reloj(v.dura);
+        if (v.dura >= DURA_VOZ) corta('Son diez minutos, el máximo. Envíala o cancélala.');
+      }, 250);
+      function corta(por) { // lo grabado se queda hasta que se diga qué hacer
+        if (rec.state === 'inactive') return;
+        v.suelta();
+        grabando.classList.add('parada');
+        document.getElementById('grabando-que').textContent = 'Grabada';
+        avisa(por);
+      }
+      v.suelta = function () {
+        clearInterval(cada);
+        if (rec.state !== 'inactive') rec.stop();
+        son.getTracks().forEach(function (t) { t.stop(); });
+      };
+      v.acaba = function (manda) {
+        function fin() {
+          voz = null;
+          grabando.hidden = true;
+          form.hidden = false;
+          if (manda) {
+            var b = new Blob(v.trozos, { type: formato });
+            if (!b.size || v.dura < 0.5) avisa('No se ha grabado nada. Prueba otra vez.');
+            else if (b.size > topes.voz) avisa('La nota es demasiado larga. Graba una más corta.');
+            else { ponFichero('voz', b, 'Nota de voz', reloj(v.dura)); subeFichero(''); } // con la caja vacía
+          } else di('');
+          crece();
+          enviar.focus(); // en la caja saldría el teclado del móvil
+          if (porRecargar) recarga();
+        }
+        if (rec.state === 'inactive') return fin();
+        v.dura = (Date.now() - desde) / 1000;
+        rec.addEventListener('stop', fin); // antes llega el último trozo
+        v.suelta();
+      };
+      rec.ondataavailable = function (e) { if (e.data.size) v.trozos.push(e.data); };
+      son.getTracks()[0].onended = function () { corta('Se ha cortado el micrófono. Envía lo que hay o cancélala.'); };
+      rec.start(1000);
+      tiempo.textContent = '0:00';
+      grabando.classList.remove('parada');
+      document.getElementById('grabando-que').textContent = 'Grabando';
+      var abajo = cercaDelFinal();
+      form.hidden = true;
+      grabando.hidden = false;
+      if (abajo) alFinal();
+      document.getElementById('voz-enviar').focus();
+      di('Grabando', true);
+    }).catch(function (e) {
+      voz = null;
+      avisa(e.name === 'NotAllowedError' ? 'No tengo permiso para usar el micrófono. ' + comoDar('Micrófono')
+        : e.name === 'NotFoundError' ? 'No encuentro ningún micrófono en este dispositivo.'
+          : 'No puedo usar el micrófono. Si lo tiene otra aplicación, ciérrala y prueba otra vez.');
+    });
+  }
+  function comoDar(que) { return 'Pulsa el icono que hay a la izquierda de la dirección, en Permisos elige «' + que + '», Permitir, y prueba otra vez.'; }
+  document.getElementById('voz-cancelar').addEventListener('click', function () { if (voz && voz.acaba) voz.acaba(false); });
+  document.getElementById('voz-enviar').addEventListener('click', function () { if (voz && voz.acaba) voz.acaba(true); });
+
+  function ponMenu(abierto) {
+    menu.hidden = !abierto;
+    abreMenu.setAttribute('aria-expanded', abierto);
+  }
+  abreMenu.addEventListener('click', function () {
+    ponMenu(menu.hidden);
+    if (!menu.hidden) menu.querySelector('button').focus();
+  });
+  adjuntar.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || menu.hidden) return;
+    ponMenu(false);
+    abreMenu.focus();
+  });
+  document.addEventListener('click', function (e) { if (!adjuntar.contains(e.target)) ponMenu(false); });
+  adjuntar.addEventListener('focusout', function (e) { if (e.relatedTarget && !adjuntar.contains(e.relatedTarget)) ponMenu(false); });
+  menu.querySelectorAll('[data-elige]').forEach(function (b) {
+    var elige = document.getElementById('elige-' + b.dataset.elige);
+    b.addEventListener('click', function () { ponMenu(false); abreMenu.focus(); elige.click(); });
+    elige.addEventListener('change', function () {
+      eligeFichero(elige.files[0]);
+      elige.value = ''; // para poder elegir otra vez el mismo
+    });
+  });
+  adjuntar.hidden = false;
+
+  campo.addEventListener('paste', function (e) {
+    var d = e.clipboardData;
+    if (!d.files.length || d.getData('text/plain')) return; // de una hoja de cálculo vienen las dos cosas
+    e.preventDefault();
+    eligeFichero(d.files[0]);
+  });
+  ['dragover', 'drop'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+      if (Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') < 0) return;
+      e.preventDefault(); // si no, el navegador se va al fichero
+      if (t === 'drop') eligeFichero(e.dataTransfer.files[0]);
+    });
+  });
+
+  // La ubicación se pide una vez, al pulsar: no se sigue a nadie.
+  var ubicacion = document.getElementById('ubicacion');
+  ubicacion.hidden = !(navigator.geolocation && deja('geolocation'));
+  ubicacion.addEventListener('click', function () {
+    ponMenu(false);
+    abreMenu.focus();
+    avisa('Buscando dónde estás…');
+    navigator.geolocation.getCurrentPosition(function (p) {
+      pide('/chat/ubicacion', { lat: p.coords.latitude, lon: p.coords.longitude }).then(function (d) {
+        di('');
+        pintaOrden(Object.assign({ seq: d.seq }, enBloque(d.texto)));
+      }, function (e) { if (!e.sesion) avisa(e.red ? 'Sin conexión. Pulsa Ubicación otra vez cuando haya red.' : e.mensaje); });
+    }, function (e) {
+      avisa(e.code === 1 ? 'No tengo permiso para ver tu ubicación. ' + comoDar('Ubicación')
+        : 'El navegador no sabe dónde estás. Comprueba que la ubicación está encendida en el dispositivo y prueba otra vez.');
+    }, { timeout: 20000, maximumAge: 60000 });
+  });
+
   // ---- En directo ----
 
   var directo = null, larga = null, rotos = [], reabre = 0;
-  var tipos = ['mensaje.nuevo', 'mensaje.fin', 'turno.error', 'aprobacion.pedida', 'aprobacion.resuelta', 'orden', 'conversacion.nueva',
+  var tipos = ['mensaje.nuevo', 'mensaje.fin', 'turno.error', 'aprobacion.pedida', 'aprobacion.resuelta', 'orden', 'conversacion.nueva', 'recuerdo.olvidado',
     'turno.inicio', 'herramienta.inicio', 'herramienta.fin'];
 
   function cierra() {
@@ -471,7 +782,12 @@
     clearTimeout(reabre);
     reabre = setTimeout(abre, ms + Math.random() * 500);
   }
-  function recarga() { guarda('borrador', campo.value); location.reload(); }
+  var porRecargar = false;
+  function recarga() {
+    if ((porRecargar = !!(fich || voz))) return; // se perdería; al acabar con ello
+    guarda('borrador', campo.value);
+    location.reload();
+  }
 
   function abre() {
     if (directo || larga || document.hidden && cerradaPorOculta) return;
@@ -530,8 +846,12 @@
       abre();
     }
   });
-  window.addEventListener('online', function () { vacia(); if (!directo && !larga) abre(); });
-  window.addEventListener('pagehide', function () { guarda('borrador', campo.value); cierra(); });
+  window.addEventListener('online', function () {
+    if (fich && fich.sinRed) avisa('Ya hay conexión. Pulsa Enviar para mandar ' + fich.que + '.');
+    vacia(); if (!directo && !larga) abre();
+  });
+  window.addEventListener('pagehide', function () { guarda('borrador', campo.value); if (voz) voz.suelta(); cierra(); });
+  window.addEventListener('beforeunload', function (e) { if (voz || fich) e.preventDefault(); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
 
   // ---- Lo que ya está pintado ----

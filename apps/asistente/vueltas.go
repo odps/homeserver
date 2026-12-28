@@ -124,9 +124,18 @@ func (a *agent) resuelve(ctx context.Context, c config, t turno, d destino) {
 	if err != nil && ctx.Err() != nil && context.Cause(ctx) != error(errParado) {
 		return // se está parando el programa
 	}
+	// Lo contestado se guarda y se entrega aunque se pulse «Parar» ahora: en la página ya sale.
+	// Si se para el programa, no se espera.
+	ctx = a.piezas().directo.hastaParar(context.WithoutCancel(ctx))
 	v.e.mu.Lock()
 	avisos := slices.Clone(v.e.avisos)
 	v.e.mu.Unlock()
+	cerca, mes := "", ""
+	if err == nil {
+		if cerca, mes = a.avisaTope(ctx, c); cerca != "" {
+			avisos = append(avisos, aviso{Texto: cerca})
+		}
+	}
 	f := cierre{Estado: turnoHecho, Usadas: v.usadas, Fuera: v.st.outside(), Avisos: avisos, Gasto: v.g}
 	if err != nil {
 		a.fallaTurno(context.WithoutCancel(ctx), c, t, d, v, f, err)
@@ -141,14 +150,24 @@ func (a *agent) resuelve(ctx context.Context, c config, t turno, d destino) {
 		r.Opciones = append(r.Opciones, opcion{v.p.reveal(ctx, o), o})
 	}
 	err = a.acabaTurno(ctx, t, f, v.st.asked)
+	if err != nil {
+		a.sueltaAsks(v.st.asked)
+	}
 	if err := d.contesta(ctx, t, r); err != nil {
 		a.log.Warn("enviar", "err", err)
 	}
 	if err != nil { // a Telegram ya ha llegado; la web solo tiene lo guardado
 		a.log.Warn("guardar la respuesta: se insiste", "err", app.Cause(err))
-		if err = a.cierraTurno(ctx, t, f, v.st.asked); err != nil {
+		err = a.cierraTurno(ctx, t, f, v.st.asked)
+		a.olvidaSueltas(ctx, t.Chat, v.st.asked, err == nil)
+		if err != nil {
 			a.log.Error("guardar la respuesta", "err", app.Cause(err))
 			return
+		}
+	}
+	if cerca != "" {
+		if err := a.store.ponAvisoTope(ctx, mes); err != nil {
+			a.log.Warn("apuntar el aviso del tope", "err", app.Cause(err))
 		}
 	}
 	a.resume(ctx, c, t.Chat)
@@ -194,6 +213,9 @@ func (a *agent) fallaTurno(ctx context.Context, c config, t turno, d destino, v 
 	}
 	f.Hecho = a.yaHecho(ctx, t.ID)
 	f.Texto += a.dudoso(ctx, t.ID)
+	if len(t.Partes) > 0 && f.Codigo != codCancelado {
+		f.Texto += noSeGuarda(t.Etiqueta)
+	}
 	if err := a.acabaTurno(ctx, t, f, nil); err != nil {
 		a.log.Warn("guardar un fallo: se insiste", "err", app.Cause(err))
 		defer func() { // después de decirlo en Telegram
@@ -207,6 +229,14 @@ func (a *agent) fallaTurno(ctx context.Context, c config, t turno, d destino, v 
 		said += " Antes sí quedó hecho: " + strings.Join(f.Hecho, "; ") + "."
 	}
 	d.falla(ctx, t, said, f.Avisos)
+}
+
+// noSeGuarda dice qué hacer con el fichero de un turno que ha fallado: no se puede reintentar.
+func noSeGuarda(etiqueta string) string {
+	if strings.HasPrefix(etiqueta, "[PDF") {
+		return " El PDF no se guarda: vuelve a mandarlo."
+	}
+	return " La foto no se guarda: vuelve a mandarla."
 }
 
 const (
@@ -245,6 +275,7 @@ type vueltas struct {
 	encargo bool // tiene varias: hay que pedírselo
 	cond    condiciones
 	g       gasto
+	r       *reserva
 }
 
 // contesta da la respuesta, con etiquetas.
@@ -253,12 +284,14 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	if c.BaseURL == "" || c.APIKey == "" {
 		return "", said("falta configurar el modelo en Administración, Asistente")
 	}
-	if err := a.overBudget(ctx, c); err != nil {
-		return "", err
-	}
 	if v.l = a.llm(c); v.l.model == "" {
 		return "", said("falta elegir el modelo en Administración, Asistente")
 	}
+	var err error
+	if v.r, err = a.aparta(ctx, c, topeDe(v.l.model)); err != nil {
+		return "", err
+	}
+	defer v.r.suelta()
 	a.mu.Lock()
 	tools := a.tools
 	a.mu.Unlock()
@@ -268,7 +301,6 @@ func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	v.sel = newSeleccion(tools)
 
 	x := paraMontar{c: c, t: t, ahora: a.ahora()}
-	var err error
 	if x.resumen, err = a.resumenDe(ctx, t.Chat); err != nil {
 		return "", err
 	}
@@ -368,8 +400,7 @@ func (v *vueltas) pregunta(ctx context.Context, eleccion, esfuerzo string) (chat
 	v.enModelo = true
 	reply, fin, u, err := v.l.pide(ctx, v.msgs, v.defs, peticion{eleccion, esfuerzo, salidaDe[esfuerzo]})
 	v.enModelo = err != nil
-	cost, _ := micros(v.l.model, u)
-	v.a.store.apuntaUso(context.WithoutCancel(ctx), u, cost)
+	cost := v.r.apunta(ctx, v.l, v.msgs, v.defs, u, err)
 	v.g.Esfuerzo = v.esfuerzo
 	v.g.Vueltas++
 	v.g.Entrada += int64(u.PromptTokens)
@@ -378,6 +409,15 @@ func (v *vueltas) pregunta(ctx context.Context, eleccion, esfuerzo string) (chat
 	v.g.Razonando += int64(u.CompletionDetails.Reasoning)
 	v.g.Micros += cost
 	return reply, fin, err
+}
+
+// topeDe es lo que puede gastar un mensaje con ese modelo, en millonésimas de euro.
+func topeDe(model string) int64 {
+	if _, known := precios[model]; known {
+		return topeTurno
+	}
+	n, _ := micros(model, llmUsage{PromptTokens: topeTurnoTokens})
+	return n
 }
 
 // caro dice si el mensaje ya ha gastado lo que puede.

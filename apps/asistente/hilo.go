@@ -486,10 +486,10 @@ const ayuda = `Hola, soy tu asistente del homeserver. Puedes preguntarme por tu 
 /memoria — lo que recuerdo de ti, y olvidarlo
 /notas — ver tus últimas notas
 /borrarnota — borrar una nota por su número: /borrarnota 12
-/ubicacion — qué ubicación tengo tuya (compártela en Telegram con el clip → Ubicación)
+/ubicacion — qué ubicación tengo tuya (compártela aquí o en Telegram, con el clip → Ubicación)
 /sinubicacion — borrar tu ubicación
 /voz — cuándo te contesto en Telegram también con voz (siempre, auto o no)
-/uso — peticiones y tokens del modelo de hoy
+/uso — lo que he usado la IA hoy y lo que llevo gastado este mes
 /ayuda — este mensaje`
 
 // parteOrden separa «/memoria olvidar 3» en la orden y lo demás.
@@ -509,7 +509,7 @@ func (a *agent) orden(ctx context.Context, c config, v via, texto string) (r avi
 	case "/start", "/ayuda", "/help":
 		also := "También entiendo notas de voz, fotos y PDF (citas, tickets, facturas) y la ubicación que compartas."
 		if v == viaWeb {
-			also = "Es la misma conversación que en Telegram. Las fotos, los PDF, la voz y la ubicación, por ahora, por allí."
+			also = "Es la misma conversación que en Telegram. También entiendo fotos, PDF (citas, tickets, facturas), lo que me digas de voz y la ubicación que compartas."
 		}
 		return say(fmt.Sprintf(ayuda, also))
 	case "/nuevo", "/new":
@@ -550,8 +550,12 @@ func (a *agent) orden(ctx context.Context, c config, v via, texto string) (r avi
 		if c.DailyTokens > 0 {
 			tokens += " de " + thousands(int64(c.DailyTokens))
 		}
-		return say(fmt.Sprintf("Hoy: %d de %d peticiones al modelo y %s tokens (%s de entrada y %s de salida).\nEste mes: %s tokens%s.",
-			u.Requests, c.DailyLimit, tokens, thousands(u.PromptTokens), thousands(u.CompletionTokens), thousands(m.Tokens), m.euros()))
+		s := fmt.Sprintf("Hoy: %d de %d peticiones al modelo y %s tokens (%s de entrada y %s de salida).\nEste mes: %s tokens, unos %s de los %s de tope.",
+			u.Requests, c.DailyLimit, tokens, thousands(u.PromptTokens), thousands(u.CompletionTokens), thousands(m.Tokens), euros(m.Micros), euros(c.topeMes()))
+		if nota := sinPrecio(a.llm(c).model); nota != "" {
+			s += "\n" + nota
+		}
+		return say(s)
 	}
 	return aviso{}, false
 }

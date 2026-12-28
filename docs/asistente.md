@@ -14,9 +14,29 @@ Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el 
 | Mensajes, turnos, resumen, preguntas | 30 días |
 | Lo que devuelven las herramientas | 7 días |
 | Eventos de la página | 48 horas |
+| Fotos, PDF y audios, vengan de Telegram o de la página | No se guardan: solo su etiqueta (`[foto]`, `[PDF: …]`), el pie y lo transcrito. Por eso una foto o un PDF que falla hay que mandarlo otra vez |
+| Ubicación | Hasta que caduca o con `/sinubicacion`. El modelo ve la zona, nunca las coordenadas |
 | Recuerdos (`memoria.go`) | Hasta que se borran, en `/asistente/recuerdos` o con `/memoria` |
 
 La página es solo de la cuenta unida (`APPS_USER`) con su sesión en el navegador (`Identity.Via`), nunca de un token. Lo que se escribe en ella no se copia a Telegram; al revés, sí se ve.
+
+| La página acepta | Hasta |
+|---|---|
+| Texto y órdenes (`/ayuda`) | 8000 letras |
+| Foto | 10 MB. Se vuelve a codificar en el servidor, sin EXIF: el GPS de la foto no llega al modelo |
+| PDF | 5 MB, como por Telegram |
+| Voz | 10 minutos. Se transcribe en el móvil, de una en una |
+| Ubicación | Una vez, al pulsar el botón: no te sigue |
+
+### Lo que gasta
+
+El tope del mes se pone en Administración → Asistente (`MONTHLY_EUR`, 4,00 € si no hay ninguno; un 0 no lo quita). Los límites de peticiones y de tokens al día son aparte. El día y el mes son los de Madrid.
+
+- **Cuenta todo** lo que se le pide al modelo: respuestas, resúmenes del hilo y los que piden Agenda y Noticias por `/interno/resumir`. Quien vaya a preguntar pasa antes por `aparta` (`agent.go`), que reserva lo que puede costar; así dos a la vez no pasan por el mismo hueco. Se puede pasar del tope lo que cueste el último mensaje, no más.
+- **Al 80 %** lo avisa el programa, una vez al mes, en la respuesta siguiente.
+- **Al llegar** no se pregunta nada al modelo hasta el día 1. Siguen las órdenes con «/», las apps y los avisos; Agenda y Noticias hacen su resumen sin IA.
+- **De un modelo sin precio en la tabla** (`precios`, en `llm.go`) se cuenta uno caro, y lo dicen `/uso` y la página de ajustes. En Azure cuenta el nombre de la implementación: si no se llama como el modelo, no se reconoce.
+- Una petición que se corta a mitad cuenta lo que se mandó, por si el proveedor la cobra.
 
 ### Lo que comprueba el código
 

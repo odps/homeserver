@@ -87,6 +87,7 @@ const (
 	evResuelta     tipoEvento = "aprobacion.resuelta"
 	evOrden        tipoEvento = "orden"
 	evNueva        tipoEvento = "conversacion.nueva"
+	evOlvidado     tipoEvento = "recuerdo.olvidado"
 	// De progreso.
 	evTurnoInicio tipoEvento = "turno.inicio"
 	evHerrInicio  tipoEvento = "herramienta.inicio"
@@ -109,6 +110,9 @@ type (
 	}
 	evAsk struct { // aprobacion.pedida y aprobacion.resuelta
 		ID string `json:"id"`
+	}
+	evOlvido struct { // recuerdo.olvidado: cuáles, nunca qué decían
+		IDs []string `json:"ids"`
 	}
 	evOrdenDada struct {
 		Pide  string        `json:"pide"`
@@ -155,6 +159,16 @@ func (s store) publica(ctx context.Context, tx pgx.Tx, chat int64, dueno string,
 			SELECT $1, last_seq, $2, $3, nullif($4, 0::bigint), $5 FROM n RETURNING seq`,
 		chat, dueno, string(tipo), turno, sealed).Scan(&seq)
 	return seq, err
+}
+
+// publicaOlvido cuenta a las páginas abiertas qué recuerdos ya no están, para que los quiten
+// de la vista. Lo que decían no se guarda en ningún sitio.
+func (s store) publicaOlvido(ctx context.Context, tx pgx.Tx, chat int64, dueno string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := s.publica(ctx, tx, chat, dueno, 0, evOlvidado, evOlvido{ids})
+	return err
 }
 
 // avisaPaginas despierta a quien esté mirando esa conversación.
@@ -386,6 +400,12 @@ func (a *agent) vista(ctx context.Context, c config, p *pseudonyms, e evento) (a
 			return nil, err
 		}
 		return a.vistaOrden(ctx, c, p, e, g), nil
+	case evOlvidado:
+		var g evOlvido
+		if err := a.store.abreEvento(e, &g); err != nil {
+			return nil, err
+		}
+		return g, nil
 	case evNueva:
 		return map[string]any{"cuando": e.Cuando.In(madrid)}, nil
 	}

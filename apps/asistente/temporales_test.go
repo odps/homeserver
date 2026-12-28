@@ -50,7 +50,7 @@ func TestVoiceNoteFiles(t *testing.T) {
 	}
 	report, tmp := filepath.Join(t.TempDir(), "permisos"), filepath.Join(t.TempDir(), "tmp")
 	t.Setenv(audioFalso, report)
-	text, err := transcriber{ffmpeg: bin, whisper: bin, model: bin, tmp: tmp}.transcribe(context.Background(), []byte("ogg"))
+	text, err := transcriber{ffmpeg: bin, whisper: bin, model: bin, tmp: tmp}.transcribe(context.Background(), []byte("OggS"))
 	if err != nil || text != "hola mundo" {
 		t.Fatalf("%q %v", text, err)
 	}

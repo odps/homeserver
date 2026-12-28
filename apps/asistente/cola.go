@@ -332,6 +332,9 @@ func (a *agent) uno(ctx, tctx context.Context, n *enCola) {
 		f.Estado, f.Codigo, f.Texto = turnoParado, codCancelado, textoDeCodigo(codCancelado)
 	}
 	f.Texto += a.dudoso(ctx, t.ID)
+	if len(t.Partes) > 0 && f.Codigo != codCancelado {
+		f.Texto += noSeGuarda(t.Etiqueta)
+	}
 	if err := a.cierraTurno(ctx, t, f, nil); err != nil {
 		a.log.Error("cerrar un turno", "err", app.Cause(err))
 		a.piezas().cola.sueltos.Store(true)
@@ -474,29 +477,35 @@ func (a *agent) recoge(ctx context.Context, c config, arranque bool) {
 		id, chat int64
 		dueno    string
 		via      string
+		estado   string
 		creado   time.Time
 		repite   bool
 		sealed   []byte
 	}
-	rows, err := a.store.db.Query(ctx, `SELECT t.id, t.chat_id, t.owner, t.via, t.created_at, t.can_retry,
+	rows, err := a.store.db.Query(ctx, `SELECT t.id, t.chat_id, t.owner, t.via, t.state, t.created_at, t.can_retry,
 			(SELECT sealed FROM messages m WHERE m.turn_id = t.id AND m.role = 'user' ORDER BY m.id LIMIT 1)
 		FROM turns t WHERE t.state IN ('espera', 'en_curso') AND t.id <> ALL($1) ORDER BY t.id`, vivos)
 	if err == nil {
 		var todos []parada
 		todos, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (p parada, err error) {
-			return p, r.Scan(&p.id, &p.chat, &p.dueno, &p.via, &p.creado, &p.repite, &p.sealed)
+			return p, r.Scan(&p.id, &p.chat, &p.dueno, &p.via, &p.estado, &p.creado, &p.repite, &p.sealed)
 		})
 		for _, p := range todos {
 			t := turno{ID: p.id, Chat: p.chat, Dueno: p.dueno}
 			duda := a.dudoso(ctx, p.id)
 			f := cierre{Estado: estado, Codigo: codigo, Texto: textoDeCodigo(codigo) + duda, Hecho: a.yaHecho(ctx, p.id)}
+			if !p.repite {
+				guardado, _ := a.store.box.OpenString(sealTurn, p.sealed)
+				etiqueta, _ := separaEtiqueta(guardado)
+				f.Texto += noSeGuarda(etiqueta)
+			}
 			if err := a.acabaTurno(ctx, t, f, nil); err != nil {
 				a.log.Error("turno interrumpido", "err", app.Cause(err))
 				q.sueltos.Store(true)
 				continue
 			}
 			if arranque && via(p.via) == viaTelegram && p.chat == c.TelegramUser && c.TelegramToken != "" && time.Since(p.creado) < 24*time.Hour {
-				a.avisaInterrumpido(ctx, a.tg(c), t, p.sealed, p.repite, f.Hecho, duda)
+				a.avisaInterrumpido(ctx, a.tg(c), t, estadoTurno(p.estado) == turnoEnCurso, p.sealed, p.repite, f.Hecho, duda)
 			}
 		}
 	}
@@ -535,7 +544,7 @@ const textoFiltrado = "(un mensaje que el filtro del proveedor no dejó pasar)"
 func textoDeCodigo(codigo string) string {
 	switch codigo {
 	case codPresupuesto:
-		return "He llegado al límite de hoy."
+		return "He llegado al tope de uso de la IA."
 	case codProveedor:
 		return "El modelo no ha contestado."
 	case codDemasiadosPasos:
@@ -545,7 +554,7 @@ func textoDeCodigo(codigo string) string {
 	case codFiltro:
 		return "El filtro del modelo ha bloqueado este mensaje; prueba a escribirlo de otra forma."
 	case codInterrumpido:
-		return "Me he reiniciado antes de contestarte."
+		return "Me he reiniciado mientras te contestaba."
 	}
 	return "Algo ha fallado y no he podido contestarte."
 }
@@ -593,7 +602,7 @@ const plazoCierre = 2 * time.Minute
 func (a *agent) cierraTurno(ctx context.Context, t turno, f cierre, preguntas []ask) error {
 	hasta := time.Now().Add(plazoCierre)
 	for espera := 250 * time.Millisecond; ; espera = min(2*espera, 5*time.Second) {
-		err := a.acabaTurno(ctx, t, f, preguntas)
+		err := a.guardaOtraVez(ctx, t, f, preguntas)
 		if err == nil || !sePasa(err) || time.Now().After(hasta) {
 			return err
 		}
@@ -612,6 +621,17 @@ func (a *agent) cierraTurno(ctx context.Context, t turno, f cierre, preguntas []
 			}
 		}
 	}
+}
+
+// guardaOtraVez es acabaTurno cuando las preguntas pueden estar ya enseñadas en Telegram: que
+// no se pulse una mientras se guarda.
+func (a *agent) guardaOtraVez(ctx context.Context, t turno, f cierre, preguntas []ask) error {
+	if len(preguntas) > 0 {
+		mu := &a.piezas().cola.preguntas
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	return a.acabaTurno(ctx, t, f, preguntas)
 }
 
 // sePasa dice si un fallo de la base es de no llegar a ella, y no de lo que se le pide.
@@ -635,6 +655,7 @@ func (a *agent) acabaTurno(ctx context.Context, t turno, f cierre, preguntas []a
 	p := newPseudonyms(a.store, t.Chat, false)
 	var guardado string
 	avisos := guardaAvisos(ctx, p, f.Avisos)
+	sueltas, faltan := a.lasSueltas(ctx, p, preguntas)
 	motivo := evError{Codigo: f.Codigo, Mensaje: p.hideText(ctx, f.Texto), Hecho: f.Hecho}
 	if f.Estado == turnoHecho {
 		guardado = f.Texto
@@ -647,7 +668,7 @@ func (a *agent) acabaTurno(ctx context.Context, t turno, f cierre, preguntas []a
 		}
 		// Lo que haya leído en una foto o un PDF viene en claro en la respuesta. La marca va
 		// siempre entera: se recorta lo de antes.
-		pendiente := p.hideText(ctx, pendingNote(preguntas))
+		pendiente := p.hideText(ctx, pendingNote(faltan))
 		guardado = cutClean(p.hideText(ctx, guardado), maxTurn-2000-utf8.RuneCountInString(pendiente)) + pendiente + marcaDe(f.Usadas, f.Fuera)
 	}
 	a.piezas().directo.acaba(t.Chat, t.ID) // antes de que se pueda leer la respuesta (chatWeb.directo)
@@ -690,6 +711,11 @@ func (a *agent) acabaTurno(ctx context.Context, t turno, f cierre, preguntas []a
 		for _, q := range preguntas {
 			if err := a.store.ponAsk(ctx, tx, t, q); err != nil {
 				return err
+			}
+			if s, ok := sueltas[a.store.askKey(q.app, q.ID)]; ok {
+				if err := a.ponSuelta(ctx, tx, t, q, s); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

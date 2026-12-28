@@ -166,6 +166,7 @@ func (a *agent) showAsk(ctx context.Context, tg telegram, chat int64, q ask) {
 	}
 	if err == nil {
 		if id > 0 { // para poder quitar los botones si se contesta en la web
+			a.enSuelta(q.app, q.ID, func(s *askSuelta) { s.Mensaje = id })
 			if _, err := a.store.db.Exec(ctx, `UPDATE asks SET tg_message = $3 WHERE chat_id = $1 AND code_key = $2`, chat, a.store.askKey(q.app, q.ID), id); err != nil {
 				a.log.Error("apuntar una pregunta", "err", toolErr(err))
 			}
@@ -299,10 +300,9 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 		return
 	}
 	// Si está apuntada, puede que ya se haya contestado en la web.
-	if list, err := a.store.asks(ctx, m.Chat.ID, c.AppsUser, `x.code_key = $3`, a.store.askKey(app, id)); err != nil {
-		a.log.Error("buscar una pregunta", "err", toolErr(err))
-	} else if len(list) == 1 {
-		q, err := a.resuelveAsk(ctx, c, list[0], act == actConfirm, viaTelegram)
+	p, err := a.pulsaSinApuntar(ctx, c, m, act, app, id)
+	if p.apuntada != nil {
+		q, err := a.resuelveAsk(ctx, c, *p.apuntada, act == actConfirm, viaTelegram)
 		if err != nil {
 			tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID, "text": saidRetry, "show_alert": true}, nil)
 			return
@@ -311,19 +311,14 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 		a.quitaBotones(ctx, tg, m.Chat.ID, m.MessageID, q.Fin)
 		return
 	}
-	reply, outcome, err := a.confirmAny(ctx, c, app, id, act == actCancel)
 	if err != nil {
 		a.log.Warn("confirmar", "app", app, "err", toolErr(err))
 		tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID, "text": saidRetry, "show_alert": true}, nil)
 		return
 	}
+	reply, outcome, what := p.reply, p.outcome, p.what
 	a.log.Info("confirmar", "app", app, "hecho", reply.Done)
 	tg.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": cb.ID}, nil)
-	// Si ya no vale, la app no dice de qué era: se saca del propio mensaje.
-	what := line(reply.Text)
-	if lines := strings.Split(m.Text, "\n"); what == "" && len(lines) > 1 {
-		what = line(lines[1])
-	}
 	text := outcome
 	if what != "" {
 		text = what + " — " + outcome
@@ -333,8 +328,8 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 		text = before // dos toques seguidos en «No»: el segundo ya no encuentra nada
 	}
 	a.quitaBotones(ctx, tg, m.Chat.ID, m.MessageID, text)
-	if again {
-		return // ya está en el historial
+	if again || p.suelta {
+		return // ya está en el historial, o llegará a él con su turno
 	}
 	pressed, tool := "Confirmar", ""
 	if act == actCancel {
@@ -349,6 +344,50 @@ func (a *agent) answerAsk(ctx context.Context, tg telegram, cb *tgCallback, act,
 	if err := a.store.addTurns(ctx, m.Chat.ID, turn{"user", buttonLabel + " " + pressed}, turn{"assistant", saved}); err != nil {
 		a.log.Error("guardar conversación", "err", err)
 	}
+}
+
+// pulsada es lo que ha pasado al pulsar en Telegram el botón de una pregunta.
+type pulsada struct {
+	apuntada      *filaAsk // está guardada: la contesta resuelveAsk, y lo demás va vacío
+	suelta        bool     // su turno aún no se ha podido guardar
+	reply         ops.ConfirmReply
+	outcome, what string
+}
+
+// pulsaSinApuntar busca la pregunta y, si no está guardada, se la contesta a la app: es de la
+// versión anterior, o su turno aún no se ha podido guardar. Entre lo uno y lo otro no se guarda
+// (guardaOtraVez): si no, se quedaría pendiente en la web.
+func (a *agent) pulsaSinApuntar(ctx context.Context, c config, m *tgMessage, act, app, id string) (p pulsada, err error) {
+	mu := &a.piezas().cola.preguntas
+	mu.Lock()
+	defer mu.Unlock()
+	list, err := a.store.asks(ctx, m.Chat.ID, c.AppsUser, `x.code_key = $3`, a.store.askKey(app, id))
+	if err != nil {
+		a.log.Error("buscar una pregunta", "err", toolErr(err))
+	} else if len(list) == 1 {
+		p.apuntada = &list[0]
+		return p, nil
+	}
+	if p.reply, p.outcome, err = a.confirmAny(ctx, c, app, id, act == actCancel); err != nil {
+		return p, err
+	}
+	// Si ya no vale, la app no dice de qué era: se saca del propio mensaje.
+	p.what = line(p.reply.Text)
+	if lines := strings.Split(m.Text, "\n"); p.what == "" && len(lines) > 1 {
+		p.what = line(lines[1])
+	}
+	p.suelta = a.enSuelta(app, id, func(s *askSuelta) {
+		if s.Estado == "" { // un segundo toque ya no encuentra nada
+			s.Estado, s.Que, s.Fin, s.Si = estadoAsk(p.reply.Done, p.outcome), p.what, p.outcome, act == actConfirm
+			if p.reply.Done {
+				s.Tool = p.reply.Tool
+			}
+		}
+		if m.MessageID > 0 {
+			s.Mensaje = m.MessageID
+		}
+	})
+	return p, nil
 }
 
 // quitaBotones deja en el mensaje de una pregunta cómo ha acabado.
@@ -421,9 +460,146 @@ type filaAsk struct {
 
 func (s store) askKey(app, code string) int64 { return s.box.Token("pregunta", app+"\x00"+code) }
 
+func (q ask) guardada() askGuardada {
+	return askGuardada{App: q.app, Codigo: q.ID, Titulo: line(q.Title), Texto: line(q.Text), Porque: q.why(), Borra: q.Kind == kindDestructive}
+}
+
+// askSuelta es lo que se sabe de una pregunta que ya se ve en Telegram y que aún no se ha
+// podido guardar, porque la base no contestaba. Se guarda con su turno.
+type askSuelta struct {
+	Mensaje  int64  // su número en Telegram
+	Estado   string // vacío, sin contestar
+	Que, Fin string // de qué era y cómo ha acabado
+	Tool     string
+	Si       bool // ha pulsado que sí
+	Contada  bool // el historial ya lo dice
+	historia string
+}
+
+func estadoAsk(done bool, outcome string) string {
+	switch {
+	case done:
+		return askHecha
+	case outcome == saidGone || outcome == saidChanged:
+		return askCaducada
+	}
+	return askNo
+}
+
+// contado es cómo queda en el historial.
+func contado(outcome, what string, done bool) string {
+	if done {
+		outcome = "Hecho"
+	}
+	return strings.TrimSuffix(outcome, ".") + ": " + what
+}
+
+func pulsado(si bool) string {
+	if si {
+		return buttonLabel + " Confirmar"
+	}
+	return buttonLabel + " No"
+}
+
+// sueltaAsks da por enseñadas sin guardar las de un turno; olvidaSueltas, por resueltas.
+func (a *agent) sueltaAsks(qs []ask) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sueltas == nil {
+		a.sueltas = map[int64]*askSuelta{}
+	}
+	for _, q := range qs {
+		a.sueltas[a.store.askKey(q.app, q.ID)] = &askSuelta{}
+	}
+}
+
+func (a *agent) olvidaSueltas(ctx context.Context, chat int64, qs []ask, guardadas bool) {
+	for _, q := range qs {
+		key := a.store.askKey(q.app, q.ID)
+		a.mu.Lock()
+		s := a.sueltas[key]
+		delete(a.sueltas, key)
+		a.mu.Unlock()
+		if guardadas || s == nil || s.Estado == "" || s.Contada {
+			continue
+		}
+		// El turno se da por fallido, pero lo que se pulsó, pulsado está.
+		text := newPseudonyms(a.store, chat, false).hideText(ctx, contado(s.Fin, cmp.Or(s.Que, line(q.Text)), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
+		if err := a.store.addTurns(ctx, chat, turn{"user", pulsado(s.Si)}, turn{"assistant", text}); err != nil {
+			a.log.Error("guardar conversación", "err", toolErr(err))
+		}
+	}
+}
+
+// enSuelta cambia lo que se sabe de una pregunta sin guardar; false, si no lo es.
+func (a *agent) enSuelta(app, id string, f func(*askSuelta)) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sueltas[a.store.askKey(app, id)]
+	if s != nil {
+		f(s)
+	}
+	return s != nil
+}
+
+// lasSueltas da lo que se sabe de las que se enseñaron sin guardar, y cuáles de todas siguen sin
+// contestar.
+func (a *agent) lasSueltas(ctx context.Context, p *pseudonyms, qs []ask) (sueltas map[int64]askSuelta, faltan []ask) {
+	sueltas = map[int64]askSuelta{}
+	for _, q := range qs {
+		var s askSuelta
+		if a.enSuelta(q.app, q.ID, func(x *askSuelta) { s = *x }) {
+			s.historia = p.hideText(ctx, contado(s.Fin, cmp.Or(s.Que, line(q.Text)), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
+			sueltas[a.store.askKey(q.app, q.ID)] = s
+		}
+		if s.Estado == "" {
+			faltan = append(faltan, q)
+		}
+	}
+	return sueltas, faltan
+}
+
+// ponSuelta apunta en una pregunta recién guardada lo que ya había pasado con ella.
+func (a *agent) ponSuelta(ctx context.Context, tx pgx.Tx, t turno, q ask, s askSuelta) error {
+	key := a.store.askKey(q.app, q.ID)
+	if s.Mensaje > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE asks SET tg_message = $3 WHERE chat_id = $1 AND code_key = $2`, t.Chat, key, s.Mensaje); err != nil {
+			return err
+		}
+	}
+	if s.Estado == "" {
+		return nil
+	}
+	g := q.guardada()
+	g.Fin = cmp.Or(s.Que, g.Texto) + " — " + s.Fin
+	if g.App == appPropia { // como en resuelveAsk: de un recuerdo no queda copia
+		g.Texto, g.Fin = "", s.Fin
+	}
+	sealed, err := a.store.box.SealJSON(sealAsk, g)
+	if err != nil {
+		return err
+	}
+	var id string
+	if err := tx.QueryRow(ctx, `UPDATE asks SET state = $3, sealed = $4, resolved_at = now() WHERE chat_id = $1 AND code_key = $2 RETURNING id::text`,
+		t.Chat, key, s.Estado, sealed).Scan(&id); err != nil {
+		return err
+	}
+	if !s.Contada {
+		now := a.ahora()
+		if _, err := a.store.ponMensaje(ctx, tx, t.Chat, 0, "user", pulsado(s.Si), now, false); err != nil {
+			return err
+		}
+		if _, err := a.store.ponMensaje(ctx, tx, t.Chat, 0, "assistant", s.historia, now, q.why() == whyOutside); err != nil {
+			return err
+		}
+	}
+	_, err = a.store.publica(ctx, tx, t.Chat, t.Dueno, t.ID, evResuelta, evAsk{id})
+	return err
+}
+
 // ponAsk apunta una pregunta y su evento.
 func (s store) ponAsk(ctx context.Context, tx pgx.Tx, t turno, q ask) error {
-	sealed, err := s.box.SealJSON(sealAsk, askGuardada{App: q.app, Codigo: q.ID, Titulo: line(q.Title), Texto: line(q.Text), Porque: q.why(), Borra: q.Kind == kindDestructive})
+	sealed, err := s.box.SealJSON(sealAsk, q.guardada())
 	if err != nil {
 		return err
 	}
@@ -481,24 +657,12 @@ func (a *agent) resuelveAsk(ctx context.Context, c config, q filaAsk, si bool, p
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	what := cmp.Or(line(reply.Text), q.Texto)
-	switch {
-	case reply.Done:
-		q.Estado = askHecha
-	case outcome == saidGone || outcome == saidChanged:
-		q.Estado = askCaducada
-	default:
-		q.Estado = askNo
-	}
-	pulsado, tool := "Confirmar", ""
-	if !si {
-		pulsado = "No"
-	}
-	contado := strings.TrimSuffix(outcome, ".")
+	q.Estado = estadoAsk(reply.Done, outcome)
+	fuera, tool := q.Porque == whyOutside, ""
 	if reply.Done {
-		contado, tool = "Hecho", reply.Tool
+		tool = reply.Tool
 	}
-	fuera := q.Porque == whyOutside
-	guardado := newPseudonyms(a.store, q.Chat, false).hideText(ctx, contado+": "+what) + marcaAsk(fuera, tool)
+	guardado := newPseudonyms(a.store, q.Chat, false).hideText(ctx, contado(outcome, what, reply.Done)) + marcaAsk(fuera, tool)
 	q.Fin = what + " — " + outcome
 	alGuardar := q.askGuardada
 	if q.App == appPropia { // lo que se recuerda está en memories: aquí, y olvidado, ya no
@@ -513,7 +677,7 @@ func (a *agent) resuelveAsk(ctx context.Context, c config, q filaAsk, si bool, p
 			return err
 		}
 		now := a.ahora()
-		if _, err := a.store.ponMensaje(ctx, tx, q.Chat, 0, "user", buttonLabel+" "+pulsado, now, false); err != nil {
+		if _, err := a.store.ponMensaje(ctx, tx, q.Chat, 0, "user", pulsado(si), now, false); err != nil {
 			return err
 		}
 		if _, err := a.store.ponMensaje(ctx, tx, q.Chat, 0, "assistant", guardado, now, fuera); err != nil {
@@ -544,6 +708,13 @@ func marcaAsk(fuera bool, tool string) string {
 
 // retiraAsk da por caducada una pregunta que no se ha podido enseñar.
 func (a *agent) retiraAsk(ctx context.Context, chat int64, q ask) error {
+	if a.enSuelta(q.app, q.ID, func(s *askSuelta) {
+		if s.Estado == "" {
+			s.Estado, s.Fin, s.Contada = askCaducada, saidNotDone, true
+		}
+	}) {
+		return nil
+	}
 	list, err := a.store.asks(ctx, chat, a.cfg().AppsUser, `x.code_key = $3 AND x.state = 'pendiente'`, a.store.askKey(q.app, q.ID))
 	if err != nil || len(list) == 0 {
 		return err

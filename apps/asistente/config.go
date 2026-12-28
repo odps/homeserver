@@ -20,10 +20,36 @@ type config struct {
 	AppsToken     string
 	AppsUser      string
 	Apps          []string
-	DailyLimit    int // peticiones al modelo
-	DailyTokens   int // tope de tokens de entrada y salida al día; 0, sin tope
+	DailyLimit    int   // peticiones al modelo
+	DailyTokens   int   // tope de tokens de entrada y salida al día; 0, sin tope
+	MonthlyMicros int64 // tope de gasto al mes, en millonésimas de euro: se lee con topeMes
 	AllowDelete   bool
 	PublicURL     string // https://… de la pasarela, para los enlaces a las apps
+}
+
+// topeDeFabrica es el del mes si nadie ha puesto otro: el asistente tiene que costar menos de
+// 5 € al mes.
+const topeDeFabrica = 4_000_000
+
+// topeMes es lo que se puede gastar en un mes. Sin tope no se está nunca: ni con un 0, ni con
+// algo que no se entiende.
+func (c config) topeMes() int64 {
+	if c.MonthlyMicros <= 0 {
+		return topeDeFabrica
+	}
+	return c.MonthlyMicros
+}
+
+var reEuros = lazyRe(`^(\d{1,3})(?:[.,](\d{1,2}))?$`)
+
+// leeEuros lee «4», «4,5» o «4.50», en millonésimas; 0 si no es eso.
+func leeEuros(s string) int64 {
+	m := reEuros().FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(m[1]+(m[2] + "00")[:2], 10, 64)
+	return n * 10_000
 }
 
 func loadConfig(path string) (config, time.Time) {
@@ -70,6 +96,7 @@ func loadConfig(path string) (config, time.Time) {
 	if n, err := strconv.Atoi(m["DAILY_TOKENS"]); err == nil && n > 0 {
 		c.DailyTokens = n
 	}
+	c.MonthlyMicros = leeEuros(m["MONTHLY_EUR"])
 	c.AllowDelete = m["TALIA_BORRAR"] == "1" // cualquier otra cosa, no
 	c.PublicURL = m["URL_PUBLICA"]
 	return c, st.ModTime()

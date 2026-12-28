@@ -265,3 +265,73 @@ func TestCambioDeProtocoloSinTope(t *testing.T) {
 		t.Fatalf("cortada: %q %v", got, err)
 	}
 }
+
+// Al asistente se le manda un audio y tarda en transcribirlo: tiene el plazo de las subidas y
+// cabe lo que admite. Y solo sus páginas pueden pedir el micrófono y la ubicación.
+func TestAdjuntosDelAsistente(t *testing.T) {
+	h := newHarness(t)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			n, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				return
+			}
+			time.Sleep(entreMedias)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"leidos":%d}`, n)
+			return
+		}
+		if r.URL.Path == "/chat/sync" {
+			w.Header().Set("Content-Type", "application/json")
+		} else {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		io.WriteString(w, "{}")
+	}))
+	defer app.Close()
+	h.g.plazos = &plazos{cuerpo: 5 * time.Second, respuesta: cuerpoCorto, subida: 10 * time.Second, escritura: time.Second}
+	h.g.apps["asistente"] = appSpec{Name: "asistente", Port: portOf(t, app)}
+	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, app)}
+	tok, _ := h.g.tokens.create("t", "", []string{"asistente", "hola"}, 0)
+	manda := func(ruta string, mb int64) (int, string) {
+		req, _ := http.NewRequest("POST", h.gw.URL+ruta, io.LimitReader(ceros{}, mb<<20))
+		req.ContentLength = mb << 20
+		req.Header.Set("Authorization", "Bearer "+tok)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(ruta, err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	for _, r := range []string{"/asistente/chat/adjuntos", "/asistente/adjuntos"} {
+		if code, b := manda(r, 16); code != 200 || b != `{"leidos":16777216}` {
+			t.Errorf("%s: %d %s", r, code, b)
+		}
+		if code, _ := manda(r, 18); code != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s, 18 MB: %d", r, code)
+		}
+	}
+	if code, _ := manda("/asistente/chat/mensajes", 2); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("un mensaje de 2 MB: %d", code)
+	}
+	if code, _ := manda("/asistente/chat/mensajes", 0); code != http.StatusGatewayTimeout {
+		t.Errorf("las demás rutas tienen el plazo largo: %d", code)
+	}
+	for ruta, quiero := range map[string]string{"/asistente/": permisosChat, "/asistente/chat/sync": sinPermisos, "/hola/": sinPermisos} {
+		req, _ := http.NewRequest("GET", h.gw.URL+ruta, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Values("Permissions-Policy"); len(got) != 1 || got[0] != quiero {
+			t.Errorf("%s: %q", ruta, got)
+		}
+	}
+	if !strings.Contains(permisosChat, "camera=()") {
+		t.Error("la cámara no hace falta: el fichero lo da el móvil")
+	}
+}

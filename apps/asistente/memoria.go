@@ -242,6 +242,9 @@ func (a *agent) borraRecuerdos(ctx context.Context, dueno string, salvo []string
 		if _, err := tx.Exec(ctx, `DELETE FROM memories WHERE owner = $1 AND id::text = ANY($2)`, dueno, borra); err != nil {
 			return err
 		}
+		if err := a.store.publicaOlvido(ctx, tx, conversacion(a.cfg()), dueno, borra); err != nil {
+			return err
+		}
 		return a.store.cierraPreguntas(ctx, tx, dueno, quedan, salvo)
 	})
 	if err != nil {

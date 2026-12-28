@@ -14,7 +14,7 @@ import (
 )
 
 // Ubicación: la persona la comparte en Telegram (clip → Ubicación, o en
-// tiempo real). Se guarda cifrada y caduca: 3 horas si es una ubicación suelta;
+// tiempo real) o con el botón de la página. Se guarda cifrada y caduca: 3 horas si es una ubicación suelta;
 // si es en tiempo real, lo que dure. El modelo nunca ve las coordenadas: las
 // herramientas buscan con ellas aquí y le dan solo la zona («Chamberí,
 // Madrid»), los lugares y las distancias.
@@ -87,11 +87,7 @@ func (a *agent) gotLocation(ctx context.Context, tg telegram, chat int64, m *tgM
 		l.Live, l.Until = true, now.Add(time.Duration(m.Location.LivePeriod)*time.Second)
 	}
 	if !quiet || l.Zone == "" {
-		zctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		if z, err := a.geo.Zone(zctx, l.Lat, l.Lon); err == nil {
-			l.Zone = z
-		}
-		cancel()
+		a.ponZona(ctx, &l)
 	}
 	if err := a.store.saveLocation(ctx, chat, l); err != nil {
 		a.log.Warn("guardar ubicación", "err", err)
@@ -100,9 +96,13 @@ func (a *agent) gotLocation(ctx context.Context, tg telegram, chat int64, m *tgM
 		}
 		return
 	}
-	if quiet {
-		return
+	if !quiet {
+		tg.send(ctx, chat, l.guardada())
 	}
+}
+
+// guardada es lo que se contesta al compartirla.
+func (l location) guardada() string {
 	zone := ""
 	if l.Zone != "" {
 		zone = " (" + l.Zone + ")"
@@ -111,14 +111,23 @@ func (a *agent) gotLocation(ctx context.Context, tg telegram, chat int64, m *tgM
 	if l.Live {
 		until = "mientras la compartas"
 	}
-	tg.send(ctx, chat, "📍 Tengo tu ubicación"+zone+". La usaré "+until+" para lo que me pidas «cerca de mí», cómo llegar o el tiempo. "+
-		"La IA no ve las coordenadas, solo la zona. /sinubicacion para borrarla.")
+	return "📍 Tengo tu ubicación" + zone + ". La usaré " + until + " para lo que me pidas «cerca de mí», cómo llegar o el tiempo. " +
+		"La IA no ve las coordenadas, solo la zona. /sinubicacion para borrarla."
+}
+
+// ponZona busca el barrio y la ciudad. Si no se puede, se queda como estaba.
+func (a *agent) ponZona(ctx context.Context, l *location) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if z, err := a.geo.Zone(ctx, l.Lat, l.Lon); err == nil {
+		l.Zone = z
+	}
 }
 
 func (a *agent) locationStatus(ctx context.Context, chat int64) string {
 	l, ok := a.store.location(ctx, chat)
 	if !ok {
-		return "No tengo tu ubicación. Compártela con el clip → Ubicación (o en tiempo real) y la usaré unas horas."
+		return "No tengo tu ubicación. Compártela con el botón «Ubicación» de la página del chat, o en Telegram con el clip → Ubicación, y la usaré unas horas."
 	}
 	return fmt.Sprintf("📍 %s, de hace %d min; la uso hasta las %s. /sinubicacion para borrarla.",
 		orText(l.Zone, "ubicación guardada"), int(time.Since(l.At).Minutes()), l.Until.In(madrid).Format("15:04"))
@@ -131,19 +140,19 @@ func orText(s, def string) string {
 	return s
 }
 
-var errNoLocation = errors.New("no sé dónde está la persona: pídele que comparta su ubicación en Telegram (clip → Ubicación) o que diga el sitio")
+var errNoLocation = errors.New("no sé dónde está la persona: pídele que comparta su ubicación (en la página del chat, con el botón «Ubicación»; en Telegram, con el clip → Ubicación) o que diga el sitio")
 
 // geoTools son las herramientas de lugares, ubicación y tiempo.
 func (a *agent) geoTools() []tool {
 	here := func(ctx context.Context) (location, error) {
-		l, ok := a.store.location(ctx, a.cfg().TelegramUser)
+		l, ok := a.store.location(ctx, conversacion(a.cfg()))
 		if !ok {
 			return l, errNoLocation
 		}
 		return l, nil
 	}
 	return []tool{
-		newTool("lugares_cerca", "Busca negocios y sitios cerca de donde está ahora la persona (farmacia, restaurante, cajero, gasolinera, supermercado, una cadena por su nombre…). Datos de OpenStreetMap: nombre, calle, horario, teléfono, distancia en metros y enlace al mapa. Usa la ubicación que compartió en Telegram.",
+		newTool("lugares_cerca", "Busca negocios y sitios cerca de donde está ahora la persona (farmacia, restaurante, cajero, gasolinera, supermercado, una cadena por su nombre…). Datos de OpenStreetMap: nombre, calle, horario, teléfono, distancia en metros y enlace al mapa. Usa la ubicación que ha compartido.",
 			object([]string{"que"}, map[string]map[string]any{
 				"que":     str("Qué buscar, en pocas palabras: «farmacia», «restaurante italiano», «Mercadona»."),
 				"radio_m": integer("Radio de búsqueda en metros (100 a 10000; por defecto 1000)."),
@@ -169,7 +178,7 @@ func (a *agent) geoTools() []tool {
 				}
 				return toJSON(map[string]any{"zona": l.Zone, "lugares": ps, "nota": "Horario en formato de OpenStreetMap; si falta, no se sabe."}), nil
 			}),
-		newTool("mi_ubicacion", "Dónde está la persona ahora (solo la zona: barrio y ciudad) y desde cuándo, según la ubicación que compartió en Telegram.",
+		newTool("mi_ubicacion", "Dónde está la persona ahora (solo la zona: barrio y ciudad) y desde cuándo, según la ubicación que ha compartido.",
 			object(nil, map[string]map[string]any{}),
 			func(ctx context.Context, _ json.RawMessage) (string, error) {
 				l, err := here(ctx)

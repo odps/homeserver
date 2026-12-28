@@ -51,7 +51,10 @@ func TestForwardedCaption(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a, _, c, s, r, _, vale := ajeno(t)
+			a, tgf, c, s, r, _, vale := ajeno(t)
+			if name == "imagen" { // se abre
+				tgf.files = map[string][]byte{"f1": fotoConLugar(t, 8, 8, 80, false)}
+			}
 			m := reenviada(msg(42, ""))
 			m.Caption = pie
 			fill(m)

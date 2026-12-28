@@ -5,13 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
 
@@ -143,14 +143,18 @@ func (s store) deleteNote(ctx context.Context, id int64) error {
 
 // --- Uso del modelo ---
 
+// hoyMadrid es el día de la persona. El de la base puede ser otro: con su zona, el tope del
+// mes volvería a la una o a las dos de la madrugada.
+func hoyMadrid() string { return time.Now().In(madrid).Format(time.DateOnly) }
+
 // apuntaUso suma una petición al día. micros es lo que ha costado, en millonésimas de euro.
 func (s store) apuntaUso(ctx context.Context, u llmUsage, micros int64) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO usage (day, requests, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cost_micros)
-			VALUES (current_date, 1, $1, $2, $3, $4, $5)
+			VALUES ($6::date, 1, $1, $2, $3, $4, $5)
 		ON CONFLICT (day) DO UPDATE SET requests = usage.requests + 1, prompt_tokens = usage.prompt_tokens + excluded.prompt_tokens,
 			completion_tokens = usage.completion_tokens + excluded.completion_tokens, cached_tokens = usage.cached_tokens + excluded.cached_tokens,
 			reasoning_tokens = usage.reasoning_tokens + excluded.reasoning_tokens, cost_micros = usage.cost_micros + excluded.cost_micros`,
-		u.PromptTokens, u.CompletionTokens, u.PromptDetails.Cached, u.CompletionDetails.Reasoning, micros)
+		u.PromptTokens, u.CompletionTokens, u.PromptDetails.Cached, u.CompletionDetails.Reasoning, micros, hoyMadrid())
 	return err
 }
 
@@ -164,7 +168,7 @@ func (u usageDay) tokens() int64 { return u.PromptTokens + u.CompletionTokens }
 
 func (s store) usageToday(ctx context.Context) (usageDay, error) {
 	var u usageDay
-	err := s.db.QueryRow(ctx, `SELECT requests, prompt_tokens, completion_tokens FROM usage WHERE day = current_date`).Scan(&u.Requests, &u.PromptTokens, &u.CompletionTokens)
+	err := s.db.QueryRow(ctx, `SELECT requests, prompt_tokens, completion_tokens FROM usage WHERE day = $1::date`, hoyMadrid()).Scan(&u.Requests, &u.PromptTokens, &u.CompletionTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, nil
 	}
@@ -174,18 +178,27 @@ func (s store) usageToday(ctx context.Context) (usageDay, error) {
 // usoMes es lo gastado en lo que va de mes.
 type usoMes struct{ Tokens, Micros int64 }
 
-// euros es lo que ha costado, si se sabe el precio del modelo.
-func (u usoMes) euros() string {
-	if u.Micros == 0 {
-		return ""
-	}
-	return " (unos " + strings.Replace(strconv.FormatFloat(float64(u.Micros)/1e6, 'f', 2, 64), ".", ",", 1) + " €)"
+// euros escribe millonésimas de euro: 3,25 €.
+func euros(micros int64) string {
+	return fmtes.Euros(float64(micros) / 1e6)
 }
 
 func (s store) usageMonth(ctx context.Context) (u usoMes, err error) {
 	err = s.db.QueryRow(ctx, `SELECT coalesce(sum(prompt_tokens + completion_tokens), 0)::bigint, coalesce(sum(cost_micros), 0)::bigint FROM usage
-		WHERE day >= date_trunc('month', current_date)`).Scan(&u.Tokens, &u.Micros)
+		WHERE day >= date_trunc('month', $1::date)`, hoyMadrid()).Scan(&u.Tokens, &u.Micros)
 	return u, err
+}
+
+// avisoTope es el mes («2026-12») en que ya se avisó de que el tope está cerca.
+func (s store) avisoTope(ctx context.Context) (mes string) {
+	s.db.QueryRow(ctx, `SELECT value FROM kv WHERE key = 'aviso_tope'`).Scan(&mes)
+	return mes
+}
+
+func (s store) ponAvisoTope(ctx context.Context, mes string) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO kv (key, value) VALUES ('aviso_tope', $1)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, mes)
+	return err
 }
 
 // --- Valores sueltos ---

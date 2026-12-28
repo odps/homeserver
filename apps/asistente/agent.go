@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/geo"
 	"homeserver/platform/hora"
 )
@@ -51,7 +53,10 @@ type agent struct {
 	strangers map[int64]time.Time     // a quién se le dijo ya que el bot es privado
 	found     map[foundKey]foundLinks // enlaces que han dado web_buscar y las apps en cada chat
 
-	answered map[string]string // qué se contestó al pulsar cada confirmación (confirmar.go)
+	answered map[string]string    // qué se contestó al pulsar cada confirmación (confirmar.go)
+	sueltas  map[int64]*askSuelta // las enseñadas sin poder guardarlas, por su askKey
+
+	gastando apartado // de lo que queda del mes, lo de las peticiones en marcha
 
 	nuevo piezas // el estado del hilo, la cola y las páginas abiertas (compartido.go)
 }
@@ -260,6 +265,7 @@ const statusEvery = 4 * time.Minute
 func (a *agent) writeStatus(ctx context.Context, force bool) {
 	c := a.cfg()
 	u, _ := a.store.usageToday(ctx)
+	month, _ := a.store.usageMonth(ctx)
 	last := a.store.lastChat(ctx)
 	a.mu.Lock()
 	tools := a.tools
@@ -275,7 +281,8 @@ func (a *agent) writeStatus(ctx context.Context, force bool) {
 	a.mu.Lock()
 	s := map[string]any{"bot": a.bot, "model": a.model, "models": a.models, "tools": names,
 		"problems": a.problems, "today": u.Requests, "limit": c.DailyLimit,
-		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": last}
+		"tokens_today": u.tokens(), "tokens_limit": c.DailyTokens, "allow_delete": c.AllowDelete, "last_chat": last,
+		"month_micros": month.Micros, "month_limit": c.topeMes(), "price_note": sinPrecio(a.model)}
 	now := time.Now()
 	same, _ := json.Marshal(s)
 	skip := !force && string(same) == a.status && now.Sub(a.statusAt) < statusEvery-5*time.Second
@@ -446,6 +453,91 @@ func thousands(n int64) string {
 type errTope struct{ said }
 
 func (e errTope) Unwrap() error { return e.said }
+
+// apartado es lo que pueden llegar a costar las peticiones en marcha. Se cuenta como gastado:
+// dos a la vez no pasan las dos por el mismo hueco del mes.
+type apartado struct {
+	mu     sync.Mutex
+	micros int64
+}
+
+// reserva es la parte de una.
+type reserva struct {
+	a     *agent
+	queda int64
+}
+
+// aparta comprueba el día y el mes y reserva cuanto para empezar a preguntar. De todo lo que se
+// le pide al modelo, nada se pide sin una. Como se mira al empezar, del tope del mes se puede
+// pasar lo que cueste la última, y no más.
+func (a *agent) aparta(ctx context.Context, c config, cuanto int64) (*reserva, error) {
+	if err := a.overBudget(ctx, c); err != nil {
+		return nil, err
+	}
+	g := &a.gastando
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	m, err := a.store.usageMonth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if m.Micros+g.micros >= c.topeMes() {
+		return nil, errTope{said(fmt.Sprintf("he llegado al tope de %s de este mes, así que no puedo usar la IA hasta el %s. Mientras, siguen funcionando las órdenes (/ayuda, /notas, /memoria…), tus apps, los avisos y todo lo que no usa IA. El tope se cambia en Administración, Asistente", euros(c.topeMes()), mesQueViene()))}
+	}
+	g.micros += cuanto
+	return &reserva{a, cuanto}, nil
+}
+
+// mesQueViene es cuándo vuelve a haber dinero.
+func mesQueViene() string {
+	return "1 de " + fmtes.Month(fmtes.MonthOf(time.Now().In(madrid)).AddDate(0, 1, 0))
+}
+
+// apunta suma lo que ha costado una petición y lo da en millonésimas de euro. Si no se puede
+// guardar, sigue contando como apartado.
+func (r *reserva) apunta(ctx context.Context, l llm, msgs []chatMessage, tools []toolDef, u llmUsage, fallo error) int64 {
+	if u.PromptTokens == 0 && perdida(fallo) {
+		u.PromptTokens = pesaPeticion(msgs, tools)
+	}
+	cost, _ := micros(l.model, u)
+	err := r.a.store.apuntaUso(context.WithoutCancel(ctx), u, cost)
+	if err != nil {
+		r.a.log.Error("apuntar lo gastado", "err", app.Cause(err))
+	}
+	g := &r.a.gastando
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	usa := min(cost, r.queda)
+	r.queda -= usa
+	if err != nil {
+		g.micros += cost - usa
+	} else {
+		g.micros -= usa
+	}
+	return cost
+}
+
+// suelta devuelve lo que no se ha usado.
+func (r *reserva) suelta() {
+	g := &r.a.gastando
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.micros -= r.queda
+	r.queda = 0
+}
+
+// avisaTope es la línea que dice, una vez al mes, que queda poco; vacía, si no toca. mes es lo
+// que hay que apuntar cuando se haya dicho.
+func (a *agent) avisaTope(ctx context.Context, c config) (texto, mes string) {
+	m, err := a.store.usageMonth(ctx)
+	if err != nil || m.Micros < c.topeMes()/5*4 {
+		return "", ""
+	}
+	if mes = hoyMadrid()[:len("2006-01")]; a.store.avisoTope(ctx) == mes {
+		return "", ""
+	}
+	return fmt.Sprintf("Este mes llevo gastados %s de los %s que tengo para la IA. Si se acaban, hasta el %s solo atenderé las órdenes. Se cambia en Administración, Asistente.", euros(m.Micros), euros(c.topeMes()), mesQueViene()), mes
+}
 
 // overBudget dice si hoy ya no se puede preguntar más al modelo. Si no se
 // puede leer el contador, tampoco se pregunta.

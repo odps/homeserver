@@ -1,6 +1,6 @@
-// Package images reparte el turno de abrir imágenes. Una foto descodificada puede pedir
-// unos 100 MB y el móvil va justo de memoria, así que solo se abre una a la vez en todo
-// el proceso, sea de la app que sea.
+// Package images abre las fotos que se suben y reparte el turno de abrirlas. Una foto
+// descodificada puede pedir unos 100 MB y el móvil va justo de memoria, así que solo se abre
+// una a la vez en todo el proceso, sea de la app que sea.
 package images
 
 import "context"

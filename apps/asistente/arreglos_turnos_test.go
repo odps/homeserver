@@ -246,7 +246,7 @@ func TestOlvidarCierraLasPreguntas(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	cerrada("la que esperaba", otra)
-	if evs, _, err := a.store.eventosDesde(ctx, 42, "ana", antes); err != nil || len(evs) != 1 || evs[0].Tipo != evResuelta {
+	if evs, _, err := a.store.eventosDesde(ctx, 42, "ana", antes); err != nil || len(evs) != 2 || evs[0].Tipo != evOlvidado || evs[1].Tipo != evResuelta {
 		t.Errorf("la página no se entera: %+v %v", evs, err)
 	}
 	if q := estado(ajena); q.Estado != askPendiente || q.Texto == "" {

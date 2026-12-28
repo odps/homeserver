@@ -250,8 +250,9 @@ func teclado(botones []opcion) [][]map[string]string {
 // botonReintenta vuelve a poner en la cola el turno que lleva detrás.
 const botonReintenta = "t:r:"
 
-// avisaInterrumpido cuenta que se quedó algo sin contestar por un reinicio.
-func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sealed []byte, repite bool, hecho []string, duda string) {
+// avisaInterrumpido cuenta que se quedó algo sin contestar por un reinicio. Si estaba en ello,
+// puede que la respuesta sí le llegara y lo que faltase fuera guardarla.
+func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, enCurso bool, sealed []byte, repite bool, hecho []string, duda string) {
 	que := "tu último mensaje"
 	if s, err := a.store.box.OpenString(sealTurn, sealed); err == nil {
 		if _, texto := separaEtiqueta(s); texto != "" {
@@ -263,14 +264,22 @@ func (a *agent) avisaInterrumpido(ctx context.Context, tg telegram, t turno, sea
 		}
 	}
 	v := aviso{Texto: "Me he reiniciado antes de contestarte a " + que + "."}
+	pideOtra := " Vuelve a mandármela."
+	if enCurso {
+		v.Texto = "Me he reiniciado mientras contestaba a " + que + "."
+		pideOtra = " Si no te ha llegado la respuesta, vuelve a mandármela."
+	}
 	if len(hecho) > 0 {
 		v.Texto += " Ya había hecho esto: " + strings.Join(hecho, ", ") + "."
 	}
 	v.Texto += duda
 	if repite {
 		v.Botones = []opcion{{"Reintentar", fmt.Sprint(botonReintenta, t.ID)}}
+		if enCurso {
+			v.Texto += " Si no te ha llegado la respuesta, dale a Reintentar."
+		}
 	} else {
-		v.Texto += " Vuelve a mandármela."
+		v.Texto += pideOtra
 	}
 	if err := tg.sendAviso(ctx, t.Chat, v); err != nil {
 		a.log.Warn("avisar de un turno interrumpido", "err", err)

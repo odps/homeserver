@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -108,6 +109,10 @@ var uploads = map[string][]uploadRoute{
 	},
 	"papeles": {{"POST", "/doc/*/archivo", 0}}, // ficheros de 15 MB
 	"agenda":  {{"PUT", "/dav/", 4}},           // un contacto con foto, hasta 2 MB
+	"asistente": { // un audio de 15 MB; el plazo largo es también para transcribirlo
+		{"POST", "/chat/adjuntos", 17},
+		{"POST", "/adjuntos", 17},
+	},
 }
 
 // limiteCuerpo es lo máximo que admite una app en una ruta (sin el prefijo de la
@@ -282,6 +287,14 @@ func (g *gateway) handler() http.Handler {
 const gatewayCSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
 	"connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
+// Lo que una página puede pedir al navegador. Todas las apps comparten origen, así que lo que
+// se le permite al asistente en el navegador vale para todas: por eso las demás páginas siguen
+// sin poder ni pedirlo.
+const (
+	sinPermisos  = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+	permisosChat = "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()"
+)
+
 // securityHeaders se aplica a todo. Las apps pueden poner su propia CSP; si no
 // la ponen, reciben una básica que impide incrustarlas y robar formularios.
 func securityHeaders(next http.Handler) http.Handler {
@@ -292,7 +305,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		h.Set("Permissions-Policy", sinPermisos)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -472,6 +485,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 			if resp.Header.Get("Content-Security-Policy") == "" {
 				resp.Header.Set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+			}
+			if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); name == "asistente" && mt == "text/html" {
+				w.Header().Set("Permissions-Policy", permisosChat)
 			}
 			return nil
 		},

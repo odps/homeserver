@@ -639,6 +639,8 @@ func TestDailyTokens(t *testing.T) {
 	ctx := context.Background()
 	loop := []toolCall{callFor("tareas_crear", `{}`)}
 	s.usage = llmUsage{PromptTokens: 90_000_000, CompletionTokens: 10_000_000}
+	c.MonthlyMicros = 1 << 50 // aquí se mira solo el del día
+	a.config.Store(&c)
 	s.play("Vale.", loop)
 	a.handle(ctx, a.tg(c), c, msg(42, "hola"))
 	if _, err := a.summarize(httptest.NewRequest("POST", "/", nil), "hola"); err != nil || tgf.last() != "Vale." {

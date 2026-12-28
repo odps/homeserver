@@ -124,6 +124,7 @@ func (a *agent) chatRutas(site *httpx.Site) {
 	site.HandleFunc("POST /turnos/{id}/{que}", w.formTurno)
 	site.HandleFunc("POST /acciones", w.formAccion)
 	site.HandleFunc("POST /chat/mensajes", w.escribe)
+	adjuntosRutas(site, w)
 	site.HandleFunc("POST /chat/turnos/{id}/{que}", w.turno)
 	site.HandleFunc("POST /chat/preguntas/{id}", w.pregunta)
 	site.HandleFunc("POST /chat/acciones", w.accion)
@@ -720,6 +721,7 @@ type (
 		Cuando   time.Time     `json:"cuando"`
 		Texto    []bloque      `json:"texto"`
 		Etiqueta string        `json:"etiqueta,omitempty"`
+		Cliente  string        `json:"id_cliente,omitempty"` // el que le puso la página: sabe así que le llegó
 		Opciones []vistaOpcion `json:"opciones,omitempty"`
 		Avisos   []vistaAviso  `json:"avisos,omitempty"`
 	}
@@ -786,13 +788,15 @@ type mensajeGuardado struct {
 	Estado   string
 	Codigo   string
 	Repite   bool
+	Cliente  string // solo de la web
 }
 
 // mensajes lee los de la cuenta que cumplan where, del más nuevo al más viejo. No están los
 // que solo cuentan cómo acabó una pregunta (sin turno, pero con said_at): se ven en ella.
 func (s store) mensajes(ctx context.Context, chat int64, dueno, where string, args ...any) ([]mensajeGuardado, error) {
 	rows, err := s.db.Query(ctx, `SELECT x.id, x.role, x.sealed, coalesce(x.said_at, x.created_at), x.created_at, coalesce(x.turn_id, 0),
-			coalesce(t.via, 'telegram'), coalesce(t.state, ''), coalesce(t.error_code, ''), coalesce(`+sePuedeReintentar+`, false)
+			coalesce(t.via, 'telegram'), coalesce(t.state, ''), coalesce(t.error_code, ''), coalesce(`+sePuedeReintentar+`, false),
+			CASE WHEN t.via = 'web' THEN coalesce(t.client_id, '') ELSE '' END
 		FROM chats c, messages x LEFT JOIN turns t ON t.id = x.turn_id
 		WHERE `+deEstaCuenta+` AND NOT (x.turn_id IS NULL AND x.said_at IS NOT NULL) AND `+where+`
 		ORDER BY x.id DESC LIMIT `+strconv.Itoa(maxPagina), append([]any{chat, dueno}, args...)...)
@@ -801,7 +805,7 @@ func (s store) mensajes(ctx context.Context, chat int64, dueno, where string, ar
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (m mensajeGuardado, err error) {
 		var sealed []byte
-		if err := r.Scan(&m.ID, &m.Role, &sealed, &m.Cuando, &m.Guardado, &m.Turno, &m.Via, &m.Estado, &m.Codigo, &m.Repite); err != nil {
+		if err := r.Scan(&m.ID, &m.Role, &sealed, &m.Cuando, &m.Guardado, &m.Turno, &m.Via, &m.Estado, &m.Codigo, &m.Repite, &m.Cliente); err != nil {
 			return m, err
 		}
 		m.Texto, err = s.box.OpenString(sealTurn, sealed)
@@ -828,11 +832,15 @@ func (a *agent) vistaMensaje(ctx context.Context, c config, p *pseudonyms, m men
 	v := &vistaMensaje{ID: m.ID, Turno: m.Turno, De: "persona", Via: m.Via, Cuando: m.Cuando.In(madrid)}
 	texto := m.Texto
 	if m.Role == "user" {
+		v.Cliente = m.Cliente
 		if v.Etiqueta, texto = separaEtiqueta(texto); v.Etiqueta == buttonLabel { // eso es para el modelo
 			v.Etiqueta, v.Texto = "", sinFormato(p.revealAnswer(ctx, texto)) // y lo que pone lo escribió él
 			return v
 		}
-		v.Etiqueta = textx.Line(p.reveal(ctx, strings.Trim(v.Etiqueta, "[]")), maxTexto)
+		v.Etiqueta = mayuscula(textx.Line(p.reveal(ctx, strings.Trim(v.Etiqueta, "[]")), maxTexto))
+		if v.Etiqueta != "" && texto == miraEsto { // eso no lo ha escrito la persona
+			return v
+		}
 		v.Texto = sinFormato(p.reveal(ctx, texto))
 		return v
 	}

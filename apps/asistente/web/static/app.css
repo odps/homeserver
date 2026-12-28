@@ -44,12 +44,26 @@ body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, q
 .ejemplos { margin: .8rem 0 0; padding-left: 1.15rem; }
 
 .pide-abajo { position: sticky; bottom: var(--tabbar); margin-inline: calc(-1 * var(--gutter)); padding: .5rem var(--gutter) max(.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule-soft); background: var(--paper); }
-.fin-hilo { scroll-margin-bottom: 9rem; } /* sin JavaScript se vuelve aquí, y la barra tapa eso */
+.fin-hilo { scroll-margin-bottom: 12rem; } /* sin JavaScript se vuelve aquí, y la barra tapa eso */
 html:has(> .con-chat) { scroll-behavior: auto; } /* si no, recorre la conversación entera en cada recarga */
 .escribe { display: flex; align-items: flex-end; gap: .5rem; margin: 0; }
 .escribe textarea { flex: 1; min-height: var(--tap); max-height: 40vh; resize: none; border-radius: 1.35rem; padding: .7rem 1rem; background: var(--card); }
-.enviar { flex: none; width: var(--tap); padding: 0; border-radius: 50%; }
-.enviar svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.redondo { flex: none; width: var(--tap); padding: 0; border-radius: 50%; }
+.redondo svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.enviar.voz .flecha, .enviar:not(.voz) .micro { display: none; }
+.adjuntar { position: relative; flex: none; }
+.adjuntar .cuenta-menu { inset: auto auto calc(100% + .35rem) 0; min-width: 11rem; }
+.ficha { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; margin-bottom: .5rem; padding: .3rem .4rem .3rem .95rem; border: 1px solid var(--rule); border-radius: var(--r); background: var(--card); }
+.ficha p { flex: 1 1 9rem; display: flex; flex-wrap: wrap; gap: 0 .6rem; min-width: 0; margin: 0; font-size: var(--t-small); }
+.ficha strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ficha #ficha-dato { color: var(--ink-2); }
+.grabando { padding-block: .4rem; border-color: var(--danger); }
+.grabando p { flex-basis: 7rem; align-items: baseline; font-size: var(--t-body); font-weight: 600; }
+.grabando:not(.parada) p::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--danger); animation: late 1.6s infinite; }
+@keyframes late { 50% { opacity: .35; } }
+.contestando { margin: 0; color: var(--ink-2); font-size: var(--t-small); }
+/* Sin JavaScript la página se recarga hasta que contesta, y eso borraría lo que se escriba. */
+@media (scripting: none) { [data-en-marcha] :is(.escribe, .suelto) { display: none; } }
 .estado { margin: 0; color: var(--ink-2); font-size: var(--t-small); }
 .estado:not(:empty) { margin-bottom: .4rem; }
 .pide-abajo .help { margin: .35rem .3rem 0; font-size: .75rem; }
