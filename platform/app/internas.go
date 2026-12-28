@@ -21,7 +21,9 @@ var internalCalls = []struct {
 	path     string
 }{
 	{[]string{"agenda", "noticias"}, []string{"asistente"}, "/interno/resumir"},
-	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "leer", "series"}, "/interno/hoy"},
+	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "leer", "noticias", "series"}, "/interno/hoy"},
+	{[]string{"noticias"}, []string{"leer"}, "/interno/guardar"},
+	{[]string{"noticias"}, []string{"leer"}, "/interno/guardados"},
 	{[]string{"entreno"}, []string{"agenda"}, "/interno/entreno/rutinas"},
 	{[]string{"papeles"}, []string{"agenda"}, "/interno/papeles/vencimientos"},
 	// El botón que confirma lo que ha pedido el asistente (platform/ops).

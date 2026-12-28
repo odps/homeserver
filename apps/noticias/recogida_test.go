@@ -658,7 +658,10 @@ func TestNightStart(t *testing.T) {
 	// Arrancar de noche (un despliegue, un reinicio) no lee nada si ya hay algo.
 	h, sim := newSimulation(t, time.Date(2026, 3, 10, 2, 0, 0, 0, madrid))
 	ctx := context.Background()
-	h.svc.scheduled(ctx) // la de una instalación nueva: aún sin noticias
+	// La de una instalación nueva: aún sin noticias. Con un 404 no se volvería hoy.
+	sim.handle("/a", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+	h.svc.scheduled(ctx)
+	clear(sim.full)
 	sim.handle("/a", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, rss("Medio A", entryAt("De ahora", "https://a.es/1", "", sim.now())))
 	})

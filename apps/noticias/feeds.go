@@ -121,12 +121,16 @@ const (
 	// busyRetry: tras un 429 que no dice cuánto. Algo menos que lo que hay entre
 	// recogidas: la siguiente lo vuelve a intentar.
 	busyRetry = 25 * time.Minute
+	// goneRetry: tras un 404 o un 410. No se arreglan solos en media hora, pero algún
+	// día sí: Reddit da un 404 también en foros que existen.
+	goneRetry = 24 * time.Hour
 )
 
 // reading es lo que contesta el servidor de un feed.
 type reading struct {
 	parsedFeed
 	Unchanged      bool // no ha cambiado desde la lectura de ETag y Modified
+	Gone           int  // 404 o 410: no está
 	ETag, Modified string
 	// Wait es lo que hay que esperar para volver, vaya bien (Cache-Control) o
 	// mal (Retry-After).
@@ -163,6 +167,8 @@ func (f *fetcher) fetchIfChanged(ctx context.Context, feedURL, etag, modified st
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusNotModified && etag+modified != "":
 		return reading{Unchanged: true, Wait: freshFor(resp.Header)}, nil
+	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:
+		return reading{Gone: resp.StatusCode, Wait: goneRetry}, app.Bad(fmt.Sprintf("respondió con un error (%d)", resp.StatusCode))
 	default:
 		return reading{Wait: retryAfter(resp, now)}, app.Bad(fmt.Sprintf("respondió con un error (%d)", resp.StatusCode))
 	}

@@ -61,12 +61,12 @@ type settingsView struct {
 }
 
 type settingsIn struct {
-	ResumenManana   *bool           `json:"resumen_manana,omitempty" jsonschema:"resumen de la mañana por Telegram"`
+	ResumenManana   *bool           `json:"resumen_manana,omitempty" jsonschema:"aviso «Buenos días» con el resumen del día"`
 	ResumenHora     *string         `json:"resumen_hora,omitempty" jsonschema:"HH:MM"`
 	ResumenConIA    *bool           `json:"resumen_con_ia,omitempty" jsonschema:"incluir lo importante del correo resumido por la IA"`
 	ResumenCartera  *bool           `json:"resumen_con_cartera,omitempty" jsonschema:"incluir el precio de los activos que sigue en la app Cartera"`
-	ResumenApps     map[string]bool `json:"resumen_secciones_apps,omitempty" jsonschema:"secciones de otras apps en el resumen (habitos, gastos, casa, coche, series, leer): true para ponerla, false para quitarla; solo las que cambian"`
-	Avisos          *bool           `json:"avisos,omitempty" jsonschema:"avisos de eventos y tareas por Telegram"`
+	ResumenApps     map[string]bool `json:"resumen_secciones_apps,omitempty" jsonschema:"secciones de otras apps en el resumen (habitos, gastos, casa, coche, series, leer; noticias son los titulares del día): true para ponerla, false para quitarla; solo las que cambian"`
+	Avisos          *bool           `json:"avisos,omitempty" jsonschema:"avisos de eventos y tareas"`
 	AvisoPorDefecto *int            `json:"aviso_por_defecto_min,omitempty" jsonschema:"minutos de antelación al crear un evento; 0 sin aviso"`
 	Casa            *string         `json:"casa,omitempty" jsonschema:"dirección de casa, origen de las rutas; vacío para quitarla"`
 	CiudadTiempo    *string         `json:"ciudad_tiempo,omitempty" jsonschema:"ciudad del tiempo en el resumen de la mañana; vacío: la de la dirección de casa"`

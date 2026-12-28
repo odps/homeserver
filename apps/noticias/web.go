@@ -3,6 +3,7 @@ package noticias
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -20,8 +21,9 @@ import (
 	"homeserver/platform/ui"
 )
 
-// Páginas servidas desde el servidor, sin JavaScript: el digest de hoy, los
-// días anteriores y los ajustes (intereses, feeds propios y medios).
+// Páginas servidas desde el servidor: el digest de hoy, los días anteriores y los
+// ajustes (intereses, feeds propios y medios). Las del digest cargan noticias.js, para
+// marcar y guardar sin recargar; sin él, todo va con sus formularios.
 
 //go:embed web
 var webFS embed.FS
@@ -38,6 +40,41 @@ type pageData struct {
 	Themes  []presetView // categorías
 	Social  []presetView // redes y tendencias
 	Reddit  string
+	Subs    []subView
+	Read    map[string]bool // enlaces del digest ya leídos
+	Saved   map[string]bool // y los que están en Leer después
+	Save    bool            // se puede guardar en Leer después
+	Failed  saveFailure     // lo que no se ha podido guardar
+}
+
+// Item es una noticia con lo que necesita su plantilla. sec y n dicen dónde está.
+func (d *pageData) Item(sec, n int, it digestItem) itemView {
+	return itemView{it, itemID(sec, n), d.Read[it.Link], d.Saved[it.Link], d}
+}
+
+type itemView struct {
+	digestItem
+	ID          string
+	Read, Saved bool
+	Page        *pageData
+}
+
+// saveFailure es la noticia que no se ha podido guardar, y por qué.
+type saveFailure struct {
+	ID, Title string
+	Err       error
+}
+
+// itemID es el ancla de una noticia, para volver a ella.
+func itemID(sec, n int) string { return fmt.Sprintf("n%d-%d", sec, n) }
+
+// Total son las noticias del digest.
+func (d *pageData) Total() int { return len(d.Digest.links()) }
+
+// subView es un subforo en Ajustes.
+type subView struct {
+	Name  string
+	State feedState
 }
 
 type generalView struct {
@@ -95,11 +132,13 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
 		},
 		Flashes: map[string]string{
-			"ajustes": "Ajustes guardados.",
-			"tema":    "Interés guardado.",
-			"feed":    "Feed añadido.",
-			"borrado": "Borrado.",
-			"rehecho": "Digest de hoy preparado de nuevo con lo último.",
+			"ajustes":  "Ajustes guardados.",
+			"tema":     "Interés guardado.",
+			"feed":     "Feed añadido.",
+			"borrado":  "Borrado.",
+			"rehecho":  "Digest de hoy preparado de nuevo con lo último.",
+			"guardada": "Guardada en Leer después.",
+			"ya":       "Ya la tenías en Leer después.",
 		},
 		ShellOnly: true,
 	})
@@ -117,7 +156,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.Post("/temas/{id}/feeds", w.known(w.addFeed))
 	w.Post("/feeds/{id}/borrar", w.known(w.deleteFeed))
 	w.Post("/rehacer", w.known(w.rebuild))
-	w.Get("/api/digest/texto", w.known(w.digestText))
+	w.Post("/leida", w.known(w.markRead))
+	w.Post("/guardar", w.known(w.save))
+	w.HandleFunc("POST /interno/hoy", w.internalToday)
 	return w, nil
 }
 
@@ -144,6 +185,23 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) er
 		w.svc.log.Error("digest de hoy", "err", app.Cause(err))
 		data.Error = errPartial
 	}
+	return w.renderDigest(rw, r, who, data)
+}
+
+// renderDigest pinta un digest con lo leído y lo guardado. Si no se puede saber lo
+// guardado, la página sale igual.
+func (w *web) renderDigest(rw http.ResponseWriter, r *http.Request, who app.Identity, data pageData) error {
+	data.Script = "noticias.js"
+	var err error
+	if data.Read, err = w.svc.store.readLinks(r.Context(), who.User, data.Digest); err != nil {
+		return err
+	}
+	if links := data.Digest.links(); w.svc.leer != nil && len(links) > 0 {
+		data.Save = true
+		if data.Saved, err = w.svc.leer.saved(r.Context(), who.User, links); err != nil {
+			w.svc.log.Warn("lo guardado en Leer", "err", app.Cause(err))
+		}
+	}
 	return w.Render(rw, r, "digest.html", &data)
 }
 
@@ -160,7 +218,115 @@ func (w *web) day(rw http.ResponseWriter, r *http.Request, who app.Identity) err
 	} else if err != nil {
 		return err
 	}
-	return w.Render(rw, r, "digest.html", &pageData{Page: ui.Page{Tab: "dias"}, Digest: d})
+	return w.renderDigest(rw, r, who, pageData{Page: ui.Page{Tab: "dias"}, Digest: d})
+}
+
+// scripted dice si lo pide noticias.js, que no quiere una página.
+func scripted(r *http.Request) bool { return r.Header.Get("Accept") == "application/json" }
+
+// isToday dice si un digest es el que se ve en la portada.
+func isToday(d digest) bool { return d.Day == time.Now().In(madrid).Format(time.DateOnly) }
+
+// backToItem vuelve a la página del digest, en esa noticia.
+func backToItem(rw http.ResponseWriter, r *http.Request, d digest, sec, n int, ok string) error {
+	page := "/dia/" + d.Day
+	if isToday(d) {
+		page = "/"
+	}
+	return httpx.Back(rw, r, page+"#"+itemID(sec, n), ok)
+}
+
+// formItem es la noticia de un formulario: su día y su enlace tienen que ser de un digest
+// de esa persona.
+func (w *web) formItem(r *http.Request, who app.Identity) (d digest, sec, n int, err error) {
+	d, sec, n, err = w.svc.store.digestLink(r.Context(), who.User, r.PostForm.Get("dia"), r.PostForm.Get("enlace"))
+	if errors.Is(err, errNotFound) {
+		err = app.ErrNotFound
+	}
+	return d, sec, n, err
+}
+
+func (w *web) markRead(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	d, sec, n, err := w.formItem(r, who)
+	if err != nil {
+		return err
+	}
+	if err := w.svc.store.setRead(r.Context(), who.User, d.group(d.Sections[sec].Items[n].Link), r.PostForm.Get("leida") == "1", time.Now()); err != nil {
+		return err
+	}
+	if scripted(r) {
+		rw.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	return backToItem(rw, r, d, sec, n, "")
+}
+
+// save manda una noticia a Leer después, con el título que tiene en el digest.
+func (w *web) save(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	d, sec, n, err := w.formItem(r, who)
+	if err != nil {
+		return err
+	}
+	it := d.Sections[sec].Items[n]
+	if it.Link != r.PostForm.Get("enlace") {
+		return app.ErrNotFound // ahora la historia sale por otro medio: se guardaría algo distinto
+	}
+	already, problem := false, error(errLeerDown)
+	if w.svc.leer != nil {
+		already, problem = w.svc.leer.save(r.Context(), who.User, it)
+	}
+	status := http.StatusUnprocessableEntity
+	if problem != nil && !app.IsBad(problem) {
+		w.svc.log.Warn("guardar en Leer", "err", app.Cause(problem))
+		problem = errLeerDown
+	}
+	if problem == errLeerDown {
+		status = http.StatusServiceUnavailable
+	}
+	state := "guardada"
+	if already {
+		state = "ya"
+	}
+	switch {
+	case scripted(r) && problem != nil:
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(status)
+		return json.NewEncoder(rw).Encode(map[string]string{"error": problem.Error()})
+	case scripted(r):
+		return httpx.JSON(rw, map[string]string{"estado": state})
+	case problem != nil:
+		today := isToday(d)
+		tab := "dias"
+		if today {
+			tab = "hoy"
+		}
+		return w.renderDigest(rw, r, who, pageData{Page: ui.Page{Tab: tab, Status: status}, Digest: d, Today: today,
+			Failed: saveFailure{itemID(sec, n), it.Title, problem}})
+	}
+	return backToItem(rw, r, d, sec, n, state)
+}
+
+// internalToday es POST /interno/hoy, solo para la Agenda: los titulares del «Buenos
+// días». El usuario va en el cuerpo, no en la URL.
+func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
+	if !app.Internal(r) {
+		http.Error(rw, "solo para las apps del servidor", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		User string `json:"usuario"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil || in.User == "" {
+		http.Error(rw, "petición no válida", http.StatusBadRequest)
+		return
+	}
+	lines, err := w.svc.todayLines(r.Context(), in.User, time.Now())
+	if err != nil {
+		w.svc.log.Warn("titulares de hoy", "err", app.Cause(err))
+		http.Error(rw, "error", http.StatusInternalServerError)
+		return
+	}
+	httpx.JSON(rw, map[string]any{"lineas": lines})
 }
 
 func (w *web) daysPage(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
@@ -179,7 +345,11 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 	ctx := r.Context()
 	p, err1 := w.svc.store.prefs(ctx, who.User)
 	topics, err2 := w.svc.store.topics(ctx, who.User)
-	states, err3 := w.svc.store.feedStates(ctx, knownFeeds(topics))
+	feeds := knownFeeds(topics)
+	for _, sub := range p.Reddit {
+		feeds = append(feeds, redditFeedURL(sub))
+	}
+	states, err3 := w.svc.store.feedStates(ctx, feeds)
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return err
 	}
@@ -197,6 +367,7 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 	}
 	for _, r := range p.Reddit {
 		data.Reddit += "r/" + r + " "
+		data.Subs = append(data.Subs, subView{Name: "r/" + r, State: states[redditFeedURL(r)]})
 	}
 	data.Reddit = strings.TrimSpace(data.Reddit)
 	if problem != nil {
@@ -293,19 +464,4 @@ func (w *web) rebuild(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		return err
 	}
 	return httpx.Back(rw, r, "/", "rehecho")
-}
-
-// digestText es el digest de hoy en texto (para los avisos de Telegram).
-func (w *web) digestText(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	per, _ := strconv.Atoi(r.URL.Query().Get("por_seccion"))
-	if per <= 0 || per > 20 {
-		per = 5
-	}
-	d, err := w.svc.today(r.Context(), who.User, time.Now())
-	if err != nil {
-		return err
-	}
-	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, err = io.WriteString(rw, plainDigest(d, per))
-	return err
 }

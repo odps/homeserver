@@ -39,6 +39,7 @@ type service struct {
 	fetch       *fetcher
 	log         *slog.Logger
 	summarizer  func(ctx context.Context, prompt string) (string, error) // nil: sin resumen
+	leer        *leerClient                                              // nil: sin «Guardar» (tests)
 	redditPause time.Duration                                            // entre subforos
 	mu          sync.Mutex                                               // una recogida a la vez
 	once        func(name string, fn func(context.Context))              // Env.Once
@@ -168,7 +169,7 @@ func (s *service) collectOne(ctx context.Context, u string, w which) bool {
 	}
 	now = s.now()
 	d := st.feedData
-	d.Title, d.Error, d.Next = f.Title, "", time.Time{}
+	d.Title, d.Error, d.Gone, d.Next = f.Title, "", f.Gone, time.Time{}
 	if f.Wait > 0 {
 		d.Next = now.Add(f.Wait)
 	}

@@ -151,6 +151,8 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /tamano", w.User(w.sizePost))
 	w.HandleFunc("POST /api/avisos", w.User(w.notices))
 	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	w.HandleFunc("POST /interno/guardar", w.internalSave)
+	w.HandleFunc("POST /interno/guardados", w.internalSaved)
 	return w, nil
 }
 
@@ -275,6 +277,9 @@ func (w *web) listData(r *http.Request, who app.Identity, list, query, tag strin
 func (w *web) listPage(list string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		d, err := w.listData(r, who, list, "", "")
+		if err == nil {
+			err = w.svc.store.enter(r.Context(), who.User)
+		}
 		if err != nil {
 			w.Fail(rw, r, "lista", err)
 			return
@@ -615,4 +620,70 @@ func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
 	}
 	rw.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(rw).Encode(map[string]any{"lineas": lines})
+}
+
+// maxSavedURLs son los enlaces por los que se puede preguntar de una vez.
+const maxSavedURLs = 300
+
+// internalIn lee lo que manda otra app del servidor. Si no puede, ya ha respondido.
+func internalIn(rw http.ResponseWriter, r *http.Request, limit int64, user *string, in any) bool {
+	if !app.Internal(r) {
+		http.Error(rw, "solo para las apps del servidor", http.StatusForbidden)
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, limit)).Decode(in); err != nil || *user == "" {
+		http.Error(rw, "petición no válida", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+// internalSave es POST /interno/guardar, solo para Noticias: guarda un enlace sin esperar
+// a descargarlo. Un {error} se le puede enseñar a la persona.
+func (w *web) internalSave(rw http.ResponseWriter, r *http.Request) {
+	var in struct {
+		User  string `json:"usuario"`
+		URL   string `json:"url"`
+		Title string `json:"titulo"`
+	}
+	if !internalIn(rw, r, maxForm, &in.User, &in) {
+		return
+	}
+	existed, err := w.svc.saveLater(r.Context(), in.User, in.URL, in.Title, "noticias")
+	switch {
+	case app.IsBad(err):
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(rw).Encode(map[string]string{"error": err.Error()})
+	case err != nil:
+		w.svc.log.Error("guardar desde otra app", "err", app.Cause(err))
+		http.Error(rw, "error", http.StatusInternalServerError)
+	case existed:
+		httpx.JSON(rw, map[string]string{"estado": "ya"})
+	default:
+		httpx.JSON(rw, map[string]string{"estado": "guardada"})
+	}
+}
+
+// internalSaved es POST /interno/guardados, solo para Noticias: cuáles de esos enlaces
+// están ya entre los pendientes. Los archivados no: guardarlos otra vez los devuelve.
+func (w *web) internalSaved(rw http.ResponseWriter, r *http.Request) {
+	var in struct {
+		User string   `json:"usuario"`
+		URLs []string `json:"urls"`
+	}
+	if !internalIn(rw, r, 1<<20, &in.User, &in) {
+		return
+	}
+	if len(in.URLs) > maxSavedURLs {
+		http.Error(rw, "demasiados enlaces", http.StatusBadRequest)
+		return
+	}
+	list, err := w.svc.pending(r.Context(), in.User, in.URLs)
+	if err != nil {
+		w.svc.log.Error("enlaces guardados", "err", app.Cause(err))
+		http.Error(rw, "error", http.StatusInternalServerError)
+		return
+	}
+	httpx.JSON(rw, map[string]any{"guardados": list})
 }

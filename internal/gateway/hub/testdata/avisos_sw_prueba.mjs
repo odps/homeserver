@@ -32,6 +32,11 @@ assert.deepEqual([r.notas[0].titulo, [...r.notas[0].body].length, r.notas[0].tag
 assert.deepEqual(r.pedidos, [['GET', '/avisos/api/aviso/abc', '']])
 assert.deepEqual(r.mensajes, ['/avisos/:aviso'], 'solo se avisa a la bandeja')
 
+// Con varias líneas, hasta la última que cabe entera.
+r = pon(() => da(200, { titulo: 'Buenos días', cuerpo: ('a'.repeat(59) + '\n').repeat(5) }))
+await r.push(uno)
+assert.equal(r.notas[0].body, ('a'.repeat(59) + '\n').repeat(3).trimEnd() + '…')
+
 // Pase lo que pase sale una, y sin nada de más.
 const NUEVO = 'Tienes un aviso nuevo.', ENTRA = 'Tienes un aviso. Entra para verlo.'
 for (const [contesta, datos, dice] of [

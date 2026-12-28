@@ -157,7 +157,7 @@ func (g *gateway) verAvisos(w http.ResponseWriter, r *http.Request) {
 	g.pinta(w, r, http.StatusOK, kitHub(), "avisos", d)
 }
 
-// Un aviso puede ser tan largo como un resumen de noticias: de esos se ve el principio, y
+// Un aviso puede ser tan largo como el resumen de la mañana: de esos se ve el principio, y
 // lo demás al pedirlo.
 const (
 	letrasCorto = 200
@@ -172,7 +172,9 @@ func recorta(cuerpo string) (corto, entero string) {
 	}
 	if r := []rune(corto); len(r) > letrasCorto {
 		corto = string(r[:letrasCorto])
-		if i := strings.LastIndexAny(corto, " \n"); i > 0 { // sin partir una palabra
+		if i := strings.LastIndexByte(corto, '\n'); i > len(corto)/2 { // con la última línea entera
+			corto = corto[:i]
+		} else if i := strings.LastIndexAny(corto, " \n"); i > 0 { // o sin partir una palabra
 			corto = corto[:i]
 		}
 	}

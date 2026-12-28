@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"homeserver/platform/hora"
 	"homeserver/platform/textx"
@@ -133,8 +134,16 @@ func (s store) buildDigest(ctx context.Context, user string, now time.Time) (dig
 	if err != nil {
 		return digest{}, err
 	}
-	d := digest{Day: now.In(madrid).Format(time.DateOnly), Created: now}
+	d := digest{Day: now.In(madrid).Format(time.DateOnly), Created: now, groups: map[string][]string{}}
 	used := map[string]bool{} // enlaces ya en el digest
+	// Lo leído antes de hoy no vuelve; lo de hoy se queda, también al rehacer el digest.
+	read, err := s.readBefore(ctx, user, startOfDay(now))
+	if err != nil {
+		return digest{}, err
+	}
+	wasRead := func(it item) bool { return len(read) > 0 && read[readToken(s.box, it.Link)] }
+	yesterday := startOfDay(now).AddDate(0, 0, -1)
+	skipped := false // ha quedado algo fuera por leído
 
 	// section junta las noticias de unos feeds. Por cobertura: agrupa y van
 	// antes las que cuentan más medios. Por orden de la red (byRank): tal
@@ -143,17 +152,23 @@ func (s store) buildDigest(ctx context.Context, user string, now time.Time) (dig
 		if len(urls) == 0 || limit <= 0 {
 			return nil
 		}
-		items, err := s.itemsSince(ctx, urls, now.Add(-since))
+		// Lo leído se agrupa aunque ya sea viejo, desde lo que pudo salir ayer: si no, su
+		// historia volvería por otro medio que la contó más tarde.
+		items, err := s.itemsSince(ctx, urls, yesterday.Add(-since))
 		if err != nil {
 			return err
 		}
+		from := now.Add(-since)
+		items = slices.DeleteFunc(items, func(it item) bool { return it.Published.Before(from) && !wasRead(it) })
 		sec := digestSection{Title: title, Kind: kind}
 		if kind == "red" {
 			for _, it := range items { // ya vienen por «fecha» = posición, de más a menos
 				if len(sec.Items) >= limit {
 					break
 				}
-				if !used[it.Link] {
+				if wasRead(it) {
+					skipped = true
+				} else if !used[it.Link] {
 					sec.Items = append(sec.Items, digestItem{Title: it.Title, Link: it.Link, Source: it.Source, Summary: it.Summary, Time: it.Published})
 					used[it.Link] = true
 				}
@@ -165,9 +180,17 @@ func (s store) buildDigest(ctx context.Context, user string, now time.Time) (dig
 				if len(sec.Items) >= limit {
 					break
 				}
-				if it := toDigestItem(c); !used[it.Link] {
+				// Basta con haber leído la historia en uno de los medios que la cuentan.
+				if slices.ContainsFunc(c.items, wasRead) {
+					skipped = true
+				} else if it := toDigestItem(c); !used[it.Link] {
 					sec.Items = append(sec.Items, it)
 					used[it.Link] = true
+					if len(c.items) > 1 {
+						for _, x := range c.items {
+							d.groups[it.Link] = append(d.groups[it.Link], x.Link)
+						}
+					}
 				}
 			}
 		}
@@ -223,15 +246,16 @@ func (s store) buildDigest(ctx context.Context, user string, now time.Time) (dig
 	for _, r := range p.Reddit {
 		errs = append(errs, section("r/"+r, "red", []string{redditFeedURL(r)}, 6*time.Hour, p.TopicCount))
 	}
+	d.AllRead = skipped && len(d.Sections) == 0
 	return d, errors.Join(errs...)
 }
 
-// Bloques del resumen del día: la marca que se le pide al modelo, el título
-// que se enseña y su icono en Telegram.
-var summaryParts = []struct{ mark, title, icon string }{
-	{"ESPAÑA", "España", "🗞"},
-	{"MUNDO", "En el mundo", "🌍"},
-	{"INTERESES", "Tus intereses", "⭐"},
+// Bloques del resumen del día: la marca que se le pide al modelo y el título
+// que se enseña.
+var summaryParts = []struct{ mark, title string }{
+	{"ESPAÑA", "España"},
+	{"MUNDO", "En el mundo"},
+	{"INTERESES", "Tus intereses"},
 }
 
 // summaryPrompt es lo que se le pasa al modelo para el resumen del día: las
@@ -329,62 +353,45 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// sectionIcon distingue en Telegram de qué es cada sección.
-func sectionIcon(kind string) string {
-	switch kind {
-	case "espana":
-		return "🗞"
-	case "mundo":
-		return "🌍"
-	case "interes", "tema":
-		return "⭐"
-	case "red":
-		return "💬"
+// Para el «Buenos días» de Agenda: cuántos titulares de cada sección, y lo que puede
+// ocupar cada uno.
+const (
+	todaySpain, todayWorld = 5, 2
+	maxTodayLine           = 160
+)
+
+// todayLines son los titulares del «Buenos días» de Agenda, sin enlaces. A quien nunca ha
+// entrado en Noticias, nada, y no se le da de alta.
+func (s *service) todayLines(ctx context.Context, user string, now time.Time) ([]string, error) {
+	lines := []string{}
+	if ok, err := s.store.known(ctx, user); err != nil || !ok {
+		return lines, err
 	}
-	return "▪"
+	d, err := s.store.ownDigest(ctx, user, now)
+	for _, sec := range d.Sections {
+		limit := map[string]int{"espana": todaySpain, "mundo": todayWorld}[sec.Kind]
+		for _, it := range sec.Items[:min(limit, len(sec.Items))] {
+			lines = append(lines, todayLine(it))
+		}
+	}
+	if len(lines) > 0 {
+		err = nil // lo que se ha podido componer
+	}
+	return lines, err
 }
 
-// plainDigest es el digest en texto para Telegram o el asistente: primero
-// el resumen por bloques y, tras una raya, los titulares de cada sección,
-// cada cosa con su título y separada por una línea en blanco.
-func plainDigest(d digest, perSection int) string {
-	var b strings.Builder
-	if d.Summary != "" {
-		b.WriteString(d.Summary + "\n\n")
+// todayLine es «Titular (Medio y 3 más)». Si no cabe, se recorta el titular.
+func todayLine(it digestItem) string {
+	src := " (" + textx.Line(it.Source, 40)
+	if n := len(it.Others); n > 0 {
+		src += fmt.Sprintf(" y %d más", n)
 	}
-	for _, blk := range d.Blocks {
-		if blk.Title != "" {
-			icon := ""
-			for _, part := range summaryParts {
-				if part.title == blk.Title {
-					icon = part.icon + " "
-				}
-			}
-			b.WriteString(icon + strings.ToUpper(blk.Title) + "\n")
-		}
-		for _, l := range blk.Lines {
-			b.WriteString("• " + l + "\n")
-		}
-		b.WriteString("\n")
+	src += ")"
+	title, room := textx.Line(it.Title, 1000), maxTodayLine-utf8.RuneCountInString(src)
+	if utf8.RuneCountInString(title) > room {
+		title = textx.Line(title, room-1) + "…"
 	}
-	if (d.Summary != "" || len(d.Blocks) > 0) && len(d.Sections) > 0 {
-		b.WriteString("━━━━━━━━━━\nTITULARES\n\n")
-	}
-	for _, sec := range d.Sections {
-		b.WriteString(sectionIcon(sec.Kind) + " " + sec.Title + "\n")
-		for i, it := range sec.Items {
-			if i == perSection {
-				break
-			}
-			src := it.Source
-			if n := len(it.Others); n > 0 {
-				src += fmt.Sprintf(" y %d más", n)
-			}
-			fmt.Fprintf(&b, "• %s (%s)\n  %s\n", it.Title, src, it.Link)
-		}
-		b.WriteString("\n")
-	}
-	return strings.TrimSpace(b.String())
+	return title + src
 }
 
 var madrid = hora.Madrid

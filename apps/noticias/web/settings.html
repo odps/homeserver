@@ -30,6 +30,9 @@
   </div>
   <label class="field">Subforos de Reddit <span class="help">Lo más votado del día en cada uno. Separados por espacios, hasta 10.</span>
     <input name="reddit" value="{{.Reddit}}" placeholder="r/worldnews r/golang" autocomplete="off" spellcheck="false"></label>
+  {{with .Subs}}<ul class="subs">
+    {{range .}}<li class="meta">{{if .State.Gone}}<em class="warn">{{.Name}}: Reddit no deja leerlo ({{.State.Gone}}). Se prueba una vez al día.</em>{{else if .State.Error}}<em class="warn">{{.Name}}: {{.State.Error}}.</em>{{else}}<span>{{.Name}}: {{with .State.OKAt}}leído {{ago .}}{{else}}aún sin leer{{end}}.</span>{{end}}</li>
+    {{end}}</ul>{{end}}
   <div class="actions"><button class="btn primary">Guardar secciones</button></div>
 </form>
 
@@ -47,7 +50,7 @@
       </form>
       {{with .Feeds}}<ul class="feeds">
         {{range .}}{{$st := index $.Feeds .URL}}
-        <li><div><strong>{{with $st.Title}}{{.}}{{else}}Feed{{end}}</strong><span class="meta">{{.URL}}{{with $st.Error}} · <em class="warn">falla: {{.}}</em>{{end}}</span></div>
+        <li><div><strong>{{with $st.Title}}{{.}}{{else}}Feed{{end}}</strong><span class="meta">{{.URL}}{{with $st.Error}} · <em class="warn">falla: {{.}}{{if $st.Gone}}. Se prueba una vez al día{{end}}</em>{{end}}</span></div>
           <form method="post" action="{{$.Base}}/feeds/{{.ID}}/borrar" class="inline"><button class="link">Quitar</button></form></li>
         {{end}}
       </ul>{{end}}
@@ -85,7 +88,7 @@
 
 <form id="digest" method="post" action="{{.Base}}/ajustes" class="panel">
   <input type="hidden" name="part" value="digest">
-  <header class="panel-head"><h2>Hora y cantidad</h2><p>Para recibir los titulares por Telegram, actívalo en el panel del servidor, sección Avisos.</p></header>
+  <header class="panel-head"><h2>Hora y cantidad</h2><p>Los titulares te llegan en el «Buenos días» de Agenda: se ponen o se quitan en <a href="/agenda/ajustes#resumen">sus ajustes</a>.</p></header>
   <div class="grid4">
     <label class="field">Se prepara a las<input name="digest_at" type="time" value="{{.Prefs.DigestAt}}" required></label>
     <label class="field">Lo más importante<input name="top_count" type="number" min="3" max="30" value="{{.Prefs.TopCount}}"></label>

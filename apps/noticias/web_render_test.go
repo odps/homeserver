@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,8 +46,17 @@ func TestWebRender(t *testing.T) {
 		Social: []presetView{{Key: "hn", Name: "Hacker News", Hint: "Lo más votado"}},
 		General: []generalView{{generalSource: generalSource{Key: "uno", Name: "Diario Uno"}, Enabled: true, State: feedState{OKAt: &ok}},
 			{generalSource: generalSource{Key: "dos", Name: "Daily Example", Group: "mundo"}, State: feedState{Error: "no contesta"}}}}
+	settings.Subs = []subView{{Name: "r/ejemplo", State: feedState{OKAt: &ok}}, {Name: "r/cerrado", State: feedState{Gone: 404, Error: "respondió con un error (404)"}},
+		{Name: "r/ocupado", State: feedState{Error: "respondió con un error (429)"}}, {Name: "r/nuevo"}}
 	saved := settings
 	saved.Flash = "Ajustes guardados."
+
+	marked := full
+	marked.Sections = slices.Clone(full.Sections)
+	marked.Sections[0].Items = slices.Clone(full.Sections[0].Items)
+	marked.Sections[0].Items[0].Link += "/1"
+	marked.Sections[0].Items[1].Link += "/2"
+	links := marked.links()
 
 	cases := []struct {
 		file, tmpl string
@@ -54,11 +64,14 @@ func TestWebRender(t *testing.T) {
 		want       string
 	}{
 		{"hoy", "digest.html", pageData{Page: ui.Page{Tab: "hoy"}, Today: true, Digest: full}, "3 medios"},
+		{"hoy-leidas", "digest.html", pageData{Page: ui.Page{Tab: "hoy"}, Today: true, Digest: marked, Save: true,
+			Read: map[string]bool{links[0]: true, links[1]: true}, Saved: map[string]bool{links[1]: true}}, "2 de 6 leídas"},
 		{"hoy-vacio", "digest.html", pageData{Page: ui.Page{Tab: "hoy"}, Today: true}, "Aún no hay noticias."},
 		{"hoy-error", "digest.html", pageData{Page: ui.Page{Tab: "hoy", Error: app.Bad("No se ha podido preparar.")}, Today: true}, `role="alert"`},
 		{"dia", "digest.html", pageData{Page: ui.Page{Tab: "dias"}, Digest: old}, "como los de antes"},
 		{"dias", "days.html", pageData{Page: ui.Page{Tab: "dias"}, Days: []string{"2026-11-08", "2026-11-07"}}, "/dia/2026-11-08"},
-		{"ajustes", "settings.html", settings, "Blog de ejemplo"},
+		{"ajustes", "settings.html", settings, "r/cerrado: Reddit no deja leerlo (404). Se prueba una vez al día."},
+		{"ajustes-buenos-dias", "settings.html", settings, `«Buenos días» de Agenda: se ponen o se quitan en <a href="/agenda/ajustes#resumen">`},
 		{"ajustes-guardado", "settings.html", saved, `role="status"`},
 	}
 	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}

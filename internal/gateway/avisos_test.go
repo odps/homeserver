@@ -20,6 +20,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"homeserver/platform/webpush"
@@ -114,7 +115,11 @@ func avisosDeLuis(t *testing.T) *conAvisos {
 		defer a.mu.Unlock()
 		out := []appNotice{}
 		for _, s := range a.hay {
-			out = append(out, appNotice{Kind: "recordatorio", Text: s})
+			kind := "recordatorio"
+			if strings.HasPrefix(s, inicioBuenosDias) {
+				kind = "resumen"
+			}
+			out = append(out, appNotice{Kind: kind, Text: s})
 		}
 		a.hay = nil
 		json.NewEncoder(w).Encode(out)
@@ -123,7 +128,7 @@ func avisosDeLuis(t *testing.T) *conAvisos {
 	a.g.users.update("luis", func(u *appUser) error { u.Apps = []string{"agenda", "hola"}; return nil })
 	c := defaultAlerts()
 	c.User, c.PublicURL, c.QuietFrom, c.QuietTo = "luis", "https://srv.example", "", ""
-	c.Apps.On, c.News.On = false, false
+	c.Apps.On = false
 	c.Backups.PCDays, c.Backups.Failed = 0, false
 	c.Security.On = false // la auditoría va con la hora de verdad y no con el reloj de aquí
 	if err := a.g.alerts.saveConfig(c); err != nil {
@@ -291,6 +296,62 @@ func TestAvisoEnLosTresSitios(t *testing.T) {
 	}
 }
 
+// El «Buenos días» de un día cargado: entero en la bandeja, que es adonde lleva tocarlo, y
+// en Telegram, lo que cabe, con las líneas enteras y su enlace.
+func TestBuenosDias(t *testing.T) {
+	a := avisosDeLuis(t)
+	n := a.luis()
+	corto := inicioBuenosDias + "Lunes, 2 de noviembre\n\n📅 Hoy\n• 10:00–11:00 · Dentista\n\n📰 Noticias\n• Titular (El País y 3 más)"
+	a.avisa(corto)
+	if got := a.tomaTelegram(); len(got) != 1 || got[0] != corto+"\n\nTu agenda: https://srv.example/agenda/" {
+		t.Fatalf("Telegram: %q", got)
+	}
+	if av := a.deLuis()[0]; av.Titulo != "Buenos días" || av.Enlace != "" || !strings.HasPrefix(av.Cuerpo, "Lunes, 2 de noviembre\n\n📅 Hoy\n") || !strings.HasSuffix(av.Cuerpo, "3 más)") {
+		t.Fatalf("bandeja: %+v", av)
+	}
+
+	largo := inicioBuenosDias + "Martes, 3 de noviembre\n\n✉️ Correo\n" + strings.Repeat("• 🔔 Un correo con su asunto, que ocupa lo suyo\n", 120) +
+		"\n📰 Noticias\n• El último titular (El País)"
+	a.avisa(largo)
+	got := a.tomaTelegram()
+	if len(got) != 1 || len(utf16.Encode([]rune(got[0]))) > 4096 || !strings.HasSuffix(got[0], "lo suyo\n… El resto, en Avisos.\n\nTu agenda: https://srv.example/agenda/") {
+		t.Fatalf("Telegram: %d %q", len(got), got)
+	}
+	if av := a.deLuis()[0]; av.Cuerpo != strings.TrimPrefix(largo, inicioBuenosDias) {
+		t.Fatalf("en la bandeja no está entero: %q", av.Cuerpo)
+	}
+	if s := n.get("/avisos/").texto; !strings.Contains(s, "Buenos días</span>") || !strings.Contains(s, "El último titular (El País)") {
+		t.Fatal("en la página no se puede leer entero")
+	}
+	// Uno desmedido tampoco pasa a la bandeja sin límite.
+	a.avisa(inicioBuenosDias + strings.Repeat("• línea entera\n", 5000))
+	if c := a.deLuis()[0].Cuerpo; len(utf16.Encode([]rune(c))) > maxAviso+2 || !strings.HasSuffix(c, "• línea entera\n…") {
+		t.Fatalf("sin límite o a medias: %d", len(c))
+	}
+}
+
+func TestRecortaAviso(t *testing.T) {
+	for _, x := range []struct {
+		s     string
+		cabe  int
+		corto string
+		si    bool
+	}{
+		{"uno\ndos", 7, "uno\ndos", false},
+		{"uno\ndos\ntres", 7, "uno\ndos", true},
+		{"uno\ndos\ntres", 9, "uno\ndos", true},
+		{"🔔🔔", 4, "🔔🔔", false}, // cada una cuenta dos
+		{"uno dos tres\n🔔🔔", 15, "uno dos tres", true},
+		{"Primero\n• a\n\nTítulo\n• una línea larga", 26, "Primero\n• a", true}, // sin el título suelto
+		{"una sola línea muy larga", 12, "una sola", true},
+		{"T\nuna descripción larguísima en una línea", 25, "T\nuna descripción", true},
+	} {
+		if c, si := recortaAviso(x.s, x.cabe); c != x.corto || si != x.si {
+			t.Errorf("%q a %d: %q %v", x.s, x.cabe, c, si)
+		}
+	}
+}
+
 // Nada de esto toca el chat: la pasarela no le pide ni le manda nada al asistente.
 func TestAvisosFueraDelChat(t *testing.T) {
 	a := avisosDeLuis(t)
@@ -421,7 +482,7 @@ func TestTelegramEncendidoDeSerie(t *testing.T) {
 		off   []string
 	}{{"", nil}, {"&con_telegram=1&telegram_servidor=1", []string{grupoApps}}, {"", []string{grupoApps}},
 		{"&con_telegram=1", []string{grupoApps, grupoServidor}}, {"&con_telegram=1&telegram_apps=1&telegram_servidor=1", nil}} {
-		r := httptest.NewRequest("POST", "/panel/avisos", strings.NewReader("chapters_at=20:00&news_at=07:30&news_per_section=3&network_minutes=3"+
+		r := httptest.NewRequest("POST", "/panel/avisos", strings.NewReader("chapters_at=20:00&network_minutes=3"+
 			"&battery_low=25&battery_high=90&temp_battery=45&temp_cpu=80&apps_minutes=5&disk_gb=2&backups_pc_days=3"+p.extra))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if err := applyAlertsForm(&c, r); err != nil || !slices.Equal(c.TelegramOff, p.off) {
@@ -790,7 +851,11 @@ func TestRecorta(t *testing.T) {
 	if c, e := recorta(largo); e != largo || !strings.HasSuffix(c, "ñandú…") || utf8.RuneCountInString(c) > letrasCorto+1 {
 		t.Errorf("%q", c)
 	}
-	lineas := strings.Repeat("una línea de las noticias\n", 20)
+	largas := strings.Repeat(strings.Repeat("a b ", 15)+"fin\n", 8)
+	if c, _ := recorta(largas); !strings.HasSuffix(c, "fin…") {
+		t.Errorf("a media línea: %q", c)
+	}
+	lineas := strings.Repeat("una línea del resumen\n", 20)
 	if c, e := recorta(lineas); e != lineas || strings.Count(c, "\n") != lineasCorto-1 {
 		t.Errorf("%q", c)
 	}

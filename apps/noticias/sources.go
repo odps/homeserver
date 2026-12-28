@@ -149,8 +149,11 @@ func cleanSubreddit(s string) string {
 	return s
 }
 
-// redditFeedURL es lo más votado del día en un subforo.
-func redditFeedURL(sub string) string { return redditRoot + "/r/" + sub + "/top/.rss?t=day" }
+// redditFeedURL es lo más votado del día en un subforo. En minúsculas, como se recogen
+// (feedURLs): si no, uno escrito «GoLang» no encontraría ni sus noticias ni su estado.
+func redditFeedURL(sub string) string {
+	return redditRoot + "/r/" + strings.ToLower(sub) + "/top/.rss?t=day"
+}
 
 // ranked: feeds en los que manda el orden de la propia red (tendencias,
 // votos), no la fecha ni la cobertura.

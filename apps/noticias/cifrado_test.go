@@ -16,19 +16,24 @@ import (
 	"homeserver/platform/seal"
 )
 
+// migrationsBefore son las de antes de esa: la base de una versión anterior.
+func migrationsBefore(first string) fs.FS {
+	before := fstest.MapFS{}
+	all, _ := fs.Glob(migrations, "migrations/*.sql")
+	for _, p := range all {
+		if b, _ := fs.ReadFile(migrations, p); p < first {
+			before[p] = &fstest.MapFile{Data: b}
+		}
+	}
+	return before
+}
+
 // Lo guardado antes del cifrado (migraciones 001 y 002) se cifra al
 // actualizar y se sigue leyendo.
 func TestSealExistingData(t *testing.T) {
 	ctx := context.Background()
 	schema, pool := dbtest.Schema(t)
-	before := fstest.MapFS{}
-	all, _ := fs.Glob(migrations, "migrations/*.sql")
-	for _, p := range all {
-		if b, _ := fs.ReadFile(migrations, p); p < "migrations/003" {
-			before[p] = &fstest.MapFile{Data: b}
-		}
-	}
-	if err := db.Migrate(ctx, pool, schema, before, "migrations"); err != nil {
+	if err := db.Migrate(ctx, pool, schema, migrationsBefore("migrations/003"), "migrations"); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{

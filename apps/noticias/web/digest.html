@@ -1,5 +1,6 @@
 {{define "digest.html"}}{{template "head" .}}
 {{$d := .Digest}}
+{{with .Failed}}{{if .ID}}<p class="toast error" role="alert">No se ha guardado «<a href="#{{.ID}}">{{.Title}}</a>»: {{.Err}}</p>{{end}}{{end}}
 <section class="hero">
   <p class="eyebrow">{{if .Today}}Buenos días{{with .Name}}, {{.}}{{end}}{{else}}Archivo{{end}}</p>
   <h1 class="date">{{if $d.Day}}{{longDay $d.Day}}{{else}}Hoy{{end}}</h1>
@@ -7,6 +8,8 @@
   <div class="hero-meta">
     <span>Preparado {{ago $d.Created}}</span>
     <span>{{len $d.Sections}} secciones</span>
+    <span id="leidas" data-total="{{.Total}}"{{if not .Read}} hidden{{end}}>{{with .Read}}{{len .}} de {{$.Total}} leídas{{end}}</span>
+    {{if .Save}}<a href="/leer/">Leer después</a>{{end}}
     {{if .Today}}<form class="inline" method="post" action="{{.Base}}/rehacer"><button class="pill">Actualizar</button></form>{{end}}
   </div>
   {{end}}
@@ -43,29 +46,31 @@
   </header>
   {{if eq $s.Kind "red"}}
   <ol class="ranked">
-    {{range $n, $it := $s.Items}}
-    <li>
+    {{range $n, $x := $s.Items}}{{$it := $.Item $i $n $x}}
+    <li id="{{$it.ID}}" class="noticia{{if $it.Read}} leida{{end}}">
       <span class="rank" aria-hidden="true">{{inc $n}}</span>
       <div>
-        <a class="hl" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
+        <a class="hl" id="{{$it.ID}}t" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
         <p class="meta">{{$it.Source}}{{with $it.Summary}} · {{.}}{{end}}</p>
+        {{template "hacer" $it}}
       </div>
     </li>
     {{end}}
   </ol>
   {{else}}
   <div class="stories">
-    {{range $n, $it := $s.Items}}
-    <article class="story{{if eq $n 0}} lead{{end}}">
+    {{range $n, $x := $s.Items}}{{$it := $.Item $i $n $x}}
+    <article id="{{$it.ID}}" class="noticia story{{if eq $n 0}} lead{{end}}{{if $it.Read}} leida{{end}}">
       <span class="num" aria-hidden="true">{{twodigits (inc $n)}}</span>
       <div class="story-body">
-        <a class="hl" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
+        <a class="hl" id="{{$it.ID}}t" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
         {{with $it.Summary}}<p class="dek">{{.}}</p>{{end}}
         <p class="meta">
           <span class="src">{{$it.Source}}</span>
           {{with $it.Others}}<span class="cover" title="También: {{join . ", "}}">{{inc (len .)}} medios</span>{{end}}
           <span>{{ago $it.Time}}</span>
         </p>
+        {{template "hacer" $it}}
       </div>
     </article>
     {{end}}
@@ -74,8 +79,21 @@
 </section>
 {{else}}
 <section class="empty">
+  {{if $d.AllRead}}
+  <p class="big">Ya has leído todo lo que hay.</p>
+  <p>Pulsa «Actualizar» para ver si ha salido algo nuevo.</p>
+  {{else}}
   <p class="big">Aún no hay noticias.</p>
   <p>{{if .Today}}Se están recogiendo los medios; vuelve en un par de minutos. Mientras, elige tus secciones en <a href="{{.Base}}/ajustes">Ajustes</a>.{{else}}Este día no tiene digest.{{end}}</p>
+  {{end}}
 </section>
 {{end}}
 {{template "foot" .}}{{end}}
+
+{{/* Lo que se puede hacer con una noticia. noticias.js cambia los mismos textos. */}}
+{{define "hacer"}}<form class="hacer" method="post" action="{{.Page.Base}}/leida">
+          <input type="hidden" name="dia" value="{{.Page.Digest.Day}}"><input type="hidden" name="enlace" value="{{.Link}}">
+          <button class="hacer-leida" name="leida" value="{{if .Read}}0{{else}}1{{end}}" aria-describedby="{{.ID}}t"{{if .Read}} aria-label="Leída. Marcar como no leída"{{end}}>{{if .Read}}✓ Leída{{else}}Marcar como leída{{end}}</button>
+          {{if .Saved}}<a href="/leer/" aria-describedby="{{.ID}}t">✓ Guardada</a>{{else if .Page.Save}}<button class="hacer-guardar" formaction="{{.Page.Base}}/guardar" aria-describedby="{{.ID}}t">Guardar</button>{{end}}
+          {{if eq .ID .Page.Failed.ID}}<p class="hacer-fallo">{{.Page.Failed.Err}}</p>{{end}}
+        </form>{{end}}

@@ -389,7 +389,7 @@ func (s *service) removeContact(ctx context.Context, owner string, id int64) (co
 
 // ---- Avisos ----
 
-// fireAlarms manda (a la cola de Telegram) los avisos que han llegado a su
+// fireAlarms manda (a la cola de avisos) los avisos que han llegado a su
 // hora y calcula el siguiente de cada evento. Los que se pasaron hace más de
 // media hora (la app estuvo parada) se saltan.
 func (s *service) fireAlarms(ctx context.Context) {
@@ -560,41 +560,10 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 	}
 	section("📅 Hoy", todayLines)
 
-	if s.gym != nil {
-		gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		lines, err := s.gym(gctx, owner)
-		cancel()
-		if err != nil {
-			s.log.Warn("resumen: entreno", "fallo", errKind(err))
-		}
-		section("🏋️ Entreno", bullets(lines))
-	}
-
-	if s.wallet != nil {
-		if p, err := s.store.prefs(ctx, owner); err == nil && !p.NoWallet {
-			wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			lines, err := s.wallet(wctx, owner)
-			cancel()
-			if err != nil {
-				s.log.Warn("resumen: cartera", "fallo", errKind(err))
-			}
-			section("💰 Cartera", bullets(lines))
-		}
-	}
-	if len(s.extras) > 0 {
-		if p, err := s.store.prefs(ctx, owner); err == nil {
-			for _, e := range s.extras {
-				if !p.extraOn(e.Name) {
-					continue
-				}
-				ectx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				lines, err := e.today(ectx, owner)
-				cancel()
-				if err != nil {
-					s.log.Warn("resumen: "+e.Name, "fallo", errKind(err))
-				}
-				section(e.Title, bullets(lines))
-			}
+	apps := s.fromApps(ctx, owner, left)
+	for _, a := range apps {
+		if a.name != newsApp {
+			section(a.title, a.lines)
 		}
 	}
 
@@ -697,6 +666,12 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 		next = append(next, line)
 	}
 	section("🔜 Mañana", next)
+	// Las noticias, al final: un aviso demasiado largo se recorta por ahí.
+	for _, a := range apps {
+		if a.name == newsApp {
+			section(a.title, a.lines)
+		}
+	}
 	return strings.TrimSpace(b.String()), nil
 }
 

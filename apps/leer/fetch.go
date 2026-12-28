@@ -48,6 +48,7 @@ var (
 	errNoText   = &fetchError{"No se ha encontrado el texto del artículo: quizá la página necesita JavaScript o pide suscripción.", true}
 	errNoHTTPS  = &fetchError{"La página no se puede abrir por HTTPS (conexión segura).", true}
 	errTooMany  = &fetchError{"La página redirige demasiadas veces.", true}
+	errGoogle   = &fetchError{"Google News solo deja leerlo en el medio: ábrelo con su enlace.", true}
 	errTimeout  = &fetchError{"La página no responde.", false}
 	errNoAnswer = &fetchError{"No se ha podido conectar con la página.", false}
 )
@@ -184,6 +185,11 @@ func (f *fetcher) get(ctx context.Context, raw string) (*page, error) {
 	}
 	if err := f.target(u); err != nil {
 		return nil, err
+	}
+	// Sus enlaces no llevan al artículo sin JavaScript, y se guardaría su página de avisos
+	// como si lo fuera.
+	if u.Hostname() == "news.google.com" {
+		return nil, errGoogle
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {

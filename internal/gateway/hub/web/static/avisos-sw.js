@@ -36,7 +36,10 @@ const contenido = async (id) => {
 
 const corta = (s) => {
   const letras = [...(s || '')];
-  return letras.length > 200 ? letras.slice(0, 199).join('').trimEnd() + '…' : letras.join('');
+  if (letras.length <= 200) return letras.join('');
+  const trozo = letras.slice(0, 199).join('');
+  const linea = trozo.lastIndexOf('\n');
+  return (linea > 100 ? trozo.slice(0, linea) : trozo).trimEnd() + '…'; // con la última línea entera
 };
 
 self.addEventListener('push', (e) => e.waitUntil((async () => {

@@ -6,6 +6,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+
+	"homeserver/platform/app"
 )
 
 // extra es la sección de otra app del servidor en el resumen de la mañana:
@@ -30,7 +34,12 @@ var extraApps = []struct {
 	{"coche", "🚗 Coche", "Con el mantenimiento del coche", "Solo si hay algo pendiente, si usas la app Coche", 8112},
 	{"series", "📺 Series", "Con los estrenos de tus series", "Los episodios que se estrenan hoy, si usas la app Series y pelis", 8115},
 	{"leer", "📚 Leer después", "Con tus lecturas pendientes", "Cuántos artículos tienes guardados y una sugerencia, si usas Leer después", 8114},
+	{newsApp, "📰 Noticias", "Con los titulares del día", "Lo más importante de hoy, al final del resumen, si usas la app Noticias", 8104},
 }
+
+// newsApp va aparte: cierra el resumen (después de «Mañana») y no sale en «lo que te
+// queda hoy».
+const newsApp = "noticias"
 
 // newExtras prepara las secciones; <APP>_URL cambia la dirección de cada app. signTo es
 // env.SignTo.
@@ -40,6 +49,51 @@ func newExtras(conf func(key, def string) string, signTo func(app string) func(*
 		base := conf(strings.ToUpper(a.name)+"_URL", "http://127.0.0.1:"+strconv.Itoa(a.port))
 		out = append(out, extra{Name: a.name, Title: a.title, Label: a.label, Meta: a.meta, today: appToday(a.name, base, signTo(a.name))})
 	}
+	return out
+}
+
+// appSection son las líneas de otra app, con el título de su sección.
+type appSection struct {
+	name, title string
+	lines       []string
+}
+
+// fromApps pide a la vez las secciones de las otras apps: una lenta retrasa el resumen lo
+// que tarde ella, y no lo que sumen todas. La que falla se queda sin líneas.
+func (s *service) fromApps(ctx context.Context, owner string, left bool) []appSection {
+	var out []appSection
+	var today []func(context.Context, string) ([]string, error)
+	add := func(name, title string, f func(context.Context, string) ([]string, error)) {
+		out, today = append(out, appSection{name: name, title: title}), append(today, f)
+	}
+	if s.gym != nil {
+		add("entreno", "🏋️ Entreno", s.gym)
+	}
+	if p, err := s.store.prefs(ctx, owner); err == nil {
+		if s.wallet != nil && !p.NoWallet {
+			add("cartera", "💰 Cartera", s.wallet)
+		}
+		for _, e := range s.extras {
+			if p.extraOn(e.Name) && !(left && e.Name == newsApp) {
+				add(e.Name, e.Title, e.today)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, f := range today {
+		wg.Go(func() {
+			app.Safe(s.log, "resumen: "+out[i].name, func() {
+				lines, err := f(ctx, owner)
+				if err != nil {
+					s.log.Warn("resumen: "+out[i].name, "fallo", errKind(err))
+				}
+				out[i].lines = bullets(lines)
+			})
+		})
+	}
+	wg.Wait()
 	return out
 }
 

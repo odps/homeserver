@@ -15,6 +15,7 @@ import (
 	"homeserver/platform/hora"
 	"homeserver/platform/jobs"
 	"homeserver/platform/seal"
+	"homeserver/platform/textx"
 )
 
 // service es lo común a la web y a las tools de Talia: guardar, descargar,
@@ -142,6 +143,51 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 	return a, true, err
 }
 
+// saveLater guarda un enlace que manda otra app, con el título que ella le da, y deja
+// la descarga a la tarea: quien llama no espera. Si ya estaba, solo lo saca del archivo.
+func (s *service) saveLater(ctx context.Context, owner, raw, title, origin string) (existed bool, err error) {
+	if ok, err := s.store.entered(ctx, owner); err != nil {
+		return false, err
+	} else if !ok {
+		return false, errNoReader
+	}
+	u, err := s.fetch.cleanURL(raw)
+	if err != nil {
+		return false, err
+	}
+	now := s.clock()
+	a, existed, err := s.store.insert(ctx, owner, meta{URL: u, Title: textx.Line(title, 300), Origin: origin}, now, &now)
+	switch {
+	case err != nil:
+		return false, err
+	case !existed:
+		s.retries.Soon(0)
+	case a.Archived:
+		no := false
+		err = s.store.setFlags(ctx, owner, a.ID, flags{Archived: &no, Read: &no}, now)
+	}
+	return existed, err
+}
+
+// pending son, de esos enlaces, los que la persona tiene guardados y sin archivar.
+func (s *service) pending(ctx context.Context, owner string, urls []string) ([]string, error) {
+	byToken := map[int64][]string{}
+	tokens := []int64{}
+	for _, raw := range urls {
+		if u, err := s.fetch.cleanURL(raw); err == nil {
+			t := s.store.urlToken(u)
+			byToken[t] = append(byToken[t], raw)
+			tokens = append(tokens, t)
+		}
+	}
+	found, err := s.store.pendingTokens(ctx, owner, tokens)
+	out := []string{}
+	for _, t := range found {
+		out = append(out, byToken[t]...)
+	}
+	return out, err
+}
+
 // download descarga el artículo y guarda lo que salga, bien o mal. manual
 // es cuando lo pide la persona (al guardar o con «Reintentar»): entonces
 // vuelve a contar los intentos automáticos desde cero.
@@ -170,7 +216,7 @@ func (s *service) download(ctx context.Context, owner string, a *article, manual
 		}
 		ex, err = extract(p, now)
 	}
-	if ex.Title != "" {
+	if ex.Title != "" && (err == nil || a.Title == "") { // si falla, vale más el que traía
 		a.Title = ex.Title
 	}
 	var blocks []block

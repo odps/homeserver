@@ -216,11 +216,6 @@ func TestDigestFlow(t *testing.T) {
 	if strings.Count(body, "plan de vivienda") > 2 { // agrupadas: una sola noticia (más el resumen)
 		t.Error("la misma historia sale varias veces")
 	}
-	// El texto para Telegram.
-	_, text := h.do(t, "GET", "/api/digest/texto?por_seccion=3", nil)
-	if !strings.HasPrefix(text, "• Hoy destaca") || !strings.Contains(text, "TITULARES") || !strings.Contains(text, "• Sale Go 1.27 con mejoras (Blog Go)") || !strings.Contains(text, "y 2 más") {
-		t.Fatalf("texto: %s", text)
-	}
 	// Ajustes, por partes: sin resumen de IA, sin el medio A, categorías y subforos.
 	resp, _ := h.do(t, "POST", "/ajustes", url.Values{"part": {"digest"}, "digest_at": {"06:30"}, "top_count": {"5"}, "world_count": {"4"}, "topic_count": {"3"}})
 	if resp.StatusCode != http.StatusSeeOther {

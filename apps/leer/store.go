@@ -19,6 +19,8 @@ import (
 const (
 	errNotFound = app.Bad("ese artículo no existe")
 	errFull     = app.Bad("has llegado al máximo de artículos guardados: borra alguno antiguo")
+	// errNoReader es para quien guarda desde otra app sin haber entrado nunca aquí.
+	errNoReader = app.Bad("Para guardar noticias, entra antes una vez en Leer después. Si no te aparece, pide que te la activen.")
 )
 
 const (
@@ -71,7 +73,7 @@ type meta struct {
 	Truncated bool     `json:"recortado,omitempty"`
 	Tags      []string `json:"etiquetas,omitempty"`
 	Err       string   `json:"error,omitempty"`
-	Origin    string   `json:"origen,omitempty"` // web o asistente
+	Origin    string   `json:"origen,omitempty"` // web, asistente o noticias
 }
 
 type article struct {
@@ -147,6 +149,12 @@ func (s store) scan(rows pgx.Rows) ([]article, error) {
 // add guarda un enlace nuevo (aún sin descargar). Si ya estaba, devuelve el
 // que había.
 func (s store) add(ctx context.Context, owner string, m meta, at time.Time) (article, bool, error) {
+	return s.insert(ctx, owner, m, at, nil)
+}
+
+// insert es add. Con fetched, el enlace no lo descarga quien lo guarda, sino la tarea, y
+// desde ya: un «cola» sin esa fecha es de alguien que lo está descargando (toRetry).
+func (s store) insert(ctx context.Context, owner string, m meta, at time.Time, fetched *time.Time) (article, bool, error) {
 	tok := s.urlToken(m.URL)
 	var out article
 	existed := false
@@ -175,10 +183,28 @@ func (s store) add(ctx context.Context, owner string, m meta, at time.Time) (art
 			return err
 		}
 		out = article{State: stateQueued, meta: m}
-		return tx.QueryRow(ctx, `INSERT INTO articles (owner, url_token, tokens, sealed, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
-			owner, tok, s.tokens(m, nil), sealed, at).Scan(&out.ID, &out.Created)
+		return tx.QueryRow(ctx, `INSERT INTO articles (owner, url_token, tokens, sealed, created_at, fetched_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
+			owner, tok, s.tokens(m, nil), sealed, at, fetched).Scan(&out.ID, &out.Created)
 	})
 	return out, existed, err
+}
+
+// pendingTokens son, de esas huellas de direcciones, las que la persona tiene sin archivar.
+func (s store) pendingTokens(ctx context.Context, owner string, tokens []int64) ([]int64, error) {
+	rows, _ := s.db.Query(ctx, `SELECT url_token FROM articles WHERE owner = $1 AND url_token = ANY($2) AND NOT archived`, owner, tokens)
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// enter apunta que una persona usa la app: solo entonces pueden guardarle enlaces otras.
+func (s store) enter(ctx context.Context, owner string) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO prefs (owner) VALUES ($1) ON CONFLICT DO NOTHING`, owner)
+	return err
+}
+
+// entered dice si alguna vez ha entrado. Quien ya tenía artículos, sí.
+func (s store) entered(ctx context.Context, owner string) (ok bool, err error) {
+	err = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM prefs WHERE owner = $1) OR EXISTS (SELECT 1 FROM articles WHERE owner = $1)`, owner).Scan(&ok)
+	return ok, err
 }
 
 func (s store) get(ctx context.Context, owner string, id int64) (article, error) {
@@ -349,11 +375,11 @@ type retryItem struct {
 
 // toRetry son los artículos de todos que conviene volver a descargar: los
 // que fallaron por algo pasajero (cada vez se espera más) y los que se
-// quedaron a medias (la app se paró mientras descargaba).
+// quedaron a medias (la app se paró mientras descargaba) o llegaron de otra app.
 func (s store) toRetry(ctx context.Context, now time.Time, limit int) ([]retryItem, error) {
 	rows, _ := s.db.Query(ctx, `SELECT owner, `+cols+` FROM articles
 		WHERE (state = 'error' AND attempts < $2 AND fetched_at < $1::timestamptz - interval '1 hour' * attempts * attempts)
-		   OR (state = 'cola' AND created_at < $1::timestamptz - interval '10 minutes')
+		   OR (state = 'cola' AND (fetched_at IS NOT NULL OR created_at < $1::timestamptz - interval '10 minutes'))
 		ORDER BY created_at LIMIT $3`, now, maxAttempts, limit)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (retryItem, error) {
 		var it retryItem

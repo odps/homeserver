@@ -116,7 +116,8 @@ func (s store) feedChecked(ctx context.Context, url string, d feedData, now time
 	if d.Title == "" { // se conserva el último título conocido
 		d.Title = f.Title
 	}
-	write := f.saved.IsZero() || d.Title != f.Title || d.Error != f.Error || now.Sub(f.saved) >= saveEvery
+	write := f.saved.IsZero() || d.Title != f.Title || d.Error != f.Error || now.Sub(f.saved) >= saveEvery ||
+		d.Next.Sub(now) > saveEvery // una espera larga vale también tras reiniciar
 	if d.Error == "" {
 		f.ok = now
 	}

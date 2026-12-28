@@ -44,10 +44,10 @@ const (
 
 // prefs son los ajustes de cada cuenta.
 type prefs struct {
-	SummaryOn   bool   `json:"summary_on"`   // resumen de la mañana por Telegram
+	SummaryOn   bool   `json:"summary_on"`   // el aviso «Buenos días»
 	SummaryAt   string `json:"summary_at"`   // HH:MM
 	SummaryAI   bool   `json:"summary_ai"`   // con resumen del correo hecho por la IA
-	RemindersOn bool   `json:"reminders_on"` // avisos de eventos y tareas por Telegram
+	RemindersOn bool   `json:"reminders_on"` // avisos de eventos y tareas
 	DefaultMin  int    `json:"default_min"`  // aviso por defecto al crear un evento (0: sin aviso)
 	Home        string `json:"home"`         // dirección de casa, origen de las rutas
 	OutlookApp  string `json:"outlook_app"`  // ID de la app de Azure para Outlook
@@ -569,7 +569,7 @@ func (s store) deleteCard(ctx context.Context, collID int64, name, ifMatch strin
 	return err
 }
 
-// ---- Avisos para Telegram ----
+// ---- Avisos ----
 
 func (s store) addNotice(ctx context.Context, owner, kind, text string, at time.Time) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, kind, sealed, created_at) VALUES ($1, $2, $3, $4)`,

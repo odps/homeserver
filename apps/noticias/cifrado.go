@@ -31,6 +31,8 @@ type digestData struct {
 	Summary  string          `json:"summary"`
 	Blocks   []summaryBlock  `json:"blocks,omitempty"`
 	Sections []digestSection `json:"sections"`
+	// Groups son, por el enlace de cada noticia que cuentan varios medios, los de todos.
+	Groups map[string][]string `json:"groups,omitempty"`
 }
 
 // topicToken es la huella del nombre de un interés: sin mayúsculas ni
@@ -52,6 +54,8 @@ const sealFeedState = "noticias/feeds"
 type feedData struct {
 	Title string `json:"title,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Gone es el 404 o el 410 de la última lectura (0: no fue eso).
+	Gone int `json:"gone,omitempty"`
 	// ETag y Modified son lo que dio el servidor con la última lectura completa
 	// (Full), para que la próxima vez conteste solo si ha cambiado.
 	ETag     string    `json:"etag,omitempty"`

@@ -251,7 +251,7 @@ func addTools(env *app.Env, svc *service) {
 			l, err := svc.tasks(ctx, who.User)
 			return entriesOut{Elementos: orEmpty(l)}, err
 		})
-	addTool(env, &mcp.Tool{Name: "tareas_crear", Description: "Crea una tarea o recordatorio («recuérdame…»); con hora de vencimiento, avisa por Telegram"},
+	addTool(env, &mcp.Tool{Name: "tareas_crear", Description: "Crea una tarea o recordatorio («recuérdame…»); con hora de vencimiento, le llega un aviso"},
 		func(ctx context.Context, who app.Identity, in taskIn) (entry, error) {
 			ev := eventInput{Title: &in.Titulo, Notes: &in.Notas}
 			if in.Vence != "" {

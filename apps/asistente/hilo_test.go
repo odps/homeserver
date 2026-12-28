@@ -203,11 +203,15 @@ func TestThreadByTurn(t *testing.T) {
 		t.Fatalf("al reintentar ve %q", got)
 	}
 	// Lo que se contesta tras hacer el resumen no se da por resumido.
-	r := resumenHilo{Texto: "x", Hasta: 3, Cuando: time.Now()}
+	r := resumenHilo{Texto: "x", Hasta: 3}
+	// Con la hora de la base, que es la que llevan los turnos: la de aquí puede ir por detrás.
+	if err := a.store.db.QueryRow(ctx, `SELECT now()`).Scan(&r.Cuando); err != nil {
+		t.Fatal(err)
+	}
 	if got := see(0, r); got != "" {
 		t.Fatalf("tras el resumen ve %q", got)
 	}
-	r.Cuando = time.Now().Add(-time.Minute)
+	r.Cuando = r.Cuando.Add(-time.Minute)
 	if got := see(0, r); !strings.Contains(got, "m2") {
 		t.Fatalf("un turno contestado después se pierde: %q", got)
 	}

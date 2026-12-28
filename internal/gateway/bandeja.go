@@ -469,6 +469,11 @@ func (f *fechaFirme) firme(now time.Time) bool {
 func (g *gateway) paraBandeja(c alertsConfig, p pendingAlert) avisoGuardado {
 	av := avisoGuardado{ID: p.ID, Hora: p.Time, Tipo: p.Kind, Grupo: grupoDe(p.Kind), Titulo: tituloBandeja(p), Silencioso: p.Silent}
 	cuerpo, enlace := g.separaEnlace(p.Text, c.PublicURL)
+	if dia, ok := strings.CutPrefix(cuerpo, inicioBuenosDias); ok && p.Kind == "agenda" {
+		// Sin enlace: al tocarlo se va a la bandeja, que es donde se lee entero.
+		av.Titulo, av.Cuerpo = "Buenos días", dia
+		return av
+	}
 	if s, ok := strings.CutPrefix(cuerpo, av.Titulo+": "); ok { // ya lo dice el título
 		r, n := utf8.DecodeRuneInString(s)
 		cuerpo = string(unicode.ToUpper(r)) + s[n:]
@@ -479,6 +484,9 @@ func (g *gateway) paraBandeja(c alertsConfig, p pendingAlert) avisoGuardado {
 	}
 	return av
 }
+
+// inicioBuenosDias es como empieza el resumen de la mañana (buildSummary, en apps/agenda).
+const inicioBuenosDias = "☀️ Buenos días. "
 
 // tituloBandeja es What, salvo donde no dice qué ha pasado: aquí es lo primero que se lee.
 func tituloBandeja(p pendingAlert) string {

@@ -14,7 +14,28 @@ Lo que cuentan las apps y el servidor: una cita, un capítulo nuevo, la copia qu
 
 En Telegram se ven en la misma conversación que el asistente, aunque él no los lea. Para que no se mezclen, se apagan ahí.
 
+En la bandeja caben 16.000 caracteres de cada aviso y en Telegram, 4.000. Lo que no cabe se quita por el final, con las líneas enteras, y Telegram dice que el resto está en Avisos.
+
 Lo que no sale se reintenta 2 horas. Ninguno de los tres espera a los otros, y sin bot van los dos primeros.
+
+## El «Buenos días»
+
+Es el único aviso de la mañana. Lo compone Agenda (`buildSummary`, en `apps/agenda/agenda.go`) y la pasarela lo recoge como los demás. Sale a las 7:45, o a la hora elegida en Agenda, Ajustes; si a esa hora el servidor no estaba, en cuanto vuelve, hasta las 12:00.
+
+| Orden | Secciones | Se quita en |
+|---|---|---|
+| 1 | Tiempo y lo de hoy | El tiempo, sin ciudad ni dirección en Ajustes |
+| 2 | Entreno | No se quita: sale si hay algo |
+| 3 | Cartera, Hábitos, Gastos, Casa, Coche, Series y Leer después | Agenda, Ajustes, cada una con su interruptor |
+| 4 | Tareas, envíos, cumpleaños y correo | No se quitan: salen si hay algo |
+| 5 | Mañana | No se quita: sale si hay algo |
+| 6 | Noticias: los titulares del día | Agenda, Ajustes, «Con los titulares del día» |
+
+- Las secciones de las apps vienen encendidas. Se piden a la vez por `POST /interno/hoy`, con 20 segundos como mucho: la que no contesta no sale, y las demás sí.
+- Noticias va la última: si el aviso no cabe, se recorta por ahí. No sale en «lo que te queda hoy», lo que contesta el asistente a media tarde.
+- Al tocar la notificación se abre la bandeja, que es donde se lee entero.
+- Entero se apaga en Agenda, Ajustes. En Administración, «Agenda» apaga también los recordatorios.
+- Noticias ya no tiene aviso propio. Los que mandó siguen en la bandeja hasta que cumplan sus 30 días, y lo que quede de él en `avisos.json` y `avisos-estado.json` no se usa.
 
 ## Los del navegador
 

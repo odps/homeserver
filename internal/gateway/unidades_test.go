@@ -272,8 +272,7 @@ func TestRetirada(t *testing.T) {
 		t.Errorf("los avisos de %s siguen en el panel", name)
 	}
 	resp := u.post(t, "/panel/avisos", url.Values{"action": {"save"}, "chapters_at": {"20:00"}, "apps_minutes": {"5"}, "network_minutes": {"3"},
-		"battery_low": {"20"}, "battery_high": {"90"}, "temp_battery": {"45"}, "temp_cpu": {"80"}, "disk_gb": {"2"}, "backups_pc_days": {"3"},
-		"news_at": {"07:30"}, "news_per_section": {"3"}})
+		"battery_low": {"20"}, "battery_high": {"90"}, "temp_battery": {"45"}, "temp_cpu": {"80"}, "disk_gb": {"2"}, "backups_pc_days": {"3"}})
 	if resp.StatusCode != http.StatusSeeOther || !u.g.alerts.config().appOn(name) {
 		t.Errorf("guardar los avisos apaga los de %s (%d)", name, resp.StatusCode)
 	}

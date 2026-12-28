@@ -88,6 +88,7 @@ type feedState struct {
 	Title string
 	OKAt  *time.Time
 	Error string
+	Gone  int // 404 o 410: se prueba una vez al día
 }
 
 // feedStates es el estado de los feeds pedidos, por URL (en la base solo
@@ -117,9 +118,9 @@ func (s store) feedStates(ctx context.Context, urls []string) (map[string]feedSt
 		if err := s.box.OpenJSON(sealFeedState, sealed, &d); err != nil {
 			return nil, err
 		}
-		f.Title, f.Error = d.Title, d.Error
+		f.Title, f.Error, f.Gone = d.Title, d.Error, d.Gone
 		if m, _ := s.mem.get(k); m.loaded { // más reciente que lo guardado
-			f.Title, f.Error = m.Title, m.Error
+			f.Title, f.Error, f.Gone = m.Title, m.Error, m.Gone
 			if !m.ok.IsZero() {
 				f.OKAt = &m.ok
 			}
@@ -150,7 +151,11 @@ func (s store) prune(ctx context.Context, now time.Time) error {
 	if _, err := s.db.Exec(ctx, `DELETE FROM items WHERE published < $1`, now.Add(-keepItems)); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < $1::date`, now.In(madrid).AddDate(0, 0, -60).Format(time.DateOnly))
+	first := startOfDay(now).AddDate(0, 0, -keepDays)
+	if _, err := s.db.Exec(ctx, `DELETE FROM reads WHERE read_at < $1`, first); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(ctx, `DELETE FROM digests WHERE day < $1::date`, first.Format(time.DateOnly))
 	return err
 }
 
@@ -451,10 +456,13 @@ type digest struct {
 	Blocks   []summaryBlock  `json:"resumen_bloques,omitempty"`
 	Sections []digestSection `json:"secciones"`
 	Created  time.Time       `json:"preparado"`
+	// AllRead es que está vacío porque lo que hay ya se leyó otro día.
+	AllRead bool                `json:"-"`
+	groups  map[string][]string // digestData.Groups
 }
 
 func (s store) saveDigest(ctx context.Context, user string, d digest) error {
-	b, err := s.box.SealJSON(sealDigest, digestData{Summary: d.Summary, Blocks: d.Blocks, Sections: d.Sections})
+	b, err := s.box.SealJSON(sealDigest, digestData{Summary: d.Summary, Blocks: d.Blocks, Sections: d.Sections, Groups: d.groups})
 	if err != nil {
 		return err
 	}
@@ -502,7 +510,7 @@ func (s store) digest(ctx context.Context, user, day string) (digest, error) {
 	if err := s.box.OpenJSON(sealDigest, sealed, &data); err != nil {
 		return d, err
 	}
-	d.Summary, d.Blocks, d.Sections = data.Summary, data.Blocks, data.Sections
+	d.Summary, d.Blocks, d.Sections, d.groups = data.Summary, data.Blocks, data.Sections, data.Groups
 	return d, nil
 }
 

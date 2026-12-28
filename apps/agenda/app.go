@@ -1,5 +1,5 @@
 // Package agenda es la agenda personal: calendario y tareas, contactos y correo, con
-// avisos y un resumen cada mañana por Telegram. Se usa sobre todo a través
+// avisos y un resumen cada mañana. Se usa sobre todo a través
 // del asistente (tools MCP); la web sirve para ver y retocar, y el móvil se
 // sincroniza por CalDAV y CardDAV (DAVx5). El correo se lee por IMAP y la IA
 // solo deja borradores: nunca envía.

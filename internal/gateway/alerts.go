@@ -43,11 +43,6 @@ type alertsConfig struct {
 	User      string `json:"user"`       // cuenta de las apps cuyos cómics se vigilan
 	PublicURL string `json:"public_url"` // para enlazar a las apps desde el aviso
 
-	News struct {
-		On         bool   `json:"on"`
-		At         string `json:"at"`          // hora (Madrid) del mensaje
-		PerSection int    `json:"per_section"` // titulares por sección
-	} `json:"news"`
 	Agenda struct {
 		On bool `json:"on"` // recordatorios y resumen de la mañana de la app Agenda
 	} `json:"agenda"`
@@ -108,7 +103,6 @@ func defaultAlerts() alertsConfig {
 	c.Enabled = true
 	c.QuietFrom, c.QuietTo = "23:00", "08:00"
 	c.Chapters.On, c.Chapters.DailyAt = true, "20:00"
-	c.News.On, c.News.At, c.News.PerSection = true, "07:30", 3
 	c.Agenda.On = true
 	c.Cartera.On = true
 	c.Deploys.Failed = true
@@ -180,8 +174,7 @@ type alertsState struct {
 	SecurityAt time.Time          `json:"security_at"`
 	Chapters   map[string]float32 `json:"chapters"` // serie → último capítulo avisado
 	DailySent  string             `json:"daily_sent"`
-	NewsSent   string             `json:"news_sent"` // día del último digest de noticias enviado
-	Log        []sentAlert        `json:"log"`       // últimos avisos, para el panel
+	Log        []sentAlert        `json:"log"` // últimos avisos, para el panel
 	Sealed     []byte             `json:"sealed,omitempty"`
 	pend       alertsPending      // Sealed, descifrado
 }
@@ -395,9 +388,6 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		down := g.alertApps(ctx, c, &s, now, add)
 		g.alertCopias(c, &s, now, add)
 		g.alertUpdater(c, &s, now, add)
-		if !down["noticias"] {
-			g.alertNews(ctx, c, &s, now, add)
-		}
 		if !down["agenda"] {
 			g.alertAgenda(ctx, c, add)
 		}
@@ -474,6 +464,8 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		if !c.porTelegram(grupoDe(p.Kind)) {
 			err = nil // lo han apagado con este en la cola: ya no falta por mandar
 		} else if !mudo {
+			p := p // en la cola sigue entero
+			p.Text = paraTelegram(p.Text)
 			err = a.send(ctx, p.Text, quiet(c, now), headings(p)...)
 			mudo = errors.Is(err, errTelegramMudo)
 		}
@@ -631,49 +623,6 @@ func (s *alertsState) cond(key string, on, enter, leave bool, start, end string,
 	}
 }
 
-// alertNews manda una vez al día, a su hora, los titulares del digest de
-// noticias de la cuenta elegida (si tiene la app). Si la app aún no lo tiene
-// listo, se reintenta cada minuto hasta mediodía.
-func (g *gateway) alertNews(ctx context.Context, c alertsConfig, s *alertsState, now time.Time, add func(kind, text string)) {
-	local := now.In(madrid)
-	day, hm := local.Format("2006-01-02"), local.Format("15:04")
-	if !c.News.On || c.User == "" || s.NewsSent == day || hm < c.News.At || hm >= "12:00" {
-		return
-	}
-	app, ok := g.apps["noticias"]
-	u, okUser := g.users.get(c.User)
-	if !ok || !okUser || !u.allows("noticias") {
-		return
-	}
-	per := c.News.PerSection
-	if per <= 0 {
-		per = 3
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/api/digest/texto?por_seccion=%d", app.Port, per), nil)
-	g.firmar(req.Header, "noticias", g.quienAvisa(c.User, u))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	text := strings.TrimSpace(string(b))
-	if resp.StatusCode != http.StatusOK || text == "" {
-		return
-	}
-	s.NewsSent = day
-	// Telegram admite unos 4000 caracteres por mensaje: el resto, en la app.
-	if r := []rune(text); len(r) > 3600 {
-		text = strings.TrimSpace(string(r[:3600])) + "\n…"
-	}
-	if c.PublicURL != "" {
-		text += "\n\nEl digest completo: " + c.PublicURL + "/noticias/"
-	}
-	add("noticias", "Buenos días. Tus noticias de hoy:\n\n"+text)
-}
-
 // alertAgenda recoge lo que la app Agenda tiene preparado para la cuenta
 // elegida: los recordatorios de eventos y tareas y el resumen de la mañana
 // (la hora y el contenido se ajustan en la propia app).
@@ -701,6 +650,55 @@ func (g *gateway) alertCartera(ctx context.Context, c alertsConfig, add func(kin
 		}
 		return n.Text
 	}, add)
+}
+
+// Hasta dónde llega el texto de un aviso, en unidades UTF-16, que es como cuenta Telegram.
+const (
+	maxAviso    = 16000 // en la bandeja, donde se lee entero
+	maxTelegram = 4000  // admite 4096 por mensaje
+)
+
+// recortaAviso deja de un texto lo que cabe, sin partir una línea ni dejar al final un
+// título sin lo suyo. si dice que se ha quitado algo.
+func recortaAviso(s string, cabe int) (corto string, si bool) {
+	corte, n := -1, 0
+	for i, r := range s {
+		if n += utf16.RuneLen(r); n > cabe {
+			corte = i
+			break
+		}
+	}
+	if corte < 0 {
+		return s, false
+	}
+	linea := strings.LastIndexByte(s[:corte+1], '\n') // la que acaba justo ahí está entera
+	if linea < corte/2 {
+		// Una sola línea larguísima: mejor por una palabra que quedarse sin ella.
+		if i := strings.LastIndexByte(s[:corte], ' '); i > corte/2 {
+			corte = i
+		}
+		return strings.TrimSpace(s[:corte]), true
+	}
+	corto = s[:linea]
+	if i := strings.LastIndex(corto, "\n\n"); i > 0 && !strings.HasPrefix(s[linea:], "\n\n") && !strings.Contains(corto[i+2:], "\n") {
+		corto = corto[:i]
+	}
+	return strings.TrimSpace(corto), true
+}
+
+// paraTelegram recorta un aviso a lo que admite un mensaje. El enlace del final se queda.
+func paraTelegram(texto string) string {
+	cuerpo, enlace := texto, ""
+	if i := strings.LastIndexByte(texto, '\n'); i > 0 && strings.Contains(texto[i:], "https://") && len(texto)-i < 500 {
+		cuerpo = strings.TrimRight(texto[:i], "\n")
+		enlace = texto[len(cuerpo):]
+	}
+	const resto = "\n… El resto, en Avisos."
+	corto, si := recortaAviso(cuerpo, maxTelegram-len(enlace)-len(resto))
+	if !si {
+		return texto
+	}
+	return corto + resto + enlace
 }
 
 // noticeApp es una app cuyos avisos (/api/avisos) se reenvían tal cual,
@@ -782,9 +780,8 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		return
 	}
 	for _, n := range list {
-		// Telegram admite unos 4000 caracteres por mensaje.
-		if r := []rune(n.Text); len(r) > 3800 {
-			n.Text = strings.TrimSpace(string(r[:3800])) + "\n…"
+		if corto, si := recortaAviso(n.Text, maxAviso); si {
+			n.Text = corto + "\n…"
 		}
 		add(name, text(n))
 	}

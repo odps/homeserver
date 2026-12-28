@@ -7,6 +7,7 @@ package noticias
 
 import (
 	"embed"
+	"net/http"
 
 	"homeserver/platform/app"
 )
@@ -21,6 +22,7 @@ func Spec() app.App {
 
 func setup(env *app.Env) error {
 	svc := newService(env, newFetcher(), assistantSummarizer(env.Config("ASSISTANT_URL", "http://127.0.0.1:8103"), env.SignTo("asistente")))
+	svc.leer = &leerClient{env.Config("LEER_URL", "http://127.0.0.1:8114"), &http.Client{}, env.SignTo("leer")}
 	env.Go("feeds y digests", svc.run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)

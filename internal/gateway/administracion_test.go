@@ -112,7 +112,7 @@ func TestAvisosDeUnaPaginaDeAntes(t *testing.T) {
 		extra string
 		on    bool
 	}{{"", true}, {"&con_seguridad=1", false}, {"", false}, {"&con_seguridad=1&security=1", true}} {
-		r := httptest.NewRequest("POST", "/panel/avisos", strings.NewReader("chapters_at=20:00&news_at=07:30&news_per_section=3&network_minutes=3"+
+		r := httptest.NewRequest("POST", "/panel/avisos", strings.NewReader("chapters_at=20:00&network_minutes=3"+
 			"&battery_low=25&battery_high=90&temp_battery=45&temp_cpu=80&apps_minutes=5&disk_gb=2&backups_pc_days=3"+paso.extra))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if err := applyAlertsForm(&c, r); err != nil || c.Security.On != paso.on {

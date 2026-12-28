@@ -37,14 +37,6 @@ func TestSummaryInBlocks(t *testing.T) {
 	if b := parseBlocks("Un párrafo sin marcas."); len(b) != 1 || b[0].Title != "" || b[0].Lines[0] != "Un párrafo sin marcas." {
 		t.Fatalf("sin marcas: %+v", b)
 	}
-
-	d.Blocks = blocks
-	text := plainDigest(d, 3)
-	for _, want := range []string{"🗞 ESPAÑA\n• Se aprueban los presupuestos.\n• Otra cosa.\n\n🌍 EN EL MUNDO\n", "⭐ TUS INTERESES\n• Salud mental: nueva guía.\n\n━━━━━━━━━━\nTITULARES\n\n🗞 Lo más importante\n• Presupuestos aprobados (El País y 2 más)\n  https://a.es/1\n\n🌍 En el mundo", "⭐ Salud mental", "💬 Hacker News"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("en Telegram falta %q:\n%s", want, text)
-		}
-	}
 }
 
 // TestAssistantSummarizer: la petición al asistente va firmada, y a la dirección que

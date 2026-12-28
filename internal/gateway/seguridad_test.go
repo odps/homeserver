@@ -459,7 +459,7 @@ func avisosDe(t *testing.T, name, kind string, app http.HandlerFunc) (*harness, 
 	h.g.users.create("ana", "Ana", []string{name}, "usuario")
 	c := defaultAlerts()
 	c.User, c.QuietFrom, c.QuietTo = "ana", "", ""
-	c.Apps.On, c.News.On = false, false
+	c.Apps.On = false
 	h.g.alerts.saveConfig(c)
 	return h, f
 }
