@@ -464,12 +464,12 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{define "sec-avisos"}}
 {{$v := .Alerts}}{{$c := $v.Config}}
 <header class="sec-head">
-  <div><h2 id="h-avisos">Avisos</h2><p class="sec-desc">Mensajes automáticos por Telegram con el bot del asistente, sin IA. Cada situación avisa una vez al empezar (y, si importa, al acabar); en las horas de silencio llegan sin sonido.</p></div>
+  <div><h2 id="h-avisos">Avisos</h2><p class="sec-desc">Mensajes automáticos, sin IA, que se guardan en tu <a href="/avisos/">bandeja de avisos</a>, aparte del chat. Cada situación avisa una vez al empezar (y, si importa, al acabar); en las horas de silencio llegan sin sonido.</p></div>
 </header>
 <ul class="list">
-  <li class="status-row"><span class="dot {{if and $c.Enabled $v.Bot}}ok{{else}}warn{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{if not $v.Bot}}Falta configurar el bot y tu ID de Telegram en la sección <a href="#asistente">Asistente</a>.{{else if $c.Enabled}}<strong>Activados</strong>{{else}}<strong>Desactivados</strong>{{end}}</span>
-    {{if $v.Bot}}<form method="post" action="/panel/avisos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="test"><button class="ghost small">Enviar prueba</button></form>{{end}}</li>
+  <li class="status-row"><span class="dot {{if $c.Enabled}}ok{{else}}warn{{end}}" aria-hidden="true"></span>
+    <span class="grow">{{if $c.Enabled}}<strong>Activados</strong>{{else}}<strong>Desactivados</strong>{{end}}{{if not $v.Bot}}<br><span class="muted small">Falta configurar el bot y tu ID de Telegram en la sección <a href="#asistente">Asistente</a> para recibirlos también allí.</span>{{end}}</span>
+    {{if $v.Bot}}<form method="post" action="/panel/avisos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="test"><button class="ghost small">Probar Telegram</button></form>{{end}}</li>
   {{range $v.Recent}}<li><span class="dot {{if .Error}}bad{{else}}ok{{end}}" aria-hidden="true"></span><span class="grow small">{{.What}}{{with .Error}}<br><span class="muted">No se pudo enviar: {{.}}</span>{{end}}</span><span class="muted small nowrap">{{date .Time}}</span></li>{{end}}
 </ul>
 <details class="disclosure">
@@ -479,6 +479,12 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
     <div class="group master">
       <label class="switch"><input type="checkbox" name="enabled" value="1"{{if $c.Enabled}} checked{{end}}><span><strong>Enviar avisos</strong><span class="hint">Interruptor general: si está apagado no sale ninguno.</span></span></label>
     </div>
+    <fieldset class="group"><legend>Mandar también por Telegram</legend>
+      <input type="hidden" name="con_telegram" value="1">
+      <label class="switch"><input type="checkbox" name="telegram_apps" value="1"{{if $v.TelegramApps}} checked{{end}}><span>Los de tus apps</span></label>
+      <label class="switch"><input type="checkbox" name="telegram_servidor" value="1"{{if $v.TelegramServidor}} checked{{end}}><span>Los del servidor</span></label>
+      <p class="hint">Apagados, siguen llegando a la bandeja y a los navegadores donde los hayas activado, y dejan de mezclarse con tu conversación con el asistente en Telegram.</p>
+    </fieldset>
     <fieldset class="group"><legend>Horas de silencio</legend>
       <p class="hint">Los avisos de esas horas llegan sin sonido. Vacías: siempre con sonido.</p>
       <div class="row"><label class="field"><span class="field-label">Desde</span><input name="quiet_from" type="time" value="{{$c.QuietFrom}}"></label>

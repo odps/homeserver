@@ -25,7 +25,7 @@ Se crean en Administración, Cuentas, con las apps que tendrá cada una. La cont
 
 Borrar una cuenta cierra sus sesiones y anula sus tokens, pero no borra lo que tenía en las apps. Por eso su nombre no se puede dar a otra persona: solo se vuelve a usar marcando «Es la misma persona».
 
-Con «Entradas desde un dispositivo nuevo…», en Avisos, Telegram avisa cuando alguien entra desde un navegador que no conoce, o cambia una contraseña o un código. Si no has sido tú: Mi cuenta, «Cerrar las demás», y cambia la contraseña.
+Con «Entradas desde un dispositivo nuevo…», en Avisos, llega un [aviso](avisos.md) cuando alguien entra desde un navegador que no conoce, o cambia una contraseña o un código. Si no has sido tú: Mi cuenta, «Cerrar las demás», y cambia la contraseña.
 
 ## No se puede entrar
 

@@ -143,11 +143,19 @@ func (g *gateway) cambiaClave(w http.ResponseWriter, r *http.Request, v visita) 
 		g.noGuardado(w, r, err)
 		return
 	}
+	conPush := g.tienePush(v)
 	if r, ok = g.sesionPropia(w, r, v, func(s *session) { s.Cred = credCuenta(hash) }); !ok {
 		return
 	}
+	// Ya, y no en el repaso: si no había otra sesión que cerrar, nadie las ha quitado aún, y
+	// en Avisos se verían activados.
+	g.limpiaPush(time.Time{})
 	g.audit.add("app_contraseña", clientIP(r), map[string]string{"usuario": v.User})
-	g.paginaCuenta(w, r, http.StatusOK, "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos.", nil)
+	aviso := "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos."
+	if conPush {
+		aviso += " Los avisos en el navegador se han quitado de todos, también de este: se vuelven a activar en Avisos."
+	}
+	g.paginaCuenta(w, r, http.StatusOK, aviso, nil)
 }
 
 // noGuardado contesta a un cambio que no se ha hecho.

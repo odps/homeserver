@@ -18,6 +18,8 @@ type alertsView struct {
 	Bot    bool // hay token del bot e ID de su dueño
 	Recent []sentAlert
 	Apps   []noticeAppView
+	// Qué sigue saliendo también por Telegram.
+	TelegramApps, TelegramServidor bool
 }
 
 type noticeAppView struct {
@@ -37,11 +39,12 @@ func (g *gateway) noticeAppViews(c alertsConfig) []noticeAppView {
 
 func (g *gateway) alertsView() alertsView {
 	if g.alerts == nil {
-		return alertsView{Config: defaultAlerts(), Apps: g.noticeAppViews(defaultAlerts())}
+		return alertsView{Config: defaultAlerts(), Apps: g.noticeAppViews(defaultAlerts()), TelegramApps: true, TelegramServidor: true}
 	}
 	m := readEnvFile(g.alerts.keysPath)
-	v := alertsView{Config: g.alerts.config(), Bot: m["TELEGRAM_TOKEN"] != "" && m["TELEGRAM_USER_ID"] != "", Recent: g.alerts.recentAlerts(8)}
+	v := alertsView{Config: g.alerts.config(), Bot: g.alerts.hayBot(), Recent: g.alerts.recentAlerts(8)}
 	v.Apps = g.noticeAppViews(v.Config)
+	v.TelegramApps, v.TelegramServidor = v.Config.porTelegram(grupoApps), v.Config.porTelegram(grupoServidor)
 	if v.Config.User == "" {
 		v.Config.User = m["APPS_USER"] // por defecto, la cuenta del asistente
 	}
@@ -132,6 +135,14 @@ func applyAlertsForm(c *alertsConfig, r *http.Request) error {
 	// haya apagado.
 	if on("con_seguridad") {
 		c.Security.On = on("security")
+	}
+	if on("con_telegram") { // lo mismo
+		c.TelegramOff = nil
+		for _, grupo := range []string{grupoApps, grupoServidor} {
+			if !on("telegram_" + grupo) {
+				c.TelegramOff = append(c.TelegramOff, grupo)
+			}
+		}
 	}
 	c.Backups.Failed, c.Backups.PCDays = on("backups_failed"), int(get("backups_pc_days", "Días sin recoger las copias", 0, 60))
 	return errors.Join(errs...)

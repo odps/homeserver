@@ -64,7 +64,7 @@ func (g *gateway) ponSesion(w http.ResponseWriter, valor string, s *session) {
 
 // renuevaCookie vuelve a mandar la de la cuenta al abrir una página, una vez al día.
 func (g *gateway) renuevaCookie(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if deFondo(r) || r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return
 	}
 	if c, err := r.Cookie(appCookie); err == nil {
@@ -295,10 +295,8 @@ func (g *gateway) entra(w http.ResponseWriter, r *http.Request) {
 // se han comprobado, no de los que haya ahora en el disco.
 func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr string, now time.Time) {
 	ip := clientIP(r)
+	antes, _ := g.visitaDe(r)
 	conocido := g.reconoce(w, r, p.f.clave, p.user, now)
-	if c, err := r.Cookie(appCookie); err == nil {
-		g.appSessions.revokeCookie(c.Value, now)
-	}
 	sess := session{User: p.user, IP: ip, Agent: r.UserAgent(), Cred: p.cred, Fac: p.f.id, AMR: amr}
 	if amr != amrPwd {
 		sess.FactorAt = now
@@ -306,6 +304,14 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 	cookie, abierta, err := g.appSessions.abre(sess, now)
 	if err != nil { // vale en memoria: con el disco lleno hay que poder entrar a hacer sitio
 		g.log.Error("sesiones", "err", err)
+	}
+	vieja := ""
+	if antes.Ses != nil {
+		vieja = antes.Ses.ID
+	}
+	g.entraPush(p.user, vieja, dispDe(r), abierta.ID)
+	if c, err := r.Cookie(appCookie); err == nil {
+		g.appSessions.revokeCookie(c.Value, now)
 	}
 	g.users.touchLogin(p.user, now)
 	detalle := map[string]string{"usuario": p.user, "factor": amr}
@@ -318,6 +324,15 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 	}
 	g.ponSesion(w, cookie, abierta)
 	http.Redirect(w, r, p.next, http.StatusSeeOther)
+}
+
+// dispDe es el navegador de una petición, como se guarda; vacío, no se sabe.
+func dispDe(r *http.Request) string {
+	c, err := r.Cookie(dispCookie)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	return hashSession(c.Value)
 }
 
 // reconoce dice si esa cuenta ya había entrado en este navegador, y lo recuerda. clave

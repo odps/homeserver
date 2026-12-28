@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ type fallo struct {
 	What, Text string
 	Panel      bool // el camino es Administración, no el inicio de la app
 	Cuenta     bool // o Mi cuenta
+	Avisos     bool // o la bandeja
+	Entrar     bool // hay que entrar antes
 	Sola       bool // la página vuelve a probar sola
 }
 
@@ -74,6 +77,8 @@ func (g *gateway) datosFallo(r *http.Request, status int, f fallo) map[string]an
 		d["Ir"], d["Boton"] = rutaAdministracion, "Volver a Administración"
 	case f.Cuenta:
 		d["Ir"], d["Boton"] = baseDe(r)+"/_cuenta", "Volver a Mi cuenta"
+	case f.Avisos:
+		d["Ir"], d["Boton"] = rutaAvisos, "Volver a Avisos"
 	case app != "":
 		title := g.appTitle(app)
 		d["Marca"], d["Boton"] = title, "Ir al inicio de "+title
@@ -81,6 +86,13 @@ func (g *gateway) datosFallo(r *http.Request, status int, f fallo) map[string]an
 			d["Ir"] = "/" + app + "/"
 		}
 		d["Inicio"] = inicioDe(r)
+	}
+	if f.Entrar {
+		sigue := baseDe(r) + "/_cuenta"
+		if f.Avisos {
+			sigue = rutaAvisos
+		}
+		d["Ir"], d["Boton"] = baseDe(r)+"/_login?next="+url.QueryEscape(sigue), "Entrar"
 	}
 	return d
 }

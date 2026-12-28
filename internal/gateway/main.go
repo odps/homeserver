@@ -162,6 +162,7 @@ func monta(srv, hash, secreto string, cat catalogo, tokens *tokenStore, recovery
 		alerts:       newAlerter(srv),
 		appKey:       newAppKey(filepath.Join(srv, "env", proxykey.File), log),
 	}
+	g.appSessions.alCerrar = g.alCerrarSesion
 	for _, f := range rotas {
 		g.audit.add("sesiones_rotas", "", map[string]string{"fichero": f})
 	}

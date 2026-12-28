@@ -128,6 +128,7 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 | `platform/textx` | Comparar sin mayúsculas ni tildes; dejar un texto limpio y con un máximo |
 | `platform/seal` | Cifrar lo de cada persona |
 | `platform/netguard` | Pedir algo a una dirección que decide otro (un feed, un enlace) |
+| `platform/webpush` | Mandar algo a un navegador por su servicio de push |
 | `platform/images` | El turno de abrir una imagen |
 | `platform/statefile` | Escribir un fichero entero o nada |
 | `platform/apptest` | Montar la app en un test, llamarla como alguien y verla en un navegador |

@@ -181,7 +181,7 @@ Por qué es así, en el [ADR 5](docs/adr/005-una-definicion-por-operacion.md); c
 - **Copias:** la copia cifrada de cada noche y las claves públicas que pueden abrirla. Avisa mientras no haya una a salvo en el PC.
 - **Cuentas:** las de cada persona, con sus apps y sus sesiones.
 - **Asistente:** claves, modelo y permisos de Talia, el bot de Telegram.
-- **Avisos:** qué se avisa por Telegram y cuándo.
+- **Avisos:** qué se avisa, cuándo, y si sale también por Telegram. Se leen en `/avisos/`, aparte del chat: [docs/avisos.md](docs/avisos.md).
 - **Seguridad:** sesiones, tokens y auditoría.
 
 Cada sección se refresca sola.

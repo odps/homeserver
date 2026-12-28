@@ -43,9 +43,19 @@ func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	if c, err := g.cuentaDe(v.User); problema == "" && err == nil && c.Factor && c.Quedan == 0 {
 		d.Notas = append(d.Notas, "No te queda ningún código de recuperación. Haz otros en Mi cuenta: sin ellos, perder la app de códigos es quedarse fuera.")
 	}
+	d.Avisos, d.AvisosSinLeer = g.avisosDeInicio(v)
 	// Con las cuentas rotas no se puede activar nada.
 	d.Recomienda = d.Recomienda && problema == ""
 	g.pinta(w, r, http.StatusOK, kitHub(), "inicio", d)
+}
+
+// iconoSuyo es el icono de una app, si tiene uno que se pueda pedir desde aquí.
+func (g *gateway) iconoSuyo(app string) string {
+	a, ok := g.apps[app]
+	if icon := appIcon(app); ok && a.Site == nil && strings.HasPrefix(icon, "/"+app+"/") {
+		return icon
+	}
+	return ""
 }
 
 // tarjetas son las apps de la cuenta user, en su orden. Las ocultas y las retiradas, no.
@@ -62,10 +72,7 @@ func (g *gateway) tarjetas(r *http.Request, user string, u appUser, administra b
 		}
 		title := g.appTitle(name)
 		letra, _ := utf8.DecodeRuneInString(title)
-		c := hub.Tarjeta{Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra))}
-		if icon := appIcon(name); a.Site == nil && strings.HasPrefix(icon, "/"+name+"/") {
-			c.Icono = icon
-		}
+		c := hub.Tarjeta{Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra)), Icono: g.iconoSuyo(name)}
 		if a.Site != nil {
 			c.Href = siteURL(r, a.Site)
 		}

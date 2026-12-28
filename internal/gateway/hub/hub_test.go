@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -66,11 +67,28 @@ func muestras(t testing.TB) []muestra {
 			return c
 		}
 	}
+	avisos := func(f func(*Avisos)) func() ui.Data {
+		return func() ui.Data {
+			a := &Avisos{Marco: marco("Avisos"), SinLeer: 2, Ultimo: "a1", Telegram: true, Push: []Aparato{{ID: "p1", Nombre: "Chrome en Android", Desde: "26/12/2026", Este: true}, {ID: "p2", Nombre: "Firefox en Windows", Desde: "20/11/2026"}},
+				Dias: []DiaAvisos{
+					{"Hoy", []AvisoBandeja{
+						{ID: "a1", Titulo: "Libros: 2 capítulos nuevos", Cuerpo: "La isla del faro: 14\nEl último tren: 7 <b>y 8</b>", Enlace: "/libros/", Hora: "10:42", Icono: "/iconos/libros.svg", Letra: "L"},
+						{ID: "a2", Titulo: "Dentista dentro de una hora", Cuerpo: "17:30, calle Mayor, 4", Enlace: "/agenda/", Hora: "9:15", Icono: "/iconos/agenda.svg", Letra: "A", Leido: true}}},
+					{"sáb 26 dic", []AvisoBandeja{{ID: "a3", Titulo: "La copia de esta noche ha fallado", Hora: "4:10", Letra: "S"}}},
+				}}
+			f(a)
+			return a
+		}
+	}
 	return []muestra{
-		{"inicio", "inicio", "", "Ana", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Ana", Apps: apps(15), Administra: true} }},
+		{"avisos", "avisos", "", "Ana", avisos(func(*Avisos) {})},
+		{"avisos-vacio", "avisos", "", "Ana", avisos(func(a *Avisos) { a.Dias, a.Push, a.SinLeer, a.Ultimo, a.Telegram = nil, nil, 0, "", false })},
+		{"inicio", "inicio", "", "Ana", func() ui.Data {
+			return &Inicio{Marco: marco(""), Nombre: "Ana", Apps: apps(15), Administra: true, Avisos: true, AvisosSinLeer: 3}
+		}},
 		{"inicio-recomienda", "inicio", "", "Luis", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Luis", Apps: apps(4), Recomienda: true} }},
 		{"inicio-notas", "inicio", "", largo, func() ui.Data {
-			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Administra: true, Recomienda: true,
+			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Administra: true, Recomienda: true, Avisos: true, AvisosSinLeer: 120,
 				Notas: []string{"Las cuentas necesitan una reparación: mira Administración, Seguridad."}}
 		}},
 		{"inicio-vacio", "inicio", "", "Eva", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Eva"} }},
@@ -202,6 +220,58 @@ func TestRepetirFormulario(t *testing.T) {
 	}
 }
 
+// TestBandeja: el texto de un aviso va escapado; lo no leído lo dice también a quien no lo
+// ve; y sin JavaScript se puede marcar, borrar y quitar un navegador.
+func TestBandeja(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pintar(t, k, muestras(t)[0])
+	if strings.Contains(page, "<b>y 8</b>") || !strings.Contains(page, "14\nEl último tren: 7 &lt;b&gt;y 8&lt;/b&gt;") {
+		t.Error("el cuerpo no va escapado, o pierde el salto de línea")
+	}
+	if n := strings.Count(page, "Sin leer: "); n != 2 {
+		t.Errorf("%d avisos dicen que están sin leer", n)
+	}
+	for _, f := range []string{`(?s)action="/avisos/leidos".{0,200}name="todos" value="1".{0,60}name="hasta" value="a1"`,
+		`(?s)action="/avisos/leidos"[^/]{0,200}name="id" value="a3"`, `(?s)action="/avisos/borrar"[^/]{0,200}name="id" value="a2"`,
+		`(?s)action="/avisos/borrar"[^/]{0,200}name="leidos" value="1"`, `(?s)action="/avisos/push/prueba"[^/]{0,200}name="id" value="p1"`,
+		`(?s)action="/avisos/push/quitar"[^/]{0,200}name="id" value="p2"`} {
+		if !regexp.MustCompile(f).MatchString(page) {
+			t.Errorf("no está %s", f)
+		}
+	}
+	if vacia := pintar(t, k, muestras(t)[1]); !strings.Contains(vacia, "No tienes avisos.") || strings.Contains(vacia, "/avisos/leidos") {
+		t.Error("la bandeja vacía no lo dice, o deja marcar")
+	}
+	if !strings.Contains(page, `<button type="button" class="btn primary" id="activar" hidden>`) {
+		t.Error("sin JavaScript se ve un botón de activar que no hace nada")
+	}
+}
+
+// TestServiceWorker prueba en Node lo que no puede fallar del de los avisos: siempre sale
+// una notificación, nunca dice más de lo que ha dado el servidor, y al tocarla no se sale de
+// este servidor.
+func TestServiceWorker(t *testing.T) {
+	b, err := ServiceWorker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, no := range []string{"'fetch'", "caches", "indexedDB"} {
+		if bytes.Contains(b, []byte(no)) {
+			t.Errorf("el service worker usa %s: no intercepta ni guarda nada", no)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/avisos_sw_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func TestOtpauth(t *testing.T) {
 	if got := otpauth("ABCD EFGH"); !strings.HasPrefix(string(got), "otpauth://totp/homeserver?secret=ABCDEFGH&") {
 		t.Error(got)
@@ -258,7 +328,7 @@ func TestEstaticos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := pintar(t, k, muestras(t)[0])
+	page := pintar(t, k, muestras(t)[0]) // con su propio fichero
 	for _, m := range regexp.MustCompile(`"(/static/[^"]+)"`).FindAllStringSubmatch(page, -1) {
 		rec := httptest.NewRecorder()
 		k.ServeStatic(rec, httptest.NewRequest("GET", m[1], nil))

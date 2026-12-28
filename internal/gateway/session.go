@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -100,6 +101,25 @@ type sessionStore struct {
 	lastFlush time.Time
 	pendiente bool // la última vez no se pudo guardar
 	roto      bool // hay un fichero que no se entiende y no se ha podido apartar: no se escribe encima
+	// alCerrar recibe los ids de las que se cierran, no de las que caducan ni de las que
+	// cambian de cookie: a esos navegadores se les quitan los avisos (push.go). Se llama
+	// sin mu.
+	alCerrar func(ids []string)
+}
+
+// cerradas avisa de las sesiones que se cierran; se difiere antes de tomar mu.
+func (s *sessionStore) cerradas(ids *[]string) {
+	if s.alCerrar != nil && len(*ids) > 0 {
+		s.alCerrar(*ids)
+	}
+}
+
+// sinCookie deja los ids de los que ya no queda ninguna cookie. Con mu tomado.
+func (s *sessionStore) sinCookie(ids []string) []string {
+	for _, sess := range s.byHash {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return id == sess.ID })
+	}
+	return ids
 }
 
 // errNotSaved: las sesiones están bien en memoria, pero no se han podido
@@ -321,6 +341,8 @@ func (s *sessionStore) toca(cookie string, now time.Time) (sess session, manda b
 
 // repasa pasa f por todas: quita la sesión si f devuelve true, y f puede completarla.
 func (s *sessionStore) repasa(now time.Time, f func(*session) bool) (quitadas int) {
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cambiado := false
@@ -329,10 +351,14 @@ func (s *sessionStore) repasa(now time.Time, f func(*session) bool) (quitadas in
 		if f(sess) {
 			delete(s.byHash, h)
 			quitadas++
+			if !s.expired(sess, now) {
+				ids = append(ids, sess.ID)
+			}
 		} else if *sess != antes {
 			cambiado = true
 		}
 	}
+	ids = s.sinCookie(ids)
 	if cambiado || quitadas > 0 {
 		s.flushLocked(now)
 	}
@@ -360,6 +386,18 @@ func (s *sessionStore) get(cookie, ip string, now time.Time) (*session, bool) {
 	}
 	copy := *sess
 	return &copy, true
+}
+
+// mira valida la cookie sin que cuente como uso.
+func (s *sessionStore) mira(cookie string, now time.Time) (*session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.byHash[hashSession(cookie)]
+	if !ok || s.expired(sess, now) {
+		return nil, false
+	}
+	copia := *sess
+	return &copia, true
 }
 
 func (s *sessionStore) list(now time.Time) []session {
@@ -413,21 +451,27 @@ func (s *sessionStore) revokeUser(user string, now time.Time) int {
 // revokeOthers cierra las sesiones de una cuenta menos la del ID keep. De esa, también
 // las cookies que se cambiaron por otra.
 func (s *sessionStore) revokeOthers(user, keep string, now time.Time) int {
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for h, sess := range s.byHash {
 		if sess.User == user && (keep == "" || sess.ID != keep || !sess.Hasta.IsZero()) {
 			delete(s.byHash, h)
+			ids = append(ids, sess.ID)
 			n++
 		}
 	}
+	ids = s.sinCookie(ids)
 	s.flushLocked(now)
 	return n
 }
 
 // revokeSuya cierra la sesión con ese ID corto solo si es de esa cuenta.
 func (s *sessionStore) revokeSuya(user, id string, now time.Time) bool {
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -438,6 +482,7 @@ func (s *sessionStore) revokeSuya(user, id string, now time.Time) bool {
 		}
 	}
 	if n > 0 {
+		ids = []string{id}
 		s.flushLocked(now)
 	}
 	return n > 0
@@ -445,12 +490,15 @@ func (s *sessionStore) revokeSuya(user, id string, now time.Time) bool {
 
 // revoke cierra la sesión con ese ID corto; con "" las cierra todas.
 func (s *sessionStore) revoke(id string, now time.Time) int {
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for h, sess := range s.byHash {
 		if id == "" || sess.ID == id {
 			delete(s.byHash, h)
+			ids = append(ids, sess.ID)
 			n++
 		}
 	}
@@ -461,6 +509,8 @@ func (s *sessionStore) revoke(id string, now time.Time) int {
 // revokeCookie cierra la sesión de esa cookie, con las demás cookies que haya tenido, y
 // dice si la había.
 func (s *sessionStore) revokeCookie(cookie string, now time.Time) bool {
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	esta, ok := s.byHash[hashSession(cookie)]
@@ -468,6 +518,7 @@ func (s *sessionStore) revokeCookie(cookie string, now time.Time) bool {
 		return false
 	}
 	id, user := esta.ID, esta.User
+	ids = []string{id}
 	for h, sess := range s.byHash {
 		if sess.ID == id && sess.User == user {
 			delete(s.byHash, h)

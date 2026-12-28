@@ -18,6 +18,8 @@ Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el 
 | Ubicación | Hasta que caduca o con `/sinubicacion`. El modelo ve la zona, nunca las coordenadas |
 | Recuerdos (`memoria.go`) | Hasta que se borran, en `/asistente/recuerdos` o con `/memoria` |
 
+Los [avisos](avisos.md) no pasan por aquí: ni se guardan en la conversación ni los lee el modelo.
+
 La página es solo de la cuenta unida (`APPS_USER`) con su sesión en el navegador (`Identity.Via`), nunca de un token. Lo que se escribe en ella no se copia a Telegram; al revés, sí se ve.
 
 | La página acepta | Hasta |

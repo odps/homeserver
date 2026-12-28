@@ -4,6 +4,14 @@
    con la letra al doble: la columna nunca pasa de la mitad del ancho. */
 .hola { padding: clamp(1.4rem, 5vw, 2.6rem) 0 .4rem; }
 .hola h1 { margin: 0; font: 600 clamp(1.9rem, 6.6vw, 2.8rem)/1.06 var(--serif); letter-spacing: -.028em; text-wrap: balance; overflow-wrap: anywhere; }
+/* La entrada a los avisos, a la derecha del saludo: así no baja las apps. */
+.hola:has(.hola-avisos) { display: flex; align-items: center; justify-content: space-between; gap: .4rem 1rem; }
+.hola:has(.hola-avisos) h1 { min-width: 0; }
+.hola-avisos { flex: none; display: inline-flex; align-items: center; gap: .4rem; min-height: var(--tap); margin: -.5rem -.3rem -.5rem 0; padding: 0 .3rem; font-size: var(--t-body); font-weight: 600; color: var(--ink-2); text-decoration: none; }
+.hola-avisos:hover { color: var(--ink); }
+.hola-avisos svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.cuantos { min-width: 1.45rem; padding: 0 .4rem; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .8rem; font-weight: 700; line-height: 1.45rem; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 15em) { .hola:has(.hola-avisos) { flex-wrap: wrap; } } /* la letra al doble en un móvil */
 .apps { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(5.5rem, 50% - .3rem), 1fr)); gap: .25rem .6rem; margin: 1.1rem 0 0; margin-inline: -.35rem; padding: 0; }
 .app { display: grid; justify-items: center; align-content: start; gap: .1rem; height: 100%; padding: .7rem .25rem; border-radius: var(--r); text-align: center; text-decoration: none; transition: background .15s; }
 .app:active { background: var(--rule-soft); }
@@ -56,7 +64,7 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 /* El botón de cerrar, al lado mientras quepa, también en un móvil. */
 .sesiones .row { flex-wrap: wrap; }
 .sesiones .row-body { flex: 1 1 11rem; }
-.sesiones .row-actions { width: auto; margin-left: auto; padding: .5rem .8rem; }
+.sesiones .row-actions { width: auto; max-width: 100%; margin-left: auto; padding: .5rem .8rem; }
 .salir { margin-top: 2.2rem; }
 .salir .help { max-width: 30rem; margin: .7rem 0 0; }
 .pasos { list-style: none; counter-reset: paso; margin: 0; padding: 0; }
@@ -73,4 +81,53 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .codigos { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr)); gap: .1rem 1.4rem; margin: 0; padding: 0; font: 600 1.02rem/1.2 var(--mono); }
 .codigos li { padding: .6rem 0; border-bottom: 1px solid var(--rule-soft); overflow-wrap: anywhere; }
 
-@media (forced-colors: active) { .app-icono { border: 1px solid CanvasText; } }
+/* Avisos */
+#push > summary { flex-wrap: wrap; overflow-wrap: break-word; }
+#push .rows { margin-top: 1rem; }
+#push .btn.primary { margin-top: .9rem; }
+#push-texto { margin: .3rem 0 0; max-width: 34rem; text-wrap: pretty; }
+.push-dice { margin: .8rem 0 0; font-size: var(--t-body); }
+.push-dice:empty { display: none; }
+.bandeja-alto { margin-top: 1.6rem; }
+.bandeja-alto form { margin: 0; }
+.bandeja-alto + .group { margin-top: 1rem; }
+.avisos .row { display: block; }
+.aviso-alto { position: relative; display: flex; align-items: stretch; }
+.avisos :is(.row-link, .row-body) { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .8rem; padding-right: .2rem; }
+.avisos .app-icono { width: 2.25rem; height: 2.25rem; margin: .1rem 0 0; }
+.avisos .app-icono b, .avisos .app-icono img::after { font-size: 1.05rem; }
+.aviso-dentro { display: grid; gap: .15rem; min-width: 0; }
+.aviso-titulo { font-weight: 400; line-height: 1.35; overflow-wrap: anywhere; }
+.aviso-cuerpo { color: var(--ink-2); font-size: var(--t-body); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+/* Lo no leído: en negrita y con un punto. El punto es un borde para que se vea también
+   con los colores del sistema. */
+.nuevo .aviso-titulo { font-weight: 700; }
+.nuevo .aviso-titulo::before { content: ""; display: inline-block; margin-right: .45rem; border: .27rem solid var(--accent); border-radius: 50%; vertical-align: .1em; }
+/* Marcar y borrar, detrás de los tres puntos: un <details>, que va sin JavaScript. */
+.mas { flex: none; }
+.mas > summary { display: grid; place-items: center; width: var(--tap); height: 100%; max-height: 3.6rem; color: var(--muted); cursor: pointer; list-style: none; }
+.mas > summary::-webkit-details-marker { display: none; }
+.mas > summary:is(:hover, :focus-visible), .mas[open] > summary { color: var(--ink); }
+.mas > summary:focus-visible { outline-offset: -4px; }
+.mas svg { width: 1.3rem; height: 1.3rem; fill: currentColor; }
+.aviso-alto:has(.mas[open]) { padding-bottom: 3.4rem; }
+.mas-ops { scroll-margin-block: 1rem; position: absolute; left: 4.05rem; bottom: .65rem; display: flex; gap: .5rem; }
+.mas-ops form { margin: 0; }
+/* Uno largo: el principio y, al pedirlo, el texto entero en su lugar. */
+.entero { padding: 0 1rem .3rem 4.05rem; }
+.entero > summary { display: flex; align-items: center; width: fit-content; min-height: var(--tap); color: var(--accent); font-weight: 650; font-size: var(--t-body); cursor: pointer; list-style: none; }
+.entero > summary::-webkit-details-marker { display: none; }
+.entero:not([open]) .menos, .entero[open] .ver { display: none; }
+.entero .aviso-cuerpo { margin: 0 0 .8rem; }
+.avisos .row:has(.entero[open]) .aviso-alto .aviso-cuerpo { display: none; }
+@media (max-width: 15em) { /* la letra al doble en un móvil: el sitio, para el texto */
+  .avisos .app-icono { display: none; }
+  .aviso-alto:has(.mas[open]) { padding-bottom: 6.6rem; }
+  .row:not(.nuevo) > .aviso-alto:has(.mas[open]) { padding-bottom: 3.4rem; }
+  .entero { padding-left: .8rem; }
+  .mas-ops { left: .8rem; flex-wrap: wrap; }
+}
+.bandeja-pie { margin: 1.6rem 0 .4rem; }
+#borrar-leidos .dangerzone { margin: .4rem 0 0; }
+
+@media (forced-colors: active) { .cuantos { border: 1px solid CanvasText; } .app-icono { border: 1px solid CanvasText; } }

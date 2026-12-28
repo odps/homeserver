@@ -232,6 +232,7 @@ func newHarness(t testing.TB) *harness {
 		svDir:        filepath.Join(dir, "sv"),
 		alerts:       newAlerter(dir),
 	}
+	g.appSessions.alCerrar = g.alCerrarSesion
 	g.repaso(time.Now())
 	gw := httptest.NewServer(g.handler())
 	t.Cleanup(gw.Close)

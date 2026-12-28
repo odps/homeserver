@@ -23,8 +23,10 @@ import (
 	"homeserver/platform/statefile"
 )
 
-// Avisos por Telegram, sin IA: comprobaciones programadas que mandan un
-// mensaje con el bot del asistente al ID de Telegram de su dueño. Cada tipo se
+// Avisos, sin IA: comprobaciones programadas. Cada aviso se guarda en la bandeja
+// de su dueño (bandeja.go), sale a los navegadores donde los ha activado (push.go)
+// y, si no lo ha apagado, también por Telegram con el bot del asistente. Nunca pasa
+// por el chat: ni es un mensaje suyo ni lo lee el modelo. Cada tipo se
 // activa y se ajusta en el panel (sección Avisos). Las condiciones que duran
 // (batería, temperatura, disco, una app caída) avisan una vez al empezar y,
 // las que importan, otra al terminar; no se repiten mientras duran.
@@ -92,7 +94,11 @@ type alertsConfig struct {
 		Failed bool `json:"failed"`
 		PCDays int  `json:"pc_days"` // 0: sin aviso
 	} `json:"backups"`
-	Security struct {
+	// TelegramOff son los grupos (grupoApps, grupoServidor) que no se mandan también por
+	// Telegram, para que no se mezclen allí con la conversación con el asistente. Se guarda
+	// lo apagado: un fichero de antes, o una versión anterior, es que salen.
+	TelegramOff []string `json:"telegram_off,omitempty"`
+	Security    struct {
 		On bool `json:"on"` // entradas nuevas, contraseñas y códigos (alerta_seguridad.go)
 	} `json:"security"`
 }
@@ -160,6 +166,7 @@ type pendingAlert struct {
 type alertsPending struct {
 	Chapters []string       `json:"chapters,omitempty"` // capítulos para el resumen diario
 	Outbox   []pendingAlert `json:"outbox,omitempty"`   // avisos que no se pudieron enviar
+	Bandeja  []porGuardar   `json:"bandeja,omitempty"`  // los que aún no están en la bandeja
 }
 
 type alertsState struct {
@@ -187,16 +194,23 @@ type alerter struct {
 	telegramAPI string // https://api.telegram.org (sustituible en los tests)
 	http        *http.Client
 	chaptersAt  time.Time
+	sinGuardar  *alertsState                      // el último, si no se ha podido escribir (saveState)
 	phone       func(context.Context) phoneStatus // nil: el del móvil (sustituible en los tests)
-	keyDir      string                            // donde está la clave que cifra lo pendiente
-	box         *seal.Box
+	caja        *cajaAvisos                       // la clave que cifra lo pendiente, la bandeja y las suscripciones
+	bandeja     *bandeja
+	push        *pushStore
+	fecha       fechaFirme // solo en el repaso
 }
 
 func newAlerter(srvDir string) *alerter {
+	env, state := filepath.Join(srvDir, "env"), filepath.Join(srvDir, "state")
+	caja := &cajaAvisos{dir: env}
 	return &alerter{
+		caja:        caja,
+		bandeja:     nuevaBandeja(filepath.Join(state, "bandeja.json"), caja),
+		push:        nuevoPush(filepath.Join(state, "push.json"), env, caja),
 		configPath:  filepath.Join(srvDir, "state", "avisos.json"),
 		statePath:   filepath.Join(srvDir, "state", "avisos-estado.json"),
-		keyDir:      filepath.Join(srvDir, "env"),
 		keysPath:    filepath.Join(srvDir, "data", assistantApp, "claves.env"),
 		telegramAPI: "https://api.telegram.org",
 		http:        &http.Client{Timeout: 20 * time.Second},
@@ -218,26 +232,17 @@ func (a *alerter) saveConfig(c alertsConfig) error {
 // alertsSeal liga el cifrado de lo pendiente a su uso.
 const alertsSeal = "gateway/avisos"
 
-// loadBox abre la clave la primera vez que hace falta. Con a.mu tomado.
-func (a *alerter) loadBox() (*seal.Box, error) {
-	if a.box == nil {
-		box, err := seal.Load(a.keyDir)
-		if err != nil {
-			return nil, err
-		}
-		a.box = box
-	}
-	return a.box, nil
-}
-
 // state lee el estado. Un error es que lo pendiente no se puede descifrar: el
 // resto vale. Con a.mu tomado.
 func (a *alerter) state() (alertsState, error) {
+	if a.sinGuardar != nil {
+		return *a.sinGuardar, nil
+	}
 	s := a.readState()
 	if len(s.Sealed) == 0 {
 		return s, nil
 	}
-	box, err := a.loadBox()
+	box, err := a.caja.abre()
 	if err == nil {
 		err = box.OpenJSON(alertsSeal, s.Sealed, &s.pend)
 	}
@@ -245,17 +250,23 @@ func (a *alerter) state() (alertsState, error) {
 }
 
 // saveState guarda el estado con lo pendiente cifrado. Si no se puede cifrar,
-// se guarda sin ello: mejor perder un aviso que dejarlo escrito en claro.
+// se guarda sin ello: mejor perder un aviso que dejarlo escrito en claro. Lo que no se
+// guarda sigue en memoria: con el disco lleno, partir en cada ronda del fichero de antes
+// sería avisar cada minuto de lo mismo.
 func (a *alerter) saveState(s alertsState) error {
 	s.Sealed = nil
 	var errSeal error
-	if len(s.pend.Chapters)+len(s.pend.Outbox) > 0 {
+	if len(s.pend.Chapters)+len(s.pend.Outbox)+len(s.pend.Bandeja) > 0 {
 		var box *seal.Box
-		if box, errSeal = a.loadBox(); errSeal == nil {
+		if box, errSeal = a.caja.abre(); errSeal == nil {
 			s.Sealed, errSeal = box.SealJSON(alertsSeal, s.pend)
 		}
 	}
-	return errors.Join(errSeal, writeJSONFile(a.statePath, s))
+	err := errors.Join(errSeal, writeJSONFile(a.statePath, s))
+	if a.sinGuardar = nil; err != nil {
+		a.sinGuardar = &s
+	}
+	return err
 }
 
 // cleanState reescribe al arrancar el fichero de una versión anterior, que
@@ -422,23 +433,50 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 	if len(out) > 0 {
 		// Antes de enviar nada: si la pasarela muere a mitad, los avisos que las
 		// apps ya dan por entregados y los eventos ya leídos salen al volver.
-		s.pend.Outbox = append(s.pend.Outbox, out...)
+		dueno, hayDueno := g.duenoAvisos(c.User)
+		// Sin bot no hay Telegram al que esperar: con la bandeja ya ha llegado.
+		sinTelegram := hayDueno && !a.hayBot()
 		for _, p := range out {
+			if !sinTelegram && c.porTelegram(grupoDe(p.Kind)) {
+				s.pend.Outbox = append(s.pend.Outbox, p)
+			} else {
+				p.Error = "" // no falta nada por mandar
+			}
 			s.Log = append(s.Log, p.sentAlert)
+			if hayDueno {
+				s.pend.Bandeja = append(s.pend.Bandeja, porGuardar{dueno, g.paraBandeja(c, p)})
+			}
 		}
 		if len(s.Log) > 30 {
 			s.Log = s.Log[len(s.Log)-30:]
 		}
 		guarda()
 	}
+	if len(s.pend.Bandeja) > 0 && g.guardaEnBandeja(s.pend.Bandeja, now) {
+		s.pend.Bandeja = nil
+		guarda()
+	}
+	// El push y Telegram salen a la vez: ninguno espera a que el otro conteste.
+	var push sync.WaitGroup
+	push.Go(func() { g.mandaPush(ctx, now) })
+	defer push.Wait()
 	// Los que fallan (sin red, Telegram caído) se reintentan durante 2 horas.
 	var retry []pendingAlert
 	cola := s.pend.Outbox
+	mudo := false
 	for i, p := range cola {
-		if now.Sub(p.Time) > 2*time.Hour {
+		if now.Sub(p.Time) > maxReintento {
 			continue
 		}
-		err := a.send(ctx, p.Text, quiet(c, now), headings(p)...)
+		// Si uno se queda sin respuesta, los demás también: 20 segundos cada uno retrasarían
+		// la ronda siguiente, y con ella el push de lo nuevo.
+		err := errTelegramMudo
+		if !c.porTelegram(grupoDe(p.Kind)) {
+			err = nil // lo han apagado con este en la cola: ya no falta por mandar
+		} else if !mudo {
+			err = a.send(ctx, p.Text, quiet(c, now), headings(p)...)
+			mudo = errors.Is(err, errTelegramMudo)
+		}
 		result := ""
 		if err != nil {
 			result = err.Error()
@@ -752,6 +790,8 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 	}
 }
 
+const vuelveUna, vuelvenVarias = " vuelve a funcionar", " vuelven a funcionar"
+
 // alertApps avisa de una app que lleva un rato sin responder, y cuando vuelve; las de una
 // misma unidad que caen o vuelven a la vez, en un aviso. Devuelve las que ahora no
 // funcionan. Pregunta siempre, sin la caché del panel: una app que acaba de volver no
@@ -800,10 +840,10 @@ func (g *gateway) alertApps(ctx context.Context, c alertsConfig, s *alertsState,
 	}
 	for _, list := range g.porUnidad(vueltas) {
 		if len(list) == 1 {
-			add("app", fmt.Sprintf("La app %s vuelve a funcionar.", list[0].Name))
+			add("app", fmt.Sprintf("La app %s"+vuelveUna+".", list[0].Name))
 			continue
 		}
-		add("app", fmt.Sprintf("%d apps de la unidad %s vuelven a funcionar: %s.", len(list), g.nombreUnidad(list), lista(nombres(list))))
+		add("app", fmt.Sprintf("%d apps de la unidad %s"+vuelvenVarias+": %s.", len(list), g.nombreUnidad(list), lista(nombres(list))))
 	}
 	return down
 }
@@ -910,7 +950,13 @@ func quiet(c alertsConfig, now time.Time) bool {
 
 var madrid = hora.Madrid
 
-var errNoBot = errors.New("el bot no está configurado (sección Asistente)")
+var (
+	errNoBot        = errors.New("el bot no está configurado (sección Asistente)")
+	errTelegramMudo = errors.New("Telegram no responde")
+)
+
+// maxReintento es hasta cuándo se vuelve a intentar mandar un aviso, por donde sea.
+const maxReintento = 2 * time.Hour
 
 // send manda el aviso con el bot del asistente a su dueño.
 // tgEntity es un trozo con formato en un mensaje de Telegram: así no hace
@@ -941,6 +987,11 @@ func headings(al pendingAlert) []tgEntity {
 	return out
 }
 
+func (a *alerter) hayBot() bool {
+	m := readEnvFile(a.keysPath)
+	return m["TELEGRAM_TOKEN"] != "" && m["TELEGRAM_USER_ID"] != ""
+}
+
 func (a *alerter) send(ctx context.Context, text string, silent bool, entities ...tgEntity) error {
 	m := readEnvFile(a.keysPath)
 	token, chat := m["TELEGRAM_TOKEN"], m["TELEGRAM_USER_ID"]
@@ -958,7 +1009,7 @@ func (a *alerter) send(ctx context.Context, text string, silent bool, entities .
 	resp, err := a.http.Do(req)
 	if err != nil {
 		// El error de red lleva la URL, y la URL el token: no se muestra.
-		return errors.New("Telegram no responde")
+		return errTelegramMudo
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

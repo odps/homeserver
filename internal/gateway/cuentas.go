@@ -356,6 +356,7 @@ func (g *gateway) repaso(now time.Time) {
 	defer g.cuentas.op.Unlock()
 	g.repasoCuentas(now)
 	g.repasoSesiones(now)
+	g.repasoAvisos(now)
 	if err := g.cuentas.guardaPasos(); err != nil && !errors.Is(err, errCuentasRotas) {
 		g.log.Error("cuentas: el último código usado", "err", err)
 	}

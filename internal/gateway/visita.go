@@ -31,7 +31,19 @@ type claveCtx int
 const (
 	quienKey claveCtx = iota
 	visitaKey
+	fondoKey
 )
+
+// sinUso es para lo que pide el navegador por su cuenta, sin que nadie esté mirando (el
+// service worker de los avisos): vale la sesión, pero no cuenta como que se ha usado. Si no,
+// con un aviso al día no caducaría nunca la de un móvil perdido.
+func sinUso(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), fondoKey, true)))
+	})
+}
+
+func deFondo(r *http.Request) bool { return r.Context().Value(fondoKey) != nil }
 
 func conQuien(r *http.Request, q quien) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), quienKey, q))
@@ -69,9 +81,19 @@ func (g *gateway) visitaDe(r *http.Request) (visita, bool) {
 	var v visita
 	now, ip := g.clock(), clientIP(r)
 	if c, err := r.Cookie(appCookie); err == nil {
-		if sess, ok := g.appSessions.get(c.Value, ip, now); ok {
+		var sess *session
+		var ok bool
+		if deFondo(r) {
+			sess, ok = g.appSessions.mira(c.Value, now)
+		} else {
+			sess, ok = g.appSessions.get(c.Value, ip, now)
+		}
+		if ok {
 			v, _ = g.visitaCon(sess, now)
 		}
+	}
+	if deFondo(r) { // la del panel no pinta nada ahí
+		return v, v.Ses != nil
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if sess, ok := g.sessions.get(c.Value, ip, now); ok && cuadraPanel(sess, g.cuentas.panel.actual()) {
@@ -157,6 +179,11 @@ func (g *gateway) conVisita(next http.Handler) http.Handler {
 			// Quien solo ha entrado por /login no tiene apps: lo suyo es Administración.
 			if v.Panel != nil && r.URL.Path == "/" && soloLee(r) {
 				http.Redirect(w, r, rutaAdministracion, http.StatusSeeOther)
+				return
+			}
+			if !soloLee(r) && esPagina(r) { // un formulario sin JavaScript: que se vea por dónde seguir
+				g.falla(w, r, http.StatusUnauthorized, "no autorizado", fallo{Entrar: true, Avisos: strings.HasPrefix(r.URL.Path, rutaAvisos),
+					What: "Tu sesión se ha cerrado", Text: "No se ha cambiado nada. Entra otra vez y repítelo."})
 				return
 			}
 			g.alLogin(w, r)

@@ -108,10 +108,46 @@ type Inicio struct {
 	Apps                   []Tarjeta
 	Administra, Recomienda bool
 	Notas                  []string // solo lo que hay que arreglar
+	// Avisos: hay bandeja y se enseña su entrada; AvisosSinLeer, los que no ha leído.
+	Avisos        bool
+	AvisosSinLeer int
 }
 
 // Tarjeta es una app del inicio. Letra es lo que se ve si no hay icono o no llega.
 type Tarjeta struct{ Titulo, Href, Icono, Letra, Nota string }
+
+// Avisos es «avisos»: la bandeja. No tiene nada que ver con el chat, ni al revés.
+type Avisos struct {
+	Marco
+	Dias    []DiaAvisos // del más nuevo al más viejo
+	SinLeer int
+	// Ultimo es el id del más nuevo que se ve, y UltimaHora su hora, por si lo borran en
+	// otro sitio antes de marcarlos.
+	Ultimo, UltimaHora string
+	Push               []Aparato // navegadores donde están activados
+	Telegram           bool      // siguen saliendo también por Telegram
+	Parado             string    // por qué no van a llegar nuevos; vacío, llegan
+}
+
+// DiaAvisos son los de un día: «Hoy», «Ayer», «sáb 26 dic».
+type DiaAvisos struct {
+	Titulo string
+	Avisos []AvisoBandeja
+}
+
+// AvisoBandeja es uno. Letra es lo que se ve si no hay icono o no llega. Entero, si no está
+// vacío, es todo el texto de uno largo, y Cuerpo solo el principio.
+type AvisoBandeja struct {
+	Entero                                         string
+	ID, Titulo, Cuerpo, Enlace, Hora, Icono, Letra string
+	Leido                                          bool
+}
+
+// Aparato es un navegador que recibe los avisos. Este: es el que abre la página.
+type Aparato struct {
+	ID, Nombre, Desde string
+	Este              bool
+}
 
 // Nuevo prepara las páginas. Si una plantilla está mal da un error, y la pasarela no
 // arranca: así el updater vuelve a la versión anterior.
@@ -122,6 +158,10 @@ func Nuevo() (*ui.Kit, error) {
 		Funcs: template.FuncMap{"hace": hace, "dia": dia, "grupos": grupos, "otpauth": otpauth},
 	})
 }
+
+// ServiceWorker es el de los avisos. Va aparte de los demás estáticos: su dirección no
+// lleva hash, y de ella sale qué páginas son suyas (/avisos/).
+func ServiceWorker() ([]byte, error) { return webFS.ReadFile("web/static/avisos-sw.js") }
 
 // hace es cuándo se usó por última vez una sesión.
 func hace(t time.Time) string {

@@ -30,7 +30,7 @@ import (
 const cookieName = "__Host-hs_session"
 
 // Rutas propias de la pasarela; ninguna app puede llamarse así.
-var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true, "api": true}
+var reserved = map[string]bool{"static": true, "login": true, "logout": true, "panel": true, "healthz": true, "_hs": true, "administracion": true, "api": true, "avisos": true}
 
 //go:embed web
 var webFS embed.FS
@@ -223,7 +223,7 @@ type gateway struct {
 	svDir        string
 	slowPhone    cached[phoneStatus]
 	estados      estadosApps                                      // salud de las apps (system.go)
-	alerts       *alerter                                         // avisos por Telegram; nil en los tests que no los usan
+	alerts       *alerter                                         // los avisos, su bandeja y el push; nil en los tests que no los usan
 	assistantMu  sync.Mutex                                       // cambios de claves.env y del token del asistente
 	appKey       *appKey                                          // clave para las apps (proxykey.go); nil: no se manda
 	parada       context.Context                                  // se cierra al parar (servir.go); nil en los tests que no paran
@@ -259,6 +259,7 @@ func (g *gateway) handler() http.Handler {
 		})
 	}
 	g.rutasInicio(mux)
+	g.rutasAvisos(mux)
 	mux.HandleFunc(rutaAPI, g.api)
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
