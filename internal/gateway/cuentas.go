@@ -66,6 +66,8 @@ type cuentaStore struct {
 	clave string // la que cifra los códigos de verificación (caja)
 	panel *factorPanel
 
+	llaves *llaveStore // las llaves de acceso, en su fichero (llaves.go)
+
 	op      sync.Mutex // operaciones de varios ficheros y el repaso, de una en una
 	avisada bool       // ya se ha dicho que están rotas; con op
 
@@ -82,6 +84,7 @@ func newCuentaStore(state, env, secreto string) *cuentaStore {
 	return &cuentaStore{
 		path: filepath.Join(state, "gateway-accounts.json"), clave: filepath.Join(env, claveCuentas),
 		panel: nuevoFactorPanel(filepath.Join(env, "gateway.env"), secreto), pasos: map[string]pasoUsado{},
+		llaves: newLlaveStore(state, env),
 	}
 }
 
@@ -355,6 +358,7 @@ func (g *gateway) repaso(now time.Time) {
 	g.cuentas.op.Lock()
 	defer g.cuentas.op.Unlock()
 	g.repasoCuentas(now)
+	g.repasoLlaves()
 	g.repasoSesiones(now)
 	g.repasoAvisos(now)
 	if err := g.cuentas.guardaPasos(); err != nil && !errors.Is(err, errCuentasRotas) {
@@ -373,6 +377,7 @@ func (g *gateway) repasoSesiones(now time.Time) {
 	var users map[string]appUser
 	leidas, valen := false, false
 	estados := map[string]estadoCuenta{}
+	sinSuLlave := g.llavesDeSesion()
 	g.appSessions.repasa(now, func(sess *session) bool {
 		if !leidas {
 			var hay bool
@@ -401,7 +406,7 @@ func (g *gateway) repasoSesiones(now time.Time) {
 			}
 			sess.Fac, sess.AMR = e.f.id, amr2c
 		}
-		return !cuadra(sess, credCuenta(u.Hash), e)
+		return !cuadra(sess, credCuenta(u.Hash), e) || sinSuLlave(sess, u, e)
 	})
 	f := g.cuentas.panel.actual()
 	g.sessions.repasa(now, func(sess *session) bool {
@@ -723,8 +728,8 @@ func (g *gateway) cambiaCuenta(usuario string, f func(*appUser) error) error {
 	return err
 }
 
-// claveNueva pone una contraseña temporal y cierra sus sesiones; si es la que abre
-// Administración, también las del panel.
+// claveNueva pone una contraseña temporal, cierra sus sesiones y quita sus llaves de acceso;
+// si es la que abre Administración, también las sesiones del panel.
 func (g *gateway) claveNueva(usuario string) (clave string, err error) {
 	g.cuentas.op.Lock()
 	defer g.cuentas.op.Unlock()
@@ -733,9 +738,12 @@ func (g *gateway) claveNueva(usuario string) (clave string, err error) {
 	}
 	now := g.clock()
 	g.appSessions.revokeUser(usuario, now)
-	if u, _ := g.users.get(usuario); g.cuentas.de(usuario, u).c.Panel {
+	u, _ := g.users.get(usuario)
+	e := g.cuentas.de(usuario, u)
+	if e.c.Panel {
 		g.sessions.revoke("", now)
 	}
+	g.quitaLlaves(e.id, usuario, "administración")
 	return clave, nil
 }
 
@@ -752,6 +760,7 @@ func (g *gateway) bajaCuenta(usuario string) error {
 	if err := s.sueltaDe(usuario, u); err != nil {
 		return err
 	}
+	id := s.de(usuario, u).id
 	if _, err := g.tokens.revokeUser(usuario, time.Time{}); err != nil {
 		return err
 	}
@@ -760,6 +769,7 @@ func (g *gateway) bajaCuenta(usuario string) error {
 	}
 	now := g.clock()
 	g.appSessions.revokeUser(usuario, now)
+	g.quitaLlaves(id, usuario, "administración")
 	err := s.cambia(func(m map[string]cuenta) error {
 		if id, c, ok := suya(m, usuario, u.Created); ok {
 			m[id] = cuenta{User: c.User, Created: c.Created, Deleted: now.UTC()}
@@ -772,7 +782,8 @@ func (g *gateway) bajaCuenta(usuario string) error {
 	return nil
 }
 
-// quitaCodigo deja a una cuenta sin código de verificación, y cierra sus sesiones.
+// quitaCodigo deja a una cuenta sin código de verificación ni llaves de acceso, y cierra sus
+// sesiones.
 func (g *gateway) quitaCodigo(usuario string) error {
 	g.cuentas.op.Lock()
 	defer g.cuentas.op.Unlock()
@@ -791,6 +802,7 @@ func (g *gateway) quitaCodigo(usuario string) error {
 		return err
 	}
 	g.appSessions.revokeUser(usuario, g.clock())
+	g.quitaLlaves(e.id, usuario, "administración")
 	g.audit.add("codigo_quitado", "", map[string]string{"usuario": usuario, "origen": "administración"})
 	return nil
 }
@@ -810,6 +822,7 @@ func (g *gateway) reparaCuentas() (sinCodigo []string, err error) {
 	}
 	if err == nil {
 		g.cuentas.avisada = false
+		g.repasoLlaves() // las cuentas tienen otro id
 		g.repasoSesiones(g.clock())
 	}
 	return sinCodigo, err

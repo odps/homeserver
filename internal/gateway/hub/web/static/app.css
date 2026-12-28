@@ -56,6 +56,22 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .codigo { font: 500 1.5rem/1.2 var(--mono); letter-spacing: .22em; font-variant-numeric: tabular-nums; }
 .codigo.recuperacion { font-size: 1.05rem; letter-spacing: .04em; }
 
+/* Llaves de acceso. Al confirmar, su botón es el principal, y el del código, el segundo. */
+.puerta form:has([data-llave=entrar]) { margin-top: 0; }
+.puerta .llave .btn { margin-top: 0; }
+.llave .help { margin: .6rem 0 0; }
+.puerta .llave .help { text-align: center; }
+/* El hueco del botón, antes de que llave.js lo enseñe: si no, el código se movería bajo el dedo. */
+@media (scripting: enabled) { .puerta [data-llave=confirmar][hidden] { display: block !important; visibility: hidden; } }
+.llave .btn[aria-disabled=true] { transform: none; }
+.llave:not([hidden]) ~ .btn.primary { background: var(--card); border-color: var(--field); color: var(--ink); }
+.llave-dice { margin: 0; font-size: var(--t-body); text-wrap: pretty; } /* siempre está: si no, no se lee en voz alta */
+.llave-dice:not(:empty) { margin-top: .8rem; }
+.llave-dice a { display: inline-flex; align-items: center; min-height: var(--tap); margin-block: -.7rem; padding-inline: .2rem; color: var(--accent); font-weight: 600; }
+.puerta-o { display: flex; align-items: center; gap: .8rem; margin: 1.4rem 0; color: var(--muted); font-size: var(--t-small); }
+.puerta-o::before, .puerta-o::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.puerta-o + .btn, .llave + .field { margin-top: 0; }
+
 /* Mi cuenta */
 .estrecho { max-width: 30rem; }
 .usuario { font-family: var(--mono); font-size: .95em; color: var(--ink-2); }
@@ -80,6 +96,19 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .qr .clave { margin: .7rem 0; color: var(--ink); font: 600 1.02rem/1.6 var(--mono); overflow-wrap: break-word; }
 .codigos { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr)); gap: .1rem 1.4rem; margin: 0; padding: 0; font: 600 1.02rem/1.2 var(--mono); }
 .codigos li { padding: .6rem 0; border-bottom: 1px solid var(--rule-soft); overflow-wrap: anywhere; }
+
+.anadir { margin-top: 1.5rem; }
+.llaves .row { position: relative; display: block; }
+.llaves .row-body { padding-right: 5rem; }
+.quitar > summary { position: absolute; top: .3rem; right: .4rem; display: flex; align-items: center; min-height: var(--tap); padding: 0 .6rem; color: var(--danger); font-size: var(--t-small); font-weight: 600; cursor: pointer; list-style: none; }
+.quitar > summary::-webkit-details-marker { display: none; }
+.quitar > summary:focus-visible { outline-offset: -3px; }
+.quitar > form { padding: 0 1rem 1.1rem; }
+.quitar p { max-width: 34rem; margin: 0 0 .9rem; }
+@media (max-width: 15em) { /* la letra al doble en un móvil: debajo, y el sitio para el nombre */
+  .llaves .row-body { padding-right: 1rem; }
+  .quitar > summary { position: static; padding: 0 1rem; }
+}
 
 /* Avisos */
 #push > summary { flex-wrap: wrap; overflow-wrap: break-word; }

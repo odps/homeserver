@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -54,15 +55,15 @@ func muestras(t testing.TB) []muestra {
 		return append(out, Tarjeta{Titulo: "Asistente", Href: "/administracion/#asistente", Letra: "A", Nota: "Por Telegram"})[:n]
 	}
 	sesiones := []Sesion{
-		{ID: "a", Aparato: "Chrome en Android", IP: "192.0.2.10", Vista: now, Esta: true},
-		{ID: "b", Aparato: "Firefox en Windows", IP: "198.51.100.23", Vista: now.Add(-3 * 24 * time.Hour)},
+		{ID: "a", Aparato: "Chrome en Android", IP: "192.0.2.10", Vista: now, Esta: true, Como: "con llave de acceso"},
+		{ID: "b", Aparato: "Firefox en Windows", IP: "198.51.100.23", Vista: now.Add(-3 * 24 * time.Hour), Como: "con código"},
 		{ID: "c", Aparato: "Chrome en Windows", IP: "2001:db8:85a3::8a2e:370:7334", Vista: now.Add(-5 * time.Hour), Panel: true},
 	}
 	largo := "María de los Ángeles Fernández-Villaverde y Montenegro"
 	cuenta := func(f func(*Cuenta)) func() ui.Data {
 		return func() ui.Data {
 			c := &Cuenta{Marco: marco("Mi cuenta"), Usuario: "ana", Nombre: "Ana", Factor: true, Vinculada: true, Completa: true,
-				Quedan: 6, Sesiones: sesiones, Caduca: now.Add(80 * 24 * time.Hour), Dias: 90}
+				Quedan: 6, Llaves: 2, Sesiones: sesiones, Caduca: now.Add(80 * 24 * time.Hour), Dias: 90}
 			f(c)
 			return c
 		}
@@ -126,6 +127,33 @@ func muestras(t testing.TB) []muestra {
 			c.Marco = bien(c.Marco, "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos.")
 		})},
 		{"cuenta-a-medias", "cuenta", "", "Ana", cuenta(func(c *Cuenta) { c.Completa, c.Sesiones, c.Quedan = false, nil, 1 })},
+		{"entrar-llave", "entrar", "/libros", "", func() ui.Data {
+			return &Entrar{Marco: marco("Entrar"), Titulo: "Libros", Icono: "/iconos/libros.svg", Next: "/libros/", Llaves: true}
+		}},
+		{"confirmar-llave", "codigo", "/libros", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/libros/_confirmar", Next: "/libros/_cuenta/clave", Cancelar: "/libros/_cuenta", Llaves: true}
+		}},
+		{"confirmar-llave-mal", "codigo", "", "Ana", func() ui.Data {
+			return &Codigo{Marco: mal(marco("Confirma que eres tú"), "Ese código no vale."), Accion: "/_confirmar", Next: "/_cuenta", Cancelar: "/_cuenta", Llaves: true}
+		}},
+		{"confirmar-llave-post", "codigo", "", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/panel/avisos", Cancelar: "/administracion/", Llaves: true,
+				Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"llave", "de la app"}}}
+		}},
+		{"confirmar-llave-recuperacion", "codigo", "", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/_confirmar", Next: "/_cuenta", Cancelar: "/_cuenta", Llaves: true, Recuperacion: true}
+		}},
+		{"llaves", "cuenta-llaves", "", "Ana", func() ui.Data {
+			return &Llaves{Marco: bien(marco("Llaves de acceso"), "Llave añadida. La próxima vez, pulsa «Entrar con llave de acceso»."), Lista: []LlaveVer{
+				{ID: "k1", Nombre: "Google, Chrome en Android", Alta: "28/12/2026", Esta: true, Sincroniza: true, Uso: "ahora"},
+				{ID: "k2", Nombre: "Windows Hello, Chrome en Windows", Alta: "20/11/2026"},
+				{ID: "k3", Nombre: "Un gestor de contraseñas con un nombre larguísimo, Samsung Internet en Android", Alta: "02/10/2026", Uso: "hace 12 días"}}}
+		}},
+		{"llaves-vacia", "cuenta-llaves", "/libros", "Ana", func() ui.Data { return &Llaves{Marco: marco("Llaves de acceso")} }},
+		{"llaves-sin-codigo", "cuenta-llaves", "", "Luis", func() ui.Data { return &Llaves{Marco: marco("Llaves de acceso"), SinCodigo: true} }},
+		{"llaves-llena", "cuenta-llaves", "", "Ana", func() ui.Data {
+			return &Llaves{Marco: marco("Llaves de acceso"), Llena: true, Lista: []LlaveVer{{ID: "k1", Nombre: "iCloud, Safari en iPhone", Alta: "28/12/2026"}}}
+		}},
 		{"cuenta-clave", "cuenta-clave", "", "Ana", func() ui.Data {
 			return &Clave{Marco: mal(marco("Cambiar la contraseña"), "La contraseña actual no es correcta."), Minimo: 12, Usuario: "ana"}
 		}},
@@ -134,7 +162,7 @@ func muestras(t testing.TB) []muestra {
 		{"cambiar-codigo", "cuenta-codigo", "", "Luis", func() ui.Data { return &Activar{Marco: marco("Cambiar el código"), Cambia: true} }},
 		{"cambiar-codigo-vinculada", "cuenta-codigo", "", "Ana", func() ui.Data { return &Activar{Marco: marco("Cambiar el código"), Cambia: true, Vinculada: true} }},
 		{"codigos", "cuenta-codigos", "", "Ana", func() ui.Data {
-			return &Codigos{Marco: bien(marco("Códigos de recuperación"), "El código de verificación está activado."), Lista: []string{
+			return &Codigos{Marco: bien(marco("Códigos de recuperación"), "El código de verificación está activado."), Llaves: "Tus llaves de acceso siguen valiendo: si no conoces alguna, quítala.", Lista: []string{
 				"abcd-efgh-2345-ijkl", "mnop-qrst-6723-uvwx", "yzab-cdef-4567-ghij", "klmn-opqr-2345-stuv",
 				"wxyz-abcd-6723-efgh", "ijkl-mnop-4567-qrst", "uvwx-yzab-2345-cdef", "ghij-klmn-6723-opqr"}}
 		}},
@@ -217,6 +245,49 @@ func TestRepetirFormulario(t *testing.T) {
 		if !strings.Contains(page, `action="/panel/avisos"`) || !strings.Contains(page, `name="_code"`) || strings.Contains(page, `name="code"`) {
 			t.Error("el código no va en _code, o el formulario no vuelve a su sitio")
 		}
+	}
+}
+
+// TestLlaves: el botón de la llave nace oculto (sin JavaScript no hace nada), la respuesta va
+// en su campo y al sitio de siempre, y no pisa uno de la app que se llame igual.
+func TestLlaves(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const caja = `(?s)<form method="post" action="%s">.{0,400}data-llave="%s" data-reto="%s/_reto"[^>]* hidden>.{0,120}name="%s" data-llave-campo`
+	con := map[string]string{
+		"entrar-llave":         fmt.Sprintf(caja, "/libros/_login", "entrar", "/libros", "llave"),
+		"confirmar-llave":      fmt.Sprintf(caja, "/libros/_confirmar", "confirmar", "/libros", "llave"),
+		"confirmar-llave-mal":  fmt.Sprintf(caja, "/_confirmar", "confirmar", "", "llave"),
+		"confirmar-llave-post": fmt.Sprintf(caja, "/panel/avisos", "confirmar", "", "_llave"),
+		"llaves":               `(?s)action="/_cuenta">.{0,200}value="key-add".{0,60}data-llave="alta" data-reto="/_reto"[^>]* hidden>.{0,120}name="llave" data-llave-campo`,
+		"llaves-vacia":         `data-llave="alta" data-reto="/libros/_reto"`,
+	}
+	for _, m := range muestras(t) {
+		page := pintar(t, k, m)
+		quiero := con[m.nombre]
+		if quiero != "" && !regexp.MustCompile(quiero).MatchString(page) {
+			t.Errorf("%s: el botón no está, no nace oculto o no va a su sitio", m.nombre)
+		}
+		if tiene := strings.Contains(page, "data-llave="); tiene != (quiero != "") || tiene != strings.Contains(page, "/llave.js") {
+			t.Errorf("%s: con botón: %v; con su script: %v", m.nombre, tiene, strings.Contains(page, "/llave.js"))
+		}
+	}
+}
+
+// TestEntrarDesdeConfirmar: si la sesión se ha cerrado, el enlace para entrar lleva entera la
+// dirección a la que se iba.
+func TestEntrarDesdeConfirmar(t *testing.T) {
+	k, err := Nuevo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pintar(t, k, muestra{"confirmar", "codigo", "/libros", "Ana", func() ui.Data {
+		return &Codigo{Marco: Marco{Page: ui.Page{Title: "Confirma que eres tú"}}, Accion: "/libros/_confirmar", Next: "/libros/x?a=1&b=2", Cancelar: "/libros/_cuenta", Llaves: true}
+	}})
+	if !strings.Contains(page, `data-entrar="/libros/_login?next=%2Flibros%2Fx%3Fa%3D1%26b%3D2"`) {
+		t.Errorf("%.200s", page[strings.Index(page, "data-entrar"):])
 	}
 }
 

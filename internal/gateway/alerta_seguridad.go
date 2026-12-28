@@ -12,6 +12,7 @@ import (
 const (
 	avisoClave  = "Seguridad: se ha cambiado una contraseña."
 	avisoCodigo = "Seguridad: ha cambiado el código de verificación de una cuenta."
+	avisoLlave  = "Seguridad: ha cambiado alguna llave de acceso de una cuenta."
 	avisoMira   = "Seguridad: mira Administración, Seguridad."
 )
 
@@ -24,11 +25,13 @@ func textoSeguridad(evento string) string {
 		return avisoClave
 	case "codigo_activado", "codigo_cambiado", "codigo_quitado", "codigos_nuevos":
 		return avisoCodigo
+	case "llave_nueva", "llave_quitada":
+		return avisoLlave
 	case "codigo_recuperacion":
 		return "Seguridad: se ha usado un código de recuperación."
 	case "codigos_fallados":
 		return "Seguridad: alguien sabe una contraseña, o tiene una sesión abierta, y ha fallado el código. Cámbiala si no has sido tú."
-	case "cuenta_vinculada", "cuenta_desvinculada", "cuenta_recreada", "cuentas_rotas", "cuentas_reparadas", "sesiones_rotas":
+	case "cuenta_vinculada", "cuenta_desvinculada", "cuenta_recreada", "cuentas_rotas", "cuentas_reparadas", "sesiones_rotas", "llaves_rotas":
 		return avisoMira
 	}
 	return ""

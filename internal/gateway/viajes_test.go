@@ -162,6 +162,7 @@ type persona struct {
 	galleta map[string]string
 	ip      string
 	cab     map[string]string
+	puerto  string // el que publica la pasarela, «:8443» en el de una app: el de la prueba es otro
 }
 
 func (i *instalacion) persona() *persona {

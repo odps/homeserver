@@ -10,8 +10,8 @@
 //	gateway cuenta lista            las cuentas: quién abre Administración y quién tiene código
 //	gateway cuenta vincular <u>     esa cuenta, y ninguna otra, abre Administración
 //	gateway cuenta desvincular      ninguna: queda /login
-//	gateway cuenta clave <u>        le pone una contraseña temporal
-//	gateway cuenta sin-codigo <u>   le quita el código de verificación
+//	gateway cuenta clave <u>        le pone una contraseña temporal y quita sus llaves de acceso
+//	gateway cuenta sin-codigo <u>   le quita el código de verificación y sus llaves de acceso
 //	gateway cuenta reparar          rehace el fichero de cuentas si está roto
 //	gateway token new <n> [apps] [días] [usuario]  token para el agente o un cliente MCP
 //	                                (apps separadas por comas o *; días 0 = sin caducidad;

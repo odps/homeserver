@@ -130,6 +130,7 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 | `platform/netguard` | Pedir algo a una dirección que decide otro (un feed, un enlace) |
 | `platform/webpush` | Mandar algo a un navegador por su servicio de push |
 | `platform/images` | El turno de abrir una imagen |
+| `platform/llave` | Comprobar las llaves de acceso (WebAuthn): altas, firmas y retos |
 | `platform/statefile` | Escribir un fichero entero o nada |
 | `platform/apptest` | Montar la app en un test, llamarla como alguien y verla en un navegador |
 

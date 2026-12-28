@@ -36,6 +36,8 @@ type Entrar struct {
 	Marco
 	Titulo, Icono, Next, Usuario string
 	DelPanel, SinCodigo          bool // SinCodigo: el panel no tiene código y no se puede abrir
+	// Llaves: hay alguna llave de acceso en el servidor y se enseña su botón. No dice de quién.
+	Llaves bool
 }
 
 // Campo es uno de los de un formulario que se repite.
@@ -48,6 +50,8 @@ type Codigo struct {
 	Accion, Next, Cancelar string
 	Recuperacion           bool
 	Ocultos                []Campo
+	// Llaves: la cuenta tiene alguna llave de acceso y puede confirmar con ella.
+	Llaves bool
 }
 
 // Cuenta es «cuenta», Mi cuenta.
@@ -56,6 +60,7 @@ type Cuenta struct {
 	Usuario, Nombre             string
 	Factor, Vinculada, Completa bool
 	Quedan                      int // códigos de recuperación sin usar
+	Llaves                      int // llaves de acceso que tiene
 	Sesiones                    []Sesion
 	// Volver es la app en la que se está y VolverA, su dirección. Vacío en el inicio.
 	Volver, VolverA string
@@ -69,6 +74,7 @@ type Sesion struct {
 	ID, Aparato, IP string
 	Vista           time.Time
 	Esta, Panel     bool
+	Como            string // cómo se entró: «con llave de acceso», «con código»…
 }
 
 // Clave es «cuenta-clave»: cambiar la contraseña.
@@ -93,6 +99,23 @@ type Activar struct {
 type Codigos struct {
 	Marco
 	Lista []string
+	// Llaves es qué ha pasado con sus llaves de acceso al cambiar el código; vacío, no tiene.
+	Llaves string
+}
+
+// Llaves es «cuenta-llaves»: las llaves de acceso de la cuenta.
+type Llaves struct {
+	Marco
+	SinCodigo bool // hay que activar antes el código de verificación
+	Lista     []LlaveVer
+	Llena     bool // no caben más
+}
+
+// LlaveVer es una llave de acceso. ID es el corto, para quitarla; nunca el de verdad.
+type LlaveVer struct {
+	ID, Nombre, Alta, Uso string // Uso vacío: aún no se ha usado
+	Esta                  bool   // con ella se abrió esta sesión
+	Sincroniza            bool   // la guarda un gestor y vale en más de un dispositivo
 }
 
 // Aviso es «aviso»: una página que explica por qué no se puede seguir y qué hacer.

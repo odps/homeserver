@@ -22,7 +22,7 @@ import (
 type quien struct {
 	Cuenta, User, Name, Role string    // Cuenta vacía: token de servicio, panel o cuentas rotas
 	Via                      string    // web, token, dav, avisos
-	AMR                      []string  // pwd, otp, rec, token
+	AMR                      []string  // pwd, otp, rec, token; con llave de acceso, hwk y user (RFC 8176)
 	Auth                     time.Time // cuándo dio lo último; cero en los tokens
 }
 
@@ -119,6 +119,9 @@ func (g *gateway) visitaCon(sess *session, now time.Time) (visita, bool) {
 	}
 	if sess.conCodigo() {
 		v.AMR, v.Auth = strings.Split(sess.AMR, "+"), sess.FactorAt
+		if sess.AMR == amrLlave {
+			v.AMR = []string{"hwk", "user"}
+		}
 	}
 	if v.rotas {
 		v.Factor = true // puede que sí: que se note
@@ -223,8 +226,8 @@ func (g *gateway) aConfirmar(w http.ResponseWriter, r *http.Request, next string
 	http.Redirect(w, r, baseDe(r)+"/_confirmar?next="+url.QueryEscape(next), http.StatusSeeOther)
 }
 
-// Un POST de Administración sin código reciente se repite con él. Estos dos campos son de
-// la página que lo pide y no pasan de aquí.
+// Un POST de Administración sin código reciente se repite con él. Estos dos campos, y
+// campoLlave, son de la página que lo pide y no pasan de aquí.
 const (
 	campoCodigo = "_code"
 	campoCon    = "_con"
@@ -304,11 +307,11 @@ func (g *gateway) faltaCodigo(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) repiteConCodigo(w http.ResponseWriter, r *http.Request, v visita) (*http.Request, bool) {
 	recupera := r.PostFormValue(campoCon) == conRecupera
 	status, mal := http.StatusOK, ""
-	if r.PostFormValue(campoCodigo) != "" {
+	if firmada := r.PostFormValue(campoLlave); firmada != "" || r.PostFormValue(campoCodigo) != "" {
 		var v2 visita
-		v2, status, mal = g.confirmaCon(w, r, v, true)
+		v2, status, mal = g.confirmaCon(w, r, v, true, firmada)
 		if status == http.StatusOK {
-			for _, k := range []string{campoCodigo, campoCon} {
+			for _, k := range []string{campoCodigo, campoCon, campoLlave} {
 				r.Form.Del(k)
 				r.PostForm.Del(k)
 			}
@@ -319,10 +322,10 @@ func (g *gateway) repiteConCodigo(w http.ResponseWriter, r *http.Request, v visi
 			return ponVisita(r, v2, abre), true
 		}
 	}
-	d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Accion: r.URL.Path, Cancelar: rutaAdministracion, Recuperacion: recupera}
+	d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Accion: r.URL.Path, Cancelar: rutaAdministracion, Recuperacion: recupera, Llaves: g.confirmaConLlave(r, v, true)}
 	d.Error = errDe(mal)
 	for _, k := range clavesDe(r.PostForm) {
-		if k == campoCodigo || k == campoCon {
+		if k == campoCodigo || k == campoCon || k == campoLlave {
 			continue
 		}
 		for _, val := range r.PostForm[k] {

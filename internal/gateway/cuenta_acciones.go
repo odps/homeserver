@@ -35,6 +35,7 @@ var paginaDe = map[string]string{
 	"password": "/_cuenta/clave", "factor-start": "/_cuenta/codigo", "factor-confirm": "/_cuenta/codigo",
 	"factor-remove": "/_cuenta/codigo", "recovery-new": "/_cuenta/codigos",
 	"logout-others": "/_cuenta", "logout-all": "/_cuenta", "logout-one": "/_cuenta",
+	"key-add": "/_cuenta/llaves", "key-remove": "/_cuenta/llaves",
 }
 
 func (g *gateway) avisaRotas(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +46,7 @@ func (g *gateway) avisaRotas(w http.ResponseWriter, r *http.Request) {
 
 // postCuenta es POST <base>/_cuenta, dentro de conVisita.
 func (g *gateway) postCuenta(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxCuerpoLlave)
 	v, _ := g.visitaDe(r)
 	if !v.Ses.csrfOK(r.PostFormValue("csrf")) {
 		g.formularioCaducado(w, r, fallo{Cuenta: true})
@@ -74,6 +75,10 @@ func (g *gateway) postCuenta(w http.ResponseWriter, r *http.Request) {
 		g.cierraSesiones(w, r, v, action)
 	case action == "password":
 		g.cambiaClave(w, r, v)
+	case action == "key-add":
+		g.ponLlave(w, r, v)
+	case action == "key-remove":
+		g.quitaMiLlave(w, r, v)
 	case action == "factor-start":
 		g.empiezaCodigo(w, r, v)
 	case action == "factor-confirm":
@@ -143,7 +148,7 @@ func (g *gateway) cambiaClave(w http.ResponseWriter, r *http.Request, v visita) 
 		g.noGuardado(w, r, err)
 		return
 	}
-	conPush := g.tienePush(v)
+	conPush, llaves := g.tienePush(v), g.siguenLlaves(v, credCuenta(hash), v.f.id)
 	if r, ok = g.sesionPropia(w, r, v, func(s *session) { s.Cred = credCuenta(hash) }); !ok {
 		return
 	}
@@ -154,6 +159,9 @@ func (g *gateway) cambiaClave(w http.ResponseWriter, r *http.Request, v visita) 
 	aviso := "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos."
 	if conPush {
 		aviso += " Los avisos en el navegador se han quitado de todos, también de este: se vuelven a activar en Avisos."
+	}
+	if llaves != "" {
+		aviso += " " + llaves
 	}
 	g.paginaCuenta(w, r, http.StatusOK, aviso, nil)
 }
@@ -287,6 +295,7 @@ func (g *gateway) estrenaCodigo(w http.ResponseWriter, r *http.Request, v visita
 		return
 	}
 	g.pasos.quitaAlta(v.Ses.ID)
+	llaves := g.siguenLlaves(v, credCuenta(v.usuario.Hash), id)
 	r, ok = g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt = id, amrOTP, now })
 	evento := "codigo_activado"
 	if v.Factor {
@@ -298,10 +307,10 @@ func (g *gateway) estrenaCodigo(w http.ResponseWriter, r *http.Request, v visita
 	}
 	if err != nil {
 		g.log.Error("códigos de recuperación", "err", err)
-		g.paginaCuenta(w, r, http.StatusOK, "El código ya es el nuevo, pero los de recuperación siguen siendo los de antes: haz otros.", nil)
+		g.paginaCuenta(w, r, http.StatusOK, strings.TrimSpace("El código ya es el nuevo, pero los de recuperación siguen siendo los de antes: haz otros. "+llaves), nil)
 		return
 	}
-	g.enseñaCodigos(w, r, codes)
+	g.enseñaCodigos(w, r, codes, llaves)
 }
 
 // guardaCodigo pone el código nuevo. id vacío: no ha cambiado nada; con id y un error, lo
@@ -328,8 +337,8 @@ func ponFactorPanel(s *cuentaStore, recovery *recoveryStore, secreto string, b [
 	return id, codes, err
 }
 
-func (g *gateway) enseñaCodigos(w http.ResponseWriter, r *http.Request, codes []string) {
-	g.pinta(w, r, http.StatusOK, kitHub(), "cuenta-codigos", &hub.Codigos{Marco: g.marco(r, "Códigos de recuperación"), Lista: codes})
+func (g *gateway) enseñaCodigos(w http.ResponseWriter, r *http.Request, codes []string, llaves string) {
+	g.pinta(w, r, http.StatusOK, kitHub(), "cuenta-codigos", &hub.Codigos{Marco: g.marco(r, "Códigos de recuperación"), Lista: codes, Llaves: llaves})
 }
 
 func (g *gateway) quitaMiCodigo(w http.ResponseWriter, r *http.Request, v visita) {
@@ -350,10 +359,15 @@ func (g *gateway) quitaMiCodigo(w http.ResponseWriter, r *http.Request, v visita
 		g.noGuardado(w, r, err)
 		return
 	}
-	r, ok := g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt = "", amrPwd, time.Time{} })
+	aviso := "Código quitado. Se han cerrado las sesiones de los demás dispositivos."
+	if len(g.llavesDe(v)) > 0 { // la visita es la de antes de quitarlo
+		aviso = "Código quitado, y con él tus llaves de acceso. Se han cerrado las sesiones de los demás dispositivos."
+	}
+	g.quitaLlaves(v.Cuenta, v.User, "sin código")
+	r, ok := g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt, s.Llave = "", amrPwd, time.Time{}, "" })
 	g.audit.add("codigo_quitado", clientIP(r), map[string]string{"usuario": v.User})
 	if ok {
-		g.paginaCuenta(w, r, http.StatusOK, "Código quitado. Se han cerrado las sesiones de los demás dispositivos.", nil)
+		g.paginaCuenta(w, r, http.StatusOK, aviso, nil)
 	}
 }
 
@@ -393,7 +407,7 @@ func (g *gateway) codigosNuevos(w http.ResponseWriter, r *http.Request, v visita
 		return
 	}
 	g.audit.add("codigos_nuevos", clientIP(r), map[string]string{"usuario": v.User})
-	g.enseñaCodigos(w, r, codes)
+	g.enseñaCodigos(w, r, codes, "")
 }
 
 // ---- Sesiones y nombre ----
@@ -427,6 +441,9 @@ func (g *gateway) cierraSesiones(w http.ResponseWriter, r *http.Request, v visit
 	if action == "logout-all" {
 		g.sale(w, r)
 		return
+	}
+	if len(g.llavesDe(v)) > 0 {
+		aviso += " Tus llaves de acceso siguen valiendo: si has perdido un dispositivo, quita la suya."
 	}
 	if g.appSessions.sinGuardar() || g.sessions.sinGuardar() {
 		aviso += " No se ha podido guardar en el disco: si el servidor se reinicia antes de tener sitio, volverían a valer."
@@ -489,6 +506,8 @@ func (g *gateway) rutasCuenta(w http.ResponseWriter, r *http.Request, rest strin
 		g.codigo(w, r)
 	case rest == "_confirmar":
 		g.confirmar(w, r)
+	case rest == "_reto" && !post:
+		g.reto(w, r)
 	case rest == "_logout" && post:
 		g.sale(w, r)
 	case rest == "_cuenta" && post:
@@ -497,7 +516,7 @@ func (g *gateway) rutasCuenta(w http.ResponseWriter, r *http.Request, rest strin
 		g.conVisita(http.HandlerFunc(g.postNombre)).ServeHTTP(w, r)
 	case rest == "_cuenta" && !post:
 		g.conVisita(http.HandlerFunc(g.verCuenta)).ServeHTTP(w, r)
-	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos"):
+	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos" || rest == "_cuenta/llaves"):
 		g.conVisita(g.conReciente(http.HandlerFunc(g.verCuenta))).ServeHTTP(w, r)
 	default:
 		return false

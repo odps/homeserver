@@ -146,7 +146,7 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
   - HSTS.
   - Límites de tamaño y de tiempo por petición, y como mucho 64 peticiones simultáneas.
 - **Auditoría** en `~/srv/state/audit.jsonl` (180 días): entradas, tokens, cuentas y acciones de Administración. Lo que puede provocar cualquiera desde fuera va aparte y agrupado, en `audit-fallos.jsonl` (90 días), para que una avalancha no borre lo demás. Lo importante avisa por Telegram, sin decir de quién.
-- **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json` y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
+- **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json`, `llaves.json` (las llaves de acceso, cifradas) y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
 - Las apps deben usar enlaces relativos o respetar `X-Forwarded-Prefix`. Las redirecciones absolutas se corrigen solas.
 
 ### La API

@@ -129,6 +129,19 @@ func (l *limiter) reserve(key string, now time.Time) bool {
 	return true
 }
 
+// lleno dice si no cabe otro, sin apuntarlo.
+func (l *limiter) lleno(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, t := range l.tries[key] {
+		if now.Sub(t) < l.window && !delFuturo(t, now) {
+			n++
+		}
+	}
+	return n >= l.max
+}
+
 // release borra un intento reservado que no era un fallo.
 func (l *limiter) release(key string) {
 	l.mu.Lock()

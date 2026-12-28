@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,11 @@ const (
 	appSessionIdle    = 30 * 24 * time.Hour
 	appSessionIdleOld = 90 * 24 * time.Hour
 )
+
+// maxSesiones es cuántas puede tener abiertas una cuenta. Con una llave de acceso se entra sin
+// esperar, y el fichero se reescribe entero cada vez: al pasarse, se cierra la que lleva más
+// tiempo sin usarse.
+const maxSesiones = 100
 
 const (
 	// graciaCookie es lo que sigue valiendo una cookie después de cambiarla por otra:
@@ -63,10 +69,14 @@ type session struct {
 	// Fac es el id del código de verificación que tenía la cuenta; vacío, ninguno. Va
 	// aparte de Cred porque 2c cierra las del panel cuya Cred no conoce.
 	Fac string `json:"fac,omitempty"`
-	// AMR es cómo se entró: amrPwd, amrOTP, amrRec o amr2c.
+	// AMR es cómo se entró: amrPwd, amrOTP, amrRec, amrLlave o amr2c. La 4c no conoce
+	// amrLlave: allí es una sesión sin código, y lo pide.
 	AMR string `json:"amr,omitempty"`
 	// FactorAt es cuándo se dio el último código. Solo vale para esta sesión.
 	FactorAt time.Time `json:"factor_at,omitzero"`
+	// Llave es la llave de acceso (su id corto) con la que se entró o, si fue sin código,
+	// con la que se confirmó: al quitarla, la sesión se cierra.
+	Llave string `json:"llave,omitempty"`
 	// Renovada es cuándo se mandó la cookie por última vez.
 	Renovada time.Time `json:"renovada,omitzero"`
 	// Hasta: la cookie se cambió por otra, y esta deja de valer entonces.
@@ -78,10 +88,13 @@ const (
 	amrOTP = "pwd+otp" // y el código de la app
 	amrRec = "pwd+rec" // o uno de recuperación
 	amr2c  = "2c"      // la abrió la versión anterior, o ha pasado por ella
+
+	// Una llave de acceso que ha pedido la huella, la cara o el PIN: vale por las dos cosas.
+	amrLlave = "llave"
 )
 
 // conCodigo dice si en esta sesión se ha dado alguna vez el código.
-func (s *session) conCodigo() bool { return s.AMR == amrOTP || s.AMR == amrRec }
+func (s *session) conCodigo() bool { return s.AMR == amrOTP || s.AMR == amrRec || s.AMR == amrLlave }
 
 // reciente dice si el código se dio hace poco. Un minuto de margen hacia delante, por
 // si el reloj se corrige; si salta más atrás, se vuelve a pedir.
@@ -283,14 +296,40 @@ func (s *sessionStore) abre(sess session, now time.Time) (string, *session, erro
 	cookie := randomToken(32)
 	sess.ID, sess.CSRF, sess.Agent = randomToken(6), randomToken(24), truncate(sess.Agent, 160)
 	sess.Created, sess.LastSeen, sess.Renovada = now, now, now
+	var ids []string
+	defer s.cerradas(&ids)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sess.Cred == "" {
 		sess.Cred = s.cred
 	}
+	if sess.User != "" {
+		ids = s.hazSitio(sess.User)
+	}
 	s.byHash[hashSession(cookie)] = &sess
 	copia := sess
 	return cookie, &copia, s.flushLocked(now)
+}
+
+// hazSitio deja que esa cuenta abra otra sesión sin pasar de maxSesiones, y da los ids de las
+// que cierra. Con mu tomado.
+func (s *sessionStore) hazSitio(user string) (ids []string) {
+	for {
+		var vieja *session
+		n := 0
+		for _, sess := range s.byHash {
+			if sess.User == user && sess.Hasta.IsZero() {
+				if n++; vieja == nil || sess.LastSeen.Before(vieja.LastSeen) {
+					vieja = sess
+				}
+			}
+		}
+		if n < maxSesiones {
+			return ids
+		}
+		ids = append(ids, vieja.ID)
+		maps.DeleteFunc(s.byHash, func(_ string, sess *session) bool { return sess.User == user && sess.ID == vieja.ID })
+	}
 }
 
 // cambia da a una sesión otra cookie, y lo que f le cambie es solo de la nueva: quien se
@@ -486,6 +525,33 @@ func (s *sessionStore) revokeSuya(user, id string, now time.Time) bool {
 		s.flushLocked(now)
 	}
 	return n > 0
+}
+
+// cierraLlave cierra las de una cuenta que se abrieron con esa llave de acceso, y la de ID
+// keep, que es quien la quita, se queda sin ella. También las que no se sabe con cuál se
+// abrieron: han pasado por la 4c, que no lo guarda, o el fichero de las llaves se perdió.
+func (s *sessionStore) cierraLlave(user, llave, keep string, now time.Time) (n int) {
+	var ids []string
+	defer s.cerradas(&ids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for h, sess := range s.byHash {
+		if sess.User != user || sess.Llave != llave && !(sess.AMR == amrLlave && sess.Llave == "") {
+			continue
+		}
+		if sess.ID == keep && sess.Hasta.IsZero() {
+			sess.Llave = ""
+			continue
+		}
+		delete(s.byHash, h)
+		if sess.Hasta.IsZero() {
+			n++
+		}
+		ids = append(ids, sess.ID)
+	}
+	ids = s.sinCookie(ids)
+	s.flushLocked(now)
+	return n
 }
 
 // revoke cierra la sesión con ese ID corto; con "" las cierra todas.

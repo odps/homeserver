@@ -25,6 +25,8 @@ func (g *gateway) verCuenta(w http.ResponseWriter, r *http.Request) {
 		g.verCodigo(w, r, http.StatusOK, nil)
 	case "/codigos":
 		g.verCodigos(w, r, http.StatusOK, nil)
+	case "/llaves":
+		g.verLlaves(w, r, http.StatusOK, "", nil)
 	default:
 		g.noEncontrado(w, r)
 	}
@@ -67,9 +69,10 @@ func (g *gateway) paginaCuenta(w http.ResponseWriter, r *http.Request, status in
 	if c, err := g.cuentaDe(v.User); err == nil {
 		d.Quedan = c.Quedan
 	}
+	d.Llaves = len(g.llavesDe(v))
 	if v.Completa {
 		for _, s := range g.sesionesDe(v) {
-			d.Sesiones = append(d.Sesiones, hub.Sesion{ID: s.ID, Aparato: aparato(s.Agent), IP: s.IP, Vista: s.LastSeen,
+			d.Sesiones = append(d.Sesiones, hub.Sesion{ID: s.ID, Aparato: aparato(s.Agent), IP: s.IP, Vista: s.LastSeen, Como: s.como(),
 				Esta: s.ID == v.Ses.ID || v.Panel != nil && s.ID == v.Panel.ID, Panel: s.User == ""})
 		}
 	}

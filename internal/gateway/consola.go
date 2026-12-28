@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,10 +77,13 @@ func (c *consolaCuentas) cuenta(args []string) error {
 			return fmt.Errorf("%w; repáralas con «gateway cuenta reparar»", err)
 		}
 	}
+	m, _ := c.cuentas.lee()
+	id, _, _ := suya(m, arg, u.Created) // de quién son las llaves de acceso que se van
 	switch orden {
 	case "lista":
 		return c.lista(users)
 	case "vincular":
+		laDeAntes := conPanel(m)
 		antes, tenia, err := c.cuentas.vincula(arg, u)
 		if err != nil {
 			return err
@@ -92,6 +96,8 @@ func (c *consolaCuentas) cuenta(args []string) error {
 			fmt.Fprintf(c.out, "El código de verificación que tenía %s ya no vale.\n", arg)
 		}
 		fmt.Fprintf(c.out, "%s abre Administración, y su código de verificación es ahora el de «gateway totp». Tiene que volver a entrar.\n", arg)
+		c.quitaLlaves(id, arg)
+		c.quitaLlaves(laDeAntes, antes)
 	case "desvincular":
 		user, err := c.cuentas.desvincula()
 		if err != nil {
@@ -99,6 +105,7 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		}
 		c.apunta("cuenta_desvinculada", map[string]string{"usuario": user})
 		fmt.Fprintf(c.out, "%s ya no abre Administración y se queda sin código de verificación. Administración se abre por /login.\n", user)
+		c.quitaLlaves(conPanel(m), user)
 	case "clave":
 		clave, err := c.users.resetPassword(arg)
 		if err != nil {
@@ -106,12 +113,12 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		}
 		c.apunta("usuario_reset", map[string]string{"usuario": arg})
 		fmt.Fprintf(c.out, "Contraseña temporal de %s (no se vuelve a enseñar): %s\nSus sesiones se han cerrado; las abiertas por /login, no.\n", arg, clave)
+		c.quitaLlaves(id, arg)
 	case "sin-codigo":
-		m, err := c.cuentas.lee()
-		if err != nil {
+		if _, err := c.cuentas.lee(); err != nil {
 			return err
 		}
-		id, cta, _ := suya(m, arg, u.Created)
+		cta := m[id]
 		if !cta.Panel && cta.Factor == nil {
 			return fmt.Errorf("%s no tiene código de verificación", arg)
 		}
@@ -120,6 +127,7 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		}
 		c.apunta("codigo_quitado", map[string]string{"usuario": arg})
 		fmt.Fprintf(c.out, "%s ya no tiene código de verificación. Sus sesiones se han cerrado.\n", arg)
+		c.quitaLlaves(id, arg)
 	case "reparar":
 		sin, evs, err := c.cuentas.repara(users, hay, time.Now())
 		if err != nil {
@@ -130,11 +138,35 @@ func (c *consolaCuentas) cuenta(args []string) error {
 		if len(sin) > 0 {
 			fmt.Fprintf(c.out, "Sin código de verificación, lo tuvieran o no: %s\n", strings.Join(sin, ", "))
 		}
+		fmt.Fprintln(c.out, "Las llaves de acceso que hubiera ya no valen: cada uno añade las suyas en Mi cuenta.")
 		fmt.Fprintf(c.out, "Abre Administración: %s\n", quienAbre(c.cuentas))
 	default:
 		return errors.New(usoCuenta)
 	}
 	return nil
+}
+
+// quitaLlaves quita las llaves de acceso de una cuenta que acaba de quedarse sin código, o
+// que recupera otro. Si no se pueden borrar tampoco valen, y las borra la pasarela.
+func (c *consolaCuentas) quitaLlaves(id, user string) {
+	n, err := c.cuentas.llaves.quitaTodas(id)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.out, "Las llaves de acceso de %s ya no valen; las borrará la pasarela.\n", user)
+	case n > 0:
+		c.apunta("llave_quitada", map[string]string{"usuario": user, "cuantas": strconv.Itoa(n)})
+		fmt.Fprintf(c.out, "Se han quitado las llaves de acceso de %s.\n", user)
+	}
+}
+
+// conPanel es el id de la cuenta que abre Administración; vacío, ninguna.
+func conPanel(m map[string]cuenta) string {
+	for id, c := range m {
+		if c.Panel {
+			return id
+		}
+	}
+	return ""
 }
 
 func (c *consolaCuentas) apuntaTodos(evs []evento) {
@@ -228,6 +260,8 @@ func (c *consolaCuentas) codigoNuevo(in io.Reader, secreto string, now func() ti
 		return err
 	}
 	c.apunta("codigo_cambiado", nil)
+	m, _ := c.cuentas.lee()
+	c.quitaLlaves(conPanel(m), quienAbre(c.cuentas))
 	if err != nil {
 		return fmt.Errorf("el código ya es el nuevo, pero los de recuperación siguen siendo los de antes: %w", err)
 	}

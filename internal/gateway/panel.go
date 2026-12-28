@@ -416,5 +416,6 @@ func (g *gateway) reparar(w http.ResponseWriter, r *http.Request) {
 		if len(sin) > 0 {
 			d.Flash += " Se quedan sin código de verificación: " + strings.Join(sin, ", ") + "."
 		}
+		d.Flash += " Las llaves de acceso que hubiera ya no valen."
 	})
 }

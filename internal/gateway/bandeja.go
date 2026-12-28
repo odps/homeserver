@@ -111,18 +111,23 @@ func (f ficheroSellado) lee(v any) error {
 	if err != nil {
 		return err
 	}
-	box, err := f.caja.abre()
-	if err != nil {
+	if ok, err := f.descifra(b, v); ok || err != nil {
 		return err
-	}
-	var s sobreSellado
-	if json.Unmarshal(b, &s) == nil && box.OpenJSON(f.uso, s.Sealed, v) == nil {
-		return nil
 	}
 	if _, err := statefile.Aside(f.path); err != nil {
 		return err
 	}
 	return errApartado
+}
+
+// descifra deja en v lo que lleva b. ok false, sin error, es que no se entiende.
+func (f ficheroSellado) descifra(b []byte, v any) (ok bool, err error) {
+	box, err := f.caja.abre()
+	if err != nil {
+		return false, err
+	}
+	var s sobreSellado
+	return json.Unmarshal(b, &s) == nil && box.OpenJSON(f.uso, s.Sealed, v) == nil, nil
 }
 
 func (f ficheroSellado) guarda(v any) error {

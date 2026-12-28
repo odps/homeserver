@@ -251,7 +251,7 @@ func (g *gateway) handler() http.Handler {
 	mux.HandleFunc("GET /login", g.loginPage)
 	mux.HandleFunc("POST /login", g.login)
 	mux.HandleFunc("POST /logout", g.sale)
-	for _, p := range []string{"_login", "_codigo", "_confirmar", "_logout", "_cuenta", "_cuenta/"} {
+	for _, p := range []string{"_login", "_codigo", "_confirmar", "_logout", "_reto", "_cuenta", "_cuenta/"} {
 		mux.HandleFunc("/"+p, func(w http.ResponseWriter, r *http.Request) {
 			if !g.rutasCuenta(w, r, strings.TrimPrefix(r.URL.Path, "/")) {
 				g.noEncontrado(w, r)

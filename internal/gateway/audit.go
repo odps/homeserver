@@ -42,10 +42,16 @@ type auditEvent struct {
 // se agrupan también, pero se quedan en audit.jsonl.
 var repetibles = map[string]bool{"app_nombre": true, "app_sesiones_cerradas": true, "push_alta": true, "push_baja": true}
 
+// repetible: con una llave de acceso también se entra y se confirma sin esperar a otro código.
+func repetible(evento string, detalle map[string]string) bool {
+	return repetibles[evento] || detalle["factor"] == amrLlave
+}
+
 // deFuera son los eventos que puede provocar cualquiera.
 var deFuera = map[string]bool{
 	"login_fallido": true, "login_bloqueado": true, "app_login_fallido": true, "app_login_bloqueado": true,
 	"codigo_fallido": true, "codigo_bloqueado": true, "confirmacion_fallida": true, "token_rechazado": true,
+	"llave_fallida": true, "llave_bloqueada": true,
 }
 
 type auditLog struct {
@@ -81,7 +87,7 @@ func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	defer a.mu.Unlock()
 	// Con la hora de escribirlo: quien busca lo nuevo (alertSecurity) para en lo viejo.
 	e := auditEvent{Time: a.ahora(), Event: evento, IP: ip, Detail: detalle}
-	if !deFuera[evento] && !repetibles[evento] {
+	if !deFuera[evento] && !repetible(evento, detalle) {
 		a.escribe(a.path, e)
 		return
 	}
@@ -96,7 +102,7 @@ func (a *auditLog) add(evento, ip string, detalle map[string]string) {
 	clave := strings.Join([]string{evento, ipKey(ip), detalle["usuario"], detalle["token"], detalle["motivo"]}, "|")
 	if _, ok := grupos[clave]; !ok && len(grupos) >= maxGrupos {
 		clave, e.IP, e.Detail = "resto", "", map[string]string{"motivo": "demasiados a la vez"}
-		if repetibles[evento] { // una cuenta desde muchas redes: que se sepa cuál
+		if repetible(evento, detalle) { // una cuenta desde muchas redes: que se sepa cuál
 			clave, e.Detail["usuario"] = strings.Join([]string{clave, evento, detalle["usuario"]}, "|"), detalle["usuario"]
 		}
 	}

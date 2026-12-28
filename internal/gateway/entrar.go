@@ -82,6 +82,7 @@ type paso struct {
 	user, cred  string
 	f           codigoDe
 	sitio, next string
+	llave       string // con cuál se entra, si es con llave de acceso; entonces no hay dos pasos
 	vence       time.Time
 	fallos      int
 }
@@ -157,7 +158,7 @@ func (p *pasos) quita(cookie string) {
 
 // deEntrar son las páginas a las que no se vuelve después de entrar: darían vueltas o,
 // peor, sacarían a quien acaba de entrar.
-var deEntrar = map[string]bool{"_login": true, "_codigo": true, "_confirmar": true, "_logout": true}
+var deEntrar = map[string]bool{"_login": true, "_codigo": true, "_confirmar": true, "_logout": true, "_reto": true}
 
 // nextDe da una dirección a la que se puede volver desde la base de esta petición: dentro
 // de una app, solo a sus rutas; en su puerto propio, a las suyas y a Mi cuenta; en la
@@ -204,6 +205,7 @@ func (g *gateway) paginaEntrar(w http.ResponseWriter, r *http.Request, status in
 	if isSite(r) {
 		d.Icono = siteBase + "/static/icon.svg"
 	}
+	d.Llaves = g.hayLlaves(r)
 	d.Error = errDe(mal)
 	g.pinta(w, r, status, kitHub(), "entrar", d)
 }
@@ -224,7 +226,7 @@ func (g *gateway) entra(w http.ResponseWriter, r *http.Request) {
 		g.paginaEntrar(w, r, http.StatusOK, next, "", mal)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxCuerpoLlave)
 	ip, now, app := clientIP(r), g.clock(), r.PathValue("app")
 	username := strings.ToLower(strings.TrimSpace(r.FormValue("username")))
 	next := g.nextDe(r, r.FormValue("next"))
@@ -232,6 +234,10 @@ func (g *gateway) entra(w http.ResponseWriter, r *http.Request) {
 	if _, err := g.cuentas.lee(); err != nil {
 		// No se sabe quién tiene código: nadie entra sin él por no saberlo.
 		fail(http.StatusServiceUnavailable, rotasMal)
+		return
+	}
+	if r.PostFormValue("llave") != "" {
+		g.entraConLlave(w, r, next, g.clock()) // la de ahora: el cuerpo puede haber tardado en llegar
 		return
 	}
 	// Lo que no puede ser un usuario cuenta junto, para no guardar claves
@@ -297,7 +303,7 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 	ip := clientIP(r)
 	antes, _ := g.visitaDe(r)
 	conocido := g.reconoce(w, r, p.f.clave, p.user, now)
-	sess := session{User: p.user, IP: ip, Agent: r.UserAgent(), Cred: p.cred, Fac: p.f.id, AMR: amr}
+	sess := session{User: p.user, IP: ip, Agent: r.UserAgent(), Cred: p.cred, Fac: p.f.id, AMR: amr, Llave: p.llave}
 	if amr != amrPwd {
 		sess.FactorAt = now
 	}
@@ -320,7 +326,11 @@ func (g *gateway) abreCuenta(w http.ResponseWriter, r *http.Request, p paso, amr
 	}
 	g.audit.add("app_login", ip, detalle)
 	if !conocido {
-		g.audit.add("dispositivo_nuevo", ip, map[string]string{"usuario": p.user})
+		nuevo := map[string]string{"usuario": p.user}
+		if amr == amrLlave {
+			nuevo["factor"] = amr // se agrupa, como la entrada
+		}
+		g.audit.add("dispositivo_nuevo", ip, nuevo)
 	}
 	g.ponSesion(w, cookie, abierta)
 	http.Redirect(w, r, p.next, http.StatusSeeOther)
@@ -478,10 +488,10 @@ func haciaAdministracion(r *http.Request, next string) bool {
 	return baseDe(r) == "" && (p == "/administracion" || strings.HasPrefix(p, rutaAdministracion) || strings.HasPrefix(p, "/panel/") || p == rutaPaginaFlujo)
 }
 
-// confirmar es GET y POST <base>/_confirmar: pide solo el código y vuelve a donde se
-// estaba. Hacia Administración, el de quien la abre; hacia lo demás, el de la cuenta.
+// confirmar es GET y POST <base>/_confirmar: pide solo el código, o una llave de acceso, y
+// vuelve a donde se estaba. Hacia Administración, el de quien la abre; hacia lo demás, el de la cuenta.
 func (g *gateway) confirmar(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxCuerpoLlave)
 	next := g.nextDe(r, r.FormValue("next"))
 	admin := haciaAdministracion(r, next)
 	v, ok := g.visitaDe(r)
@@ -507,7 +517,8 @@ func (g *gateway) confirmar(w http.ResponseWriter, r *http.Request) {
 	r = ponVisita(r, v, sess)
 	recupera := r.FormValue("con") == conRecupera
 	pagina := func(status int, mal string) {
-		d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Accion: baseDe(r) + "/_confirmar", Next: next, Cancelar: inicioDe(r), Recuperacion: recupera}
+		d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Accion: baseDe(r) + "/_confirmar", Next: next, Cancelar: inicioDe(r), Recuperacion: recupera,
+			Llaves: g.confirmaConLlave(r, v, admin)}
 		if !admin {
 			d.Cancelar = baseDe(r) + "/_cuenta"
 		}
@@ -526,7 +537,7 @@ func (g *gateway) confirmar(w http.ResponseWriter, r *http.Request) {
 		g.formularioCaducado(w, r, fallo{Panel: admin, Cuenta: !admin})
 		return
 	}
-	if _, status, mal := g.confirmaCon(w, r, v, admin); status != http.StatusOK {
+	if _, status, mal := g.confirmaCon(w, r, v, admin, r.PostFormValue("llave")); status != http.StatusOK {
 		pagina(status, mal)
 		return
 	}
@@ -535,8 +546,9 @@ func (g *gateway) confirmar(w http.ResponseWriter, r *http.Request) {
 
 // confirmaCon comprueba el código del formulario y sube la sesión que toca: la de la
 // cuenta o, hacia Administración, la del panel si la cuenta no la abre. El permiso va en
-// una cookie nueva.
-func (g *gateway) confirmaCon(w http.ResponseWriter, r *http.Request, v visita, admin bool) (visita, int, string) {
+// una cookie nueva. firmada, si no está vacía, es la respuesta de una llave de acceso, que
+// vale por el código: solo la de esa cuenta, y nunca para la sesión del panel.
+func (g *gateway) confirmaCon(w http.ResponseWriter, r *http.Request, v visita, admin bool, firmada string) (visita, int, string) {
 	now, ip := g.clock(), clientIP(r)
 	sess, st, nombre, c := v.Ses, g.appSessions, appCookie, v.f
 	if admin {
@@ -548,18 +560,42 @@ func (g *gateway) confirmaCon(w http.ResponseWriter, r *http.Request, v visita, 
 	if sess == nil || c.id == "" {
 		return v, http.StatusUnauthorized, "Entra otra vez."
 	}
-	if wait := g.confirma.reserve(sess.ID, now); wait > 0 {
-		return v, http.StatusTooManyRequests, tooMany(w, wait)
-	}
-	how, status, mal := g.compruebaCodigo(w, r, c, sess.User, "confirmacion_fallida", now)
-	if how == "" {
-		if status == http.StatusTooManyRequests {
-			g.confirma.release(sess.ID)
+	how, llave := amrLlave, ""
+	if firmada != "" {
+		if sess != v.Ses {
+			return v, http.StatusUnauthorized, llaveNoConfirma
 		}
-		return v, status, mal
+		var status int
+		var mal string
+		if llave, status, mal = g.pruebaLlave(w, r, v, firmada, now); status != http.StatusOK {
+			return v, status, mal
+		}
+		// Con op, como al quitarla: o la ve quitada, o quien la quita ve esta sesión.
+		g.cuentas.op.Lock()
+		defer g.cuentas.op.Unlock()
+		if !g.sigueLlave(sess.User, llave) {
+			return v, http.StatusUnauthorized, llaveNoConfirma
+		}
+	} else {
+		if wait := g.confirma.reserve(sess.ID, now); wait > 0 {
+			return v, http.StatusTooManyRequests, tooMany(w, wait)
+		}
+		var status int
+		var mal string
+		if how, status, mal = g.compruebaCodigo(w, r, c, sess.User, "confirmacion_fallida", now); how == "" {
+			if status == http.StatusTooManyRequests {
+				g.confirma.release(sess.ID)
+			}
+			return v, status, mal
+		}
+		g.confirma.forget(sess.ID)
 	}
-	g.confirma.forget(sess.ID)
-	nueva, ok := g.cambiaSesion(w, r, st, nombre, func(s *session) { s.AMR, s.Fac, s.FactorAt = how, c.id, now }, now)
+	nueva, ok := g.cambiaSesion(w, r, st, nombre, func(s *session) {
+		s.AMR, s.Fac, s.FactorAt = how, c.id, now
+		if s.Llave == "" { // la que ya tuviera es con la que se abrió
+			s.Llave = llave
+		}
+	}, now)
 	if !ok {
 		return v, http.StatusUnauthorized, "Entra otra vez."
 	}

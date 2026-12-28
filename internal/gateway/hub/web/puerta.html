@@ -31,15 +31,26 @@ ir. La hoja las reconoce por .puerta. */ -}}
     </label>
     <button class="btn primary big">Entrar</button>
   </form>
+  {{if .Llaves}}<form method="post" action="{{.Base}}/_login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <div class="llave" data-llave="entrar" data-reto="{{.Base}}/_reto" hidden>
+      <p class="puerta-o">o</p>
+      <input type="hidden" name="llave" data-llave-campo autocomplete="off">
+      <button type="button" class="btn big" aria-describedby="a-llave">Entrar con llave de acceso</button>
+      <p class="help" id="a-llave">Con tu huella, tu cara o el PIN de este dispositivo.</p>
+      <p class="llave-dice" role="status"></p>
+    </div>
+  </form>
+  <script src="{{.Static "llave.js"}}" defer></script>{{end}}
   <p class="puerta-nota">La sesión dura hasta 90 días en este dispositivo. ¿Sin cuenta o sin contraseña? Pídesela a quien lleva el servidor.</p>{{end}}
 </section>
 {{template "foot" .}}{{end}}
 
 {{define "codigo"}}{{template "head" .}}
-<section class="puerta">
+{{$llave := and .Llaves (not .Recuperacion)}}<section class="puerta">
   <h1>{{or .Title "Código de verificación"}}</h1>
-  <p class="lead">{{if .Recuperacion}}Escribe uno de los códigos de recuperación que guardaste. Cada uno vale una sola vez.{{else}}Escribe las 6 cifras que enseña ahora tu app de códigos.{{end}}</p>
-  <form method="post" action="{{.Accion}}">
+  {{if not $llave}}<p class="lead">{{if .Recuperacion}}Escribe uno de los códigos de recuperación que guardaste. Cada uno vale una sola vez.{{else}}Escribe las 6 cifras que enseña ahora tu app de códigos.{{end}}</p>
+  {{end}}  <form method="post" action="{{.Accion}}">
     {{- if .Ocultos}}
     {{range .Ocultos}}<input type="hidden" name="{{.Nombre}}" value="{{.Valor}}">
     {{end}}{{else}}
@@ -49,8 +60,16 @@ ir. La hoja las reconoce por .puerta. */ -}}
     <label class="field">Código de recuperación
       <input class="codigo recuperacion" name="{{if .Ocultos}}_code{{else}}code{{end}}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required autofocus{{if .Error}} aria-invalid="true"{{end}}>
     </label>
-    {{else}}<label class="field">Código
-      <input class="codigo" name="{{if .Ocultos}}_code{{else}}code{{end}}" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus{{if .Error}} aria-invalid="true"{{end}}>
+    {{else}}{{if $llave}}<div class="llave" data-llave="confirmar" data-reto="{{.Base}}/_reto" data-entrar="{{.Base}}/_login?next={{or .Next .Cancelar | urlquery}}" hidden>
+      <input type="hidden" name="{{if .Ocultos}}_llave{{else}}llave{{end}}" data-llave-campo autocomplete="off">
+      <button type="button" class="btn primary big" aria-describedby="a-llave">Usar tu llave de acceso</button>
+      <p class="help" id="a-llave">Con tu huella, tu cara o el PIN de este dispositivo.</p>
+      <p class="llave-dice" role="status"></p>
+      <p class="puerta-o">o</p>
+    </div>
+    {{end}}<label class="field">Código
+      <input class="codigo" name="{{if .Ocultos}}_code{{else}}code{{end}}" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required autofocus{{if .Error}} aria-invalid="true"{{end}}{{if $llave}} aria-describedby="a-cifras"{{end}}>
+      {{if $llave}}<span class="help" id="a-cifras">Las 6 cifras que enseña ahora tu app de códigos.</span>{{end}}
     </label>
     {{end}}{{if .Ocultos}}<p class="puerta-nota">Lo que habías rellenado no se pierde: se envía al continuar.</p>
     {{end}}<button class="btn primary big">Continuar</button>
@@ -61,7 +80,8 @@ ir. La hoja las reconoce por .puerta. */ -}}
     {{end}}{{with .Cancelar}}<li><a href="{{.}}">Cancelar</a></li>{{end}}
   </ul>
 </section>
-{{template "foot" .}}{{end}}
+{{if $llave}}<script src="{{.Static "llave.js"}}" defer></script>
+{{end}}{{template "foot" .}}{{end}}
 
 {{define "aviso"}}{{template "head" .}}
 <section class="fallo">
