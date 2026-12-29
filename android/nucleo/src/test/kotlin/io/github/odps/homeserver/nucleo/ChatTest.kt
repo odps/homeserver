@@ -471,11 +471,12 @@ class ChatTest {
         val charla = Charla(s)
         val c = m.unido().chat
         s.responde[ATTACH] = { mal(503, "unavailable") }
-        c.manda(Adjunto(TipoAdjunto.PDF, ByteArray(9)))
-        c.escribe("detras")
         mirando(c) {
+            c.hasta { it.de != null } // antes de la primera página no se sabe si contesta, y no cuenta
+            c.manda(Adjunto(TipoAdjunto.PDF, ByteArray(9)))
+            c.escribe("detras")
             // La espera crece: 2, 4, 8 y 16 segundos. Que vuelva la red la salta.
-            val aprisa = launch { while (true) { delay(150); c.hayRed() } }
+            val aprisa = launch { while (true) { delay(1_000); c.hayRed() } } // también vuelve a pedir la página: que le dé tiempo
             val e = c.hasta { it.textos() == listOf("detras") && it.pendientes.size == 1 }
             aprisa.cancelAndJoin()
             assertEquals(EstadoPendiente.RECHAZADO, e.pendientes.single().estado)
@@ -538,7 +539,8 @@ class ChatTest {
         assertEquals(Respuesta("Borrar evento: Taller", pregunta = true), c.esperaRespuesta())
         val p = c.estado.value.elementos.single().pregunta!!
         assertTrue(p.sinContestar(m.reloj.instant()))
-        assertFalse(p.sinContestar(m.reloj.instant().plusSeconds(601)))
+        // Con margen: la cabecera va en segundos, y la respuesta puede tardar.
+        assertFalse(p.sinContestar(m.reloj.instant().plusSeconds(660)))
     }
 
     @Test fun `si la cola no se deja leer un momento no se tiran sus ficheros`() = prueba {
