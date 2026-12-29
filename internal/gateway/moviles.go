@@ -61,6 +61,8 @@ type movil struct {
 	Alta    time.Time `json:"alta"`
 	Uso     time.Time `json:"uso"`
 	Version string    `json:"version,omitempty"` // de la app
+
+	SinAvisos bool `json:"sin_avisos,omitempty"` // la persona se los ha quitado en la web: la app no los renueva sola
 }
 
 // movilesDe son los de una cuenta, atados a su contraseña y su código como un llavero.
@@ -213,6 +215,18 @@ func (s *movilStore) usa(cuenta string, x movil, version string, now time.Time) 
 		l := m[cuenta]
 		if i := l.donde(x.ID); i >= 0 {
 			l.Moviles[i].Uso, l.Moviles[i].Version = now.UTC(), version
+		}
+		return nil
+	})
+}
+
+// sinAvisos apunta si la persona le ha quitado los avisos a un móvil desde la web.
+func (s *movilStore) sinAvisos(id string, si bool) error {
+	return s.cambia(func(m map[string]movilesDe) error {
+		for _, l := range m {
+			if i := l.donde(id); i >= 0 {
+				l.Moviles[i].SinAvisos = si
+			}
 		}
 		return nil
 	})
@@ -466,6 +480,7 @@ func (g *gateway) quitaMoviles(id, user, origen string) {
 	}
 	if n > 0 {
 		g.audit.add("movil_quitado", "", map[string]string{"usuario": user, "cuantos": strconv.Itoa(n), "origen": origen})
+		g.limpiaPushMoviles()
 	}
 }
 
@@ -616,13 +631,14 @@ func (g *gateway) quitaMiMovil(w http.ResponseWriter, r *http.Request, v visita)
 	g.verMoviles(w, r, http.StatusOK, "Móvil quitado. Se han cerrado las sesiones que había abierto.", nil)
 }
 
-// bajaMovil quita uno, con sus tokens y sus sesiones. Con cuentas.op tomado.
+// bajaMovil quita uno, con sus tokens, sus sesiones y sus avisos. Con cuentas.op tomado.
 func (g *gateway) bajaMovil(r *http.Request, user, id, keep string, now time.Time) error {
 	err := g.cuentas.moviles.quita(id)
 	if err != nil {
 		g.log.Error("móviles con la app", "err", err)
 	}
 	g.cierraMoviles(user, keep, now, id)
+	g.limpiaPushMoviles()
 	g.audit.add("movil_quitado", clientIP(r), map[string]string{"usuario": user})
 	return err
 }

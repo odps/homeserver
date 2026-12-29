@@ -70,11 +70,12 @@ func muestras(t testing.TB) []muestra {
 	}
 	avisos := func(f func(*Avisos)) func() ui.Data {
 		return func() ui.Data {
-			a := &Avisos{Marco: marco("Avisos"), SinLeer: 2, Ultimo: "a1", Telegram: true, Push: []Aparato{{ID: "p1", Nombre: "Chrome en Android", Desde: "26/12/2026", Este: true}, {ID: "p2", Nombre: "Firefox en Windows", Desde: "20/11/2026"}},
+			a := &Avisos{Marco: marco("Avisos"), SinLeer: 2, Ultimo: "a1", Telegram: true, Push: []Aparato{{ID: "p1", Nombre: "Chrome en Android", Desde: "26/12/2026", Este: true}, {ID: "p2", Nombre: "Firefox en Windows", Desde: "20/11/2026"}, {ID: "p3", Nombre: "App en Pixel 9", Desde: "28/12/2026"}},
 				Dias: []DiaAvisos{
 					{"Hoy", []AvisoBandeja{
 						{ID: "a1", Titulo: "Libros: 2 capítulos nuevos", Cuerpo: "La isla del faro: 14\nEl último tren: 7 <b>y 8</b>", Enlace: "/libros/", Hora: "10:42", Icono: "/iconos/libros.svg", Letra: "L"},
-						{ID: "a2", Titulo: "Dentista dentro de una hora", Cuerpo: "17:30, calle Mayor, 4", Enlace: "/agenda/", Hora: "9:15", Icono: "/iconos/agenda.svg", Letra: "A", Leido: true}}},
+						{ID: "a2", Titulo: "Dentista dentro de una hora", Cuerpo: "17:30, calle Mayor, 4", Enlace: "/agenda/", Hora: "9:15", Icono: "/iconos/agenda.svg", Letra: "A", Leido: true, Vuelve: "Vuelve a las 18:30"},
+						{ID: "a4", Titulo: "Copia hecha", Hora: "8:00", Letra: "S", Leido: true}}},
 					{"sáb 26 dic", []AvisoBandeja{{ID: "a3", Titulo: "La copia de esta noche ha fallado", Hora: "4:10", Letra: "S"}}},
 				}}
 			f(a)
@@ -330,6 +331,9 @@ func TestBandeja(t *testing.T) {
 		if !regexp.MustCompile(f).MatchString(page) {
 			t.Errorf("no está %s", f)
 		}
+	}
+	if !strings.Contains(page, `9:15 · Vuelve a las 18:30</span>`) {
+		t.Error("no dice cuándo vuelve el pospuesto")
 	}
 	if vacia := pintar(t, k, muestras(t)[1]); !strings.Contains(vacia, "No tienes avisos.") || strings.Contains(vacia, "/avisos/leidos") {
 		t.Error("la bandeja vacía no lo dice, o deja marcar")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -271,6 +272,11 @@ func (s *service) pickCalendar(ctx context.Context, owner, slug string) (collect
 
 // update cambia un evento o tarea; se reintenta si el móvil lo cambia a la vez.
 func (s *service) update(ctx context.Context, owner string, id int64, in eventInput) (entry, error) {
+	return s.updateIf(ctx, owner, id, in, func(*ical.Calendar) error { return nil })
+}
+
+// updateIf es update si may, con lo que hay guardado en ese momento, no da un error.
+func (s *service) updateIf(ctx context.Context, owner string, id int64, in eventInput, may func(*ical.Calendar) error) (entry, error) {
 	for try := 0; try < 3; try++ {
 		o, err := s.store.objectByID(ctx, owner, id)
 		if err != nil {
@@ -278,6 +284,9 @@ func (s *service) update(ctx context.Context, owner string, id int64, in eventIn
 		}
 		cal, err := decodeCal(o.Data)
 		if err != nil {
+			return entry{}, err
+		}
+		if err := may(cal); err != nil {
 			return entry{}, err
 		}
 		now := s.now()
@@ -294,6 +303,49 @@ func (s *service) update(ctx context.Context, owner string, id int64, in eventIn
 		return s.entry(ctx, owner, id)
 	}
 	return entry{}, errConflict
+}
+
+// ---- Dar por hecha una tarea desde su aviso ----
+
+// doneRef es la referencia de una tarea que se puede dar por hecha desde su aviso; vacía, no
+// se puede. Una que se repite, no: update la completa en el elemento entero, y con él se
+// acabaría la serie.
+func doneRef(id int64, cal *ical.Calendar) string {
+	if d, err := derive(cal); err != nil || d.Done || !singleTask(cal) {
+		return ""
+	}
+	return "t" + strconv.FormatInt(id, 10)
+}
+
+func singleTask(cal *ical.Calendar) bool {
+	m, err := master(cal)
+	return err == nil && m.Name == ical.CompToDo && m.Props.Get(ical.PropRecurrenceRule) == nil && m.Props.Get(ical.PropRecurrenceDates) == nil
+}
+
+var errAlreadyDone = errors.New("ya estaba hecha")
+
+// markDone marca hecha la tarea de una referencia; repetirlo no cambia nada. errNotFound es
+// que ya no está, que no es suya o que ahora se repite.
+func (s *service) markDone(ctx context.Context, owner, ref string) error {
+	id, err := strconv.ParseInt(strings.TrimPrefix(ref, "t"), 10, 64)
+	if err != nil || !strings.HasPrefix(ref, "t") {
+		return errNotFound
+	}
+	done := true
+	_, err = s.updateIf(ctx, owner, id, eventInput{Done: &done}, func(cal *ical.Calendar) error {
+		if !singleTask(cal) {
+			return errNotFound
+		}
+		d, err := derive(cal)
+		if err == nil && d.Done {
+			err = errAlreadyDone
+		}
+		return err
+	})
+	if errors.Is(err, errAlreadyDone) {
+		return nil
+	}
+	return err
 }
 
 func (s *service) remove(ctx context.Context, owner string, id int64) (entry, error) {
@@ -409,7 +461,7 @@ func (s *service) fireAlarms(ctx context.Context) {
 		if p.RemindersOn && now.Sub(a.Next) < 30*time.Minute {
 			for _, occ := range firing(cal, a.Next.Add(-time.Second), now) {
 				e := s.entryFrom(a.object, cal, &occ, p.Home)
-				if err := s.store.addNotice(ctx, a.Owner, "recordatorio", reminderText(e, now), now); err != nil {
+				if err := s.store.addNotice(ctx, a.Owner, "recordatorio", reminderText(e, now), doneRef(a.ID, cal), now); err != nil {
 					s.log.Warn("aviso", "fallo", errKind(err))
 				}
 			}
@@ -848,7 +900,7 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 			return
 		}
 		s.store.db.Exec(ctx, `UPDATE users SET summary_day = $2 WHERE username = $1`, owner, day)
-		s.store.addNotice(ctx, owner, "resumen", text, now)
+		s.store.addNotice(ctx, owner, "resumen", text, "", now)
 	})
 }
 

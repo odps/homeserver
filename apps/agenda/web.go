@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -197,6 +198,7 @@ func newWeb(env *app.Env, svc *service, dav *davServer) (*web, error) {
 	w.HandleFunc("POST /cuentas/outlook", w.user(w.startOutlook))
 	w.HandleFunc("POST /cuentas/{id}/borrar", w.user(w.deleteAccount))
 	w.HandleFunc("POST /api/avisos", w.user(w.notices)) // los da por entregados: con GET, 405
+	w.HandleFunc("POST /api/avisos/hecho", w.user(w.noticeDone))
 	w.HandleFunc("GET /api/resumen/texto", w.user(w.summaryText))
 	return w, nil
 }
@@ -1026,6 +1028,32 @@ func (w *web) notices(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	}
 	rw.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(rw).Encode(list)
+}
+
+// noticeDone es POST /api/avisos/hecho: la persona ha pulsado «Hecho» en un aviso. Marca, no
+// alterna. Solo JSON y nunca desde otra web: un formulario de fuera no puede llamarlo.
+func (w *web) noticeDone(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if site := r.Header.Get("Sec-Fetch-Site"); mt != "application/json" || site != "" && site != "same-origin" {
+		http.Error(rw, "no se acepta", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Ref string `json:"ref"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(rw, r.Body, 4<<10)).Decode(&in) != nil {
+		http.Error(rw, "petición no válida", http.StatusBadRequest)
+		return
+	}
+	switch err := w.svc.markDone(r.Context(), who.User, in.Ref); {
+	case notFound(err):
+		http.Error(rw, "ya no existe", http.StatusNotFound)
+	case err != nil:
+		w.fail(rw, "dar por hecho un aviso", err)
+	default:
+		rw.Header().Set("Content-Type", "application/json")
+		rw.Write([]byte("{}"))
+	}
 }
 
 func (w *web) summaryText(rw http.ResponseWriter, r *http.Request, who app.Identity) {

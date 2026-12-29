@@ -147,7 +147,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 		t.Fatalf("aviso del diario: %d", n)
 	}
 	// Uno que no se recoge en 3 horas ya no se manda.
-	svc.store.addNotice(ctx, "ana", "atrasado", at(17, 0))
+	svc.store.addNotice(ctx, "ana", "atrasado", "", at(17, 0))
 	got, err = svc.store.takeNotices(ctx, "ana", c.Now())
 	if err != nil || len(got) != 1 || !strings.HasPrefix(got[0].Text, "📓 ") {
 		t.Fatalf("aviso del diario: %+v %v", got, err)
@@ -236,7 +236,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Los avisos viejos se borran.
-	svc.store.addNotice(ctx, "ana", "viejo", c.Now().Add(-8*24*time.Hour))
+	svc.store.addNotice(ctx, "ana", "viejo", "", c.Now().Add(-8*24*time.Hour))
 	svc.store.takeNotices(ctx, "ana", c.Now())
 	var n int
 	svc.store.db.QueryRow(ctx, `SELECT count(*) FROM notices WHERE created_at < $1`, c.Now().Add(-keepNotice)).Scan(&n)

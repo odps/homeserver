@@ -3,4 +3,14 @@
 <resources>
     <string name="app">Homeserver</string>
     <string name="leer_despues">Leer después</string>
+    <string name="canal_recordatorios">Recordatorios</string>
+    <string name="canal_recordatorios_que">Citas, tareas y hábitos</string>
+    <string name="canal_apps">Apps</string>
+    <string name="canal_apps_que">Lo que cuentan las demás apps</string>
+    <string name="canal_servidor">Servidor</string>
+    <string name="canal_servidor_que">Copias, fallos y seguridad</string>
+    <string name="canal_silencio">Sin sonido</string>
+    <string name="canal_silencio_que">Los que llegan de noche o no corren prisa</string>
+    <string name="hecho">Hecho</string>
+    <string name="posponer">Posponer 1 h</string>
 </resources>

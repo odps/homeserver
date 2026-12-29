@@ -407,15 +407,19 @@ func (s store) claimNudge(ctx context.Context, owner string, day time.Time) (boo
 
 // ---- Avisos para Telegram ----
 
-func (s store) addNotice(ctx context.Context, owner, text string, at time.Time) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ($1, $2, $3)`,
-		owner, at, s.box.SealString(sealNotice, text))
+// addNotice deja un aviso para la pasarela. ref, si no está vacía, es con lo que se da por
+// hecho (markDone).
+func (s store) addNotice(ctx context.Context, owner, text, ref string, at time.Time) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed, done_ref) VALUES ($1, $2, $3, NULLIF($4, ''))`,
+		owner, at, s.box.SealString(sealNotice, text), ref)
 	return err
 }
 
 type notice struct {
 	Kind string `json:"tipo"`
 	Text string `json:"texto"`
+	Done string `json:"hecho,omitempty"`    // la referencia para darlo por hecho
+	Can  bool   `json:"posponer,omitempty"` // se puede posponer
 }
 
 // takeNotices entrega los avisos pendientes de una persona (los de hace más
@@ -424,15 +428,15 @@ type notice struct {
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
 	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
 		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $3
-		RETURNING id, sealed`, owner, now, now.Add(-freshNotice))
+		RETURNING id, sealed, COALESCE(done_ref, '')`, owner, now, now.Add(-freshNotice))
 	type row struct {
-		id   int64
-		text string
+		id        int64
+		text, ref string
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
 		var sealed []byte
-		if err := r.Scan(&x.id, &sealed); err != nil {
+		if err := r.Scan(&x.id, &sealed, &x.ref); err != nil {
 			return x, err
 		}
 		var err error
@@ -448,7 +452,7 @@ func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]
 	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
 	out := []notice{}
 	for _, x := range list {
-		out = append(out, notice{Kind: "habitos", Text: x.text})
+		out = append(out, notice{Kind: "habitos", Text: x.text, Done: x.ref, Can: true})
 	}
 	return out, nil
 }

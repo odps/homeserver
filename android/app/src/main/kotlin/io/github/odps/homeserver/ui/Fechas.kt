@@ -47,6 +47,19 @@ fun diaCercano(dia: LocalDate, hoy: LocalDate): String = when (dia) {
     else -> diaLargo(dia)
 }
 
+/** Cuándo vuelve un aviso pospuesto: «Vuelve mañana a las 9:00». */
+fun vuelveA(t: Instant, ahora: ZonedDateTime): String {
+    val z = t.atZone(ahora.zone)
+    val dia = when (z.toLocalDate()) {
+        ahora.toLocalDate() -> ""
+        ahora.toLocalDate().plusDays(1) -> "mañana "
+        else -> "el ${larga.format(z)} "
+    }
+    return "Vuelve $dia${aLas(z)}"
+}
+
+private fun aLas(z: ZonedDateTime) = "${if (z.hour == 1) "a la" else "a las"} ${hora.format(z)}"
+
 /** De cuándo es lo que se ve sin red: «De esta mañana a las 6:02». */
 fun deCuando(t: Instant, ahora: ZonedDateTime): String {
     val z = t.atZone(ahora.zone)
@@ -62,5 +75,5 @@ fun deCuando(t: Instant, ahora: ZonedDateTime): String {
         ahora.toLocalDate().minusDays(1) -> "ayer"
         else -> "el ${larga.format(dia)}"
     }
-    return "De $cuando ${if (h == 1) "a la" else "a las"} ${hora.format(z)}".replace("De el ", "Del ")
+    return "De $cuando ${aLas(z)}".replace("De el ", "Del ")
 }

@@ -1,5 +1,6 @@
 package io.github.odps.homeserver.nucleo
 
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -13,7 +14,11 @@ internal object Op {
     const val MARCA = "noticias/item.mark"
     const val LEE_AVISO = "hub/notice.read"
     const val QUITA_AVISO = "hub/notice.delete"
+    const val HECHO_AVISO = "hub/notice.done"
+    const val POSPON_AVISO = "hub/notice.snooze"
     const val GUARDA = "leer/item.save"
+
+    val DE_AVISOS = setOf(LEE_AVISO, QUITA_AVISO, HECHO_AVISO, POSPON_AVISO)
 }
 
 /**
@@ -28,8 +33,11 @@ internal data class Escritura(
     val tema: String,
     val id: String = UUID.randomUUID().toString(),
     val fallos: Int = 0,
+    /** En un «Hecho», la app que lo tiene que saber. */
+    val app: String? = null,
 ) {
     fun texto(campo: String): String? = (cuerpo[campo] as? JsonPrimitive)?.contentOrNull
+    fun hora(campo: String): Instant? = texto(campo)?.let { runCatching { Instant.parse(it) }.getOrNull() }
     fun si(campo: String): Boolean = (cuerpo[campo] as? JsonPrimitive)?.booleanOrNull == true
 }
 
@@ -114,12 +122,19 @@ internal fun Avisos.con(e: Escritura): Avisos {
     val id = e.texto("id")
     val uno = avisos.find { it.id == id }
     val menos = if (uno?.leido == false) sinLeer - 1 else sinLeer
+    fun leido(cambia: (Aviso) -> Aviso = { it }) =
+        copy(avisos = avisos.map { if (it.id == id) cambia(it.copy(leido = true)) else it }, sinLeer = maxOf(menos, 0))
     return when {
         e.op == Op.QUITA_AVISO && uno != null -> copy(avisos = avisos - uno, sinLeer = maxOf(menos, 0))
-        e.op == Op.LEE_AVISO && id != null ->
-            copy(avisos = avisos.map { if (it.id == id) it.copy(leido = true) else it }, sinLeer = maxOf(menos, 0))
+        e.op == Op.LEE_AVISO && id != null -> leido()
+        e.op == Op.HECHO_AVISO -> leido { it.copy(acciones = emptyList(), vuelve = null) }
+        e.op == Op.POSPON_AVISO -> {
+            val hasta = e.hora("until")
+            // Si ya ha vuelto, el servidor lo sabía y lo que se perdió fue su respuesta: se queda sin leer.
+            if (uno == null || hasta == null || uno.hora >= hasta) this else leido { it.copy(vuelve = hasta) }
+        }
         e.op == Op.LEE_AVISO -> {
-            val hasta = e.texto("at")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } ?: return this
+            val hasta = e.hora("at") ?: return this
             // Los más viejos, que no están aquí, también quedan leídos.
             val leidos = avisos.map { if (it.hora <= hasta) it.copy(leido = true) else it }
             copy(avisos = leidos, sinLeer = leidos.count { !it.leido })

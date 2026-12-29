@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,7 +18,7 @@ import (
 	"homeserver/platform/webpush"
 )
 
-// /avisos/: la bandeja, los navegadores donde se han activado y lo que pide su service
+// /avisos/: la bandeja, los navegadores y móviles donde se han activado y lo que pide su service
 // worker. Todo es de la cuenta que ha entrado; un token no pasa (conVisita).
 
 const (
@@ -101,7 +102,7 @@ func (g *gateway) avisoQueNoEsta(w http.ResponseWriter, r *http.Request) {
 // ---- La página ----
 
 var flashAvisos = map[string]string{
-	"quitado": "Quitado: ese navegador ya no recibe avisos.",
+	"quitado": "Quitado: ese dispositivo ya no recibe avisos.",
 	"prueba":  "Aviso de prueba enviado. Tarda unos segundos en salir.",
 }
 
@@ -128,7 +129,7 @@ func (g *gateway) verAvisos(w http.ResponseWriter, r *http.Request) {
 		letra, _ := utf8.DecodeRuneInString(a.Titulo)
 		corto, largo := recorta(a.Cuerpo)
 		dia.Avisos = append(dia.Avisos, hub.AvisoBandeja{ID: a.ID, Titulo: a.Titulo, Cuerpo: corto, Entero: largo, Enlace: a.Enlace, Leido: a.Leido,
-			Hora: a.Hora.In(madrid).Format("15:04"), Icono: g.iconoSuyo(appDeTipo(a.Tipo)), Letra: strings.ToUpper(string(letra))})
+			Hora: a.Hora.In(madrid).Format("15:04"), Icono: g.iconoSuyo(appDeTipo(a.Tipo)), Letra: strings.ToUpper(string(letra)), Vuelve: vuelveCuando(a.Vuelve, now)})
 		if !a.Leido {
 			d.SinLeer++
 		}
@@ -196,6 +197,23 @@ func tituloDia(t, now time.Time) string {
 	}
 	return [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}[t.Weekday()] + " " + strconv.Itoa(t.Day()) + " " +
 		[...]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}[t.Month()-1]
+}
+
+// vuelveCuando dice cuándo vuelve uno pospuesto; vacío, no lo está.
+func vuelveCuando(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t, now = t.In(madrid), now.In(madrid)
+	dia := ""
+	switch t.Format(time.DateOnly) {
+	case now.Format(time.DateOnly):
+	case time.Date(now.Year(), now.Month(), now.Day()+1, 12, 0, 0, 0, madrid).Format(time.DateOnly):
+		dia = "mañana "
+	default:
+		dia = "el " + tituloDia(t, now) + " "
+	}
+	return "Vuelve " + dia + "a las " + t.Format("15:04")
 }
 
 // recibeAvisos dice si esa cuenta es la de los avisos.
@@ -350,7 +368,7 @@ func (g *gateway) borraAvisos(w http.ResponseWriter, r *http.Request) {
 		if id != "" {
 			return a.ID == id
 		}
-		return a.Leido
+		return a.Leido && a.Vuelve.IsZero() // el pospuesto aún tiene que volver
 	})
 	if err != nil {
 		g.bandejaRota(w, r, err)
@@ -359,7 +377,7 @@ func (g *gateway) borraAvisos(w http.ResponseWriter, r *http.Request) {
 	hecho(w, r, "") // si no estaba, ya está hecho
 }
 
-// ---- Los navegadores ----
+// ---- Los navegadores y los móviles ----
 
 // altaPush apunta este navegador, o lo que haya cambiado de él.
 func (g *gateway) altaPush(w http.ResponseWriter, r *http.Request) {
@@ -423,7 +441,7 @@ func (g *gateway) tienePush(v visita) bool {
 		return false
 	}
 	subs, _ := g.alerts.push.de(duenoDeVisita(v))
-	return len(subs) > 0
+	return slices.ContainsFunc(subs, func(s suscripcion) bool { return s.Movil == "" })
 }
 
 func (g *gateway) bajaPush(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +450,17 @@ func (g *gateway) bajaPush(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		g.avisoQueNoEsta(w, r)
 		return
+	}
+	if s.Movil != "" {
+		// Antes de quitarla: si no se puede apuntar, la app la volvería a poner al abrirse.
+		g.cuentas.op.Lock()
+		defer g.cuentas.op.Unlock()
+		if err := g.cuentas.moviles.sinAvisos(s.Movil, true); err != nil {
+			g.log.Error("móviles con la app", "err", err)
+			g.falla(w, r, http.StatusServiceUnavailable, "No se ha podido quitar. Prueba dentro de un rato.", fallo{
+				Avisos: true, What: "No se ha podido quitar", Text: "Prueba dentro de un rato, o desactívalos en la app."})
+			return
+		}
 	}
 	g.quitaPush(func(x suscripcion) string {
 		if x.ID == s.ID {
@@ -442,39 +471,52 @@ func (g *gateway) bajaPush(w http.ResponseWriter, r *http.Request) {
 	hecho(w, r, "?ok=quitado")
 }
 
-// pruebaPush manda un aviso de prueba a uno de sus navegadores, y dice si ha salido. No
-// espera a la ronda ni se reintenta: quien lo pide está mirando.
+// mandaPrueba manda un aviso de prueba. No espera a la ronda ni se reintenta: quien lo pide
+// está mirando. dentro dice si ha llegado a la bandeja; sin eso no hay nada que enseñar.
+func (g *gateway) mandaPrueba(ctx context.Context, s suscripcion, now time.Time) (dentro bool, err error) {
+	p := g.alerts.push
+	a := avisoGuardado{ID: randomToken(6), Hora: now, Tipo: "prueba", Grupo: grupoServidor, Titulo: "Aviso de prueba",
+		Cuerpo: "Si ves esto en una notificación, los avisos llegan bien a este navegador.", Enlace: rutaAvisos}
+	if s.Movil != "" {
+		a.Cuerpo, a.Enlace = "Si ves esto en una notificación, los avisos llegan bien a este móvil.", ""
+	}
+	if dentro, err := g.alerts.bandeja.mete([]porGuardar{{s.Dueno, a}}); !dentro {
+		return false, err
+	} else if err != nil {
+		g.log.Error("bandeja de avisos", "err", err)
+	}
+	em, err := p.emisor()
+	if err != nil {
+		return true, err
+	}
+	err = mandaA(ctx, em, s, a.ID, urgeAviso)
+	g.apuntaBajas(p.resultado(s.ID, a.ID, true, err, g.clock()))
+	if errGuarda := p.apunta(); errGuarda != nil {
+		g.log.Error("suscripciones de avisos", "err", errGuarda)
+	}
+	return true, err
+}
+
+// pruebaPush manda el de prueba a uno de sus navegadores, y dice si ha salido. El de un
+// móvil se pide desde él.
 func (g *gateway) pruebaPush(w http.ResponseWriter, r *http.Request) {
 	v, _ := g.visitaDe(r)
 	s, ok := g.pushSuya(v, r.PostFormValue("id"))
-	if !ok {
+	if !ok || s.Movil != "" {
 		g.avisoQueNoEsta(w, r)
 		return
 	}
-	now, p := g.clock(), g.alerts.push
-	if !p.pruebas.reserve(v.User, now) {
+	now := g.clock()
+	if !g.alerts.push.pruebas.reserve(v.User, now) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(entrePrueba.Seconds())))
 		g.falla(w, r, http.StatusTooManyRequests, "Espera unos segundos antes de mandar otra.", fallo{
 			Avisos: true, What: "Espera un momento", Text: "Acabas de mandar una prueba. Espera unos segundos antes de mandar otra."})
 		return
 	}
-	a := avisoGuardado{ID: randomToken(6), Hora: now, Tipo: "prueba", Grupo: grupoServidor, Titulo: "Aviso de prueba",
-		Cuerpo: "Si ves esto en una notificación, los avisos llegan bien a este navegador.", Enlace: rutaAvisos}
-	if dentro, err := g.alerts.bandeja.mete([]porGuardar{{duenoDeVisita(v), a}}); !dentro {
-		g.bandejaRota(w, r, err)
-		return
-	} else if err != nil {
-		g.log.Error("bandeja de avisos", "err", err)
-	}
-	em, err := p.emisor()
-	if err == nil {
-		err = mandaA(r.Context(), em, s, a.ID)
-		g.apuntaBajas(p.resultado(s.ID, a.ID, true, err, now))
-		if errGuarda := p.apunta(); errGuarda != nil {
-			g.log.Error("suscripciones de avisos", "err", errGuarda)
-		}
-	}
+	dentro, err := g.mandaPrueba(r.Context(), s, now)
 	switch {
+	case !dentro:
+		g.bandejaRota(w, r, err)
 	case err == nil:
 		hecho(w, r, "?ok=prueba")
 	case errors.Is(err, webpush.ErrBaja):

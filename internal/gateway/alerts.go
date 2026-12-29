@@ -24,7 +24,7 @@ import (
 )
 
 // Avisos, sin IA: comprobaciones programadas. Cada aviso se guarda en la bandeja
-// de su dueño (bandeja.go), sale a los navegadores donde los ha activado (push.go)
+// de su dueño (bandeja.go), sale a los navegadores y móviles donde los ha activado (push.go)
 // y, si no lo ha apagado, también por Telegram con el bot del asistente. Nunca pasa
 // por el chat: ni es un mensaje suyo ni lo lee el modelo. Cada tipo se
 // activa y se ajusta en el panel (sección Avisos). Las condiciones que duran
@@ -152,6 +152,9 @@ func (a sentAlert) What() string {
 type pendingAlert struct {
 	sentAlert
 	Text string `json:"text"`
+	// Para la bandeja, que lo guarda aparte: por Telegram no va.
+	Ref      string `json:"-"`
+	Posponer bool   `json:"-"`
 }
 
 // alertsPending es lo que hay que recordar con su texto entre rondas y
@@ -368,9 +371,10 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		g.log.Warn("avisos pendientes perdidos", "err", err)
 	}
 	var out []pendingAlert
-	add := func(kind, text string) {
-		out = append(out, pendingAlert{sentAlert{ID: randomToken(6), Time: now, Kind: kind, Silent: quiet(c, now), Error: errSinEnviar}, text})
+	deApp := func(kind string, n appNotice) {
+		out = append(out, pendingAlert{sentAlert{ID: randomToken(6), Time: now, Kind: kind, Silent: quiet(c, now), Error: errSinEnviar}, n.Text, n.Hecho, n.Posponer})
 	}
+	add := func(kind, text string) { deApp(kind, appNotice{Text: text}) }
 	if !s.Init {
 		// La primera vez solo se marca por dónde van los eventos: nada de
 		// avisar de lo que pasó antes.
@@ -389,10 +393,10 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		g.alertCopias(c, &s, now, add)
 		g.alertUpdater(c, &s, now, add)
 		if !down["agenda"] {
-			g.alertAgenda(ctx, c, add)
+			g.alertAgenda(ctx, c, deApp)
 		}
 		if !down["cartera"] {
-			g.alertCartera(ctx, c, add)
+			g.alertCartera(ctx, c, deApp)
 		}
 		for _, a := range noticeApps {
 			if c.appOn(a.Name) && !down[a.Name] {
@@ -400,7 +404,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 				if a.OwnLink {
 					text = func(n appNotice) string { return n.Text }
 				}
-				g.alertApp(ctx, c, a.Name, text, add)
+				g.alertApp(ctx, c, a.Name, text, deApp)
 			}
 		}
 		if !down["libros"] && now.Sub(a.chaptersAt) >= 10*time.Minute {
@@ -442,6 +446,7 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		}
 		guarda()
 	}
+	g.vuelvenPospuestos(now)
 	if len(s.pend.Bandeja) > 0 && g.guardaEnBandeja(s.pend.Bandeja, now) {
 		s.pend.Bandeja = nil
 		guarda()
@@ -626,7 +631,7 @@ func (s *alertsState) cond(key string, on, enter, leave bool, start, end string,
 // alertAgenda recoge lo que la app Agenda tiene preparado para la cuenta
 // elegida: los recordatorios de eventos y tareas y el resumen de la mañana
 // (la hora y el contenido se ajustan en la propia app).
-func (g *gateway) alertAgenda(ctx context.Context, c alertsConfig, add func(kind, text string)) {
+func (g *gateway) alertAgenda(ctx context.Context, c alertsConfig, add func(string, appNotice)) {
 	if !c.Agenda.On {
 		return
 	}
@@ -640,7 +645,7 @@ func (g *gateway) alertAgenda(ctx context.Context, c alertsConfig, add func(kind
 
 // alertCartera recoge las alertas de precios que han saltado en la app
 // Cartera (se crean en la propia app o con Talia), con el enlace a ella.
-func (g *gateway) alertCartera(ctx context.Context, c alertsConfig, add func(kind, text string)) {
+func (g *gateway) alertCartera(ctx context.Context, c alertsConfig, add func(string, appNotice)) {
 	if !c.Cartera.On {
 		return
 	}
@@ -743,12 +748,18 @@ func linkTo(c alertsConfig, name string) func(appNotice) string {
 type appNotice struct {
 	Kind string `json:"tipo"`
 	Text string `json:"texto"`
+	// Hecho es la referencia con la que la app lo da por hecho (daPorHecho); vacía, no se
+	// puede.
+	Hecho    string `json:"hecho,omitempty"`
+	Posponer bool   `json:"posponer,omitempty"`
 }
+
+const maxRef = 100
 
 // alertApp recoge los avisos pendientes de una app para la cuenta elegida
 // (la app los da por entregados al devolverlos, y por eso se piden por POST: un
 // GET no debe cambiar nada); text pone el texto final.
-func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, text func(appNotice) string, add func(kind, text string)) {
+func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, text func(appNotice) string, add func(string, appNotice)) {
 	app, ok := g.apps[name]
 	if !ok || c.User == "" {
 		return
@@ -783,8 +794,49 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		if corto, si := recortaAviso(n.Text, maxAviso); si {
 			n.Text = corto + "\n…"
 		}
-		add(name, text(n))
+		if len(n.Hecho) > maxRef {
+			n.Hecho = ""
+		}
+		n.Text = text(n)
+		add(name, n)
 	}
+}
+
+// esperaHecho es lo que se espera a la app de un aviso: hay alguien mirando. Variable, por los
+// tests.
+var esperaHecho = 10 * time.Second
+
+// daPorHecho dice a su app que lo de un aviso está hecho, y repetirlo no cambia nada. Da 200, 503
+// si la app no contesta o 500 si ha dicho que no. Si para ella ya no existe, no queda nada por hacer.
+func (g *gateway) daPorHecho(ctx context.Context, user string, u appUser, a avisoGuardado) (estado int) {
+	name := appDeTipo(a.Tipo)
+	app, hay := g.apps[name]
+	if !hay || !u.allows(name) {
+		return http.StatusOK // se le ha quitado: tampoco es ya suyo
+	}
+	ctx, cancel := context.WithTimeout(ctx, esperaHecho)
+	defer cancel()
+	b, _ := json.Marshal(map[string]string{"ref": a.Ref})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/avisos/hecho", app.Port), bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	g.firmar(req.Header, name, g.quienAvisa(user, u))
+	// Sin seguir redirecciones: la página adonde lleven también contesta 200.
+	c := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		g.log.Warn("aviso hecho", "app", name, "err", err)
+		return http.StatusServiceUnavailable
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNotFound:
+		return http.StatusOK
+	}
+	g.log.Warn("aviso hecho", "app", name, "estado", resp.StatusCode)
+	if resp.StatusCode == http.StatusServiceUnavailable { // está arrancando
+		return resp.StatusCode
+	}
+	return http.StatusInternalServerError
 }
 
 const vuelveUna, vuelvenVarias = " vuelve a funcionar", " vuelven a funcionar"

@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Para saber qué navegador abre una pestaña. -->
     <queries>
@@ -59,5 +60,30 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".Botones"
+            android:exported="false" />
+
+        <service
+            android:name=".ServicioPush"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- El distribuidor va dentro: del conector no hace falta nada abierto a otras apps. Lo
+             único que queda es el receptor de Google, que solo puede llamar Google. -->
+        <receiver
+            android:name="org.unifiedpush.android.connector.internal.MessagingReceiverImpl"
+            android:exported="false"
+            tools:replace="android:exported" />
+        <service
+            android:name="org.unifiedpush.android.connector.internal.RaiseToForegroundService"
+            tools:node="remove" />
+        <activity
+            android:name="org.unifiedpush.android.connector.internal.LinkActivity"
+            tools:node="remove" />
     </application>
 </manifest>

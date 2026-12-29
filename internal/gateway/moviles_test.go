@@ -744,10 +744,12 @@ func TestEjemplosDelHub(t *testing.T) {
 	pon := func(d duenoAvisos, id string, hora time.Time, tipo, titulo, cuerpo, enlace string) porGuardar {
 		return porGuardar{d, avisoGuardado{ID: id, Hora: hora, Tipo: tipo, Titulo: titulo, Cuerpo: cuerpo, Enlace: enlace}}
 	}
+	tarea := pon(d, "aviso-2", ahora2c.Add(-time.Hour+time.Second/2), "agenda", "Agenda", "Recordatorio: Llamar al taller\nVence hoy a las 09:00.", "/agenda/")
+	tarea.Aviso.Ref, tarea.Aviso.Posponer, tarea.Aviso.Silencioso = "t7", true, true
 	c.g.alerts.bandeja.mete([]porGuardar{
 		pon(otro, "de-ana", ahora2c, "app", "De Ana", "", ""),
 		pon(d, "aviso-1", ahora2c.Add(-2*time.Hour), "gastos", "Dossier", "Una oferta nueva", "https://prueba.example:8443/jobs"),
-		pon(d, "aviso-2", ahora2c.Add(-time.Hour+time.Second/2), "copias", "Copia hecha", "", ""),
+		tarea,
 		pon(d, "aviso-3", ahora2c, "noticias", "Noticias", "Ya está el resumen de hoy.", "/noticias/"),
 	})
 	c.g.alerts.bandeja.lee(d, "aviso-1")
@@ -756,6 +758,9 @@ func TestEjemplosDelHub(t *testing.T) {
 	c.ejemplo("notice.list", r)
 	var lista avisosApp
 	json.Unmarshal([]byte(r.texto), &lista)
+	c.ejemplo("notice.snooze", tel.hub("notice.snooze", campos{"id": "aviso-2", "until": "2026-12-26T18:30:00+01:00"}))
+	c.ejemplo("notice.get", tel.hub("notice.get", campos{"id": "aviso-2"}))
+	c.ejemplo("notice.done", tel.hub("notice.done", campos{"id": "aviso-2"}))
 
 	// Lo que sigue, aunque hayan borrado el último que se vio; uno de otro puerto no lleva enlace.
 	c.g.alerts.bandeja.borra(d, func(a avisoGuardado) bool { return a.ID == "aviso-2" })
@@ -786,6 +791,14 @@ func TestEjemplosDelHub(t *testing.T) {
 	var abierta webAbierta
 	json.Unmarshal([]byte(r.texto), &abierta)
 	c.ejemplo("web.open", r, abierta.URL, "https://prueba.example/_app/abrir?c=ejemplo")
+	// La clave es distinta en cada servidor; el ejemplo es la de la RFC 8292.
+	em, _ := c.g.alerts.push.emisor()
+	c.ejemplo("push.key", tel.hub("push.key", campos{}), em.Clave(), "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")
+	c.ejemplo("push.set", tel.hub("push.set", destinoDe("uno")))
+	c.ejemplo("push.test", tel.hub("push.test", campos{}))
+	for range 2 { // si no había, también
+		c.ejemplo("push.unset", tel.hub("push.unset", campos{}))
+	}
 	c.ejemplo("device.unlink", tel.hub("device.unlink", campos{}))
 }
 

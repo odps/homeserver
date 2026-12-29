@@ -7,13 +7,22 @@
       "body": "Ya está el resumen de hoy.",
       "app": "noticias",
       "link": "/noticias/",
-      "read": false
+      "read": false,
+      "silent": false
     },
     {
       "id": "aviso-2",
       "at": "2026-12-26T08:00:00.5Z",
-      "title": "Copia hecha",
-      "read": false
+      "title": "Agenda",
+      "body": "Recordatorio: Llamar al taller\nVence hoy a las 09:00.",
+      "app": "agenda",
+      "link": "/agenda/",
+      "read": false,
+      "silent": true,
+      "actions": [
+        "done",
+        "snooze"
+      ]
     }
   ],
   "next": "aviso-2.1798272000500000000",

@@ -219,7 +219,7 @@ func TestRondaDeAvisosBarata(t *testing.T) {
 		}
 		avisos.Add(1)
 		w.Header().Set("Transfer-Encoding", "chunked")
-		json.NewEncoder(w).Encode([]appNotice{{"recordatorio", "Dentista"}})
+		json.NewEncoder(w).Encode([]appNotice{{Kind: "recordatorio", Text: "Dentista"}})
 	}))
 	app.Config.ConnState = func(_ net.Conn, s http.ConnState) {
 		if s == http.StateNew {

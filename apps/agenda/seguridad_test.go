@@ -52,7 +52,7 @@ func TestNoticesOnlyByPost(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
 	svc.store.ensureUser(ctx, "ana")
-	if err := svc.store.addNotice(ctx, "ana", "recordatorio", "Recordatorio: Dentista", time.Now()); err != nil {
+	if err := svc.store.addNotice(ctx, "ana", "recordatorio", "Recordatorio: Dentista", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range []string{"ana", "nueva"} {

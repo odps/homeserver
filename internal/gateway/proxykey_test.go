@@ -97,7 +97,7 @@ func TestProxyKeyToApps(t *testing.T) {
 	h.g.users.create("eva", "Eva", []string{"hola"}, "usuario")
 	cfg := defaultAlerts()
 	cfg.User = "eva"
-	h.g.alertApp(context.Background(), cfg, "hola", func(n appNotice) string { return n.Text }, func(string, string) {})
+	h.g.alertApp(context.Background(), cfg, "hola", func(n appNotice) string { return n.Text }, func(string, appNotice) {})
 	if k, user := kb.got("/api/avisos"); k != key || user != "eva" {
 		t.Fatalf("avisos: clave correcta %v, usuario %q", k == key, user)
 	}

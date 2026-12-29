@@ -3,6 +3,7 @@ package io.github.odps.homeserver.nucleo
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +31,7 @@ import okhttp3.OkHttpClient
 private const val PUBLICADA = "https://github.com/odps/homeserver/releases/download/app/app.json"
 private const val VINCULO = "vinculo"
 private const val GUARDADAS = "guardadas"
+private const val ENSENADOS = "avisos-ensenados"
 private const val MAX_GUARDADAS = 600
 private const val LOTE_URLS = 50 // un enlace puede ser largo, y la petición admite 64 KB
 private const val MAX_TITULO = 300
@@ -43,6 +46,11 @@ private class EstadoGuardado(val state: String)
 
 @Serializable
 private class Guardadas(val saved: List<String> = emptyList())
+
+@Serializable
+private class ClavePush(val key: String)
+
+private val formaEnsenados = MapSerializer(String.serializer(), Hora)
 
 @Serializable
 private class Direccion(val url: String)
@@ -76,7 +84,10 @@ class Homeserver(
     private val local = Mutex()
     private val cola = Cola(almacen)
     private val salida = Turno()
-    private var atascada = false // el último turno de la cola no pudo seguir
+    private var atascada = false // en el último turno de la cola el servidor no contestaba
+    private val paradas = HashSet<String>() // o sí, pero no la app de estas cosas ([deQue])
+
+    @Volatile private var desmentida = false // el servidor ha rechazado algo que ya se veía hecho en Avisos
     private val vuelta = Mutex()
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
 
@@ -88,6 +99,21 @@ class Homeserver(
 
     /** Los enlaces que ya están en Leer después, o en camino. */
     val guardadas: StateFlow<Set<String>> = enLeer.asStateFlow()
+
+    // Los avisos ya notificados, con su hora. null: este móvil no recibe push.
+    private var ensenados: Map<String, Instant>? = union.value?.let { leeEnsenados() }
+    private val recibe = MutableStateFlow(ensenados != null)
+    private val repasando = Mutex()
+
+    @Volatile private var rechazos = 0
+
+    @Volatile private var repasados = 0
+
+    /** El servidor ha rechazado un «Hecho» o un «Posponer»: su notificación tiene que volver, con [repasa]. */
+    val tocaRepasar: Boolean get() = rechazos != repasados
+
+    /** Si los avisos llegan como notificaciones a este móvil. Lo cambian [activaPush] y [apagaPush]. */
+    val pushActivo: StateFlow<Boolean> = recibe.asStateFlow()
 
     private val digests = ConcurrentHashMap<String, Guardable<Digest>>()
     private val hoy: Guardable<Digest> = Guardable("digest-hoy", Digest.serializer(), Digest::con) { bajaDigest(null) }
@@ -169,6 +195,8 @@ class Homeserver(
                 siSePuede { clave.borra() }
                 sesion.olvida()
                 cola.olvida()
+                ensenados = null
+                recibe.value = false
                 val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy) + digests.values
                 todo.forEach { it.olvida() }
                 enLeer.value = emptySet()
@@ -199,6 +227,29 @@ class Homeserver(
         if (apunta(Escritura(op, buildJsonObject { put("id", id) }, tema), bandeja, portada)) vaciaCola()
     }
 
+    /**
+     * «Hecho» en un aviso con [Aviso.admiteHecho]. Se ve al momento, y sin red sale más tarde:
+     * también es un éxito. Falla si el servidor dice que no; entonces el aviso vuelve a como
+     * estaba, y el siguiente [repasa] pone otra vez su notificación.
+     */
+    suspend fun hechoAviso(id: String): Result<Unit> {
+        val app = enLocal {
+            bandeja.carga()
+            bandeja.estado.value.valor?.avisos?.find { it.id == id }?.app
+        }
+        return accion(Escritura(Op.HECHO_AVISO, buildJsonObject { put("id", id) }, "hecho $id", app = app))
+    }
+
+    /** Quita el aviso hasta esa hora, como mucho 7 días. Lo demás, como [hechoAviso]. */
+    suspend fun pospon(id: String, hasta: Instant): Result<Unit> = accion(Escritura(Op.POSPON_AVISO, buildJsonObject {
+        put("id", id)
+        put("until", hasta.truncatedTo(ChronoUnit.SECONDS).toString())
+    }, "pospon $id"))
+
+    private suspend fun accion(e: Escritura): Result<Unit> = intenta {
+        manda(e, bandeja, portada)
+    }
+
     /** Todos los que se ven: los que hayan llegado después siguen sin leer. */
     suspend fun leeTodos() {
         val ultimo = enLocal {
@@ -219,15 +270,19 @@ class Homeserver(
             put("url", enlace)
             titulo?.trim()?.take(MAX_TITULO)?.ifEmpty { null }?.let { put("title", it) }
         }, "guarda $enlace")
+        val respuesta = manda(e) ?: return@intenta Guardado.EN_COLA
+        if (entiende(EstadoGuardado.serializer(), respuesta).state == "already") Guardado.YA_ESTABA else Guardado.GUARDADO
+    }
+
+    /** Lo que contesta el servidor, o null si se queda en la cola. */
+    private suspend fun manda(e: Escritura, vararg donde: Guardable<*>): String? {
         val respuesta = CompletableDeferred<Result<String>>()
         esperando[e.id] = respuesta
         try {
-            if (!apunta(e)) throw desvinculado()
+            if (!apunta(e, *donde)) throw desvinculado()
             vaciaCola()
             if (union.value == null) throw desvinculado()
-            if (!respuesta.isCompleted) return@intenta Guardado.EN_COLA
-            val estado = entiende(EstadoGuardado.serializer(), respuesta.await().getOrThrow()).state
-            if (estado == "already") Guardado.YA_ESTABA else Guardado.GUARDADO
+            return if (respuesta.isCompleted) respuesta.await().getOrThrow() else null
         } finally {
             esperando.remove(e.id)
         }
@@ -244,16 +299,25 @@ class Homeserver(
         }
     }
 
-    /** true: no queda nada. */
-    suspend fun vaciaCola(): Boolean = salida.toma { acabaOtro ->
-        if (acabaOtro && atascada) return@toma false
-        atascada = false
-        vacia().also { atascada = !it }
+    /** true: no queda nada. En segundo plano hay que mirar después [tocaRepasar]. */
+    suspend fun vaciaCola(): Boolean {
+        val nada = salida.toma { acabaOtro ->
+            if (!acabaOtro) {
+                atascada = false
+                paradas.clear()
+            }
+            !atascada && vacia()
+        }
+        if (desmentida) {
+            desmentida = false
+            bandeja.pide()
+        }
+        return nada
     }
 
     private suspend fun vacia(): Boolean {
         while (true) {
-            val e = enLocal { cola.pendientes.firstOrNull().takeIf { union.value != null } } ?: return true
+            val e = enLocal { siguiente().takeIf { union.value != null } } ?: return enLocal { cola.pendientes.isEmpty() }
             try {
                 val r = sesion.pide(e.op, e.cuerpo, e.id)
                 enLocal { cola.sale(e, hecha = true) }
@@ -261,16 +325,156 @@ class Homeserver(
             } catch (a: Averia) {
                 // Un 500 puede ser de un momento, pero no va a parar a las demás para siempre.
                 if (!a.definitiva && (a.estado != 500 || e.fallos + 1 < MAX_FALLOS)) {
-                    if (a.estado == 500) enLocal { cola.otroFallo(e) }
-                    return false
+                    enLocal {
+                        if (a.estado == 500) cola.otroFallo(e)
+                        // Si lo ha dicho el servidor, lo que falla es esto, y lo demás puede salir.
+                        if (a.estado in setOf(500, 503) && a.codigo.isNotEmpty()) paradas += deQue(e) else atascada = true
+                    }
+                    if (atascada) return false
+                    continue
                 }
                 enLocal {
                     cola.sale(e, hecha = false)
                     if (e.op == Op.GUARDA) ponEnLeer(enLeerAhora() - e.texto("url").orEmpty())
+                    if (e.op == Op.HECHO_AVISO || e.op == Op.POSPON_AVISO) {
+                        ensenados?.let {
+                            ponEnsenados(it - e.texto("id").orEmpty())
+                            rechazos++
+                        }
+                        desmentida = true
+                    }
                 }
                 esperando[e.id]?.complete(Result.failure(a))
             }
         }
+    }
+
+    /** La primera que puede salir. Lo que va detrás de una parada, sobre lo mismo, espera con ella. */
+    private fun siguiente(): Escritura? = cola.pendientes.firstOrNull { e ->
+        val de = deQue(e)
+        de.none { it in paradas }.also { if (!it) paradas += de }
+    }
+
+    /** De qué depende que salga: de su app o, si es de un aviso, de lo que se haga antes con él. */
+    private fun deQue(e: Escritura): List<String> {
+        if (e.op !in Op.DE_AVISOS) return listOf(e.op.substringBefore('/'))
+        return listOfNotNull("aviso ${e.texto("id")}", e.app?.let { "hecho en $it" })
+    }
+
+    // ---- Avisos como notificaciones ----
+
+    /** La clave pública del servidor (VAPID, en base64url), que el transporte pide para dar un destino. */
+    suspend fun clavePush(): Result<String> = intenta { entiende(ClavePush.serializer(), pidePush("hub/push.key")).key }
+
+    /**
+     * Desde ahora los avisos llegan a [destino]. Los que ya estaban no se notifican.
+     * Para cuando la persona lo pide: vale aunque antes los quitara desde la web.
+     */
+    suspend fun activaPush(destino: DestinoPush): Result<Unit> = ponPush(destino, renueva = false)
+
+    /**
+     * Lo mismo cuando no lo pide nadie: en cada arranque, o si el transporte cambia el destino.
+     * No toca lo ya enseñado. Con [Fallo.AvisosQuitados] queda sin activar, y no hay que repetirla.
+     */
+    suspend fun renuevaPush(destino: DestinoPush): Result<Unit> = ponPush(destino, renueva = true)
+
+    private suspend fun ponPush(destino: DestinoPush, renueva: Boolean): Result<Unit> = intenta {
+        repasando.withLock {
+            val v = union.value ?: throw desvinculado()
+            // Antes de pedirlo: uno que llegue entre medias es nuevo, y sale en el primer repaso.
+            val atrasados = if (recibe.value) null else bajaBandeja(v).filter { !it.leido }.associate { it.id to it.hora }
+            try {
+                pidePush("hub/push.set") {
+                    put("endpoint", destino.endpoint)
+                    put("p256dh", destino.p256dh)
+                    put("auth", destino.auth)
+                    if (renueva) put("renew", true)
+                }
+            } catch (a: Averia) {
+                if (a.codigo != "push_off") throw a
+                enLocal { ponEnsenados(null) }
+                throw Averia(Fallo.AvisosQuitados, a.estado, a.codigo, definitiva = true)
+            }
+            enLocal {
+                if (union.value != v) throw desvinculado()
+                if (atrasados != null) ponEnsenados(atrasados)
+            }
+        }
+    }
+
+    /** Si falla, siguen llegando. Las notificaciones que haya puestas las quita quien llama. */
+    suspend fun apagaPush(): Result<Unit> = intenta {
+        repasando.withLock {
+            try {
+                pidePush("hub/push.unset")
+            } catch (a: Averia) {
+                if (a.fallo != Fallo.ServidorAnterior) throw a // ese no manda ninguno
+            }
+            enLocal { ponEnsenados(null) }
+        }
+    }
+
+    /** Pide un aviso de prueba para este móvil: llega como los demás. */
+    suspend fun pruebaPush(): Result<Unit> = intenta {
+        try {
+            pidePush("hub/push.test")
+        } catch (a: Averia) {
+            // El servidor ya no tiene este móvil: que se vea, para poder activarlo otra vez.
+            if (a.codigo == "push_off") repasando.withLock { enLocal { ponEnsenados(null) } }
+            throw a
+        }
+    }
+
+    /**
+     * Baja los avisos y le da a [pinta] qué notificar y qué quitar. Para cuando llega un push,
+     * de vez en cuando y al abrir la app. Uno no sale dos veces aunque coincidan dos: van en
+     * fila, y se apunta como enseñado cuando [pinta] acaba bien. Con el push apagado no hace
+     * nada. No manda lo pendiente: eso, [vaciaCola].
+     *
+     * Si falla con [Fallo.Desvinculado], hay que quitar todas las notificaciones.
+     */
+    suspend fun repasa(pinta: suspend (Repaso) -> Unit): Result<Unit> = intenta {
+        repasando.withLock {
+            val v = union.value ?: throw desvinculado()
+            val hasta = rechazos
+            if (!recibe.value) return@withLock
+            val avisos = bajaBandeja(v)
+            val r = repasa(avisos, enLocal { ensenados }.orEmpty(), reloj.instant())
+            withContext(NonCancellable) {
+                pinta(r)
+                enLocal {
+                    if (union.value != v) throw desvinculado()
+                    // Uno que se haya rechazado mientras tanto ya no está, y así se queda.
+                    val quedan = ensenados.orEmpty().keys + r.nuevos.map { it.id }
+                    ponEnsenados(r.vistos.filterKeys { it in quedan })
+                    repasados = hasta
+                }
+            }
+        }
+    }
+
+    /** Los avisos de ahora mismo, con lo pendiente ya aplicado. */
+    private suspend fun bajaBandeja(v: Vinculo): List<Aviso> {
+        if (!bandeja.pide()) throw Averia(bandeja.estado.value.fallo ?: Fallo.ServidorCaido)
+        return enLocal { bandeja.estado.value.valor.takeIf { union.value == v } ?: throw desvinculado() }.avisos
+    }
+
+    private suspend fun pidePush(op: String, cuerpo: JsonObjectBuilder.() -> Unit = {}): String =
+        try {
+            sesion.pide(op, buildJsonObject(cuerpo))
+        } catch (a: Averia) {
+            // Sesion ya ha mirado que el 404 sea del servidor: es que no conoce la operación.
+            throw if (a.estado == 404 && a.definitiva) Averia(Fallo.ServidorAnterior, a.estado, a.codigo, definitiva = true) else a
+        }
+
+    private fun leeEnsenados(): Map<String, Instant>? =
+        almacen.lee(ENSENADOS)?.let { runCatching { json.decodeFromString(formaEnsenados, it.decodeToString()) }.getOrNull() }
+
+    /** Con el candado [local]. El fichero está solo si el push está activado. */
+    private fun ponEnsenados(m: Map<String, Instant>?) {
+        ensenados = m
+        recibe.value = m != null
+        siSePuede { almacen.guarda(ENSENADOS, m?.let { json.encodeToString(formaEnsenados, it).toByteArray() } ?: ByteArray(0)) }
     }
 
     // ---- Lo demás ----
@@ -320,7 +524,7 @@ class Homeserver(
     }
 
     private fun inicioCon(i: Inicio, e: Escritura): Inicio =
-        if (e.op != Op.LEE_AVISO && e.op != Op.QUITA_AVISO) i else i.copy(sinLeer = bandeja.estado.value.valor?.sinLeer ?: i.sinLeer)
+        if (e.op !in Op.DE_AVISOS) i else i.copy(sinLeer = bandeja.estado.value.valor?.sinLeer ?: i.sinLeer)
 
     private fun archivoCon(a: Archivo, e: Escritura): Archivo {
         val dia = e.texto("day").takeIf { e.op == Op.MARCA } ?: return a
@@ -391,6 +595,9 @@ class Homeserver(
             }
             return bien
         }
+
+        /** Lo de ahora mismo: no vale lo que otro pidiera antes, ni se vacía la cola. */
+        suspend fun pide(): Boolean = turno.toma { pideloYa() }
 
         private suspend fun pideloYa(): Boolean {
             ultima = null

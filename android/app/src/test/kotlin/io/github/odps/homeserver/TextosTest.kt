@@ -6,6 +6,7 @@ import io.github.odps.homeserver.ui.diaLargo
 import io.github.odps.homeserver.ui.hace
 import io.github.odps.homeserver.ui.saludo
 import io.github.odps.homeserver.ui.tambien
+import io.github.odps.homeserver.ui.vuelveA
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -38,6 +39,15 @@ class TextosTest {
     }
 
     @Test
+    fun `cuando vuelve uno pospuesto`() {
+        fun vuelve(z: ZonedDateTime) = vuelveA(z.toInstant(), ahora)
+        assertEquals("Vuelve a las 18:30", vuelve(ahora.plusMinutes(30)))
+        assertEquals("Vuelve mañana a las 9:00", vuelve(ahora.plusDays(1).withHour(9)))
+        assertEquals("Vuelve mañana a la 1:15", vuelve(ahora.plusDays(1).withHour(1).withMinute(15)))
+        assertEquals("Vuelve el viernes, 1 de enero a las 18:00", vuelve(ahora.plusDays(4)))
+    }
+
+    @Test
     fun `los dias`() {
         val hoy = ahora.toLocalDate()
         assertEquals("Lunes, 28 de diciembre", diaLargo("2026-12-28"))
@@ -56,6 +66,20 @@ class TextosTest {
         assertEquals(manana.plusDays(1), proxima(manana.plusHours(7))) // aunque hoy saliera tarde
         // El día del cambio de hora, también.
         assertEquals(6, proxima(ZonedDateTime.of(2027, 3, 27, 13, 0, 0, 0, ahora.zone)).hour)
+    }
+
+    @Test
+    fun `cuando es de noche`() {
+        fun a(h: Int, m: Int) = deNoche(java.time.LocalTime.of(h, m))
+        assertEquals(listOf(false, true, true, true, false), listOf(a(22, 59), a(23, 0), a(0, 0), a(7, 59), a(8, 0)))
+    }
+
+    @Test
+    fun `la que no dice nada solo calla lo que ya anunciaba`() {
+        val sono = ahora.toInstant()
+        fun calla(s: Long) = yaHaSonado(sono.plusSeconds(s), sono.toEpochMilli())
+        assertEquals(listOf(true, true, true, false, false), listOf(calla(-3600), calla(0), calla(3), calla(55), calla(1200)))
+        assertEquals(false, yaHaSonado(sono, 0))
     }
 
     @Test

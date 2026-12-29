@@ -2,7 +2,7 @@
 
 Homeserver en el móvil: noticias, avisos y las apps de tu cuenta. Kotlin y Compose.
 Hay dos módulos: `nucleo` (hablar con el servidor, la caché y la cola; sin Android, se prueba
-solo) y `app` (pantallas, cifrado con Android Keystore y la tarea diaria).
+solo) y `app` (pantallas, notificaciones, cifrado con Android Keystore y las tareas en segundo plano).
 
 ## Compilar
 
@@ -42,6 +42,24 @@ adb -s emulator-5554 shell settings put system font_scale 2.0
 
 Los colores y las medidas salen de `platform/ui/tokens.json`: si cambian allí y no en
 `ui/Tokens.kt`, falla `TokensTest`. Los iconos de las apps se copian de `apps/*` al compilar.
+
+## Las notificaciones
+
+Llegan por FCM sin proyecto de Firebase: UnifiedPush con el distribuidor de Google dentro de la app
+(`embedded-fcm-distributor`), que da una dirección de Web Push como la de un navegador. El push
+solo despierta (`Push.kt`); el texto se baja del servidor y `Notificaciones.kt` lo enseña. Si no se
+puede bajar a tiempo, sale «Tienes un aviso nuevo» y se cambia por el de verdad cuando haya red.
+
+- Se usa siempre el distribuidor de dentro, aunque haya otro instalado (ntfy).
+- El único receptor abierto que añade es el de Google, y solo puede llamarlo Google. Los demás del
+  conector están cerrados o quitados en `AndroidManifest.xml`: míralo si cambia su versión.
+- El emulador «Google APIs» registra y recibe sin cuenta de Google. Para probarlas con la app
+  cerrada, `adb shell am kill io.github.odps.homeserver`, y no «Forzar detención»: con esa, Android
+  no entrega nada hasta que se abra otra vez.
+- «Hecho», «Posponer» y lo demás que se escribe van por una cola. Si el servidor contesta que una
+  app no responde (503) o falla (500), espera lo de esa app y sale lo de las otras; si no contesta el
+  servidor, espera todo. Se reintenta hasta que sale, y también con cada push.
+- Los canales no cambian de id: se perdería lo que la persona haya elegido en Ajustes.
 
 ## Cambiar una dependencia
 

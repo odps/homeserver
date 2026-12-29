@@ -73,8 +73,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.odps.homeserver.Union
 import io.github.odps.homeserver.abre
+import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.fallo
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -156,6 +158,9 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     val ambito = rememberCoroutineScope()
     val voz = remember { Voz(barra, ambito) }
     val inicio by nucleo.inicio.estado.collectAsStateWithLifecycle()
+    val avisos by nucleo.avisos.estado.collectAsStateWithLifecycle()
+    // Lo cuentan los dos, y vale el último: un push baja los avisos y no el inicio.
+    val sinLeer = if ((avisos.de ?: Instant.MIN) > (inicio.de ?: Instant.MIN)) avisos.valor?.sinLeer else inicio.valor?.sinLeer
     val ruta = nav.currentBackStackEntryAsState().value?.destination?.route
 
     val dice by union.dice.collectAsStateWithLifecycle()
@@ -171,6 +176,10 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         launchSingleTop = true
         restoreState = true
     }
+
+    // Se ha tocado una notificación: su aviso está en la bandeja.
+    val tocado by LocalContext.current.aplicacion.avisoTocado.collectAsStateWithLifecycle()
+    LaunchedEffect(tocado) { if (tocado != null) ve(AVISOS) }
 
     val hayNoticias = inicio.valor?.apps?.any { it.id == NOTICIAS } ?: true
     CompositionLocalProvider(LocalVoz provides voz) {
@@ -200,7 +209,7 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
                 listOfNotNull(
                     Destino(INICIO, "Inicio", Iconos.inicio, AcentoInicio),
                     Destino(NOTICIAS, "Noticias", Iconos.noticias, AcentoNoticias).takeIf { hayNoticias },
-                    Destino(AVISOS, "Avisos", Iconos.avisos, AcentoInicio, inicio.valor?.sinLeer ?: 0),
+                    Destino(AVISOS, "Avisos", Iconos.avisos, AcentoInicio, sinLeer ?: 0),
                     Destino(YO, "Yo", Iconos.yo, AcentoInicio),
                 ),
                 if (ruta == DIA) NOTICIAS else ruta, ::ve,

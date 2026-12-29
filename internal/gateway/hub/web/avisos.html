@@ -38,7 +38,7 @@
   {{$leidos := false}}{{range $i, $d := .Dias}}<section class="group" aria-labelledby="dia-{{$i}}">
     <h2 class="label" id="dia-{{$i}}">{{.Titulo}}</h2>
     <ul class="rows avisos">
-      {{range .Avisos}}{{if .Leido}}{{$leidos = true}}{{end}}<li class="row{{if not .Leido}} nuevo{{end}}" data-id="{{.ID}}"><div class="aviso-alto">
+      {{range .Avisos}}{{if and .Leido (not .Vuelve)}}{{$leidos = true}}{{end}}<li class="row{{if not .Leido}} nuevo{{end}}" data-id="{{.ID}}"><div class="aviso-alto">
         {{if .Enlace}}<a class="row-link" href="{{.Enlace}}">{{template "aviso-dentro" .}}</a>{{else}}<div class="row-body">{{template "aviso-dentro" .}}</div>{{end}}
         <details class="mas" name="aviso">
           <summary aria-label="Opciones de «{{.Titulo}}»"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg></summary>
@@ -65,7 +65,7 @@
     <summary>Borrar los leídos</summary>
     <form class="dangerzone confirm" method="post" action="/avisos/borrar">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="leidos" value="1">
-      <p>Se quitan de aquí todos los que ya has leído. No se puede deshacer.</p>
+      <p>Se quitan de aquí todos los que ya has leído, menos los pospuestos. No se puede deshacer.</p>
       <div class="actions"><button class="btn danger">Borrarlos</button></div>
     </form>
   </details>{{end}}
@@ -77,4 +77,4 @@
 {{define "aviso-dentro"}}<span class="app-icono" aria-hidden="true"><b>{{.Letra}}</b>{{with .Icono}}<img src="{{.}}" alt="" width="36" height="36" loading="lazy" decoding="async" data-letra="{{$.Letra}}">{{end}}</span>
           <span class="aviso-dentro"><span class="aviso-titulo">{{if not .Leido}}<span class="vh">Sin leer: </span>{{end}}{{.Titulo}}</span>
             {{with .Cuerpo}}<span class="aviso-cuerpo">{{.}}</span>{{end}}
-            <span class="row-meta">{{.Hora}}</span></span>{{end}}
+            <span class="row-meta">{{.Hora}}{{with .Vuelve}} · {{.}}{{end}}</span></span>{{end}}

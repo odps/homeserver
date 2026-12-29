@@ -60,8 +60,8 @@ type marks map[string]float64
 
 // target es lo que hay que hacer un día para darlo por hecho.
 func (h habit) target() float64 {
-	if h.Kind == kindAmount && h.Target > 0 {
-		return h.Target
+	if t := milesimas(h.Target); h.Kind == kindAmount && t > 0 {
+		return t
 	}
 	return 1
 }

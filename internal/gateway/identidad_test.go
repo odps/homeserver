@@ -203,7 +203,7 @@ func TestIdentidadALasApps(t *testing.T) {
 	cfg := defaultAlerts()
 	cfg.User = "ana"
 	for nombre, aud := range map[string]string{"notas": "notas", "dossier": ""} {
-		h.g.alertApp(context.Background(), cfg, nombre, func(n appNotice) string { return n.Text }, func(string, string) {})
+		h.g.alertApp(context.Background(), cfg, nombre, func(n appNotice) string { return n.Text }, func(string, appNotice) {})
 		got := app.llego(t, "/api/avisos")
 		if got.Get("X-Auth-User") != "ana" || got.Get(proxykey.Header) != clave || (got.Get(identidad.Header) != "") != (aud != "") {
 			t.Errorf("avisos de %s: %v", nombre, got)

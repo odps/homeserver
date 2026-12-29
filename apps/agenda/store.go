@@ -571,15 +571,19 @@ func (s store) deleteCard(ctx context.Context, collID int64, name, ifMatch strin
 
 // ---- Avisos ----
 
-func (s store) addNotice(ctx context.Context, owner, kind, text string, at time.Time) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, kind, sealed, created_at) VALUES ($1, $2, $3, $4)`,
-		owner, kind, s.box.SealString(sealNotice, text), at)
+// addNotice deja un aviso para la pasarela. ref, si no está vacía, es con lo que se da por
+// hecho (markDone).
+func (s store) addNotice(ctx context.Context, owner, kind, text, ref string, at time.Time) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO notices (owner, kind, sealed, created_at, done_ref) VALUES ($1, $2, $3, $4, NULLIF($5, ''))`,
+		owner, kind, s.box.SealString(sealNotice, text), at, ref)
 	return err
 }
 
 type notice struct {
 	Kind string `json:"tipo"`
 	Text string `json:"texto"`
+	Done string `json:"hecho,omitempty"`    // la referencia para darlo por hecho
+	Can  bool   `json:"posponer,omitempty"` // se puede posponer
 }
 
 // takeNotices entrega los avisos pendientes de una cuenta (los de más de un
@@ -587,7 +591,7 @@ type notice struct {
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
 	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
 		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $2::timestamptz - interval '1 day'
-		RETURNING kind, sealed, created_at`, owner, now)
+		RETURNING kind, sealed, created_at, COALESCE(done_ref, '')`, owner, now)
 	type row struct {
 		notice
 		at time.Time
@@ -595,9 +599,10 @@ func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
 		var sealed []byte
-		if err := r.Scan(&x.Kind, &sealed, &x.at); err != nil {
+		if err := r.Scan(&x.Kind, &sealed, &x.at, &x.Done); err != nil {
 			return x, err
 		}
+		x.Can = x.Kind == "recordatorio"
 		var err error
 		x.Text, err = s.box.OpenString(sealNotice, sealed)
 		return x, err

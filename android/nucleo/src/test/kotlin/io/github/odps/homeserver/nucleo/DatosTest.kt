@@ -37,7 +37,7 @@ class DatosTest {
         val a = h.avisos.estado.value.valor!!
         assertEquals(Instant.parse("2026-12-26T08:00:00.500Z"), a.avisos[1].hora)
         assertEquals("/noticias/", a.avisos[0].enlace)
-        assertNull(a.avisos[1].cuerpo)
+        assertNull(a.avisos[1].vuelve)
         assertEquals(DiaArchivo(DIA, 6, 1), h.archivo.estado.value.valor!!.dias[0])
         val d = h.digest(null).estado.value.valor!!
         assertEquals(DIA, d.dia)

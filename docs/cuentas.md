@@ -44,6 +44,7 @@ La app para Android abre tu cuenta sin contraseña. Se descarga en `/descargas/`
 - Mi cuenta, «Móviles con la app», dice cuáles hay y cuándo se usaron. «Quitar» vale al momento, y cierra las sesiones que hubiera abierto en el navegador.
 - Caben 10 por cuenta. Uno que pasa 90 días sin usarse se quita solo. Si reinstalas la app, o la desvinculas sin conexión, al unirlo sale otra vez, con un «(2)»: quita el que no se haya usado hoy.
 - **«Cerrar las demás» no los quita**, y cambiar tú la contraseña o el código, tampoco. Se van en los mismos casos que las [llaves de acceso](#llaves-de-acceso): al quitar el código, con «Nueva contraseña»… En una cuenta desactivada no valen: la app borra lo suyo en cuanto se conecta, y hay que unirlo otra vez.
+- Los [avisos en la app](avisos.md#los-de-la-app-de-android) van con el móvil: al quitarlo dejan de salir en él.
 - La app solo puede usar la API. Su permiso no abre páginas, ni el MCP, ni el calendario.
 
 **Si pierdes el móvil**, quítalo ahí desde otro dispositivo. La app borra lo que tenga guardado la próxima vez que se conecte; si no se conecta, lo que ya había bajado (el digest, los avisos) sigue en él, detrás de su bloqueo de pantalla. Si tenía también una llave de acceso o una sesión del navegador, [quítalas](#no-se-puede-entrar).

@@ -48,7 +48,9 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
   await self.registration.showNotification(a.titulo, {
     body: corta(a.cuerpo),
     tag: id || 'aviso',
-    renotify: !id && !a.silencioso, // sin id comparten etiqueta: que el segundo también suene
+    // Que suene también si el de antes sigue puesto: uno que vuelve de estar pospuesto, o los
+    // que no traen id, que comparten etiqueta.
+    renotify: !a.silencioso,
     silent: Boolean(a.silencioso),
     icon: '/static/icon-192.png',
     lang: 'es',

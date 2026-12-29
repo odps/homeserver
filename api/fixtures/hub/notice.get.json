@@ -1,0 +1,15 @@
+{
+  "id": "aviso-2",
+  "at": "2026-12-26T08:00:00.5Z",
+  "title": "Agenda",
+  "body": "Recordatorio: Llamar al taller\nVence hoy a las 09:00.",
+  "app": "agenda",
+  "link": "/agenda/",
+  "read": true,
+  "silent": true,
+  "actions": [
+    "done",
+    "snooze"
+  ],
+  "snoozed_until": "2026-12-26T17:30:00Z"
+}

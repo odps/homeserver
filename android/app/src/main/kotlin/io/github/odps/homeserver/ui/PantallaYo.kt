@@ -61,12 +61,10 @@ fun PantallaYo(nucleo: Homeserver, union: Union) {
         if (pendientes > 0) {
             Fila("Por enviar", if (pendientes == 1) "1 cambio, en cuanto haya conexión" else "$pendientes cambios, en cuanto haya conexión")
         }
+        AvisosAqui(web)
         Spacer(Modifier.height(Medida.s4))
         Boton(if (quitando) "Desvinculando…" else "Desvincular este móvil", clase = Clase.PELIGRO, ocupado = quitando) { pregunta = true }
-        Text(
-            "Las notificaciones te siguen llegando por el navegador, no por esta app.",
-            Modifier.padding(vertical = Medida.s4), style = Estilo.menor, color = color.muted,
-        )
+        Spacer(Modifier.height(Medida.s4))
     }
 
     if (pregunta) {

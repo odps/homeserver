@@ -13,7 +13,7 @@ func TestInternalErrors(t *testing.T) {
 
 func TestNoticesNeedPost(t *testing.T) {
 	e := newTestApp(t)
-	if err := e.svc.store.addNotice(t.Context(), "ana", "aviso de prueba", e.c.Now()); err != nil {
+	if err := e.svc.store.addNotice(t.Context(), "ana", "aviso de prueba", "", e.c.Now()); err != nil {
 		t.Fatal(err)
 	}
 	apptest.NoticesOnce(t, e.url, "ana", "aviso de prueba")

@@ -186,7 +186,7 @@ func TestEventsTasksAndReminders(t *testing.T) {
 		t.Fatalf("avisos: %+v %v", got, err)
 	}
 	if !strings.Contains(got[0].Text, "Llamar a Juan") || !strings.Contains(got[1].Text, "Hoy a las 17:30") || !strings.Contains(got[1].Text, "Cómo llegar") {
-		t.Fatalf("textos: %q", got)
+		t.Fatalf("textos: %+v", got)
 	}
 	if again, _ := svc.store.takeNotices(ctx, "ana", now); len(again) != 0 {
 		t.Fatalf("se entregan dos veces: %+v", again)

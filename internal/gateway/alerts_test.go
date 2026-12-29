@@ -626,7 +626,7 @@ func TestNoticeAppOwnLink(t *testing.T) {
 // los emojis cuentan 2); un aviso de un solo bloque, sin formato.
 func TestHeadings(t *testing.T) {
 	text := "☀️ Lunes, 9 de noviembre\n\n📅 Hoy\n• 10:00 · Médico\n\n🎂 Cumpleaños\n• Ana\n\nTu agenda: https://srv.example/agenda/"
-	got := headings(pendingAlert{sentAlert{Kind: "agenda"}, text})
+	got := headings(pendingAlert{sentAlert: sentAlert{Kind: "agenda"}, Text: text})
 	u := func(s string) int { return len(utf16.Encode([]rune(s))) }
 	want := []tgEntity{
 		{"bold", 0, u("☀️ Lunes, 9 de noviembre")},
@@ -636,10 +636,10 @@ func TestHeadings(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("negritas:\n%v\n%v", got, want)
 	}
-	if h := headings(pendingAlert{sentAlert{Kind: "agenda"}, "🔔 A las 10:00: Médico"}); h != nil {
+	if h := headings(pendingAlert{sentAlert: sentAlert{Kind: "agenda"}, Text: "🔔 A las 10:00: Médico"}); h != nil {
 		t.Fatalf("aviso suelto: %v", h)
 	}
-	if h := headings(pendingAlert{sentAlert{Kind: "cartera"}, text}); h != nil {
+	if h := headings(pendingAlert{sentAlert: sentAlert{Kind: "cartera"}, Text: text}); h != nil {
 		t.Fatalf("otra app: %v", h)
 	}
 }

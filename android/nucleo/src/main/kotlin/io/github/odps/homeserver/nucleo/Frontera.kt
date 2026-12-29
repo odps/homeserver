@@ -28,6 +28,12 @@ interface ClaveDispositivo {
 @Serializable
 data class Vinculo(val servidor: String, val dispositivo: String, val usuario: String, val nombre: String)
 
+/** Dónde mandar los push de este móvil: lo que da el transporte, en base64url como en Web Push. */
+data class DestinoPush(val endpoint: String, val p256dh: String, val auth: String) {
+    // Con esto se le pueden mandar push a este móvil: que no acabe en un log.
+    override fun toString() = "DestinoPush"
+}
+
 interface Dato<T> {
     val estado: StateFlow<Estado<T>>
 
@@ -52,6 +58,15 @@ sealed interface Fallo {
 
     data object Limite : Fallo {
         override val texto = "Son demasiadas peticiones seguidas. Espera un momento."
+    }
+
+    data object ServidorAnterior : Fallo {
+        override val texto = "Tu servidor es de una versión anterior y aún no sabe hacer esto. Actualízalo y prueba otra vez."
+    }
+
+    /** La persona los ha quitado desde la web: solo vuelven si pulsa «Activar». */
+    data object AvisosQuitados : Fallo {
+        override val texto = "Has quitado los avisos de este móvil desde la web."
     }
 
     data class Rechazado(val mensaje: String) : Fallo {

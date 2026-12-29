@@ -36,6 +36,8 @@ type servicioPush struct {
 	antes   func() // se llama en cada envío, para hacerlo esperar
 	llegan  []string
 	tamanos map[int]bool
+	urge    string // la urgencia del último
+	cuerpo  []byte // y lo que lleva, cifrado
 }
 
 func (s *servicioPush) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -53,6 +55,7 @@ func (s *servicioPush) RoundTrip(r *http.Request) (*http.Response, error) {
 		s.tamanos = map[int]bool{}
 	}
 	s.tamanos[len(b)] = true
+	s.urge, s.cuerpo = r.Header.Get("Urgency"), b
 	h := http.Header{}
 	if s.espera != "" {
 		h.Set("Retry-After", s.espera)
@@ -85,12 +88,16 @@ type conAvisos struct {
 	alLlegar func()
 	hay      []string // lo que la agenda tiene por avisar
 	agenda   int
+
+	hechos      []string // lo que se le ha dicho a la agenda que está hecho, y lo que contesta
+	estadoHecho int
+	tarda       time.Duration
 }
 
 // avisosDeLuis es una instalación donde los avisos son de Luis, que tiene la agenda.
 func avisosDeLuis(t *testing.T) *conAvisos {
 	t.Helper()
-	a := &conAvisos{instalacion: de2c(t), push: &servicioPush{estado: http.StatusCreated}}
+	a := &conAvisos{instalacion: de2c(t), push: &servicioPush{estado: http.StatusCreated}, estadoHecho: http.StatusOK}
 	tg := atiende(t, func(w http.ResponseWriter, r *http.Request) {
 		var m tgMessage
 		json.NewDecoder(r.Body).Decode(&m)
@@ -111,6 +118,19 @@ func avisosDeLuis(t *testing.T) *conAvisos {
 	})
 	a.tg = tg.URL
 	a.agenda = portOf(t, atiende(t, sana(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/avisos/hecho" {
+			b, _ := io.ReadAll(r.Body)
+			a.mu.Lock()
+			a.hechos = append(a.hechos, r.Header.Get("X-Auth-User")+" "+string(b))
+			estado, tarda := a.estadoHecho, a.tarda
+			a.mu.Unlock()
+			time.Sleep(tarda)
+			if estado == http.StatusSeeOther {
+				w.Header().Set("Location", "/otra")
+			}
+			w.WriteHeader(estado)
+			return
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		out := []appNotice{}
@@ -119,7 +139,11 @@ func avisosDeLuis(t *testing.T) *conAvisos {
 			if strings.HasPrefix(s, inicioBuenosDias) {
 				kind = "resumen"
 			}
-			out = append(out, appNotice{Kind: kind, Text: s})
+			n := appNotice{Kind: kind, Text: s, Posponer: strings.HasPrefix(s, "Recordatorio: ")}
+			if strings.HasPrefix(s, "Recordatorio: Tarea") {
+				n.Hecho = "t7"
+			}
+			out = append(out, n)
 		}
 		a.hay = nil
 		json.NewEncoder(w).Encode(out)
@@ -394,7 +418,7 @@ func TestPartesDeUnAviso(t *testing.T) {
 		{"luis", "app", "2 apps de la unidad x vuelven a funcionar: a y b.", "Apps recuperadas", "2 apps de la unidad x vuelven a funcionar: a y b.", ""},
 	} {
 		c.User = x.user
-		got := a.g.paraBandeja(c, pendingAlert{sentAlert{Kind: x.kind}, x.texto})
+		got := a.g.paraBandeja(c, pendingAlert{sentAlert: sentAlert{Kind: x.kind}, Text: x.texto})
 		if got.Titulo != x.titulo || got.Cuerpo != x.cuerpo || got.Enlace != x.enlace {
 			t.Errorf("%q: %q, %q, %q", x.texto, got.Titulo, got.Cuerpo, got.Enlace)
 		}

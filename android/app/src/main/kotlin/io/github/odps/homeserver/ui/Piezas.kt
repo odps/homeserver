@@ -34,10 +34,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -93,11 +92,13 @@ fun Boton(texto: String, modifier: Modifier = Modifier, clase: Clase = Clase.NOR
         Clase.NORMAL -> Triple(c.card, c.ink, c.field)
         Clase.PELIGRO -> Triple(Color.Transparent, c.danger, c.danger.copy(alpha = .75f))
     }
+    val escala = if (pulsado) .98f else 1f
     Box(
-        modifier.scale(if (pulsado) .98f else 1f).defaultMinSize(minHeight = Medida.tap).clip(forma).background(fondo)
+        // Con `graphicsLayer`, no con `scale` ni `alpha`: a 1 quitan su capa, y al soltarlo el botón se quedaba sin caja.
+        modifier.graphicsLayer { scaleX = escala; scaleY = escala }.defaultMinSize(minHeight = Medida.tap).clip(forma).background(fondo)
             .border(BorderStroke(1.dp, borde), forma)
             .clickable(toque, androidx.compose.material3.ripple(), enabled = !ocupado, role = Role.Button, onClick = onClick)
-            .alpha(if (ocupado) .7f else 1f).padding(horizontal = 18.dp, vertical = 10.dp),
+            .graphicsLayer { alpha = if (ocupado) .7f else 1f }.padding(horizontal = 18.dp, vertical = 10.dp),
         Alignment.Center,
     ) { Text(texto, style = Estilo.boton, color = tinta, textAlign = TextAlign.Center) }
 }

@@ -1,12 +1,15 @@
 package io.github.odps.homeserver
 
 import android.content.Context
+import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -21,6 +24,9 @@ import java.util.concurrent.TimeUnit
 object Tareas {
     private const val DIARIA = "diaria"
     private const val COLA = "cola"
+    private const val REPASO = "repaso"
+    private const val CADA_SEIS_HORAS = "repaso-6h"
+    private const val ACTIVA = "activa-push"
     private val conRed = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     /**
@@ -37,10 +43,46 @@ object Tareas {
         WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(DIARIA, politica, tarea)
     }
 
-    /** Manda lo pendiente en cuanto vuelva la red. */
-    fun alVolverLaRed(contexto: Context) {
-        val tarea = OneTimeWorkRequestBuilder<Pendientes>().setConstraints(conRed).build()
-        WorkManager.getInstance(contexto).enqueueUniqueWork(COLA, ExistingWorkPolicy.KEEP, tarea)
+    /** Manda lo pendiente en cuanto haya red. [yaMismo]: sin esperar a la que ya hubiera apuntada. */
+    fun alVolverLaRed(contexto: Context, yaMismo: Boolean = false) {
+        val tarea = OneTimeWorkRequestBuilder<Pendientes>().setConstraints(conRed).expres().build()
+        val politica = if (yaMismo) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(contexto).enqueueUniqueWork(COLA, politica, tarea)
+    }
+
+    /** Ha llegado un push: poner las notificaciones como la bandeja, en cuanto haya red. */
+    fun repasa(contexto: Context) {
+        val tarea = OneTimeWorkRequestBuilder<Repasa>().setConstraints(conRed).expres().build()
+        WorkManager.getInstance(contexto).enqueueUniqueWork(REPASO, ExistingWorkPolicy.REPLACE, tarea)
+    }
+
+    /** Por si el fabricante se come algún push. */
+    fun cadaSeisHoras(contexto: Context) {
+        val tarea = PeriodicWorkRequestBuilder<Repasa>(6, TimeUnit.HOURS).setConstraints(conRed).build()
+        WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(CADA_SEIS_HORAS, ExistingPeriodicWorkPolicy.KEEP, tarea)
+    }
+
+    /** Acaba de activar los avisos, o le da al servidor la dirección nueva. */
+    fun activaPush(contexto: Context, politica: ExistingWorkPolicy = ExistingWorkPolicy.KEEP, dentroDe: Long = 0) {
+        val tarea = OneTimeWorkRequestBuilder<ActivaPush>().setConstraints(conRed).setInitialDelay(dentroDe, TimeUnit.MILLISECONDS).build()
+        WorkManager.getInstance(contexto).enqueueUniqueWork(ACTIVA, politica, tarea)
+    }
+
+    fun yaActivado(contexto: Context) {
+        WorkManager.getInstance(contexto).cancelUniqueWork(ACTIVA)
+    }
+
+    fun quitaPush(contexto: Context) {
+        WorkManager.getInstance(contexto).apply {
+            cancelUniqueWork(REPASO)
+            cancelUniqueWork(CADA_SEIS_HORAS)
+            cancelUniqueWork(ACTIVA)
+        }
+    }
+
+    // Antes de Android 12 pediría una notificación fija; allí las normales ya salen enseguida.
+    private fun OneTimeWorkRequest.Builder.expres() = apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
     }
 
     fun quita(contexto: Context) {
@@ -62,14 +104,32 @@ class Diaria(contexto: Context, datos: WorkerParameters) : CoroutineWorker(conte
         val nucleo = applicationContext.nucleo
         if (!nucleo.preparaDia() && runAttemptCount < 4) return Result.retry()
         if (nucleo.vinculo.value != null) Tareas.cadaDia(applicationContext, otraVez = true)
+        if (nucleo.tocaRepasar) applicationContext.aplicacion.push.repasa()
         return Result.success()
     }
 }
 
+/** Hasta que no quede nada: cada vez espera más, hasta 5 horas. */
 class Pendientes(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
-    override suspend fun doWork(): Result = when {
-        applicationContext.nucleo.vaciaCola() -> Result.success()
-        runAttemptCount < 5 -> Result.retry()
-        else -> Result.success() // saldrá al abrir la app
+    override suspend fun doWork(): Result {
+        val nada = applicationContext.nucleo.vaciaCola()
+        if (applicationContext.nucleo.tocaRepasar) applicationContext.aplicacion.push.repasa()
+        return if (nada) Result.success() else Result.retry()
     }
+}
+
+class Repasa(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
+    override suspend fun doWork(): Result {
+        val push = applicationContext.aplicacion.push
+        if (push.repasa()?.pasajero == true) return if (runAttemptCount < 5) Result.retry() else Result.success()
+        // El servidor contesta: que salga ya lo pendiente, sin esperar a su reintento.
+        applicationContext.nucleo.vaciaCola()
+        if (applicationContext.nucleo.tocaRepasar) push.repasa()
+        return Result.success()
+    }
+}
+
+/** Hasta que salga o la persona lo deje. */
+class ActivaPush(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
+    override suspend fun doWork(): Result = if (applicationContext.aplicacion.push.completa()) Result.success() else Result.retry()
 }

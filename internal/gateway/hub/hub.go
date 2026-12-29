@@ -181,7 +181,7 @@ type Avisos struct {
 	// Ultimo es el id del más nuevo que se ve, y UltimaHora su hora, por si lo borran en
 	// otro sitio antes de marcarlos.
 	Ultimo, UltimaHora string
-	Push               []Aparato // navegadores donde están activados
+	Push               []Aparato // navegadores y móviles donde están activados
 	Telegram           bool      // siguen saliendo también por Telegram
 	Parado             string    // por qué no van a llegar nuevos; vacío, llegan
 }
@@ -198,9 +198,11 @@ type AvisoBandeja struct {
 	Entero                                         string
 	ID, Titulo, Cuerpo, Enlace, Hora, Icono, Letra string
 	Leido                                          bool
+	Vuelve                                         string // «Vuelve a las 18:30», si está pospuesto
 }
 
-// Aparato es un navegador que recibe los avisos. Este: es el que abre la página.
+// Aparato es un navegador, o un móvil con la app, que recibe los avisos. Este: es el que abre
+// la página.
 type Aparato struct {
 	ID, Nombre, Desde string
 	Este              bool

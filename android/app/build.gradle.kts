@@ -76,6 +76,8 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.browser)
     implementation(libs.work)
+    implementation(libs.unifiedpush)
+    implementation(libs.unifiedpush.fcm)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
 }

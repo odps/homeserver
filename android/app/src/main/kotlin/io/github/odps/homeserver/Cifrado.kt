@@ -27,6 +27,7 @@ private fun llavero() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
  */
 class AlmacenCifrado(contexto: Context) : Almacen {
     private val carpeta = File(contexto.noBackupFilesDir, "datos")
+    val vacio get() = carpeta.list().isNullOrEmpty()
 
     override fun lee(nombre: String): ByteArray? = runCatching {
         val datos = AtomicFile(File(carpeta, nombre)).readFully()

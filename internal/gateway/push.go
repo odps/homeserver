@@ -5,22 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"homeserver/platform/webpush"
 )
 
-// Los navegadores donde alguien ha activado los avisos. Por el servicio de su fabricante
-// (Google, Mozilla, Microsoft, Apple) solo va el id del aviso, cifrado: lo que dice lo baja
-// el navegador de aquí, con la sesión de su cuenta (avisos_web.go).
+// Los navegadores y los móviles con la app donde alguien ha activado los avisos. Por el
+// servicio de su fabricante (Google, Mozilla, Microsoft, Apple) solo va el id del aviso,
+// cifrado: lo que dice se baja de aquí, con la sesión de su cuenta (avisos_web.go) o con el
+// token del móvil (api_hub.go).
 //
 // Una suscripción vale mientras valga lo que la autorizó: se quita al cerrar su sesión, al
 // cambiar la contraseña y al desactivar o borrar la cuenta. Si la sesión caduca sola, se
 // queda: el navegador dirá que hay un aviso, sin saber cuál.
+//
+// La de un móvil no tiene sesión y vale mientras valga él (moviles.go).
 
 const (
-	maxPush     = 10                  // navegadores por cuenta
+	maxPush     = 10                  // por cuenta, entre navegadores y móviles
 	maxCola     = 50                  // avisos esperando para uno
 	plazoPush   = 10 * time.Second    // de todos los de una ronda juntos
 	ttlPush     = 12 * time.Hour      // lo que lo guarda el servicio si el aparato está apagado
@@ -41,7 +45,14 @@ type suscripcion struct {
 	Fallos  int             `json:"fallos,omitempty"`
 	Espera  time.Time       `json:"espera,omitzero"` // hasta cuándo pide el servicio que no se le mande
 	Cola    []enCola        `json:"cola,omitempty"`
+
+	Movil   string    `json:"movil,omitempty"`  // el id del móvil con la app; vacío, es un navegador
+	Enviado time.Time `json:"enviado,omitzero"` // a un móvil: el primero que aún no ha venido a mirar
 }
+
+// dispMovil va delante del id del móvil en Disp. Una versión anterior no guarda Movil, pero sí
+// Disp: con él se recupera al volver (abre).
+const dispMovil = "movil:"
 
 type enCola struct {
 	ID    string    `json:"id"` // el del aviso
@@ -60,7 +71,8 @@ type pushStore struct {
 	abierta   bool
 	pendiente bool
 	apartada  bool
-	vistos    map[string]bool // avisos que ya han pasado por la cola
+	vistos    map[string]bool                 // avisos que ya han pasado por la cola
+	mostrados map[string]map[string]time.Time // por móvil, los avisos que se le han mandado y cuándo; solo en memoria
 	subs      []suscripcion
 	pruebas   *limiter
 
@@ -70,7 +82,7 @@ type pushStore struct {
 }
 
 func nuevoPush(path, dir string, caja *cajaAvisos) *pushStore {
-	return &pushStore{f: ficheroSellado{path, pushSeal, caja}, dir: dir, vistos: map[string]bool{}, pruebas: newLimiter(1, entrePrueba)}
+	return &pushStore{f: ficheroSellado{path, pushSeal, caja}, dir: dir, vistos: map[string]bool{}, mostrados: map[string]map[string]time.Time{}, pruebas: newLimiter(1, entrePrueba)}
 }
 
 // emisor abre la clave de env/vapid.key la primera vez que alguien mira los avisos, y no
@@ -99,6 +111,11 @@ func (p *pushStore) abre() error {
 	} else if err != nil {
 		return err
 	}
+	for i := range subs {
+		if id, ok := strings.CutPrefix(subs[i].Disp, dispMovil); ok {
+			subs[i].Movil = id
+		}
+	}
 	p.subs, p.abierta = subs, true
 	return nil
 }
@@ -114,12 +131,21 @@ func (p *pushStore) guarda(cambiado bool) error {
 }
 
 // alta apunta un navegador. La misma dirección es el mismo navegador, aunque antes entrara
-// otra persona; y una sesión no está en dos. Si no se puede guardar, queda como estaba.
+// otra persona; y una sesión, o un móvil, no está en dos. Si no se puede guardar, queda como
+// estaba.
 func (p *pushStore) alta(n suscripcion, now time.Time) (id string, nueva bool, fuera []baja, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.abre(); err != nil {
 		return "", false, nil, err
+	}
+	if n.Movil != "" {
+		n.Disp = dispMovil + n.Movil
+		if i := slices.IndexFunc(p.subs, func(s suscripcion) bool {
+			return s.Movil == n.Movil && s.Dueno.es(n.Dueno) && s.Destino == n.Destino
+		}); i >= 0 {
+			return p.subs[i].ID, false, nil, p.guarda(false)
+		}
 	}
 	antes := slices.Clone(p.subs)
 	n.ID, n.Creada, nueva = randomToken(6), now, true
@@ -132,7 +158,7 @@ func (p *pushStore) alta(n suscripcion, now time.Time) (id string, nueva bool, f
 		case s.Destino.Endpoint == n.Destino.Endpoint:
 			fuera = append(fuera, baja{s, "ahora es de otra cuenta"})
 			return true
-		case suya && s.Sesion == n.Sesion:
+		case suya && s.Sesion == n.Sesion && s.Movil == n.Movil:
 			n.Cola = append(n.Cola, s.Cola...) // lo que esperaba aún no lo ha visto
 			fuera = append(fuera, baja{s, "sustituida"})
 			return true
@@ -146,7 +172,7 @@ func (p *pushStore) alta(n suscripcion, now time.Time) (id string, nueva bool, f
 				vieja = i
 			}
 		}
-		fuera = append(fuera, baja{p.subs[vieja], "demasiados navegadores"})
+		fuera = append(fuera, baja{p.subs[vieja], "demasiados dispositivos"})
 		p.subs = slices.Delete(p.subs, vieja, vieja+1)
 	}
 	p.subs = append(p.subs, n)
@@ -157,7 +183,7 @@ func (p *pushStore) alta(n suscripcion, now time.Time) (id string, nueva bool, f
 	return n.ID, nueva, fuera, nil
 }
 
-// uso es la última vez que se supo que ese navegador estaba.
+// uso es la última vez que se supo que ese dispositivo estaba.
 func (s suscripcion) uso() time.Time {
 	if s.Bien.After(s.Creada) {
 		return s.Bien
@@ -207,7 +233,79 @@ func (p *pushStore) de(d duenoAvisos) ([]suscripcion, error) {
 	return out, nil
 }
 
-// encola deja avisos para los navegadores de sus cuentas. Uno que ya ha pasado no vuelve.
+// moviles son los ids de los móviles que hay.
+func (p *pushStore) moviles() (ids []string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.abre(); err != nil {
+		return nil, err
+	}
+	for _, s := range p.subs {
+		if s.Movil != "" {
+			ids = append(ids, s.Movil)
+		}
+	}
+	return ids, nil
+}
+
+// deMovil da la de un móvil.
+func (p *pushStore) deMovil(id string) (suscripcion, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.abre(); err != nil {
+		return suscripcion{}, false, err
+	}
+	i := slices.IndexFunc(p.subs, func(s suscripcion) bool { return id != "" && s.Movil == id })
+	if i < 0 {
+		return suscripcion{}, false, nil
+	}
+	return p.subs[i], true, nil
+}
+
+// diaPush es hasta cuándo se cuenta lo que tarda en venir un móvil al que se le ha mandado algo,
+// y hasta cuándo se le dice que un aviso suyo se ha leído en otro sitio.
+const diaPush = 24 * time.Hour
+
+// confirma apunta que un móvil ha venido a mirar y dice cuánto ha tardado, si se le había
+// mandado algo.
+func (p *pushStore) confirma(movil string, now time.Time) (tardanza time.Duration, si bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.abre() != nil {
+		return 0, false
+	}
+	for i := range p.subs {
+		if s := &p.subs[i]; s.Movil == movil && !s.Enviado.IsZero() {
+			tardanza = now.Sub(s.Enviado)
+			s.Enviado, p.pendiente = time.Time{}, true
+			return tardanza, tardanza >= 0 && tardanza < diaPush
+		}
+	}
+	return 0, false
+}
+
+// reencola deja otra vez en la cola avisos que ya pasaron por ella: vuelven de estar
+// pospuestos. El plazo para mandarlos empieza ahora.
+func (p *pushStore) reencola(list []porGuardar, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.abre(); err != nil {
+		return err
+	}
+	cambiado := false
+	for _, a := range list {
+		for i := range p.subs {
+			if s := &p.subs[i]; s.Dueno.es(a.Dueno) {
+				cola := slices.DeleteFunc(slices.Clone(s.Cola), func(c enCola) bool { return c.ID == a.Aviso.ID })
+				cola = append(cola, enCola{a.Aviso.ID, now})
+				s.Cola, cambiado = cola[max(0, len(cola)-maxCola):], true
+			}
+		}
+	}
+	return p.guarda(cambiado)
+}
+
+// encola deja avisos para los dispositivos de sus cuentas. Uno que ya ha pasado no vuelve.
 func (p *pushStore) encola(list []porGuardar, now time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -235,7 +333,30 @@ func (p *pushStore) encola(list []porGuardar, now time.Time) error {
 	return p.guarda(cambiado)
 }
 
-// toca da las que tienen algo que recibir y no están esperando.
+// enMovil son los avisos mandados a un móvil hace poco: su notificación puede seguir puesta.
+func (p *pushStore) enMovil(movil string, now time.Time) (ids []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, t := range p.mostrados[movil] {
+		if d := now.Sub(t); d < 0 || d >= diaPush {
+			delete(p.mostrados[movil], id)
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// olvida los que ese móvil ya sabe que están leídos.
+func (p *pushStore) olvida(movil string, ids []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		delete(p.mostrados[movil], id)
+	}
+}
+
+// toca da las que tienen algo que recibir, o quizá que quitar, y no están esperando.
 func (p *pushStore) toca(now time.Time) (out []suscripcion, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -244,7 +365,7 @@ func (p *pushStore) toca(now time.Time) (out []suscripcion, err error) {
 	}
 	for _, s := range p.subs {
 		// Una espera de más de un día es de cuando el reloj iba adelantado.
-		if len(s.Cola) > 0 && (!now.Before(s.Espera) || s.Espera.Sub(now) > 24*time.Hour) {
+		if (len(s.Cola) > 0 || len(p.mostrados[s.Movil]) > 0) && (!now.Before(s.Espera) || s.Espera.Sub(now) > 24*time.Hour) {
 			s.Cola = slices.Clone(s.Cola)
 			out = append(out, s)
 		}
@@ -262,7 +383,7 @@ func (p *pushStore) resultado(id, hecho string, enviado bool, err error, now tim
 	}
 	s := &p.subs[i]
 	if errors.Is(err, webpush.ErrBaja) {
-		fuera = []baja{{*s, "el navegador ya no la tiene"}}
+		fuera = []baja{{*s, "el dispositivo ya no la tiene"}}
 		p.subs = slices.Delete(p.subs, i, i+1)
 		p.pendiente = true
 		return fuera
@@ -279,6 +400,15 @@ func (p *pushStore) resultado(id, hecho string, enviado bool, err error, now tim
 	s.Cola = slices.DeleteFunc(slices.Clone(s.Cola), func(c enCola) bool { return c.ID == hecho })
 	if enviado {
 		s.Bien, s.Fallos, s.Espera = now, 0, time.Time{}
+		if s.Movil != "" {
+			if p.mostrados[s.Movil] == nil {
+				p.mostrados[s.Movil] = map[string]time.Time{}
+			}
+			p.mostrados[s.Movil][hecho] = now
+		}
+		if d := now.Sub(s.Enviado); s.Movil != "" && (d < 0 || d >= diaPush) { // también a cero
+			s.Enviado = now
+		}
 	}
 	return nil
 }
@@ -340,7 +470,7 @@ func (g *gateway) apuntaBajas(fuera []baja) {
 // lo que cierra sesiones suele ser también un cambio de la cuenta.
 func (g *gateway) alCerrarSesion(ids []string) {
 	g.quitaPush(func(s suscripcion) string {
-		if slices.Contains(ids, s.Sesion) {
+		if s.Movil == "" && slices.Contains(ids, s.Sesion) {
 			return "sesión cerrada"
 		}
 		return ""
@@ -386,6 +516,8 @@ func (g *gateway) limpiaPush(sinUso time.Time) {
 			return "cuenta borrada"
 		case u.Disabled:
 			return "cuenta desactivada"
+		case s.Movil != "": // lo demás, limpiaPushMoviles
+			return ""
 		case credCuenta(u.Hash) != s.Cred:
 			return "contraseña cambiada"
 		case s.uso().Before(sinUso):
@@ -398,7 +530,34 @@ func (g *gateway) limpiaPush(sinUso time.Time) {
 	}
 }
 
-// sobrePush es todo lo que viaja: ni de qué es, ni de qué app, ni cuántos hay.
+// limpiaPushMoviles quita las de los móviles que ya no valen. Con cuentas.op tomado: a mitad
+// de cambiar la contraseña, un móvil que va a seguir parece que no vale.
+func (g *gateway) limpiaPushMoviles() {
+	if g.alerts == nil {
+		return
+	}
+	ids, err := g.alerts.push.moviles()
+	if err != nil {
+		g.log.Error("suscripciones de avisos", "err", err)
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool {
+		_, err := g.vivo(id)
+		return !errors.Is(err, errMovilNoVale) // si no se sabe, se queda
+	})
+	if len(ids) == 0 {
+		return
+	}
+	g.quitaPush(func(s suscripcion) string {
+		if s.Movil != "" && slices.Contains(ids, s.Movil) {
+			return "móvil quitado"
+		}
+		return ""
+	})
+}
+
+// sobrePush es todo lo que viaja: ni de qué es, ni de qué app, ni cuántos hay. Sin id solo es
+// que se ha leído algo en otro sitio: la app mira, y si no puede no dice nada. Cifrado mide lo
+// mismo.
 func sobrePush(id string) []byte {
 	b, _ := json.Marshal(struct {
 		V  int    `json:"v"`
@@ -407,12 +566,41 @@ func sobrePush(id string) []byte {
 	return b
 }
 
-func mandaA(ctx context.Context, em *webpush.Emisor, s suscripcion, id string) error {
-	// La misma urgencia siempre: el servicio la ve, y diría de qué clase es.
-	return em.Manda(ctx, s.Destino, sobrePush(id), webpush.Opciones{TTL: ttlPush, Urgencia: "high"})
+// Las urgencias las ve el servicio. Todos los avisos llevan la misma, que si no diría de qué
+// clase es cada uno. La otra es solo para que un móvil quite lo ya leído: no enseña nada, y si
+// uno urgente no enseña nada, Google retrasa los siguientes.
+const (
+	urgeAviso = "high"
+	urgeQuita = "normal"
+)
+
+func mandaA(ctx context.Context, em *webpush.Emisor, s suscripcion, id, urgencia string) error {
+	return em.Manda(ctx, s.Destino, sobrePush(id), webpush.Opciones{TTL: ttlPush, Urgencia: urgencia})
 }
 
-// mandaPush manda lo que hay en cola, a todos los navegadores a la vez.
+// sobran son los avisos mandados a un móvil que ya no están sin leer.
+func (g *gateway) sobran(d duenoAvisos, movil string, now time.Time) (ids []string, err error) {
+	for _, id := range g.alerts.push.enMovil(movil, now) {
+		av, hay, err := g.alerts.bandeja.uno(d, id)
+		if err != nil {
+			return nil, err
+		}
+		if !hay || av.Leido {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// yaLoSabe es que ese móvil acaba de leer o quitar un aviso él mismo, o todos (id vacío): no
+// hay que decírselo.
+func (g *gateway) yaLoSabe(m movilVivo, id string, now time.Time) {
+	if ids, err := g.sobran(duenoDeMovil(m), m.ID, now); err == nil {
+		g.alerts.push.olvida(m.ID, slices.DeleteFunc(ids, func(x string) bool { return id != "" && x != id }))
+	}
+}
+
+// mandaPush manda lo que hay en cola, a todos los dispositivos a la vez.
 func (g *gateway) mandaPush(ctx context.Context, now time.Time) {
 	p := g.alerts.push
 	g.limpiaPush(time.Time{})
@@ -442,6 +630,18 @@ func (g *gateway) mandaPush(ctx context.Context, now time.Time) {
 
 func (g *gateway) mandaCola(ctx context.Context, em *webpush.Emisor, s suscripcion, now time.Time) {
 	p := g.alerts.push
+	var sobran []string // antes de mandar nada: lo que se lea después, en la ronda siguiente
+	if s.Movil != "" {
+		// Si no vale, lo quita el repaso; si no se sabe, en la ronda siguiente.
+		_, err := g.vivo(s.Movil)
+		if err == nil {
+			sobran, err = g.sobran(s.Dueno, s.Movil, now)
+		}
+		if err != nil {
+			return
+		}
+	}
+	mandado := false
 	for _, c := range s.Cola {
 		av, hay, err := g.alerts.bandeja.uno(s.Dueno, c.ID)
 		if err != nil {
@@ -451,13 +651,24 @@ func (g *gateway) mandaCola(ctx context.Context, em *webpush.Emisor, s suscripci
 			p.resultado(s.ID, c.ID, false, nil, now)
 			continue
 		}
-		err = mandaA(ctx, em, s, c.ID)
-		g.apuntaBajas(p.resultado(s.ID, c.ID, true, err, now))
+		err = mandaA(ctx, em, s, c.ID, urgeAviso)
+		g.apuntaBajas(p.resultado(s.ID, c.ID, true, err, g.clock()))
 		if err != nil {
 			if s.Fallos == 0 && !errors.Is(err, webpush.ErrBaja) { // en los reintentos no se repite
-				g.log.Warn("aviso al navegador", "err", err)
+				g.log.Warn("aviso al dispositivo", "err", err)
 			}
 			return
 		}
+		mandado = true
 	}
+	if len(sobran) == 0 {
+		return
+	}
+	// Con cualquiera el móvil mira todos. Si falla no se repite: lo verá en su repaso.
+	if !mandado {
+		if err := mandaA(ctx, em, s, "", urgeQuita); err != nil {
+			g.apuntaBajas(p.resultado(s.ID, "", false, err, g.clock()))
+		}
+	}
+	p.olvida(s.Movil, sobran)
 }

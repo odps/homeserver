@@ -61,7 +61,19 @@ data class Aviso(
     /** Una ruta del servidor, para [Homeserver.abreWeb]. */
     @SerialName("link") val enlace: String? = null,
     @SerialName("read") val leido: Boolean = false,
-)
+    /** Para el canal sin sonido. */
+    @SerialName("silent") val silencioso: Boolean = false,
+    /** Lo que admite: done, snooze; puede haber otras. Vacía con un servidor anterior. */
+    @SerialName("actions") val acciones: List<String> = emptyList(),
+    /** Está pospuesto, y esta es la hora a la que vuelve. */
+    @SerialName("snoozed_until") @Serializable(Hora::class) val vuelve: Instant? = null,
+) {
+    /** Lleva el botón «Hecho»: vale [Homeserver.hechoAviso]. */
+    val admiteHecho get() = "done" in acciones
+
+    /** Lleva el botón «Posponer»: vale [Homeserver.pospon]. */
+    val admitePosponer get() = "snooze" in acciones
+}
 
 @Serializable
 data class Digest(

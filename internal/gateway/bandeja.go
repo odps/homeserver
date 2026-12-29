@@ -28,6 +28,7 @@ import (
 const (
 	maxBandeja  = 200 // avisos por cuenta
 	diasBandeja = 30 * 24 * time.Hour
+	maxPosponer = 7 * 24 * time.Hour
 
 	bandejaSeal = "gateway/bandeja"
 	pushSeal    = "gateway/push"
@@ -181,6 +182,28 @@ type avisoGuardado struct {
 	Enlace     string    `json:"enlace,omitempty"`
 	Leido      bool      `json:"leido,omitempty"`
 	Silencioso bool      `json:"silencioso,omitempty"` // era hora de silencio al guardarse
+	Ref        string    `json:"ref,omitempty"`        // con ella, su app lo da por hecho
+	Hecho      bool      `json:"hecho,omitempty"`      // ya se ha dado
+	Posponer   bool      `json:"posponer,omitempty"`   // se puede posponer
+	Vuelve     time.Time `json:"vuelve,omitzero"`      // está pospuesto, hasta entonces
+	Pospuesto  time.Time `json:"pospuesto,omitzero"`   // la última hora pedida, que sigue aquí cuando ya ha vuelto
+}
+
+// acciones son los botones de un aviso en la app, con los nombres de la API.
+func (a avisoGuardado) acciones() (out []string) {
+	if a.Ref != "" {
+		out = append(out, "done")
+	}
+	if a.Posponer {
+		out = append(out, "snooze")
+	}
+	return out
+}
+
+// toca dice si le ha llegado la hora de volver. Una muy lejana también se espera: el reloj
+// puede ir atrasado hasta que haya red.
+func (a avisoGuardado) toca(now time.Time) bool {
+	return !a.Vuelve.IsZero() && !a.Vuelve.After(now)
 }
 
 // porGuardar es un aviso que aún no ha llegado a la bandeja (alertsPending).
@@ -279,14 +302,20 @@ func (c *cajon) donde(id string) int {
 	return slices.IndexFunc(c.Avisos, func(a avisoGuardado) bool { return a.ID == id })
 }
 
-// poda quita los de antes de esa fecha y los que no caben. Con mu tomado.
+// poda quita los de antes de esa fecha y los que no caben. Un pospuesto espera a volver.
+// Con mu tomado.
 func (b *bandeja) poda(antesDe time.Time) (cambiado bool) {
 	for _, c := range b.cajones {
 		antes := len(c.Avisos)
-		c.Avisos = slices.DeleteFunc(c.Avisos, func(a avisoGuardado) bool { return a.Hora.Before(antesDe) })
-		if n := len(c.Avisos) - maxBandeja; n > 0 {
-			c.Avisos = slices.Delete(c.Avisos, 0, n)
-		}
+		c.Avisos = slices.DeleteFunc(c.Avisos, func(a avisoGuardado) bool { return a.Vuelve.IsZero() && a.Hora.Before(antesDe) })
+		sobran := len(c.Avisos) - maxBandeja
+		c.Avisos = slices.DeleteFunc(c.Avisos, func(a avisoGuardado) bool {
+			quita := sobran > 0 && a.Vuelve.IsZero()
+			if quita {
+				sobran--
+			}
+			return quita
+		})
 		cambiado = cambiado || len(c.Avisos) != antes
 	}
 	return cambiado
@@ -359,11 +388,13 @@ func (b *bandeja) lee(d duenoAvisos, id string) (hay bool, err error) {
 
 // leeHasta marca el del id y todos los anteriores: uno que llega mientras se mira la página
 // no se marca sin haberlo visto. Si ese lo han borrado en otro sitio, valen los que no son
-// más nuevos que su hora.
+// más nuevos que su hora. También si ha vuelto después de posponerlo: ahora es el último, y
+// quien marca no ha visto los de en medio.
 func (b *bandeja) leeHasta(d duenoAvisos, id string, hora time.Time) error {
 	return b.cambia(d, func(c *cajon) bool {
 		n := c.donde(id) + 1
-		if n == 0 {
+		if n == 0 || !hora.IsZero() && c.Avisos[n-1].Hora.Sub(hora) >= time.Second {
+			n = 0
 			for i, a := range c.Avisos {
 				if !a.Hora.After(hora) {
 					n = i + 1
@@ -380,6 +411,80 @@ func (c *cajon) marca(desde, hasta int) (cambiado bool) {
 		c.Avisos[i].Leido = true
 	}
 	return cambiado
+}
+
+// hecho deja un aviso leído y sin nada que hacer con él.
+func (b *bandeja) hecho(d duenoAvisos, id string) error {
+	return b.cambia(d, func(c *cajon) bool {
+		i := c.donde(id)
+		if i < 0 {
+			return false
+		}
+		a := &c.Avisos[i]
+		a.Leido, a.Hecho, a.Ref, a.Posponer, a.Vuelve = true, true, "", false, time.Time{}
+		return true
+	})
+}
+
+// pospon lo deja leído hasta esa hora. hay dice si está; puede, si es de los que se posponen.
+// La misma hora otra vez es la misma petición, que se quedó sin respuesta: no cambia nada,
+// tampoco si el aviso ya ha vuelto.
+func (b *bandeja) pospon(d duenoAvisos, id string, hasta time.Time) (hay, puede bool, err error) {
+	err = b.cambia(d, func(c *cajon) bool {
+		i := c.donde(id)
+		hay = i >= 0
+		puede = hay && c.Avisos[i].Posponer
+		if !puede || c.Avisos[i].Pospuesto.Equal(hasta) {
+			return false
+		}
+		a := &c.Avisos[i]
+		a.Leido, a.Vuelve, a.Pospuesto = true, hasta.UTC(), hasta.UTC()
+		return true
+	})
+	return hay, puede, err
+}
+
+// porVolver son los pospuestos a los que les ha llegado la hora, de todas las cuentas.
+func (b *bandeja) porVolver(now time.Time) (list []porGuardar, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.abre(); err != nil {
+		return nil, err
+	}
+	for _, c := range b.cajones {
+		for _, a := range c.Avisos {
+			if a.toca(now) {
+				list = append(list, porGuardar{c.Dueno, a})
+			}
+		}
+	}
+	return list, nil
+}
+
+// vuelve pone esos como recién llegados, y con sonido: la hora la ha elegido la persona.
+// Uno que entretanto se ha borrado, hecho o pospuesto otra vez se queda como esté.
+func (b *bandeja) vuelve(list []porGuardar, now time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.abre(); err != nil {
+		return err
+	}
+	cambiado := false
+	for _, p := range list {
+		c := b.de(p.Dueno)
+		if c == nil {
+			continue
+		}
+		i := c.donde(p.Aviso.ID)
+		if i < 0 || !c.Avisos[i].toca(now) {
+			continue
+		}
+		a := c.Avisos[i]
+		a.Hora, a.Leido, a.Silencioso, a.Vuelve = now, false, false, time.Time{}
+		c.Avisos = append(slices.Delete(c.Avisos, i, i+1), a) // van por orden de llegada
+		cambiado = true
+	}
+	return b.guarda(cambiado)
 }
 
 func (b *bandeja) borra(d duenoAvisos, cual func(avisoGuardado) bool) error {
@@ -415,6 +520,22 @@ func (g *gateway) guardaEnBandeja(list []porGuardar, now time.Time) bool {
 	return err == nil
 }
 
+// vuelvenPospuestos devuelve a la bandeja, y a la cola del push, los que ya tocan.
+func (g *gateway) vuelvenPospuestos(now time.Time) {
+	a := g.alerts
+	list, err := a.bandeja.porVolver(now)
+	if err == nil && len(list) > 0 {
+		// Antes la cola, como en guardaEnBandeja: si se para en medio, vuelve a pasar por aquí.
+		if err := a.push.reencola(list, now); err != nil {
+			g.log.Error("suscripciones de avisos", "err", err)
+		}
+		err = a.bandeja.vuelve(list, now)
+	}
+	if err != nil {
+		g.log.Error("bandeja de avisos", "err", err)
+	}
+}
+
 // repasoAvisos quita la bandeja y las suscripciones de las cuentas que ya no están, y las
 // suscripciones que ya no valen.
 func (g *gateway) repasoAvisos(now time.Time) {
@@ -443,6 +564,7 @@ func (g *gateway) repasoAvisos(now time.Time) {
 		g.log.Error("bandeja de avisos", "err", errApartado)
 	}
 	g.limpiaPush(sinUso)
+	g.limpiaPushMoviles()
 }
 
 // fechaFirme dice si uno se puede fiar del reloj para borrar: que lleve un buen rato en
@@ -467,7 +589,8 @@ func (f *fechaFirme) firme(now time.Time) bool {
 // paraBandeja da a un aviso su título, su cuerpo y su enlace. El texto de Telegram no
 // cambia: el enlace que lleva al final es aquí adonde se va al tocarlo.
 func (g *gateway) paraBandeja(c alertsConfig, p pendingAlert) avisoGuardado {
-	av := avisoGuardado{ID: p.ID, Hora: p.Time, Tipo: p.Kind, Grupo: grupoDe(p.Kind), Titulo: tituloBandeja(p), Silencioso: p.Silent}
+	av := avisoGuardado{ID: p.ID, Hora: p.Time, Tipo: p.Kind, Grupo: grupoDe(p.Kind), Titulo: tituloBandeja(p), Silencioso: p.Silent,
+		Ref: p.Ref, Posponer: p.Posponer}
 	cuerpo, enlace := g.separaEnlace(p.Text, c.PublicURL)
 	if dia, ok := strings.CutPrefix(cuerpo, inicioBuenosDias); ok && p.Kind == "agenda" {
 		// Sin enlace: al tocarlo se va a la bandeja, que es donde se lee entero.

@@ -9,8 +9,10 @@ import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -19,9 +21,11 @@ class Aplicacion : Application() {
     /** Lo que no debe pararse porque se cierre una pantalla. */
     val ambito = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val almacen by lazy { AlmacenCifrado(this) }
+
     val nucleo by lazy {
         Homeserver(
-            almacen = AlmacenCifrado(this),
+            almacen = almacen,
             clave = ClaveKeystore(),
             http = OkHttpClient(),
             reloj = Clock.systemUTC(),
@@ -34,18 +38,38 @@ class Aplicacion : Application() {
     }
 
     val union by lazy { Union(nucleo, ambito) }
+    val push by lazy { Push(this, nucleo, ambito) }
+    val notificaciones by lazy { Notificaciones(this) }
+
+    /** El aviso que se ha tocado en una notificación, hasta que su pantalla lo enseña. */
+    val avisoTocado = MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
         ambito.launch {
+            // Al arrancar sin cuenta pero con ficheros, el llavero puede no responder: no se borra nada.
+            var deVerdad = almacen.vacio
             nucleo.vinculo.map { it != null }.distinctUntilChanged().collect { unido ->
-                if (unido) Tareas.cadaDia(this@Aplicacion) else Tareas.quita(this@Aplicacion)
+                if (unido) {
+                    Tareas.cadaDia(this@Aplicacion)
+                } else if (deVerdad) {
+                    Tareas.quita(this@Aplicacion)
+                    push.olvida()
+                    avisoTocado.value = null
+                }
+                deVerdad = true
             }
         }
         ambito.launch {
             nucleo.pendientes.map { it > 0 }.distinctUntilChanged().collect { hay ->
                 if (hay) Tareas.alVolverLaRed(this@Aplicacion)
             }
+        }
+        ambito.launch {
+            nucleo.pushActivo.collect { if (it) Tareas.cadaSeisHoras(this@Aplicacion) }
+        }
+        ambito.launch {
+            nucleo.avisos.estado.mapNotNull { it.valor }.distinctUntilChanged().collect { notificaciones.ajusta(it) }
         }
     }
 

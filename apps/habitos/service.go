@@ -114,10 +114,10 @@ func checkHabit(in habitInput) (habitData, error) {
 	case "", kindYesNo:
 		d.Kind, d.Unit = kindYesNo, ""
 	case kindAmount:
-		if in.Target <= 0 || in.Target > maxTarget || math.IsNaN(in.Target) {
+		d.Target = milesimas(in.Target)
+		if d.Target <= 0 || d.Target > maxTarget || math.IsNaN(d.Target) {
 			return d, app.Bad("Pon el objetivo de cada día: un número mayor que cero (8 vasos, 20 min…).")
 		}
-		d.Target = in.Target
 	default:
 		return d, app.Bad("El tipo es «sí o no» o «cantidad».")
 	}
@@ -288,8 +288,33 @@ func (s *service) changeAmount(ctx context.Context, owner string, h habit, day t
 		if h.Kind != kindAmount && amount > 0 {
 			amount = 1
 		}
-		return math.Round(amount*1000) / 1000, nil
+		return milesimas(amount), nil
 	})
+}
+
+// milesimas es como se guarda una cantidad. La meta, igual: con más decimales no se llegaría.
+func milesimas(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+// doneRef es la referencia con la que se da por hecho un hábito desde su aviso. Lleva el día:
+// marcarlo pasada la medianoche cuenta en el del aviso.
+func doneRef(id int64, day time.Time) string {
+	return strconv.FormatInt(id, 10) + "/" + fmtes.ISODay(day)
+}
+
+// markDone deja hecho el hábito de una referencia en su día; repetirlo no cambia nada, y si
+// ya pasa de su meta se queda como está. app.ErrNotFound es que ya no está o no es suyo.
+func (s *service) markDone(ctx context.Context, owner, ref string) error {
+	num, date, _ := strings.Cut(ref, "/")
+	id, err := strconv.ParseInt(num, 10, 64)
+	day, errDay := fmtes.ParseDay(date)
+	if err != nil || errDay != nil {
+		return app.ErrNotFound
+	}
+	h, err := s.store.habit(ctx, owner, id)
+	if err != nil {
+		return err
+	}
+	return s.changeAmount(ctx, owner, h, day, "web", func(cur float64) float64 { return max(cur, h.target()) })
 }
 
 // ---- Diario ----
@@ -484,7 +509,7 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		if !claimed || !st.DueToday {
 			continue
 		}
-		if err := s.store.addNotice(ctx, h.Owner, reminderText(h.habit, st), now); err != nil {
+		if err := s.store.addNotice(ctx, h.Owner, reminderText(h.habit, st), doneRef(h.ID, today), now); err != nil {
 			return sent, err
 		}
 		sent++
@@ -515,7 +540,7 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		if written {
 			continue
 		}
-		if err := s.store.addNotice(ctx, p.Owner, "📓 ¿Qué tal el día? Apunta en el diario tu ánimo, tu energía y cómo has dormido.", now); err != nil {
+		if err := s.store.addNotice(ctx, p.Owner, "📓 ¿Qué tal el día? Apunta en el diario tu ánimo, tu energía y cómo has dormido.", "", now); err != nil {
 			return sent, err
 		}
 		sent++
