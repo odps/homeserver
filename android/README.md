@@ -45,11 +45,12 @@ Los colores y las medidas salen de `platform/ui/tokens.json`: si cambian allí y
 
 ## Cambiar una dependencia
 
-La versión va en `gradle/libs.versions.toml`. Después hay que rehacer las sumas:
+La versión va en `gradle/libs.versions.toml`. Después hay que rehacer las sumas, con una caché
+vacía: lo que ya está en la de siempre no se apunta, y GitHub, que empieza sin nada, no compilaría.
 
 ```bash
-./gradlew --write-verification-metadata sha256 test :app:assembleDebug :app:lintDebug \
-  :app:lintRelease :app:assembleRelease
+GRADLE_USER_HOME=/tmp/gradle-limpio ./gradlew --no-daemon --no-build-cache --no-configuration-cache \
+  --write-verification-metadata sha256 test :app:assembleDebug :app:lintDebug :app:lintRelease :app:assembleRelease
 ```
 
 Eso apunta solo lo de tu sistema. `aapt2` es distinto en cada uno: si cambia la versión del
