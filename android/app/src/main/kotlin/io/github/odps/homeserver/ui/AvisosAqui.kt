@@ -185,5 +185,5 @@ private val Context.esXiaomi
 private fun Context.ajustesDeAvisos() =
     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
 
-private fun Context.ajustesDeLaApp() =
+fun Context.ajustesDeLaApp() =
     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))

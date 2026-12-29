@@ -15,9 +15,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,8 +57,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -105,6 +108,9 @@ class Web(private val nucleo: Homeserver, private val contexto: Context, private
     var abriendo by mutableStateOf<String?>(null)
         private set
 
+    /** Una página que no es de aquí. */
+    fun fuera(url: String) = contexto.abre(url)
+
     /** [seVe]: quien llama ya lo enseña con [abriendo]. */
     fun abre(app: String? = null, ruta: String? = null, seVe: Boolean = false) {
         if (abriendo != null) return
@@ -148,6 +154,7 @@ fun Raiz(nucleo: Homeserver, union: Union) {
 private const val INICIO = "inicio"
 private const val NOTICIAS = "noticias"
 private const val DIA = "noticias/{dia}"
+private const val TALIA = "talia"
 private const val AVISOS = "avisos"
 private const val YO = "yo"
 
@@ -181,11 +188,27 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     val tocado by LocalContext.current.aplicacion.avisoTocado.collectAsStateWithLifecycle()
     LaunchedEffect(tocado) { if (tocado != null) ve(AVISOS) }
 
+    val app = LocalContext.current.aplicacion
+    val aTalia by app.chatTocado.collectAsStateWithLifecycle()
+    LaunchedEffect(aTalia) {
+        if (!aTalia) return@LaunchedEffect
+        app.chatTocado.value = false
+        ve(TALIA)
+    }
+    // Al volver a otra pestaña que no sea el inicio, nadie más lo lee del disco.
+    LaunchedEffect(Unit) { if (inicio.valor == null) nucleo.inicio.refresca() }
+    val hayChat = inicio.valor?.chat ?: (ruta == TALIA)
+    // Ha dejado de ser de esta cuenta con la conversación abierta: sin pestaña, no habría cómo salir.
+    LaunchedEffect(hayChat, ruta) { if (!hayChat && ruta == TALIA) ve(INICIO) }
+
+    var altoBarra by remember { mutableIntStateOf(0) }
     val hayNoticias = inicio.valor?.apps?.any { it.id == NOTICIAS } ?: true
     CompositionLocalProvider(LocalVoz provides voz) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+                // El teclado tapa la barra: a la pantalla solo le quita lo que pase de ahí.
+                .consumeWindowInsets(PaddingValues(bottom = with(LocalDensity.current) { altoBarra.toDp() }))) {
                 NavHost(
                     nav, INICIO, Modifier.fillMaxSize(),
                     enterTransition = { if (targetState.destination.route == DIA) entraDeLado() else fadeIn(corto()) },
@@ -193,29 +216,34 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
                     popEnterTransition = { fadeIn(corto()) },
                     popExitTransition = { if (initialState.destination.route == DIA) saleDeLado() else fadeOut(corto(120)) },
                 ) {
-                    composable(INICIO) { PantallaInicio(nucleo, { ve(NOTICIAS) }, { ve(AVISOS) }) }
+                    composable(INICIO) { PantallaInicio(nucleo, { ve(NOTICIAS) }, { ve(AVISOS) }, { ve(TALIA) }) }
                     composable(NOTICIAS) { Tema(AcentoNoticias) { PantallaNoticias(nucleo) { nav.navigate("noticias/$it") } } }
                     composable(DIA) { e ->
                         Tema(AcentoNoticias) { PantallaDia(nucleo, e.arguments?.getString("dia").orEmpty()) { nav.popBackStack(DIA, inclusive = true) } }
                     }
+                    composable(TALIA) { Tema(AcentoTalia) { PantallaTalia(nucleo) } }
                     composable(AVISOS) { PantallaAvisos(nucleo) }
                     composable(YO) { PantallaYo(nucleo, union) }
                 }
-                SnackbarHost(barra, Modifier.align(Alignment.BottomCenter)) { d ->
-                    Snackbar(d, shape = RoundedCornerShape(Medida.rS), containerColor = color.ink, contentColor = color.paper, actionColor = if (color === Oscuro) AcentoInicio.claro else AcentoInicio.oscuro)
-                }
+                LoQueDice(barra, Modifier.align(Alignment.BottomCenter))
             }
             Barra(
                 listOfNotNull(
                     Destino(INICIO, "Inicio", Iconos.inicio, AcentoInicio),
                     Destino(NOTICIAS, "Noticias", Iconos.noticias, AcentoNoticias).takeIf { hayNoticias },
+                    Destino(TALIA, "Talia", Iconos.talia, AcentoTalia).takeIf { hayChat },
                     Destino(AVISOS, "Avisos", Iconos.avisos, AcentoInicio, sinLeer ?: 0),
                     Destino(YO, "Yo", Iconos.yo, AcentoInicio),
                 ),
-                if (ruta == DIA) NOTICIAS else ruta, ::ve,
+                if (ruta == DIA) NOTICIAS else ruta, Modifier.onSizeChanged { altoBarra = it.height }, ::ve,
             )
         }
     }
+}
+
+@Composable
+fun LoQueDice(barra: SnackbarHostState, modifier: Modifier = Modifier) = SnackbarHost(barra, modifier) { d ->
+    Snackbar(d, shape = RoundedCornerShape(Medida.rS), containerColor = color.ink, contentColor = color.paper, actionColor = if (color === Oscuro) AcentoInicio.claro else AcentoInicio.oscuro)
 }
 
 private fun entraDeLado(): EnterTransition = fadeIn(corto(220)) + slideInHorizontally(corto(260)) { it / 8 }
@@ -224,11 +252,11 @@ private fun saleDeLado(): ExitTransition = fadeOut(corto()) + slideOutHorizontal
 private class Destino(val ruta: String, val nombre: String, val icono: ImageVector, val acento: Acento, val cuenta: Int = 0)
 
 @Composable
-private fun Barra(destinos: List<Destino>, actual: String?, ve: (String) -> Unit) {
-    // Cuatro pestañas en el ancho de un móvil: aquí la letra crece hasta donde cabe.
+private fun Barra(destinos: List<Destino>, actual: String?, modifier: Modifier, ve: (String) -> Unit) {
+    // Cinco pestañas en el ancho de un móvil: aquí la letra crece hasta donde cabe.
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.3f))) {
-        Column(Modifier.background(color.card)) {
+        Column(modifier.background(color.card)) {
             Linea()
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 7.dp, bottom = 5.dp).selectableGroup(), Arrangement.SpaceEvenly) {
                 destinos.forEach { x -> Tema(x.acento) { Pestana(x, x.ruta == actual, Modifier.weight(1f)) { ve(x.ruta) } } }

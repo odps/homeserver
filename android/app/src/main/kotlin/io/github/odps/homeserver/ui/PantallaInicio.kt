@@ -50,7 +50,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Unit) {
+fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Unit, aTalia: () -> Unit) {
     val e = mira(nucleo.inicio)
     val digest = mira(nucleo.digest(null))
     val vinculo by nucleo.vinculo.collectAsStateWithLifecycle()
@@ -81,7 +81,11 @@ fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Uni
                     if (v.apps.isEmpty()) {
                         Vacio("Todavía no tienes ninguna app", "Quien lleva el servidor puede dártelas en Administración.")
                     } else {
-                        Rejilla(v.apps, web.abriendo) { app -> if (app.id == "noticias") aNoticias() else web.abre(app = app.id, seVe = true) }
+                        val aqui = buildMap {
+                            put("noticias", aNoticias)
+                            if (v.chat) put("asistente", aTalia)
+                        }
+                        Rejilla(v.apps, web.abriendo, aqui.keys) { app -> aqui[app.id]?.invoke() ?: web.abre(app = app.id, seVe = true) }
                     }
                 }
             }
@@ -139,7 +143,7 @@ private fun FilaAvisos(cuantos: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Rejilla(apps: List<AppInicio>, abriendo: String?, onClick: (AppInicio) -> Unit) {
+private fun Rejilla(apps: List<AppInicio>, abriendo: String?, aqui: Set<String>, onClick: (AppInicio) -> Unit) {
     Etiqueta("Tus apps", Modifier.padding(top = Medida.s3, bottom = Medida.s1).semantics { heading() })
     BoxWithConstraints {
         // Cuatro en un móvil normal, y dos con la letra al doble.
@@ -148,7 +152,7 @@ private fun Rejilla(apps: List<AppInicio>, abriendo: String?, onClick: (AppInici
         Column {
             apps.chunked(columnas).forEach { fila ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    fila.forEach { app -> App(app, abriendo == app.id, Modifier.weight(1f).fillMaxHeight()) { onClick(app) } }
+                    fila.forEach { app -> App(app, abriendo == app.id, app.id in aqui, Modifier.weight(1f).fillMaxHeight()) { onClick(app) } }
                     repeat(columnas - fila.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -157,10 +161,10 @@ private fun Rejilla(apps: List<AppInicio>, abriendo: String?, onClick: (AppInici
 }
 
 @Composable
-private fun App(app: AppInicio, abriendo: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun App(app: AppInicio, abriendo: Boolean, aqui: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier.clip(RoundedCornerShape(Medida.r))
-            .clickable(onClickLabel = if (app.id == "noticias") "Abrir" else "Abrir en el navegador", role = Role.Button, onClick = onClick)
+            .clickable(onClickLabel = if (aqui) "Abrir" else "Abrir en el navegador", role = Role.Button, onClick = onClick)
             .padding(horizontal = 3.dp, vertical = 11.dp),
         Arrangement.spacedBy(1.dp), Alignment.CenterHorizontally,
     ) {

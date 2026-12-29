@@ -35,26 +35,40 @@ const (
 	esperaForma = 20 * time.Second // lo que espera la página sin JavaScript a la respuesta
 )
 
-const soloWeb = "web" // identidad.Quien.Via de una sesión en el navegador
+// Por dónde se entra al chat (identidad.Quien.Via). Lo de uno no vale en las rutas del otro.
+const (
+	soloWeb = "web" // una sesión en el navegador
+	soloApp = "app" // un móvil unido (api.go)
+)
 
-// persona dice si quien pide es la cuenta unida al asistente, con su sesión en el navegador:
-// ni un token, tampoco el del propio asistente, ni otra cuenta. Si no lo es, contesta ella
-// (una página que lo explica, o el error en JSON) y ok es false.
-func (a *agent) persona(rw http.ResponseWriter, r *http.Request) (c config, ok bool) {
+// quienPide dice si quien pide es la cuenta unida al asistente y viene por via: ni un token,
+// tampoco el del propio asistente, ni otra cuenta. Si no, status y why son lo que se contesta.
+func (a *agent) quienPide(r *http.Request, via string) (c config, status int, why string) {
 	c, who := a.cfg(), app.User(r)
-	status, why := http.StatusForbidden, ""
 	switch {
 	case !who.IsUser():
-		status, why = http.StatusUnauthorized, "Entra con tu cuenta para hablar con el asistente."
+		return c, http.StatusUnauthorized, "Entra con tu cuenta para hablar con el asistente."
 	case c.AppsUser == "":
-		why = "El asistente todavía no está unido a ninguna cuenta. Se hace en Administración, Asistente."
+		return c, http.StatusForbidden, "El asistente todavía no está unido a ninguna cuenta. Se hace en Administración, Asistente."
 	case who.User != c.AppsUser:
-		why = "Este asistente es de otra cuenta, y sus conversaciones solo las ve ella."
+		return c, http.StatusForbidden, esDeOtra
 	case who.Via == "": // aún no se tiene la clave con la que firma la pasarela
-		status, why = http.StatusServiceUnavailable, "El asistente acaba de arrancar y todavía no puede comprobar quién eres. Vuelve a cargar la página en un momento."
-	case who.Via != soloWeb:
-		why = "El chat solo se abre entrando con tu cuenta en el navegador. Con un token no se puede."
-	default:
+		return c, http.StatusServiceUnavailable, "El asistente acaba de arrancar y todavía no puede comprobar quién eres. Vuelve a cargar la página en un momento."
+	case who.Via != via && via == soloApp:
+		return c, http.StatusForbidden, "Esto solo lo puede pedir la app, en un móvil unido a tu cuenta."
+	case who.Via != via:
+		return c, http.StatusForbidden, "El chat solo se abre entrando con tu cuenta en el navegador. Con un token no se puede."
+	}
+	return c, 0, ""
+}
+
+const esDeOtra = "Este asistente es de otra cuenta, y sus conversaciones solo las ve ella."
+
+// persona es quienPide para la página. Si no es ella, contesta aquí (una página que lo
+// explica, o el error en JSON) y ok es false.
+func (a *agent) persona(rw http.ResponseWriter, r *http.Request) (c config, ok bool) {
+	c, status, why := a.quienPide(r, soloWeb)
+	if status == 0 {
 		return c, true
 	}
 	if quiereJSON(r) {
@@ -100,18 +114,27 @@ func (a *agent) pideJSON(rw http.ResponseWriter, r *http.Request, in any) (c con
 		fallaJSON(rw, http.StatusForbidden, "sin_permiso", "Esto solo se puede pedir desde la página del chat.")
 		return c, false
 	}
-	err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, maxCuerpo)).Decode(in)
-	var grande *http.MaxBytesError
-	switch {
-	case errors.As(err, &grande):
-		fallaJSON(rw, http.StatusRequestEntityTooLarge, "demasiado_largo", muyLargo)
-		return c, false
-	case err != nil && !errors.Is(err, io.EOF):
-		fallaJSON(rw, http.StatusBadRequest, "interno", "No se ha entendido la petición.")
+	if mal := (errPedido{}); errors.As(leeJSON(rw, r, maxCuerpo, in), &mal) {
+		fallaJSON(rw, mal.status, mal.codigo, mal.mensaje)
 		return c, false
 	}
 	return c, true
 }
+
+// leeJSON lee en in el cuerpo de una petición. Uno vacío vale: in se queda como estaba.
+func leeJSON(rw http.ResponseWriter, r *http.Request, tope int64, in any) error {
+	err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, tope)).Decode(in)
+	var grande *http.MaxBytesError
+	switch {
+	case errors.As(err, &grande):
+		return errPedido{http.StatusRequestEntityTooLarge, "demasiado_largo", muyLargo}
+	case err != nil && !errors.Is(err, io.EOF):
+		return noSeEntiende
+	}
+	return nil
+}
+
+var noSeEntiende = errPedido{http.StatusBadRequest, codInterno, "No se ha entendido la petición."}
 
 const muyLargo = "Es demasiado largo: caben 8.000 letras."
 
@@ -124,7 +147,9 @@ func (a *agent) chatRutas(site *httpx.Site) {
 	site.HandleFunc("POST /turnos/{id}/{que}", w.formTurno)
 	site.HandleFunc("POST /acciones", w.formAccion)
 	site.HandleFunc("POST /chat/mensajes", w.escribe)
-	adjuntosRutas(site, w)
+	s := &subidas{chatWeb: w, marcha: map[string]chan struct{}{}}
+	adjuntosRutas(site, s)
+	apiRutas(site, s)
 	site.HandleFunc("POST /chat/turnos/{id}/{que}", w.turno)
 	site.HandleFunc("POST /chat/preguntas/{id}", w.pregunta)
 	site.HandleFunc("POST /chat/acciones", w.accion)
@@ -169,8 +194,8 @@ func (deWeb) falla(context.Context, turno, string, []aviso)    {}
 // recibeWeb es lo que hacen el formulario y chat.js. seq es el evento de una orden.
 func (a *agent) recibeWeb(ctx context.Context, c config, in pedido) (r recibo, seq int64, err error) {
 	texto := strings.TrimSpace(strings.ReplaceAll(in.Texto, "\r\n", "\n"))
-	if n := len(in.IDCliente); n < 8 || n > 64 || strings.HasPrefix(in.IDCliente, "tg:") {
-		return r, 0, errPedido{http.StatusBadRequest, codInterno, "No se ha entendido la petición."}
+	if !idVale(in.IDCliente) {
+		return r, 0, noSeEntiende
 	}
 	e := entrada{Texto: texto, Dicho: a.ahora(), Via: viaWeb, IDCliente: in.IDCliente}
 	if in.Hace > 0 && in.Hace <= 48*3600 {
@@ -206,13 +231,18 @@ func (a *agent) recibeWeb(ctx context.Context, c config, in pedido) (r recibo, s
 	return r, 0, err
 }
 
+// idVale dice si un id_cliente puede serlo. Los que empiezan por tg: son los de Telegram.
+func idVale(id string) bool {
+	return len(id) >= 8 && len(id) <= 64 && !strings.HasPrefix(id, "tg:")
+}
+
 // ordenWeb atiende una orden escrita en la página. No entra en el hilo: es un evento.
 func (a *agent) ordenWeb(ctx context.Context, c config, id, texto string) (seq int64, ok bool, err error) {
 	chat, q := conversacion(c), &a.piezas().cola
 	q.entra.Lock()
 	defer q.entra.Unlock()
-	if i := slices.IndexFunc(q.ordenes, func(o ordenAtendida) bool { return o.id == id }); i >= 0 {
-		return q.ordenes[i].seq, true, nil
+	if o, ok := q.ordenDe(id); ok {
+		return o.seq, true, nil
 	}
 	var r aviso
 	if cmd, _ := parteOrden(texto); (cmd == "/nuevo" || cmd == "/new") && a.ocupada(chat) {
@@ -241,9 +271,7 @@ func (a *agent) ordenWeb(ctx context.Context, c config, id, texto string) (seq i
 	if err != nil {
 		return 0, true, err
 	}
-	if q.ordenes = append(q.ordenes, ordenAtendida{id, seq}); len(q.ordenes) > 20 {
-		q.ordenes = q.ordenes[1:]
-	}
+	q.apuntaOrden(ordenAtendida{id: id, seq: seq})
 	a.avisaPaginas(chat)
 	return seq, true, nil
 }
@@ -259,13 +287,17 @@ func ordenViva(texto string) bool {
 
 // contestaErr responde en JSON a un error.
 func (w chatWeb) contestaErr(rw http.ResponseWriter, err error) {
-	var mal errPedido
-	if errors.As(err, &mal) {
-		fallaJSON(rw, mal.status, mal.codigo, mal.mensaje)
-		return
+	mal := w.a.paraContar(err)
+	fallaJSON(rw, mal.status, mal.codigo, mal.mensaje)
+}
+
+// paraContar es un error como se le dice a la persona. Lo que no está escrito para ella, al log.
+func (a *agent) paraContar(err error) (mal errPedido) {
+	if !errors.As(err, &mal) {
+		a.log.Error("chat", "err", app.Cause(err))
+		mal = errPedido{http.StatusInternalServerError, codInterno, "Algo ha fallado. Prueba otra vez."}
 	}
-	w.a.log.Error("chat", "err", app.Cause(err))
-	fallaJSON(rw, http.StatusInternalServerError, codInterno, "Algo ha fallado. Prueba otra vez.")
+	return mal
 }
 
 func (w chatWeb) escribe(rw http.ResponseWriter, r *http.Request) {
@@ -872,7 +904,7 @@ func (a *agent) vistaAvisos(ctx context.Context, c config, p *pseudonyms, avisos
 func (a *agent) vistaAsk(q filaAsk) *vistaAsk {
 	v := &vistaAsk{ID: q.ID, Turno: q.Turno, Titulo: q.Titulo, Texto: q.Texto, Porque: q.Porque, Borra: q.Borra,
 		Caduca: q.Caduca.In(madrid), Estado: q.Estado, Fin: q.Fin}
-	if v.Estado == askPendiente && !time.Now().Before(q.Caduca) {
+	if v.Estado == askPendiente && !a.ahora().Before(q.Caduca) {
 		// Qué era, y nada de si se hizo: se pudo contestar en la versión anterior, y eso solo lo
 		// sabe la app.
 		v.Estado, v.Fin = askCaducada, strings.TrimPrefix(q.Texto+" — Ha caducado.", " — ")
@@ -913,13 +945,13 @@ func (s store) opcionDe(ctx context.Context, chat int64, dueno string, o opcionE
 
 // elemento es una cosa de la conversación, en su orden. Solo lleva una.
 type elemento struct {
-	Dia      string // una raya con la fecha
-	Raya     string // o con otra cosa
-	Mensaje  *vistaMensaje
-	Pregunta *vistaAsk
-	Orden    *vistaOrden
-	Error    *vistaError
-	Espera   int64 // turno sin contestar todavía
+	Dia      string        `json:"dia,omitempty"`  // una raya con la fecha
+	Raya     string        `json:"raya,omitempty"` // o con otra cosa
+	Mensaje  *vistaMensaje `json:"mensaje,omitempty"`
+	Pregunta *vistaAsk     `json:"pregunta,omitempty"`
+	Orden    *vistaOrden   `json:"orden,omitempty"`
+	Error    *vistaError   `json:"error,omitempty"`
+	Espera   int64         `json:"espera,omitempty"` // turno sin contestar todavía
 }
 
 type paginaChat struct {
@@ -949,9 +981,7 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 	if mal != nil {
 		p.Status = http.StatusUnprocessableEntity
 	}
-	if c.BaseURL == "" || c.APIKey == "" {
-		p.Falta = "Falta elegir el modelo en Administración, Asistente. Hasta entonces no puedo contestar."
-	}
+	p.Falta = c.falta()
 	antes := int64(0)
 	if r.Method == http.MethodGet {
 		antes = numero(r.URL.Query().Get("antes"))
@@ -963,6 +993,14 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 	if err := w.site.Render(rw, r, "chat.html", p); err != nil {
 		w.site.Fail(rw, r, "chat", err)
 	}
+}
+
+// falta es lo que hay que configurar para que se conteste; vacío, nada.
+func (c config) falta() string {
+	if c.BaseURL == "" || c.APIKey == "" {
+		return "Falta elegir el modelo en Administración, Asistente. Hasta entonces no puedo contestar."
+	}
+	return ""
 }
 
 // monta lee la conversación para la página.

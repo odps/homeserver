@@ -753,7 +753,15 @@ func TestEjemplosDelHub(t *testing.T) {
 		pon(d, "aviso-3", ahora2c, "noticias", "Noticias", "Ya está el resumen de hoy.", "/noticias/"),
 	})
 	c.g.alerts.bandeja.lee(d, "aviso-1")
-	c.ejemplo("home.get", tel.hub("home.get", campos{}))
+	// El chat, solo si es suyo.
+	for _, user := range []string{"", "ana", "luis"} {
+		c.asistenteDe(user)
+		r = tel.hub("home.get", campos{})
+		if suyo := strings.Contains(r.texto, `"chat":true`); suyo != (user == "luis") || suyo != strings.Contains(r.texto, `"id":"asistente"`) {
+			t.Errorf("asistente de %q: %s", user, r.texto)
+		}
+	}
+	c.ejemplo("home.get", r)
 	r = tel.hub("notice.list", campos{"limit": 2})
 	c.ejemplo("notice.list", r)
 	var lista avisosApp
@@ -800,6 +808,13 @@ func TestEjemplosDelHub(t *testing.T) {
 		c.ejemplo("push.unset", tel.hub("push.unset", campos{}))
 	}
 	c.ejemplo("device.unlink", tel.hub("device.unlink", campos{}))
+}
+
+func (c *conMovil) asistenteDe(user string) {
+	c.conAvisos.t.Helper()
+	if err := writeEnvFile(c.g.assistantPath("claves.env"), map[string]string{"TELEGRAM_TOKEN": "123:abc", "APPS_USER": user}); err != nil {
+		c.conAvisos.t.Fatal(err)
+	}
 }
 
 // En el disco, cifrado; y ni un token, reto o código en la auditoría ni en ningún sitio.

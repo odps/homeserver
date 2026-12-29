@@ -1,0 +1,57 @@
+{
+  "seq": 218,
+  "items": [
+    {
+      "dia": "martes 29 de diciembre"
+    },
+    {
+      "mensaje": {
+        "id": 107,
+        "turno": 45,
+        "de": "persona",
+        "via": "web",
+        "cuando": "2026-12-29T09:05:00+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "¿Y el sábado estoy libre?"
+              }
+            ]
+          }
+        ],
+        "id_cliente": "00000000-0000-4000-8000-000000000045"
+      }
+    },
+    {
+      "mensaje": {
+        "id": 108,
+        "turno": 45,
+        "de": "talia",
+        "via": "web",
+        "cuando": "2026-12-29T09:05:07+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Sí, todo el día. ¿Te apunto algo?"
+              }
+            ]
+          }
+        ],
+        "opciones": [
+          {
+            "n": 0,
+            "texto": "Sí, comida"
+          },
+          {
+            "n": 1,
+            "texto": "No, gracias"
+          }
+        ]
+      }
+    }
+  ]
+}

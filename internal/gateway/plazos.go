@@ -152,7 +152,13 @@ func (p *plazo) abrirFlujo() {
 	p.flujo = true
 	p.tope.Stop()
 	p.rc.SetWriteDeadline(time.Now().Add(p.escritura))
-	if p.parada != nil {
+	p.noEsperar()
+}
+
+// noEsperar corta la petición en cuanto la pasarela empiece a parar. Es para lo que no pierde
+// nada: los flujos, y la app que espera novedades del chat, que vuelve a preguntar sola.
+func (p *plazo) noEsperar() {
+	if p != nil && p.parada != nil && p.soltar == nil {
 		p.soltar = context.AfterFunc(p.parada, func() { p.cancelar(errParada) })
 	}
 }
@@ -219,7 +225,14 @@ func (g *gateway) appNoResponde(name string, r *http.Request) func(http.Response
 			g.demasiadoGrande(w, r, grande.Limit)
 			return
 		}
-		g.log.Error("app no responde", "app", name, "err", err)
+		switch causa := context.Cause(r.Context()); {
+		case errors.Is(causa, errParada):
+			g.falla(w, r, http.StatusServiceUnavailable, "", fallo{What: "Se está reiniciando", Sola: true, Text: "Eso tarda unos segundos."})
+			return
+		case errors.Is(causa, context.Canceled): // se ha ido quien preguntaba: la app no tiene la culpa
+		default:
+			g.log.Error("app no responde", "app", name, "err", err)
+		}
 		// Sola, solo si la petición no llegó a la app. Si la aceptó y murió con ella a medias,
 		// puede ser lo que la mata: repetirla cada poco tiraría una y otra vez todo su proceso.
 		var red *net.OpError

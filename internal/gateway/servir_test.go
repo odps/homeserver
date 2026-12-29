@@ -1,12 +1,15 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -176,7 +179,99 @@ func TestParadaNoEsperaDeMas(t *testing.T) {
 			t.Fatalf("un flujo abierto retuvo la parada %v", d)
 		}
 	})
+	t.Run("la app espera novedades del chat", func(t *testing.T) {
+		h := newHarness(t)
+		var log bytes.Buffer
+		h.g.log = slog.New(slog.NewTextHandler(&log, nil))
+		dentro := make(chan struct{}, 1)
+		app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body) // si no, no se entera de que se van
+			dentro <- struct{}{}
+			<-r.Context().Done()
+		})
+		h.g.apps[assistantApp] = appSpec{Name: assistantApp, Port: portOf(t, app)}
+		tok, _ := h.g.tokens.create("agente", "", []string{assistantApp}, 0)
+		principal, _, parar, fin := arranca(t, h, 10*time.Second)
+		c := make(chan string, 1)
+		go func() {
+			req, _ := http.NewRequest("POST", "http://"+principal+"/api/v1/asistente/chat.get", strings.NewReader(`{"wait":25}`))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				c <- err.Error()
+				return
+			}
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			c <- resp.Status + " " + string(b)
+		}()
+		select {
+		case <-dentro:
+		case got := <-c:
+			t.Fatal(got)
+		}
+		parar()
+		if d := fin(); d > 5*time.Second {
+			t.Errorf("la espera del chat retuvo la parada %v", d)
+		}
+		if got := <-c; !strings.HasPrefix(got, "503") || !strings.Contains(got, `"unavailable"`) {
+			t.Error(got)
+		}
+		if strings.Contains(log.String(), "ERROR") {
+			t.Error(log.String())
+		}
+	})
 }
+
+// Quien deja de esperar no es un fallo de la app: con el chat pasa cada poco. Si la app muere, sí.
+func TestIrseNoEsUnError(t *testing.T) {
+	h := newHarness(t)
+	log := make(renglones, 20)
+	h.g.log = slog.New(slog.NewTextHandler(log, nil))
+	dentro := make(chan struct{}, 1)
+	app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/muere" {
+			panic(http.ErrAbortHandler)
+		}
+		dentro <- struct{}{}
+		<-r.Context().Done()
+	})
+	h.g.apps["hola"] = appSpec{Name: "hola", Port: portOf(t, app)}
+	tok, _ := h.g.tokens.create("agente", "", []string{"hola"}, 0)
+	acaba := make(chan struct{}, 2)
+	srv := atiende(t, func(w http.ResponseWriter, r *http.Request) {
+		h.g.handler().ServeHTTP(w, r)
+		acaba <- struct{}{}
+	})
+	ctx, vete := context.WithCancel(t.Context())
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/hola/x", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	go func() { <-dentro; vete() }()
+	if _, err := http.DefaultClient.Do(req); err == nil {
+		t.Fatal("ha contestado")
+	}
+	<-acaba
+	if len(log) != 0 {
+		t.Errorf("al irse: %s", <-log)
+	}
+	if r := <-pideEnSegundoPlano(srv.URL+"/hola/muere", tok); r.status != http.StatusBadGateway {
+		t.Errorf("%+v", r)
+	}
+	select {
+	case l := <-log:
+		if !strings.Contains(l, "app no responde") {
+			t.Error(l)
+		}
+	default:
+		t.Error("la app muere y no queda apuntado")
+	}
+}
+
+// renglones es un log que se puede leer mientras se escribe.
+type renglones chan string
+
+func (r renglones) Write(b []byte) (int, error) { r <- string(b); return len(b), nil }
 
 // Una ronda de avisos empezada acaba antes de salir: lo recogido de las apps no
 // se vuelve a ofrecer.

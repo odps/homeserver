@@ -38,6 +38,8 @@ data class Inicio(
     val apps: List<AppInicio> = emptyList(),
     @SerialName("unread") val sinLeer: Int = 0,
     val web: Boolean = false,
+    /** El chat con Talia es de esta cuenta: vale [Homeserver.chat]. */
+    val chat: Boolean = false,
 )
 
 @Serializable

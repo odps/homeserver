@@ -41,6 +41,11 @@ class Aplicacion : Application() {
     val push by lazy { Push(this, nucleo, ambito) }
     val notificaciones by lazy { Notificaciones(this) }
 
+    val aMano by lazy { AMano(this) }
+
+    /** Se ha tocado la notificación de Talia: abrir el chat. */
+    val chatTocado = MutableStateFlow(false)
+
     /** El aviso que se ha tocado en una notificación, hasta que su pantalla lo enseña. */
     val avisoTocado = MutableStateFlow<String?>(null)
 
@@ -55,7 +60,9 @@ class Aplicacion : Application() {
                 } else if (deVerdad) {
                     Tareas.quita(this@Aplicacion)
                     push.olvida()
+                    aMano.olvida()
                     avisoTocado.value = null
+                    chatTocado.value = false
                 }
                 deVerdad = true
             }

@@ -64,6 +64,7 @@ class Acento(val claro: Color, val oscuro: Color)
 
 val AcentoInicio = Acento(Color(0xff4a55cc), Color(0xff8c9bff))
 val AcentoNoticias = Acento(Color(0xffb53c0b), Color(0xfffb7a3c))
+val AcentoTalia = Acento(Color(0xff5b4a9c), Color(0xffb9a9f5))
 
 object Letra {
     val label = 11.68.sp

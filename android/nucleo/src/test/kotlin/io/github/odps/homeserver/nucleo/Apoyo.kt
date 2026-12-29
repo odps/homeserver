@@ -28,9 +28,16 @@ import okhttp3.OkHttpClient
 
 class AlmacenDePrueba : Almacen {
     val ficheros = ConcurrentHashMap<String, ByteArray>()
-    override fun lee(nombre: String) = ficheros[nombre]?.takeIf { it.isNotEmpty() }
+    @Volatile var lleno: String? = null // el que ya no cabe
+    @Volatile var ilegible: String? = null // el que no se deja leer, solo una vez
+    override fun lee(nombre: String): ByteArray? {
+        if (nombre == ilegible) return null.also { ilegible = null }
+        return ficheros[nombre]?.takeIf { it.isNotEmpty() }
+    }
+
     override fun guarda(nombre: String, datos: ByteArray) {
         check(nombre.matches(Regex("[a-z0-9-]+"))) { nombre }
+        if (nombre == lleno) throw java.io.IOException("lleno")
         ficheros[nombre] = datos
     }
 
@@ -73,7 +80,8 @@ fun mal(estado: Int, codigo: String, mensaje: String = "No puede ser."): MockRes
     MockResponse.Builder().code(estado).addHeader("Content-Type", "application/json")
         .body("""{"error":{"code":"$codigo","message":"$mensaje","request_id":"abc"}}""").build()
 
-class Pedido(val op: String, val cuerpo: JsonObject, val token: String?, val clave: String?) {
+/** [crudo]: lo que ha llegado, si no era JSON. */
+class Pedido(val op: String, val cuerpo: JsonObject, val token: String?, val clave: String?, val crudo: String = "") {
     fun texto(campo: String) = (cuerpo[campo] as? JsonPrimitive)?.contentOrNull
 }
 
@@ -91,8 +99,10 @@ class Servidor : AutoCloseable {
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val op = request.url.encodedPath.removePrefix("/api/v1/")
-                val p = Pedido(op, json.parseToJsonElement(request.body?.utf8().orEmpty().ifEmpty { "{}" }).jsonObject,
-                    request.headers["Authorization"]?.removePrefix("Bearer "), request.headers["Idempotency-Key"])
+                val crudo = request.body?.utf8().orEmpty().ifEmpty { "{}" }
+                val formulario = request.headers["Content-Type"]?.startsWith("multipart/form-data") == true
+                val p = Pedido(op, json.parseToJsonElement(if (formulario) "{}" else crudo).jsonObject,
+                    request.headers["Authorization"]?.removePrefix("Bearer "), request.headers["Idempotency-Key"], if (formulario) crudo else "")
                 pedidos += p
                 return responde[op]?.invoke(p) ?: contesta(p)
             }

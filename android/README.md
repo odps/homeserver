@@ -1,6 +1,6 @@
 # La app de Android
 
-Homeserver en el móvil: noticias, avisos y las apps de tu cuenta. Kotlin y Compose.
+Homeserver en el móvil: noticias, el chat con Talia, avisos y las apps de tu cuenta. Kotlin y Compose.
 Hay dos módulos: `nucleo` (hablar con el servidor, la caché y la cola; sin Android, se prueba
 solo) y `app` (pantallas, notificaciones, cifrado con Android Keystore y las tareas en segundo plano).
 
@@ -60,6 +60,24 @@ puede bajar a tiempo, sale «Tienes un aviso nuevo» y se cambia por el de verda
   app no responde (503) o falla (500), espera lo de esa app y sale lo de las otras; si no contesta el
   servidor, espera todo. Se reintenta hasta que sale, y también con cada push.
 - Los canales no cambian de id: se perdería lo que la persona haya elegido en Ajustes.
+
+## El chat con Talia
+
+La conversación es la del servidor: la app pide la página entera y la cambia (`Chat.kt`, en
+`nucleo`). Lo que se manda va a una cola en disco, y sale mientras se ve el chat o, al irse, desde
+la tarea `Contesta`, que espera la respuesta y la notifica. Con el chat a la vista también se
+apunta, para un minuto después: por si la app muere sin llegar a salir.
+
+- Con el servidor caído, `Contesta` lo deja al tercer fallo y vuelve más tarde. Si el servidor ya no
+  tiene chat para esta cuenta, no vuelve: lo escrito sigue en la cola y sale al abrir el chat.
+- Cuándo caduca una pregunta se corrige con la hora que da el servidor en cada respuesta: el reloj
+  del móvil puede ir mal.
+- La nota de voz se graba en memoria (`memfd`). En Android 10, o si el móvil no lo admite, en un
+  fichero al que se le quita el nombre antes de escribir en él: `Grabadora.kt`.
+- La foto de la cámara pasa por `cache/camara`, que solo ve la cámara por `FileProvider`. Se borra
+  al leerla, y al abrir la app por si se quedó a medias.
+- Mientras se espera a Talia laten tres puntos, y `uiautomator dump` no acaba nunca: quita antes las
+  animaciones con `adb shell settings put global animator_duration_scale 0`.
 
 ## Cambiar una dependencia
 

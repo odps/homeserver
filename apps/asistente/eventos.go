@@ -74,6 +74,9 @@ type enMarcha struct {
 	Turno int64  `json:"turno"`
 	Texto string `json:"texto,omitempty"` // lo que está haciendo
 	Bien  *bool  `json:"bien,omitempty"`
+
+	ultimo  string // el de la última tanda, ya acabada
+	otraVez bool   // es un reintento
 }
 
 type tipoEvento string
@@ -176,6 +179,10 @@ func (a *agent) avisaPaginas(chat int64) {
 	d := &a.piezas().directo
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.despierta(chat)
+}
+
+func (d *directo) despierta(chat int64) { // con d.mu
 	for o := range d.oyentes[chat] {
 		select {
 		case o.despierta <- struct{}{}:
@@ -187,7 +194,7 @@ func (a *agent) avisaPaginas(chat int64) {
 // progreso cuenta que empieza o acaba una tanda de herramientas. El texto lo pone el código
 // («Mirando la agenda…»): del modelo, ni los argumentos ni lo que razona.
 func (a *agent) progreso(t turno, tipo tipoEvento, herramientas []string) {
-	m := enMarcha{Turno: t.ID}
+	m := enMarcha{Turno: t.ID, otraVez: t.Intento > 1}
 	if tipo != evTurnoInicio {
 		m.Texto = etiquetaDe(herramientas)
 	}
@@ -202,7 +209,7 @@ func (a *agent) progreso(t turno, tipo tipoEvento, herramientas []string) {
 		d.marcha = map[int64]enMarcha{}
 	}
 	if tipo == evHerrFin {
-		d.marcha[t.Chat] = enMarcha{Turno: t.ID}
+		d.marcha[t.Chat] = enMarcha{Turno: t.ID, ultimo: m.Texto, otraVez: m.otraVez}
 	} else {
 		d.marcha[t.Chat] = m
 	}
@@ -214,12 +221,14 @@ func (a *agent) progreso(t turno, tipo tipoEvento, herramientas []string) {
 	}
 }
 
-// acaba quita lo que se estaba contando de un turno.
+// acaba quita lo que se estaba contando de un turno. También despierta: la app espera por
+// estado (chat.get), y la respuesta ya se publicó antes de esto.
 func (d *directo) acaba(chat, turno int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.marcha[chat].Turno == turno {
 		delete(d.marcha, chat)
+		d.despierta(chat)
 	}
 }
 
@@ -321,14 +330,19 @@ type evento struct {
 	sealed []byte
 }
 
+// ultimoSeq es el número del último evento; 0, ninguno.
+func (s store) ultimoSeq(ctx context.Context, chat int64) (seq int64, err error) {
+	err = s.db.QueryRow(ctx, `SELECT last_seq FROM chats WHERE chat_id = $1`, chat).Scan(&seq)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return seq, err
+}
+
 // eventosDesde da los que hay detrás de seq, cien como mucho. falta es que se ha borrado
 // alguno de los que pide (o que su número no es de aquí): tiene que empezar de nuevo.
 func (s store) eventosDesde(ctx context.Context, chat int64, dueno string, seq int64) (evs []evento, falta bool, err error) {
-	var ultimo int64
-	err = s.db.QueryRow(ctx, `SELECT last_seq FROM chats WHERE chat_id = $1`, chat).Scan(&ultimo)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, seq > 0, nil
-	}
+	ultimo, err := s.ultimoSeq(ctx, chat)
 	if err != nil {
 		return nil, false, err
 	}

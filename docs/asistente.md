@@ -2,7 +2,7 @@
 
 ## Cómo contesta
 
-1. **Llega** por Telegram o por la página y se guarda antes de nada (`cola.go`). De cada conversación se contesta un mensaje cada vez. Si el programa se para a mitad, el turno queda «interrumpido» y se puede reintentar: lo que ya escribió (`tool_results`) no se repite.
+1. **Llega** por Telegram, por la página o por la [app](#en-la-app-de-android) y se guarda antes de nada (`cola.go`). De cada conversación se contesta un mensaje cada vez. Si el programa se para a mitad, el turno queda «interrumpido» y se puede reintentar: lo que ya escribió (`tool_results`) no se repite.
 2. **Se monta** lo que recibe el modelo (`hilo.go`): normas, guías de las apps abiertas, resumen, los turnos con su momento, lo consultado hace poco y, al final, el presente. Lo que cambia va siempre al final, para que el proveedor reutilice lo de antes. Las fechas las calcula `tiempo.go`, no el modelo, y desde cuándo se escribió, no desde cuándo se contesta.
 3. **Da vueltas** (`vueltas.go`) con las herramientas de las apps abiertas; si le falta una, la abre con `apps_abrir`. Cuánto razona lo decide el código por la forma del mensaje. Topes: 0,06 €, 4 minutos y 8 vueltas (12 si es un encargo con varias partes).
 4. **Se cierra** (`acabaTurno`) y se entrega: por Telegram, con un mensaje; en la página, con un evento.
@@ -14,7 +14,7 @@ Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el 
 | Mensajes, turnos, resumen, preguntas | 30 días |
 | Lo que devuelven las herramientas | 7 días |
 | Eventos de la página | 48 horas |
-| Fotos, PDF y audios, vengan de Telegram o de la página | No se guardan: solo su etiqueta (`[foto]`, `[PDF: …]`), el pie y lo transcrito. Por eso una foto o un PDF que falla hay que mandarlo otra vez |
+| Fotos, PDF y audios, vengan de donde vengan | No se guardan: solo su etiqueta (`[foto]`, `[PDF: …]`), el pie y lo transcrito. Por eso una foto o un PDF que falla hay que mandarlo otra vez |
 | Ubicación | Hasta que caduca o con `/sinubicacion`. El modelo ve la zona, nunca las coordenadas |
 | Recuerdos (`memoria.go`) | Hasta que se borran, en `/asistente/recuerdos` o con `/memoria` |
 
@@ -29,6 +29,22 @@ La página es solo de la cuenta unida (`APPS_USER`) con su sesión en el navegad
 | PDF | 5 MB, como por Telegram |
 | Voz | 10 minutos. Se transcribe en el móvil, de una en una |
 | Ubicación | Una vez, al pulsar el botón: no te sigue |
+
+### En la app de Android
+
+Es la misma conversación, con los mismos límites. La app la pide a la pasarela (`POST /api/v1/asistente/<op>`, en `apps/asistente/api.go`) con el permiso de un móvil unido a la cuenta. Ni una sesión del navegador ni un token abren esas rutas, y el permiso del móvil no abre la página. Lo que se escribe allí queda como escrito en la página.
+
+| Operación | Qué hace |
+|---|---|
+| `chat.get` | Da los últimos 60 mensajes ya montados; con `before`, los de antes. Con `seq`, `doing` y `wait`, espera hasta 25 s a que cambie algo y contesta con el estado de ese momento. En `doing` va lo que está mirando o, mientras piensa, lo último que ha mirado. Si solo cambia eso, no manda los mensajes; si se está reintentando algo, sí. Cuando la pasarela se para, contesta 503 enseguida y la app vuelve a preguntar |
+| `chat.send` | Un mensaje, una orden o un botón de Talia |
+| `chat.attach` | Una foto, un PDF o una nota de voz. Es un formulario, de 17 MB como mucho |
+| `chat.location` | Dónde está la persona, una vez |
+| `chat.stop`, `chat.retry` | Parar un turno o reintentarlo |
+| `chat.answer` | Confirmar o negar lo que pregunta Talia |
+| `chat.action` | El botón de un aviso del programa, «Olvidar» |
+
+Repetir un envío con el mismo `id` no lo hace dos veces: la app lo repite si se queda sin la respuesta. Lo que falla cinco veces mientras el servidor sí contesta a `chat.get` se queda a la vista, con «Mandar otra vez», y deja pasar a lo de detrás. De las órdenes y la ubicación solo se recuerdan las 20 últimas, y hasta que se reinicia. Los ejemplos de lo que contesta están en `api/fixtures/asistente`, y los comparan los tests de los dos lados.
 
 ### Lo que gasta
 

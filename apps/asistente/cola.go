@@ -45,8 +45,24 @@ type cola struct {
 
 // ordenAtendida es una orden ya hecha, por si la página la manda otra vez.
 type ordenAtendida struct {
-	id  string
-	seq int64
+	id    string
+	seq   int64
+	texto string // lo que se contestó, si no va en el evento
+}
+
+// ordenDe y apuntaOrden, con q.entra.
+func (q *cola) ordenDe(id string) (o ordenAtendida, ok bool) {
+	i := slices.IndexFunc(q.ordenes, func(o ordenAtendida) bool { return o.id == id })
+	if i < 0 {
+		return o, false
+	}
+	return q.ordenes[i], true
+}
+
+func (q *cola) apuntaOrden(o ordenAtendida) {
+	if q.ordenes = append(q.ordenes, o); len(q.ordenes) > 20 {
+		q.ordenes = q.ordenes[1:]
+	}
 }
 
 // fila es lo de una conversación.

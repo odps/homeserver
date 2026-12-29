@@ -11,6 +11,8 @@
     <string name="canal_servidor_que">Copias, fallos y seguridad</string>
     <string name="canal_silencio">Sin sonido</string>
     <string name="canal_silencio_que">Los que llegan de noche o no corren prisa</string>
+    <string name="canal_talia">Talia</string>
+    <string name="canal_talia_que">Lo que contesta cuando ya no estás en el chat</string>
     <string name="hecho">Hecho</string>
     <string name="posponer">Posponer 1 h</string>
 </resources>

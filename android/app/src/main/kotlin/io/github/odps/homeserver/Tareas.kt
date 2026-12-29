@@ -27,6 +27,7 @@ object Tareas {
     private const val REPASO = "repaso"
     private const val CADA_SEIS_HORAS = "repaso-6h"
     private const val ACTIVA = "activa-push"
+    private const val CHAT = "chat"
     private val conRed = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     /**
@@ -54,6 +55,21 @@ object Tareas {
     fun repasa(contexto: Context) {
         val tarea = OneTimeWorkRequestBuilder<Repasa>().setConstraints(conRed).expres().build()
         WorkManager.getInstance(contexto).enqueueUniqueWork(REPASO, ExistingWorkPolicy.REPLACE, tarea)
+    }
+
+    /**
+     * Se ha dejado el chat con algo por mandar o por contestar. [aLaVista]: aún se está en él, y
+     * lo manda la pantalla; esto es por si la app muere antes de salir.
+     */
+    fun contesta(contexto: Context, aLaVista: Boolean = false) {
+        val tarea = OneTimeWorkRequestBuilder<Contesta>().setConstraints(conRed)
+            .apply { if (aLaVista) setInitialDelay(1, TimeUnit.MINUTES) else expres() }.build()
+        WorkManager.getInstance(contexto).enqueueUniqueWork(CHAT, ExistingWorkPolicy.REPLACE, tarea)
+    }
+
+    /** Otra vez en el chat, que ya lo hace, o se ha salido sin dejar nada. */
+    fun yaEnElChat(contexto: Context) {
+        WorkManager.getInstance(contexto).cancelUniqueWork(CHAT)
     }
 
     /** Por si el fabricante se come algún push. */
@@ -89,6 +105,7 @@ object Tareas {
         WorkManager.getInstance(contexto).apply {
             cancelUniqueWork(DIARIA)
             cancelUniqueWork(COLA)
+            cancelUniqueWork(CHAT)
         }
     }
 }
@@ -126,6 +143,16 @@ class Repasa(contexto: Context, datos: WorkerParameters) : CoroutineWorker(conte
         applicationContext.nucleo.vaciaCola()
         if (applicationContext.nucleo.tocaRepasar) push.repasa()
         return Result.success()
+    }
+}
+
+/** Manda lo del chat, espera a Talia y lo notifica. Sin permiso para notificar, se manda igual. */
+class Contesta(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.aplicacion
+        val r = app.nucleo.chat.esperaRespuesta()
+        if (!app.aMano.aLaVista && app.nucleo.vinculo.value != null) app.notificaciones.contesta(r)
+        return if (r.quedan) Result.retry() else Result.success()
     }
 }
 

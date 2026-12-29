@@ -24,8 +24,8 @@ import (
 )
 
 // Con esta variable, el propio test hace de ffmpeg y de whisper. Es una carpeta: con el
-// fichero «espera», whisper no acaba hasta que se borre; con «roto», ffmpeg falla. Lo que se
-// ha llamado queda en «ffmpeg» y «whisper».
+// fichero «espera», whisper no acaba hasta que se borre; con «roto», ffmpeg falla; en «dicho»,
+// lo que entiende. Lo que se ha llamado queda en «ffmpeg» y «whisper».
 const vozFalsa = "TEST_VOZ_FALSA"
 
 func init() {
@@ -51,7 +51,11 @@ func init() {
 	for i := 0; hay("espera") && i < 1000; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
-	fmt.Println(" compra pan  y leche")
+	dicho := " compra pan  y leche"
+	if b, err := os.ReadFile(filepath.Join(dir, "dicho")); err == nil {
+		dicho = string(b)
+	}
+	fmt.Println(dicho)
 	os.Exit(0)
 }
 

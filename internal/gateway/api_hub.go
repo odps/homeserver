@@ -66,7 +66,8 @@ type (
 		Name   string      `json:"name"`
 		Apps   []appInicio `json:"apps"`
 		Unread int         `json:"unread"`
-		Web    bool        `json:"web"` // sabe abrir páginas con web.open
+		Web    bool        `json:"web"`  // sabe abrir páginas con web.open
+		Chat   bool        `json:"chat"` // el chat con el asistente es de esta cuenta
 	}
 	avisoApp struct {
 		ID    string    `json:"id"`
@@ -310,6 +311,7 @@ func (g *gateway) hubInicio(w http.ResponseWriter, r *http.Request, m movilVivo,
 	// Como quien no abre Administración: así no sale lo que el inicio manda allí.
 	for _, t := range g.tarjetas(r, m.user, m.u, false) {
 		out.Apps = append(out.Apps, appInicio{t.App, t.Titulo, t.Nota})
+		out.Chat = out.Chat || t.App == assistantApp // tarjetas ya mira de quién es
 	}
 	if list, err := g.avisosDe(m); err != nil { // las apps se ven igual
 		g.log.Error("bandeja de avisos", "err", err)

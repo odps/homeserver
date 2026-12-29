@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -17,6 +18,7 @@ import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -52,19 +54,33 @@ internal class Red(http: OkHttpClient) {
         .callTimeout(Duration.ofSeconds(30))
         .build()
 
+    // Con otro plazo, y con los mismos hilos y conexiones.
+    private val conPlazo = ConcurrentHashMap<Duration, OkHttpClient>()
+
+    /** Lo que va por delante el reloj del servidor, en milisegundos. El de un móvil puede ir mal. */
+    @Volatile var adelanta = 0L
+        private set
+
     // GitHub sí redirige a donde guarda los ficheros. Aquí no viaja nada nuestro.
     private val fuera = http.newBuilder().followSslRedirects(false).callTimeout(Duration.ofSeconds(30)).build()
 
     /** [op] es «app/operación». [clave] es la Idempotency-Key, que piden las escrituras. */
-    suspend fun pide(base: String, op: String, cuerpo: JsonObject, token: String? = null, clave: String? = null): String {
-        val r = Request.Builder().url("$base/api/v1/$op").post(cuerpo.toString().toByteArray().toRequestBody(tipoJSON))
+    suspend fun pide(base: String, op: String, cuerpo: JsonObject, token: String? = null, clave: String? = null): String =
+        manda(base, op, cuerpo.enCuerpo(), token, clave)
+
+    /** [plazo]: para lo que tarda más de lo normal en contestar. */
+    suspend fun manda(base: String, op: String, cuerpo: RequestBody, token: String?, clave: String?, plazo: Duration? = null): String {
+        val r = Request.Builder().url("$base/api/v1/$op").post(cuerpo)
         token?.let { r.header("Authorization", "Bearer $it") }
         clave?.let { r.header("Idempotency-Key", it) }
-        return servidor.newCall(r.build()).contesta()
+        val con = plazo?.let { p -> conPlazo.getOrPut(p) { servidor.newBuilder().callTimeout(p).readTimeout(p).build() } } ?: servidor
+        return con.newCall(r.build()).contesta { suya -> suya.headers.getDate("Date")?.let { adelanta = it.time - suya.receivedResponseAtMillis } }
     }
 
     suspend fun baja(url: String): String = fuera.newCall(Request.Builder().url(url).build()).contesta(soloJSON = false)
 }
+
+internal fun JsonObject.enCuerpo(): RequestBody = toString().toByteArray().toRequestBody(tipoJSON)
 
 internal fun <T> entiende(forma: KSerializer<T>, texto: String): T =
     try {
@@ -73,12 +89,13 @@ internal fun <T> entiende(forma: KSerializer<T>, texto: String): T =
         throw Averia(Fallo.ServidorCaido, codigo = "respuesta_ilegible")
     }
 
-private suspend fun Call.contesta(soloJSON: Boolean = true): String = suspendCancellableCoroutine { c ->
+private suspend fun Call.contesta(soloJSON: Boolean = true, mira: (Response) -> Unit = {}): String = suspendCancellableCoroutine { c ->
     c.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = c.resumeWithException(sinRespuesta(e))
         override fun onResponse(call: Call, response: Response) {
             try {
+                mira(response)
                 c.resume(response.use { lee(it, soloJSON) })
             } catch (e: IOException) {
                 c.resumeWithException(sinRespuesta(e))

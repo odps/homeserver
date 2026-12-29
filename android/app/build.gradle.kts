@@ -110,7 +110,7 @@ androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(co
 tasks.withType<Test>().configureEach {
     // Tokens.kt se compara con lo que pone la web.
     val raiz = rootDir.resolve("..")
-    listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go").forEach {
+    listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go", "apps/asistente/app.go").forEach {
         inputs.file(raiz.resolve(it)).withPathSensitivity(PathSensitivity.RELATIVE)
     }
     systemProperty("raiz", raiz.path)

@@ -1,0 +1,145 @@
+package io.github.odps.homeserver
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import io.github.odps.homeserver.nucleo.TipoAdjunto
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private const val LADO = 2048
+private const val MINI = 320
+private const val MAX_PDF = 5 * 1024 * 1024
+
+/** Una foto o un PDF ya leído, que se ve antes de mandarlo. */
+class Listo(val tipo: TipoAdjunto, val datos: ByteArray, val nombre: String? = null, val mini: ImageBitmap? = null)
+
+/**
+ * Lo que se tiene entre manos en el chat y aún no se ha mandado. Aquí, y no en la pantalla,
+ * para que sobreviva a girar el móvil; y en memoria, para que no llegue al disco.
+ */
+class AMano(private val app: Context) {
+    val grabadora = Grabadora(app)
+    var listo by mutableStateOf<Listo?>(null)
+
+    /** El chat se está viendo: lo que conteste Talia no hace falta notificarlo. */
+    @Volatile var aLaVista = false
+
+    /** Se ha salido de la pestaña: al volver, abajo del todo. */
+    var haSalido = false
+
+    private val carpeta = File(app.cacheDir, "camara")
+
+    /** Dónde tiene que dejar la foto la cámara. */
+    fun paraLaCamara(): Uri {
+        carpeta.mkdirs()
+        return FileProvider.getUriForFile(app, "${app.packageName}.camara", File(carpeta, "foto.jpg"))
+    }
+
+    suspend fun deLaCamara(): Listo? = withContext(Dispatchers.IO) {
+        try {
+            foto(ImageDecoder.createSource(File(carpeta, "foto.jpg")))
+        } finally {
+            borraCamara()
+        }
+    }
+
+    suspend fun deLaGaleria(uri: Uri): Listo? = withContext(Dispatchers.IO) { foto(ImageDecoder.createSource(app.contentResolver, uri)) }
+
+    fun borraCamara() {
+        carpeta.deleteRecursively()
+    }
+
+    fun olvida() {
+        grabadora.descarta()
+        listo = null
+        borraCamara()
+    }
+
+    /** Más pequeña y en JPEG. Al volver a hacerla se quedan fuera el sitio y la hora que llevaba dentro. */
+    private fun foto(de: ImageDecoder.Source): Listo? = try {
+        val grande = ImageDecoder.decodeBitmap(de) { d, info, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val (w, h) = cabe(info.size.width, info.size.height, LADO)
+            d.setTargetSize(w, h)
+        }
+        val salida = ByteArrayOutputStream()
+        sobreBlanco(grande).compress(Bitmap.CompressFormat.JPEG, 85, salida)
+        val (w, h) = cabe(grande.width, grande.height, MINI)
+        Listo(TipoAdjunto.FOTO, salida.toByteArray(), "foto.jpg", grande.scale(w, h).asImageBitmap())
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) { // la galería ya no la deja leer
+        null
+    }
+
+    /** Lo transparente, en un JPEG, saldría negro. */
+    private fun sobreBlanco(b: Bitmap): Bitmap {
+        if (!b.hasAlpha()) return b
+        return createBitmap(b.width, b.height).also {
+            Canvas(it).apply {
+                drawColor(Color.WHITE)
+                drawBitmap(b, 0f, 0f, null)
+            }
+        }
+    }
+
+    /** El PDF, o por qué no puede ser. */
+    suspend fun pdf(uri: Uri): Result<Listo> = withContext(Dispatchers.IO) {
+        try {
+            val datos = app.contentResolver.openInputStream(uri)?.use { leeHasta(it, MAX_PDF + 1) }
+            when {
+                datos == null || datos.isEmpty() -> Result.failure(NoVale("Ese PDF no se puede leer."))
+                datos.size > MAX_PDF -> Result.failure(NoVale("Ese PDF pasa de 5 MB, que es lo que admite Talia."))
+                else -> Result.success(Listo(TipoAdjunto.PDF, datos, nombreDe(uri)))
+            }
+        } catch (_: IOException) {
+            Result.failure(NoVale("Ese PDF no se puede leer."))
+        } catch (_: SecurityException) {
+            Result.failure(NoVale("Ese PDF no se puede leer."))
+        }
+    }
+
+    private fun nombreDe(uri: Uri): String =
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }?.trim()?.ifEmpty { null } ?: "documento.pdf"
+}
+
+/** Uno enorme no se lee entero para decir que no cabe. */
+private fun leeHasta(de: InputStream, tope: Int): ByteArray {
+    val salida = ByteArrayOutputStream()
+    val trozo = ByteArray(64 * 1024)
+    while (salida.size() < tope) {
+        val n = de.read(trozo)
+        if (n < 0) break
+        salida.write(trozo, 0, n)
+    }
+    return salida.toByteArray()
+}
+
+class NoVale(val texto: String) : Exception()
+
+/** Las medidas de algo para que su lado largo no pase de [lado]. Nunca lo agranda. */
+internal fun cabe(ancho: Int, alto: Int, lado: Int): Pair<Int, Int> {
+    val k = lado.toFloat() / max(ancho, alto)
+    if (k >= 1) return ancho to alto
+    return (ancho * k).roundToInt().coerceAtLeast(1) to (alto * k).roundToInt().coerceAtLeast(1)
+}

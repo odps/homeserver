@@ -1,6 +1,7 @@
 package io.github.odps.homeserver.nucleo
 
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.RequestBody
 
 @Serializable
 private class Reto(val challenge: String)
@@ -35,21 +37,26 @@ internal class Sesion(
 ) {
     private val turno = Turno()
 
+    /** Lo que va por delante el reloj del servidor. */
+    val adelanta: Duration get() = Duration.ofMillis(red.adelanta)
+
     @Volatile private var token: Token? = null
     private var ultima: Averia? = null // la del último turno, si falló
 
-    suspend fun pide(op: String, cuerpo: JsonObject, clave: String? = null): String {
+    suspend fun pide(op: String, cuerpo: JsonObject, clave: String? = null): String = manda(op, cuerpo.enCuerpo(), clave)
+
+    suspend fun manda(op: String, cuerpo: RequestBody, clave: String? = null, plazo: Duration? = null): String {
         val v = vinculo.value ?: throw desvinculado()
         val t = token(v, malo = null)
         try {
-            return red.pide(v.servidor, op, cuerpo, t, clave)
+            return red.manda(v.servidor, op, cuerpo, t, clave, plazo)
         } catch (a: Averia) {
             // Un servidor que ha vuelto a una versión sin la app contesta «no existe» a todo:
             // con un 404 se mira antes si aún da retos. Si no, no es un no a esto.
             if (a.estado == 404) reto(v)
             if (a.estado != 401) throw a
         }
-        return red.pide(v.servidor, op, cuerpo, token(v, malo = t), clave)
+        return red.manda(v.servidor, op, cuerpo, token(v, malo = t), clave, plazo)
     }
 
     fun olvida() {

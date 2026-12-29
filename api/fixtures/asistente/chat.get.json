@@ -1,0 +1,301 @@
+{
+  "seq": 217,
+  "doing": {
+    "turn": 45
+  },
+  "items": [
+    {
+      "dia": "lunes 28 de diciembre"
+    },
+    {
+      "mensaje": {
+        "id": 101,
+        "turno": 41,
+        "de": "persona",
+        "via": "telegram",
+        "cuando": "2026-12-28T20:15:00+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "¿Qué tengo mañana?"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mensaje": {
+        "id": 102,
+        "turno": 41,
+        "de": "talia",
+        "via": "telegram",
+        "cuando": "2026-12-28T20:15:06+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Mañana tienes "
+              },
+              {
+                "v": "dos cosas",
+                "n": true
+              },
+              {
+                "v": ":"
+              }
+            ]
+          },
+          {
+            "b": "li",
+            "t": [
+              {
+                "v": "09:30, llevar el coche al taller"
+              }
+            ]
+          },
+          {
+            "b": "li",
+            "t": [
+              {
+                "v": "18:00, "
+              },
+              {
+                "v": "clase de cerámica",
+                "n": true
+              }
+            ]
+          },
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Lo tienes en "
+              },
+              {
+                "v": "la web de Agenda",
+                "u": "/agenda/"
+              },
+              {
+                "v": " y el taller en "
+              },
+              {
+                "v": "su página",
+                "u": "https://taller.example/citas"
+              },
+              {
+                "v": " (taller.example)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mensaje": {
+        "id": 103,
+        "turno": 42,
+        "de": "persona",
+        "via": "web",
+        "cuando": "2026-12-28T20:20:00+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Apunta la revisión y quita la cita vieja"
+              }
+            ]
+          }
+        ],
+        "etiqueta": "Foto",
+        "id_cliente": "00000000-0000-4000-8000-000000000042"
+      }
+    },
+    {
+      "mensaje": {
+        "id": 104,
+        "turno": 42,
+        "de": "talia",
+        "via": "web",
+        "cuando": "2026-12-28T20:20:09+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Te pido que confirmes las dos cosas."
+              }
+            ]
+          }
+        ],
+        "avisos": [
+          {
+            "texto": [
+              {
+                "b": "p",
+                "t": [
+                  {
+                    "v": "Lo recordaré: «El taller cierra los sábados»"
+                  }
+                ]
+              }
+            ],
+            "botones": [
+              {
+                "texto": "Olvidar",
+                "dato": "m:o:00000000-0000-4000-8000-000000000071"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "pregunta": {
+        "id": "00000000-0000-4000-8000-000000000061",
+        "turno": 42,
+        "titulo": "Crear evento",
+        "texto": "Revisión del coche, 12 de enero a las 10:00",
+        "porque": "Lo pregunto porque en esta conversación he leído algo de fuera.",
+        "borra": false,
+        "caduca": "2026-12-28T20:35:09+01:00",
+        "estado": "hecha",
+        "fin": "Revisión del coche, 12 de enero a las 10:00 — Hecho."
+      }
+    },
+    {
+      "pregunta": {
+        "id": "00000000-0000-4000-8000-000000000062",
+        "turno": 42,
+        "titulo": "Borrar evento",
+        "texto": "Revisión del coche, 5 de enero a las 10:00",
+        "borra": true,
+        "caduca": "2026-12-28T20:35:09+01:00",
+        "estado": "pendiente"
+      }
+    },
+    {
+      "raya": "Conversación nueva"
+    },
+    {
+      "dia": "martes 29 de diciembre"
+    },
+    {
+      "orden": {
+        "seq": 211,
+        "pide": "/nuevo",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Conversación nueva. ¿En qué te ayudo?"
+              }
+            ]
+          }
+        ],
+        "cuando": "2026-12-29T09:00:00+01:00"
+      }
+    },
+    {
+      "mensaje": {
+        "id": 105,
+        "turno": 43,
+        "de": "persona",
+        "via": "web",
+        "cuando": "2026-12-29T09:01:00+01:00",
+        "texto": null,
+        "etiqueta": "PDF: recibo-luz.pdf",
+        "id_cliente": "00000000-0000-4000-8000-000000000043"
+      }
+    },
+    {
+      "error": {
+        "turno": 43,
+        "codigo": "proveedor",
+        "mensaje": "El modelo no ha contestado. El PDF no se guarda: vuelve a mandarlo.",
+        "reintentable": false
+      }
+    },
+    {
+      "mensaje": {
+        "id": 106,
+        "turno": 44,
+        "de": "persona",
+        "via": "web",
+        "cuando": "2026-12-29T09:03:00+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Apunta pan y leche y dime qué hay de cena"
+              }
+            ]
+          }
+        ],
+        "id_cliente": "00000000-0000-4000-8000-000000000044"
+      }
+    },
+    {
+      "error": {
+        "turno": 44,
+        "codigo": "cancelado",
+        "mensaje": "Lo has parado.",
+        "reintentable": true,
+        "hecho": [
+          "Añadir a la compra: pan y leche"
+        ]
+      }
+    },
+    {
+      "orden": {
+        "seq": 216,
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "Lo recordaré: «Los martes cena ligera»"
+              }
+            ]
+          }
+        ],
+        "botones": [
+          {
+            "texto": "Olvidar",
+            "dato": "m:o:00000000-0000-4000-8000-000000000072"
+          }
+        ],
+        "cuando": "2026-12-29T09:03:10+01:00"
+      }
+    },
+    {
+      "mensaje": {
+        "id": 107,
+        "turno": 45,
+        "de": "persona",
+        "via": "web",
+        "cuando": "2026-12-29T09:05:00+01:00",
+        "texto": [
+          {
+            "b": "p",
+            "t": [
+              {
+                "v": "¿Y el sábado estoy libre?"
+              }
+            ]
+          }
+        ],
+        "id_cliente": "00000000-0000-4000-8000-000000000045"
+      }
+    },
+    {
+      "espera": 45
+    }
+  ]
+}

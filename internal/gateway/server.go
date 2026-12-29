@@ -112,6 +112,7 @@ var uploads = map[string][]uploadRoute{
 	"asistente": { // un audio de 15 MB; el plazo largo es también para transcribirlo
 		{"POST", "/chat/adjuntos", 17},
 		{"POST", "/adjuntos", 17},
+		{"POST", "/api/v1/chat.attach", 17},
 	},
 }
 

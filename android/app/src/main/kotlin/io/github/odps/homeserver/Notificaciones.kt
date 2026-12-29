@@ -16,7 +16,10 @@ import androidx.core.app.NotificationCompat
 import io.github.odps.homeserver.nucleo.Aviso
 import io.github.odps.homeserver.nucleo.Avisos
 import io.github.odps.homeserver.nucleo.Repaso
+import io.github.odps.homeserver.nucleo.Respuesta
+import io.github.odps.homeserver.ui.Acento
 import io.github.odps.homeserver.ui.AcentoInicio
+import io.github.odps.homeserver.ui.AcentoTalia
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
@@ -28,17 +31,20 @@ private enum class Canal(val id: String, @param:StringRes val nombre: Int, @para
     RECORDATORIOS("recordatorios", R.string.canal_recordatorios, R.string.canal_recordatorios_que, NotificationManager.IMPORTANCE_HIGH),
     APPS("apps", R.string.canal_apps, R.string.canal_apps_que, NotificationManager.IMPORTANCE_DEFAULT),
     SERVIDOR("servidor", R.string.canal_servidor, R.string.canal_servidor_que, NotificationManager.IMPORTANCE_DEFAULT),
+    TALIA("talia", R.string.canal_talia, R.string.canal_talia_que, NotificationManager.IMPORTANCE_HIGH),
     SILENCIO("silencio", R.string.canal_silencio, R.string.canal_silencio_que, NotificationManager.IMPORTANCE_LOW),
 }
 
 private const val AVISO = 1 // la etiqueta es el id del aviso
 private const val GRUPO = 2
 private const val SIN_TEXTO = 3
+private const val CHAT = 4
 private const val SONO = "sono" // cuándo ha sonado la que no dice nada; 0, no ha sonado
 private const val JUNTOS = "avisos"
 private const val MAX_TEXTO = 2000 // Android corta mucho antes de lo que cabe en la bandeja
 
 private const val VER = "io.github.odps.homeserver.VER_AVISO"
+private const val VER_CHAT = "io.github.odps.homeserver.VER_CHAT"
 private const val HECHO = "io.github.odps.homeserver.HECHO"
 private const val POSPONER = "io.github.odps.homeserver.POSPONER"
 private const val ESQUEMA = "aviso"
@@ -96,6 +102,20 @@ class Notificaciones(private val app: Context) {
         )
     }
 
+    /** Lo que ha dicho Talia sin nadie delante. Solo la última: el resto está en el chat. */
+    fun contesta(r: Respuesta) {
+        val texto = r.texto?.trim()?.take(MAX_TEXTO) ?: return
+        gestor.notify(
+            CHAT,
+            base(Canal.TALIA, if (r.pregunta) "Talia te pregunta algo" else "Talia te ha contestado", AcentoTalia)
+                .setContentTitle(if (r.pregunta) "Talia necesita tu respuesta" else "Talia").setContentText(texto)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(texto)).setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(abre(Intent(VER_CHAT, null, app, MainActivity::class.java))).build(),
+        )
+    }
+
+    fun quitaChat() = gestor.cancel(CHAT)
+
     fun quitaTodas() = gestor.cancelAll()
 
     private fun de(a: Aviso, callada: Boolean): Notification {
@@ -120,10 +140,10 @@ class Notificaciones(private val app: Context) {
     }
 
     /** En la pantalla bloqueada, si la persona tiene oculto lo privado, solo que hay algo. */
-    private fun base(canal: Canal): NotificationCompat.Builder {
-        fun nueva() = NotificationCompat.Builder(app, canal.id).setSmallIcon(R.drawable.aviso).setColor(AcentoInicio.claro.toArgb())
+    private fun base(canal: Canal, tapada: String = "Tienes un aviso", acento: Acento = AcentoInicio): NotificationCompat.Builder {
+        fun nueva() = NotificationCompat.Builder(app, canal.id).setSmallIcon(R.drawable.aviso).setColor(acento.claro.toArgb())
         return nueva().setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(nueva().setContentTitle("Tienes un aviso").build())
+            .setPublicVersion(nueva().setContentTitle(tapada).build())
     }
 
     /**
@@ -145,12 +165,13 @@ class Notificaciones(private val app: Context) {
     }
 
     /** Cierra la página del navegador que hubiera encima de la app. */
-    private fun abre(id: String?): PendingIntent = PendingIntent.getActivity(
+    private fun abre(que: Intent): PendingIntent = PendingIntent.getActivity(
         app, 0,
-        Intent(VER, uri(id.orEmpty()), app, MainActivity::class.java)
-            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        que.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+
+    private fun abre(id: String?) = abre(Intent(VER, uri(id.orEmpty()), app, MainActivity::class.java))
 
     private fun boton(que: String, id: String): PendingIntent = PendingIntent.getBroadcast(
         app, 0, Intent(que, uri(id), app, Botones::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
@@ -160,6 +181,8 @@ class Notificaciones(private val app: Context) {
     companion object {
         // En los datos y no en un extra: es lo que distingue un PendingIntent de otro.
         private fun uri(id: String) = Uri.fromParts(ESQUEMA, id, null)
+
+        fun esDelChat(i: Intent) = i.action == VER_CHAT
 
         /** El aviso con el que se abre la app: vacío si es la bandeja, null si no es de aquí. */
         fun avisoDe(i: Intent): String? = i.takeIf { it.action == VER }?.data?.takeIf { it.scheme == ESQUEMA }?.schemeSpecificPart

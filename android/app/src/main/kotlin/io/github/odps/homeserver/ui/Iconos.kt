@@ -47,6 +47,16 @@ object Iconos {
     val sigue = linea("M9.5 5.5 16 12l-6.5 6.5")
     val vuelve = linea("M14.5 5.5 8 12l6.5 6.5")
     val abre = linea("M6 9.5 12 15.5 18 9.5")
+    val talia = linea("M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12.5L8 20.5v-4H6.5A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5ZM8.5 10.8h.01M12 10.8h.01M15.5 10.8h.01")
+    val mas = linea("M12 5v14M5 12h14")
+    val cierra = linea("M6.5 6.5l11 11M17.5 6.5l-11 11")
+    val manda = linea("M12 19V5M5.5 11.5 12 5l6.5 6.5")
+    val baja = linea("M12 5v14M5.5 12.5 12 19l6.5-6.5")
+    val micro = linea("M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6 11.5a6 6 0 0 0 12 0M12 17.5V21")
+    val camara = linea("M4 8.5h3.6L9.2 6h5.6l1.6 2.5H20V19H4ZM15.3 13.4a3.3 3.3 0 1 1-6.6 0a3.3 3.3 0 1 1 6.6 0Z")
+    val foto = linea("M4 5h16v14H4ZM4 16l4.8-4.8 3.7 3.7 2.6-2.6L20 17M15.8 9h.01")
+    val pdf = linea("M6.5 3.5h7.5l4 4v13H6.5ZM14 3.5v4h4M9.5 12h5M9.5 15.5h5")
+    val lugar = linea("M12 21c-4.4-4.4-6.6-7.7-6.6-10.6a6.6 6.6 0 0 1 13.2 0C18.6 13.3 16.4 16.6 12 21ZM14.4 10.4a2.4 2.4 0 1 1-4.8 0a2.4 2.4 0 1 1 4.8 0Z")
 
     private fun linea(d: String, lleno: Boolean = false): ImageVector = ImageVector.Builder("", 24.dp, 24.dp, 24f, 24f)
         .addPath(

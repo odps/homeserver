@@ -53,11 +53,10 @@ type subidas struct {
 	marcha map[string]chan struct{}
 }
 
-func adjuntosRutas(site *httpx.Site, w chatWeb) {
-	s := &subidas{chatWeb: w, marcha: map[string]chan struct{}{}}
+func adjuntosRutas(site *httpx.Site, s *subidas) {
 	site.HandleFunc("POST /chat/adjuntos", s.adjunta)
 	site.HandleFunc("POST /adjuntos", s.formAdjunta)
-	site.HandleFunc("POST /chat/ubicacion", w.ubica)
+	site.HandleFunc("POST /chat/ubicacion", s.ubica)
 }
 
 // ---- Leer lo que llega ----
@@ -168,9 +167,9 @@ func (s *subidas) sube(ctx context.Context, c config, in subida) (r recibo, text
 			in.tipo = subePDF
 		}
 	}
-	switch n := len(in.idCliente); {
-	case n < 8, n > 64, strings.HasPrefix(in.idCliente, "tg:"):
-		return r, "", errPedido{http.StatusBadRequest, codInterno, "No se ha entendido la petición."}
+	switch {
+	case !idVale(in.idCliente):
+		return r, "", noSeEntiende
 	case utf8.RuneCountInString(in.texto) > maxPie:
 		return r, "", pieLargo
 	case len(in.datos) == 0:
@@ -314,6 +313,18 @@ func (a *agent) yaDicho(ctx context.Context, c config, id string) (r recibo, tex
 
 // ---- Las rutas ----
 
+// recibeSubida lee lo que manda la página o la app, que sí dicen de qué tipo es, y lo atiende.
+func (s *subidas) recibeSubida(rw http.ResponseWriter, r *http.Request, c config) (in subida, rec recibo, texto string, err error) {
+	if in, err = leeSubida(rw, r); err != nil {
+		return in, rec, "", err
+	}
+	if in.tipo == "" {
+		return in, rec, "", noSeEntiende
+	}
+	rec, texto, err = s.sube(r.Context(), c, in)
+	return in, rec, texto, err
+}
+
 // adjunta es POST /chat/adjuntos.
 func (s *subidas) adjunta(rw http.ResponseWriter, r *http.Request) {
 	c, ok := s.a.persona(rw, r)
@@ -324,15 +335,7 @@ func (s *subidas) adjunta(rw http.ResponseWriter, r *http.Request) {
 		fallaJSON(rw, http.StatusForbidden, "sin_permiso", "Esto solo se puede pedir desde la página del chat.")
 		return
 	}
-	in, err := leeSubida(rw, r)
-	if err == nil && in.tipo == "" {
-		err = errPedido{http.StatusBadRequest, codInterno, "No se ha entendido la petición."}
-	}
-	var rec recibo
-	var texto string
-	if err == nil {
-		rec, texto, err = s.sube(r.Context(), c, in)
-	}
+	in, rec, texto, err := s.recibeSubida(rw, r, c)
 	switch {
 	case r.Context().Err() != nil: // se ha ido: no hay a quién contestar
 		return
@@ -394,38 +397,70 @@ func (s *subidas) formAdjunta(rw http.ResponseWriter, r *http.Request) {
 
 // ubica es POST /chat/ubicacion: dónde está la persona, cuando pulsa el botón.
 func (w chatWeb) ubica(rw http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Lat *float64 `json:"lat"`
-		Lon *float64 `json:"lon"`
-	}
+	var in sitio
 	c, ok := w.a.pideJSON(rw, r, &in)
 	if !ok {
 		return
 	}
-	if in.Lat == nil || in.Lon == nil || math.Abs(*in.Lat) > 90 || math.Abs(*in.Lon) > 180 {
-		fallaJSON(rw, http.StatusBadRequest, codInterno, "No se ha entendido la petición.")
-		return
-	}
-	now := time.Now()
-	l := location{Lat: *in.Lat, Lon: *in.Lon, At: now, Until: now.Add(locationTTL)}
-	w.a.ponZona(r.Context(), &l)
-	if err := w.a.store.saveLocation(r.Context(), conversacion(c), l); err != nil {
+	texto, seq, err := w.a.recibeUbicacion(r.Context(), c, "", in)
+	if err != nil {
 		w.contestaErr(rw, err)
 		return
 	}
+	daJSON(rw, http.StatusOK, map[string]any{"texto": texto, "seq": seq})
+}
+
+type sitio struct {
+	Lat *float64 `json:"lat"`
+	Lon *float64 `json:"lon"`
+}
+
+// recibeUbicacion la guarda y lo cuenta en el hilo. Con id, repetirla no la cuenta dos veces.
+func (a *agent) recibeUbicacion(ctx context.Context, c config, id string, in sitio) (texto string, seq int64, err error) {
+	if in.Lat == nil || in.Lon == nil || math.Abs(*in.Lat) > 90 || math.Abs(*in.Lon) > 180 {
+		return "", 0, noSeEntiende
+	}
+	chat, q := conversacion(c), &a.piezas().cola
+	yaEstaba := func() (o ordenAtendida, ok bool) { // con q.entra
+		if id != "" {
+			o, ok = q.ordenDe(id)
+		}
+		return o, ok
+	}
+	q.entra.Lock()
+	o, ok := yaEstaba()
+	q.entra.Unlock()
+	if ok {
+		return o.texto, o.seq, nil
+	}
+	now := time.Now()
+	l := location{Lat: *in.Lat, Lon: *in.Lon, At: now, Until: now.Add(locationTTL)}
+	a.ponZona(ctx, &l) // sin q.entra: tarda, y pararía los mensajes
+	q.entra.Lock()
+	defer q.entra.Unlock()
+	if o, ok := yaEstaba(); ok {
+		return o.texto, o.seq, nil
+	}
+	if err := a.store.saveLocation(ctx, chat, l); err != nil {
+		return "", 0, err
+	}
+	texto = l.guardada()
 	// En el hilo queda como /ubicacion, que se mira al enseñarla: la zona no se guarda aparte, y
 	// las demás ventanas también saben que la tengo y cómo borrarla.
-	var seq int64
-	err := pgx.BeginFunc(r.Context(), w.a.store.db, func(tx pgx.Tx) (err error) {
-		if err := w.a.store.ponDueno(r.Context(), tx, conversacion(c), c.AppsUser); err != nil {
+	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) (err error) {
+		if err := a.store.ponDueno(ctx, tx, chat, c.AppsUser); err != nil {
 			return err
 		}
-		seq, err = w.a.store.publica(r.Context(), tx, conversacion(c), c.AppsUser, 0, evOrden, evOrdenDada{Pide: "/ubicacion"})
+		seq, err = a.store.publica(ctx, tx, chat, c.AppsUser, 0, evOrden, evOrdenDada{Pide: "/ubicacion"})
 		return err
 	})
 	if err != nil { // guardada está
-		w.a.log.Warn("contar la ubicación", "err", app.Cause(err))
+		a.log.Warn("contar la ubicación", "err", app.Cause(err))
+		return texto, 0, nil
 	}
-	w.a.avisaPaginas(conversacion(c))
-	daJSON(rw, http.StatusOK, map[string]any{"texto": l.guardada(), "seq": seq})
+	if id != "" {
+		q.apuntaOrden(ordenAtendida{id, seq, texto})
+	}
+	a.avisaPaginas(chat)
+	return texto, seq, nil
 }

@@ -11,10 +11,15 @@
       "title": "Noticias"
     },
     {
+      "id": "asistente",
+      "title": "Asistente"
+    },
+    {
       "id": "hola",
       "title": "Hola"
     }
   ],
   "unread": 2,
-  "web": true
+  "web": true,
+  "chat": true
 }

@@ -18,7 +18,10 @@ class MainActivity : ComponentActivity() {
             vuelveALaDeAbajo()
             return
         }
-        if (savedInstanceState == null) atiende(intent)
+        if (savedInstanceState == null) {
+            aplicacion.aMano.borraCamara() // si no es nueva, puede estar volviendo de la cámara
+            atiende(intent)
+        }
         aplicacion.push.alAbrir(nueva = savedInstanceState == null)
         setContent { Tema { Raiz(nucleo, aplicacion.union) } }
     }
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
         // Desde «recientes», Android repite el enlace de la última vez.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         Notificaciones.avisoDe(intent)?.let { aplicacion.avisoTocado.value = it }
+        if (Notificaciones.esDelChat(intent)) aplicacion.chatTocado.value = true
         if (intent.action == Intent.ACTION_VIEW) intent.data?.let(aplicacion.union::llega)
     }
 }

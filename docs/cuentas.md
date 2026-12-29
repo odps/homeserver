@@ -46,6 +46,7 @@ La app para Android abre tu cuenta sin contraseña. Se descarga en `/descargas/`
 - **«Cerrar las demás» no los quita**, y cambiar tú la contraseña o el código, tampoco. Se van en los mismos casos que las [llaves de acceso](#llaves-de-acceso): al quitar el código, con «Nueva contraseña»… En una cuenta desactivada no valen: la app borra lo suyo en cuanto se conecta, y hay que unirlo otra vez.
 - Los [avisos en la app](avisos.md#los-de-la-app-de-android) van con el móvil: al quitarlo dejan de salir en él.
 - La app solo puede usar la API. Su permiso no abre páginas, ni el MCP, ni el calendario.
+- El [chat con el asistente](asistente.md#en-la-app-de-android) solo sale en los móviles de la cuenta que lo tiene unido. Al unir un móvil a otra cuenta se borra antes lo que quedara de la anterior, también lo que no se había mandado.
 
 **Si pierdes el móvil**, quítalo ahí desde otro dispositivo. La app borra lo que tenga guardado la próxima vez que se conecte; si no se conecta, lo que ya había bajado (el digest, los avisos) sigue en él, detrás de su bloqueo de pantalla. Si tenía también una llave de acceso o una sesión del navegador, [quítalas](#no-se-puede-entrar).
 

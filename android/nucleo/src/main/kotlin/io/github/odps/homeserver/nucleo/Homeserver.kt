@@ -127,6 +127,9 @@ class Homeserver(
     val avisos: Dato<Avisos> get() = bandeja
     val archivo: Dato<Archivo> get() = dias
 
+    /** La conversación con Talia. */
+    val chat = Chat(almacen, reloj, vinculo, sesion, local)
+
     /** null: el de hoy. */
     fun digest(dia: String?): Dato<Digest> = if (dia == null) hoy else digestDe(dia)
 
@@ -164,8 +167,13 @@ class Homeserver(
             union.value ?: vinculacion.termina(retorno).also { v ->
                 withContext(NonCancellable) {
                     enLocal {
-                        enDisco { almacen.guarda(VINCULO, json.encodeToString(Vinculo.serializer(), v).toByteArray()) }
-                        siSePuede { vinculacion.borra() }
+                        // Puede quedar algo de otra cuenta, si se desvinculó a medias o si su
+                        // vínculo no se pudo leer. De lo de esta unión ya no hace falta nada.
+                        enDisco {
+                            almacen.borraTodo()
+                            almacen.guarda(VINCULO, json.encodeToString(Vinculo.serializer(), v).toByteArray())
+                        }
+                        nadaDeAntes(porPedir = true)
                         union.value = v
                     }
                 }
@@ -193,17 +201,23 @@ class Homeserver(
                 // Cada cosa por su lado: que falle una no deja las demás.
                 siSePuede { almacen.borraTodo() }
                 siSePuede { clave.borra() }
-                sesion.olvida()
-                cola.olvida()
-                ensenados = null
-                recibe.value = false
-                val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy) + digests.values
-                todo.forEach { it.olvida() }
-                enLeer.value = emptySet()
-                enLeerLeidas = true
+                nadaDeAntes(porPedir = false)
                 union.value = null
             }
         }
+    }
+
+    /** Lo que se tiene en memoria, cuando ya se ha borrado lo del disco. [porPedir]: ahora hay cuenta. */
+    private fun nadaDeAntes(porPedir: Boolean) {
+        sesion.olvida()
+        cola.olvida()
+        chat.olvida()
+        ensenados = null
+        recibe.value = false
+        val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy) + digests.values
+        todo.forEach { it.olvida(porPedir) }
+        enLeer.value = emptySet()
+        enLeerLeidas = true
     }
 
     // ---- Escribir ----
@@ -662,9 +676,9 @@ class Homeserver(
             if (this === hoy && valor is Digest) digestDe(valor.dia).pon(valor, de)
         }
 
-        fun olvida() {
+        fun olvida(porPedir: Boolean) {
             leido = true
-            visto.value = Estado(null, null, cargando = false, fallo = null)
+            visto.value = Estado(null, null, cargando = porPedir, fallo = null)
         }
 
         private fun escribe() {
@@ -683,7 +697,7 @@ class Homeserver(
 }
 
 /** De lo de dentro a lo que ve la interfaz. Lo demás (cancelar, un error del código) sigue su camino. */
-private inline fun <R> intenta(hace: () -> R): Result<R> =
+internal inline fun <R> intenta(hace: () -> R): Result<R> =
     try {
         Result.success(hace())
     } catch (a: Averia) {

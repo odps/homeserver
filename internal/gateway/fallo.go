@@ -156,6 +156,10 @@ func (g *gateway) noEncontrado(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) demasiadoGrande(w http.ResponseWriter, r *http.Request, limit int64) {
+	if esAPI(r) && limit > cuerpoAPI {
+		g.fallaAPI(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Es demasiado grande: como mucho, %d MB.", limit>>20))
+		return
+	}
 	g.falla(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Es demasiado grande: aquí se admiten %d MB como máximo.", limit>>20), fallo{
 		What: "Es demasiado grande",
 		Text: fmt.Sprintf("Aquí se admiten %d MB como máximo. No se ha guardado nada: vuelve atrás y elige algo más pequeño.", limit>>20)})

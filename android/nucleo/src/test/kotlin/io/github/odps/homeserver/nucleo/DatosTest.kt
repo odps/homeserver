@@ -32,7 +32,8 @@ class DatosTest {
         val h = m.unido()
         assertTrue(h.inicio.refresca() && h.avisos.refresca() && h.archivo.refresca() && h.digest(null).refresca())
         val i = h.inicio.estado.value.valor!!
-        assertEquals(listOf("dossier", "noticias", "hola"), i.apps.map { it.id })
+        assertEquals(listOf("dossier", "noticias", "asistente", "hola"), i.apps.map { it.id })
+        assertTrue(i.chat)
         assertEquals(2, i.sinLeer)
         val a = h.avisos.estado.value.valor!!
         assertEquals(Instant.parse("2026-12-26T08:00:00.500Z"), a.avisos[1].hora)

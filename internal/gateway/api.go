@@ -21,6 +21,9 @@ import (
 // contesta; aquí se decide quién entra y cuánto. Se llega a ella por esta puerta y por
 // ninguna otra: con dos, los límites de una no valdrían.
 //
+// El chat del asistente también entra por aquí, sin ser operaciones: es una conversación en
+// directo, y solo la pide la app (apps/asistente/api.go).
+//
 // Todo lo que contesta es JSON, también los errores de antes de llegar a la app.
 
 // conAPI son las apps con operaciones. cmd/nueva añade aquí las suyas.
@@ -162,7 +165,7 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 	}
 	// Antes de mirar el token: si no, cualquiera llenaría la auditoría de nombres
 	// inventados. No cuenta nada que no diga ya /<app>/.
-	if _, ok := g.apps[app]; !ok || !conAPI[app] {
+	if _, ok := g.apps[app]; !ok || !conAPI[app] && app != assistantApp {
 		g.fallaAPI(w, r, http.StatusNotFound, "")
 		return
 	}
@@ -183,7 +186,14 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+	ruta := "/api/v1/" + op
+	sube := rutaDeSubida(uploads[app], r.Method, ruta) >= 0 // un fichero: el límite y el plazo los pone proxy
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if sube && (err != nil || mt != "multipart/form-data") {
+		g.fallaAPI(w, r, http.StatusBadRequest, "El cuerpo tiene que ser un formulario con el fichero (multipart/form-data).")
+		return
+	}
+	if !sube && (err != nil || mt != "application/json") {
 		g.fallaAPI(w, r, http.StatusBadRequest, "El cuerpo tiene que ser JSON (Content-Type: application/json).")
 		return
 	}
@@ -191,13 +201,16 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 		g.fallaAPI(w, r, http.StatusTooManyRequests, "")
 		return
 	}
-	if !g.limitarCuerpo(w, r, cuerpoAPI) {
+	if !sube && !g.limitarCuerpo(w, r, cuerpoAPI) {
 		return
 	}
 	// A la app le llega como todo lo suyo: con su prefijo, la identidad firmada y sin
 	// credenciales. Nada va en la dirección, así que lo que venga ahí se queda aquí.
-	r.URL = &url.URL{Path: "/" + app + "/api/v1/" + op}
+	r.URL = &url.URL{Path: "/" + app + ruta}
 	r.SetPathValue("app", app)
+	if app == assistantApp && op == "chat.get" { // casi siempre está esperando a que pase algo
+		plazoDe(r).noEsperar()
+	}
 	g.proxy(w, r)
 }
 

@@ -3,6 +3,7 @@ package io.github.odps.homeserver
 import io.github.odps.homeserver.ui.Acento
 import io.github.odps.homeserver.ui.AcentoInicio
 import io.github.odps.homeserver.ui.AcentoNoticias
+import io.github.odps.homeserver.ui.AcentoTalia
 import io.github.odps.homeserver.ui.Claro
 import io.github.odps.homeserver.ui.Colores
 import io.github.odps.homeserver.ui.Letra
@@ -58,6 +59,7 @@ class TokensTest {
         }
         compara("internal/gateway/hub/hub.go", AcentoInicio)
         compara("apps/noticias/web.go", AcentoNoticias)
+        compara("apps/asistente/app.go", AcentoTalia)
     }
 
     @Test

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Donde deja la foto la cámara del sistema, y nada más. -->
+<paths>
+    <cache-path name="camara" path="camara/" />
+</paths>
