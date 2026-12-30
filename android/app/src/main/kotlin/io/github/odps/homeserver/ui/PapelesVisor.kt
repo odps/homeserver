@@ -141,6 +141,7 @@ private class PapelesVisto(val hojas: PapelesHojas? = null, val mal: String? = n
 /** Dentro de la app y en memoria: ni se abre con otra ni se queda en Descargas. */
 @Composable
 fun VisorPapeles(p: Papeles, doc: String, id: String, vuelve: () -> Unit) {
+    TodoElAncho()
     val contexto = LocalContext.current
     val vista = LocalView.current
     val e = mira(p.fichas[doc])
@@ -189,11 +190,11 @@ fun VisorPapeles(p: Papeles, doc: String, id: String, vuelve: () -> Unit) {
     val hojas = v?.hojas
     val van = rememberPagerState { hojas?.cuantas ?: 0 }
     Column(Modifier.fillMaxSize()) {
-        AltoPapeles(f?.nombre.orEmpty(), if (hojas != null && hojas.cuantas > 1) "Página ${van.currentPage + 1} de ${hojas.cuantas}" else "", vuelve)
+        AltoFicha(f?.nombre.orEmpty(), if (hojas != null && hojas.cuantas > 1) "Página ${van.currentPage + 1} de ${hojas.cuantas}" else "", vuelve)
         Linea()
         when {
-            v?.mal != null -> Vacio("No se puede ver", v.mal, Modifier.padding(horizontal = Medida.s3), boton = "Probar otra vez") { vez++ }
-            f == null && !e.cargando -> Vacio("No se puede ver", e.fallo?.texto ?: "Ya no está: lo habrás borrado en otro sitio.", Modifier.padding(horizontal = Medida.s3), boton = "Volver", onClick = vuelve)
+            v?.mal != null -> Vacio("No se puede ver", texto = v.mal, modifier = Modifier.padding(horizontal = Medida.s3), boton = "Probar otra vez") { vez++ }
+            f == null && !e.cargando -> Vacio("No se puede ver", texto = e.fallo?.texto ?: "Ya no está: lo habrás borrado en otro sitio.", modifier = Modifier.padding(horizontal = Medida.s3), boton = "Volver", onClick = vuelve)
             hojas == null -> Esperando(Modifier.padding(horizontal = Medida.s3))
             else -> HorizontalPager(van, Modifier.weight(1f)) { i ->
                 val dibujo by produceState<Result<ImageBitmap?>?>(null, hojas, i) {
@@ -202,7 +203,7 @@ fun VisorPapeles(p: Papeles, doc: String, id: String, vuelve: () -> Unit) {
                 val b = dibujo?.getOrNull()
                 when {
                     b != null -> UnaHoja(b, if (hojas.cuantas > 1) "Página ${i + 1} de ${f?.nombre}" else f?.nombre.orEmpty(), i == van.currentPage)
-                    dibujo != null -> Vacio("Esta página no se puede ver", "Ábrelo en la web.", Modifier.padding(horizontal = Medida.s3))
+                    dibujo != null -> Vacio("Esta página no se puede ver", texto = "Ábrelo en la web.", modifier = Modifier.padding(horizontal = Medida.s3))
                     else -> Box(Modifier.fillMaxSize())
                 }
             }

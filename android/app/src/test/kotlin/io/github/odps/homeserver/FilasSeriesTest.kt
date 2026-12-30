@@ -5,6 +5,7 @@ import io.github.odps.homeserver.nucleo.SeriesFila
 import io.github.odps.homeserver.nucleo.SeriesMarca
 import io.github.odps.homeserver.ui.cuandoSale
 import io.github.odps.homeserver.ui.diaDeEstreno
+import io.github.odps.homeserver.ui.dichoAlFallar
 import io.github.odps.homeserver.ui.dichoAlMarcar
 import io.github.odps.homeserver.ui.estrenoDe
 import io.github.odps.homeserver.ui.llanoSeries
@@ -39,7 +40,7 @@ class FilasSeriesTest {
         assertEquals("4 de 5 vistos", vaPor(s, ahora))
         assertEquals("1 capítulo", vaPor(s.copy(vistos = 0), ahora))
         val alDia = s.copy(siguientes = listOf(sale("2027-01-15")))
-        assertEquals("3x01, el viernes 15 de enero de 2027", loSiguiente(alDia, ahora))
+        assertEquals("3×01, el viernes 15 de enero de 2027", loSiguiente(alDia, ahora))
         assertEquals("Aún no hay fecha", vaPor(s.copy(siguientes = emptyList()), ahora))
         assertEquals("Vista entera", vaPor(s.copy(siguientes = emptyList(), emision = "ended"), ahora))
     }
@@ -53,6 +54,7 @@ class FilasSeriesTest {
         assertNull(c.copy(nombre = "TBA").titulo)
         val s = SeriesFila("a", nombre = "Las larguísimas aventuras de una familia inventada")
         assertEquals("Las larguísimas aventuras de un…: 3x01, visto", dichoAlMarcar(SeriesMarca(s, listOf(c))))
+        assertEquals("Serie: 3x01, no se ha guardado", dichoAlFallar(SeriesMarca(s.copy(nombre = "Serie"), listOf(c))))
         assertEquals("Serie: 2 capítulos, sin ver", dichoAlMarcar(SeriesMarca(s.copy(nombre = "Serie"), listOf(c, c), visto = false)))
         assertEquals("corazon", llanoSeries(" Corazón "))
     }

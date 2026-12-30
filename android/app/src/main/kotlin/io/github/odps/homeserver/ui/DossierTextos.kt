@@ -62,7 +62,7 @@ fun fraseDossier(v: DossierInicio): String {
         ?: frase(son(DossierEstado.ENTREVISTA), "Una entrevista en marcha", "entrevistas en marcha")
         ?: frase(son(DossierEstado.REVISION), "Están mirando una", "en revisión")
         ?: frase(son(DossierEstado.ENVIADA), "Una enviada, a la espera", "enviadas, a la espera")
-        ?: frase(v.ofertas.orEmpty().size, "Una oferta por validar", "ofertas por validar")
+        ?: frase(v.ofertas.orEmpty().size, "Una para validar", "para validar")
         ?: frase(son(DossierEstado.BORRADOR), "Un borrador a medias", "borradores a medias")
         ?: "Nada en marcha"
 }
@@ -121,10 +121,7 @@ fun requisitoDossier(r: DossierRequisito): String = listOfNotNull(
 /** De quién es una dirección, para decirlo antes de abrirla. */
 fun sitioDossier(url: String): String? = url.toHttpUrlOrNull()?.host?.removePrefix("www.")
 
-/** Como se llama la copia que se guarda. La empresa la escribe otro: solo letras y números. */
-fun ficheroDossier(doc: String, empresa: String): String {
-    val de = empresa.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").trim().replace(Regex(" +"), " ").take(40).trim()
-    return listOf(documentoDossier(doc), de).filter { it.isNotEmpty() }.joinToString(" - ") + ".pdf"
-}
+/** Como se llama la copia que se guarda. Sin la empresa: el nombre queda en el registro de Android y a la vista de otras apps. */
+fun ficheroDossier(doc: String) = documentoDossier(doc) + ".pdf"
 
 fun documentoDossier(doc: String) = if (doc == "letter") "Carta" else "Currículum"

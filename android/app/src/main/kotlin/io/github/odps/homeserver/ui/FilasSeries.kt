@@ -18,6 +18,9 @@ fun porVerSeries(n: Int) = when (n) {
 
 fun quedanSeries(n: Int) = if (n == 1) "Solo te queda este" else "Te quedan $n"
 
+/** «3×04», para la vista; el [SeriesCapitulo.codigo] se lee mejor en voz alta. */
+val SeriesCapitulo.aLaVista get() = codigo.replace('x', '×')
+
 /** TVmaze pone «TBA» cuando aún no tiene nombre. */
 val SeriesCapitulo.titulo get() = nombre?.takeIf { it.isNotBlank() && it != "TBA" }
 
@@ -48,7 +51,7 @@ private fun cercaDe(dia: LocalDate, ahora: Instant): String {
 /** Qué se espera de una que va al día. */
 fun loSiguiente(s: SeriesFila, ahora: Instant): String {
     val c = s.proximo(ahora) ?: return if (s.acabada) "Vista entera" else "Aún no hay fecha"
-    return listOfNotNull(c.codigo, cuandoSale(c, ahora)).joinToString(", ")
+    return listOfNotNull(c.aLaVista, cuandoSale(c, ahora)).joinToString(", ")
 }
 
 /** El estado de la serie, no el de la persona. */
@@ -70,10 +73,14 @@ fun vaPor(s: SeriesFila, ahora: Instant): String {
 }
 
 /** Lo que se dice al marcar, junto a «Deshacer». */
-fun dichoAlMarcar(m: SeriesMarca): String {
+fun dichoAlMarcar(m: SeriesMarca) = dicho(m, if (!m.visto) "sin ver" else if (m.capitulos.size == 1) "visto" else "vistos")
+
+/** Si luego el servidor no ha querido: que no se quede dicho «visto». */
+fun dichoAlFallar(m: SeriesMarca) = dicho(m, "no se ha guardado")
+
+private fun dicho(m: SeriesMarca, como: String): String {
     val n = m.capitulos.size
     val cuales = if (n == 1) m.capitulos[0].codigo else "$n capítulos"
-    val como = if (!m.visto) "sin ver" else if (n == 1) "visto" else "vistos"
     val nombre = m.serie.nombre.let { if (it.length > 32) it.take(31).trimEnd() + "…" else it }
     return "$nombre: $cuales, $como"
 }

@@ -36,7 +36,7 @@ class DossierTextosTest {
         fun frase(vararg e: String, ofertas: Int = 0) = fraseDossier(DossierInicio(con(*e), ofertas = List(ofertas) { DossierOferta("o$it") }))
         assertEquals("Una entrevista en marcha", frase("sent", "interview", "draft"))
         assertEquals("2 enviadas, a la espera", frase("sent", "sent", "rejected", ofertas = 3))
-        assertEquals("3 ofertas por validar", frase("draft", ofertas = 3))
+        assertEquals("3 para validar", frase("draft", ofertas = 3))
         assertEquals("Nada en marcha", frase("rejected", "declined"))
         assertEquals("Nada en marcha", fraseDossier(DossierInicio()))
     }
@@ -62,7 +62,7 @@ class DossierTextosTest {
         assertEquals("trampa.example", sitioDossier("https://empleo.example@trampa.example/a|b c"))
         assertNull(sitioDossier("no es una dirección"))
         assertNull(sitioDossier("intent://empleo.example/1"))
-        assertEquals("Currículum - Ejemplo S L.pdf", ficheroDossier("resume", "../Ejemplo S. L."))
-        assertEquals("Carta.pdf", ficheroDossier("letter", ""))
+        assertEquals("Currículum.pdf", ficheroDossier("resume"))
+        assertEquals("Carta.pdf", ficheroDossier("letter"))
     }
 }

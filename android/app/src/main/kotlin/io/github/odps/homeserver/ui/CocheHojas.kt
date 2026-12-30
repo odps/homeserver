@@ -19,12 +19,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,10 +62,10 @@ import io.github.odps.homeserver.nucleo.cochePrecio
 import io.github.odps.homeserver.nucleo.pegas
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import kotlinx.coroutines.delay
 
 private const val NO_SE_ENTIENDE = "Ese número no se entiende."
+private val HACE_MUCHO = LocalDate.of(1990, 1, 1)
 
 /** Sin ceros de más: para volver a escribirlo. */
 private fun escrito(v: Double) = v.toBigDecimal().stripTrailingZeros().toPlainString().replace('.', ',')
@@ -148,7 +143,7 @@ fun HojaCocheRepostaje(c: CocheVehiculo, hoy: LocalDate, antes: CocheApunte?, ci
             if (aMedias) Text("El consumo saldrá la próxima vez que lo llenes.", style = Estilo.menor, color = color.muted)
         }
     }
-    if (calendario) CocheCalendario(dia, null, hoy, { calendario = false }) { otroDia = it.takeIf { d -> d != hoy }?.toString() }
+    if (calendario) Calendario(dia, { calendario = false }, HACE_MUCHO..hoy) { otroDia = it.takeIf { d -> d != hoy }?.toString() }
 }
 
 /** Un número grande, a la derecha y con su unidad. Con [alAcabar] es el último: el teclado dice «Listo», y con un false solo se quita, para ver qué falta. */
@@ -197,7 +192,7 @@ private fun Surtidor(
     }
 }
 
-/** «Se hizo ese día.» [antes]: lo que ya se había dicho, sin enviar o rechazado. [deshaz]: aún se puede quitar. */
+/** «Se hizo ese día.» [antes]: lo que ya se había dicho, por mandar o rechazado. [deshaz]: aún se puede quitar. */
 @Composable
 fun HojaCocheHecho(
     t: CocheTarea, c: CocheVehiculo, hoy: LocalDate, antes: CocheHecho?, cierra: () -> Unit, guarda: (CocheHecho) -> Unit, deshaz: (() -> Unit)?,
@@ -224,6 +219,7 @@ fun HojaCocheHecho(
         t.nombre, cierra, { guarda(CocheHecho(otroDia?.let(LocalDate::parse) ?: hoyMismo(), k, e?.takeIf { it > 0 }, otra)) }, kmMal == null && costeMal == null && otraMal == null,
         deshaz, "Aún no está hecho", "Hecho",
     ) {
+        if (t.hecha == null) Text(cocheSinPartir(cocheCuando(t, c.kmEl(hoy), hoy).joinToString("\n")), style = Estilo.cuerpo, color = color.ink2)
         FlowRow { Pildora(if (dia == hoy) "Se hizo hoy" else "Se hizo el ${cocheDia(dia, hoy)}", null) { calendario = "dia" } }
         Campo("Lo que costó, en euros", coste, 9, "Si lo sabes", teclado = KeyboardType.Decimal, mal = costeMal)
         Campo("Kilómetros", km, 9, "≈ ${cocheCifra(c.kmEl(dia))}", teclado = KeyboardType.Number, mal = kmMal)
@@ -244,31 +240,7 @@ fun HojaCocheHecho(
         }
     }
     when (calendario) {
-        "dia" -> CocheCalendario(dia, null, hoy, { calendario = null }) { otroDia = it.takeIf { d -> d != hoy }?.toString() }
-        "proxima" -> CocheCalendario(dia.plusYears(1), dia.plusDays(1), null, { calendario = null }) { proxima = "$it" }
+        "dia" -> Calendario(dia, { calendario = null }, HACE_MUCHO..hoy) { otroDia = it.takeIf { d -> d != hoy }?.toString() }
+        "proxima" -> Calendario(dia.plusYears(1), { calendario = null }, dia.plusDays(1)..dia.plusYears(20)) { proxima = "$it" }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CocheCalendario(dia: LocalDate, desde: LocalDate?, hasta: LocalDate?, cierra: () -> Unit, elige: (LocalDate) -> Unit) {
-    // El calendario cuenta los días en UTC.
-    fun deMs(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-    val estado = rememberDatePickerState(
-        dia.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        yearRange = (desde?.year ?: (dia.year - 20))..(hasta?.year ?: (dia.year + 20)),
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = deMs(utcTimeMillis).let { (desde == null || it >= desde) && (hasta == null || it <= hasta) }
-        },
-    )
-    DatePickerDialog(
-        cierra,
-        confirmButton = {
-            Boton("Poner", Modifier.padding(end = Medida.s2, bottom = Medida.s2), Clase.PRINCIPAL, ocupado = estado.selectedDateMillis == null) {
-                estado.selectedDateMillis?.let { elige(deMs(it)) }
-                cierra()
-            }
-        },
-        dismissButton = { Boton("Cancelar", Modifier.padding(bottom = Medida.s2), onClick = cierra) },
-    ) { DatePicker(estado) }
 }

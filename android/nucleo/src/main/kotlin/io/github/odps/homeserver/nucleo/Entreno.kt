@@ -6,6 +6,9 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -51,6 +54,8 @@ data class EntrenoRutina(
     /** 0 domingo … 6 sábado. */
     @SerialName("days") val dias: List<Int> = emptyList(),
     @SerialName("items") val ejercicios: List<EntrenoPlan> = emptyList(),
+    /** Lo que dura, si la persona lo ha dicho. */
+    @SerialName("minutes") val minutos: Int? = null,
 )
 
 @Serializable
@@ -60,7 +65,7 @@ enum class EntrenoTipo {
     @SerialName("distance") DISTANCIA,
 }
 
-/** Un ejercicio de la rutina, con lo propuesto para hoy. */
+/** Un ejercicio de la rutina, con lo propuesto para hoy. Con [series] a 0 se ha añadido aquí: las que se quieran. */
 @Serializable
 data class EntrenoPlan(
     @SerialName("exercise") val clave: String,
@@ -110,6 +115,43 @@ data class EntrenoSesion(
     val series get() = ejercicios.sumOf { it.series.size }
 }
 
+/** Todo lo que se puede apuntar, para buscarlo sin red. */
+@Serializable
+data class EntrenoCatalogo(@SerialName("exercises") val ejercicios: List<EntrenoConocido> = emptyList())
+
+@Serializable
+data class EntrenoConocido(
+    @SerialName("exercise") val clave: String,
+    @SerialName("name") val nombre: String,
+    @SerialName("kind") val tipo: EntrenoTipo = EntrenoTipo.REPES,
+    /** «Pecho · barra». */
+    @SerialName("about") val que: String = "",
+    /** Otros nombres. */
+    @SerialName("aliases") val otros: List<String> = emptyList(),
+    /** Una serie de la última vez. */
+    @SerialName("start") val empieza: EntrenoSerie? = null,
+    @SerialName("last") val ultima: EntrenoUltima? = null,
+) {
+    /** Para hacerlo hoy sin que esté en la rutina. */
+    fun plan() = EntrenoPlan(
+        clave, nombre, tipo, ultima = ultima, descanso = 90,
+        propuesta = empieza ?: when (tipo) {
+            EntrenoTipo.REPES -> EntrenoSerie(repes = 10)
+            EntrenoTipo.TIEMPO -> EntrenoSerie(segundos = 30)
+            EntrenoTipo.DISTANCIA -> EntrenoSerie(metros = 20.0)
+        },
+    )
+}
+
+/** Lo elegido para un entreno. Solo está aquí: al servidor va lo que se hace. */
+@Serializable
+data class EntrenoMesa(
+    val dia: String,
+    /** Con cuál se ha empezado. */
+    val rutina: String? = null,
+    val anadidos: List<EntrenoPlan> = emptyList(),
+)
+
 @Serializable
 data class EntrenoPeso(
     @SerialName("day") val dia: String,
@@ -144,9 +186,30 @@ fun Rechazada.serieEntreno(): Pair<String, EntrenoSerie>? {
     return cuerpo.texto("exercise").orEmpty() to serie(s).copy(hecha = cuerpo.texto("at")?.let { runCatching { Instant.parse(it) }.getOrNull() })
 }
 
+/** Cómo se llama su ejercicio, si se apuntó sin estar en una rutina. */
+fun Rechazada.ejercicioEntreno(): String? = cuerpo.texto(NOMBRE)
+
 fun idSerieEntreno() = "${UUID.randomUUID()}".replace("-", "")
 
+// Con «_» delante no se mandan: son para enseñar una serie de un ejercicio que no está en ninguna rutina.
+private const val NOMBRE = "_name"
+private const val TIPO = "_kind"
+private const val MESA = "entreno-mesa"
+private const val DESCANSO = "entreno-descanso"
+
 private fun serie(x: JsonElement) = json.decodeFromJsonElement<EntrenoSerie>(x)
+
+/** Entre una serie y otra. */
+@Serializable
+data class EntrenoDescanso(
+    /** En milisegundos, por el reloj. */
+    val fin: Long,
+    val segundos: Int,
+    /** Qué viene después. */
+    val sigue: String,
+) {
+    override fun toString() = "EntrenoDescanso"
+}
 
 /**
  * Lo que toca y lo que se va haciendo. El id de una serie lo pone la app y el servidor lo respeta:
@@ -156,17 +219,68 @@ class Entreno internal constructor(casa: Homeserver) : AppConCola(casa, "entreno
     val hoy = lectura("hoy", EntrenoHoy.serializer(), ::con) { pide("today.get", EntrenoHoy.serializer()) }
     val progreso = lectura("progreso", EntrenoProgreso.serializer()) { pide("progress.get", EntrenoProgreso.serializer()) }
 
+    val catalogo = lectura("catalogo", EntrenoCatalogo.serializer()) { pide("exercises.get", EntrenoCatalogo.serializer()) }
+
+    private val puesta = MutableStateFlow<EntrenoMesa?>(null)
+
+    /** null: aún no se ha leído, con [prepara]. */
+    val mesa: StateFlow<EntrenoMesa?> = puesta.asStateFlow()
+
+    override fun olvida(porPedir: Boolean) {
+        super.olvida(porPedir)
+        puesta.value = null
+    }
+
+    /** Pone o cambia lo elegido para [dia]. Lo de otro día ya no cuenta. */
+    suspend fun prepara(dia: String, como: (EntrenoMesa) -> EntrenoMesa = { it }) = casa.enLocal {
+        val hay = casa.almacen.lee(MESA)?.let { runCatching { json.decodeFromString(EntrenoMesa.serializer(), it.decodeToString()) }.getOrNull() }?.takeIf { it.dia == dia }
+            ?: EntrenoMesa(dia)
+        val queda = como(hay)
+        puesta.value = queda
+        if (queda != hay && casa.vinculo.value != null) siSePuede { casa.almacen.guarda(MESA, json.encodeToString(EntrenoMesa.serializer(), queda).toByteArray()) }
+    }
+
+    /** El que está en marcha; null, ninguno. En el acto: lo llama un receptor, que acaba enseguida. */
+    fun guardaDescanso(d: EntrenoDescanso?) {
+        if (d != null && casa.vinculo.value == null) return
+        siSePuede { casa.almacen.guarda(DESCANSO, d?.let { json.encodeToString(EntrenoDescanso.serializer(), it).toByteArray() } ?: ByteArray(0)) }
+    }
+
+    /** El que se guardó, si aún le queda. Con más de lo que dura es que han cambiado la hora del móvil. */
+    fun descansoGuardado(): EntrenoDescanso? =
+        casa.almacen.lee(DESCANSO)?.let { runCatching { json.decodeFromString(EntrenoDescanso.serializer(), it.decodeToString()) }.getOrNull() }
+            ?.takeIf { it.fin - casa.reloj.millis() in 1..it.segundos * 1000L }
+
+    /** El catálogo es grande y cambia poco: una vez al día, y no detrás de cada serie. false: no ha llegado. */
+    suspend fun traeCatalogo(yaMismo: Boolean = false): Boolean {
+        catalogo.loGuardado()
+        if (!yaMismo && catalogo.estado.value.de?.dia() == ahora().dia()) return true
+        return catalogo.refresca().also { catalogo.mirada = false }
+    }
+
     /** Una serie recién hecha. Su id, de [idSerieEntreno]. */
-    suspend fun apunta(ejercicio: String, s: EntrenoSerie, id: String = idSerieEntreno()) {
+    suspend fun apunta(ejercicio: String, s: EntrenoSerie, id: String = idSerieEntreno(), nombre: String? = null, tipo: EntrenoTipo = EntrenoTipo.REPES) {
         val nueva = s.copy(id = id, hecha = ahora())
-        crea("set.save", nueva.id) { pon(ejercicio, nueva) }
+        crea("set.save", nueva.id) {
+            pon(ejercicio, nueva)
+            if (nombre != null) llama(nombre, tipo)
+        }
     }
 
     /** Deja así la serie con ese id, entera. Si se había quitado, vuelve. */
     suspend fun corrige(ejercicio: String, s: EntrenoSerie) {
         // Cuándo se hizo no cambia: si vuelve, vuelve a su día.
-        val de = s.hecha ?: hoy.loGuardado()?.sesion?.empieza ?: ahora()
-        escribe("set.save", s.id, Papel.CAMBIA, junta = "") { pon(ejercicio, s.copy(hecha = de)) }
+        val sesion = hoy.loGuardado()?.sesion
+        val de = s.hecha ?: sesion?.empieza ?: ahora()
+        escribe("set.save", s.id, Papel.CAMBIA, junta = "") {
+            pon(ejercicio, s.copy(hecha = de))
+            sesion?.ejercicios?.find { it.clave == ejercicio }?.let { llama(it.nombre, it.tipo) }
+        }
+    }
+
+    private fun JsonObjectBuilder.llama(nombre: String, tipo: EntrenoTipo) {
+        put(NOMBRE, nombre)
+        put(TIPO, json.encodeToJsonElement(tipo))
     }
 
     suspend fun quita(id: String) {
@@ -239,7 +353,8 @@ class Entreno internal constructor(casa: Homeserver) : AppConCola(casa, "entreno
         val i = sesion.ejercicios.indexOfLast { it.clave == clave }
         val ejercicios = if (i >= 0) sesion.ejercicios.mapIndexed { j, x -> if (j == i) x.copy(series = x.series + s) else x } else {
             val plan = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }
-            sesion.ejercicios + EntrenoEjercicio(clave, plan?.nombre ?: "Otro ejercicio", plan?.tipo ?: EntrenoTipo.REPES, series = listOf(s))
+            val tipo = e.cuerpo[TIPO]?.let { json.decodeFromJsonElement<EntrenoTipo>(it) }
+            sesion.ejercicios + EntrenoEjercicio(clave, plan?.nombre ?: e.texto(NOMBRE) ?: "Otro ejercicio", plan?.tipo ?: tipo ?: EntrenoTipo.REPES, series = listOf(s))
         }
         return base.copy(sesion = sesion.copy(ejercicios = ejercicios))
     }

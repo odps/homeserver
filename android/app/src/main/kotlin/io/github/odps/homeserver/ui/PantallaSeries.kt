@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
@@ -50,12 +52,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.nucleo.Fallo
@@ -117,7 +123,11 @@ class ManosSeries(private val series: Series, private val ambito: CoroutineScope
         if (m.capitulos.isEmpty() || ya - recien.second < REBOTE && m.capitulos.any { it.id in recien.first }) return
         recien = m.capitulos.mapTo(HashSet()) { it.id } to ya
         toque.performHapticFeedback(HapticFeedbackType.ContextClick)
-        haz { series.marca(m) }
+        val antes = series.rechazadas.value.mapTo(HashSet()) { it.clave }
+        haz {
+            series.marca(m)
+            if (series.rechazadas.value.any { it.cosa == m.serie.id && it.clave !in antes }) voz.di(dichoAlFallar(m))
+        }
         voz.di(dichoAlMarcar(m), "Deshacer", { haz { series.deshaz(m) } })
     }
 
@@ -182,14 +192,11 @@ fun PantallaSeries(nucleo: Homeserver, vuelve: () -> Unit) {
                             when {
                                 anterior -> item("anterior") { ServidorAnterior("series", web) }
                                 vista == null && e.fallo != null && !e.cargando -> item("mal") {
-                                    Vacio("Tus series no han llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { series.lista.refresca() } }
+                                    Vacio("Tus series no han llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { series.lista.refresca() } }
                                 }
                                 vista == null -> item("espera") { Esperando() }
                                 lista!!.series.isEmpty() -> item("vacia") {
-                                    Vacio(
-                                        "Aún no sigues ninguna", "Busca una serie en la web y síguela. Aquí verás el capítulo que te toca y cuándo sale el siguiente.",
-                                        boton = "Añadir una serie",
-                                    ) { web.abre(ruta = SERIES_WEB) }
+                                    Vacio("Aún no sigues ninguna", boton = "Añadir una serie") { web.abre(ruta = SERIES_WEB) }
                                 }
                                 todas -> mias(lista.series, nombre, t, manos) { web.abre(ruta = SERIES_WEB) }
                                 else -> deAhora(vista, tocan, t, manos)
@@ -220,15 +227,12 @@ fun LazyListScope.noQuiso(suyas: List<Rechazada>, series: List<SeriesFila>, mano
 
 private fun LazyListScope.deAhora(v: SeriesAhora, tocan: List<SeriesTeToca>, ahora: Instant, manos: ManosSeries) {
     if (v.teToca.isEmpty()) item("al dia") { AlDia(v.alDia, ahora) }
-    else item("s te toca") { Cabecera("Te toca", cuantas = tocan.size, de = "series") }
-    itemsIndexed(tocan, { _, t -> t.serie.id }) { i, t -> UnaQueToca(t, i == 0, i == tocan.lastIndex, manos, Modifier.seMueve(this)) }
+    items(tocan.take(1), { it.serie.id }) { LaQueToca(it, manos, Modifier.seMueve(this)) }
+    if (tocan.size > 1) item("s te toca") { Cabecera("También te toca", cuantas = tocan.size - 1, de = "series") }
+    itemsIndexed(tocan.drop(1), { _, t -> t.serie.id }) { i, t -> OtraQueToca(t, i == tocan.size - 2, manos, Modifier.seMueve(this)) }
     if (v.proximos.isNotEmpty()) {
         item("s proximos") { Cabecera("Próximos") }
         v.proximos.forEach { (dia, suyos) -> item("dia $dia") { UnDiaDeSeries(dia, suyos, ahora, manos, Modifier.seMueve(this)) } }
-    }
-    if (v.alDia.isNotEmpty()) {
-        item("s al dia") { Cabecera("Al día", Modifier, v.alDia.size, "series") }
-        itemsIndexed(v.alDia, { _, s -> "d ${s.id}" }) { i, s -> FilaSerie(s, loSiguiente(s, ahora), i == v.alDia.lastIndex, manos, Modifier.seMueve(this)) }
     }
 }
 
@@ -237,14 +241,13 @@ private fun LazyListScope.deAhora(v: SeriesAhora, tocan: List<SeriesTeToca>, aho
 private fun AlDia(alDia: List<SeriesFila>, ahora: Instant) {
     val primera = alDia.firstOrNull()
     val c = primera?.proximo(ahora)
-    Vacio(
-        if (alDia.isEmpty()) "Ahora no ves ninguna" else "Estás al día",
-        when {
-            alDia.isEmpty() -> "Cuando empieces una de las tuyas, su siguiente capítulo saldrá aquí."
-            c == null -> "No te queda nada por ver, y aún no hay fecha para lo siguiente."
-            else -> "Lo siguiente es ${listOfNotNull(primera.nombre, cuandoSale(c, ahora)).joinToString(", ")}."
-        },
-    )
+    Column(Modifier.padding(top = aire).semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(Medida.s1)) {
+        Manda(if (alDia.isEmpty()) "Ninguna serie a medias" else "Vas al día")
+        if (alDia.isNotEmpty()) Text(
+            if (c == null) "Aún no hay fecha para lo siguiente." else "Lo siguiente es ${listOfNotNull(primera.nombre, cuandoSale(c, ahora)).joinToString(", ")}.",
+            style = Estilo.texto, color = color.ink2,
+        )
+    }
 }
 
 /** El orden cambia al marcar: que lo haga cuando se deja de tocar. */
@@ -260,48 +263,71 @@ private fun enSuSitio(todas: List<SeriesTeToca>): List<SeriesTeToca> {
     return todas.sortedBy { t -> orden.indexOf(t.serie.id).let { if (it < 0) Int.MAX_VALUE else it } }
 }
 
-/** [primera]: en grande, que suele ser la que se va a ver. */
+private fun pieDe(t: SeriesTeToca) = listOfNotNull(if (t.capitulo == null) "Te quedan ${t.quedan}" else quedanSeries(t.quedan), t.capitulo?.let(::estrenoDe)).joinToString(" · ")
+
+/** La primera, en grande, que suele ser la que se va a ver. */
 @Composable
-private fun UnaQueToca(t: SeriesTeToca, primera: Boolean, ultima: Boolean, manos: ManosSeries, modifier: Modifier) = Column(modifier) {
+private fun LaQueToca(t: SeriesTeToca, manos: ManosSeries, modifier: Modifier) {
     val s = t.serie
-    val grande = primera && !letraGrande
-    Row(Modifier.fillMaxWidth().padding(vertical = if (grande) Medida.s3 else 12.dp), Arrangement.spacedBy(if (grande) Medida.s3 else 14.dp)) {
-        CartelSeries(s, if (grande) 116.dp else 64.dp, Modifier.clearAndSetSemantics {}.clickable { manos.abre(s.id) })
+    val c = t.capitulo
+    Row(modifier.fillMaxWidth().padding(top = Medida.s3, bottom = Medida.s1), Arrangement.spacedBy(Medida.s3)) {
+        if (!letraGrande) CartelSeries(s, CARTEL_GRANDE, Modifier.clearAndSetSemantics {}.clickable { manos.abre(s.id) })
         Column(Modifier.weight(1f), Arrangement.spacedBy(Medida.s2)) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(s.id) },
                 Arrangement.spacedBy(2.dp),
             ) {
-                Text(s.nombre, style = if (grande) Estilo.titular else Estilo.fila, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                CapituloQueToca(t.capitulo, grande)
-                Text(listOfNotNull(if (t.capitulo == null) "Te quedan ${t.quedan}" else quedanSeries(t.quedan), t.capitulo?.let(::estrenoDe)).joinToString(" · "), style = Estilo.menor, color = color.muted)
+                Text(s.nombre, style = Estilo.titular, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                CapituloQueToca(c)
+                Text(pieDe(t), style = Estilo.menor, color = color.muted)
             }
-            val c = t.capitulo
             if (c == null) Text("Ábrela para seguir marcando.", style = Estilo.menor, color = color.ink2)
-            else Boton("Visto", Modifier.fillMaxWidth().semantics { contentDescription = "Visto: ${c.codigo} de ${s.nombre}" }, if (primera) Clase.PRINCIPAL else Clase.NORMAL) {
-                manos.visto(s, c)
-            }
+            else Boton("Visto", Modifier.fillMaxWidth().semantics { contentDescription = "Visto: ${c.codigo} de ${s.nombre}" }, Clase.ACENTO) { manos.visto(s, c) }
         }
     }
+}
+
+@Composable
+private fun OtraQueToca(t: SeriesTeToca, ultima: Boolean, manos: ManosSeries, modifier: Modifier) = Column(modifier) {
+    val s = t.serie
+    val c = t.capitulo
+    val visto = @Composable { if (c != null) Boton("Visto", Modifier.semantics { contentDescription = "Visto: ${c.codigo} de ${s.nombre}" }, Clase.LISTA) { manos.visto(s, c) } }
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(s.id) },
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            if (!letraGrande) CartelSeries(s, 72.dp)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Text(s.nombre, style = Estilo.fila, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                AlCambiar(c) { Text(conCodigo(it), style = Estilo.cuerpo, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Text(pieDe(t), style = Estilo.menor, color = color.muted)
+            }
+        }
+        if (!letraGrande) visto()
+    }
+    if (letraGrande) Box(Modifier.padding(bottom = 10.dp)) { visto() }
     if (!ultima) Linea()
 }
 
 /** Al marcarlo, el siguiente entra desde abajo. */
 @Composable
-fun CapituloQueToca(c: SeriesCapitulo?, grande: Boolean) = AnimatedContent(
+private fun AlCambiar(c: SeriesCapitulo?, dentro: @Composable (SeriesCapitulo) -> Unit) = AnimatedContent(
     c, transitionSpec = { (fadeIn(corto()) + slideInVertically(corto(220)) { it / 2 }) togetherWith fadeOut(corto(90)) }, contentKey = { it?.id }, label = "capítulo",
-) { x ->
-    if (x == null) Spacer(Modifier) else if (grande) {
-        Column {
-            Text(x.codigo, style = Estilo.titulo, color = aspecto.accent)
-            x.titulo?.let { Text(it, style = Estilo.cuerpo, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-        }
-    } else Text(conCodigo(x), style = Estilo.cuerpo, color = color.ink)
+) { x -> if (x == null) Spacer(Modifier) else dentro(x) }
+
+/** Lo que manda en la pantalla: «5×09». */
+@Composable
+fun CapituloQueToca(c: SeriesCapitulo?) = AlCambiar(c) { x ->
+    Column {
+        Manda(x.aLaVista, Modifier.semantics { contentDescription = x.codigo })
+        x.titulo?.let { Text(it, style = Estilo.cuerpo, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    }
 }
 
 @Composable
 private fun conCodigo(c: SeriesCapitulo) = buildAnnotatedString {
-    withStyle(SpanStyle(aspecto.accent, fontWeight = FontWeight.Bold)) { append(c.codigo) }
+    withStyle(SpanStyle(aspecto.accent, fontWeight = FontWeight.Bold)) { append(c.aLaVista) }
     c.titulo?.let { append("  $it") }
 }
 
@@ -378,11 +404,26 @@ class CartelesSeries(private val series: Series) {
     }
 }
 
-/** Es un adorno: el nombre va siempre al lado. Mientras no llega, o si no tiene, su inicial. */
+/** El de lo que manda, en la lista y en su ficha. */
+val CARTEL_GRANDE = 104.dp
+
+/** El fondo de la que no tiene cartel, siempre el mismo para la misma serie. Como en la web (`.poster.none`). */
+@Composable
+private fun tonoSeries(id: String): Color {
+    val a = aspecto.accent
+    val tono = when (id.hashCode().mod(4)) {
+        1 -> a.copy(alpha = .7f).compositeOver(color.danger)
+        2 -> a.copy(alpha = .62f).compositeOver(color.ink)
+        3 -> a.copy(alpha = .45f).compositeOver(color.warn)
+        else -> a
+    }
+    return if (isSystemInDarkTheme()) tono.copy(alpha = .36f).compositeOver(color.card) else tono
+}
+
+/** Es un adorno: el nombre va siempre al lado. Mientras no llega, o si no tiene, una portada de color con el título dentro. */
 @Composable
 fun CartelSeries(s: SeriesFila, ancho: Dp, modifier: Modifier = Modifier) {
     val carteles = LocalCarteles.current
-    val grande = ancho > 80.dp
     val entero = ancho > 50.dp
     val clave = "${s.id} ${s.cartel} $entero"
     val foto by produceState(carteles.ya(clave), clave) {
@@ -394,9 +435,18 @@ fun CartelSeries(s: SeriesFila, ancho: Dp, modifier: Modifier = Modifier) {
             delay(30_000) // sin red, o demasiadas seguidas
         }
     }
-    Box(modifier.size(ancho, ancho * 1.42f).clip(RoundedCornerShape(if (grande) Medida.rS else 6.dp)).background(aspecto.accentSoft), Alignment.Center) {
+    val fondo = tonoSeries(s.id)
+    Box(modifier.size(ancho, ancho * if (ancho >= CARTEL_GRANDE) 1.5f else 1.44f).clip(RoundedCornerShape(if (entero) Medida.rS else 6.dp)).background(if (foto == null) fondo else color.ruleSoft)) {
         val f = foto
         if (f != null) Image(f, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(s.nombre.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = if (grande) Estilo.titulo else if (entero) Estilo.seccion else Estilo.fila, color = aspecto.accent, maxLines = 1)
+        else {
+            val tinta = if (isSystemInDarkTheme()) color.ink else color.paper
+            // Pintado, y no escrito: no crece con la letra, que se saldría.
+            val letra = with(LocalDensity.current) { (if (ancho >= CARTEL_GRANDE) 16.dp else if (entero) 12.dp else 18.dp).toSp() }
+            Text(
+                if (entero) s.nombre else s.nombre.take(1).uppercase(), Modifier.clearAndSetSemantics {}.align(if (entero) Alignment.BottomStart else Alignment.Center).padding(if (entero) 8.dp else 0.dp),
+                style = Estilo.titular.copy(fontSize = letra, lineHeight = 1.15.em), color = tinta, maxLines = if (entero) 5 else 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

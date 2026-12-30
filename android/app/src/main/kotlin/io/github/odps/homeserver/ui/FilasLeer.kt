@@ -1,12 +1,13 @@
 package io.github.odps.homeserver.ui
 
+import io.github.odps.homeserver.enlaceEn
 import io.github.odps.homeserver.nucleo.LeerBloque
 import io.github.odps.homeserver.nucleo.LeerFila
+import io.github.odps.homeserver.nucleo.quedaDeLeer
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.ceil
 
 // Cómo se cuenta lo guardado para leer, y el texto en filas para el lector.
 
@@ -21,7 +22,7 @@ fun duraLeer(minutos: Int): String = when {
 }
 
 /** Lo que falta de uno, si ya se ha visto [parte]. Al menos un minuto: si está en la lista, algo queda. */
-fun quedaPorLeer(minutos: Int, parte: Float?): Int = if (minutos == 0) 0 else ceil(minutos * (1 - (parte ?: 0f))).toInt().coerceIn(1, minutos)
+fun quedaPorLeer(minutos: Int, parte: Float?): Int = quedaDeLeer(minutos, parte)
 
 /** «Quedan 12 min». */
 fun faltaLeer(minutos: Int) = "${if (minutos == 1 || minutos == 60) "Queda" else "Quedan"} ${duraLeer(minutos)}"
@@ -41,6 +42,11 @@ fun filtraLeer(filas: List<LeerFila>, busca: String, tope: Int?): List<LeerFila>
             (palabras.isEmpty() || "${f.titulo} ${f.sitio} ${f.extracto.orEmpty()}".llano().let { t -> palabras.all { it in t } })
     }
 }
+
+private val sinEsquema = Regex("[\\w-]+(\\.[\\w-]+)+([/?#]\\S*)?")
+
+/** El enlace de lo que se pega: puede venir con su titular, o «ejemplo.com/a», como se escribe a mano. */
+fun enlaceEscrito(t: String) = enlaceEn(t) ?: t.trim().let { if (sinEsquema.matches(it)) "https://$it" else it }
 
 /** Una fila del lector. [marca]: el punto o el número, si es de una lista. */
 data class TrozoLeer(val tipo: String, val texto: String, val marca: String? = null)

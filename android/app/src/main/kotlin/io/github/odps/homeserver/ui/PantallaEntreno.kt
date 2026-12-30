@@ -20,17 +20,18 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,19 +63,26 @@ import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.Rechazada
 import io.github.odps.homeserver.nucleo.ZonaEntreno
+import io.github.odps.homeserver.nucleo.ejercicioEntreno
 import io.github.odps.homeserver.nucleo.serieEntreno
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class DondeEntreno { HOY, GIMNASIO, FIN }
+private enum class DondeEntreno { HOY, GIMNASIO, BUSCA, FIN }
 
 @Composable
 fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
     val app = LocalContext.current.aplicacion
     val entreno = nucleo.entreno
     val e = mira(entreno.hoy)
-    AlVolverLaRed { entreno.hoy.refresca() }
+    val catalogo by entreno.catalogo.estado.collectAsStateWithLifecycle()
+    LaunchedEffect(entreno) { entreno.traeCatalogo() } // aquí, y no al buscar: en el gimnasio puede no haber red
+    AlVolverLaRed {
+        entreno.hoy.refresca()
+        entreno.traeCatalogo()
+    }
     val reloj = ahora().withZoneSameInstant(ZonaEntreno)
     val hoy = reloj.toLocalDate()
     val v = remember(e.valor, hoy) { e.valor?.en(hoy) }
@@ -83,19 +91,25 @@ fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
     val web = web(nucleo)
     var donde by rememberSaveable { mutableStateOf(DondeEntreno.HOY) }
     var elegida by rememberSaveable { mutableStateOf<String?>(null) }
-    var empiezaEn by rememberSaveable { mutableStateOf<Int?>(null) }
+    var empiezaEn by rememberSaveable { mutableStateOf<String?>(null) }
+    var buscaDesde by rememberSaveable { mutableStateOf(DondeEntreno.HOY) }
+    // Al volver del buscador sin elegir, el gimnasio sigue como estaba; al entrar en él, empieza de nuevo.
+    val gimnasios = rememberSaveableStateHolder()
+    var entrada by rememberSaveable { mutableIntStateOf(0) }
     var pregunta by rememberSaveable { mutableStateOf(false) }
     // De un día para otro se empieza de nuevo; pero no a medianoche, con alguien entrenando.
     val jornada = "${reloj.minusHours(5).toLocalDate()}"
     var abierta by rememberSaveable { mutableStateOf(jornada) }
+    val mesa = entreno.mesa.collectAsStateWithLifecycle().value?.takeIf { it.dia == jornada }
     LaunchedEffect(jornada) {
+        entreno.prepara(jornada)
         if (abierta == jornada) return@LaunchedEffect
         abierta = jornada
         donde = DondeEntreno.HOY
         elegida = null
         pregunta = false
     }
-    val r = v?.let { rutinaAhora(it, elegida, hoy) }
+    val r = v?.takeIf { mesa != null }?.let { rutinaAhora(it, elegida, hoy, mesa) }
     // Los fallos, con su fecha, van en la nota de «Hoy»; aquí, lo que falta por salir.
     val estado = comoVa(entreno, e.copy(fallo = null)).orEmpty()
     val malas by entreno.rechazadas.collectAsStateWithLifecycle()
@@ -109,13 +123,49 @@ fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
         donde = DondeEntreno.FIN
     }
 
-    BackHandler(donde != DondeEntreno.HOY) { donde = DondeEntreno.HOY }
+    fun busca() {
+        buscaDesde = donde
+        donde = DondeEntreno.BUSCA
+    }
+
+    /** [en]: el ejercicio por el que se empieza. */
+    fun entrena(rutina: String, en: String?, anade: EntrenoPlan? = null) = manos.haz {
+        entreno.prepara(jornada) { m -> m.empieza(rutina).let { if (anade == null || it.anadidos.any { x -> x.clave == anade.clave }) it else it.copy(anadidos = it.anadidos + anade) } }
+        empiezaEn = en
+        elegida = rutina // que no cambie a media sesión: al deshacer su única serie, o a medianoche
+        entrada++
+        donde = DondeEntreno.GIMNASIO
+    }
+
+    fun atras() {
+        donde = if (donde == DondeEntreno.BUSCA) buscaDesde else DondeEntreno.HOY
+    }
+
+    BackHandler(donde != DondeEntreno.HOY) { atras() }
+    // Se ha quitado el último de una sesión libre. Con un margen: recién añadido, tarda un instante en llegar aquí.
+    if (donde == DondeEntreno.GIMNASIO && r?.ejercicios?.isEmpty() == true) LaunchedEffect(Unit) {
+        delay(500)
+        donde = DondeEntreno.HOY
+    }
     when {
         donde == DondeEntreno.GIMNASIO && v != null && r != null && r.ejercicios.isNotEmpty() ->
-            GimnasioEntreno(v, r, hoy, empiezaEn, manos, estado, { donde = DondeEntreno.HOY }, { if (faltaEntreno(r, v) != null) pregunta = true else termina() }, noQueridas)
+            gimnasios.SaveableStateProvider(entrada) {
+                GimnasioEntreno(
+                    v, r, hoy, empiezaEn, manos, estado, ::atras, ::busca,
+                    mesa?.anadidos?.takeIf { mesa.rutina == r.id }?.let { suyos -> { p -> if (suyos.any { it.clave == p.clave }) manos.haz { entreno.prepara(jornada) { m -> m.copy(anadidos = m.anadidos.filter { it.clave != p.clave }) } } } },
+                    { if (faltaEntreno(r, v) != null) pregunta = true else termina() }, noQueridas,
+                )
+            }
+        donde == DondeEntreno.BUSCA && v != null && r != null -> {
+            val aqui = rememberCoroutineScope()
+            LaunchedEffect(Unit) { entreno.traeCatalogo() }
+            BuscaEntreno(catalogo, v, r, hoy, estado, { aqui.launch { entreno.traeCatalogo(yaMismo = true) } }, { web.abre(app = "entreno") }, ::atras) { x ->
+                entrena(r.id, x.clave, planLibre(v, x).takeIf { r.ejercicios.none { it.clave == x.clave } })
+            }
+        }
         donde == DondeEntreno.FIN && v?.sesion != null && r != null -> FinEntreno(v, r, estado, noQueridas) { donde = DondeEntreno.HOY }
         else -> Column(Modifier.fillMaxSize()) {
-            AltoApp("Entreno", estado, vuelve, "Rutinas, sesión libre, historial, medidas y fotos") { web.abre(app = "entreno") }
+            AltoApp("Entreno", estado, vuelve, "Rutinas, historial, medidas, comida y fotos") { web.abre(app = "entreno") }
             Tirable({ entreno.hoy.refresca(); entreno.progreso.refresca() }, Modifier.weight(1f)) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
                     NotaVieja(e, ahora())
@@ -124,23 +174,14 @@ fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
                     when {
                         v == null && e.fallo == Fallo.ServidorAnterior -> ServidorAnterior("entreno", web)
                         v == null && e.fallo != null && !e.cargando ->
-                            Vacio("Tu rutina no ha llegado", "${e.fallo!!.texto} Con abrirla una vez, luego vale sin red.", boton = "Probar otra vez") { aqui.launch { entreno.hoy.refresca() } }
-                        v == null -> Esperando()
-                        r == null -> {
-                            Vacio(
-                                "Aún no tienes rutinas", "Con una, aquí sale qué toca cada día y el modo gimnasio te lleva serie a serie. Se hacen en la web, o salen de lo que ya hayas apuntado.",
-                                boton = "Crear una en la web",
-                            ) { web.abre(app = "entreno") }
-                            Peso(v.peso, hoy, manos, entreno)
-                        }
+                            Vacio("Tu rutina no ha llegado", texto = "${e.fallo!!.texto} Con abrirla una vez, luego vale sin red.", boton = "Probar otra vez") { aqui.launch { entreno.hoy.refresca() } }
+                        v == null || r == null -> Esperando()
                         else -> {
-                            HoyToca(v, r, hoy, elige = { elegida = it }) {
-                                empiezaEn = it
-                                elegida = r.id // que no cambie a media sesión: al deshacer su única serie, o a medianoche
-                                donde = DondeEntreno.GIMNASIO
-                            }
-                            TambienHoy(v, r, manos)
+                            HoyToca(v, r, hoy, { elegida = it }, ::busca) { entrena(r.id, it) }
+                            if (v.rutinas.isEmpty()) Boton("Crear una rutina en la web", Modifier.fillMaxWidth()) { web.abre(app = "entreno") }
                             Peso(v.peso, hoy, manos, entreno)
+                            Ejercicios(v, r, hoy, ::busca) { entrena(r.id, it) }
+                            TambienHoy(v, r, manos)
                             Progreso(mira(entreno.progreso).valor, hoy)
                         }
                     }
@@ -154,46 +195,50 @@ fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
 
     if (pregunta && v != null && r != null) {
         val quedan = seriesDe(r) - hechasDe(r, v)
-        AlertDialog(
-            onDismissRequest = { pregunta = false },
-            title = { Text("¿Lo dejas aquí?") },
-            text = { Text(if (quedan == 1) "Queda 1 serie. Lo hecho está apuntado." else "Quedan $quedan series. Lo hecho está apuntado.") },
-            confirmButton = { Boton("Terminar", clase = Clase.PRINCIPAL, onClick = { termina() }) },
-            dismissButton = { Boton("Seguir") { pregunta = false } },
-            shape = RoundedCornerShape(Medida.rL), containerColor = color.card, titleContentColor = color.ink, textContentColor = color.ink2,
+        Confirma(
+            "¿Lo dejas aquí?", if (quedan == 1) "Queda 1 serie. Lo hecho está apuntado." else "Quedan $quedan series. Lo hecho está apuntado.",
+            "Terminar", { pregunta = false }, no = "Seguir", clase = Clase.PRINCIPAL, haz = ::termina,
         )
     }
 }
 
-/** La rutina manda: su nombre en grande, un botón, y debajo lo que lleva. */
+/** El marcador: qué toca, cuánto es y empezar. */
 @Composable
-private fun HoyToca(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, elige: (String) -> Unit, entrena: (Int?) -> Unit) {
-    val hechas = hechasDe(r, v)
-    val total = seriesDe(r)
+private fun HoyToca(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, elige: (String) -> Unit, busca: () -> Unit, entrena: (String?) -> Unit) {
     val s = v.sesion
+    val libre = r.id == LIBRE
     val acabada = s?.acaba != null
-    Column(Modifier.padding(top = Medida.s2), Arrangement.spacedBy(Medida.s1)) {
-        Titulo(r.nombre, sobre = if (acabada) "Hecho por hoy" else if (hechas > 0) "Entrenando" else if (r.id == v.rutinaDe(hoy)?.id) "Hoy toca" else "Otra rutina")
+    val empezada = r.ejercicios.any { v.hechas(it.clave).isNotEmpty() }
+    Column(Modifier.padding(top = if (bajo) 0.dp else Medida.s2), Arrangement.spacedBy(Medida.s1)) {
+        Etiqueta(if (acabada) "Hecho por hoy" else if (empezada) "Entrenando" else if (libre) "Sin rutina" else if (r.id == v.rutinaDe(hoy)?.id) "Hoy toca" else "Otra rutina", tinta = aspecto.accent)
+        Manda(r.nombre, Modifier.semantics { heading() }, compara = true)
         Text(
             when {
                 acabada -> "${duraEntreno(s.empieza, s.acaba!!)} · ${cuantasSeries(s.series)}"
-                hechas > 0 -> "$hechas de ${cuantasSeries(total)}"
-                else -> "${cuantosEjercicios(r.ejercicios.size)} · ${cuantasSeries(total)} · unos ${minutosEntreno(r)} min"
+                r.ejercicios.isEmpty() -> if (libre) "Eliges los ejercicios sobre la marcha" else "Aún sin ejercicios"
+                empezada || libre -> "${cuantosEjercicios(r.ejercicios.size)} · ${vanEntreno(r, v)}"
+                else -> "${cuantosEjercicios(r.ejercicios.size)} · ${cuantasSeries(seriesDe(r))} · unos ${minutosEntreno(r)} min"
             },
             style = Estilo.texto, color = color.ink2,
         )
     }
-    if (r.ejercicios.isEmpty()) Text("Esta rutina no tiene ejercicios: se ponen en la web.", style = Estilo.cuerpo, color = color.muted)
-    else BotonEntreno(if (acabada) "Apuntar algo más" else if (s != null && hechas > 0) "Seguir" else "Empezar", Modifier.padding(vertical = Medida.s1)) { entrena(null) }
-    if (v.rutinas.size > 1) FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(7.dp)) {
+    BotonEntreno(if (acabada) "Apuntar algo más" else if (empezada) "Seguir" else "Empezar", Modifier.padding(vertical = Medida.s1)) { if (r.ejercicios.isEmpty()) busca() else entrena(null) }
+    if (v.rutinas.isNotEmpty()) FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(7.dp)) {
         v.rutinas.forEach { x -> key(x.id) { Pildora(x.nombre, x.id == r.id, papel = Role.RadioButton) { elige(x.id) } } }
+        Pildora("Sesión libre", libre, papel = Role.RadioButton) { elige(LIBRE) }
     }
+}
+
+@Composable
+private fun Ejercicios(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, busca: () -> Unit, entrena: (String) -> Unit) {
+    if (r.ejercicios.isEmpty()) return // su botón ya busca
     Column {
         r.ejercicios.forEachIndexed { i, p ->
             if (i > 0) Linea()
-            FilaPlan(p, v.hechas(p.clave).size, hoy) { entrena(i) }
+            FilaPlan(p, v.hechas(p.clave).size, hoy) { entrena(p.clave) }
         }
     }
+    Boton("Añadir un ejercicio", Modifier.fillMaxWidth(), onClick = busca)
 }
 
 @Composable
@@ -204,11 +249,12 @@ private fun FilaPlan(p: EntrenoPlan, hechas: Int, hoy: LocalDate, onClick: () ->
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(p.nombre, style = Estilo.fila, color = color.ink)
-            Text(sinPartir(conComas(p.objetivo)), style = Estilo.cuerpo, color = aspecto.accent)
+            if (p.objetivo.isNotEmpty()) Text(sinPartir(conComas(p.objetivo)), style = Estilo.cuerpo, color = aspecto.accent)
             Text(p.ultima?.let { sinPartir("Antes, ${conComas(it.texto)} · ${diaEntreno(it.dia, hoy)}") } ?: "Es la primera vez", style = Estilo.menor, color = color.muted)
             if (p.estancado) Text("Estancado: hoy, descarga", style = Estilo.menor, color = color.warn)
         }
         if (hechas >= p.series && p.series > 0) Icon(Iconos.hecho, "Hecho", Modifier.size(22.dp * crece), aspecto.accent)
+        else if (hechas > 0 && p.libre) Text(cuantasSeries(hechas), style = Estilo.menor, color = color.ink2)
         else if (hechas > 0) Text("$hechas/${p.series}", Modifier.semantics { contentDescription = "$hechas de ${p.series} hechas" }, style = Estilo.cifra, color = color.ink2)
         else Icon(Iconos.sigue, null, Modifier.size(18.dp), color.muted)
     }
@@ -237,20 +283,26 @@ private fun TambienHoy(v: EntrenoHoy, r: EntrenoRutina, manos: ManosEntreno) {
     }
 }
 
+/** Se lee, y va sobre el papel: entre dos rayas, como en la web. */
 @Composable
 private fun Peso(p: EntrenoPeso?, hoy: LocalDate, manos: ManosEntreno, entreno: Entreno) {
     var poniendo by rememberSaveable { mutableStateOf(false) }
-    val deHoy = p?.dia == "$hoy"
-    Cabecera("Tu peso")
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(p?.let { "${numEntreno(it.kg)} kg" } ?: "Sin apuntar", style = CifraEntreno.copy(fontSize = Letra.head), color = color.ink)
-            if (p != null) Text(
-                listOfNotNull(diaEntreno(p.dia, hoy).mayuscula(), p.media?.let { "media ${numEntreno(it)}" }, p.enLaSemana?.let { "${cambioEntreno(it)} en la semana" }).joinToString(" · "),
-                style = Estilo.menor, color = color.muted,
-            )
+    Column(Modifier.padding(vertical = Medida.s1)) {
+        Linea(tinta = color.rule)
+        Row(Modifier.fillMaxWidth().padding(vertical = Medida.s2), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text(p?.let { "${numEntreno(it.kg)} kg" } ?: "Tu peso", style = CifraEntreno.copy(fontSize = Letra.value), color = color.ink)
+                Text(
+                    // Con la letra grande un trozo entero no cabe en su línea, y se partiría el número.
+                    if (p == null) "Sin apuntar" else listOfNotNull(
+                        "Tu peso, ${diaEntreno(p.dia, hoy)}", p.media?.let { "media ${numEntreno(it)}" }, p.enLaSemana?.let { "${cambioEntreno(it)} en la semana" },
+                    ).joinToString(" · ").let { if (letraGrande) puntosPegados(it) else sinPartir(it) },
+                    style = Estilo.menor, color = color.muted,
+                )
+            }
+            Boton(if (p?.dia == "$hoy") "Corregir" else "Apuntar") { poniendo = true }
         }
-        Boton(if (deHoy) "Corregir" else "Apuntar", Modifier.heightIn(min = 52.dp)) { poniendo = true }
+        Linea(tinta = color.rule)
     }
     if (poniendo) HojaPesoEntreno(p, { poniendo = false }) { manos.haz { entreno.pesa(it) } }
 }
@@ -302,7 +354,7 @@ private fun NoQueridas(malas: List<Rechazada>, v: EntrenoHoy?, entreno: Entreno,
         key(x.clave) {
             val s = x.serieEntreno()
             val que = when (x.op) {
-                "set.save" -> "${plan(s?.first.orEmpty())?.nombre ?: "Una serie"}: ${s?.let { textoSerie(it.second) }.orEmpty()}"
+                "set.save" -> "${plan(s?.first.orEmpty())?.nombre ?: x.ejercicioEntreno() ?: "Una serie"}: ${s?.let { textoSerie(it.second) }.orEmpty()}"
                 "set.delete" -> "Quitar una serie"
                 "weight.save" -> "Tu peso"
                 else -> "Terminar el entreno"
@@ -321,12 +373,12 @@ private fun FinEntreno(v: EntrenoHoy, r: EntrenoRutina, estado: String, noQuerid
     Column(Modifier.fillMaxSize()) {
         AltoApp(r.nombre, estado, vuelve)
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3, vertical = Medida.s5),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3, vertical = if (bajo) Medida.s3 else Medida.s5),
             Arrangement.spacedBy(Medida.s2), Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(84.dp).background(aspecto.accentSoft, CircleShape), Alignment.Center) { Icon(Iconos.hecho, null, Modifier.size(44.dp), aspecto.accent) }
             Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(Medida.s2), Alignment.CenterHorizontally) {
-                Text(duraEntreno(s.empieza, s.acaba ?: Instant.now()), Modifier.semantics { heading() }, style = CifraEntreno.copy(fontSize = Letra.title * 1.4f), color = color.ink, textAlign = TextAlign.Center)
+                Manda(duraEntreno(s.empieza, s.acaba ?: Instant.now()), Modifier.semantics { heading() }, numero = true, compara = true)
                 Text("${cuantasSeries(s.series)} de ${cuantosEjercicios(s.ejercicios.distinctBy { it.clave }.size)}", style = Estilo.portada, color = color.ink, textAlign = TextAlign.Center)
                 Text(finDelEntreno(hechasDe(r, v), seriesDe(r)), style = Estilo.texto, color = color.ink2, textAlign = TextAlign.Center)
             }

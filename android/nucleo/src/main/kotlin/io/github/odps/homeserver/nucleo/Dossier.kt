@@ -38,6 +38,8 @@ data class DossierInicio(
     @SerialName("more") val hayMas: Boolean = false,
     /** En el orden en que hay que mirarlas. null: este Dossier aún no las da. */
     @SerialName("offers") val ofertas: List<DossierOferta>? = null,
+    /** Las da, pero esta vez no han llegado: [ofertas] son las de antes. */
+    @SerialName("offers_failed") val sinOfertas: Boolean = false,
 )
 
 @Serializable
@@ -110,7 +112,10 @@ private class SobreFicha(val application: DossierFicha)
  */
 class Dossier internal constructor(casa: Homeserver) : AppConCola(casa, "dossier", sonda = "home.get") {
     /** Con [Fallo.NoEsta], esta cuenta no tiene Dossier. */
-    val inicio = lectura("inicio", DossierInicio.serializer(), ::con) { siLaTiene { pide("home.get", DossierInicio.serializer()) } }
+    val inicio: Lectura<DossierInicio> = lectura("inicio", DossierInicio.serializer(), ::con) {
+        val v = siLaTiene { pide("home.get", DossierInicio.serializer()) }
+        if (v.sinOfertas) v.copy(ofertas = inicio.loGuardado()?.ofertas) else v
+    }
 
     val fichas = familia("ficha", DossierFicha.serializer(), MAX_FICHAS, { f, e -> if (e.op == "dossier/$MARCA" && e.cosa == f.id) f.copy(estado = e.texto("status")!!) else f }) { id ->
         siLaTiene { pide("application.get", SobreFicha.serializer(), deUna = true) { put("id", id) }.application }

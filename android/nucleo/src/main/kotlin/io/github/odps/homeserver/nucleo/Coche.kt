@@ -34,6 +34,8 @@ data class CocheTodo(
 data class CocheVehiculo(
     val id: String,
     @SerialName("name") val nombre: String,
+    /** null: no la ha puesto, o el servidor aún no la da. */
+    @SerialName("plate") val matricula: String? = null,
     /** «l» o «kWh». */
     @SerialName("unit") val unidad: String = "l",
     @SerialName("start_km") val kmIniciales: Int = 0,

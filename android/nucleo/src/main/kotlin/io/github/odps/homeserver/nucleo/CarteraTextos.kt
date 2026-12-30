@@ -42,6 +42,10 @@ fun carteraEuros(centimos: Long, signo: Boolean = false) = numero(BigDecimal(cen
 fun carteraEscala(centimos: Long) =
     if (abs(centimos) < 100_000) carteraEuros(centimos) else numero(BigDecimal(centimos).movePointLeft(2), 0) + "\u00a0€"
 
+/** Lo que ha cambiado, para leerlo de un vistazo: «−294 €», y con céntimos si es poco. */
+fun carteraCambio(centimos: Long) =
+    if (abs(centimos) < 10_000) carteraEuros(centimos, signo = true) else numero(BigDecimal(centimos).movePointLeft(2), 0, signo = true) + "\u00a0€"
+
 /** «+3,1 %». */
 fun carteraPct(v: Double) = numero(BigDecimal(v), 1, signo = true) + "\u00a0%"
 
@@ -63,11 +67,43 @@ fun carteraPrecio(v: Double, moneda: String): String {
 }
 
 /** Con todas sus cifras: lo que se ha entendido de lo escrito. */
-fun carteraPrecioExacto(v: Double, moneda: String) = "${sinCeros(numero(BigDecimal.valueOf(v), 12))}\u00a0${carteraMoneda(moneda)}".trimEnd('\u00a0')
+fun carteraPrecioExacto(v: Double, moneda: String) = "${exacta(v)}\u00a0${carteraMoneda(moneda)}".trimEnd('\u00a0')
 
-/** «BTC por encima de 70.000 € (una vez)». */
+/** Un importe con un solo decimal se lee raro: «1.084,50 €», no «1.084,5 €». */
+private fun importe(v: Double, moneda: String) = carteraPrecioExacto(v, moneda).replace(Regex(",\\d(?!\\d)")) { it.value + "0" }
+
+private fun exacta(v: Double) = sinCeros(numero(BigDecimal.valueOf(v), 12))
+
+/** Para seguir escribiéndolo, sin perder nada: «0,123456789», «1500». */
+fun carteraEscribe(v: Double?): String = v?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString().replace('.', ',') }.orEmpty()
+
+/** Todo lo que hay, sin la cola de sumar decimales: 0.22452900999999997 es «0,22452901». */
+fun carteraTodo(v: Double) = carteraEscribe(BigDecimal.valueOf(v).setScale(12, RoundingMode.HALF_EVEN).toDouble())
+
+/** «Compra de 0,5 BTC a 48.000 €». Dice qué se apunta, no qué hacer. */
+fun carteraApunte(o: CarteraOperacion, simbolo: String?): String {
+    val que = simbolo?.ifEmpty { null } ?: "un activo"
+    val unidades = o.cantidad?.let { "${exacta(it)}\u00a0$que" } ?: que
+    val total = o.total?.let { importe(it, o.moneda) }
+    return when (o.clase) {
+        CarteraClase.COMPRA, CarteraClase.VENTA -> "${o.clase.nombre} de $unidades" +
+            (o.precio?.let { " a ${importe(it, o.moneda)}" } ?: total?.let { " por $it en total" }).orEmpty()
+        CarteraClase.RECOMPENSA -> "Recompensa de $unidades"
+        CarteraClase.DIVIDENDO, CarteraClase.COMISION -> if (total == null) "${o.clase.nombre} de $unidades" else "${o.clase.nombre} de $que: $total"
+    }
+}
+
+/** Lo que le falta a una operación para poder apuntarla. Lo demás lo mira el servidor. */
+fun carteraFalta(o: CarteraOperacion): String? = when (o.clase) {
+    CarteraClase.COMPRA, CarteraClase.VENTA -> if (o.cantidad == null) "Falta la cantidad." else if (o.precio == null && o.total == null) "Falta el precio." else null
+    CarteraClase.DIVIDENDO -> if (o.total == null) "Falta el importe." else null
+    CarteraClase.RECOMPENSA -> if (o.cantidad == null) "Falta la cantidad." else null
+    CarteraClase.COMISION -> if (o.total == null && o.cantidad == null) "Falta el importe, o las unidades que se cobraron." else null
+}
+
+/** «BTC por encima de 70.000 € (una vez)». El precio, con todas sus cifras: es el que se ha puesto. */
 fun carteraAlerta(a: CarteraActivo?, porEncima: Boolean, precio: Double, cadaVez: Boolean) =
-    "${a?.simbolo ?: "Alerta"} por ${if (porEncima) "encima" else "debajo"} de ${carteraPrecio(precio, a?.moneda.orEmpty())} (${if (cadaVez) "cada vez" else "una vez"})"
+    "${a?.simbolo ?: "Alerta"} por ${if (porEncima) "encima" else "debajo"} de ${carteraPrecioExacto(precio, a?.moneda.orEmpty())} (${if (cadaVez) "cada vez" else "una vez"})"
 
 private val conPuntos = Regex("""(?!0+\.)\d{1,3}(\.\d{3})+(,\d*)?""")
 private val conComas = Regex("""(?!0+,)\d{1,3}(,\d{3})+\.\d*""")
@@ -85,6 +121,14 @@ fun carteraLeePrecio(texto: String): Double? {
         else -> return null
     }
     return limpio.toDoubleOrNull()?.takeIf { it > 0 && it <= MAX_PRECIO }
+}
+
+private val conUnPunto = Regex("""\d*\.\d*""")
+
+/** Unas unidades, como en la web: con un solo punto, es el decimal. «1.500» BTC son uno y medio. */
+fun carteraLeeCantidad(texto: String): Double? {
+    val s = texto.trim()
+    return if (conUnPunto.matches(s)) s.toDoubleOrNull()?.takeIf { it > 0 && it <= MAX_PRECIO } else carteraLeePrecio(s)
 }
 
 /** «hoy», «ayer», «el jueves» o «el 3 de noviembre». Hoy solo es hoy. */

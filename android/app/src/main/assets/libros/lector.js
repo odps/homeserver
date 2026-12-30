@@ -1,16 +1,14 @@
 // El lector de la web (apps/libros/web/assets/reader.js) sin su interfaz: aquí las barras son de Android.
 // Con la app solo habla por un puerto de mensajes. Los scripts del libro no se ejecutan: lo impide la
 // CSP que pone LibrosWebView.kt, la misma con la que se sirve la web, y más cerrada.
-import './foliate/view.js'
-
-const themes = { claro: ['#ffffff', '#1d1c1a', '#2f6f5e'], sepia: ['#f4ecd8', '#5b4636', '#8a5a2b'], oscuro: ['#121212', '#d7d4cd', '#6cc3a7'] }
+import { makeBook } from './foliate/view.js'
+import { guardBook } from './foliate/disarm.js' // el de la web: quita además las redirecciones, que dejaban una página de error
 
 // Los estilos de la web, con sus ajustes de serie. La posición no depende de ellos, pero así se ve igual.
-function css({ tema, letra }) {
-  const [bg, fg, link] = themes[tema]
-  const force = tema !== 'claro'
+// Los colores los pone la app. `impone`: aunque el libro traiga los suyos.
+function css({ fondo: bg, tinta: fg, enlace: link, oscuro, impone: force, letra }) {
   return `
-    html { color-scheme: ${tema === 'oscuro' ? 'dark' : 'light'}; ${force ? `color: ${fg} !important; background: ${bg} !important;` : ''} }
+    html { color-scheme: ${oscuro ? 'dark' : 'light'}; ${force ? `color: ${fg} !important; background: ${bg} !important;` : ''} }
     html { font-size: ${letra}% !important; }
     ${force ? `body, p, div, span, li, h1, h2, h3, h4, h5, h6, td, th, blockquote { color: inherit !important; background-color: transparent !important; }` : ''}
     a:link, a:visited { color: ${link} !important; }
@@ -21,7 +19,7 @@ function css({ tema, letra }) {
     [align="center"] { text-align: center; } [align="right"] { text-align: right; }
     pre { white-space: pre-wrap !important; }
     img, svg { max-width: 100%; }
-    ${tema === 'oscuro' ? 'img { filter: brightness(.88); }' : ''}
+    ${oscuro ? 'img { filter: brightness(.88); }' : ''}
   `
 }
 
@@ -56,7 +54,7 @@ function indice(items, nivel = 0) {
 }
 
 function ajusta(a) {
-  document.body.style.background = themes[a.tema][0]
+  document.body.style.background = a.fondo
   fv.renderer.setStyles?.(css(a))
 }
 
@@ -94,7 +92,9 @@ const ordenes = {
   async abre(m) {
     fv = document.createElement('foliate-view')
     document.body.append(fv)
-    await fv.open(new Libro(m.nombre, 0, m.tamano))
+    const libro = await makeBook(new Libro(m.nombre, 0, m.tamano))
+    guardBook(libro)
+    await fv.open(libro)
     ajusta(m)
     if (!fv.isFixedLayout) for (const [k, v] of Object.entries({ flow: 'paginated', margin: '48px', gap: '6%', 'max-inline-size': '720px', 'max-column-count': '2' })) fv.renderer.setAttribute(k, v)
     let antes = null, suya = false

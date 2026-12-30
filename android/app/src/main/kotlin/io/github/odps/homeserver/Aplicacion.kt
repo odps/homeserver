@@ -53,8 +53,17 @@ class Aplicacion : Application() {
     /** Se ha tocado el widget de Compra. */
     val compraTocada = MutableStateFlow<CompraTocada?>(null)
 
-    /** Se ha tocado el widget de otra app: la que hay que abrir. */
+    /** La app que hay que abrir: se ha tocado su widget, un acceso del icono o lo que se ha compartido con ella. */
     val appTocada = MutableStateFlow<String?>(null)
+
+    /** Y, dentro de ella, qué: la app y el id de un libro, de un artículo o el enlace de una noticia. Lo quita quien lo abre. */
+    val cosaTocada = MutableStateFlow<Pair<String, String>?>(null)
+
+    /** Y, dentro de ella, lo de añadir: «gastos» o «papeles». Lo quita su pantalla. */
+    val anadirEn = MutableStateFlow<String?>(null)
+
+    /** Abrir el libro que se dejó a medias. */
+    val seguirLeyendo = MutableStateFlow(false)
 
     /** El aviso que se ha tocado en una notificación, hasta que su pantalla lo enseña. */
     val avisoTocado = MutableStateFlow<String?>(null)
@@ -76,9 +85,13 @@ class Aplicacion : Application() {
                     chatTocado.value = false
                     compraTocada.value = null
                     appTocada.value = null
+                    anadirEn.value = null
+                    cosaTocada.value = null
+                    seguirLeyendo.value = false
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         WidgetCompra.borra(this@Aplicacion)
                         WidgetHabitos.borra(this@Aplicacion)
+                        PINTORES.forEach { it.borra(this@Aplicacion) }
                     }
                 }
                 deVerdad = true
@@ -95,6 +108,9 @@ class Aplicacion : Application() {
         ambito.launch {
             nucleo.avisos.estado.mapNotNull { it.valor }.distinctUntilChanged().collect { notificaciones.ajusta(it) }
         }
+        ambito.launch {
+            nucleo.sinContestar.drop(1).collect { if (it == null) notificaciones.contestaOtraVez() }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ambito.launch {
                 combine(nucleo.vinculo, nucleo.compra.estado) { v, e -> (v != null) to e.valor }.distinctUntilChanged()
@@ -105,6 +121,7 @@ class Aplicacion : Application() {
                 combine(nucleo.vinculo, nucleo.habitos.pantalla.estado) { v, e -> (v != null) to e.valor }.distinctUntilChanged()
                     .drop(1).collect { WidgetHabitos.enUnMomento(this@Aplicacion) }
             }
+            PINTORES.forEach { it.mira(this) }
         }
     }
 

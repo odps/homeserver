@@ -86,6 +86,13 @@ class DossierTest {
         assertEquals(listOf("resume"), f.documentos)
         assertTrue(d.fichas["cmdos"].refresca())
 
+        // Esta vez han fallado las ofertas: se queda con las de antes, y lo dice.
+        assertFalse(d.ve.sinOfertas)
+        s.responde["dossier/home.get"] = { bien(fixture("dossier/home.get-fallan-las-ofertas")) }
+        assertTrue(d.inicio.refresca())
+        assertTrue(d.ve.sinOfertas)
+        assertEquals(listOf(a, b), d.ve.ofertas)
+
         // Un Dossier que aún no da las ofertas no es lo mismo que no tener ninguna.
         s.responde["dossier/home.get"] = { bien(fixture("dossier/home.get-sin-ofertas")) }
         assertTrue(d.inicio.refresca())

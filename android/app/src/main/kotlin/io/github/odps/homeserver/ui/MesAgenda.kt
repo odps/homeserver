@@ -36,7 +36,7 @@ import java.time.YearMonth
 
 /** El mes de un vistazo: un punto en los días con algo, apagado si solo hay rutinas. */
 @Composable
-fun MesDeAgenda(mes: YearMonth, dias: List<AgendaUnDia>, elegido: LocalDate, hoy: LocalDate, elige: (LocalDate) -> Unit, ve: (YearMonth) -> Unit) = Column(Modifier.padding(top = Medida.s2)) {
+fun MesDeAgenda(mes: YearMonth, dias: List<AgendaUnDia>, elegido: LocalDate, hoy: LocalDate, elige: (LocalDate) -> Unit, modifier: Modifier = Modifier, ve: (YearMonth) -> Unit) = Column(modifier.padding(top = Medida.s2)) {
     // Con la letra muy grande no cabe al lado de los botones, y se partiría.
     if (letraGrande) Text(mesAgenda(mes, hoy), Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

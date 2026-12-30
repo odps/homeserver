@@ -32,8 +32,8 @@ class TokensTest {
     @Test
     fun `los colores son los de tokens json`() {
         val web = Regex(""""name": "([a-z0-9-]+)", "light": "(#\w{6})", "dark": "(#\w{6})"""").findAll(tokens).map { it.destructured }
-            // Subir y bajar son de las gráficas, que aquí no hay.
-            .filter { (n) -> !n.startsWith("up") && !n.startsWith("down") }.toList()
+            // Subir y bajar son de las gráficas, que aquí no hay; el azul de la matrícula, de Coche.
+            .filter { (n) -> !n.startsWith("up") && !n.startsWith("down") && n != "matricula" }.toList()
         assertEquals(web.associate { (n, claro) -> n to claro }, campos(Claro))
         assertEquals(web.associate { (n, _, oscuro) -> n to oscuro }, campos(Oscuro))
     }
@@ -41,7 +41,7 @@ class TokensTest {
     @Test
     fun `las letras y las medidas son las de tokens json`() {
         fun valor(nombre: String): Float {
-            val v = Regex(""""name": "$nombre", "value": "(?:clamp\()?([\d.]+)(rem|px)""").find(tokens)!!.destructured
+            val v = Regex(""""name": "$nombre", "value": "(?:clamp\((?:min\()?)?([\d.]+)(rem|px)""").find(tokens)!!.destructured
             return v.component1().toFloat() * if (v.component2() == "rem") 16 else 1
         }
         mapOf(

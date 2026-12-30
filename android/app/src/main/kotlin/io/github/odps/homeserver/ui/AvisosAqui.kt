@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -114,7 +115,7 @@ fun AvisosAqui(web: Web) {
     val ambito = rememberCoroutineScope()
     val estado by push.estado.collectAsStateWithLifecycle(null)
     var ocupado by remember { mutableStateOf(false) }
-    if (estado?.activo != true || !puedeAvisar()) return TarjetaPush(web, Modifier.padding(top = Medida.s4))
+    if (estado?.activo != true || !puedeAvisar()) return TarjetaPush(web, Modifier.padding(top = Medida.s3))
 
     fun haz(hecho: String, que: suspend () -> String?) {
         ocupado = true
@@ -126,8 +127,8 @@ fun AvisosAqui(web: Web) {
             }
         }
     }
-    Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(Medida.s2)) {
-        Text("Avisos en este móvil", style = Estilo.fila.copy(fontWeight = FontWeight.Bold), color = color.ink)
+    Cabecera("Avisos en este móvil")
+    Column(Modifier.padding(vertical = Medida.s2), Arrangement.spacedBy(Medida.s2)) {
         Text("Activados. $DOBLE", style = Estilo.cuerpo, color = color.muted)
         estado?.dice?.let { Nota(it, mal = true) }
         Botones {
@@ -145,7 +146,6 @@ fun AvisosAqui(web: Web) {
             Botones { Boton("Ajustes de Homeserver") { contexto.ajustesDeLaApp() } }
         }
     }
-    Linea()
 }
 
 @Composable
@@ -163,7 +163,7 @@ private fun Tarjeta(titulo: String, modifier: Modifier, dentro: @Composable Colu
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Botones(modifier: Modifier = Modifier, dentro: @Composable () -> Unit) =
-    FlowRow(modifier.padding(top = Medida.s1), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(8.dp)) { dentro() }
+    FlowRow(modifier.padding(top = Medida.s1), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { dentro() }
 
 /** Si Android deja a la app poner notificaciones. Se puede cambiar en Ajustes: se mira al volver. */
 @Composable

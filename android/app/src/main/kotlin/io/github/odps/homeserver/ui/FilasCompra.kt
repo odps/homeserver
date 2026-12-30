@@ -25,10 +25,9 @@ fun finDeLaCompra(n: Int) = when {
     else -> "$n cosas, y no falta ninguna. Lo difícil será colocarlas en casa."
 }
 
-fun cadaCuanto(s: SeAcaba): String {
-    fun dias(n: Int) = if (n == 1) "1 día" else "$n días"
-    return "Cada ${dias(s.cada)} · la última, hace ${dias(s.hace)}"
-}
+fun enDias(n: Int) = if (n == 1) "1 día" else "$n días"
+
+fun cadaCuanto(s: SeAcaba) = "Cada ${enDias(s.cada)} · la última, hace ${enDias(s.hace)}"
 
 /** «Leche, 1 l (de pueblo)»: lo que ya estaba, como está. */
 fun yaEstaba(c: Cosa) = listOfNotNull(c.nombre.mayuscula(), c.cantidad).joinToString(", ") + c.nota?.let { " ($it)" }.orEmpty()

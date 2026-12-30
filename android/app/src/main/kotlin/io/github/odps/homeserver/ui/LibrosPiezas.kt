@@ -20,10 +20,14 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.odps.homeserver.nucleo.Fallo
@@ -81,11 +85,25 @@ class LibrosPortadas(private val libros: Libros) {
 @Composable
 fun PortadaLibro(l: Libro, portadas: LibrosPortadas, modifier: Modifier = Modifier, vez: Any? = null) {
     val dibujo by produceState(portadas.ya(l), l.id, l.portada, vez) { value = portadas.ya(l) ?: portadas.trae(l) }
-    val forma = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp) // el lomo, a la izquierda
+    val forma = RoundedCornerShape(topStart = 3.dp, topEnd = 8.dp, bottomEnd = 2.dp, bottomStart = 2.dp) // el lomo, a la izquierda; abajo, recta: se apoya
     Box(modifier.aspectRatio(2 / 3f).clip(forma).background(aspecto.accentSoft).border(1.dp, color.rule, forma).clearAndSetSemantics {}, Alignment.Center) {
         val d = dibujo
         if (d != null) Image(d, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(l.titulo, Modifier.padding(10.dp), style = Estilo.titular, color = aspecto.accent, maxLines = 6, overflow = TextOverflow.Ellipsis)
+        else Text(l.titulo, Modifier.padding(10.dp), style = Estilo.titular.copy(hyphens = Hyphens.Auto, localeList = ESPANOL), color = aspecto.accent, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * El estante: una raya que cruza la pantalla entera bajo cada portada. La de cada libro llega de lado a lado, y así
+ * no se corta en los huecos ni en una fila a medias; lo que sobra lo recorta quien enseña la lista.
+ */
+@Composable
+fun Modifier.apoyada(): Modifier {
+    val raya = color.rule
+    return drawBehind {
+        val alto = 1.dp.toPx()
+        val largo = 4_000.dp.toPx()
+        drawRect(raya, Offset(-largo, size.height), Size(2 * largo, alto))
     }
 }
 

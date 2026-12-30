@@ -11,7 +11,8 @@
     <string name="habitos_ejemplo_3">🧘 Estirar</string>
 
     <style name="HabitoWidget" parent="CosaWidget">
-        <item name="android:buttonTint">@color/habitos_casilla</item>
+        <item name="android:button">@drawable/habitos_casilla</item>
+        <item name="android:buttonTint">@null</item>
     </style>
 
     <!-- El dibujo y el texto, en línea con los de las casillas. -->

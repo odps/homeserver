@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
@@ -17,6 +16,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import io.github.odps.homeserver.nucleo.Lista
+import io.github.odps.homeserver.nucleo.SIN_UNIR
 import io.github.odps.homeserver.ui.FilaWidget
 import io.github.odps.homeserver.ui.filasWidget
 import io.github.odps.homeserver.ui.porComprar
@@ -124,8 +124,7 @@ class WidgetCompra : AppWidgetProvider() {
 
         private suspend fun pinta(app: Aplicacion) = pon(app, app.nucleo.compra.loGuardado())
 
-        private fun puestos(app: Aplicacion): IntArray =
-            AppWidgetManager.getInstance(app)?.getAppWidgetIds(ComponentName(app, WidgetCompra::class.java)) ?: IntArray(0) // null: sin widgets en este aparato
+        private fun puestos(app: Aplicacion): IntArray = app.widgets(WidgetCompra::class.java)
 
         /** Desde aquí no se espera a nada: lo que se enseña es de quien está unido ahora. */
         private fun pon(app: Aplicacion, v: Lista?) {
@@ -147,15 +146,15 @@ class WidgetCompra : AppWidgetProvider() {
             setTextViewText(
                 R.id.nada,
                 when {
-                    !unido -> "Abre Homeserver y une este móvil a tu servidor."
+                    !unido -> SIN_UNIR
                     v == null -> "Abre la lista una vez, y la tendrás aquí."
                     v.enElCarro > 0 -> "Ya está todo. Toca para terminar la compra."
                     else -> "No falta nada. Toca + para añadir algo."
                 },
             )
-            setOnClickPendingIntent(R.id.titulo, abre(app, VER))
-            setOnClickPendingIntent(R.id.nada, abre(app, VER))
-            setOnClickPendingIntent(R.id.mas, abre(app, ANADIR))
+            setOnClickPendingIntent(R.id.titulo, app.abreDesdeWidget(VER))
+            setOnClickPendingIntent(R.id.nada, app.abreDesdeWidget(VER))
+            setOnClickPendingIntent(R.id.mas, app.abreDesdeWidget(ANADIR))
             // Puede cambiar para que cada fila ponga su id; a quién va, no.
             setPendingIntentTemplate(
                 R.id.lista,
@@ -191,12 +190,5 @@ class WidgetCompra : AppWidgetProvider() {
             f.cantidad?.let { append("  ").append(it, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             f.nota?.let { append("\n").append(it, RelativeSizeSpan(.85f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         }
-
-        private fun abre(app: Context, que: String): PendingIntent = PendingIntent.getActivity(
-            app, 0,
-            Intent(que, null, app, MainActivity::class.java)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
     }
 }

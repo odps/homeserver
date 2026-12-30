@@ -80,7 +80,11 @@ data class LeerBloque(
 
 /** Por dónde se iba. [trozo]: el primero que se veía, y [tapado], lo que ya no se veía de él, en píxeles. [parte]: cuánto del texto se había visto, de 0 a 1. */
 @Serializable
-data class LeerSitio(val trozo: Int, val parte: Float, val tapado: Int = 0)
+data class LeerSitio(val trozo: Int, val parte: Float, val tapado: Int = 0) {
+    /** Cuándo se leyó, en milisegundos; 0, no se apuntó. Fuera de la comparación: el mismo sitio más tarde es el mismo sitio. */
+    var hora: Long = 0
+        internal set
+}
 
 @Serializable
 private class LeerPagina(
@@ -201,7 +205,7 @@ class Leer internal constructor(casa: Homeserver) : AppConCola(casa, "leer", son
         if (casa.vinculo.value == null) return@enLocal
         // Uno que se acaba de quitar aún puede volver.
         val hay = lista.estado.value.valor?.filas.orEmpty().mapTo(HashSet(porMandar.value)) { it.id }
-        val nuevos = (donde.value - id + listOfNotNull(sitio?.let { id to it })).filterKeys { it in hay }
+        val nuevos = (donde.value - id + listOfNotNull(sitio?.copy()?.let { it.hora = casa.reloj.millis(); id to it })).filterKeys { it in hay }
         if (nuevos == donde.value) return@enLocal
         donde.value = nuevos
         siSePuede { casa.almacen.guarda(SITIOS, json.encodeToString(formaSitios, nuevos).toByteArray()) }

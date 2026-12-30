@@ -95,14 +95,14 @@ abstract class CopiaIconos : DefaultTask() {
     fun copia() {
         val destino = salida.get().asFile.resolve("iconos")
         destino.deleteRecursively()
-        // <app>/web/static/icon.svg → iconos/<app>.svg; el del servidor es «hub»
-        dibujos.forEach { it.copyTo(destino.resolve(it.parentFile.parentFile.parentFile.name + ".svg")) }
+        // <app>/web/static/icon.svg → iconos/<app>.svg; el del servidor es «hub», y el de Dossier ya se llama así
+        dibujos.forEach { it.copyTo(destino.resolve(if (it.name == "icon.svg") it.parentFile.parentFile.parentFile.name + ".svg" else it.name)) }
     }
 }
 
 val copiaIconos = tasks.register<CopiaIconos>("copiaIconos") {
     dibujos.from(fileTree(rootDir.resolve("../apps")) { include("*/web/static/icon.svg", "*/web/assets/icon.svg") })
-    dibujos.from(rootDir.resolve("../internal/gateway/hub/web/static/icon.svg"))
+    dibujos.from(rootDir.resolve("../internal/gateway/hub/web/static/icon.svg"), rootDir.resolve("../internal/gateway/hub/web/static/dossier.svg"))
 }
 
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copiaIconos, CopiaIconos::salida) }
@@ -127,6 +127,7 @@ abstract class CopiaLector @Inject constructor(private val ficheros: FileSystemO
 
 val copiaLector = tasks.register<CopiaLector>("copiaLector") {
     lector.from(fileTree(rootDir.resolve("../apps/libros/web/vendor/foliate")) { exclude("pdf.js", "vendor/pdfjs/**", "ui/**") })
+    lector.from(rootDir.resolve("../apps/libros/web/assets/disarm.js"))
 }
 
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copiaLector, CopiaLector::salida) }

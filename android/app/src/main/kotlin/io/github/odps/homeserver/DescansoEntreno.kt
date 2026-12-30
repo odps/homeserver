@@ -18,21 +18,11 @@ import android.os.VibratorManager
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
+import io.github.odps.homeserver.nucleo.EntrenoDescanso
 import io.github.odps.homeserver.ui.AcentoEntreno
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-/** Entre una serie y otra. Acabado se queda, con [fin] ya pasado, hasta que se quita. */
-data class Descanso(
-    /** En milisegundos, por el reloj. */
-    val fin: Long,
-    val segundos: Int,
-    /** Qué viene después. */
-    val sigue: String,
-) {
-    override fun toString() = "Descanso"
-}
 
 private const val CUENTA = "entreno-descanso"
 private const val FIN = "entreno-fin"
@@ -47,7 +37,8 @@ private const val SALTAR = "io.github.odps.homeserver.DESCANSO_SALTAR"
 
 /**
  * El descanso de Entreno: una alarma que suena con la pantalla apagada, y una notificación con la
- * cuenta atrás, que la lleva Android. No se guarda en el disco: si la app muere, está en la notificación.
+ * cuenta atrás, que la lleva Android. Si la app muere, está en la notificación; al actualizarla, Android
+ * la quita, y sale de lo guardado: por eso la despierta MY_PACKAGE_REPLACED.
  */
 class DescansoEntreno : BroadcastReceiver() {
     override fun onReceive(contexto: Context, intent: Intent) {
@@ -57,23 +48,29 @@ class DescansoEntreno : BroadcastReceiver() {
             ACABA -> de(intent.extras)?.let { acaba(app, it) }
             MAS -> alarga(app)
             SALTAR -> quita(app)
+            Intent.ACTION_MY_PACKAGE_REPLACED -> estado(app)
         }
     }
 
     companion object {
-        private val ahora = MutableStateFlow<Descanso?>(null)
+        private val ahora = MutableStateFlow<EntrenoDescanso?>(null)
         private var mirado = false
 
-        fun estado(app: Context): StateFlow<Descanso?> {
+        /** Cuántas pantallas enseñan ahora mismo la cuenta. */
+        var aLaVista = 0
+
+        /** Acabado se queda, con su fin ya pasado, hasta que se quita. */
+        fun estado(app: Context): StateFlow<EntrenoDescanso?> {
             if (!mirado) {
                 mirado = true
                 ahora.value = gestor(app).activeNotifications.find { it.id == ID_CUENTA }?.let { de(it.notification.extras) }
+                if (ahora.value == null) app.nucleo.entreno.run { descansoGuardado()?.let { pon(app, it) } ?: guardaDescanso(null) }
             }
             return ahora.asStateFlow()
         }
 
         fun empieza(app: Context, segundos: Int, sigue: String) =
-            if (segundos <= 0) quita(app) else pon(app, Descanso(System.currentTimeMillis() + segundos * 1000L, segundos, sigue))
+            if (segundos <= 0) quita(app) else pon(app, EntrenoDescanso(System.currentTimeMillis() + segundos * 1000L, segundos, sigue))
 
         fun alarga(app: Context) {
             val d = estado(app).value ?: return
@@ -84,6 +81,7 @@ class DescansoEntreno : BroadcastReceiver() {
         fun quita(app: Context) {
             mirado = true
             ahora.value = null
+            app.nucleo.entreno.guardaDescanso(null)
             app.getSystemService(AlarmManager::class.java).cancel(alarma(app, null))
             gestor(app).run {
                 cancel(ID_CUENTA)
@@ -92,9 +90,10 @@ class DescansoEntreno : BroadcastReceiver() {
         }
 
         @SuppressLint("MissingPermission") // USE_EXACT_ALARM está en el manifiesto, y lint solo conoce la de Android 12
-        private fun pon(app: Context, d: Descanso) {
+        private fun pon(app: Context, d: EntrenoDescanso) {
             mirado = true
             ahora.value = d
+            app.nucleo.entreno.guardaDescanso(d)
             val alarmas = app.getSystemService(AlarmManager::class.java)
             val cuando = alarma(app, d)
             // En Android 12 la exacta pide otro permiso: allí puede llegar unos segundos tarde.
@@ -108,13 +107,16 @@ class DescansoEntreno : BroadcastReceiver() {
             gestor.notify(ID_CUENTA, cuenta(app, d))
         }
 
-        private fun acaba(app: Context, d: Descanso) {
+        private fun acaba(app: Context, d: EntrenoDescanso) {
             // Se ha alargado justo cuando saltaba: vale la otra alarma.
             if ((estado(app).value?.fin ?: d.fin) > d.fin) return
             ahora.value = d
+            app.nucleo.entreno.guardaDescanso(null)
             val gestor = conCanales(app)
-            // Si la persona ha apagado este aviso en Ajustes, tampoco vibra.
-            if (gestor.getNotificationChannel(FIN).importance != NotificationManager.IMPORTANCE_NONE) vibra(app)
+            // La vibración no pasa por la notificación: con este aviso apagado en Ajustes, o todos, también a medio
+            // descanso, no la hay. Sin ninguno permitido, solo si se está mirando la cuenta.
+            val apagado = gestor.getNotificationChannel(FIN).importance == NotificationManager.IMPORTANCE_NONE
+            if (!apagado && (gestor.areNotificationsEnabled() || aLaVista > 0)) vibra(app)
             gestor.cancel(ID_CUENTA)
             gestor.notify(
                 ID_FIN,
@@ -122,7 +124,7 @@ class DescansoEntreno : BroadcastReceiver() {
             )
         }
 
-        private fun cuenta(app: Context, d: Descanso) = base(app, CUENTA, R.string.entreno_descanso, d.sigue) {
+        private fun cuenta(app: Context, d: EntrenoDescanso) = base(app, CUENTA, R.string.entreno_descanso, d.sigue) {
             setUsesChronometer(true).setChronometerCountDown(true).setWhen(d.fin).setShowWhen(true)
         }.setOngoing(true).setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_STOPWATCH).addExtras(d.aBundle())
             .addAction(0, app.getString(R.string.entreno_mas), aqui(app, MAS)).addAction(0, app.getString(R.string.entreno_saltar), aqui(app, SALTAR))
@@ -177,19 +179,19 @@ class DescansoEntreno : BroadcastReceiver() {
             }
         }
 
-        private fun aqui(app: Context, que: String, d: Descanso? = null): PendingIntent = PendingIntent.getBroadcast(
+        private fun aqui(app: Context, que: String, d: EntrenoDescanso? = null): PendingIntent = PendingIntent.getBroadcast(
             app, 0, Intent(que, null, app, DescansoEntreno::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND).apply { d?.let { putExtras(it.aBundle()) } },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        private fun alarma(app: Context, d: Descanso?) = aqui(app, ACABA, d)
+        private fun alarma(app: Context, d: EntrenoDescanso?) = aqui(app, ACABA, d)
 
-        private fun Descanso.aBundle() = Bundle().also {
+        private fun EntrenoDescanso.aBundle() = Bundle().also {
             it.putLong("fin", fin)
             it.putInt("segundos", segundos)
             it.putString("sigue", sigue)
         }
 
-        private fun de(b: Bundle?): Descanso? = b?.getLong("fin")?.takeIf { it > 0 }?.let { Descanso(it, b.getInt("segundos"), b.getString("sigue").orEmpty()) }
+        private fun de(b: Bundle?): EntrenoDescanso? = b?.getLong("fin")?.takeIf { it > 0 }?.let { EntrenoDescanso(it, b.getInt("segundos"), b.getString("sigue").orEmpty()) }
     }
 }

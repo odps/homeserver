@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cómo se ve al elegirlo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:id="@+id/titulo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?android:attr/selectableItemBackground"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/nombre"
+            style="@style/WidgetNombre"
+            android:text="@string/hoy_toca" />
+
+        <TextView
+            android:id="@+id/cuenta"
+            style="@style/WidgetMenor"
+            android:text="@string/agenda_ejemplo_dia" />
+    </LinearLayout>
+
+    <FrameLayout style="@style/WidgetFilete" />
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetCuando"
+            android:text="@string/agenda_ejemplo_hora_2" />
+
+        <TextView
+            style="@style/WidgetTexto.Serif"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:text="@string/agenda_ejemplo_1" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/agenda" />
+    </LinearLayout>
+
+    <FrameLayout style="@style/WidgetFilete" />
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetCuando"
+            android:text="@string/hoy_ejemplo_cuando_2" />
+
+        <TextView
+            style="@style/WidgetTexto.Serif"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:text="@string/hoy_ejemplo_2" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/hoy_ejemplo_app_2" />
+    </LinearLayout>
+
+    <FrameLayout style="@style/WidgetFilete" />
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetCuando"
+            android:text="@string/hoy_ejemplo_cuando_3" />
+
+        <TextView
+            style="@style/WidgetTexto.Serif"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:text="@string/hoy_ejemplo_3" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/habitos" />
+    </LinearLayout>
+</LinearLayout>

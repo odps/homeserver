@@ -16,7 +16,11 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 
 /** Los precios y los plazos son de aquí, esté donde esté el móvil. */
@@ -138,9 +142,17 @@ data class CasaContador(
     @SerialName("unit") val unidad: String,
     @SerialName("last") val ultima: CasaLectura? = null,
     @SerialName("used") val gasto: CasaGasto? = null,
+    /** Las últimas, de la más antigua a la más nueva. null: un servidor anterior, que solo dice [ultima] y sustituye sin preguntar. */
+    @SerialName("readings") val lecturas: List<CasaLectura>? = null,
 ) {
-    /** Lo que marca ha bajado: o está mal, o es otro contador. */
-    fun baja(dia: LocalDate, valor: Double) = ultima != null && dia >= ultima.dia && valor < ultima.valor
+    private val todas get() = lecturas ?: listOfNotNull(ultima)
+
+    /** La que ya hay de ese día: apuntar otra la pierde. */
+    fun deEseDia(dia: LocalDate) = todas.find { it.dia == dia }
+
+    /** La de al lado que no cuadra con [valor]: una de antes que marca más, o una de después que marca menos. O está mal, o es otro contador. */
+    fun noCuadra(dia: LocalDate, valor: Double): CasaLectura? =
+        todas.lastOrNull { it.dia < dia }?.takeIf { it.valor > valor } ?: todas.firstOrNull { it.dia > dia }?.takeIf { it.valor < valor }
 }
 
 @Serializable
@@ -172,13 +184,33 @@ class Casa internal constructor(casa: Homeserver) : AppConCola(casa, "casa", son
     /** false: ya se ha mandado. */
     suspend fun noHecha(id: String): Boolean = deshaz("task.done", id)
 
-    /** Una por contador y día: apuntar otra vez el mismo corrige la de antes. */
-    suspend fun apunta(contador: String, dia: LocalDate, valor: Double) {
+    /**
+     * Una por contador y día: apuntar otra vez el mismo corrige la de antes. [vista]: lo que marcaba la que
+     * se ha dicho que se pierda. Si en el servidor hay otra, no se toca: queda en [rechazadas], con [laQueHay].
+     */
+    suspend fun apunta(contador: String, dia: LocalDate, valor: Double, vista: Double? = null) {
+        // Las que uno mismo tiene por mandar también las ha visto, y alguna puede haber llegado ya.
+        val mias = casa.enLocal { mias().filter { it.op == "casa/reading.set" && it.cosa == contador && it.texto("day") == "$dia" }.flatMap { vistas(it.cuerpo) + it.texto("value")!!.toDouble() } }
+        val lasDice = hoy.estado.value.valor?.contadores?.find { it.id == contador }?.lecturas != null
         escribe("reading.set", contador, junta = "$dia") {
             put("meter", contador)
             put("day", dia.toString())
             put("value", valor)
+            if (lasDice) put("seen", JsonArray((mias + listOfNotNull(vista)).distinct().map(::JsonPrimitive))) // uno anterior no lo admite
         }
+    }
+
+    private fun vistas(cuerpo: JsonObject) = (cuerpo["seen"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.doubleOrNull }
+
+    /** Por qué no se apuntó: la que ya había de ese día. */
+    fun laQueHay(r: Rechazada): CasaLectura? = r.actual?.takeIf { r.op == "reading.set" }?.let {
+        runCatching { json.decodeFromJsonElement(CasaLectura.serializer(), it) }.getOrNull()
+    }
+
+    /** Sí, perder [laQueHay]. */
+    suspend fun sustituye(r: Rechazada) {
+        val hay = laQueHay(r) ?: return
+        reintenta(r.clave) { put("seen", JsonArray((vistas(r.cuerpo) + hay.valor).distinct().map(::JsonPrimitive))) }
     }
 
     /** Si lo rechazado es una lectura, cuál: para volver a abrirla. */
@@ -214,5 +246,8 @@ class Casa internal constructor(casa: Homeserver) : AppConCola(casa, "casa", son
         else -> v
     }
 
-    private fun CasaContador.con(l: CasaLectura) = if (ultima != null && l.dia < ultima.dia) this else copy(ultima = l, gasto = null)
+    private fun CasaContador.con(l: CasaLectura): CasaContador {
+        val con = copy(lecturas = lecturas?.let { ls -> (ls.filter { it.dia != l.dia } + l).sortedBy { it.dia } })
+        return if (ultima != null && l.dia < ultima.dia) con else con.copy(ultima = l, gasto = null)
+    }
 }

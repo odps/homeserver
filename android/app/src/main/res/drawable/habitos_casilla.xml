@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Con el margen que trae la casilla de Android, para que el texto caiga donde el de las filas que suman. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true">
+        <inset
+            android:drawable="@drawable/habitos_hecho"
+            android:insetLeft="4dp"
+            android:insetRight="4dp" />
+    </item>
+    <item>
+        <inset
+            android:drawable="@drawable/habitos_vacio"
+            android:insetLeft="4dp"
+            android:insetRight="4dp" />
+    </item>
+</selector>

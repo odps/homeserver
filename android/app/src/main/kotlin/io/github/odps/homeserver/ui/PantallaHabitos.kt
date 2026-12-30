@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,7 +34,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,8 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -69,10 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -86,9 +83,7 @@ import io.github.odps.homeserver.nucleo.Habitos
 import io.github.odps.homeserver.nucleo.HabitosNo
 import io.github.odps.homeserver.nucleo.HabitosPantalla
 import io.github.odps.homeserver.nucleo.Homeserver
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -150,7 +145,7 @@ fun PantallaHabitos(nucleo: Homeserver, vuelve: () -> Unit) {
                 item {
                     when {
                         anterior -> ServidorAnterior("habitos", web)
-                        e.fallo != null && !e.cargando -> Vacio("Tus hábitos no han llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { habitos.pantalla.refresca() } }
+                        e.fallo != null && !e.cargando -> Vacio("Tus hábitos no han llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { habitos.pantalla.refresca() } }
                         else -> Esperando()
                     }
                 }
@@ -173,8 +168,8 @@ fun PantallaHabitos(nucleo: Homeserver, vuelve: () -> Unit) {
             h == NUEVO -> HojaHabito("Nuevo hábito", null, otros(null), cierra) { d -> manos.haz { nuevo(d) } }
             no != null -> HojaHabito("Cambiar", no.datos, otros(no.id), cierra) { d -> manos.haz { cambia(no.id, rev, d) } }
             visto == null -> LaunchedEffect(Unit) { cierra() } // ya no está
-            h.startsWith("= ") -> HojaCantidadHabito(visto, diaCercano(dia, hoy), dia, cierra, { hoja = visto.id }) { n -> manos.toca { pon(visto.id, dia, n) } }
-            else -> HojaHabito("Cambiar", visto.datos, otros(visto.id), cierra) { d -> if (d != visto.datos) manos.haz { cambia(visto.id, rev, d) } }
+            h.startsWith("= ") -> HojaCantidadHabito(visto, diaCercano(dia, hoy), dia, sobreHabito(visto, hoy), cierra, { hoja = visto.id }) { n -> manos.toca { pon(visto.id, dia, n) } }
+            else -> HojaHabito(visto.nombre, visto.datos, otros(visto.id), cierra, sobreHabito(visto, hoy)) { d -> if (d != visto.datos) manos.haz { cambia(visto.id, rev, d) } }
         }
     }
 }
@@ -193,36 +188,38 @@ private fun hoy(habitos: Habitos): LocalDate {
     }.value
 }
 
-/** Los días de atrás, a mano: cada uno con lo que se hizo dibujado alrededor. */
+/** Los días de atrás, a mano: cada cuadro, lleno hasta donde se hizo. */
 @Composable
 private fun TiraHabitos(dias: List<LocalDate>, hoy: LocalDate, v: HabitosPantalla, pagina: PagerState) {
     val ambito = rememberCoroutineScope()
     val lista = rememberLazyListState(DIAS - 1)
     LaunchedEffect(pagina.targetPage) { lista.animateScrollToItem(maxOf(pagina.targetPage - 3, 0)) }
     LazyRow(
-        Modifier.fillMaxWidth().selectableGroup(), lista, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (letraGrande) 6.dp else 0.dp), // con la letra grande los anillos llenan su sitio y se tocarían
+        Modifier.fillMaxWidth().selectableGroup(), lista, contentPadding = PaddingValues(horizontal = 10.dp, vertical = if (bajo) 0.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (letraGrande) 6.dp else 0.dp), // con la letra grande los cuadros llenan su sitio y se tocarían
     ) {
         itemsIndexed(dias, { _, d -> d.toEpochDay() }) { i, d ->
             val (hechos, total) = v.cuenta(d)
             val esta = i == pagina.targetPage
+            val todo = total > 0 && hechos == total
             val parte by animateFloatAsState(if (total == 0) 0f else hechos.toFloat() / total, corto(260), label = "parte")
-            val (tinta, riel, fondo) = Triple(aspecto.accent, color.rule, if (esta) aspecto.accentSoft else color.paper)
+            val lleno = if (todo) aspecto.accent else aspecto.accent.copy(alpha = .35f)
+            val forma = RoundedCornerShape(6.dp)
             Column(
-                Modifier.widthIn(min = 49.dp).clip(RoundedCornerShape(Medida.r)).selectable(esta, role = Role.Tab) { ambito.launch { pagina.animateScrollToPage(i) } }
+                Modifier.widthIn(min = 49.dp).heightIn(min = Medida.tap).clip(RoundedCornerShape(Medida.r)).background(if (esta) aspecto.accentSoft else color.paper)
+                    .selectable(esta, role = Role.Tab) { ambito.launch { pagina.animateScrollToPage(i) } }
                     .clearAndSetSemantics { contentDescription = "${diaCercano(d, hoy)}, $hechos de $total" }.padding(vertical = 5.dp),
-                Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+                Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
             ) {
-                Text(DiasHabitos[d.dayOfWeek.value - 1], style = Estilo.menor, color = if (d == hoy) aspecto.accent else color.muted)
+                if (!bajo) Text(DiasHabitos[d.dayOfWeek.value - 1], style = Estilo.menor, color = if (d == hoy) aspecto.accent else color.muted)
                 Box(
-                    Modifier.size(38.dp * crece).drawBehind {
-                        val g = 2.5.dp.toPx()
-                        drawCircle(fondo)
-                        drawCircle(riel, size.minDimension / 2 - g / 2, style = Stroke(g))
-                        drawArc(tinta, -90f, 360 * parte, false, Offset(g / 2, g / 2), size.copy(size.width - g, size.height - g), style = Stroke(g))
-                    },
+                    Modifier.size(36.dp * crece).clip(forma).background(color.card)
+                        .drawBehind { drawRect(lleno, Offset(0f, size.height * (1 - parte)), size.copy(height = size.height * parte)) }
+                        .border(if (d == hoy && !todo) 2.dp else 1.dp, if (todo || d == hoy) aspecto.accent else if (total == 0) color.rule else color.field, forma),
                     Alignment.Center,
-                ) { Text("${d.dayOfMonth}", style = Estilo.menor.copy(fontWeight = if (esta) FontWeight.Bold else FontWeight.Medium), color = if (esta) color.ink else color.ink2, maxLines = 1) }
+                ) {
+                    Text("${d.dayOfMonth}", style = Estilo.menor.copy(fontWeight = if (esta) FontWeight.Bold else FontWeight.Medium), color = if (todo) aspecto.accentInk else color.ink, maxLines = 1)
+                }
             }
         }
     }
@@ -235,10 +232,10 @@ private fun UnDia(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, noes: List
     val lista = rememberLazyListState()
     if (seVe) DiceLoNoQuerido(noes.size, lista)
     LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
-        item("dia") { Portada(v, dia, hoy) }
+        item("dia") { Portada(v, dia, hoy, tocan.isEmpty()) }
         items(noes, { "no ${it.clave}" }, { "no" }) { NoHabitos(it, v, hoy, manos, Modifier.seMueve(this)) }
         if (v.habitos.isEmpty()) item("vacia") {
-            Vacio("Aún no tienes hábitos", "Empieza con uno pequeño: beber agua, leer 20 minutos, estirar…", boton = "Crear un hábito") { manos.abre(NUEVO) }
+            Vacio("Empieza con un hábito pequeño", boton = "Crear un hábito") { manos.abre(NUEVO) }
         }
         items(tocan, { it.id }, { "habito" }) { UnHabito(it, dia, hoy, manos, Modifier.seMueve(this)) }
         if (otros.isNotEmpty()) {
@@ -253,8 +250,8 @@ private fun UnDia(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, noes: List
             DiarioHabitos(v.diario(dia), etiquetas, no, manos, Modifier.seMueve(this))
         }
         if (v.habitos.isNotEmpty()) item("pie") {
-            Column(Modifier.padding(top = Medida.s4), Arrangement.spacedBy(Medida.s2)) {
-                Text("Mantén pulsado un hábito para cambiarlo o corregir la cantidad.", style = Estilo.menor, color = color.muted)
+            Column(Modifier.padding(top = aire), Arrangement.spacedBy(Medida.s2)) {
+                Text("Mantén pulsado un hábito para ver su racha, cambiarlo o corregir la cantidad.", style = Estilo.menor, color = color.muted)
                 Boton("Nuevo hábito") { manos.abre(NUEVO) }
             }
         }
@@ -264,60 +261,56 @@ private fun UnDia(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, noes: List
 
 /** Qué día es y cómo va: la cifra que manda. */
 @Composable
-private fun Portada(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate) {
+private fun Portada(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, nada: Boolean) {
     val (hechos, total) = v.cuenta(dia)
-    val hecho = total > 0 && hechos == total
-    Row(Modifier.fillMaxWidth().padding(top = Medida.s3, bottom = Medida.s2), Arrangement.spacedBy(Medida.s3), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Text(diaCercano(dia, hoy), Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
-            if (v.habitos.isNotEmpty()) Text(fraseHabitos(hechos, total, dia == hoy), style = Estilo.cuerpo, color = if (hecho) aspecto.accent else color.ink2)
+    Column(Modifier.fillMaxWidth().padding(top = if (bajo) Medida.s1 else Medida.s3, bottom = Medida.s2)) {
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Titular(diaCercano(dia, hoy), Modifier.padding(end = Medida.s3).semantics { heading() })
+            if (total > 0) Text("$hechos de $total", Modifier.semantics { contentDescription = "$hechos de $total hechos" }, style = estiloTitulo, color = aspecto.accent)
         }
-        if (total > 0) Text(
-            buildAnnotatedString {
-                append("$hechos")
-                withStyle(SpanStyle(color.muted, Estilo.seccion.fontSize)) { append(" de $total") }
-            },
-            style = Estilo.titulo, color = aspecto.accent,
-        )
+        if (nada && v.habitos.isNotEmpty()) Text(if (dia == hoy) "Hoy no toca nada" else "Ese día no tocaba nada", style = Estilo.cuerpo, color = color.ink2)
     }
 }
 
-/** Toda la fila es el botón, y se va llenando. */
+/** Toda la fila es el botón. El cuadro de la derecha dice qué hará el toque, o que está hecho. */
 @Composable
 private fun UnHabito(h: Habito, dia: LocalDate, hoy: LocalDate, manos: ManosHabitos, modifier: Modifier) {
     val hecho = h.hecho(dia)
-    val parte by animateFloatAsState((h.cantidad(dia) / h.meta).toFloat().coerceIn(0f, 1f), corto(260), label = "parte")
-    val borde by animateColorAsState(if (hecho) aspecto.accent.copy(alpha = .45f) else color.rule, corto(), label = "borde")
-    val lleno = aspecto.accentSoft
-    val forma = RoundedCornerShape(Medida.r)
-    Row(
-        modifier.fillMaxWidth().padding(vertical = 4.dp).clip(forma).background(color.card)
-            .drawBehind { drawRect(lleno, size = size.copy(width = size.width * parte)) }.border(1.dp, borde, forma)
-            .combinedClickable(
-                role = if (h.mide) Role.Button else Role.Checkbox,
-                onClickLabel = if (h.mide) "Sumar ${numeroHabitos(h.paso ?: 1.0)}" else if (hecho) "Desmarcar" else "Marcar",
-                onLongClickLabel = if (h.mide) "Corregir la cantidad o cambiarlo" else "Cambiarlo",
-                onLongClick = { manos.abre(if (h.mide) "= ${h.id}" else h.id) },
-            ) { manos.toca { toca(h.id, dia) } }
-            .semantics {
-                stateDescription = if (hecho) "Hecho" else "Sin hacer"
-                if (!h.mide) toggleableState = ToggleableState(hecho)
+    val suma = numeroHabitos(h.paso ?: 1.0)
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth()
+                .combinedClickable(
+                    role = if (h.mide) Role.Button else Role.Checkbox,
+                    onClickLabel = if (h.mide) "Sumar $suma" else if (hecho) "Desmarcar" else "Marcar",
+                    onLongClickLabel = if (h.mide) "Corregir la cantidad o cambiarlo" else "Ver su racha o cambiarlo",
+                    onLongClick = { manos.abre(if (h.mide) "= ${h.id}" else h.id) },
+                ) { manos.toca { toca(h.id, dia) } }
+                .semantics {
+                    stateDescription = if (hecho) "Hecho" else "Sin hacer"
+                    if (!h.mide) toggleableState = ToggleableState(hecho)
+                }
+                .heightIn(min = 72.dp).padding(vertical = 10.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            if (h.emoji != null) EmojiHabitos(dibujoHabito(h), 24.dp * crece, Modifier.widthIn(min = 32.dp * crece))
+            else Box(Modifier.size(32.dp * crece).background(aspecto.accentSoft, RoundedCornerShape(Medida.rS)), Alignment.Center) { EmojiHabitos(dibujoHabito(h), 17.dp * crece) }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                Text(h.nombre, style = Estilo.fila, color = color.ink)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Semana(h, dia, hoy)
+                    val pie = pieHabito(h, dia, hoy)
+                    if (pie.isNotEmpty()) Text(pie, style = Estilo.menor, color = color.ink2)
+                }
             }
-            .heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-    ) {
-        EmojiHabitos(dibujoHabito(h), 24.dp * crece, Modifier.widthIn(min = 30.dp * crece))
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Text(h.nombre, style = Estilo.fila, color = color.ink)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text(pieHabito(h, dia, hoy), style = Estilo.menor, color = color.ink2)
-                Semana(h, dia, hoy)
+            val fondo by animateColorAsState(if (hecho) aspecto.accent else color.card, corto(120), label = "marca")
+            val forma = RoundedCornerShape(Medida.r)
+            Box(Modifier.size(Medida.tap * crece).background(fondo, forma).border(if (hecho) 0.dp else 1.5.dp, if (hecho) aspecto.accent else color.field, forma), Alignment.Center) {
+                if (hecho) Icon(Iconos.hecho, null, Modifier.size(24.dp * crece), aspecto.accentInk)
+                else if (h.mide) Text("+$suma", Modifier.clearAndSetSemantics {}, style = Estilo.boton, color = aspecto.accent, maxLines = 1) // ya lo dice la acción
             }
         }
-        val marca by animateColorAsState(if (hecho) aspecto.accent else color.card, corto(120), label = "marca")
-        Box(Modifier.size(32.dp * crece).background(marca, CircleShape).border(2.dp, if (hecho) aspecto.accent else color.field, CircleShape), Alignment.Center) {
-            if (hecho || h.mide) Icon(if (hecho) Iconos.hecho else Iconos.mas, null, Modifier.size(20.dp * crece), if (hecho) aspecto.accentInk else aspecto.accent)
-        }
+        Linea()
     }
 }
 
@@ -327,34 +320,31 @@ fun EmojiHabitos(texto: String, lado: Dp, modifier: Modifier = Modifier) = Box(m
     Text(texto, style = Estilo.texto.copy(fontSize = with(LocalDensity.current) { lado.toSp() }, lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified), color = aspecto.accent, maxLines = 1)
 }
 
-/** Los siete días de esa semana: llenos, los hechos; con borde, los que tocaban; un punto, los demás. */
+/** Los siete días de esa semana. Lo de uno semanal ya lo dice su pie. */
 @Composable
 private fun Semana(h: Habito, dia: LocalDate, hoy: LocalDate) {
-    val lunes = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val (hecho, borde, nada) = Triple(aspecto.accent, color.field, color.field)
-    Canvas(Modifier.padding(vertical = 5.dp).size(82.dp, 10.dp)) {
-        repeat(7) { i ->
-            val d = lunes.plusDays(i.toLong())
-            val donde = Offset(5.dp.toPx() + i * 12.dp.toPx(), center.y)
-            when {
-                h.hecho(d) -> drawCircle(hecho, 4.5.dp.toPx(), donde)
-                d <= hoy && d >= h.desde && h.seSabe(d) && !h.semanal && h.toca(d) -> drawCircle(borde, 3.8.dp.toPx(), donde, style = Stroke(1.4.dp.toPx()))
-                else -> drawCircle(nada, 1.6.dp.toPx(), donde)
+    val dias = semanaHabito(h, dia, hoy)
+    val (acento, borde) = aspecto.accent to color.field
+    val lado = 12.dp * crece
+    val hueco = 4.dp
+    val cuantos = dias.count { it == CuadroHabito.HECHO }
+    Canvas(
+        Modifier.padding(vertical = 3.dp).size(lado * 7 + hueco * 6, lado)
+            .semantics { if (!h.semanal) contentDescription = if (cuantos == 1) "1 día hecho esa semana" else "$cuantos días hechos esa semana" },
+    ) {
+        val l = lado.toPx()
+        val radio = CornerRadius(3.dp.toPx())
+        fun marco(x: Float, tinta: Color, g: Float) = drawRoundRect(tinta, Offset(x + g / 2, g / 2), Size(l - g, l - g), radio, Stroke(g))
+        dias.forEachIndexed { i, c ->
+            val x = i * (l + hueco.toPx())
+            when (c) {
+                CuadroHabito.HECHO -> drawRoundRect(acento, Offset(x, 0f), Size(l, l), radio)
+                CuadroHabito.A_MEDIAS -> drawRoundRect(acento, Offset(x, 0f), Size(l, l), radio, alpha = .35f)
+                CuadroHabito.PENDIENTE -> marco(x, acento, 2.dp.toPx())
+                CuadroHabito.SIN_HACER -> marco(x, borde, 1.5.dp.toPx())
+                CuadroHabito.NO_TOCA -> drawCircle(borde, 2.dp.toPx(), Offset(x + l / 2, l / 2))
             }
         }
-    }
-}
-
-@Composable
-fun Plegable(texto: String, abierto: Boolean, modifier: Modifier = Modifier, cambia: () -> Unit) {
-    Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClick = cambia).semantics { stateDescription = if (abierto) "Abierto" else "Plegado" }
-            .heightIn(min = Medida.tap).padding(vertical = 8.dp),
-        Arrangement.spacedBy(Medida.s2), Alignment.CenterVertically,
-    ) {
-        Text(texto, Modifier.weight(1f), style = Estilo.cuerpo, color = color.ink2)
-        val giro by animateFloatAsState(if (abierto) 180f else 0f, corto(), label = "giro")
-        Icon(Iconos.abre, null, Modifier.size(20.dp * crece).rotate(giro), color.muted)
     }
 }
 
@@ -369,11 +359,11 @@ private fun NoHabitos(no: HabitosNo, v: HabitosPantalla, hoy: LocalDate, manos: 
             if (ahora == null) return NoQuerida(no.datos.nombre, no.motivo, otraVez, descarta, modifier) { manos.abre("! ${no.clave}") }
             Column(modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
                 Text("«${ahora.nombre}» ha cambiado en otro sitio", style = Estilo.fila, color = color.ink)
-                Text("Allí: ${enUnaLinea(ahora.datos)}", style = Estilo.menor, color = color.ink2)
-                Text("Aquí: ${enUnaLinea(no.datos)}", style = Estilo.menor, color = color.ink2)
+                Text("Ahora: ${enUnaLinea(ahora.datos)}", style = Estilo.menor, color = color.ink2)
+                Text("Lo tuyo: ${enUnaLinea(no.datos)}", style = Estilo.menor, color = color.ink2)
                 Botones {
-                    Boton("Poner lo de aquí") { manos.haz { dejaLoMio(no) } }
-                    Boton("Dejar lo de allí", onClick = descarta)
+                    Boton("Poner lo mío") { manos.haz { dejaLoMio(no) } }
+                    Boton("Dejar lo que hay", onClick = descarta)
                 }
             }
         }
@@ -382,13 +372,11 @@ private fun NoHabitos(no: HabitosNo, v: HabitosPantalla, hoy: LocalDate, manos: 
             NoQuerida("$nombre · ${diaCercano(no.dia, hoy)}", no.motivo, otraVez, descarta, modifier)
         }
         // La nota sigue escrita en su sitio, con la guardada debajo. Repetirla tal cual volvería a juntarlas.
-        is HabitosNo.DelDiario -> if (no.nota != null) Column(modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
+        is HabitosNo.DelDiario -> if (no.nota != null) NoQuerida("Tu nota · ${diaCercano(no.dia, hoy)}", no.motivo, modifier) {
             val hay = v.diario(no.dia).nota.orEmpty()
-            Text("Tu nota · ${diaCercano(no.dia, hoy)}", style = Estilo.fila, color = color.ink)
-            Text(no.motivo, style = Estilo.menor, color = color.danger)
             Botones {
-                Boton(if (hay.isEmpty()) "Otra vez" else "Poner la de aquí") { manos.haz { dejaMiNota(no, hay) } }
-                Boton(if (hay.isEmpty()) "Descartar" else "Dejar la guardada", onClick = descarta)
+                Boton(if (hay.isEmpty()) "Otra vez" else "Poner la mía") { manos.haz { dejaMiNota(no, hay) } }
+                Boton(if (hay.isEmpty()) "Descartar" else "Dejar la que hay", onClick = descarta)
             }
         } else NoQuerida("El diario · ${diaCercano(no.dia, hoy)}", no.motivo, otraVez, descarta, modifier)
     }

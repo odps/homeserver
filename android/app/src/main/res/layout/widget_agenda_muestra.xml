@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cómo se ve al elegirlo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:id="@+id/titulo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?android:attr/selectableItemBackground"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/nombre"
+            style="@style/WidgetNombre"
+            android:text="@string/agenda" />
+
+        <TextView
+            android:id="@+id/cuenta"
+            style="@style/WidgetMenor"
+            android:text="@string/agenda_ejemplo_dia" />
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetHora"
+            android:text="@string/agenda_ejemplo_hora_1" />
+
+        <FrameLayout style="@style/WidgetCarril" />
+
+        <TextView
+            style="@style/WidgetTexto"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:text="@string/agenda_ejemplo_1" />
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetHora"
+            android:text="@string/agenda_ejemplo_hora_2" />
+
+        <FrameLayout style="@style/WidgetCarril" />
+
+        <TextView
+            style="@style/WidgetTexto"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:text="@string/agenda_ejemplo_2" />
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/WidgetHora"
+            android:text="@string/agenda_ejemplo_hora_3" />
+
+        <FrameLayout style="@style/WidgetCarril" />
+
+        <TextView
+            style="@style/WidgetTexto"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:text="@string/agenda_ejemplo_3" />
+    </LinearLayout>
+</LinearLayout>

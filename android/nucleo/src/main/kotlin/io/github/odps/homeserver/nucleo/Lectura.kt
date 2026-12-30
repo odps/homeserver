@@ -95,7 +95,7 @@ class Lectura<T : Any> internal constructor(
             } ?: throw desvinculado()
             val pregunta = SiHaCambiado(etag)
             val nuevo = try {
-                withContext(pregunta) { baja() }
+                withContext(pregunta + casa.paciencia()) { baja() }
             } catch (a: Averia) {
                 if (a.estado == 304) null else throw a
             }
@@ -122,7 +122,7 @@ class Lectura<T : Any> internal constructor(
             casa.enLocal {
                 if (a.fallo == Fallo.NoEsta) vacia()
                 if (sinPermiso(a)) app.yaNoLaTiene()
-                visto.value = visto.value.copy(fallo = a.fallo)
+                visto.value = visto.value.copy(fallo = casa.porDecir(a, visto.value.de))
             }
             if (sinPermiso(a)) casa.ficheros.quita { it.startsWith("${app.nombre}/") }
         } finally {

@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -97,6 +98,8 @@ import io.github.odps.homeserver.nucleo.agendaMes
 import io.github.odps.homeserver.nucleo.agendaSuceso
 import io.github.odps.homeserver.nucleo.agendaTarea
 import io.github.odps.homeserver.nucleo.enTexto
+import io.github.odps.homeserver.nucleo.escrito
+import io.github.odps.homeserver.nucleo.esProvisional
 import io.github.odps.homeserver.nucleo.vencida
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -106,6 +109,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val LINEAS_MANDA = 3 // las del título de lo que viene: más taparían el día
 private const val SE_QUEDA = 4_000L // la hecha, bajo el dedo, antes de irse
 
 private enum class Pestana(val nombre: String) { HOY("Hoy"), TAREAS("Tareas"), MES("Mes") }
@@ -142,26 +146,35 @@ class ManosAgenda(
         toque.performHapticFeedback(HapticFeedbackType.ContextClick)
         if (t.hecha) return haz { agenda.reabre(t) }
         haz { agenda.hecha(t) }
-        voz.di("Hecha: ${corto(t)}", "Deshacer", { haz { agenda.reabre(t) } })
+        voz.di("Hecha: ${corto(t.titulo)}", "Deshacer", { haz { agenda.reabre(t) } })
     }
 
     fun mueve(t: AgendaTarea, dia: LocalDate, hora: LocalTime?, hoy: LocalDate) {
         haz { agenda.mueve(t, dia, hora) }
-        voz.di("${pasaAAgenda(dia, hoy)}: ${corto(t)}", "Deshacer", { haz { agenda.comoEstaba(t) } })
+        voz.di("${pasaAAgenda(dia, hoy)}: ${corto(t.titulo)}", "Deshacer", { haz { agenda.comoEstaba(t) } })
     }
 
     fun quita(t: AgendaTarea) {
         haz { agenda.quita(t) }
-        voz.di("Quitada: ${corto(t)}", "Deshacer", { haz { agenda.devuelve(t) } })
+        voz.di("Borrada: ${corto(t.titulo)}", "Deshacer", { haz { agenda.devuelve(t) } })
     }
 
-    fun retira(s: AgendaSuceso) = haz { if (!agenda.retiraEvento(s.id)) voz.di("Ya ha llegado a tu servidor. Quítalo en la web.") }
+    fun cambiaEvento(s: AgendaSuceso, x: AgendaEscrito, hoy: LocalDate) {
+        haz { agenda.cambiaEvento(s, x) }
+        // Si se ha ido de donde se miraba.
+        x.dia?.takeIf { "$it" != s.dia }?.let { voz.di("${pasaAAgenda(it, hoy)}: ${corto(x.titulo)}") }
+    }
+
+    fun quitaEvento(s: AgendaSuceso) {
+        haz { agenda.quitaEvento(s) }
+        voz.di("Borrado: ${corto(s.titulo)}", "Deshacer", { haz { agenda.devuelveEvento(s) } })
+    }
 
     fun reintenta(no: AgendaNo) = haz { agenda.reintenta(no.clave) }
     fun laMia(no: AgendaNo) = haz { agenda.laMia(no) }
     fun descarta(no: AgendaNo) = haz { agenda.descarta(no.clave) }
 
-    private fun corto(t: AgendaTarea) = if (t.titulo.length > 40) t.titulo.take(39).trimEnd() + "…" else t.titulo
+    private fun corto(titulo: String) = if (titulo.length > 40) titulo.take(39).trimEnd() + "…" else titulo
 }
 
 @Composable
@@ -190,6 +203,7 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     // Lo que hay abierto en una hoja, entero (ver enTexto). Lo rechazado, por su clave.
     var cambiando by rememberSaveable { mutableStateOf<String?>(null) }
     var viendo by rememberSaveable { mutableStateOf<String?>(null) }
+    var cambiandoEvento by rememberSaveable { mutableStateOf<String?>(null) }
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
     var nuevo by rememberSaveable { mutableStateOf<Pair<LocalDate, LocalTime?>?>(null) } // un evento, y para cuándo
     val manos = remember(agenda, toque, voz, web) {
@@ -211,70 +225,83 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     BackHandler(pestana != Pestana.HOY) { ve(Pestana.HOY) }
     DiceLoNoQuerido(noes.size, lista)
 
+    var apuntando by remember { mutableStateOf(false) }
+    val deSerie = when (pestana) { Pestana.HOY -> hoy; Pestana.TAREAS -> null; Pestana.MES -> elegido }
+    // Aquí, y no en la caja, que al girar cambia de sitio.
+    var cuando by rememberSaveable(deSerie) { mutableStateOf<Pair<LocalDate?, LocalTime?>>(deSerie to null) }
+    val apunta = @Composable { m: Modifier ->
+        DondeSeApunta(texto, hoy, deSerie, cuando, { d, h -> cuando = d to h }, { apuntando = it }, m, anade = { x, seVe -> manos.apunta(x, hoy, seVe) }, evento = { d, h -> nuevo = d to h })
+    }
+    val conApuntar = bajo // tumbado no hay alto para tenerlo siempre delante
     val anterior = e.fallo == Fallo.ServidorAnterior && e.de == null
+    val conEvento = deSerie != null && !anterior
+    val conMas = conEvento && (bajo || letraGrande)
     // Las que esperan al «Deshacer» no están pendientes de nada.
     val esperan = agenda.porMandar.collectAsStateWithLifecycle().value - agenda.enMargen.collectAsStateWithLifecycle().value
     Column(Modifier.fillMaxSize().imePadding()) {
         AltoApp("Agenda", comoVa(esperan.size, e.copy(fallo = null)).orEmpty(), vuelve, enLaWeb = "Correo, contactos, rutinas y ajustes") { web.abre(app = "agenda") }
         if (!anterior) {
             Pestanas(pestana, tareas.count { !it.hecha }, ::ve)
-            DondeSeApunta(
-                texto, hoy, when (pestana) { Pestana.HOY -> hoy; Pestana.TAREAS -> null; Pestana.MES -> elegido },
-                anade = { x, seVe -> manos.apunta(x, hoy, seVe) }, evento = { d, h -> nuevo = d to h },
-            )
+            if (!conApuntar) apunta(Modifier.padding(horizontal = Medida.s3))
         }
         Linea()
-        Tirable({
-            agenda.hoy.refresca()
-            if (pestana == Pestana.MES) agenda.meses["$mes"].refresca()
-        }, Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
-                item("alto") { Spacer(Modifier.height(1.dp)) }
-                // Cada mes es de cuando se pidió.
-                val vista = meses?.takeIf { it.de != null } ?: e
-                if (vista.fallo != null && e.de != null) item("vieja") { NotaVieja(vista, reloj, Modifier.padding(top = Medida.s3)) }
-                items(noes, { "no ${it.clave}" }, { "no" }) { NoAgenda(it, hoy, manos, Modifier.seMueve(this)) }
-                if (e.de == null) {
-                    // Aún no ha llegado nada, pero lo apuntado se ve.
-                    sinTitulo(tareas, "Por mandar", hoy, manos)
-                    v?.dias.orEmpty().forEach { d ->
-                        val dia = LocalDate.parse(d.dia)
-                        item("dia ${d.dia}", "dia") { CabeceraDia(dia, hoy, Modifier) }
-                        delDia(agendaDe(dia, d, emptyList()), ahora, manos)
-                    }
-                    when {
-                        anterior -> item("anterior") { ServidorAnterior("agenda", web) }
-                        e.fallo != null && !e.cargando -> item("mal") {
-                            Vacio("La agenda no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { manos.haz { agenda.hoy.refresca() } }
+        Box(Modifier.weight(1f)) {
+            Tirable({
+                agenda.hoy.refresca()
+                if (pestana == Pestana.MES) agenda.meses["$mes"].refresca()
+            }) {
+                // Tumbado casi todo queda a la altura del «+»: va a su lado, y no encima.
+                LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3 + if (conMas && bajo) AL_LADO_DEL_MAS else 0.dp)) {
+                    item("alto") { if (conApuntar && !anterior) apunta(Modifier) else Spacer(Modifier.height(1.dp)) }
+                    // Cada mes es de cuando se pidió.
+                    val vista = meses?.takeIf { it.de != null } ?: e
+                    if (vista.fallo != null && e.de != null) item("vieja") { NotaVieja(vista, reloj, Modifier.padding(top = Medida.s3)) }
+                    items(noes, { "no ${it.clave}" }, { "no" }) { NoAgenda(it, hoy, manos, Modifier.seMueve(this)) }
+                    if (e.de == null) {
+                        // Aún no ha llegado nada, pero lo apuntado se ve.
+                        sinTitulo(tareas, "Por mandar", hoy, manos)
+                        v?.dias.orEmpty().forEach { d ->
+                            val dia = LocalDate.parse(d.dia)
+                            item("dia ${d.dia}", "dia") { CabeceraDia(dia, hoy, Modifier) }
+                            delDia(agendaDe(dia, d, emptyList()), ahora, manos)
                         }
-                        else -> item("espera") { Esperando() }
-                    }
-                } else when (pestana) {
-                    Pestana.HOY -> hoy(v!!, tareas, ahora, manos)
-                    Pestana.TAREAS -> tareas(tareas, v!!.mas, ahora, manos)
-                    Pestana.MES -> {
-                        val dias = agendaMes(mes, meses?.valor, v, tareas)
-                        item("mes") {
-                            MesDeAgenda(mes, dias, elegido, hoy, { elegido = it }) {
-                                mes = it
-                                elegido = if (it == YearMonth.from(hoy)) hoy else it.atDay(1)
+                        when {
+                            anterior -> item("anterior") { ServidorAnterior("agenda", web) }
+                            e.fallo != null && !e.cargando -> item("mal") {
+                                Vacio("La agenda no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { manos.haz { agenda.hoy.refresca() } }
+                            }
+                            else -> item("espera") { Esperando() }
+                        }
+                    } else when (pestana) {
+                        Pestana.HOY -> hoy(v!!, tareas, ahora, manos)
+                        Pestana.TAREAS -> tareas(tareas, v!!.mas, ahora, manos)
+                        Pestana.MES -> {
+                            val dias = agendaMes(mes, meses?.valor, v, tareas)
+                            item("mes") {
+                                MesDeAgenda(mes, dias, elegido, hoy, { elegido = it }) {
+                                    mes = it
+                                    elegido = if (it == YearMonth.from(hoy)) hoy else it.atDay(1)
+                                }
+                            }
+                            if (meses?.fallo != null && meses.de == null && !meses.cargando) item("sin mes") {
+                                Nota("${meses.fallo!!.texto.substringBefore(". ").trimEnd('.')}. De este mes solo se ve lo que ya estaba en el móvil.", Modifier.padding(top = Medida.s3))
+                            }
+                            val d = dias.find { it.dia == elegido }
+                            if (d != null) {
+                                item("dia") { CabeceraDia(d.dia, hoy, Modifier) }
+                                val sinSaber = meses?.de == null && v!!.dias.none { it.dia == "$elegido" }
+                                if (d.vacio && !(sinSaber && meses?.fallo != null)) item("nada") { Text(if (sinSaber) "Cargando…" else "Nada apuntado.", Modifier.padding(vertical = Medida.s3), style = Estilo.texto, color = color.muted) }
+                                delDia(d, ahora, manos)
                             }
                         }
-                        if (meses?.fallo != null && meses.de == null && !meses.cargando) item("sin mes") {
-                            Nota("${meses.fallo!!.texto.substringBefore(". ").trimEnd('.')}. De este mes solo se ve lo que ya estaba en el móvil.", Modifier.padding(top = Medida.s3))
-                        }
-                        val d = dias.find { it.dia == elegido }
-                        if (d != null) {
-                            item("dia") { CabeceraDia(d.dia, hoy, Modifier) }
-                            val sinSaber = meses?.de == null && v!!.dias.none { it.dia == "$elegido" }
-                            if (d.vacio && !(sinSaber && meses?.fallo != null)) item("nada") { Text(if (sinSaber) "Cargando…" else "Nada apuntado.", Modifier.padding(vertical = Medida.s3), style = Estilo.texto, color = color.muted) }
-                            delDia(d, ahora, manos)
-                        }
                     }
+                    item("pie") { Spacer(Modifier.height(if (conMas) DEBAJO_DEL_MAS else Medida.s4)) }
                 }
-                item("pie") { Spacer(Modifier.height(Medida.s4)) }
             }
+            if (conMas && !apuntando) Flotante("Apuntar evento", Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { nuevo = deSerie to null }
         }
+        // Encima de la lista tapaba el «⋯» de la última fila.
+        if (conEvento && !conMas && !apuntando) BotonAlPie("Apuntar evento") { nuevo = deSerie to null }
     }
 
     cambiando?.let { texto ->
@@ -290,15 +317,26 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     viendo?.let { texto ->
         key(texto) {
             val s = remember { agendaSuceso(texto) }
-            FichaAgenda(s, web, { viendo = null }) { manos.retira(s) }
+            FichaAgenda(s, web, { viendo = null }, { cambiandoEvento = texto }) { manos.quitaEvento(s) }
+        }
+    }
+    cambiandoEvento?.let { texto ->
+        key(texto) {
+            val s = remember { agendaSuceso(texto) }
+            val x = remember { s.escrito().let { if (s.cortadas) it.copy(notas = null) else it } }
+            HojaEventoAgenda(
+                "Cambiar", x, hoy, { cambiandoEvento = null }, { y -> if (y.copy(notas = y.notas?.ifEmpty { null }) != x) manos.cambiaEvento(s, y, hoy) },
+                // Uno que no ha salido puede ir a un servidor que no sepa lo demás.
+                entero = !esProvisional(s.id), s.notas.takeIf { s.cortadas }, sigueEnLaWeb = { web.abre(ruta = s.ruta) },
+            )
         }
     }
     nuevo?.let { (dia, hora) ->
         val escrito = remember { "${texto.text}" }
-        HojaEventoAgenda("Evento nuevo", AgendaEscrito(escrito, dia, hora), hoy, { nuevo = null }) { x ->
+        HojaEventoAgenda("Evento nuevo", AgendaEscrito(escrito, dia, hora), hoy, { nuevo = null }, { x ->
             texto.clearText()
             manos.creaEvento(x, hoy)
-        }
+        })
     }
     // Si Android cerró la app, hasta leer lo guardado no se sabe cuál es: cerrarla ahora perdería lo escrito.
     corrigiendo?.takeIf { v != null || !e.cargando }?.let { clave ->
@@ -307,7 +345,8 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
             val cierra = { corrigiendo = null }
             when {
                 no == null -> LaunchedEffect(Unit) { cierra() }
-                no.op == "event.create" -> HojaEventoAgenda("Corregir", no.escrito, hoy, cierra) { x -> manos.haz { agenda.corrige(no, x) } }
+                no.op == "event.create" -> HojaEventoAgenda("Corregir", no.escrito, hoy, cierra, { x -> manos.haz { agenda.corrige(no, x) } })
+                no.esEvento -> HojaEventoAgenda("Crearlo otra vez", no.escrito, hoy, cierra, { x -> manos.haz { agenda.recrea(no, x) } }, entero = true)
                 no.clase == AgendaNo.Clase.BORRADA -> HojaTareaAgenda("Crearla otra vez", no.escrito, hoy, cierra, { x -> manos.haz { agenda.recrea(no, x) } })
                 else -> HojaTareaAgenda("Corregir", no.escrito, hoy, cierra, { x -> manos.haz { agenda.corrige(no, x) } })
             }
@@ -331,54 +370,40 @@ private fun seVan(v: AgendaHoy?): Set<String> {
 
 @Composable
 private fun Pestanas(esta: Pestana, pendientes: Int, ve: (Pestana) -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).selectableGroup()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) {
         Pestana.entries.forEach { p ->
-            val si = p == esta
-            val tinta by animateColorAsState(if (si) aspecto.accent else color.muted, corto(), label = "tinta")
             val cuantas = pendientes.takeIf { p == Pestana.TAREAS && it > 0 }
-            Column(
-                Modifier.weight(if (cuantas != null && letraGrande) 1.6f else 1f).clip(RoundedCornerShape(Medida.rS)).selectable(si, role = Role.Tab) { ve(p) }.heightIn(min = Medida.tap),
-                Arrangement.Center, Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    listOfNotNull(p.nombre, cuantas).joinToString(" "), Modifier.semantics { if (cuantas != null) contentDescription = "${p.nombre}, $cuantas pendientes" },
-                    style = Estilo.boton, color = tinta, maxLines = 1,
-                )
-                Box(Modifier.padding(top = 5.dp).size(28.dp, 3.dp).background(if (si) aspecto.accent else color.paper, CircleShape))
-            }
+            Solapa(listOfNotNull(p.nombre, cuantas).joinToString(" "), p == esta, cuantas?.let { "${p.nombre}, $it pendientes" }) { ve(p) }
         }
     }
 
 /** Una línea y listo. El día sale de la pestaña en la que se está, y se cambia ahí mismo. */
 @Composable
-private fun DondeSeApunta(texto: TextFieldState, hoy: LocalDate, deSerie: LocalDate?, anade: (AgendaEscrito, Boolean) -> Unit, evento: (LocalDate, LocalTime?) -> Unit) {
+private fun DondeSeApunta(
+    texto: TextFieldState, hoy: LocalDate, deSerie: LocalDate?, cuando: Pair<LocalDate?, LocalTime?>, elige: (LocalDate?, LocalTime?) -> Unit,
+    apuntando: (Boolean) -> Unit, modifier: Modifier,
+    anade: (AgendaEscrito, Boolean) -> Unit, evento: (LocalDate, LocalTime?) -> Unit,
+) {
     val foco = remember { FocusRequester() }
     var dentro by remember { mutableStateOf(false) }
-    var dia by rememberSaveable(deSerie) { mutableStateOf(deSerie) }
-    var hora by rememberSaveable(deSerie) { mutableStateOf<LocalTime?>(null) }
+    val (dia, hora) = cuando
     fun va() {
         if (texto.text.isBlank()) return
         anade(AgendaEscrito("${texto.text}".trim().lines().joinToString(" "), dia, hora), dia == deSerie)
         texto.clearText()
-        dia = deSerie
-        hora = null
+        elige(deSerie, null)
     }
-    Column(Modifier.padding(vertical = Medida.s1).onFocusChanged { dentro = it.hasFocus }) {
-        Row(Modifier.padding(horizontal = 10.dp), Arrangement.spacedBy(Medida.s1), Alignment.Bottom) {
-            Caja(texto, foco, "Apunta una tarea", Modifier.weight(1f), nombre = "Tarea nueva", alIntro = { va() })
-            Redondo(Iconos.mas, "Añadir la tarea", ocupado = texto.text.isBlank(), onClick = { va() })
-        }
-        AnimatedVisibility(dentro || texto.text.isNotEmpty(), enter = expandVertically(corto()), exit = shrinkVertically(corto(120))) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp, if (letraGrande) 6.dp else 0.dp, 10.dp), Arrangement.spacedBy(7.dp)) {
-                EligeCuandoAgenda(dia, hora, hoy) { d, h ->
-                    dia = d
-                    hora = h
-                }
+    val seVe = dentro || texto.text.isNotEmpty()
+    LaunchedEffect(seVe) { apuntando(seVe) }
+    Column(modifier.padding(vertical = Medida.s1).onFocusChanged { dentro = it.hasFocus }) {
+        CajaConMas(texto, foco, "Apunta una tarea", "Añadir la tarea", nombre = "Tarea nueva") { va() }
+        AnimatedVisibility(seVe, enter = expandVertically(corto()), exit = shrinkVertically(corto(120))) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = if (letraGrande) 6.dp else 0.dp), Arrangement.spacedBy(7.dp)) {
+                EligeCuandoAgenda(dia, hora, hoy, elige = elige)
                 Pildora("Es un evento…", null) {
                     evento(dia ?: hoy, hora)
                     // Ya son del evento: que no se queden para la próxima tarea.
-                    dia = deSerie
-                    hora = null
+                    elige(deSerie, null)
                 }
             }
         }
@@ -393,13 +418,12 @@ private fun LazyListScope.hoy(v: AgendaHoy, tareas: List<AgendaTarea>, ahora: Lo
     val dias = agendaDias(v, hoy, resto)
     item("viene") { LoQueViene(dias, v.dias.any { it.dia == "$hoy" }, ahora, manos) }
     if (vencidas.isNotEmpty()) {
-        item("vencidas") { Cabecera("Se ha pasado", Modifier.seMueve(this), vencidas.count { !it.hecha }, "pendientes") }
-        items(vencidas, { "v ${it.id}" }, { "tarea" }) { FilaTareaAgenda(it, eraParaAgenda(it, hoy), hoy, manos, Modifier.seMueve(this)) }
+        item("vencidas") { Vencidas(vencidas, Modifier.seMueve(this)) }
+        items(vencidas, { "v ${it.id}" }, { "tarea" }) { FilaTareaAgenda(it, null, hoy, manos, Modifier.seMueve(this), EnColumna(vencioAgenda(it, hoy), dicha = eraParaAgenda(it, hoy), mal = !it.hecha)) }
     }
-    if (!dias[0].vacio) {
-        item("hoy") { Cabecera("Hoy", Modifier.seMueve(this)) }
-        delDia(dias[0], ahora, manos)
-    }
+    // Con su propio encabezado: debajo de «2 vencidas» parecían vencidas todas.
+    if (!dias[0].vacio) item("hoy") { Cabecera("Hoy", Modifier.seMueve(this)) }
+    delDia(dias[0], ahora, manos)
     if (v.envios.isNotEmpty()) {
         item("envios") { Cabecera("En camino", Modifier.seMueve(this)) }
         items(v.envios.size, { "envio $it" }, { "envio" }) { FilaEnvio(v.envios[it], hoy, manos.web) }
@@ -424,6 +448,10 @@ private fun LazyListScope.hoy(v: AgendaHoy, tareas: List<AgendaTarea>, ahora: Lo
     }
 }
 
+@Composable
+private fun Vencidas(cuales: List<AgendaTarea>, modifier: Modifier) =
+    Cabecera(vencidasAgenda(cuales.count { !it.hecha }), modifier, tinta = color.danger)
+
 /** Lo que manda en la pantalla: qué es lo siguiente, y cuánto falta. [llegaAHoy]: lo guardado no es tan viejo que no se sepa. */
 @Composable
 private fun LoQueViene(dias: List<AgendaUnDia>, llegaAHoy: Boolean, ahora: LocalDateTime, manos: ManosAgenda) {
@@ -438,24 +466,24 @@ private fun LoQueViene(dias: List<AgendaUnDia>, llegaAHoy: Boolean, ahora: Local
             .padding(top = Medida.s3, bottom = Medida.s1).semantics(mergeDescendants = true) { heading() },
         Arrangement.spacedBy(Medida.s1),
     ) {
-        Etiqueta(diaLargo(hoy), tinta = aspecto.accent)
+        Text(diaLargo(hoy), style = Estilo.cuerpo, color = color.ink2)
         val luego = if (viene != null) "${viene.titulo}, ${vieneAgenda(viene, x.dia!!, ahora).replaceFirstChar { it.lowercase() }}" else null
         when {
             pasa != null -> {
-                Text(pasa.titulo, style = Estilo.titulo, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(pasaAgenda(pasa, hoy), pasa.lugar).joinToString(" · "), style = Estilo.texto, color = color.ink2)
+                Manda(pasa.titulo, lineas = LINEAS_MANDA)
+                Text(puntosPegados(listOfNotNull(pasaAgenda(pasa, hoy), pasa.lugar).joinToString(" · ")), style = Estilo.texto, color = color.ink2)
                 if (luego != null) Text("Después: $luego", style = Estilo.cuerpo, color = color.muted)
             }
             viene != null && esHoy -> {
-                Text(viene.titulo, style = Estilo.titulo, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(vieneAgenda(viene, hoy, ahora), suceso?.lugar).joinToString(" · "), style = Estilo.texto, color = color.ink2)
+                Manda(viene.titulo, lineas = LINEAS_MANDA)
+                Text(puntosPegados(listOfNotNull(vieneAgenda(viene, hoy, ahora), suceso?.lugar).joinToString(" · ")), style = Estilo.texto, color = color.ink2)
             }
             !llegaAHoy -> {
-                Text("Lo de hoy aún no ha llegado", style = Estilo.titulo, color = color.ink)
+                Manda("Lo de hoy aún no ha llegado")
                 Text("Lo guardado en el móvil es de antes. Las tareas sí están.", style = Estilo.texto, color = color.ink2)
             }
             else -> {
-                Text(if (dias[0].filas.any { it.hora != null }) "Hoy no queda nada con hora" else "Hoy, sin horarios", style = Estilo.titulo, color = color.ink)
+                Manda(if (dias[0].filas.any { it.hora != null }) "Hoy no queda nada con hora" else "Hoy, sin horarios")
                 Text(luego?.let { "Lo próximo: $it" } ?: "Y nada con hora en los próximos días.", style = Estilo.texto, color = color.ink2)
             }
         }
@@ -488,7 +516,7 @@ private fun LazyListScope.delDia(d: AgendaUnDia, ahora: LocalDateTime, manos: Ma
     fun filas(cuales: List<AgendaFila>) = items(cuales, { it.clave }, { if (it is AgendaFila.Tarea) "tarea" else "suceso" }) { f ->
         when (f) {
             is AgendaFila.Suceso -> FilaSuceso(f, ahora, manos, Modifier.seMueve(this))
-            is AgendaFila.Tarea -> FilaTareaAgenda(f.tarea, null, ahora.toLocalDate(), manos, Modifier.seMueve(this), conHora = true)
+            is AgendaFila.Tarea -> FilaTareaAgenda(f.tarea, null, ahora.toLocalDate(), manos, Modifier.seMueve(this), EnColumna(f.hora?.let(::horaAgenda).orEmpty()))
         }
     }
     if (!raya) return filas(d.filas)
@@ -507,19 +535,24 @@ private fun Raya(ahora: LocalDateTime) {
 }
 
 /** La columna de las horas: caben cinco cifras, con la letra que sea. */
-private val anchoHora @Composable get() = with(LocalDensity.current) { 42.sp.toDp() }
+private val anchoHora @Composable get() = with(LocalDensity.current) { max(56.dp, 42.sp.toDp()) }
+
+/** Lo que va en la columna: cuándo empieza y, debajo, cuándo acaba. [dicha]: para TalkBack, si así no se entiende. */
+private class EnColumna(val hora: String, val hasta: String? = null, val dicha: String? = null, val mal: Boolean = false)
 
 /** Una línea del día: su hora a la izquierda o, con la letra muy grande, encima. */
 @Composable
-private fun EnSuHora(hora: String?, apagada: Boolean, dentro: @Composable () -> Unit) {
-    val texto = @Composable { m: Modifier ->
-        Text(hora?.let(::horaAgenda).orEmpty(), m, style = Estilo.cifra, color = if (apagada) color.muted else color.ink2)
-    }
+private fun EnSuHora(x: EnColumna, apagada: Boolean, dentro: @Composable () -> Unit) {
+    val tinta = if (x.mal) color.danger else if (apagada) color.muted else color.ink2
+    val dicha = Modifier.semantics { (x.dicha ?: x.hasta?.let { "De ${x.hora} a $it" })?.let { contentDescription = it } }
     if (letraGrande) Column {
-        if (hora != null) texto(Modifier.padding(top = 8.dp))
+        if (x.hora.isNotEmpty()) Text(listOfNotNull(x.hora, x.hasta).joinToString("–"), dicha.padding(top = 8.dp), style = Estilo.cifra, color = tinta)
         dentro()
     } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        texto(Modifier.width(anchoHora))
+        Column(if (x.hora.isEmpty()) Modifier.width(anchoHora) else Modifier.width(anchoHora).clearAndSetSemantics { contentDescription = x.dicha ?: x.hasta?.let { "De ${x.hora} a $it" } ?: x.hora }) {
+            Text(x.hora, style = Estilo.cifra, color = tinta)
+            if (x.hasta != null) Text(x.hasta, style = Estilo.cifra, color = color.muted)
+        }
         Box(Modifier.weight(1f)) { dentro() }
     }
 }
@@ -529,12 +562,13 @@ private fun FilaSuceso(f: AgendaFila.Suceso, ahora: LocalDateTime, manos: ManosA
     val s = f.suceso
     val apagado = s.rutina || f.paso(ahora)
     Box(modifier.clip(RoundedCornerShape(Medida.rS)).clickable(onClickLabel = "Ver") { manos.mira(s) }) {
-        EnSuHora(f.hora, apagado) {
+        EnSuHora(EnColumna(f.hora?.let(::horaAgenda).orEmpty(), f.hasta?.takeIf { f.hora != null && !s.rutina }?.let(::horaAgenda)), apagado) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = Medida.tap).padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).fillMaxHeight().background(if (apagado) color.rule else aspecto.accent, CircleShape))
-                Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
-                    Text(s.titulo, style = if (s.rutina) Estilo.cuerpo else tituloAgenda, color = if (apagado) color.muted else color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    val pie = pieAgenda(f)
+                Box(Modifier.width(4.dp).fillMaxHeight().background(if (apagado) color.rule else aspecto.accent, CircleShape))
+                val pie = pieAgenda(f)
+                if (s.rutina) Text(listOf(s.titulo, pie.replaceFirstChar { it.lowercase() }).joinToString(" ").trim(), Modifier.weight(1f), style = Estilo.cuerpo, color = color.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                else Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
+                    Text(s.titulo, style = tituloAgenda, color = if (apagado) color.muted else color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (pie.isNotEmpty()) Text(pie, style = Estilo.menor, color = color.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -545,7 +579,7 @@ private fun FilaSuceso(f: AgendaFila.Suceso, ahora: LocalDateTime, manos: ManosA
 private val tituloAgenda = Estilo.fila.copy(fontWeight = FontWeight.Medium)
 
 @Composable
-private fun FilaCumple(c: AgendaCumple) = EnSuHora(null, true) {
+private fun FilaCumple(c: AgendaCumple) = EnSuHora(EnColumna(""), true) {
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = 6.dp), Arrangement.spacedBy(11.dp)) {
         Punto(aspecto.accent, 7.dp, tituloAgenda)
         Text(cumpleAgenda(c), Modifier.weight(1f), style = tituloAgenda, color = color.ink)
@@ -573,11 +607,11 @@ private fun FilaEnvio(e: AgendaEnvio, hoy: LocalDate, web: Web) {
 private fun LazyListScope.tareas(tareas: List<AgendaTarea>, mas: Int, ahora: LocalDateTime, manos: ManosAgenda) {
     val hoy = ahora.toLocalDate()
     if (tareas.isEmpty()) item("ninguna") {
-        Vacio("Nada pendiente", "Escribe arriba lo que tengas que hacer. Las tareas que se repiten salen en su día, en Hoy, y se cambian en la web.")
+        Vacio("Nada pendiente")
     }
     val (vencidas, resto) = tareas.partition { it.vencida(ahora) }
     if (vencidas.isNotEmpty()) {
-        item("vencidas") { Cabecera("Se ha pasado", Modifier.seMueve(this), vencidas.count { !it.hecha }, "pendientes") }
+        item("vencidas") { Vencidas(vencidas, Modifier.seMueve(this)) }
         items(vencidas, { it.id }, { "tarea" }) { FilaTareaAgenda(it, eraParaAgenda(it, hoy), hoy, manos, Modifier.seMueve(this)) }
     }
     val (conFecha, sinFecha) = resto.partition { it.dia != null }
@@ -596,16 +630,21 @@ private fun LazyListScope.sinTitulo(tareas: List<AgendaTarea>, titulo: String, h
 
 /** Toda ella es la casilla, menos el botón del final; mantenerla abre lo mismo que él. [pie]: de cuándo es. */
 @Composable
-private fun FilaTareaAgenda(t: AgendaTarea, pie: String?, hoy: LocalDate, manos: ManosAgenda, modifier: Modifier, conHora: Boolean = false) {
+private fun FilaTareaAgenda(t: AgendaTarea, pie: String?, hoy: LocalDate, manos: ManosAgenda, modifier: Modifier, columna: EnColumna? = null) {
     var menu by remember { mutableStateOf(false) }
     var elige by rememberSaveable { mutableStateOf(false) }
     val hora = t.hora?.let(LocalTime::parse)
+    val contexto = LocalContext.current
+    val dePapeles = t.esDePapeles // ni se hace ni se cambia aquí: el toque lleva allí
     val fila = @Composable {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(Medida.rS))
-                    .combinedClickable(role = Role.Checkbox, onLongClickLabel = "Más opciones", onLongClick = { menu = true }) { manos.marca(t) }
-                    .semantics { toggleableState = ToggleableState(t.hecha) }.heightIn(min = 52.dp).padding(vertical = 6.dp),
+                    .then(
+                        if (dePapeles) Modifier.clickable(onClickLabel = "Ver en Papeles") { contexto.aPapeles() }
+                        else Modifier.combinedClickable(role = Role.Checkbox, onLongClickLabel = "Más opciones", onLongClick = { menu = true }) { manos.marca(t) }
+                            .semantics { toggleableState = ToggleableState(t.hecha) },
+                    ).heightIn(min = 52.dp).padding(vertical = 6.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
                 val lleno by animateColorAsState(if (t.hecha) aspecto.accent else color.card, corto(120), label = "casilla")
@@ -621,14 +660,14 @@ private fun FilaTareaAgenda(t: AgendaTarea, pie: String?, hoy: LocalDate, manos:
                     if (debajo.isNotEmpty()) Text(debajo.joinToString(" · "), style = Estilo.menor, color = color.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Box {
+            if (!dePapeles) Box {
                 BotonIcono(Iconos.puntos, "Posponer o cambiar ${t.titulo}", tinta = color.muted) { menu = true }
                 DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(Medida.r), containerColor = color.card) {
                     @Composable
-                    fun opcion(nombre: String, pie: String? = null, peligro: Boolean = false, haz: () -> Unit) = DropdownMenuItem(
+                    fun opcion(nombre: String, pie: String? = null, haz: () -> Unit) = DropdownMenuItem(
                         text = {
                             Column(Modifier.padding(vertical = 6.dp)) {
-                                Text(nombre, style = Estilo.fila, color = if (peligro) color.danger else color.ink)
+                                Text(nombre, style = Estilo.fila, color = color.ink)
                                 if (pie != null) Text(pie, style = Estilo.menor, color = color.muted)
                             }
                         },
@@ -643,13 +682,12 @@ private fun FilaTareaAgenda(t: AgendaTarea, pie: String?, hoy: LocalDate, manos:
                     opcion("La semana que viene", diaAgenda(semanaQueViene(hoy), hoy).mayuscula()) { manos.mueve(t, semanaQueViene(hoy), hora, hoy) }
                     opcion("Elegir día…") { elige = true }
                     opcion("Cambiar…") { manos.abre(t) }
-                    opcion("Quitar", peligro = true) { manos.quita(t) }
                 }
             }
         }
     }
-    Box(modifier) { if (conHora) EnSuHora(t.hora, t.hecha, fila) else fila() }
-    if (elige) CalendarioAgenda(t.dia?.let(LocalDate::parse)?.takeIf { it > hoy } ?: hoy, { elige = false }) { manos.mueve(t, it, hora, hoy) }
+    Box(modifier) { if (columna != null) EnSuHora(columna, t.hecha, fila) else fila() }
+    if (elige) Calendario(t.dia?.let(LocalDate::parse)?.takeIf { it > hoy } ?: hoy, { elige = false }) { manos.mueve(t, it, hora, hoy) }
 }
 
 // ---- Lo que no ha podido ser ----
@@ -659,8 +697,8 @@ private fun NoAgenda(no: AgendaNo, hoy: LocalDate, manos: ManosAgenda, modifier:
     val que = when (no.op) {
         "task.done" -> "Marcar"
         "task.move" -> "Posponer"
-        "task.delete" -> "Quitar"
-        "task.update" -> "Cambiar"
+        "task.update", "event.update" -> "Cambiar"
+        "task.delete", "event.delete" -> "Borrar"
         else -> "Crear"
     }
     Text("$que «${no.titulo}»", style = tituloAgenda, color = color.ink)
@@ -669,15 +707,16 @@ private fun NoAgenda(no: AgendaNo, hoy: LocalDate, manos: ManosAgenda, modifier:
         when (no.clase) {
             AgendaNo.Clase.FALLO -> Boton("Otra vez") { manos.reintenta(no) }
             AgendaNo.Clase.ALTA -> Boton("Corregir") { manos.corrige(no) }
-            AgendaNo.Clase.CHOCA -> Boton(if (no.op == "task.delete") "Quitarla igual" else "Dejar lo mío") { manos.laMia(no) }
-            AgendaNo.Clase.BORRADA -> Boton("Crearla otra vez") { manos.corrige(no) }
-            AgendaNo.Clase.SE_REPITE -> Boton("Abrirla en la web") {
+            AgendaNo.Clase.CHOCA -> Boton(if (no.op == "task.delete") "Borrarla igual" else if (no.op == "event.delete") "Borrarlo igual" else "Poner lo mío") { manos.laMia(no) }
+            AgendaNo.Clase.BORRADA -> Boton(if (no.esEvento) "Crearlo otra vez" else "Crearla otra vez") { manos.corrige(no) }
+            AgendaNo.Clase.A_LA_WEB -> Boton(if (no.esEvento) "Abrirlo en la web" else "Abrirla en la web") {
                 val ruta = no.ruta
                 if (ruta != null) manos.web.abre(ruta = ruta) else manos.web.abre(app = "agenda")
                 manos.descarta(no)
             }
         }
-        Boton(if (no.clase == AgendaNo.Clase.CHOCA) "Dejarla como está" else "Descartar") { manos.descarta(no) }
+        // Junto a «Borrarla igual», se entiende mejor lo que no se borra.
+        Boton(if (no.clase != AgendaNo.Clase.CHOCA) "Descartar" else if (no.op == "task.delete") "Dejarla como está" else if (no.op == "event.delete") "Dejarlo como está" else "Dejar lo que hay") { manos.descarta(no) }
     }
     Linea(Modifier.padding(top = Medida.s2))
 }

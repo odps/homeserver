@@ -101,7 +101,7 @@ fun LectorLeer(f: LeerFila, manos: ManosLeer, cierra: () -> Unit) {
 
     @Composable
     fun Alto(queda: String, avance: () -> Float) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (bajo) Medida.tap else 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BotonIcono(Iconos.vuelve, "Volver a la lista", onClick = cierra)
             Text(queda, Modifier.weight(1f).padding(horizontal = 4.dp), style = Estilo.menor, color = color.muted)
             if (texto != null) EligeLetra(letra) {
@@ -200,7 +200,7 @@ private fun EncendidaMientrasLee(lista: LazyListState) {
 @Composable
 fun AvanceLeer(parte: () -> Float, modifier: Modifier = Modifier) {
     val tinta = aspecto.accent
-    Box(modifier.fillMaxWidth().height(3.dp).background(color.ruleSoft, CircleShape).drawBehind {
+    Box(modifier.fillMaxWidth().height(2.dp).background(color.ruleSoft, CircleShape).drawBehind {
         drawRoundRect(tinta, size = Size(size.width * parte().coerceIn(0f, 1f), size.height), cornerRadius = CornerRadius(size.height / 2))
     })
 }
@@ -235,9 +235,9 @@ private fun EligeLetra(letra: LetraLeer, elige: (LetraLeer) -> Unit) {
 
 @Composable
 private fun CabeceraLeer(f: LeerFila, a: LeerArticulo?) {
-    Column(Modifier.widthIn(max = MEDIDA).fillMaxWidth().padding(horizontal = Medida.s3).padding(top = Medida.s4, bottom = Medida.s2)) {
+    Column(Modifier.widthIn(max = MEDIDA).fillMaxWidth().padding(horizontal = Medida.s3).padding(top = aire, bottom = Medida.s2)) {
         if (f.sitio.isNotEmpty()) Etiqueta(f.sitio, Modifier.padding(bottom = Medida.s2), aspecto.accent)
-        Text(enIdioma(f.titulo, a?.idioma), Modifier.semantics { heading() }, style = if (f.titulo.length > 90) Estilo.portada else Estilo.titulo, color = color.ink)
+        Titular(enIdioma(f.titulo, a?.idioma), Modifier.semantics { heading() }, if (f.titulo.length > 90) Estilo.portada else estiloTitulo)
         a?.autor?.let { Text(it, Modifier.padding(top = Medida.s2), style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink2) }
         val pie = listOfNotNull(publicadoLeer(a?.publicado), f.minutos.takeIf { it > 0 }?.let { "${duraLeer(it)} de lectura" }, "archivado".takeIf { f.archivado })
         if (pie.isNotEmpty()) Text(pie.joinToString(" · "), Modifier.padding(top = 3.dp), style = Estilo.menor, color = color.muted)

@@ -62,13 +62,27 @@
                 <data android:host="servidor" />
                 <data android:host="vinculado" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/accesos" />
         </activity>
 
         <activity
+            android:name=".AccesoActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Al girar no se rehace: volvería a leer lo compartido. Los demás destinos son sus alias, de debajo. -->
+        <activity
             android:name=".CompartirActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:icon="@drawable/acceso_leer"
             android:label="@string/leer_despues"
+            android:launchMode="singleTop"
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Tema.Encima">
@@ -78,6 +92,54 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <activity-alias
+            android:name=".CompartirTalia"
+            android:exported="true"
+            android:icon="@drawable/acceso_talia"
+            android:label="@string/acceso_talia"
+            android:targetActivity=".CompartirActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CompartirPapeles"
+            android:exported="true"
+            android:icon="@drawable/acceso_papeles"
+            android:label="@string/papeles"
+            android:targetActivity=".CompartirActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CompartirCompra"
+            android:exported="true"
+            android:icon="@drawable/acceso_compra"
+            android:label="@string/compra"
+            android:targetActivity=".CompartirActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Un libro, a pantalla completa. Al girar no se rehace: volvería a abrirlo. -->
         <activity
@@ -99,9 +161,14 @@
             android:name=".Botones"
             android:exported="false" />
 
+        <!-- Cerrado: que se ha actualizado la app solo lo dice el sistema. Vuelve a poner la cuenta atrás. -->
         <receiver
             android:name=".DescansoEntreno"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Cerrado: lo de todos los widgets lo manda el sistema, y lo de tachar, esta app. -->
         <receiver
@@ -128,6 +195,71 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_habitos" />
+        </receiver>
+
+        <receiver
+            android:name=".WidgetAgenda"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/agenda">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_agenda" />
+        </receiver>
+
+        <!-- Cerrada: la abre el sistema, en nombre de esta app, al poner el widget de Agenda o «Hoy toca». -->
+        <activity
+            android:name=".PonAgendaActivity"
+            android:enabled="@bool/hay_widget"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/agenda"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".WidgetNoticias"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/noticias">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_noticias" />
+        </receiver>
+
+        <receiver
+            android:name=".WidgetHoy"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/hoy_toca">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hoy" />
+        </receiver>
+
+        <receiver
+            android:name=".WidgetLeyendo"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/leyendo">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_leyendo" />
         </receiver>
 
         <service

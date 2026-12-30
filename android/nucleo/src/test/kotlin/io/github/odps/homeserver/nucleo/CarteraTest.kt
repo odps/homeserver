@@ -27,8 +27,10 @@ import org.junit.Test
 
 private const val CREA = "cartera/alert.create"
 private const val QUITA = "cartera/alert.delete"
+private const val APUNTA = "cartera/operation.create"
 private const val VE = "cartera/portfolio.get"
 private const val BTC = "019b5a60-3f1c-7d2a-8a51-000000000002"
+private val UNA = CarteraOperacion(BTC, CarteraClase.COMPRA, "2026-11-05", "EUR", cantidad = 0.0025, precio = 50000.0, comision = 0.5, plataforma = "Kraken")
 private const val ETH = "019b5a60-3f1c-7d2a-8a51-000000000004"
 private const val DE_BTC = "019b5a60-3f1c-7d2a-8a51-000000000001"
 
@@ -120,6 +122,11 @@ class CarteraTest {
         m.sinRed = true
         assertEquals(v, otra().ve)
 
+        // «En total» cuenta también lo vendido: es la cifra de la web, y no la de lo que se tiene.
+        val conVentas = CarteraTodo(vale = 4_238_040, gana = 609_871, ganaEnTotal = 643_510)
+        assertEquals("+17,7\u00a0%", carteraPct(conVentas.ganaEnTotalPct!!))
+        assertEquals(null, conVentas.copy(ganaEnTotal = null).ganaEnTotalPct)
+        assertEquals(4499L, json.decodeFromString(CarteraTodo.serializer(), fixture(VE)).ganaEnTotal)
         val vacia = json.decodeFromString(CarteraTodo.serializer(), fixture("cartera/portfolio.get-vacia"))
         assertTrue(vacia.posiciones.isEmpty() && vacia.masReciente == null && vacia.delDia == null)
     }
@@ -282,7 +289,7 @@ class CarteraTest {
         c.quita(DE_BTC)
         repeat(5) { c.casa.vaciaCola() }
         val r = c.rechazadas.value.single()
-        assertEquals("Quitar: BTC por encima de 55.000 € (cada vez)", c.texto(r))
+        assertEquals("Borrar: BTC por encima de 55.000 € (cada vez)", c.texto(r))
         assertEquals(DE_BTC, c.ve.alertas.single().id)
         g.corta = { null }
         c.reintenta(r.clave)
@@ -313,6 +320,169 @@ class CarteraTest {
         assertNull(c.todo.estado.value.valor)
         assertTrue(m.almacen.ficheros.keys.toString(), m.almacen.ficheros.isEmpty())
         assertTrue(c.porMandar.value.isEmpty())
+    }
+
+    /** Apunta con idempotencia; [no]: lo que rechaza, con su respuesta. */
+    private fun apunta(hechas: MutableList<JsonObject>, corta: (Pedido) -> Corte? = { null }, no: (Pedido) -> String? = { null }) {
+        val claves = HashMap<String, JsonObject>()
+        s.responde[APUNTA] = { p ->
+            check("nuevo-" !in p.cuerpo.toString()) { "un id provisional ha llegado al servidor" }
+            val que = corta(p)
+            val rechazo = no(p)
+            if (p.token !in s.valen) null
+            else if (que == Corte.NO_LLEGA) MockResponse.Builder().code(502).body("<h1>502</h1>").build()
+            else if (rechazo != null) MockResponse.Builder().code(400).addHeader("Content-Type", "application/json").body(fixture("cartera/$rechazo")).build()
+            else {
+                val antes = claves.putIfAbsent(p.clave!!, p.cuerpo)
+                check(antes == null || antes == p.cuerpo) { "la misma clave con otra cosa" }
+                if (antes == null) hechas += p.cuerpo
+                if (que == Corte.SE_PIERDE) MockResponse.Builder().code(502).body("<h1>502</h1>").build() else bien(fixture(APUNTA))
+            }
+        }
+    }
+
+    @Test fun `lo apuntado sin red se ve sin contar, aguanta cerrar la app y sale una vez`() = runBlocking {
+        val c = abierta()
+        val hechas = mutableListOf<JsonObject>()
+        var corte: Corte? = null
+        apunta(hechas, { corte })
+        m.sinRed = true
+        assertEquals(CarteraApuntada.POR_MANDAR, c.apunta(UNA))
+        val d = otra()
+        val x = d.ve.apuntes.single()
+        assertEquals(Triple(UNA, "BTC", false), Triple(x.operacion, x.simbolo, x.servidorAnterior))
+        assertEquals(552960L to 0.0125, d.ve.vale to d.ve.activo(BTC)!!.cantidad) // lo del servidor no se toca
+        assertEquals(1, d.cambios.value)
+        // Llega, pero se pierde la respuesta: se repite igual.
+        m.sinRed = false
+        corte = Corte.SE_PIERDE
+        d.casa.vaciaCola()
+        assertFalse(d.quitaApunte(x.id)) // puede estar ya allí
+        corte = null
+        assertTrue(otra().let { e -> e.casa.vaciaCola() && e.ve.apuntes.isEmpty() })
+        assertEquals(
+            buildJsonObject {
+                put("asset_id", BTC); put("kind", "buy"); put("day", "2026-11-05"); put("currency", "EUR")
+                put("quantity", 0.0025); put("price", 50000.0); put("fee", 0.5); put("platform", "Kraken")
+            },
+            hechas.single(),
+        )
+        assertEquals(1, s.de(APUNTA).distinctBy { it.clave }.size)
+    }
+
+    @Test fun `apuntado, se ve como queda aunque la cartera no vuelva a llegar`() = runBlocking {
+        val c = abierta()
+        apunta(mutableListOf())
+        s.responde[VE] = { mal(500, "internal") }
+        assertEquals(CarteraApuntada.HECHA, c.apunta(UNA))
+        assertEquals(0.015, c.ve.activo(BTC)!!.cantidad!!, 1e-9)
+        assertEquals(listOf("Kraken"), c.ve.activo(BTC)!!.plataformas)
+        assertTrue(c.ve.apuntes.isEmpty() && c.ve.posiciones.size == 6)
+        // Y si ya no queda nada, deja de estar.
+        s.responde[APUNTA] = { bien(fixture(APUNTA).replace("0.015000000000000001", "0")) }
+        c.apunta(UNA.copy(clase = CarteraClase.VENTA))
+        assertEquals(5, c.ve.posiciones.size)
+    }
+
+    @Test fun `quitarlo antes de que salga no manda nada`() = runBlocking {
+        val c = abierta()
+        val hechas = mutableListOf<JsonObject>()
+        apunta(hechas)
+        m.sinRed = true
+        c.apunta(UNA)
+        c.apunta(UNA) // dos iguales son dos
+        assertTrue(c.quitaApunte(c.ve.apuntes[0].id))
+        m.sinRed = false
+        assertTrue(c.casa.vaciaCola())
+        assertEquals(1, hechas.size)
+    }
+
+    @Test fun `vender de mas lo dice el servidor, y se corrige sin escribirlo otra vez`() = runBlocking {
+        val c = abierta()
+        val hechas = mutableListOf<JsonObject>()
+        apunta(hechas) { p -> "operation.create-de-mas".takeIf { p.texto("quantity")!!.toDouble() > 1 } }
+        val venta = CarteraOperacion(BTC, CarteraClase.VENTA, "2026-11-06", "EUR", cantidad = 1.5, precio = 50000.0, nota = "x")
+        assertEquals(CarteraApuntada.RECHAZADA, c.apunta(venta))
+        val d = otra()
+        val r = d.rechazadas.value.single()
+        assertEquals("En esa fecha te quedaban 0,015, y has puesto 1,5. Si te falta una compra, apúntala antes." to "quantity", r.motivo to r.campo)
+        assertEquals("Venta de 1,5 BTC a 50.000 €", lisa(d.texto(r)))
+        assertEquals(venta, d.operacion(r))
+        assertTrue(d.ve.apuntes.isEmpty())
+        assertEquals(CarteraApuntada.HECHA, d.corrige(r, venta.copy(cantidad = 0.01, nota = null)))
+        assertEquals(listOf("0.01", null), hechas.single().let { listOf(it.texto("quantity"), it.texto("note")) })
+        assertTrue(d.rechazadas.value.isEmpty())
+
+        // El activo se ha borrado en la web: no es lo mismo que un servidor que no sabe.
+        apunta(hechas) { "operation.create-sin-activo" }
+        assertEquals(CarteraApuntada.RECHAZADA, d.apunta(UNA))
+        assertEquals(Cartera.SU_ACTIVO, d.rechazadas.value.single().campo)
+    }
+
+    @Test fun `una venta va detras de la compra que aun no ha salido`() = runBlocking {
+        val c = abierta()
+        val hechas = mutableListOf<JsonObject>()
+        val venta = UNA.copy(clase = CarteraClase.VENTA)
+        s.responde[APUNTA] = { mal(500, "internal") }
+        c.apunta(UNA)
+        c.apunta(venta)
+        c.apunta(venta.copy(activo = ETH)) // la de otro no espera
+        assertEquals(listOf("buy", "sell"), s.de(APUNTA).map { it.texto("kind") }.distinct())
+        assertTrue(s.de(APUNTA).filter { it.texto("kind") == "sell" }.all { it.texto("asset_id") == ETH })
+        apunta(hechas)
+        assertTrue(c.casa.vaciaCola())
+        assertEquals(listOf("buy", "sell"), hechas.filter { it.texto("asset_id") == BTC }.map { it.texto("kind") })
+    }
+
+    @Test fun `con un servidor que no sabe apuntar espera, se dice, y las alertas salen`() = runBlocking {
+        val c = abierta()
+        s.responde[APUNTA] = { mal(404, "not_found", "No existe.") }
+        assertEquals(CarteraApuntada.SERVIDOR_ANTERIOR, c.apunta(UNA))
+        val d = otra()
+        assertTrue(d.ve.apuntes.single().servidorAnterior && d.rechazadas.value.isEmpty())
+        assertTrue(d.avisame(BTC, true, 70000.0, false) != null)
+        assertTrue(d.todo.refresca()) // y se sigue mirando
+        assertEquals(UNA, d.ve.apuntes.single().operacion)
+        // No ha llegado a hacerse: se puede quitar.
+        d.apunta(UNA.copy(cantidad = 9.0))
+        assertTrue(d.quitaApunte(d.ve.apuntes[1].id))
+        // Se actualiza.
+        val hechas = mutableListOf<JsonObject>()
+        apunta(hechas)
+        assertTrue(d.casa.vaciaCola())
+        assertEquals("0.0025", hechas.single().texto("quantity"))
+        assertTrue(d.ve.apuntes.isEmpty())
+    }
+
+    @Test fun `lo apuntado se dice entero, y lo que falta tambien`() {
+        fun dice(o: CarteraOperacion) = lisa(carteraApunte(o, "BTC"))
+        val nada = CarteraOperacion(BTC, CarteraClase.COMPRA, "2026-11-05", "USD")
+        assertEquals("Compra de 0,0025 BTC a 50.000 €", dice(UNA))
+        assertEquals("Venta de 1.234.567,123456789 BTC por 1.000.000 $ en total", dice(nada.copy(clase = CarteraClase.VENTA, cantidad = 1234567.123456789, total = 1e6)))
+        assertEquals("Dividendo de BTC: 12,40 $", dice(nada.copy(clase = CarteraClase.DIVIDENDO, total = 12.4)))
+        assertEquals("Recompensa de 0,5 BTC", dice(nada.copy(clase = CarteraClase.RECOMPENSA, cantidad = .5)))
+        assertEquals("Comisión de 0,0001 BTC", dice(nada.copy(clase = CarteraClase.COMISION, cantidad = .0001)))
+        assertEquals("Compra de un activo", lisa(carteraApunte(nada, null)))
+        assertEquals(listOf("Falta la cantidad.", "Falta el precio.", null), listOf(nada, nada.copy(cantidad = 1.0), nada.copy(cantidad = 1.0, total = 3.0)).map(::carteraFalta))
+        assertEquals(
+            listOf("Falta el importe.", "Falta la cantidad.", "Falta el importe, o las unidades que se cobraron."),
+            listOf(CarteraClase.DIVIDENDO, CarteraClase.RECOMPENSA, CarteraClase.COMISION).map { carteraFalta(nada.copy(clase = it)) },
+        )
+        // En unidades, un solo punto es el decimal, como en la web; en dinero, son miles.
+        assertEquals(listOf(1.5, 1500.0, 1234567.0, 0.25, null, null), listOf("1.500", "1.500,0", "1.234.567", "0,25", "0", "diez").map(::carteraLeeCantidad))
+        // Lo que se vuelve a escribir es lo mismo, por pequeño o grande que sea.
+        for (v in listOf(0.123456789, 0.00000001, 150000.0, 1500.0, 999999999.99)) assertEquals(v, carteraLeeCantidad(carteraEscribe(v))!!, 0.0)
+        assertEquals(listOf("1500", "0,00000001", ""), listOf(1500.0, 0.00000001, null).map(::carteraEscribe))
+        assertEquals(listOf("0,22452901", "0,123456789", "812,4417"), listOf(0.22452900999999997, 0.123456789, 812.4417).map(::carteraTodo))
+    }
+
+    @Test fun `una alerta dice su precio entero, y un cambio cabe en una linea`() {
+        fun dice(p: Double) = lisa(carteraAlerta(CarteraActivo("a", "BTC", moneda = "EUR"), true, p, false))
+        assertEquals(
+            listOf("BTC por encima de 45.000,5 € (una vez)", "BTC por encima de 45.000 € (una vez)", "BTC por encima de 0,00001234 € (una vez)"),
+            listOf(45000.5, 45000.0, .00001234).map(::dice),
+        )
+        assertEquals(listOf("−294 €", "+6.435 €", "−2,94 €", "0,00 €"), listOf(-29400L, 643512, -294, 0).map { lisa(carteraCambio(it)) })
     }
 
     @Test fun `los numeros, como en la web`() {

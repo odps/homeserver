@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fila"
+    style="@style/WidgetFila"
+    android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/cuando"
+        style="@style/WidgetHora" />
+
+    <FrameLayout style="@style/WidgetCarril" />
+
+    <TextView
+        android:id="@+id/texto"
+        style="@style/WidgetTexto"
+        android:layout_width="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/lado"
+        style="@style/WidgetMenor"
+        android:paddingStart="8dp"
+        android:paddingEnd="0dp" />
+</LinearLayout>

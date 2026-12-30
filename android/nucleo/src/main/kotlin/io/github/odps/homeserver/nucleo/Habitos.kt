@@ -3,6 +3,7 @@ package io.github.odps.homeserver.nucleo
 import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -249,6 +250,9 @@ class Habitos internal constructor(casa: Homeserver) : AppConCola(casa, "habitos
 
     /** En Madrid, como toda la suite, y no donde esté el móvil. */
     val hoy: LocalDate get() = casa.reloj.instant().atZone(MADRID).toLocalDate()
+
+    /** Cuándo deja de ser [hoy]: para el widget, que nadie abre a medianoche. */
+    val cambiaDeDia: Instant get() = hoy.plusDays(1).atStartOfDay(MADRID).toInstant()
 
     // ---- Marcar ----
 

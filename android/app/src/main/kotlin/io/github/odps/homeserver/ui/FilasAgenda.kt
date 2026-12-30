@@ -23,6 +23,8 @@ private val es: Locale = Locale.forLanguageTag("es-ES")
 private val conDia = DateTimeFormatter.ofPattern("EEEE d", es)
 private val conMes = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", es)
 private val breve = DateTimeFormatter.ofPattern("EEE d MMM", es)
+private val semanaYDia = DateTimeFormatter.ofPattern("EEE d", es)
+private val diaYMes = DateTimeFormatter.ofPattern("d MMM", es)
 private val soloSemana = DateTimeFormatter.ofPattern("EEEE", es)
 private val soloMes = DateTimeFormatter.ofPattern("MMMM", es)
 private val mesYAno = DateTimeFormatter.ofPattern("MMMM yyyy", es)
@@ -47,13 +49,14 @@ fun semanaAgenda(dia: LocalDate): String = soloSemana.format(dia).mayuscula()
 
 fun mesAgenda(mes: YearMonth, hoy: LocalDate): String = (if (mes.year == hoy.year) soloMes else mesYAno).format(mes).mayuscula()
 
+/** Entera en su línea: «en 1 h 36 / min» no se lee. */
 fun faltaAgenda(desde: LocalDateTime, hasta: LocalDateTime): String {
     // Por arriba: a las 9:59 y pico falta 1 minuto, y no 0.
     val m = (ChronoUnit.SECONDS.between(desde, hasta) + 59) / 60
     return when {
-        m < 60 -> "en $m min"
-        m % 60 == 0L -> "en ${m / 60} h"
-        else -> "en ${m / 60} h ${m % 60} min"
+        m < 60 -> "en\u00a0$m\u00a0min"
+        m % 60 == 0L -> "en\u00a0${m / 60}\u00a0h"
+        else -> "en\u00a0${m / 60}\u00a0h\u00a0${m % 60}\u00a0min"
     }
 }
 
@@ -73,11 +76,11 @@ fun pieAgenda(f: AgendaFila.Suceso): String {
     return listOfNotNull(
         when {
             dias != null -> "Día ${ChronoUnit.DAYS.between(LocalDate.parse(s.dia), f.dia) + 1} de $dias"
-            hasta != null -> "Hasta ${aLasAgenda(hasta).removePrefix("a ")}"
+            hasta != null && (f.hora == null || s.rutina) -> "Hasta ${aLasAgenda(hasta).removePrefix("a ")}"
             f.hora == null && s.empieza != null -> "Todo el día"
             else -> null
         },
-        s.lugar, s.repite?.takeIf { s.esTarea },
+        s.lugar?.takeIf { !s.rutina }, s.repite?.takeIf { s.esTarea },
     ).joinToString(" · ")
 }
 
@@ -93,6 +96,7 @@ fun pasaAAgenda(dia: LocalDate, hoy: LocalDate) = "Pasa a ${diaAgenda(dia, hoy)}
 
 /** Por qué no ha podido ser. En un choque, también para cuándo es ahora: puede ser lo único distinto. */
 fun motivoAgenda(no: AgendaNo, hoy: LocalDate): String {
+    no.otro?.let { return "${no.motivo} ${cuandoAgenda(it)}." }
     val otra = no.otra?.takeIf { !it.hecha } ?: return no.motivo
     return "${no.motivo} ${paraAgenda(otra, hoy) ?: "Sin fecha"}."
 }
@@ -122,6 +126,20 @@ fun eraParaAgenda(t: AgendaTarea, hoy: LocalDate): String {
         else -> "Era para ${diaAgenda(dia, hoy)}"
     }
 }
+
+/** Lo mismo, en la columna de las horas: «ayer», «vie 30» o, si es de otro año o hace mucho, «30 oct». */
+fun vencioAgenda(t: AgendaTarea, hoy: LocalDate): String {
+    val dia = LocalDate.parse(t.dia)
+    val hace = ChronoUnit.DAYS.between(dia, hoy)
+    return when {
+        hace == 0L -> horaAgenda(t.hora.orEmpty())
+        hace == 1L -> "ayer"
+        hace < 28 -> semanaYDia.format(dia).replace(".", "")
+        else -> diaYMes.format(dia).replace(".", "")
+    }
+}
+
+fun vencidasAgenda(n: Int) = if (n == 1) "1 vencida" else if (n == 0) "Vencidas" else "$n vencidas"
 
 /** Debajo de una tarea que no está bajo su día. */
 fun paraAgenda(t: AgendaTarea, hoy: LocalDate): String? {
@@ -162,11 +180,11 @@ fun tramosAgenda(dias: List<AgendaUnDia>): List<TramoAgenda> = dias.fold(emptyLi
 }
 
 fun libresAgenda(t: TramoAgenda.Libres): String {
-    val (de, a) = conDia.format(t.de) to conDia.format(t.a)
+    val (de, a) = listOf(t.de, t.a).map { semanaYDia.format(it).replace(".", "") }
     return when (ChronoUnit.DAYS.between(t.de, t.a)) {
-        0L -> "$de, libre"
-        1L -> "$de y $a, libres"
-        else -> "Del $de al $a, libres"
+        0L -> "$de: nada"
+        1L -> "$de y $a: nada"
+        else -> "Del $de al $a: nada"
     }.mayuscula()
 }
 

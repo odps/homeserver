@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,19 +151,10 @@ fun PantallaDossier(nucleo: Homeserver, vuelve: () -> Unit) {
     }
 
     pregunta?.let { (id, estado) ->
-        AlertDialog(
-            onDismissRequest = { pregunta = null },
-            title = { Text("¿La has enviado?") },
-            text = { Text("Si ya la has mandado en la web de la empresa, se apunta como enviada, con la fecha de hoy.") },
-            confirmButton = {
-                Boton("Sí, apúntala", clase = Clase.PRINCIPAL) {
-                    pregunta = null
-                    manos.marca(id, estado, DossierEstado.ENVIADA)
-                }
-            },
-            dismissButton = { Boton("Todavía no") { pregunta = null } },
-            shape = RoundedCornerShape(Medida.rL), containerColor = color.card, titleContentColor = color.ink, textContentColor = color.ink2,
-        )
+        Confirma(
+            "¿La has enviado?", "Si ya la has mandado en la web de la empresa, se apunta como enviada, con la fecha de hoy.",
+            "Sí, apúntala", { pregunta = null }, no = "Todavía no", clase = Clase.PRINCIPAL,
+        ) { manos.marca(id, estado, DossierEstado.ENVIADA) }
     }
 }
 
@@ -203,7 +194,7 @@ private fun PortadaDossier(dossier: Dossier, manos: ManosDossier, web: Web, vuel
                         item("frase") { Frase(v, Modifier.padding(top = Medida.s3)) }
                         item("vieja") { NotaVieja(e, ahora, Modifier.padding(top = Medida.s3)) }
                         noApuntadas(v, rechazadas, dossier, manos)
-                        porValidar(v.ofertas.orEmpty(), hoy, abre)
+                        porValidar(v, hoy, abre)
                         candidaturas(v, cerradas, hoy, { cerradas = it }, abre)
                         if (v.hayMas) item("mas") {
                             Column(Modifier.padding(top = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
@@ -211,11 +202,19 @@ private fun PortadaDossier(dossier: Dossier, manos: ManosDossier, web: Web, vuel
                                 Boton("Ver el resto en la web") { web.abre(app = "dossier") }
                             }
                         }
+                        // Al final: hasta que Dossier las dé, no hay nada que mirar aquí.
+                        if (v.ofertas == null && !v.sinOfertas) item("sin validar") {
+                            Column(Modifier.padding(bottom = Medida.s2)) {
+                                Cabecera("Para validar")
+                                Text("Aquí no salen todavía: tu Dossier aún no se las da a la app.", Modifier.padding(vertical = Medida.s2), style = Estilo.cuerpo, color = color.ink2)
+                                Boton("Verlas en la web") { web.abre(app = "dossier") }
+                            }
+                        }
                     }
                     e.fallo == Fallo.ServidorAnterior -> item("anterior") { ServidorAnterior("dossier", web) }
-                    e.fallo == Fallo.NoEsta -> item("sin") { Vacio("Esta cuenta no tiene Dossier", "Lo que había guardado en este móvil se ha borrado.") }
+                    e.fallo == Fallo.NoEsta -> item("sin") { Vacio("Esta cuenta ya no tiene Dossier", texto = "Lo que había guardado en este móvil se ha borrado.") }
                     e.fallo != null && !e.cargando -> item("mal") {
-                        Vacio("Dossier no ha contestado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { dossier.inicio.refresca() } }
+                        Vacio("Dossier no ha contestado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { dossier.inicio.refresca() } }
                     }
                     else -> item("espera") { Esperando() }
                 }
@@ -227,8 +226,8 @@ private fun PortadaDossier(dossier: Dossier, manos: ManosDossier, web: Web, vuel
 
 @Composable
 private fun Frase(v: DossierInicio, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(Medida.s2)) {
-    Text(fraseDossier(v), Modifier.semantics { heading() }, style = Estilo.titulo, color = color.ink)
-    Text(NADA_SE_ENVIA_DOSSIER, style = Estilo.cuerpo, color = color.ink2)
+    Manda(fraseDossier(v), Modifier.semantics { heading() })
+    Text(NADA_SE_ENVIA_DOSSIER, style = Estilo.menor, color = color.muted)
 }
 
 /** Lo que Dossier no ha querido, hasta que se ve. Si se cambió en otro sitio, gana aquello: está en [estado]. */
@@ -237,7 +236,7 @@ fun NoApuntada(r: Rechazada, puesto: String, estado: String?, dossier: Dossier, 
     if (r.codigo != "conflict") NoQuerida(puesto, r.motivo, { manos.haz { dossier.reintenta(r.clave) } }, { manos.haz { dossier.entendido(r.cosa) } })
     else {
         Nota("$puesto: la cambiaste en otro sitio" + (estado?.let { " y está en «${estadoDossier(it)}»" } ?: "") + ". Se queda como allí.")
-        Botones { Boton("Entendido") { manos.haz { dossier.entendido(r.cosa) } } }
+        Botones { Boton("Vale") { manos.haz { dossier.entendido(r.cosa) } } }
     }
 }
 
@@ -247,11 +246,15 @@ private fun LazyListScope.noApuntadas(v: DossierInicio, rechazadas: List<Rechaza
         NoApuntada(r, if (c != null) puestoDossier(c.puesto, c.titulo) else "Una candidatura", c?.estado, dossier, manos, Modifier.seMueve(this))
     }
 
-private fun LazyListScope.porValidar(ofertas: List<DossierOferta>, hoy: LocalDate, abre: (String) -> Unit) {
+private fun LazyListScope.porValidar(v: DossierInicio, hoy: LocalDate, abre: (String) -> Unit) {
+    val ofertas = v.ofertas.orEmpty()
+    if (v.sinOfertas) item("validar mal") {
+        Nota(if (ofertas.isEmpty()) "Las que esperan para validar no han llegado. Tira hacia abajo para probar otra vez." else "Para validar: son las de la última vez, porque ahora no han llegado.", Modifier.padding(top = Medida.s3))
+    }
     if (ofertas.isEmpty()) return
     item("s validar", "seccion") {
         Column(Modifier.seMueve(this)) {
-            Cabecera("Por validar", cuantas = ofertas.size, de = "ofertas por validar")
+            Cabecera("Para validar", cuantas = ofertas.size, de = "candidaturas para validar")
             Text("La nota, de 1 a 10, dice cuánto encajan contigo.", Modifier.padding(top = Medida.s1), style = Estilo.menor, color = color.muted)
         }
     }
@@ -280,14 +283,14 @@ fun ConNotaDossier(nota: Int?, modifier: Modifier = Modifier, dentro: @Composabl
     }
 }
 
-/** La nota, en grande: es lo que decide si se abre. */
+/** La nota, en grande y a mano, como las de la web de Dossier: es lo que decide si se abre. El ancho vale para «de 10» y «sin nota», y así los títulos caen en línea. */
 @Composable
 private fun NotaDossier(nota: Int?) = Column(
-    Modifier.defaultMinSize(minWidth = 56.dp).background(if (nota == null) color.ruleSoft else aspecto.accentSoft, RoundedCornerShape(Medida.r))
+    Modifier.defaultMinSize(minWidth = 68.dp).background(if (nota == null) color.ruleSoft else aspecto.accentSoft, RoundedCornerShape(Medida.r))
         .padding(horizontal = 10.dp, vertical = 8.dp).clearAndSetSemantics { contentDescription = if (nota == null) "Sin nota" else "Nota: $nota de 10" },
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    Text(if (nota == null) "–" else "$nota", style = Estilo.portada, color = if (nota == null) color.muted else aspecto.accent)
+    Text(if (nota == null) "–" else "$nota", style = Estilo.manda.copy(fontFamily = FontFamily.Cursive), color = if (nota == null) color.muted else aspecto.accent)
     Text(if (nota == null) "sin nota" else "de 10", style = Estilo.menor, color = if (nota == null) color.muted else color.ink2)
 }
 
@@ -301,7 +304,7 @@ fun AvisosDossier(o: DossierOferta, hoy: LocalDate) {
             Text(a, style = Estilo.menor, color = color.ink)
         }
     }
-    listOfNotNull(faseDossier(o), plazoDossier(o.hasta, hoy)).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · "), style = Estilo.menor, color = color.muted) }
+    listOfNotNull(faseDossier(o), plazoDossier(o.hasta, hoy)?.replace(' ', '\u00a0')).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · "), style = Estilo.menor, color = color.muted) }
 }
 
 private fun LazyListScope.candidaturas(v: DossierInicio, cerradas: Boolean, hoy: LocalDate, elige: (Boolean) -> Unit, abre: (String) -> Unit) {

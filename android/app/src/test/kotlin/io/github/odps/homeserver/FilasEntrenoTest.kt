@@ -1,31 +1,41 @@
 package io.github.odps.homeserver
 
+import io.github.odps.homeserver.nucleo.EntrenoConocido
 import io.github.odps.homeserver.nucleo.EntrenoEjercicio
 import io.github.odps.homeserver.nucleo.EntrenoHoy
+import io.github.odps.homeserver.nucleo.EntrenoMesa
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
 import io.github.odps.homeserver.nucleo.EntrenoSesion
 import io.github.odps.homeserver.nucleo.EntrenoTipo
+import io.github.odps.homeserver.nucleo.EntrenoUltima
+import io.github.odps.homeserver.ui.IndiceEntreno
+import io.github.odps.homeserver.ui.LIBRE
 import io.github.odps.homeserver.ui.ajuste
 import io.github.odps.homeserver.ui.cambioEntreno
 import io.github.odps.homeserver.ui.conComas
+import io.github.odps.homeserver.ui.conocidosEntreno
 import io.github.odps.homeserver.ui.cuentaAtras
 import io.github.odps.homeserver.ui.diaEntreno
 import io.github.odps.homeserver.ui.duraEntreno
+import io.github.odps.homeserver.ui.empieza
 import io.github.odps.homeserver.ui.faltaEntreno
+import io.github.odps.homeserver.ui.faltanSeries
 import io.github.odps.homeserver.ui.hechasDe
 import io.github.odps.homeserver.ui.leeNumEntreno
 import io.github.odps.homeserver.ui.masPeso
 import io.github.odps.homeserver.ui.menosPeso
 import io.github.odps.homeserver.ui.minutosEntreno
 import io.github.odps.homeserver.ui.numEntreno
+import io.github.odps.homeserver.ui.planLibre
 import io.github.odps.homeserver.ui.propuestaEntreno
 import io.github.odps.homeserver.ui.rutinaAhora
 import io.github.odps.homeserver.ui.sinPartir
 import io.github.odps.homeserver.ui.textoSerie
 import io.github.odps.homeserver.ui.tipo
 import io.github.odps.homeserver.ui.ultimaEntreno
+import io.github.odps.homeserver.ui.vanEntreno
 import java.time.Instant
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -54,6 +64,7 @@ class FilasEntrenoTest {
         assertEquals("3×6 · 62,5 kg · RIR 2", conComas("3×6 · 62.5 kg · RIR 2"))
         assertEquals("sube a 62,5 kg y vuelve a 6. Luego", conComas("sube a 62.5 kg y vuelve a 6. Luego"))
         assertEquals(listOf("60", "100", "78,4"), listOf(60.0, 100.0, 78.4).map(::numEntreno))
+        assertEquals(listOf("Falta 1", "Faltan 2"), listOf(1, 2).map(::faltanSeries))
     }
 
     @Test fun `los numeros se escriben con coma o con punto`() {
@@ -82,12 +93,56 @@ class FilasEntrenoTest {
     }
 
     @Test fun `la rutina es la que toca, la elegida o la que se ha empezado`() {
-        assertEquals("e", rutinaAhora(v(), null, hoy)!!.id)
-        assertEquals("t", rutinaAhora(v(), "t", hoy)!!.id)
-        assertEquals("t", rutinaAhora(v("remo" to 1), null, hoy)!!.id)
-        assertEquals("e", rutinaAhora(v("remo" to 1, "banca" to 1), null, hoy)!!.id)
-        assertNull(rutinaAhora(EntrenoHoy("$hoy"), null, hoy))
-        assertEquals("t", rutinaAhora(v("banca" to 1), "t", hoy)!!.id) // en la que se ha entrado
+        assertEquals("e", rutinaAhora(v(), null, hoy).id)
+        assertEquals("t", rutinaAhora(v(), "t", hoy).id)
+        assertEquals("t", rutinaAhora(v("remo" to 1), null, hoy).id)
+        assertEquals("e", rutinaAhora(v("remo" to 1, "banca" to 1), null, hoy).id)
+        assertEquals(LIBRE, rutinaAhora(EntrenoHoy("$hoy"), null, hoy).id) // sin rutinas
+        assertEquals("t", rutinaAhora(v("banca" to 1), "t", hoy).id) // en la que se ha entrado
+    }
+
+    @Test fun `en una sesion libre va lo que se anade y lo que ya se ha apuntado`() {
+        val remo = planLibre(v(), EntrenoConocido("remo", "Remo"))
+        val plancha = EntrenoConocido("plancha", "Plancha", EntrenoTipo.TIEMPO).plan()
+        assertEquals(0 to 62.5, remo.series to remo.propuesta.kg) // con lo que propone su rutina
+        assertEquals(30, plancha.propuesta.segundos)
+        val mesa = EntrenoMesa("$hoy").empieza(LIBRE).copy(anadidos = listOf(remo, plancha))
+        fun claves(r: EntrenoRutina) = r.ejercicios.map { it.clave }
+        val libre = rutinaAhora(v("banca" to 3, "remo" to 1), null, hoy, mesa)
+        assertEquals(LIBRE to listOf("remo", "plancha", "banca"), libre.id to claves(libre))
+        assertNull(faltaEntreno(libre, v("banca" to 3)))
+        assertEquals("4 series", vanEntreno(libre, v("banca" to 3, "remo" to 1)))
+        // Cada serie, como la anterior: no hay otra cosa prevista.
+        assertEquals(EntrenoSerie(repes = 9, kg = 50.0), propuestaEntreno(remo, EntrenoSerie("x", repes = 9, kg = 50.0)).serie(EntrenoTipo.REPES))
+        // Añadido a una rutina, va al final y no la alarga; el que ya estaba, no sale dos veces.
+        val conMas = rutinaAhora(v(), null, hoy, EntrenoMesa("$hoy", "e", listOf(plan("banca"), plancha)))
+        assertEquals("e" to listOf("banca", "militar", "plancha"), conMas.id to claves(conMas))
+        assertEquals(minutosEntreno(empuje), minutosEntreno(conMas))
+        // Lo de una no va con otra.
+        assertEquals(listOf("remo"), claves(rutinaAhora(v(), "t", hoy, mesa)))
+        assertEquals(emptyList<EntrenoPlan>(), mesa.empieza("e").anadidos)
+        assertEquals(mesa, mesa.empieza(LIBRE))
+    }
+
+    @Test fun `se busca por el principio de las palabras, sin tildes`() {
+        val banca = EntrenoConocido("b", "Press de banca", que = "Pecho · barra", otros = listOf("bench press"), ultima = EntrenoUltima("2026-10-20", "3×6"))
+        val mancuernas = EntrenoConocido("m", "Press de banca con mancuernas", que = "Pecho · mancuernas")
+        val inclinado = EntrenoConocido("i", "Press inclinado con mancuernas", que = "Pecho · mancuernas", ultima = EntrenoUltima("2026-10-27", "3×10"))
+        val curl = EntrenoConocido("c", "Curl de bíceps", que = "Bíceps · mancuernas")
+        val indice = IndiceEntreno(listOf(curl, mancuernas, inclinado, banca))
+        fun busca(t: String) = indice.busca(t).joinToString("") { it.clave }
+        assertEquals("ib", busca("  ")) // los hechos, del último al primero
+        assertEquals("bm", busca("press banca"))
+        assertEquals("bm", busca("BANCA"))
+        assertEquals("m", busca("banca manc"))
+        assertEquals("imc", busca("mancuernas")) // antes por su nombre que por el material
+        assertEquals("c", busca("biceps"))
+        assertEquals("b", busca("bench"))
+        assertEquals("ibm", busca("pecho"))
+        assertEquals("", busca("anca")) // por el principio
+        assertEquals("", busca("press zzz"))
+        // Sin catálogo, los de las rutinas.
+        assertEquals(listOf("remo", "banca", "militar"), conocidosEntreno(v(), null).map { it.clave })
     }
 
     @Test fun `lo que falta empieza por donde se va y da la vuelta`() {
@@ -100,6 +155,7 @@ class FilasEntrenoTest {
 
     @Test fun `tiempos y dias`() {
         assertEquals(15, minutosEntreno(empuje))
+        assertEquals(40, minutosEntreno(empuje.copy(minutos = 40))) // si la persona lo ha dicho
         assertEquals("48 min", duraEntreno(Instant.EPOCH, Instant.ofEpochSecond(48 * 60 + 30)))
         assertEquals("1 h 12 min", duraEntreno(Instant.EPOCH, Instant.ofEpochSecond(72 * 60)))
         assertEquals("1 h", duraEntreno(Instant.EPOCH, Instant.ofEpochSecond(3600)))
@@ -109,5 +165,5 @@ class FilasEntrenoTest {
     }
 
     @Test
-    fun `una linea solo se parte por sus puntos`() = assertEquals("8\u00a0×\u00a075\u00a0kg · RIR\u00a02", sinPartir("8 × 75 kg · RIR 2"))
+    fun `una linea solo se parte tras sus puntos`() = assertEquals("8\u00a0×\u00a075\u00a0kg\u00a0· RIR\u00a02", sinPartir("8 × 75 kg · RIR 2"))
 }

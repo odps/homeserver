@@ -32,9 +32,9 @@ import io.github.odps.homeserver.nucleo.carteraPrecio
 import io.github.odps.homeserver.nucleo.carteraPrecioExacto
 import java.time.ZonedDateTime
 
-/** Lo que se sabe de un activo, y ponerle una alerta de precio. [cuando]: de qué día es lo del día. */
+/** Lo que se sabe de un activo, y ponerle una alerta de precio. [cuando]: de qué día es lo del día. [apunta]: si se tiene. */
 @Composable
-fun HojaCartera(a: CarteraActivo, cuando: String, ahora: ZonedDateTime, cierra: () -> Unit, avisa: (porEncima: Boolean, precio: Double, cadaVez: Boolean) -> Unit) {
+fun HojaCartera(a: CarteraActivo, cuando: String, ahora: ZonedDateTime, cierra: () -> Unit, apunta: (() -> Unit)?, avisa: (porEncima: Boolean, precio: Double, cadaVez: Boolean) -> Unit) {
     // Fuera de la hoja, que es otra ventana: así sobreviven a girar.
     val escrito = rememberTextFieldState()
     var porEncima by rememberSaveable { mutableStateOf(true) }
@@ -54,6 +54,7 @@ fun HojaCartera(a: CarteraActivo, cuando: String, ahora: ZonedDateTime, cierra: 
             CifraCartera("Precio", a.precio?.let { carteraPrecio(it, a.moneda) } ?: "No se sabe", pie = carteraDeDonde(a, ahora))
             a.delDiaPct?.let { CifraCartera(cuando.mayuscula(), carteraPct(it), tintaCartera(it)) }
             a.gana?.let { g -> CifraCartera("Ganancia", listOfNotNull(carteraEuros(g, signo = true), a.ganaPct?.let(::carteraPct)).joinToString(" · "), tintaCartera(g.toDouble())) }
+            if (apunta != null) Boton("Apuntar una operación", Modifier.fillMaxWidth().padding(top = Medida.s2), onClick = apunta)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
             Text("Avísame si el precio pasa", Modifier.semantics { heading() }, style = Estilo.fila, color = color.ink)

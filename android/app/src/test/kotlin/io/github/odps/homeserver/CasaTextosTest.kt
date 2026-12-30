@@ -9,19 +9,24 @@ import io.github.odps.homeserver.nucleo.CasaTarea
 import io.github.odps.homeserver.nucleo.CasaTramo
 import io.github.odps.homeserver.ui.casaCada
 import io.github.odps.homeserver.ui.casaCifra
+import io.github.odps.homeserver.ui.casaCifras
+import io.github.odps.homeserver.ui.casaCorto
+import io.github.odps.homeserver.ui.casaDe
 import io.github.odps.homeserver.ui.casaEscrito
 import io.github.odps.homeserver.ui.casaHecha
 import io.github.odps.homeserver.ui.casaHora
 import io.github.odps.homeserver.ui.casaLeido
-import io.github.odps.homeserver.ui.casaLoMejor
+import io.github.odps.homeserver.ui.casaManana
 import io.github.odps.homeserver.ui.casaPendiente
 import io.github.odps.homeserver.ui.casaPlazo
 import io.github.odps.homeserver.ui.casaPrecio
+import io.github.odps.homeserver.ui.casaRecomienda
 import io.github.odps.homeserver.ui.casaSiBastanDos
 import io.github.odps.homeserver.ui.casaSinPartir
 import io.github.odps.homeserver.ui.casaSinPrecios
 import io.github.odps.homeserver.ui.casaValor
 import io.github.odps.homeserver.ui.casaVeredicto
+import io.github.odps.homeserver.ui.casaYLuego
 import java.time.Instant
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -35,10 +40,8 @@ class CasaTextosTest {
 
     @Test
     fun `los tramos, y la medianoche son las 24`() {
-        assertEquals("Lo mejor, de 13 a 16 h, a 0,135 €/kWh", casaLoMejor(tramo(13, 16), a(8)))
-        assertEquals("Ahora, hasta las 16 h, a 0,135 €/kWh", casaLoMejor(tramo(13, 16), a(13, 40)))
-        assertEquals("La hora más barata que queda, de 23 a 24 h, a 0,135 €/kWh", casaLoMejor(tramo(23, 24), a(22)))
-        assertEquals("Ahora, hasta la 1 h, a 0,135 €/kWh", casaLoMejor(tramo(0, 1), a(0)))
+        assertEquals("Mejor, de 13 a 16 h, a 0,135 €/kWh", casaManana(tramo(13, 16)))
+        assertEquals("21–24" to "0–3", casaCorto(tramo(21, 24)) to casaCorto(tramo(0, 3)))
         assertEquals("Si te bastan 2 horas: de 14 a 16 h, a 0,135", casaSiBastanDos(tramo(14, 16), a(8)))
         assertEquals("23 a 24 h · -0,004 €/kWh · cara", casaHora(CasaHora(a(23), -.004, "dear")))
     }
@@ -47,12 +50,15 @@ class CasaTextosTest {
     fun `si es buen momento`() {
         fun nivel(h: Int) = if (h in 3..5 || h == 14 || h == 15) "cheap" else if (h >= 18) "dear" else "mid"
         val d = CasaDia(hoy, (0..23).map { CasaHora(a(it), .1, nivel(it)) }, listOf(tramo(13, 16), tramo(14, 17), tramo(21, 24), tramo(23, 24)))
-        assertEquals("Si puedes, espera", casaVeredicto(d, a(8)))
-        assertEquals("Buen momento", casaVeredicto(d, a(4)))
-        assertEquals("Buen momento", casaVeredicto(d, a(13)))
-        assertEquals("Mejor espera", casaVeredicto(d, a(19)))
-        assertEquals("Hoy ya no baja más", casaVeredicto(d, a(21, 30)))
-        assertEquals("Hoy ya no baja más", casaVeredicto(d, a(23, 59)))
+        fun dice(t: Instant) = casaVeredicto(d, t) to casaYLuego(d, t, tramo(14, 17))
+        assertEquals("Mejor, de 13 a 16 h" to "entonces, 0,135", dice(a(8)))
+        assertEquals("Ahora es buen momento" to "de 13 a 16 h, 0,135", dice(a(4)))
+        assertEquals("Ahora es buen momento" to "hasta las 16 h", dice(a(13)))
+        assertEquals("Mejor, de 21 a 24 h" to "entonces, 0,135", dice(a(19)))
+        assertEquals("Hoy ya no baja más" to "mañana, de 14 a 17 h, 0,135", dice(a(21, 30)))
+        assertEquals("Hoy ya no baja más" to null, casaVeredicto(d, a(23, 59)) to casaYLuego(d, a(23, 59), null))
+        assertEquals(listOf(true, true, false), listOf(8, 14, 21).map { casaRecomienda(d, a(it)) != null })
+        assertEquals("Entre 0,100 y 0,100 · media\u00a00,100", casaCifras(d))
     }
 
     @Test
@@ -73,6 +79,7 @@ class CasaTextosTest {
             listOf("Apuntado, pero ya vuelve a estar atrasada.", "Apuntado. Vuelve a tocar hoy.", "Hecho. Vuelve a tocar mañana.", "Hecho. Vuelve a tocar el 15 nov."),
             listOf(-3L, 0, 1, 6).map { casaHecha(en(it), hoy) },
         )
+        assertEquals(listOf("de hoy", "de ayer", "del 1 nov"), listOf(0L, 1, 8).map { "de" + casaDe(hoy.minusDays(it), hoy) })
         assertEquals("cada 3 meses", casaCada(en(0)))
         assertEquals("cada año", casaCada(en(0).copy(cada = 1, unidad = "years")))
         assertEquals("1 atrasada · 2 para hoy", casaPendiente(listOf(-1L, 0, 0, 3).map(::en), hoy))
@@ -88,6 +95,8 @@ class CasaTextosTest {
         for (v in listOf(12555.6, 12345678.0, 0.0, 98.765)) assertEquals(v, casaValor(casaEscrito(v))!!, 0.0)
         val c = CasaContador("electricity", "kWh", CasaLectura(hoy, 12.0), CasaGasto(LocalDate.parse("2026-10-10"), hoy, 210.0, 7.0))
         assertEquals("Hoy · 7 kWh al día desde el 10 oct", casaLeido(c, hoy))
+        fun alDia(v: Double) = casaLeido(c.copy(gasto = c.gasto!!.copy(alDia = v)), hoy).substringAfter("· ").substringBefore(" kWh")
+        assertEquals(listOf("9,1", "0,04"), listOf(9.055, 0.041).map(::alDia))
         assertEquals("Hoy · 7 kWh al día del 10 oct al 1 nov", casaLeido(c.copy(gasto = c.gasto!!.copy(hasta = LocalDate.parse("2026-11-01"))), hoy))
         assertEquals("Aún sin lecturas", casaLeido(c.copy(ultima = null, gasto = null), hoy))
     }

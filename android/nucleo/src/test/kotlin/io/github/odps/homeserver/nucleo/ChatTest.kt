@@ -407,7 +407,7 @@ class ChatTest {
         fun pregunta(id: String, caduca: String) =
             """{"pregunta":{"id":"$id","turno":1,"titulo":"Crear evento","texto":"Taller","caduca":"$caduca","estado":"pendiente"}}"""
         charla.pon(mensaje(5, "talia", "Confírmalo."), pregunta("a", "2026-11-09T07:10:00Z"), pregunta("b", "2026-11-09T06:00:00Z"))
-        assertEquals(Respuesta("Crear evento: Taller", pregunta = true), c.esperaRespuesta())
+        assertEquals(Respuesta("Toca para leer lo que te pregunta.", pregunta = true), c.esperaRespuesta())
         assertEquals(Respuesta(null), c.esperaRespuesta())
         c.escribe("otra")
         val r = async(Dispatchers.Default) { c.esperaRespuesta() }
@@ -509,6 +509,38 @@ class ChatTest {
         assertEquals(listOf("answer", "action"), llegan.toList())
     }
 
+    @Test fun `lo que se deja a medio escribir sigue ahi al volver, y en un solo sitio`() = prueba {
+        val h = m.unido()
+        assertNull(h.chat.borrador())
+        val antes = m.almacen.ficheros.keys.toSet()
+        h.chat.guardaBorrador("Mañana ")
+        h.chat.guardaBorrador("Mañana a las 5\n¿")
+        assertEquals("Mañana a las 5\n¿", m.otraVez().chat.borrador())
+        assertEquals(1, (m.almacen.ficheros.keys - antes).size)
+        // No es un mensaje: ni está por mandar ni ha salido.
+        assertTrue(!h.chat.estado.value.enMarcha && s.pedidos.isEmpty())
+        h.chat.guardaBorrador(" \n")
+        assertNull(m.otraVez().chat.borrador())
+        assertTrue(m.almacen.ficheros.values.none { "Mañana" in it.decodeToString() })
+    }
+
+    @Test fun `lo que lleva una semana a medias se borra, y al desvincular tambien`() = prueba {
+        val h = m.unido()
+        h.chat.guardaBorrador("a medias")
+        m.reloj.ahora += java.time.Duration.ofDays(6)
+        assertFalse(h.chat.caducaBorrador())
+        assertEquals("a medias", h.chat.borrador())
+        m.reloj.ahora += java.time.Duration.ofDays(1)
+        assertNull(h.chat.borrador())
+        assertTrue(h.chat.caducaBorrador())
+        assertFalse(h.chat.caducaBorrador())
+        assertTrue(m.almacen.ficheros.values.none { "a medias" in it.decodeToString() })
+        h.chat.guardaBorrador("otra cosa")
+        h.desvincula()
+        h.chat.guardaBorrador("tarde") // la última letra, con la cuenta ya fuera
+        assertTrue(m.almacen.ficheros.keys.toString(), m.almacen.ficheros.isEmpty())
+    }
+
     @Test fun `al unirse no queda nada de otra cuenta`() = prueba {
         val charla = Charla(s)
         charla.pon(mensaje(7, "talia", "secreto"))
@@ -528,15 +560,15 @@ class ChatTest {
         assertEquals(0, s.de(SEND).size + s.de("noticias/item.mark").size)
     }
 
-    @Test fun `una pregunta caduca con la hora del servidor`() = prueba {
+    @Test fun `una pregunta caduca con la hora del servidor, y fuera del chat no se dice`() = prueba {
         val c = m.unido().chat
         // El móvil va once minutos adelantado, y se pregunta algo que dura diez.
         val suya = java.util.Date(System.currentTimeMillis() - 11 * 60_000)
         s.responde[GET] = {
-            val p = """{"pregunta":{"id":"a","turno":1,"titulo":"Borrar evento","texto":"Taller","caduca":"2026-11-09T06:59:00Z","estado":"pendiente"}}"""
+            val p = """{"pregunta":{"id":"a","turno":1,"titulo":"Apuntar gasto","texto":"Farmacia, 23,40 €","caduca":"2026-11-09T06:59:00Z","estado":"pendiente"}}"""
             bien("""{"seq":1,"items":[$p]}""").newBuilder().setHeader("Date", okhttp3.Headers.Builder().set("Date", suya).build()["Date"]!!).build()
         }
-        assertEquals(Respuesta("Borrar evento: Taller", pregunta = true), c.esperaRespuesta())
+        assertEquals(Respuesta("Toca para leer lo que te pregunta.", pregunta = true), c.esperaRespuesta())
         val p = c.estado.value.elementos.single().pregunta!!
         assertTrue(p.sinContestar(m.reloj.instant()))
         // Con margen: la cabecera va en segundos, y la respuesta puede tardar.

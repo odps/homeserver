@@ -130,12 +130,12 @@ class SesionTest {
             bien("""{"version_code":$codigo,"version_name":"2026.11.10-1234567","size":5000000,"sha256":"00","published_at":"2026-11-10T10:00:00Z","changes":["Algo"]}""")
         }
         s.responde["/app.json"] = app(101)
-        assertEquals(listOf("Algo"), h.novedad()!!.cambios)
+        assertEquals("2026.11.10-1234567", h.novedad().getOrThrow()!!.version)
         assertNull(autorizacion)
         s.responde["/app.json"] = app(100)
-        assertNull(h.novedad())
+        assertNull(h.novedad().getOrThrow())
         s.responde["/app.json"] = { MockResponse.Builder().code(404).build() }
-        assertNull(h.novedad())
+        assertTrue(h.novedad().isFailure) // no se sabe, que no es que esta sea la última
     }
 
     @Test fun `una excepcion no cuenta nada`() = runBlocking {

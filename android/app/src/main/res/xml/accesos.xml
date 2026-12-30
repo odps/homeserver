@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Al mantener pulsado el icono. Los abre AccesoActivity, y no la principal: mira allí por qué. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/acceso_talia"
+        android:shortcutId="talia"
+        android:shortcutLongLabel="@string/acceso_talia_largo"
+        android:shortcutShortLabel="@string/acceso_talia">
+        <intent
+            android:action="io.github.odps.homeserver.VER_CHAT"
+            android:targetClass="io.github.odps.homeserver.AccesoActivity"
+            android:targetPackage="io.github.odps.homeserver" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/acceso_gasto"
+        android:shortcutId="gasto"
+        android:shortcutLongLabel="@string/acceso_gasto_largo"
+        android:shortcutShortLabel="@string/acceso_gasto">
+        <intent
+            android:action="io.github.odps.homeserver.ANADIR_EN"
+            android:targetClass="io.github.odps.homeserver.AccesoActivity"
+            android:targetPackage="io.github.odps.homeserver">
+            <extra
+                android:name="app"
+                android:value="gastos" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/acceso_compra"
+        android:shortcutId="compra"
+        android:shortcutLongLabel="@string/acceso_compra_largo"
+        android:shortcutShortLabel="@string/acceso_compra">
+        <intent
+            android:action="io.github.odps.homeserver.ANADIR_COMPRA"
+            android:targetClass="io.github.odps.homeserver.AccesoActivity"
+            android:targetPackage="io.github.odps.homeserver" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/acceso_libro"
+        android:shortcutId="leer"
+        android:shortcutLongLabel="@string/acceso_leer_largo"
+        android:shortcutShortLabel="@string/acceso_leer">
+        <intent
+            android:action="io.github.odps.homeserver.SEGUIR_LEYENDO"
+            android:targetClass="io.github.odps.homeserver.AccesoActivity"
+            android:targetPackage="io.github.odps.homeserver" />
+    </shortcut>
+</shortcuts>

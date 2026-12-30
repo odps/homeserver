@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,17 +53,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,6 +77,7 @@ import io.github.odps.homeserver.nucleo.CasaDia
 import io.github.odps.homeserver.nucleo.CasaHoy
 import io.github.odps.homeserver.nucleo.CasaNivel
 import io.github.odps.homeserver.nucleo.CasaTarea
+import io.github.odps.homeserver.nucleo.CasaTramo
 import io.github.odps.homeserver.nucleo.CasaZona
 import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Homeserver
@@ -82,7 +85,6 @@ import io.github.odps.homeserver.nucleo.Rechazada
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -109,15 +111,17 @@ private class ManosCasa(
 
     fun noHecha(id: String) = haz { if (!casa.noHecha(id)) voz.di("Ya se ha mandado. La fecha se cambia en la web.") }
 
-    fun apunta(contador: String, dia: LocalDate, valor: Double, enVezDe: String?) {
+    fun apunta(contador: String, dia: LocalDate, valor: Double, vista: Double?, enVezDe: String?) {
         toque()
         haz {
-            casa.apunta(contador, dia, valor)
+            casa.apunta(contador, dia, valor, vista)
             if (enVezDe != null) casa.descarta(enVezDe) // con otro día, la de antes seguiría ahí
         }
     }
 
     fun lecturaDe(r: Rechazada) = casa.lectura(r)
+    fun laQueHay(r: Rechazada) = casa.laQueHay(r)
+    fun sustituye(r: Rechazada) = haz { casa.sustituye(r) }
     fun reintenta(r: Rechazada) = haz { casa.reintenta(r.clave) }
     fun descarta(r: Rechazada) = haz { casa.descarta(r.clave) }
 }
@@ -166,7 +170,7 @@ fun PantallaCasa(nucleo: Homeserver, vuelve: () -> Unit) {
         val como = comoVa(casa, e)
         val estado = when {
             v == null -> ""
-            como != null -> listOfNotNull(como, e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora) }).joinToString(" · ")
+            como != null -> listOfNotNull(como, e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora).replaceFirstChar(Char::lowercase) }).joinToString(" · ")
             else -> casaPendiente(v.tareas.filter { it.id !in esperan }, hoy)
         }
         AltoApp("Casa", estado, vuelve, enLaWeb = "Tareas, historial, lecturas antiguas y avisos del precio") { web.abre(app = "casa") }
@@ -176,7 +180,7 @@ fun PantallaCasa(nucleo: Homeserver, vuelve: () -> Unit) {
             DiceLoNoQuerido(malas.size, lista)
             LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
                 if (malas.isNotEmpty()) {
-                    item("s malas") { Cabecera("No ha salido", Modifier.seMueve(this)) }
+                    item("s malas") { Cabecera("No se ha guardado", Modifier.seMueve(this)) }
                     itemsIndexed(malas, { _, r -> r.clave }) { _, r -> NoSalio(r, v, hoy, manos, Modifier.seMueve(this)) }
                 }
                 when {
@@ -187,7 +191,7 @@ fun PantallaCasa(nucleo: Homeserver, vuelve: () -> Unit) {
                     }
                     e.fallo == Fallo.ServidorAnterior -> item("anterior") { ServidorAnterior("casa", web) }
                     e.fallo != null && !e.cargando -> item("mal") {
-                        Vacio("La casa no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { casa.hoy.refresca() } }
+                        Vacio("La casa no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { casa.hoy.refresca() } }
                     }
                     else -> item("espera") { Esperando() }
                 }
@@ -208,13 +212,13 @@ fun PantallaCasa(nucleo: Homeserver, vuelve: () -> Unit) {
         key(id) {
             val c = remember { v.contadores.find { it.id == id } }
             val clave = remember { corrige }
-            val era = remember { malas.find { it.clave == clave }?.let(casa::lectura) }
+            val mala = remember { malas.find { it.clave == clave } }
             fun cierra() {
                 contador = null
                 corrige = null
             }
             if (c == null) LaunchedEffect(Unit) { cierra() }
-            else HojaCasaLectura(c, era, hoy, ::cierra) { dia, valor -> manos.apunta(id, dia, valor, clave) }
+            else HojaCasaLectura(c, mala?.let(casa::lectura), mala?.let(casa::laQueHay), hoy, ::cierra) { dia, valor, vista -> manos.apunta(id, dia, valor, vista, clave) }
         }
     }
 }
@@ -223,7 +227,16 @@ fun PantallaCasa(nucleo: Homeserver, vuelve: () -> Unit) {
 private fun NoSalio(r: Rechazada, v: CasaHoy?, hoy: LocalDate, manos: ManosCasa, modifier: Modifier) {
     val lectura = remember(r) { manos.lecturaDe(r) }
     val c = v?.contadores?.find { it.id == r.cosa }
-    if (lectura != null) NoQuerida(
+    val hay = remember(r) { manos.laQueHay(r) }
+    if (lectura != null && hay != null) Column(modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
+        val u = c?.let { " ${it.unidad}" }.orEmpty()
+        Text("${casaContador(r.cosa)}: ya hay una lectura de${casaDe(lectura.dia, hoy)}, ${casaCifra(hay.valor)}$u", style = Estilo.fila, color = color.ink)
+        Text("Has apuntado ${casaCifra(lectura.valor)}$u. Si la cambias, la otra se pierde.", style = Estilo.menor, color = color.ink2)
+        Botones {
+            Boton("Sustituir ${casaCifra(hay.valor)} por ${casaCifra(lectura.valor)}") { manos.sustituye(r) }
+            Boton("Dejar ${casaCifra(hay.valor)}") { manos.descarta(r) }
+        }
+    } else if (lectura != null) NoQuerida(
         "${casaContador(r.cosa)}: ${casaCifra(lectura.valor)}${c?.let { " ${it.unidad}" }.orEmpty()}, ${casaDia(lectura.dia, hoy)}", r.motivo,
         { manos.reintenta(r) }, { manos.descarta(r) }, modifier, cambia = if (c != null && !r.enDuda) ({ manos.corrige(r) }) else null,
     ) else NoQuerida("Hecho: ${v?.tareas?.find { it.id == r.cosa }?.nombre ?: "una tarea"}", r.motivo, { manos.reintenta(r) }, { manos.descarta(r) }, modifier)
@@ -234,14 +247,14 @@ private fun NoSalio(r: Rechazada, v: CasaHoy?, hoy: LocalDate, manos: ManosCasa,
 @Composable
 private fun tintaDe(n: CasaNivel): Color = when (n) {
     CasaNivel.BARATA -> color.ok
-    CasaNivel.MEDIA -> color.warn
-    CasaNivel.CARA -> color.danger
+    CasaNivel.MEDIA -> color.field
+    CasaNivel.CARA -> color.warn
 }
 
 @Composable
 private fun Luz(v: CasaHoy, ahora: Instant, hoy: LocalDate, sinRed: Boolean) = Column(Modifier.padding(top = Medida.s3)) {
     val deHoy = v.dia(hoy)
-    if (deHoy != null) Ahora(deHoy, ahora)
+    if (deHoy != null) Ahora(deHoy, ahora, v.dia(hoy.plusDays(1))?.tramo(Instant.MIN))
     var manana by rememberSaveable(hoy.toEpochDay()) { mutableStateOf(false) } // pasada la medianoche, otra vez hoy
     Row(Modifier.padding(top = Medida.s2).selectableGroup(), Arrangement.spacedBy(7.dp)) {
         Pildora("Hoy", !manana, papel = Role.RadioButton) { manana = false }
@@ -251,44 +264,43 @@ private fun Luz(v: CasaHoy, ahora: Instant, hoy: LocalDate, sinRed: Boolean) = C
     if (d == null) {
         Text(casaSinPrecios(manana, ahora, sinRed), Modifier.padding(vertical = Medida.s3), style = Estilo.titular, color = color.ink2)
     } else {
-        val t = d.tramo(ahora)
-        if (t != null) Text(casaSinPartir(casaLoMejor(t, ahora)), Modifier.padding(top = Medida.s2), style = Estilo.titular, color = color.ink)
-        key(d.dia) { Barras(d, ahora.takeIf { !manana }) }
+        if (manana) d.tramo(ahora)?.let { Text(casaSinPartir(casaManana(it)), Modifier.padding(top = Medida.s2), style = Estilo.titular, color = color.ink) }
+        key(d.dia) { Tira(d, ahora.takeIf { !manana }) }
         d.deDosHoras(ahora)?.let { Text(casaSinPartir(casaSiBastanDos(it, ahora)), Modifier.padding(top = Medida.s2), style = Estilo.cuerpo, color = color.ink2) }
     }
     Text("Red Eléctrica (PVPC, sin impuestos)", Modifier.padding(top = Medida.s2), style = Estilo.menor, color = color.muted)
 }
 
-/** Lo primero que se busca: a cuánto está, y si se pone ya o se espera. */
+/** Lo primero que se busca: si se pone ya o se espera. Y debajo, a cuánto está. */
 @Composable
-private fun Ahora(d: CasaDia, ahora: Instant) {
+private fun Ahora(d: CasaDia, ahora: Instant, manana: CasaTramo?) {
     val h = d.enCurso(ahora) ?: return
-    val tinta = tintaDe(h.nivel)
-    Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
-        Etiqueta("La luz, ahora")
-        FlowRow(
-            Modifier.clearAndSetSemantics { contentDescription = "${casaPrecio(h.precio)} euros el kilovatio hora, ${casaNivel(h.nivel)}" },
-            Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.Bottom,
-        ) {
-            // Enorme, pero que con la letra al doble siga cabiendo de un lado a otro.
-            Text(casaPrecio(h.precio), style = Estilo.titulo.copy(fontSize = if (letraGrande) 40.sp else 64.sp), color = tinta, maxLines = 1)
-            Text("€/kWh · ${casaNivel(h.nivel)}", Modifier.padding(bottom = if (letraGrande) 0.dp else 13.dp), style = Estilo.fila, color = tinta)
-        }
-        Text(casaVeredicto(d, ahora), style = Estilo.portada, color = color.ink)
+    Column(Modifier.semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(Medida.s1)) {
+        Manda(casaSinPartir(casaVeredicto(d, ahora)))
+        Text(
+            buildAnnotatedString {
+                append("Ahora ")
+                withStyle(SpanStyle(color.ink, 18.sp, FontWeight.SemiBold)) { append(casaSinPartir("${casaPrecio(h.precio)} €/kWh")) }
+                append(", ${casaNivel(h.nivel)}")
+                casaYLuego(d, ahora, manana)?.let { append(" · ${casaSinPartir(it)}") }
+            },
+            style = Estilo.cuerpo, color = color.ink2,
+        )
     }
 }
 
 /**
- * Las horas del día. El dedo por encima dice el precio de cada una. [ahora]: solo si es hoy; lo
- * que ya ha pasado se apaga. La banda de detrás es el tramo que se recomienda.
+ * Las horas del día, con el color de lo que cuestan. El dedo por encima dice el precio de cada una. [ahora]: solo
+ * si es hoy; lo que ya ha pasado se apaga. La raya de debajo es el tramo que se recomienda.
  */
 @Composable
-private fun Barras(d: CasaDia, ahora: Instant?) {
+private fun Tira(d: CasaDia, ahora: Instant?) {
     val hs = d.horas
-    val tramo = d.tramo(ahora ?: Instant.MIN)
+    val tramo = casaRecomienda(d, ahora ?: Instant.MIN)
     val enCurso = ahora?.let { t -> hs.indexOfLast { it.desde <= t } } ?: -1
     var elegida by rememberSaveable(enCurso) { mutableStateOf<Int?>(null) } // al cambiar la hora, otra vez la de ahora
-    val i = elegida?.takeIf { it in hs.indices } ?: enCurso.takeIf { it >= 0 } ?: hs.indexOfFirst { it.desde == tramo?.desde }.coerceAtLeast(0)
+    val tocada = elegida?.takeIf { it in hs.indices }
+    val i = tocada ?: enCurso.takeIf { it >= 0 } ?: hs.indexOfFirst { it.desde == tramo?.desde }.coerceAtLeast(0)
 
     val toque = LocalHapticFeedback.current
     val ahoraVa by rememberUpdatedState(i)
@@ -298,17 +310,15 @@ private fun Barras(d: CasaDia, ahora: Instant?) {
         elegida = n
     }
     val leida = (if (i == enCurso) "Ahora, " else "") + casaHora(hs[i])
-    Text(casaSinPartir(leida), Modifier.padding(top = Medida.s3, bottom = Medida.s1).clearAndSetSemantics {}, style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink)
 
     val tintas = CasaNivel.entries.associateWith { tintaDe(it) }
     val c = color
-    val banda = aspecto.accentSoft
     val acento = aspecto.accent
     val mide = rememberTextMeasurer()
-    val letra = Estilo.cifra.copy(color = c.muted)
-    val pie = with(LocalDensity.current) { mide.measure("0", letra).size.height.toDp() } + 6.dp
+    val letra = Estilo.menor.copy(color = c.muted, fontSize = 11.sp, fontFeatureSettings = "tnum")
+    val renglon = with(LocalDensity.current) { mide.measure("0", letra).size.height.toDp() }
     Canvas(
-        Modifier.fillMaxWidth().height(136.dp + pie)
+        Modifier.padding(top = Medida.s2).fillMaxWidth().height(48.dp + renglon + 9.dp)
             .pointerInput(hs) { detectTapGestures { elige(it.x, size.width) } }
             .pointerInput(hs) { detectHorizontalDragGestures(onDragStart = { elige(it.x, size.width) }) { x, _ -> elige(x.position.x, size.width) } }
             .semantics {
@@ -318,54 +328,50 @@ private fun Barras(d: CasaDia, ahora: Instant?) {
                 setProgress { p -> elegida = p.roundToInt().coerceIn(hs.indices); true }
             },
     ) {
-        val alto = size.height - pie.toPx()
+        val alto = 48.dp.toPx()
         val paso = size.width / hs.size
-        val techo = maxOf(hs.maxOf { it.precio }, .01)
-        val suelo = minOf(hs.minOf { it.precio }, 0.0)
-        val margen = 8.dp.toPx() // para que la más alta no toque el borde de la banda
-        fun y(p: Double) = margen + ((techo - p) / (techo - suelo) * (alto - margen)).toFloat()
-        val cero = y(0.0)
+        val hueco = .75.dp.toPx()
         val redonda = CornerRadius(3.dp.toPx())
-
+        hs.forEachIndexed { n, h ->
+            drawRoundRect(tintas.getValue(h.nivel), Offset(n * paso + hueco, 0f), Size(paso - 2 * hueco, alto), redonda, alpha = if (n < enCurso) .32f else 1f)
+        }
+        // La de ahora, y la que se lee si es otra. Antes que el rótulo del tramo, que si no lo cruza la raya.
+        for (n in setOf(enCurso, tocada ?: enCurso)) if (n >= 0) {
+            val raya = 2.dp.toPx()
+            drawRoundRect(c.ink, Offset(n * paso + raya / 2, raya / 2), Size(paso - raya, alto - raya), redonda, style = Stroke(raya))
+        }
         if (tramo != null) {
             val suyas = hs.indices.filter { hs[it].desde >= tramo.desde && hs[it].desde < tramo.hasta }
             if (suyas.isNotEmpty()) {
-                val de = Offset(suyas.first() * paso, 0f)
+                val x = suyas.first() * paso
                 val ancho = suyas.size * paso
-                drawRoundRect(banda, de, Size(ancho, alto), redonda)
-                drawRect(acento, de.copy(y = alto), Size(ancho, 3.dp.toPx())) // y con color parecido, la raya la dice
+                drawRect(acento, Offset(x + hueco, alto + 2.dp.toPx()), Size(ancho - 2 * hueco, 3.dp.toPx()))
+                // Sobre su propio fondo, que debajo puede haber cualquiera de los tres.
+                val t = mide.measure(casaCorto(tramo), letra.copy(color = c.ink, fontWeight = FontWeight.Bold))
+                val aire = 4.dp.toPx()
+                if (t.size.width + 2 * aire <= ancho) {
+                    val de = Offset(x + (ancho - t.size.width) / 2, (alto - t.size.height) / 2)
+                    drawRoundRect(c.card, de - Offset(aire, 1.dp.toPx()), Size(t.size.width + 2 * aire, t.size.height + 2.dp.toPx()), CornerRadius(5.dp.toPx()))
+                    drawText(t, topLeft = de)
+                }
             }
         }
-        val hueco = 1.dp.toPx()
-        val minima = 2.dp.toPx() // un precio de cero también se ve
-        hs.forEachIndexed { n, h ->
-            val punta = y(h.precio)
-            val largo = maxOf(abs(cero - punta), minima)
-            val arriba = if (h.precio < 0) cero else cero - largo
-            val pasada = n < enCurso
-            drawRoundRect(tintas.getValue(h.nivel), Offset(n * paso + hueco, arriba), Size(paso - 2 * hueco, largo), redonda, alpha = if (pasada && n != i) .32f else 1f)
-            if (n == i) {
-                // La que se lee: un marco, para no quitarle su color.
-                val x = n * paso + paso / 2
-                drawLine(c.ink, Offset(x, 0f), Offset(x, (arriba - 3.dp.toPx()).coerceAtLeast(0f)), 1.5.dp.toPx())
-                drawRoundRect(
-                    c.ink, Offset(n * paso + hueco, arriba), Size(paso - 2 * hueco, largo), redonda,
-                    style = Stroke(1.5.dp.toPx()),
-                )
-            }
-        }
-        if (suelo < 0) drawLine(c.field, Offset(0f, cero), Offset(size.width, cero), 1.dp.toPx())
         var libre = 0f
         hs.forEachIndexed { n, h ->
             val hora = h.desde.atZone(CasaZona).hour
-            if (hora % 6 != 0) return@forEachIndexed
+            if (hora % 3 != 0) return@forEachIndexed
             val t = mide.measure("$hora", letra)
             val x = (n * paso + paso / 2 - t.size.width / 2).coerceIn(0f, size.width - t.size.width)
             if (x < libre) return@forEachIndexed
-            drawText(t, topLeft = Offset(x, alto + 5.dp.toPx()))
+            drawText(t, topLeft = Offset(x, alto + 7.dp.toPx()))
             libre = x + t.size.width + 6.dp.toPx()
         }
     }
+    // Sin tocar nada, las cifras del día: la hora de ahora ya está arriba.
+    Text(
+        casaSinPartir(if (tocada != null) leida else casaCifras(d)), Modifier.padding(top = Medida.s1).semantics { if (tocada != null) hideFromAccessibility() },
+        style = Estilo.cuerpo, color = if (tocada != null) color.ink else color.ink2,
+    )
 }
 
 // ---- El mantenimiento ----
@@ -374,39 +380,31 @@ private fun LazyListScope.mantenimiento(
     tareas: List<CasaTarea>, hoy: LocalDate, esperan: Set<String>, abierto: Boolean, abre: () -> Unit, manos: ManosCasa, aLaWeb: () -> Unit,
 ) {
     val (luego, ya) = tareas.partition { it.alDia(hoy) }
-    item("s tareas") { Cabecera("Mantenimiento", Modifier.seMueve(this), ya.count { it.id !in esperan }, "por hacer") }
+    item("s tareas") { Cabecera("Toca en casa", Modifier.seMueve(this), ya.count { it.id !in esperan }, "por hacer") }
     if (tareas.isEmpty()) item("sin tareas") {
         Column(Modifier.padding(vertical = Medida.s2), Arrangement.spacedBy(Medida.s2)) {
-            Text("No hay tareas. Los filtros, la caldera, el detector de humo… se apuntan en la web, y aquí sale lo que toca.", style = Estilo.cuerpo, color = color.ink2)
-            Boton("Abrir en la web", onClick = aLaWeb)
+            Text("Aún no hay tareas, como limpiar los filtros o revisar la caldera.", style = Estilo.cuerpo, color = color.ink2)
+            Boton("Crear la primera en la web", onClick = aLaWeb)
         }
     } else if (ya.isEmpty()) item("nada") {
-        Text("Nada que hacer por ahora.", Modifier.padding(vertical = Medida.s3), style = Estilo.titular, color = color.ink2)
+        Text("Nada por ahora.", Modifier.padding(vertical = Medida.s3), style = Estilo.titular, color = color.ink2)
     }
     itemsIndexed(ya, { _, t -> t.id }, { _, _ -> "tarea" }) { i, t -> UnaTarea(t, hoy, t.id in esperan, i == ya.lastIndex, manos, Modifier.seMueve(this)) }
     if (luego.isEmpty()) return
     item("al dia") {
-        val gira = if (abierto) 180f else 0f
-        Row(
-            Modifier.seMueve(this).fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClick = abre).heightIn(min = Medida.tap)
-                .semantics { stateDescription = if (abierto) "desplegado" else "plegado" },
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-            Text("Al día (${luego.size})", Modifier.weight(1f), style = Estilo.boton, color = color.ink2)
-            Icon(Iconos.abre, null, Modifier.size(20.dp * crece).rotate(gira), color.muted)
-        }
+        Plegable("Al día · ${luego.size}", abierto, Modifier.seMueve(this), abre)
     }
     if (abierto) itemsIndexed(luego, { _, t -> t.id }, { _, _ -> "tarea" }) { i, t ->
         UnaTarea(t, hoy, t.id in esperan, i == luego.lastIndex, manos, Modifier.seMueve(this), aMano = false)
     }
 }
 
-/** Tocarla la abre: la nota entera y «otro día». [aMano]: con su «Hecho» al lado. */
+/** Tocarla la abre: la nota entera y «otro día». [aMano]: con su «Hecha» al lado. */
 @Composable
 private fun UnaTarea(t: CasaTarea, hoy: LocalDate, hecha: Boolean, ultima: Boolean, manos: ManosCasa, modifier: Modifier, aMano: Boolean = true) = Column(modifier) {
     val boton: @Composable () -> Unit = {
         if (hecha) Boton("Deshacer") { manos.noHecha(t.id) }
-        else if (aMano) Boton("Hecho", Modifier.semantics { contentDescription = "Hecho: ${t.nombre}" }) { manos.hecha(t, LocalDate.now(CasaZona)) } // el de tocar: `hoy` puede ir un minuto por detrás
+        else if (aMano) Boton("Hecha", Modifier.semantics { contentDescription = "Hecha: ${t.nombre}" }, Clase.LISTA) { manos.hecha(t, LocalDate.now(CasaZona)) } // el de tocar: `hoy` puede ir un minuto por detrás
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Column(
@@ -416,16 +414,16 @@ private fun UnaTarea(t: CasaTarea, hoy: LocalDate, hecha: Boolean, ultima: Boole
         ) {
             Text(t.nombre, style = Estilo.fila, color = if (hecha) color.muted else color.ink)
             if (hecha) {
-                // Con red sale en nada: lo de «sin enviar», solo si se queda.
+                // Con red sale en nada: lo de «por mandar», solo si se queda.
                 val tarda by produceState(false) {
                     delay(PARA_DESHACER + 1_500)
                     value = true
                 }
-                Text(if (tarda) "Hecha, sin enviar" else "Hecha", style = Estilo.menor, color = aspecto.accent)
+                Text(if (tarda) "Hecha, por mandar" else "Hecha", style = Estilo.menor, color = aspecto.accent)
             } else {
                 val falta = t.faltan(hoy)
                 Text(
-                    listOf(casaPlazo(t, hoy), casaCada(t)).filter { it.isNotEmpty() }.joinToString(" · "), style = Estilo.menor,
+                    sinPartir(listOf(casaPlazo(t, hoy), casaCada(t)).filter { it.isNotEmpty() }.joinToString(" · ")), style = Estilo.menor,
                     color = if (falta < 0) color.danger else if (falta == 0L) color.warn else color.muted,
                 )
                 if (aMano) t.nota?.let { Text(it, style = Estilo.menor, color = color.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -454,7 +452,7 @@ private fun LazyListScope.contadores(cs: List<CasaContador>, hoy: LocalDate, esp
                         Text(casaContador(c.id), style = Estilo.fila, color = color.ink)
                         c.ultima?.let { Text("${casaCifra(it.valor)} ${c.unidad}", style = Estilo.cifra.copy(fontSize = 15.sp), color = color.ink2) }
                     }
-                    Text(listOfNotNull(casaLeido(c, hoy), "sin enviar".takeIf { c.id in esperan }).joinToString(" · "), style = Estilo.menor, color = color.muted)
+                    Text(listOfNotNull(casaLeido(c, hoy), "por mandar".takeIf { c.id in esperan }).joinToString(" · "), style = Estilo.menor, color = color.muted)
                 }
                 Row(Modifier.size(32.dp * crece).background(aspecto.accentSoft, CircleShape), Arrangement.Center, Alignment.CenterVertically) {
                     Icon(Iconos.mas, null, Modifier.size(19.dp * crece), aspecto.accent)

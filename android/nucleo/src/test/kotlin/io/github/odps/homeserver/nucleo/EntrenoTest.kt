@@ -194,6 +194,55 @@ class EntrenoTest {
         assertEquals(Instant.parse("2026-11-03T18:23:00Z"), d.ve.sesion!!.acaba)
     }
 
+    @Test fun `una sesion libre entera sin red, matando la app`() = runBlocking {
+        s.responde["entreno/exercises.get"] = { p -> if (p.token !in s.valen) null else bien(fixture("entreno/exercises.get")) }
+        var e = abierto()
+        assertTrue(e.traeCatalogo())
+        assertTrue(e.traeCatalogo()) // el mismo día, una vez
+        assertEquals(1, s.de("entreno/exercises.get").size)
+        m.sinRed = true
+        e = otra()
+        assertNull(e.mesa.value)
+        assertTrue(e.traeCatalogo())
+        // Dos de nombre parecido: cada serie, al suyo.
+        val (plano, inclinado) = e.catalogo.loGuardado()!!.ejercicios.filter { "mancuernas" in it.nombre }.map { it.plan() }
+        e.prepara("2026-11-03") { it.copy(rutina = "libre", anadidos = listOf(plano, inclinado)) }
+        e.apunta(inclinado.clave, rep(10, 14.0), nombre = inclinado.nombre, tipo = inclinado.tipo)
+        e = otra()
+        e.prepara("2026-11-03")
+        assertEquals("libre" to listOf(plano, inclinado), e.mesa.value!!.run { rutina to anadidos })
+        e.apunta(plano.clave, rep(8, 20.0), nombre = plano.nombre, tipo = plano.tipo)
+        e.apunta("hollow_hold", EntrenoSerie(segundos = 40), nombre = "Hollow hold", tipo = EntrenoTipo.TIEMPO)
+        e = otra()
+        assertEquals(
+            listOf("Press inclinado con mancuernas" to EntrenoTipo.REPES, "Press de banca con mancuernas" to EntrenoTipo.REPES),
+            e.ve.sesion!!.ejercicios.take(2).map { it.nombre to it.tipo },
+        )
+        assertEquals(EntrenoTipo.TIEMPO, e.ve.sesion!!.ejercicios.last().tipo)
+        e.corrige(plano.clave, e.ve.hechas(plano.clave).single().copy(repes = 7))
+        assertEquals(plano.nombre, e.ve.sesion!!.ejercicios[1].nombre)
+        e.termina("2026-11-03")
+        m.sinRed = false
+        assertTrue(e.casa.vaciaCola())
+        assertEquals(listOf("10x14.0"), g.hechas("incline_dumbbell_press"))
+        assertEquals(listOf("7x20.0"), g.hechas("dumbbell_bench_press"))
+        assertTrue(escritas().filter { it.op == "entreno/set.save" }.all { it.cuerpo.keys == setOf("exercise", "at", "set") })
+        assertNotNull(g.acaba)
+        // Otro día se empieza de nuevo, y el catálogo no se ha vuelto a pedir por apuntar.
+        assertEquals(1, s.de("entreno/exercises.get").size)
+        e.prepara("2026-11-04")
+        assertEquals(EntrenoMesa("2026-11-04"), e.mesa.value)
+    }
+
+    @Test fun `con un servidor sin catalogo se sigue entrenando`() = runBlocking {
+        s.responde["entreno/exercises.get"] = { p -> if (p.token !in s.valen) null else mal(404, "not_found") }
+        val e = abierto()
+        assertFalse(e.traeCatalogo())
+        assertEquals(Fallo.ServidorAnterior, e.catalogo.estado.value.fallo)
+        e.apunta(BANCA, rep(6))
+        assertEquals(listOf("6x60.0"), g.hechas(BANCA))
+    }
+
     @Test fun `con la respuesta perdida, corregir y quitar van detras y no se repite nada`() = runBlocking {
         val e = abierto()
         g.sePierde = { true }
@@ -339,10 +388,37 @@ class EntrenoTest {
         assertEquals(Fallo.ServidorAnterior, e.hoy.estado.value.fallo)
     }
 
+    @Test fun `el descanso sigue al volver, aunque Android haya quitado su notificacion`() = runBlocking {
+        val e = m.unido().entreno
+        assertNull(e.descansoGuardado())
+        val d = EntrenoDescanso(m.reloj.millis() + 90_000, 90, "Press banca · serie 2 de 3")
+        e.guardaDescanso(d)
+        m.reloj.ahora = m.reloj.ahora.plusSeconds(60)
+        assertEquals(d, m.otraVez().entreno.descansoGuardado())
+        // Con «+30 s» vale el último.
+        val mas = d.copy(fin = d.fin + 30_000, segundos = 120)
+        e.guardaDescanso(mas)
+        m.reloj.ahora = m.reloj.ahora.plusSeconds(30)
+        assertEquals(mas, m.otraVez().entreno.descansoGuardado())
+        // Ya ha acabado, o han atrasado el reloj.
+        m.reloj.ahora = m.reloj.ahora.plusSeconds(30)
+        assertNull(m.otraVez().entreno.descansoGuardado())
+        m.reloj.ahora = m.reloj.ahora.minusSeconds(3600)
+        assertNull(m.otraVez().entreno.descansoGuardado())
+        e.guardaDescanso(EntrenoDescanso(m.reloj.millis() + 90_000, 90, "x"))
+        e.guardaDescanso(null)
+        assertNull(m.otraVez().entreno.descansoGuardado())
+        e.guardaDescanso(EntrenoDescanso(m.reloj.millis() + 90_000, 90, "x"))
+        e.casa.desvincula()
+        e.guardaDescanso(d)
+        assertTrue(m.almacen.ficheros.keys.toString(), m.almacen.ficheros.isEmpty())
+    }
+
     @Test fun `al desvincular no queda nada`() = runBlocking {
         val e = abierto()
         m.sinRed = true
         e.apunta(BANCA, rep(6))
+        e.prepara("2026-11-03") { it.copy(rutina = "libre") }
         e.casa.desvincula()
         assertNull(e.hoy.estado.value.valor)
         assertTrue(m.almacen.ficheros.keys.toString(), m.almacen.ficheros.isEmpty())

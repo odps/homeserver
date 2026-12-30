@@ -32,15 +32,30 @@ private fun dias(n: Long) = when {
     else -> "en ${Math.round(n / 365.25)} años"
 }
 
+/** Con fecha y con km, si manda lo segundo. */
+private fun aprietanLosKm(t: CocheTarea, hoy: LocalDate) = t.dia != null && t.km != null && when (t.estado(hoy)) {
+    CocheEstado.VENCIDA -> t.dia!! >= hoy
+    CocheEstado.PRONTO -> t.dia!! > hoy.plusDays(30)
+    CocheEstado.BIEN -> false
+}
+
+/** Al lado de su nombre, solo la que aprieta: «Venció hace 5 días», «En 9 días», «Faltan ≈ 1.600 km». */
+fun cocheEnCorto(t: CocheTarea, kmHoy: Int, hoy: LocalDate): String {
+    t.hecha?.let { return "Hecho · por mandar" }
+    val dia = t.dia?.takeIf { !aprietanLosKm(t, hoy) }
+    val km = t.km
+    return when {
+        dia != null -> DAYS.between(hoy, dia).let { n -> (if (n < 0) "Venció ${dias(n)}" else if (n < 2) "Vence ${dias(n)}" else dias(n)).mayuscula() }
+        km == null -> "Sin fecha"
+        km > kmHoy -> "Faltan ≈ ${cocheCifra(km - kmHoy)} km"
+        else -> "Tocaba a los ${cocheCifra(km)} km"
+    }
+}
+
 /** Cuándo toca, una línea por cada forma de vencer: primero la que aprieta, que es la que va en color. Los km de hoy son estimados. */
 fun cocheCuando(t: CocheTarea, kmHoy: Int, hoy: LocalDate): List<String> {
     t.hecha?.let { h ->
-        return listOf("Hecho${if (h.dia == hoy) "" else " el ${cocheDia(h.dia, hoy)}"} · sin enviar", t.dia?.let { "La próxima, el ${cocheDia(it, hoy)}" }).filterNotNull()
-    }
-    val porKm = t.dia != null && t.km != null && when (t.estado(hoy)) {
-        CocheEstado.VENCIDA -> t.dia!! >= hoy
-        CocheEstado.PRONTO -> t.dia!! > hoy.plusDays(30)
-        CocheEstado.BIEN -> false
+        return listOf("Hecho${if (h.dia == hoy) "" else " el ${cocheDia(h.dia, hoy)}"} · por mandar", t.dia?.let { "La próxima, el ${cocheDia(it, hoy)}" }).filterNotNull()
     }
     return listOfNotNull(
         t.dia?.let {
@@ -51,7 +66,7 @@ fun cocheCuando(t: CocheTarea, kmHoy: Int, hoy: LocalDate): List<String> {
             }
         },
         t.km?.let { if (it > kmHoy) "A los ${cocheCifra(it)} km, faltan ≈ ${cocheCifra(it - kmHoy)}" else "Tocaba a los ${cocheCifra(it)} km" },
-    ).let { if (porKm) it.reversed() else it }.ifEmpty { listOf("Sin fecha") }
+    ).let { if (aprietanLosKm(t, hoy)) it.reversed() else it }.ifEmpty { listOf("Sin fecha") }
 }
 
 /** De dónde salen los km de hoy. */
@@ -72,7 +87,7 @@ fun cocheHaSalido(q: CocheQueda<CocheRepostaje>, a: CocheApunte, unidad: String)
     return when (q) {
         is CocheQueda.Bien -> q.valor?.consumo?.let { "${cocheCifra(it, 1)} $unidad/100 km · $precio" } ?: "Apuntado: $precio"
         CocheQueda.Espera -> "Apuntado: $precio. El consumo, en cuanto llegue a tu servidor."
-        is CocheQueda.Mal -> "Sin apuntar: ${q.motivo}"
+        is CocheQueda.Mal -> "No se ha guardado: ${q.motivo}"
     }
 }
 
@@ -83,7 +98,7 @@ fun cocheHechaDicho(q: CocheQueda<CocheTarea>, nombre: String, hoy: LocalDate) =
         if (cuando.isEmpty()) "$nombre: hecho, y sin próxima fecha." else "$nombre: hecho. La próxima, $cuando."
     } ?: "$nombre: hecho."
     CocheQueda.Espera -> "$nombre: hecho. Se manda solo en cuanto se pueda."
-    is CocheQueda.Mal -> "Sin apuntar: ${q.motivo}"
+    is CocheQueda.Mal -> "No se ha guardado: ${q.motivo}"
 }
 
 private val es: Locale = Locale.forLanguageTag("es-ES")

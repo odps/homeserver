@@ -46,6 +46,8 @@ internal class Averia(
     val campo: String? = null,
     /** En un conflicto, lo que hay ahora. */
     val actual: JsonObject? = null,
+    /** En un 429, lo que pide que se espere (Retry-After), en milisegundos. */
+    val espera: Long? = null,
 ) : Exception("$estado $codigo")
 
 internal fun desvinculado() = Averia(Fallo.Desvinculado)
@@ -69,6 +71,32 @@ internal class SiHaCambiado(val etag: String?) : AbstractCoroutineContextElement
 
     @Volatile var nuevo: String? = null
     val peticiones = AtomicInteger()
+}
+
+private const val ESPERA = 3_000L // si un 429 no dice cuánto
+internal const val MAX_ESPERA = 60_000L // el servidor cuenta por minutos
+private const val MAX_ESPERAS = 3
+
+/** Cuánto esperar tras un 429 cuando ya se ha esperado [van] veces: lo que pida el servidor, y el doble cada vez. */
+internal fun esperaTras(van: Int, pide: Long?): Long = (pide ?: ESPERA) shl minOf(van, MAX_ESPERAS)
+
+/**
+ * En el contexto de una lectura: si el servidor dice que son demasiadas peticiones, se repite sola unas pocas veces.
+ * Una escritura, nunca: esa espera en la cola, con su clave ([Homeserver.vaciaCola]).
+ */
+internal class Paciencia(private val duerme: suspend (Long) -> Unit) : AbstractCoroutineContextElement(Paciencia) {
+    companion object Key : CoroutineContext.Key<Paciencia>
+
+    private val van = AtomicInteger()
+
+    /** false: ya no se espera más, o pide demasiado. */
+    suspend fun espera(a: Averia): Boolean {
+        val n = van.getAndIncrement()
+        val rato = esperaTras(n, a.espera)
+        if (n >= MAX_ESPERAS || rato > MAX_ESPERA) return false
+        duerme(rato)
+        return true
+    }
 }
 
 internal class Red(http: OkHttpClient) {
@@ -203,7 +231,7 @@ internal fun lee(r: Response, soloJSON: Boolean = true): String {
     // (un wifi con página de entrada, el túnel): no es un no.
     val e = if (esJSON) runCatching { json.decodeFromString(SobreError.serializer(), cuerpo).error }.getOrNull() else null
     throw when {
-        r.code == 429 -> Averia(Fallo.Limite, r.code, e?.code.orEmpty())
+        r.code == 429 -> Averia(Fallo.Limite, r.code, e?.code.orEmpty(), espera = r.pideEsperar())
         e == null || e.code.isEmpty() || r.code !in 400..499 || r.code == 401 || r.code == 408 ->
             Averia(Fallo.ServidorCaido, r.code, e?.code.orEmpty(), mensaje = e?.message.orEmpty().take(MAX_MENSAJE))
         else -> Averia(
@@ -211,6 +239,14 @@ internal fun lee(r: Response, soloJSON: Boolean = true): String {
             r.code, e.code, definitiva = true, campo = e.field, actual = e.details?.get("current") as? JsonObject,
         )
     }
+}
+
+/** Retry-After: segundos o una fecha, según el reloj de quien contesta. */
+private fun Response.pideEsperar(): Long? {
+    val s = header("Retry-After")?.trim() ?: return null
+    val ms = s.toLongOrNull()?.coerceIn(0, 86_400)?.times(1_000)
+        ?: headers.getDate("Retry-After")?.let { it.time - (headers.getDate("Date")?.time ?: receivedResponseAtMillis) }
+    return ms?.takeIf { it > 0 }
 }
 
 /**

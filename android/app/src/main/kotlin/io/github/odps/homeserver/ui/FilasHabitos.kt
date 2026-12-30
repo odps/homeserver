@@ -43,23 +43,30 @@ fun rachaHabito(h: Habito, hoy: LocalDate): String? = h.racha(hoy).takeIf { it >
     if (n >= 7 && n == h.mejor(hoy)) "$cuanta, tu mejor racha" else cuanta
 }
 
-/** Lo que va bajo el nombre. */
+/** Lo que va bajo el nombre, junto a sus siete días. Vacío en uno de sí o no que toca: ya lo dicen los cuadros. */
 fun pieHabito(h: Habito, dia: LocalDate, hoy: LocalDate): String {
     fun lunes(d: LocalDate) = d.minusDays(d.dayOfWeek.value - 1L)
     val cual = if (lunes(dia) == lunes(hoy)) "esta semana" else "esa semana"
     val semana = "${h.hechosEnSemana(dia)} de ${h.porSemana} $cual".takeIf { h.semanal && h.seSabe(lunes(dia)) }
-    val racha = rachaHabito(h, hoy)
-    return listOfNotNull(cuantoHabito(h, dia), semana, racha ?: cadaHabito(h.datos).takeIf { semana == null }).joinToString(" · ")
+    return listOfNotNull(cuantoHabito(h, dia), semana, cadaHabito(h.datos).takeIf { !h.toca(dia) && semana == null }).joinToString(" · ")
 }
 
-fun fraseHabitos(hechos: Int, total: Int, esHoy: Boolean): String {
-    val quedan = total - hechos
-    return when {
-        total == 0 -> if (esHoy) "Hoy no toca nada" else "Ese día no tocaba nada"
-        quedan == 0 -> if (esHoy) "Lo de hoy, hecho" else "Todo hecho"
-        !esHoy -> if (quedan == 1) "Quedó 1 sin marcar" else "Quedaron $quedan sin marcar"
-        hechos == 0 -> if (quedan == 1) "1 por hacer" else "$quedan por hacer"
-        else -> if (quedan == 1) "Te queda 1" else "Te quedan $quedan"
+/** Lo que se cuenta de él al abrirlo. */
+fun sobreHabito(h: Habito, hoy: LocalDate) = listOfNotNull(cadaHabito(h.datos), rachaHabito(h, hoy)?.let { "racha de $it" }).joinToString(" · ")
+
+/** Cómo quedó un día en sus cuadros. */
+enum class CuadroHabito { HECHO, A_MEDIAS, PENDIENTE, SIN_HACER, NO_TOCA }
+
+/** Los siete días de la semana de [dia]. */
+fun semanaHabito(h: Habito, dia: LocalDate, hoy: LocalDate): List<CuadroHabito> = List(7) { i ->
+    val d = dia.minusDays(dia.dayOfWeek.value - 1L - i)
+    when {
+        h.hecho(d) -> CuadroHabito.HECHO
+        h.cantidad(d) > 0 -> CuadroHabito.A_MEDIAS
+        d > hoy || d < h.desde || !h.seSabe(d) || !h.toca(d) -> CuadroHabito.NO_TOCA
+        d == hoy -> CuadroHabito.PENDIENTE
+        h.semanal -> CuadroHabito.NO_TOCA // pudo ser cualquier otro día
+        else -> CuadroHabito.SIN_HACER
     }
 }
 

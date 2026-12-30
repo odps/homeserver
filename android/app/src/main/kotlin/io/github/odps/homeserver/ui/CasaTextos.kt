@@ -48,26 +48,39 @@ fun casaNivel(n: CasaNivel) = when (n) {
 /** Lo que se lee de una barra. */
 fun casaHora(h: CasaHora) = "${deA(h.desde, h.hasta)} · ${casaPrecio(h.precio)} $POR_KWH · ${casaNivel(h.nivel)}"
 
-/** ¿La pongo ya, o espero? */
+/** El tramo que se señala: el mejor que queda, salvo que ya haya empezado y nada suyo sea barato. */
+fun casaRecomienda(d: CasaDia, ahora: Instant): CasaTramo? =
+    d.tramo(ahora)?.takeIf { it.desde > ahora || d.horasDe(it).any { h -> h.nivel == CasaNivel.BARATA } }
+
+/** ¿La pongo ya, o espero? Lo mismo que contesta la web. */
 fun casaVeredicto(d: CasaDia, ahora: Instant): String {
-    val t = d.tramo(ahora)
+    val t = d.tramo(ahora) ?: return "La luz, hoy"
     return when {
-        // Lo mejor que queda puede ser caro: entonces no es bueno, es que ya no hay otro.
-        t != null && t.desde <= ahora -> if (d.horasDe(t).any { it.nivel == CasaNivel.BARATA }) "Buen momento" else "Hoy ya no baja más"
-        else -> when (d.enCurso(ahora)?.nivel) {
-            CasaNivel.BARATA -> "Buen momento"
-            CasaNivel.CARA -> "Mejor espera"
-            else -> "Si puedes, espera"
-        }
+        casaRecomienda(d, ahora) == null -> "Hoy ya no baja más"
+        t.desde <= ahora || d.enCurso(ahora)?.nivel == CasaNivel.BARATA -> "Ahora es buen momento"
+        else -> "Mejor, de ${deA(t.desde, t.hasta)}"
     }
 }
 
-/** La frase que manda. [ahora]: para mañana, cualquiera de antes. */
-fun casaLoMejor(t: CasaTramo, ahora: Instant): String = when {
-    t.desde <= ahora -> "Ahora, ${hastaLas(t.hasta)}"
-    t.horas <= 1 -> "La hora más barata que queda, de ${deA(t.desde, t.hasta)}"
-    else -> "Lo mejor, de ${deA(t.desde, t.hasta)}"
-} + ", a ${casaPrecio(t.precio)} $POR_KWH"
+/** Lo que va tras el precio de ahora: hasta cuándo, o cuánto costará si se espera. */
+fun casaYLuego(d: CasaDia, ahora: Instant, manana: CasaTramo?): String? {
+    val t = d.tramo(ahora) ?: return null
+    return when {
+        casaRecomienda(d, ahora) == null -> manana?.let { "mañana, de ${deA(it.desde, it.hasta)}, ${casaPrecio(it.precio)}" }
+        t.desde <= ahora -> hastaLas(t.hasta)
+        d.enCurso(ahora)?.nivel == CasaNivel.BARATA -> "de ${deA(t.desde, t.hasta)}, ${casaPrecio(t.precio)}"
+        else -> "entonces, ${casaPrecio(t.precio)}"
+    }
+}
+
+/** Para mañana, que aún no se compara con ahora. */
+fun casaManana(t: CasaTramo) = "Mejor, de ${deA(t.desde, t.hasta)}, a ${casaPrecio(t.precio)} $POR_KWH"
+
+/** «14–17», encima de su trozo de la tira. */
+fun casaCorto(t: CasaTramo) = "${horaDe(t.desde)}–${finDe(t.hasta)}"
+
+/** El día de un vistazo. */
+fun casaCifras(d: CasaDia) = "Entre ${casaPrecio(d.horas.minOf { it.precio })} y ${casaPrecio(d.horas.maxOf { it.precio })} · media\u00a0${casaPrecio(d.horas.map { it.precio }.average())}"
 
 fun casaSiBastanDos(t: CasaTramo, ahora: Instant): String {
     val cuando = if (t.desde <= ahora) "ahora, ${hastaLas(t.hasta)}" else "de ${deA(t.desde, t.hasta)}"
@@ -96,6 +109,9 @@ fun casaDia(d: LocalDate, hoy: LocalDate) = when (d) {
     hoy.plusDays(1) -> "mañana"
     else -> "el ${corta(d, hoy)}"
 }
+
+/** «hoy», «ayer» o «el 9 nov», detrás de un «de». */
+fun casaDe(d: LocalDate, hoy: LocalDate) = casaDia(d, hoy).let { if (it.startsWith("el ")) "l ${it.drop(3)}" else " $it" }
 
 fun casaPlazo(t: CasaTarea, hoy: LocalDate): String {
     val n = t.faltan(hoy)
@@ -144,11 +160,14 @@ fun casaContador(id: String) = when (id) {
     else -> id
 }
 
+/** Una media no tiene la precisión del contador. */
+private fun alDiaCasa(v: Double) = conComa(if (v < 1) "0.##" else "#,##0.#").format(v)
+
 /** «Ayer · 7 kWh al día desde el 10 oct». */
 fun casaLeido(c: CasaContador, hoy: LocalDate): String {
     val u = c.ultima ?: return "Aún sin lecturas"
     val gasto = c.gasto?.let { g ->
-        "${casaCifra(g.alDia)} ${c.unidad} al día " +
+        "${alDiaCasa(g.alDia)} ${c.unidad} al día " +
             if (g.hasta == u.dia) "desde ${casaDia(g.desde, hoy)}" else "del ${corta(g.desde, hoy)} al ${corta(g.hasta, hoy)}"
     }
     return listOfNotNull(casaDia(u.dia, hoy).mayuscula(), gasto).joinToString(" · ")

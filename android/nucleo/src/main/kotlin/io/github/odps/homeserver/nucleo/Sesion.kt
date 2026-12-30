@@ -6,6 +6,7 @@ import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -47,11 +48,22 @@ internal class Sesion(
     suspend fun pide(op: String, cuerpo: JsonObject, clave: String? = null): String = manda(op, cuerpo.enCuerpo(), clave)
 
     suspend fun manda(op: String, cuerpo: RequestBody, clave: String? = null, plazo: Duration? = null): String =
-        conToken { v, t -> red.manda(v.servidor, op, cuerpo, t, clave, plazo) }
+        conToken(repite = clave == null) { v, t -> red.manda(v.servidor, op, cuerpo, t, clave, plazo) }
 
     /** [ruta]: «libros/file/book/…». Con [cuerpo], una operación que contesta un fichero. */
     suspend fun <R> fichero(ruta: String, cabeceras: Map<String, String> = emptyMap(), cuerpo: RequestBody? = null, plazo: Duration? = null, lee: (Response) -> R): R =
-        conToken { v, t -> red.fichero(v.servidor, ruta, t, cabeceras, cuerpo, plazo, lee) }
+        conToken(repite = true) { v, t -> red.fichero(v.servidor, ruta, t, cabeceras, cuerpo, plazo, lee) }
+
+    /** [repite]: no cambia nada en el servidor, y con [Paciencia] espera y vuelve a pedirse. */
+    private suspend fun <R> conToken(repite: Boolean, pide: suspend (Vinculo, String) -> R): R {
+        while (true) {
+            try {
+                return conToken(pide)
+            } catch (a: Averia) {
+                if (!repite || a.fallo != Fallo.Limite || currentCoroutineContext()[Paciencia]?.espera(a) != true) throw a
+            }
+        }
+    }
 
     private suspend fun <R> conToken(pide: suspend (Vinculo, String) -> R): R {
         val v = vinculo.value ?: throw desvinculado()
@@ -126,7 +138,7 @@ internal class Sesion(
         try {
             red.pide(v.servidor, op, cuerpo)
         } catch (a: Averia) {
-            throw if (a.estado == 401) a else Averia(a.fallo.takeUnless { a.definitiva } ?: Fallo.ServidorCaido, codigo = a.codigo)
+            throw if (a.estado == 401) a else Averia(a.fallo.takeUnless { a.definitiva } ?: Fallo.ServidorCaido, codigo = a.codigo, espera = a.espera)
         }
 }
 

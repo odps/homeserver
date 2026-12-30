@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -35,23 +34,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
@@ -62,26 +64,14 @@ import io.github.odps.homeserver.nucleo.PapelesDoc
 import io.github.odps.homeserver.nucleo.PapelesFichero
 import io.github.odps.homeserver.nucleo.PapelesLista
 import io.github.odps.homeserver.nucleo.esProvisional
-import io.github.odps.homeserver.nucleo.estado
 import io.github.odps.homeserver.nucleo.fallo
 import io.github.odps.homeserver.nucleo.fechaPapeles
 import io.github.odps.homeserver.nucleo.tipo
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-
-/** Lo de arriba de lo que cuelga de la lista. */
-@Composable
-fun AltoPapeles(titulo: String, estado: String = "", vuelve: () -> Unit, alFinal: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BotonIcono(Iconos.vuelve, "Volver", onClick = vuelve)
-        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-            Text(titulo, Modifier.semantics { heading() }, style = Estilo.fila, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (estado.isNotEmpty()) Text(estado, style = Estilo.menor, color = color.muted)
-        }
-        alFinal()
-    }
-}
+import kotlinx.coroutines.withContext
 
 @Composable
 fun FichaPapeles(p: Papeles, id: String, l: PapelesLista, hoy: LocalDate, manos: ManosPapeles, web: Web, vuelve: () -> Unit) {
@@ -98,23 +88,28 @@ fun FichaPapeles(p: Papeles, id: String, l: PapelesLista, hoy: LocalDate, manos:
     LaunchedEffect(yaNo) { if (yaNo) p.lista.refresca() }
 
     Column(Modifier.fillMaxSize()) {
-        AltoPapeles(d?.takeIf { mala == null }?.let { l.tipo(it.tipo).nombre } ?: "Papeles", comoVa(p, e).orEmpty(), vuelve) {
+        // Uno que se llama como lo que es («Seguro del hogar») lo diría dos veces seguidas.
+        val tipo = d?.takeIf { mala == null }?.let { l.tipo(it.tipo).nombre }?.takeIf { !d.titulo.contains(it, ignoreCase = true) }
+        AltoFicha(tipo ?: "Papeles", comoVa(p, e).orEmpty(), vuelve) {
             if (d != null && !esProvisional(id)) BotonIcono(Iconos.ajustes, "Cambiar o borrar en la web") { web.abre(app = "papeles") }
         }
         Linea()
         Tirable({ p.fichas[id].refresca() }, Modifier.weight(1f)) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
-                if (yaNo) Vacio("Ya no está", "Lo habrás borrado en otro sitio.", boton = "Volver", onClick = vuelve)
-                else if (mala != null) Vacio("No se ha guardado", "${mala.motivo.trimEnd('.')}. Está arriba del todo en Papeles, para corregirlo.", boton = "Volver", onClick = vuelve)
+                if (yaNo) Vacio("Ya no está: lo habrás borrado en otro sitio", boton = "Volver", onClick = vuelve)
+                else if (mala != null) Vacio("No se ha guardado", texto = "${mala.motivo.trimEnd('.')}. Está arriba del todo en Papeles, para corregirlo.", boton = "Volver", onClick = vuelve)
                 else if (d == null) Esperando()
                 else {
                     Titulo(d.titulo, Modifier.padding(top = Medida.s3))
-                    Vigencia(d, l, hoy) { manos.renueva(id) }
+                    // Lo que se enseña en una ventanilla: las dos caras de un DNI, y el número.
+                    val enteras = d.ficheros.filter { !it.esPdf }.take(2)
+                    enteras.forEach { f -> key(f.id) { Entera(p, f, e.de) { manos.ve(id, f.id) } } }
                     if (d.tieneNumero) Numero(p, id)
+                    Vigencia(d, hoy) { manos.renueva(id) }
                     Datos(d)
                     if (!entera && !e.cargando) Nota("Lo demás no se ha abierto nunca en este móvil: hace falta conexión.")
                     // Aún no se sabe si tiene número ni qué ficheros: no se dice que no hay.
-                    if (entera || d.ficheros.isNotEmpty()) Ficheros(p, d, e.de, manos)
+                    if (entera || d.ficheros.isNotEmpty()) Ficheros(p, d, d.ficheros - enteras.toSet(), e.de, manos)
                     else if (e.cargando) Esperando()
                     Spacer(Modifier.padding(bottom = Medida.s3))
                 }
@@ -123,24 +118,53 @@ fun FichaPapeles(p: Papeles, id: String, l: PapelesLista, hoy: LocalDate, manos:
     }
 }
 
-/** Hasta cuándo vale: es a lo que se viene. */
 @Composable
-private fun Vigencia(d: PapelesDoc, l: PapelesLista, hoy: LocalDate, renueva: () -> Unit) {
-    val (tinta, fondo) = tintaPapeles(d.estado(hoy, l.pronto))
+private fun Vigencia(d: PapelesDoc, hoy: LocalDate, renueva: () -> Unit) {
     val caduca = d.caduca
-    Column(Modifier.fillMaxWidth().background(fondo, RoundedCornerShape(Medida.rL)).padding(Medida.s3), Arrangement.spacedBy(Medida.s2)) {
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Medida.s2)) {
         val texto = @Composable { Text(cuandoCaducaPapeles(d, hoy), style = Estilo.titular, color = color.ink) }
         if (caduca == null) texto()
         else if (letraGrande) {
-            CuentaAtrasPapeles(cuentaPapeles(caduca, hoy), tinta)
+            HojaCalendarioPapeles(cuentaPapeles(caduca, hoy), caduca < hoy)
             texto()
         } else Row(horizontalArrangement = Arrangement.spacedBy(Medida.s3), verticalAlignment = Alignment.CenterVertically) {
-            CuentaAtrasPapeles(cuentaPapeles(caduca, hoy), tinta, Modifier.widthIn(min = 72.dp))
+            HojaCalendarioPapeles(cuentaPapeles(caduca, hoy), caduca < hoy)
             Box(Modifier.weight(1f)) { texto() }
         }
         Boton(if (caduca == null) "Ponerle caducidad" else "Renovar", Modifier.fillMaxWidth(), onClick = renueva)
     }
 }
+
+/** Una foto tal cual, sin recortarla. Si no llega, su miniatura o por qué. [de]: si cambia, hay red, y se pide otra vez. */
+@Composable
+private fun Entera(p: Papeles, f: PapelesFichero, de: Instant?, abre: () -> Unit) {
+    var fallo by remember { mutableStateOf<Fallo?>(null) }
+    val mini = miniPapeles(p, f, de)
+    val foto by produceState<ImageBitmap?>(null, f.porSubir, de) {
+        if (value != null) return@produceState
+        val r = p.contenido(f)
+        fallo = r.fallo()
+        value = r.getOrNull()?.let { b -> withContext(Dispatchers.Default) { runCatching { imagen(b, LADO_ENTERA).asImageBitmap() }.getOrNull() } }
+    }
+    val b = foto ?: mini
+    // Tumbado, que quepa entera.
+    val tope = if (bajo) 260.dp else 480.dp
+    // El mismo sitio antes y después de llegar: si no, lo de abajo baja justo cuando se va a tocar.
+    val sitio = f.proporcion?.let { Modifier.heightIn(max = tope).aspectRatio(it) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Ver en grande", onClick = abre),
+        Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+    ) {
+        if (b != null) Image(b, f.nombre, sitio ?: Modifier.fillMaxWidth().heightIn(max = tope), contentScale = ContentScale.Fit)
+        else Box((sitio ?: Modifier.fillMaxWidth().aspectRatio(1.6f)).background(aspecto.accentSoft).semantics { contentDescription = f.nombre }, Alignment.Center) {
+            if (fallo == null) Icon(Iconos.foto, null, Modifier.size(30.dp), aspecto.accent)
+            else Text(if (fallo == Fallo.SinRed) "Para ver la foto hace falta conexión" else "Esta foto no se puede ver ahora", Modifier.padding(Medida.s3), style = Estilo.cuerpo, color = color.ink2, textAlign = TextAlign.Center)
+        }
+        if (f.porSubir) Text("Por subir", Modifier.align(Alignment.Start), style = Estilo.menor, color = color.warn)
+    }
+}
+
+private const val LADO_ENTERA = 1400 // más que el ancho de la pantalla; para leer la letra pequeña está el visor
 
 /** Solo al pedirlo, y solo mientras se ve la ficha: no va a lo que Android guarda ni al disco. */
 @Composable
@@ -165,7 +189,7 @@ private fun Numero(p: Papeles, id: String) {
     val forma = RoundedCornerShape(Medida.r)
     Column(Modifier.fillMaxWidth().background(color.card, forma).border(1.dp, color.rule, forma).padding(Medida.s3), Arrangement.spacedBy(Medida.s1)) {
         Etiqueta("Número")
-        Text(n.ifEmpty { "Ya no tiene" }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Estilo.portada.copy(fontFamily = FontFamily.Monospace), color = color.ink)
+        Text(n.ifEmpty { "Ya no tiene" }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Estilo.titulo.copy(fontFamily = FontFamily.Monospace), color = color.ink)
         Botones {
             if (n.isNotEmpty()) Boton("Copiar") {
                 contexto.copiaEnSecreto(n)
@@ -210,11 +234,15 @@ private fun Datos(d: PapelesDoc) {
 }
 
 @Composable
-private fun Ficheros(p: Papeles, d: PapelesDoc, de: Instant?, manos: ManosPapeles) = Column {
-    Cabecera("Fotos y PDF", cuantas = d.ficheros.size, de = "archivos")
+private fun Ficheros(p: Papeles, d: PapelesDoc, otros: List<PapelesFichero>, de: Instant?, manos: ManosPapeles) = Column {
+    if (d.ficheros.isNotEmpty() && otros.isEmpty()) {
+        if (d.ficheros.size < MAX_FICHEROS_PAPELES) Boton("Añadir una foto o un PDF", Modifier.fillMaxWidth()) { manos.anade(d.id) }
+        return@Column
+    }
+    Cabecera(if (otros.size == d.ficheros.size) "Fotos y PDF" else "Más fotos y PDF", cuantas = otros.size, de = "archivos")
     val columnas = if (letraGrande) 1 else 2
     // Dos por fila; el hueco de añadir, el último.
-    val huecos: List<PapelesFichero?> = if (d.ficheros.size < MAX_FICHEROS_PAPELES) d.ficheros + null else d.ficheros
+    val huecos: List<PapelesFichero?> = if (d.ficheros.size < MAX_FICHEROS_PAPELES) otros + null else otros
     huecos.chunked(columnas).forEach { fila ->
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
             fila.forEach { f ->

@@ -106,7 +106,21 @@ internal data class ListaServidor(
     /** Los últimos añadidos que ya se han contestado: quien aún vea el [PorMandar] puede tocarlo. */
     val salidas: Map<String, Salida> = emptyMap(),
     val sinJuntar: List<SinJuntar> = emptyList(),
-)
+    /**
+     * Por cada alta que pudo llegar y no se sabía, las cosas que se tocaron mientras: el servidor puede haberla
+     * juntado con una de ellas, y entonces lo apuntado se fue con ella. Ver [seFueron].
+     */
+    val tocadas: Map<String, Set<String>> = emptyMap(),
+) {
+    /** En qué ha quedado un [PorMandar], siguiendo lo que hubo que [otra] vez apuntar. */
+    fun salida(id: String): Salida? = salidas[id]?.let { s ->
+        val o = salida(otra(id)) ?: return s
+        Salida(s.ids - otra(id) + o.ids, s.nuevas - otra(id) + o.nuevas)
+    }
+}
+
+/** El [PorMandar.id] de lo que se vuelve a apuntar. */
+private fun otra(id: String) = "$id+"
 
 @Serializable
 private class Perdido(@SerialName("qty") val cantidad: String? = null, @SerialName("note") val nota: String? = null)
@@ -153,9 +167,21 @@ internal fun ListaServidor.con(e: Escritura): ListaServidor = when (e.op) {
     else -> this
 }
 
-private fun ListaServidor.con(id: String, anadidas: List<Anadida>): ListaServidor {
+/** Lo que el servidor juntó con algo que después se quitó, se tachó o pasó a ser otra cosa: hay que apuntarlo otra vez. */
+private fun ListaServidor.seFueron(id: String, anadidas: List<Anadida>): List<Anadida> {
+    val suyas = tocadas[id].orEmpty()
+    return anadidas.filter { a ->
+        val ahora = cosas.find { it.id == a.cosa.id }
+        a.como != "added" && a.cosa.id in suyas && (ahora == null || ahora.hecha && !a.cosa.hecha || ahora.nombre != a.cosa.nombre)
+    }
+}
+
+private fun ListaServidor.con(id: String, todas: List<Anadida>): ListaServidor {
+    val idas = seFueron(id, todas)
+    val anadidas = todas - idas.toSet()
     val suyas = anadidas.map { it.cosa }.associateBy { it.id }
-    val salida = Salida(suyas.keys.toList(), anadidas.filter { it.como == "added" }.map { it.cosa.id }.distinct())
+    val mas = if (idas.isEmpty()) emptyList() else listOf(otra(id))
+    val salida = Salida(suyas.keys.toList() + mas, anadidas.filter { it.como == "added" }.map { it.cosa.id }.distinct() + mas)
     // Una lista pedida después puede traer algo más nuevo que esta respuesta.
     val puestas = cosas.map { c -> suyas[c.id]?.takeIf { it.rev > c.rev } ?: c }
     val hay = cosas.mapTo(HashSet()) { it.id }
@@ -169,8 +195,9 @@ private fun ListaServidor.con(id: String, anadidas: List<Anadida>): ListaServido
 }
 
 /** La cola sin lo añadido con [id]: lo que iba detrás sobre ello pasa a ser sobre las cosas en que ha quedado. */
-private fun List<Escritura>.resuelve(id: String, en: Salida): List<Escritura> = filter { it.tema != id }.flatMap { e ->
+private fun List<Escritura>.resuelve(id: String, en: Salida, enSuSitio: Escritura? = null): List<Escritura> = flatMap { e ->
     when {
+        e.tema == id -> listOfNotNull(enSuSitio)
         id !in e.ids -> listOf(e)
         // Lo que ya estaba en la lista no lo puso esto, y se queda.
         e.op == Op.QUITA -> en.nuevas.map { e.copy(id = nueva(), cuerpo = e.cuerpo.con("id", JsonPrimitive(it))) }
@@ -196,7 +223,8 @@ private fun List<Escritura>.resuelve(id: String, en: Salida): List<Escritura> = 
  * El servidor junta lo que se añade con lo que ya hay del mismo nombre, así que el orden importa: lo
  * que se hace con una cosa de la lista va delante de todo lo añadido, y lo que se hace con algo
  * añadido, justo detrás de ello ([mas]). Al final de la cola, quitar las patatas viejas se llevaría
- * las que se acaban de apuntar. Lo que no tiene arreglo es que ya se hayan juntado sin saberlo aquí.
+ * las que se acaban de apuntar. Si ya se habían juntado sin saberlo aquí, se apuntan otra vez cuando
+ * se sabe: [ListaServidor.tocadas].
  */
 class Compra internal constructor(private val casa: Homeserver, private val reloj: Clock) : Dato<Lista> {
     private val cola = casa.cola
@@ -250,7 +278,7 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
     suspend fun marca(id: String, hecha: Boolean, apuntada: () -> Unit = {}) = cambia(apuntada) {
         val a = enCola(id)
         if (a != null && !a.salio) pon(a, a.dejaHecha(hecha))
-        else (if (a != null) listOf(id) else salidas[id]?.ids ?: listOf(id)).takeIf { it.isNotEmpty() }?.let { ids ->
+        else (if (a != null) listOf(id) else salida(id)?.ids ?: listOf(id)).takeIf { it.isNotEmpty() }?.let { ids ->
             pon(escritura(Op.TACHA, id) {
                 put("ids", lista(ids))
                 put("done", hecha)
@@ -284,7 +312,7 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
         cambia {
             val a = enCola(id)
             // Tachado, como se ve: puede decirlo algo que va detrás, o ya la lista.
-            val hecha = porMandar().find { it.id == id }?.hecha ?: a?.si("done") ?: salidas[id]?.ids.orEmpty().let { ids ->
+            val hecha = porMandar().find { it.id == id }?.hecha ?: a?.si("done") ?: salida(id)?.ids.orEmpty().let { ids ->
                 val suyas = lista.estado.value.valor?.cosas.orEmpty().filter { it.id in ids }
                 suyas.isNotEmpty() && suyas.all { it.hecha }
             }
@@ -354,6 +382,7 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
     }
 
     private val salidas get() = lista.estado.value.valor?.salidas.orEmpty()
+    private fun salida(id: String) = lista.estado.value.valor?.salida(id)
 
     private fun enCola(id: String) = cola.pendientes.find { it.op == Op.ANADE && it.tema == id }
 
@@ -363,15 +392,28 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
     }, tema = nueva())
 
     /** Lo añadido que ha podido llegar y no se sabe: una lista de ahora puede traerlo ya. */
-    private fun enDuda() = cola.pendientes.any { it.op == Op.ANADE && it.salio && it.motivo == null && it.tema !in salidas }
+    private fun enDuda() = dudosas().isNotEmpty()
+    private fun dudosas() = cola.pendientes.filter { it.op == Op.ANADE && it.salio && it.motivo == null && it.tema !in salidas }.map { it.tema }
 
     /** Dos sobre lo mismo son una: vale la última. */
     private fun escritura(op: String, id: String, cuerpo: JsonObjectBuilder.() -> Unit) = Escritura(op, buildJsonObject(cuerpo), tema = "$op $id")
 
     private fun fuera(id: String): List<Escritura> =
-        (if (enCola(id) != null) listOf(id) else salidas[id]?.nuevas ?: listOf(id)).map { escritura(Op.QUITA, it) { put("id", it) } }
+        (if (enCola(id) != null) listOf(id) else salida(id)?.nuevas ?: listOf(id)).map { escritura(Op.QUITA, it) { put("id", it) } }
+
+    /** Antes que en la cola: si la app muere entre medias, mejor apuntar algo de más que perderlo. */
+    private fun recuerda(es: List<Escritura>) {
+        val dudosas = dudosas().ifEmpty { return }
+        lista.cambia { l ->
+            val hay = l.cosas.mapTo(HashSet()) { it.id }
+            val suyas = es.flatMap { it.ids }.filter { it in hay }
+            if (suyas.isEmpty()) l
+            else l.copy(tocadas = (l.tocadas + dudosas.associateWith { l.tocadas[it].orEmpty() + suyas }).entries.toList().takeLast(MAX_SALIDAS).associate { it.key to it.value })
+        }
+    }
 
     private fun pon(vararg es: Escritura) {
+        recuerda(es.toList())
         cola.cambia(es.fold(cola.pendientes) { l, e -> l.mas(e) })
         lista.toca(es.toList())
     }
@@ -438,7 +480,8 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
                 atrasada = true
                 throw Averia(Fallo.ServidorCaido)
             }
-            r.copy(salidas = salidas, sinJuntar = lista.estado.value.valor?.sinJuntar.orEmpty())
+            val l = lista.estado.value.valor ?: ListaServidor()
+            r.copy(salidas = l.salidas, sinJuntar = l.sinJuntar, tocadas = l.tocadas)
         }
     }
 
@@ -456,13 +499,28 @@ class Compra internal constructor(private val casa: Homeserver, private val relo
     /** [e], tal como salió; [hecha], la de [contestada]. */
     internal fun anadida(e: Escritura, hecha: Escritura) {
         val vacia = lista.estado.value.valor == null
-        val en = ListaServidor().con(hecha).salidas.getValue(e.tema)
-        val quedan = cola.pendientes.resuelve(e.tema, en)
+        val l = lista.estado.value.valor ?: ListaServidor()
+        val idas = l.seFueron(e.tema, hecha.anadidas.orEmpty())
+        val en = l.con(hecha).salidas.getValue(e.tema)
+        val quedan = cola.pendientes.resuelve(e.tema, en, if (idas.isEmpty()) null else otraVez(e, hecha, idas))
         lista.toca(listOf(hecha) + quedan)
         cola.sale(hecha, hecha = true, quedan)
         pinta()
         // La respuesta de una repetida puede ser de hace horas.
         if (vacia || e.salio) atrasada = true
+    }
+
+    /** [idas], para apuntarlas de nuevo: tal como se escribió o, si lo demás sí ha quedado, solo ellas. */
+    private fun otraVez(e: Escritura, hecha: Escritura, idas: List<Anadida>): Escritura {
+        val cuerpo = if (idas.size == hecha.anadidas.orEmpty().size) e.cuerpo else buildJsonObject {
+            // Junta ya con lo que había, la cantidad puede ser de más: mejor que no saber que faltaba.
+            put("text", idas.distinctBy { it.cosa.id }.joinToString("\n") { a ->
+                val cuanto = if (a.como == "merged") a.cosa.cantidad else a.perdido?.cantidad
+                a.cosa.nombre + cuanto?.let { ": $it" }.orEmpty() + a.perdido?.nota?.let { " ($it)" }.orEmpty()
+            })
+            if (e.si("done")) put("done", true)
+        }
+        return Escritura(Op.ANADE, cuerpo, tema = otra(e.tema))
     }
 
     /** No llegó a salir: lo que se hizo mientras se intentaba va dentro. */

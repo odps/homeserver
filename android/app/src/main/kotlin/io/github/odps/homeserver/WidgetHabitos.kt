@@ -1,10 +1,10 @@
 package io.github.odps.homeserver
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import io.github.odps.homeserver.nucleo.HabitosPantalla
+import io.github.odps.homeserver.nucleo.SIN_UNIR
 import io.github.odps.homeserver.ui.FilaHabito
 import io.github.odps.homeserver.ui.diaLargo
 import io.github.odps.homeserver.ui.filasHabitos
@@ -29,6 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 const val VER_HABITOS = "io.github.odps.homeserver.VER_HABITOS"
 
 private const val TOCAR = "io.github.odps.homeserver.TOCAR_HABITO"
+private const val MEDIANOCHE = "io.github.odps.homeserver.OTRO_DIA_HABITOS"
 private const val ID = "id"
 private const val UN_MOMENTO = 900L // con varios toques seguidos se dibuja una vez: si se dibuja con el dedo puesto, ese toque se pierde
 private const val TIEMPO = 5_000L // mientras se refresca, los toques esperan: poco
@@ -41,6 +43,7 @@ private const val TOPE = 50 // todas las filas viajan juntas, y Android pone un 
 @RequiresApi(Build.VERSION_CODES.S)
 class WidgetHabitos : AppWidgetProvider() {
     override fun onReceive(contexto: Context, intent: Intent) {
+        if (intent.action == MEDIANOCHE) return onUpdate(contexto, AppWidgetManager.getInstance(contexto), IntArray(0))
         if (intent.action != TOCAR) return super.onReceive(contexto, intent)
         val id = intent.getStringExtra(ID) ?: return
         val app = contexto.aplicacion
@@ -67,7 +70,9 @@ class WidgetHabitos : AppWidgetProvider() {
         }
     }
 
-    /** Al ponerlo, al encender el móvil y cada media hora, que es lo mínimo: también pasa así al día siguiente. */
+    override fun onDisabled(contexto: Context) = contexto.getSystemService(AlarmManager::class.java).cancel(otroDia(contexto))
+
+    /** Al ponerlo, al encender el móvil, al cambiar de día y cada media hora, que es lo mínimo. */
     override fun onUpdate(contexto: Context, gestor: AppWidgetManager, cuales: IntArray) {
         val app = contexto.aplicacion
         val espera = goAsync()
@@ -95,6 +100,7 @@ class WidgetHabitos : AppWidgetProvider() {
         /** Al desvincular, sin esperar a nada: la app puede morir justo después. */
         fun borra(app: Aplicacion) {
             dibujo?.cancel()
+            app.getSystemService(AlarmManager::class.java).cancel(otroDia(app))
             pon(app, null)
         }
 
@@ -102,16 +108,19 @@ class WidgetHabitos : AppWidgetProvider() {
 
         /** Desde aquí no se espera a nada: lo que se enseña es de quien está unido ahora. */
         private fun pon(app: Aplicacion, v: HabitosPantalla?) {
-            val gestor: AppWidgetManager = AppWidgetManager.getInstance(app) ?: return // sin widgets en este aparato
-            val cuales = gestor.getAppWidgetIds(ComponentName(app, WidgetHabitos::class.java))
+            val cuales = app.widgets(WidgetHabitos::class.java)
             if (cuales.isEmpty()) return
             val unido = app.nucleo.vinculo.value != null
-            gestor.updateAppWidget(cuales, vista(app, unido, v.takeIf { unido }, app.nucleo.habitos.hoy))
+            if (unido) app.despiertaWidget(app.nucleo.habitos.cambiaDeDia, otroDia(app))
+            AppWidgetManager.getInstance(app).updateAppWidget(cuales, vista(app, unido, v.takeIf { unido }, app.nucleo.habitos.hoy))
         }
+
+        private fun otroDia(app: Context): PendingIntent =
+            PendingIntent.getBroadcast(app, 0, Intent(MEDIANOCHE, null, app, WidgetHabitos::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun vista(app: Context, unido: Boolean, v: HabitosPantalla?, hoy: LocalDate) = RemoteViews(app.packageName, R.layout.widget_habitos).apply {
             val filas = v?.let { filasHabitos(it, hoy) }.orEmpty()
-            // El día, a la vista: con el móvil dormido, el de ayer puede tardar en irse. La cuenta, delante: con la letra grande no cabe todo.
+            // La cuenta, delante: con la letra grande no cabe todo.
             setTextViewText(R.id.cuenta, listOfNotNull(v?.cuenta(hoy)?.takeIf { it.second > 0 }?.let { "${it.first} de ${it.second}" }, diaLargo(hoy)).joinToString(" · "))
             setViewVisibility(R.id.cuenta, if (v == null) View.GONE else View.VISIBLE)
             setViewVisibility(R.id.lista, if (filas.isEmpty()) View.GONE else View.VISIBLE)
@@ -119,14 +128,14 @@ class WidgetHabitos : AppWidgetProvider() {
             setTextViewText(
                 R.id.nada,
                 when {
-                    !unido -> "Abre Homeserver y une este móvil a tu servidor."
+                    !unido -> SIN_UNIR
                     v == null -> "Abre Hábitos una vez, y los tendrás aquí."
                     v.habitos.isEmpty() -> "Aún no tienes hábitos. Toca para crear uno."
                     else -> "Hoy no toca nada."
                 },
             )
-            setOnClickPendingIntent(R.id.titulo, abre(app))
-            setOnClickPendingIntent(R.id.nada, abre(app))
+            setOnClickPendingIntent(R.id.titulo, app.abreDesdeWidget(VER_HABITOS))
+            setOnClickPendingIntent(R.id.nada, app.abreDesdeWidget(VER_HABITOS))
             // Puede cambiar para que cada fila ponga su id; a quién va, no.
             setPendingIntentTemplate(
                 R.id.lista,
@@ -157,12 +166,5 @@ class WidgetHabitos : AppWidgetProvider() {
             if (filas.size > TOPE) addItem(-1, RemoteViews(app.packageName, R.layout.widget_mas).apply { setTextViewText(R.id.quedan, "Y ${filas.size - TOPE} más, en la app") })
             build()
         }
-
-        private fun abre(app: Context): PendingIntent = PendingIntent.getActivity(
-            app, 0,
-            Intent(VER_HABITOS, null, app, MainActivity::class.java)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
     }
 }

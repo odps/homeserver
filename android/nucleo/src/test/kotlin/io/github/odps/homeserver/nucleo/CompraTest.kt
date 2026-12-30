@@ -378,6 +378,54 @@ class CompraTest {
         assertEquals(listOf("leche"), h.compra.ve.nombres)
     }
 
+    @Test fun `lo recien apuntado no se pierde con lo antiguo aunque ya se hubieran juntado`() = runBlocking {
+        val (h, super_) = conLista("patatas", "leche", "pan", "sal")
+        val (patatas, leche, pan, sal) = h.compra.ve.cosas.map { it.id }
+        super_.estropea = { Super.Estropicio.SE_PIERDE.takeIf { _ -> it.op == Op.ANADE } }
+        h.compra.anade("patatas") // ha llegado, junto con las de antes, y no se sabe
+        h.compra.quita(patatas)
+        super_.estropea = { null }
+        val otra = m.otraVez()
+        assertTrue(otra.vaciaCola())
+        assertEquals(listOf("leche", "pan", "sal", "patatas"), super_.nombres())
+        assertEquals(super_.nombres(), otra.compra.ve.nombres)
+
+        // Varias de una vez: solo la que se fue. Lo comprado y lo que pasa a ser otra cosa también se la llevan.
+        super_.estropea = { Super.Estropicio.SE_PIERDE.takeIf { _ -> it.op == Op.ANADE } }
+        otra.compra.anade("leche, huevos")
+        otra.compra.anade("pan")
+        otra.compra.anade("sal")
+        val suya = otra.compra.mia("leche, huevos").id
+        otra.compra.marca(leche, true)
+        assertEquals(1, otra.compra.termina())
+        otra.compra.cambia(pan, "pan de molde", null, null, "otros")
+        otra.compra.cambia(sal, "sal", null, "gorda", "otros") // sigue siendo sal: ya está
+        otra.compra.marca(suya, true) // vale para las dos
+        super_.estropea = { null }
+        assertTrue(otra.vaciaCola())
+        assertEquals(listOf("leche"), super_.historial)
+        assertEquals(
+            mapOf("pan de molde" to false, "sal" to false, "patatas" to false, "huevos" to true, "leche" to true, "pan" to false),
+            super_.cosas.associate { it.nombre to it.hecha },
+        )
+        assertTrue(otra.compra.refresca())
+        assertEquals(super_.cosas.map { it.id to it.hecha }, otra.compra.ve.cosas.map { it.id to it.hecha })
+        otra.compra.quita(suya) // quien aún la vea por mandar
+        assertEquals(setOf("pan de molde", "sal", "patatas", "pan"), super_.nombres().toSet())
+        assertEquals(0, super_.choques)
+    }
+
+    @Test fun `quitar lo antiguo y tambien lo que esta en duda no deja nada`() = runBlocking {
+        val (h, super_) = conLista("patatas")
+        super_.estropea = { Super.Estropicio.SE_PIERDE.takeIf { _ -> it.op == Op.ANADE } }
+        h.compra.anade("patatas")
+        h.compra.quita(h.compra.ve.cosas.single().id)
+        h.compra.quita(h.compra.mia("patatas").id)
+        super_.estropea = { null }
+        assertTrue(h.vaciaCola())
+        assertTrue(super_.nombres().isEmpty() && h.compra.ve.cosas.isEmpty() && h.compra.ve.porMandar.isEmpty())
+    }
+
     /** Mientras se intenta conectar, y al final no sale ni una letra. */
     private suspend fun sinLlegarASalir(sale: suspend () -> Unit, hace: suspend (alaVez: CoroutineScope) -> Unit) = withContext(Dispatchers.IO) {
         val pedido = CountDownLatch(1)

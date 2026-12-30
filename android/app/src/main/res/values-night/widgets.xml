@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rule">#30343a</color>
+    <color name="rule_soft">#22262a</color>
+    <color name="danger">#ff8a7a</color>
+    <color name="agenda">#fb7a3c</color>
+    <color name="leer">#cdb666</color>
+    <color name="libros">#72c9ad</color>
+</resources>

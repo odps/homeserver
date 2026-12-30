@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -75,6 +74,7 @@ fun AnadePapeles(p: Papeles, de: String, l: PapelesLista, hoy: LocalDate, vuelve
     val mala = malas.find { it.clave == de }
     val b = remember { MesaPapeles.de(de, app).also { it.corrigeSiHace(p, mala) } }
     LaunchedEffect(mala) { b.corrigeSiHace(p, mala) } // si la app ha muerto entre medias, se sabe después
+    LaunchedEffect(b) { if (b.corrige == null) MesaPapeles.recupera(de, app) }
     val doc = l.docs.find { it.id == de }
     val soloFicheros = de.isNotEmpty() && b.corrige == null
     val nadie = soloFicheros && mala == null && !esProvisional(de) && l.tipos.isNotEmpty() && doc == null
@@ -87,6 +87,7 @@ fun AnadePapeles(p: Papeles, de: String, l: PapelesLista, hoy: LocalDate, vuelve
     // Si se guardó con la pantalla apagada, quien tenía que volver era una pantalla que ya no está.
     LaunchedEffect(b.guardado) { if (b.guardado) vuelve() }
     val ya = doc?.cuantos ?: 0
+    val caben = MAX_FICHEROS_PAPELES - ya
 
     val tipo = b.tipo?.let(l::tipo)
     val caduca = fechaPapeles("${b.caduca.text}")
@@ -122,9 +123,23 @@ fun AnadePapeles(p: Papeles, de: String, l: PapelesLista, hoy: LocalDate, vuelve
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        AltoPapeles(if (soloFicheros) "Más fotos o PDF" else if (b.corrige != null) "Corregir" else "Un papel nuevo", if (soloFicheros) doc?.titulo.orEmpty() else "", vuelve)
+        val sobran = b.ficheros.size - caben
+        val falta = when {
+            sobran > 0 && b.corrige == null -> if (sobran == 1) "Quita 1 archivo: no cabe" else "Quita $sobran archivos: no caben"
+            soloFicheros -> "Elige una foto o un PDF".takeIf { b.ficheros.isEmpty() }
+            tipo == null -> "Di qué es"
+            else -> null
+        }
+        val siGuarda = falta ?: if (b.guardando) "Guardando…" else if (b.leyendo) "Un momento…" else "Guardar"
+        val ocupado = falta != null || b.guardando || b.leyendo || malosMeses != null
+        val arriba = bajo // tumbado y con el teclado, abajo no dejaba sitio ni para el campo
+        AltoFicha(if (soloFicheros) "Más fotos o PDF" else if (b.corrige != null) "Corregir" else "Un papel nuevo", if (soloFicheros) doc?.titulo.orEmpty() else "", vuelve) {
+            if (arriba) Boton(siGuarda, Modifier.padding(end = Medida.s2), Clase.PRINCIPAL, ocupado) { guarda() }
+        }
         Linea()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3, vertical = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
+            // Con el papel en la mano, lo primero es la foto.
+            if (b.corrige == null) LosFicheros(b, de, caben, seSabe = !soloFicheros || doc != null)
             if (!soloFicheros) {
                 ElTipo(tipo, l.tipos) { b.tipo = it }
                 Campo(
@@ -136,8 +151,7 @@ fun AnadePapeles(p: Papeles, de: String, l: PapelesLista, hoy: LocalDate, vuelve
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Estilo.menor, color = if (caduca < hoy) color.danger else color.muted,
                 )
             }
-            if (b.corrige == null) LosFicheros(b, de, MAX_FICHEROS_PAPELES - ya)
-            else Text("Sus fotos y sus PDF esperan aquí, y suben con él.", style = Estilo.menor, color = color.muted)
+            if (b.corrige != null) Text("Sus fotos y sus PDF esperan aquí, y suben con él.", style = Estilo.menor, color = color.muted)
             if (!soloFicheros) {
                 var mas by rememberSaveable { mutableStateOf(b.conDetalles) }
                 if (mas || b.faltaNumero) {
@@ -146,24 +160,14 @@ fun AnadePapeles(p: Papeles, de: String, l: PapelesLista, hoy: LocalDate, vuelve
                     // De contraseña, para que el teclado no se lo aprenda; se ve igual.
                     Campo("Número", b.numero, 60, teclado = KeyboardType.Password, mal = "Escríbelo otra vez: a medias no se guarda.".takeIf { b.faltaNumero && b.numero.text.isEmpty() })
                     Campo("Se renueva cada cuántos meses", b.meses, 3, "12", teclado = KeyboardType.Number, mal = malosMeses)
-                } else Boton("Ponerle nombre, titular o número", Modifier.fillMaxWidth()) { mas = true }
+                } else Boton("Más datos", Modifier.fillMaxWidth()) { mas = true }
             }
-            if (!b.vacio) Boton("Descartar", Modifier.fillMaxWidth(), Clase.PELIGRO) {
+            if (!b.vacio) Borrar("Descartar lo que has puesto") {
                 b.olvida()
                 vuelve()
             }
         }
-        Linea()
-        val falta = when {
-            soloFicheros -> "Elige una foto o un PDF".takeIf { b.ficheros.isEmpty() }
-            tipo == null -> "Di qué es"
-            else -> null
-        }
-        Boton(
-            falta ?: if (b.guardando) "Guardando…" else if (b.leyendo) "Un momento…" else "Guardar",
-            Modifier.fillMaxWidth().alPie().padding(horizontal = Medida.s3, vertical = Medida.s2).heightIn(min = 52.dp), Clase.PRINCIPAL,
-            ocupado = falta != null || b.guardando || b.leyendo || malosMeses != null, onClick = { guarda() },
-        )
+        if (!arriba) BotonAlPie(siGuarda, clase = Clase.PRINCIPAL, ocupado = ocupado) { guarda() }
     }
 }
 
@@ -199,18 +203,17 @@ private fun ElTipo(tipo: PapelesTipo?, tipos: List<PapelesTipo>, elige: (String)
 }
 
 @Composable
-private fun LosFicheros(b: BorradorPapeles, doc: String, caben: Int) {
+private fun LosFicheros(b: BorradorPapeles, doc: String, caben: Int, seSabe: Boolean) {
     val app = LocalContext.current.aplicacion
     val voz = LocalVoz.current
     val di: (String) -> Unit = { voz.di(it) }
     val camara = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { MesaPapeles.recoge(app) } // casi siempre ya está: en MainActivity
-    SideEffect { b.caben = caben }
+    SideEffect { if (seSabe) b.caben = caben }
     LaunchedEffect(b.dice) {
         b.dice?.let(di)
         b.dice = null
     }
-    val galeria = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_FICHEROS_PAPELES)) { u: List<Uri> -> if (u.isNotEmpty()) b.galeria(u, caben, di) }
-    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? -> if (u != null) b.pdf(u, caben, di) }
+    val archivos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { u: List<Uri> -> if (u.isNotEmpty()) b.archivos(u, caben, di) }
     fun abre(que: () -> Unit) = try {
         que()
     } catch (_: ActivityNotFoundException) {
@@ -221,9 +224,8 @@ private fun LosFicheros(b: BorradorPapeles, doc: String, caben: Int) {
         b.ficheros.forEachIndexed { i, f -> UnListo(f, i + 1) { b.ficheros -= f } }
         if (b.leyendo) Text("Un momento…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Estilo.menor, color = color.muted)
         if (b.ficheros.size < caben) Botones {
-            Boton(if (b.ficheros.any { it.tipo == TipoAdjunto.FOTO }) "Otra foto" else "Hacer una foto", ocupado = b.leyendo || b.guardando) { abre { camara.launch(app.aMano.paraLaCamara(doc)) } }
-            Boton("De la galería", ocupado = b.leyendo || b.guardando) { abre { galeria.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
-            Boton("Un PDF", ocupado = b.leyendo || b.guardando) { abre { pdf.launch(arrayOf("application/pdf")) } }
+            Boton(if (b.ficheros.any { it.tipo == TipoAdjunto.FOTO }) "Otra foto" else "Hacer foto", ocupado = b.leyendo || b.guardando) { abre { camara.launch(app.aMano.paraLaCamara(doc)) } }
+            Boton("Elegir archivo", ocupado = b.leyendo || b.guardando) { abre { archivos.launch(arrayOf("image/*", "application/pdf")) } }
         } else Text("No caben más: son $MAX_FICHEROS_PAPELES por documento.", style = Estilo.menor, color = color.muted)
     }
 }

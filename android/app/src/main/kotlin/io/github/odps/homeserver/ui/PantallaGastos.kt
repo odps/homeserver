@@ -1,7 +1,5 @@
 package io.github.odps.homeserver.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,11 +16,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,6 +80,13 @@ fun PantallaGastos(nucleo: Homeserver, vuelve: () -> Unit) {
     }
     var enSuscripciones by rememberSaveable { mutableStateOf(false) }
     var hoja by rememberSaveable { mutableStateOf<String?>(null) } // cuál, y de qué: «m …», «s …» o «r …»
+    // Desde el acceso «Apuntar gasto».
+    val anadir by app.anadirEn.collectAsStateWithLifecycle()
+    LaunchedEffect(anadir) {
+        if (anadir != "gastos") return@LaunchedEffect
+        app.anadirEn.value = null
+        hoja = "m "
+    }
     var plegadas by rememberSaveable { mutableStateOf(true) }
     val filtro = rememberTextFieldState()
     var deLinea by rememberSaveable { mutableStateOf<String?>(null) } // la categoría que se ha tocado, mientras el filtro la diga
@@ -145,23 +145,27 @@ fun PantallaGastos(nucleo: Homeserver, vuelve: () -> Unit) {
     val anterior = estado.fallo == Fallo.ServidorAnterior && estado.de == null
     // Un mes que empieza sin red no tiene resumen: a cero, y no con las cifras del pasado.
     val v = if (e.de == null && mes == actual && e.fallo != null && !anterior && categorias.isNotEmpty()) (e.valor ?: GastosMes("$mes")).conPresupuestos(categorias) else e.valor
+    val soloLoMio = v != null && e.de == null && e.fallo != null
     val busca = "${filtro.text}"
     val quedan = remember(v?.movimientos, busca, deLinea) { buscaGastos(v?.movimientos.orEmpty(), busca, busca == deLinea) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        val viejo = estado.de?.takeIf { estado.fallo != null }?.let { deCuando(it, ahora) }
+        val viejo = estado.de?.takeIf { estado.fallo != null }?.let { deCuando(it, ahora).replaceFirstChar(Char::lowercase) }
         AltoApp("Gastos", listOfNotNull(comoVa(g, estado), viejo).joinToString(" · "), vuelve, "Presupuestos, categorías y comparar meses") { web.abre(app = "gastos") }
         FlowRow(Modifier.padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(7.dp)) {
             Pildora("El mes", !enSuscripciones, papel = Role.Tab) { enSuscripciones = false }
             val tocan = subs.valor?.todas.orEmpty().count { it.proximo <= "$hoy" && !it.cobrando }
             Pildora(if (tocan > 0) "Suscripciones · $tocan por registrar" else "Suscripciones", enSuscripciones, papel = Role.Tab) { enSuscripciones = true }
         }
+        val seApunta = !anterior && !escribiendo
+        val apunta = if (enSuscripciones) "Apuntar suscripción" else "Apuntar gasto"
+        val abreHoja = { hoja = if (enSuscripciones) "s " else "m " }
         Box(Modifier.weight(1f)) {
             Tirable({ if (enSuscripciones) g.suscripciones.refresca() else g.meses["$mes"].refresca() }, Modifier.fillMaxSize()) {
                 DiceLoNoQuerido(rechazos.size, if (enSuscripciones) listaSubs else listaMes)
                 key(enSuscripciones) { // dos listas, cada una por donde iba
                     LazyColumn(
                         Modifier.fillMaxSize(), if (enSuscripciones) listaSubs else listaMes,
-                        contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3, bottom = 104.dp), // el botón no tapa la última
+                        contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3 + if (seApunta && bajo) AL_LADO_DEL_MAS else 0.dp, bottom = Medida.s4),
                     ) {
                         val arriba: LazyListScope.() -> Unit = {
                             itemsIndexed(rechazos, { _, x -> "r ${x.r.clave}" }, { _, _ -> "rechazo" }) { _, x ->
@@ -176,7 +180,7 @@ fun PantallaGastos(nucleo: Homeserver, vuelve: () -> Unit) {
                             when {
                                 anterior -> item("anterior") { ServidorAnterior("gastos", web) }
                                 estado.fallo != null && !estado.cargando -> item("mal") {
-                                    Vacio(que, estado.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { if (enSuscripciones) g.suscripciones.refresca() else g.meses["$mes"].refresca() } }
+                                    Vacio(que, texto = estado.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { if (enSuscripciones) g.suscripciones.refresca() else g.meses["$mes"].refresca() } }
                                 }
                                 else -> item("espera") { Esperando() }
                             }
@@ -189,14 +193,14 @@ fun PantallaGastos(nucleo: Homeserver, vuelve: () -> Unit) {
                         } else {
                             item("mes") { MesGastos(v.takeIf { !anterior }, mes, hoy) { otroMes = "$it".takeIf { x -> x != "$actual" } } }
                             arriba()
-                            if (v != null && e.de == null && e.fallo != null) item("solo") { Nota("De este mes solo se ve lo que has apuntado aquí. Lo demás llegará con la conexión.", Modifier.padding(top = Medida.s3)) }
+                            if (soloLoMio) item("solo") { Nota("De este mes solo se ve lo que has apuntado aquí. Lo demás llegará con la conexión.", Modifier.padding(top = Medida.s3)) }
                             if (v == null) falta("Este mes no está en el móvil")
                             else delMes(
                                 v, plegadas, { plegadas = !plegadas }, busca, quedan, hoy, porMandar, { hoja = "m ${it.id}" }, { web.abre(app = "gastos") },
                                 { nombre, donde ->
                                     filtro.setTextAndPlaceCursorAtEnd(nombre)
                                     deLinea = nombre
-                                    aqui.launch { listaMes.animateScrollToItem(donde + rechazos.size) }
+                                    aqui.launch { listaMes.animateScrollToItem(donde + rechazos.size + if (soloLoMio) 1 else 0) }
                                 },
                             ) {
                                 Campo("Buscar en lo apuntado", filtro, 60, "Concepto, categoría, cuenta…")
@@ -210,8 +214,9 @@ fun PantallaGastos(nucleo: Homeserver, vuelve: () -> Unit) {
                     }
                 }
             }
-            if (!anterior) Flotante(if (enSuscripciones) "Suscripción" else "Apuntar", Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { hoja = if (enSuscripciones) "s " else "m " }
+            if (seApunta && bajo) Flotante(apunta, Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3), abreHoja)
         }
+        if (seApunta && !bajo) BotonAlPie(apunta, onClick = abreHoja)
     }
 
     hoja?.let { cual ->
@@ -268,13 +273,7 @@ private fun LazyListScope.delMes(
     if (sin.isNotEmpty()) {
         item("s sin", "pliegue") {
             if (con.isEmpty()) Cabecera("Por categoría", Modifier.seMueve(this))
-            else Row(
-                Modifier.seMueve(this).fillMaxWidth().padding(top = Medida.s2).clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = if (plegadas) "Ver" else "Plegar", onClick = pliega).heightIn(min = Medida.tap),
-                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-            ) {
-                Text("Sin presupuesto · ${eurosGastos(sin.sumOf { it.gastado })}", Modifier.weight(1f), style = Estilo.cuerpo, color = color.ink2)
-                Icon(if (plegadas) Iconos.abre else Iconos.sigue, null, Modifier.size(20.dp * crece), color.muted)
-            }
+            else Plegable("Sin presupuesto · ${eurosGastos(sin.sumOf { it.gastado })}", !plegadas, Modifier.seMueve(this).padding(top = Medida.s2), pliega)
         }
         if (abiertas) itemsIndexed(sin, { _, l -> "l ${l.id}" }, { _, _ -> "linea" }) { _, l ->
             LineaGastos(l, Modifier.seMueve(this)) { filtra(l.nombre.ifEmpty { "Sin categoría" }, hasta) }
@@ -282,13 +281,13 @@ private fun LazyListScope.delMes(
     }
     if (v.movimientos.isEmpty()) {
         item("vacio") {
-            Vacio("Nada apuntado", if (v.mes == "${YearMonth.from(hoy)}") "Apunta el primero con el botón de abajo. También se lo puedes decir a Talia: «he gastado 23 € en gasolina»." else "Este mes no tiene ni gastos ni ingresos.")
+            Vacio(if (v.mes == "${YearMonth.from(hoy)}") "Aún no hay nada apuntado este mes" else "Ese mes no tiene nada apuntado")
         }
         return
     }
     if (v.movimientos.size > HAY_QUE_BUSCAR || filtro.isNotBlank()) item("busca") { Column(Modifier.padding(top = 22.dp)) { buscador() } }
     quedan.groupBy { it.dia }.forEach { (dia, suyos) ->
-        item("d $dia", "dia") { DiaGastos(dia, suyos.filter { !it.ingreso }.sumOf { it.centimos }, hoy, Modifier.seMueve(this)) }
+        item("d $dia", "dia") { DiaGastos(dia, suyos.filter { !it.ingreso }.takeIf { it.size > 1 }?.sumOf { it.centimos }, hoy, Modifier.seMueve(this)) }
         itemsIndexed(suyos, { _, m -> m.id }, { _, _ -> "movimiento" }) { i, m -> FilaGastos(m, m.id in porMandar, i == suyos.lastIndex, Modifier.seMueve(this)) { abre(m) } }
     }
     if (v.hayMas) item("mas") {
@@ -301,31 +300,18 @@ private fun LazyListScope.delMes(
 
 private fun LazyListScope.suscripciones(v: GastosSuscripciones, porMandar: Set<String>, hoy: LocalDate, cobra: (GastosSuscripcion) -> Unit, abre: (GastosSuscripcion) -> Unit) {
     if (v.todas.isEmpty()) {
-        item("vacio") { Vacio("Sin suscripciones", "Apunta lo que se cobra solo: plataformas, el gimnasio, el móvil, seguros… Verás lo que suman al mes y al año.") }
+        item("vacio") { Vacio("Aún no hay suscripciones") }
         return
     }
     item("cuestan") {
         Column(Modifier.fillMaxWidth().padding(top = Medida.s3)) {
             Etiqueta("Al mes, unos")
-            CifraGastos(eurosGastos(v.alMes))
+            Manda(eurosGastos(v.alMes), Modifier.fillMaxWidth(), numero = true)
             Text("${eurosGastos(v.alAno)} al año", style = Estilo.cuerpo, color = color.ink2)
         }
     }
     item("s cobros", "seccion") { Cabecera("Próximos cobros") }
     itemsIndexed(v.todas, { _, s -> s.id }, { _, _ -> "suscripcion" }) { i, s ->
         SuscripcionGastos(s, s.id in porMandar, hoy, i == v.todas.lastIndex, Modifier.seMueve(this), { cobra(s) }) { abre(s) }
-    }
-}
-
-/** Lo de cada día, bajo el pulgar. */
-@Composable
-private fun Flotante(texto: String, modifier: Modifier, toca: () -> Unit) {
-    val forma = RoundedCornerShape(Medida.rL)
-    Row(
-        modifier.shadow(6.dp, forma).clip(forma).background(aspecto.accent).clickable(role = Role.Button, onClick = toca).heightIn(min = 56.dp).padding(horizontal = 20.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-    ) {
-        Icon(Iconos.mas, null, Modifier.size(22.dp * crece), aspecto.accentInk)
-        Text(texto, style = Estilo.boton, color = aspecto.accentInk)
     }
 }

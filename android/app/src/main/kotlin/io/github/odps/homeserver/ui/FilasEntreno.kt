@@ -1,11 +1,15 @@
 package io.github.odps.homeserver.ui
 
+import io.github.odps.homeserver.nucleo.EntrenoCatalogo
+import io.github.odps.homeserver.nucleo.EntrenoConocido
 import io.github.odps.homeserver.nucleo.EntrenoHoy
+import io.github.odps.homeserver.nucleo.EntrenoMesa
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
 import io.github.odps.homeserver.nucleo.EntrenoTipo
 import java.math.BigDecimal
+import java.text.Normalizer
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -16,6 +20,8 @@ import kotlin.math.roundToInt
 // Cómo se cuenta un entreno, y qué se propone para la siguiente serie.
 
 private val diaCorto = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-ES"))
+private val marcas = Regex("\\p{M}+")
+private val noLetras = Regex("[^\\p{L}\\p{N}]+")
 private val decimal = Regex("(?<=\\d)\\.(?=\\d)")
 
 fun numEntreno(v: Double): String = BigDecimal.valueOf(v).stripTrailingZeros().toPlainString().replace('.', ',')
@@ -24,7 +30,10 @@ fun numEntreno(v: Double): String = BigDecimal.valueOf(v).stripTrailingZeros().t
 fun leeNumEntreno(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
 /** Que «75 kg» o «RIR 2» no se partan entre dos líneas. */
-fun sinPartir(s: String) = s.split(" · ").joinToString(" · ") { it.replace(' ', '\u00a0') }
+fun sinPartir(s: String) = puntosPegados(s.split(" · ").joinToString(" · ") { it.replace(' ', '\u00a0') })
+
+/** El punto, con lo de antes: una línea no empieza por él. */
+fun puntosPegados(s: String) = s.replace(" · ", "\u00a0· ")
 
 /** Los números del servidor van con punto: «3×6 · 62.5 kg». */
 fun conComas(s: String) = s.replace(decimal, ",")
@@ -52,9 +61,9 @@ fun EntrenoSerie.tipo(si: EntrenoTipo) = when {
 /** La última que se ha hecho: [mia], si se ha apuntado aquí. Una dicha a Talia puede venir detrás sin ser de después. */
 fun ultimaEntreno(hechas: List<EntrenoSerie>, mia: String?) = hechas.find { it.id == mia } ?: hechas.lastOrNull()
 
-/** Lo previsto, con el peso de la serie anterior: si hoy se ha cambiado, se sigue con él. */
+/** Lo previsto, con el peso de la serie anterior: si hoy se ha cambiado, se sigue con él. Sin nada previsto, otra igual. */
 fun propuestaEntreno(p: EntrenoPlan, anterior: EntrenoSerie?) =
-    p.propuesta.ajuste().run { if (anterior == null) this else copy(kg = anterior.kg ?: 0.0) }
+    if (p.libre) (anterior ?: p.propuesta).ajuste() else p.propuesta.ajuste().run { if (anterior == null) this else copy(kg = anterior.kg ?: 0.0) }
 
 /** De disco en disco. Por debajo de 10 kg son mancuernas, que van de una en una. */
 fun masPeso(kg: Double) = kg + if (kg < 10) 1.0 else 2.5
@@ -79,14 +88,38 @@ fun textoSerie(s: EntrenoSerie, porLado: Boolean = false): String {
     return (hecho + listOfNotNull(s.rir?.let { "RIR $it" })).joinToString(" · ").ifEmpty { "Sin apuntar" }
 }
 
-/** La que se está haciendo, si no es la que toca: la elegida, o de la que ya hay algo apuntado. */
-fun rutinaAhora(v: EntrenoHoy, elegida: String?, hoy: LocalDate): EntrenoRutina? {
+/** El id de la sesión sin rutina: se hace lo que se va añadiendo. */
+const val LIBRE = "libre"
+
+/** Añadido aquí, y no de una rutina: las series que se quieran. */
+val EntrenoPlan.libre get() = series == 0
+
+/** Uno del buscador, para hacerlo hoy: si está en alguna rutina, con lo que ella propone. */
+fun planLibre(v: EntrenoHoy, x: EntrenoConocido) = enRutina(v, x.clave) ?: x.plan()
+
+private fun enRutina(v: EntrenoHoy, clave: String) = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }?.copy(series = 0)
+
+private fun EntrenoRutina.con(mas: List<EntrenoPlan>) = copy(ejercicios = ejercicios + mas.filter { x -> ejercicios.none { it.clave == x.clave } }.distinctBy { it.clave })
+
+/** Lo añadido y, detrás, lo que ya se haya apuntado hoy. */
+private fun sesionLibre(v: EntrenoHoy, anadidos: List<EntrenoPlan>) = EntrenoRutina(LIBRE, "Sesión libre").con(
+    anadidos + v.sesion?.ejercicios.orEmpty().map { enRutina(v, it.clave) ?: EntrenoConocido(it.clave, it.nombre, it.tipo).plan() },
+)
+
+/** La que se está haciendo, si no es la que toca: la elegida, la que se empezó, o de la que ya hay algo apuntado. Con lo que se le ha añadido. */
+fun rutinaAhora(v: EntrenoHoy, elegida: String?, hoy: LocalDate, mesa: EntrenoMesa? = null): EntrenoRutina {
+    val id = elegida ?: mesa?.rutina
     val toca = v.rutinaDe(hoy)
-    return v.rutinas.find { it.id == elegida }
+    val r = if (id == LIBRE) null else v.rutinas.find { it.id == id }
         ?: toca?.takeIf { hechasDe(it, v) > 0 }
         ?: v.rutinas.maxByOrNull { hechasDe(it, v) }?.takeIf { hechasDe(it, v) > 0 }
         ?: toca
+    val mas = mesa?.anadidos.orEmpty().takeIf { (r?.id ?: LIBRE) == mesa?.rutina }.orEmpty()
+    return r?.con(mas) ?: sesionLibre(v, mas)
 }
+
+/** Empieza [rutina]: lo que se añadiera a otra no va con ella. */
+fun EntrenoMesa.empieza(rutina: String) = if (this.rutina == rutina) this else copy(rutina = rutina, anadidos = emptyList())
 
 /** Series hechas de las que tocan. Las de más no cuentan. */
 fun hechasDe(r: EntrenoRutina, v: EntrenoHoy) = r.ejercicios.sumOf { minOf(v.hechas(it.clave).size, it.series) }
@@ -98,8 +131,13 @@ fun faltaEntreno(r: EntrenoRutina, v: EntrenoHoy, desde: Int = 0): Int? {
     return (0 until n).map { (desde + it) % n }.firstOrNull { i -> r.ejercicios[i].let { v.hechas(it.clave).size < it.series } }
 }
 
-/** Tres cuartos de minuto por serie y su descanso, de cinco en cinco. */
-fun minutosEntreno(r: EntrenoRutina) = (r.ejercicios.sumOf { it.series * (45 + it.descanso) } / 300.0).roundToInt().coerceAtLeast(1) * 5
+/** «3 de 19 series»; en una sesión libre, «7 series». */
+fun vanEntreno(r: EntrenoRutina, v: EntrenoHoy) = seriesDe(r).let { tocan ->
+    if (tocan == 0) cuantasSeries(r.ejercicios.sumOf { v.hechas(it.clave).size }) else "${hechasDe(r, v)} de ${cuantasSeries(tocan)}"
+}
+
+/** Lo que dice la persona o, como en la web, 40 segundos por serie y su descanso, de cinco en cinco. */
+fun minutosEntreno(r: EntrenoRutina) = r.minutos ?: maxOf((r.ejercicios.sumOf { it.series * (40 + it.descanso) } + 150) / 300 * 5, 5)
 
 fun duraEntreno(de: Instant, a: Instant): String {
     val m = Duration.between(de, a).toMinutes().coerceAtLeast(0)
@@ -109,6 +147,7 @@ fun duraEntreno(de: Instant, a: Instant): String {
 fun cuentaAtras(quedan: Long): String = ((quedan + 999) / 1000).coerceAtLeast(0).let { "%d:%02d".format(it / 60, it % 60) }
 
 fun cuantasSeries(n: Int) = if (n == 1) "1 serie" else "$n series"
+fun faltanSeries(n: Int) = if (n == 1) "Falta 1" else "Faltan $n"
 fun cuantosEjercicios(n: Int) = if (n == 1) "1 ejercicio" else "$n ejercicios"
 
 /** «hoy», «ayer» o «27 oct». */
@@ -125,7 +164,45 @@ fun diaEntreno(dia: String, hoy: LocalDate): String {
 fun cambioEntreno(v: Double) = if (v == 0.0) "igual" else (if (v > 0) "+" else "−") + numEntreno(kotlin.math.abs(v))
 
 fun finDelEntreno(hechas: Int, tocaban: Int) = when {
+    tocaban == 0 -> "Hecho y apuntado."
     hechas >= tocaban -> "Todo lo que tocaba, hecho."
     hechas * 2 >= tocaban -> "Lo que se hace cuenta. El resto, otro día."
     else -> "Corto, pero hecho."
 }
+
+// ---- Buscar un ejercicio ----
+
+/** Los del catálogo; y los de las rutinas, que están aunque el catálogo no haya llegado. */
+fun conocidosEntreno(v: EntrenoHoy, c: EntrenoCatalogo?): List<EntrenoConocido> =
+    (c?.ejercicios.orEmpty() + v.rutinas.flatMap { it.ejercicios }.map { EntrenoConocido(it.clave, it.nombre, it.tipo, "De tus rutinas", ultima = it.ultima) }).distinctBy { it.clave }
+
+/** Se busca por el principio de las palabras, sin tildes, también por otros nombres, el músculo y el material. */
+class IndiceEntreno(todos: List<EntrenoConocido>) {
+    private class Ficha(val x: EntrenoConocido) {
+        val nombre = pliega(x.nombre)
+        val otros = x.otros.map(::pliega)
+        val todo = (listOf(nombre, pliega(x.que)) + otros).joinToString("")
+    }
+
+    private val fichas = todos.map(::Ficha)
+
+    /** Sin nada escrito, los que se han hecho, del último al primero. */
+    fun busca(texto: String): List<EntrenoConocido> {
+        val frase = pliega(texto)
+        val palabras = frase.trim().split(' ').filter { it.isNotEmpty() }.map { " $it" }
+        if (palabras.isEmpty()) return fichas.map { it.x }.filter { it.ultima != null }.sortedByDescending { it.ultima!!.dia }
+        fun String.casa() = palabras.all { it in this }
+        fun orden(f: Ficha) = when {
+            f.nombre.trim() == frase.trim() -> 0
+            f.nombre.casa() -> 1
+            f.otros.any { it.casa() } -> 2
+            f.todo.casa() -> 3
+            else -> null
+        }
+        return fichas.mapNotNull { f -> orden(f)?.let { f to it } }
+            .sortedWith(compareBy({ it.second }, { it.first.x.ultima == null }, { !it.first.nombre.startsWith(frase.trimEnd()) })).map { it.first.x }
+    }
+}
+
+/** En minúsculas, sin tildes, y con un espacio delante de cada palabra. */
+private fun pliega(s: String) = " " + Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(marcas, "").replace(noLetras, " ").trim() + " "

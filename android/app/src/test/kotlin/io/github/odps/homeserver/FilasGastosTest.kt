@@ -1,15 +1,16 @@
 package io.github.odps.homeserver
 
+import io.github.odps.homeserver.nucleo.GastosMes
 import io.github.odps.homeserver.nucleo.GastosMovimiento
 import io.github.odps.homeserver.ui.buscaGastos
 import io.github.odps.homeserver.ui.centimosGastos
 import io.github.odps.homeserver.ui.cobroGastos
-import io.github.odps.homeserver.ui.diasGastos
 import io.github.odps.homeserver.ui.eurosGastos
 import io.github.odps.homeserver.ui.importeGastos
 import io.github.odps.homeserver.ui.importeGastosVale
+import io.github.odps.homeserver.ui.mandaGastos
 import io.github.odps.homeserver.ui.mesGastos
-import io.github.odps.homeserver.ui.quedaGastos
+import io.github.odps.homeserver.ui.pieGastos
 import io.github.odps.homeserver.ui.trasApuntarGastos
 import java.time.LocalDate
 import java.time.YearMonth
@@ -35,15 +36,24 @@ class FilasGastosTest {
         fun e(c: Long, corto: Boolean = false) = eurosGastos(c, corto).replace('\u00a0', ' ')
         assertEquals(listOf("0,05 €", "561,24 €", "1.675,00 €", "1.234.567,89 €"), listOf(e(5), e(56124), e(167500), e(123456789)))
         assertEquals("1.675 €", e(167500, true))
-        assertEquals("Quedan 69,75 € de 600 €", quedaGastos(6975, 60000).replace('\u00a0', ' '))
-        assertEquals("47,20 € por encima de 120 €", quedaGastos(-4720, 12000).replace('\u00a0', ' '))
         assertEquals("Ocio: te quedan 12 €", trasApuntarGastos("Ocio", 1200).replace('\u00a0', ' '))
         assertEquals("Ocio: 65,70 € por encima", trasApuntarGastos("Ocio", -6570).replace('\u00a0', ' '))
     }
 
+    @Test fun `el mes empieza por lo que queda`() {
+        fun dice(presupuesto: Long, lleva: Long, dia: LocalDate = hoy, mes: YearMonth = YearMonth.from(hoy)) =
+            mandaGastos(GastosMes("$mes", gastado = lleva + 1_000, presupuesto = presupuesto, delPresupuesto = lleva), mes, dia).let { (a, b) -> a.replace('\u00a0', ' ') to b }
+        assertEquals("Quedan 282 €" to "para 21 días", dice(200_000, 171_710)) // 282,90: no quedan 283
+        assertEquals("Quedan 9,50 €" to "para 1 día", dice(2_000, 1_050, hoy.withDayOfMonth(29)))
+        assertEquals("Quedan 282 €" to "para hoy, que acaba el mes", dice(200_000, 171_710, hoy.withDayOfMonth(30)))
+        assertEquals("Te has pasado 47 €" to "y quedan 21 días", dice(12_000, 16_720))
+        assertEquals("Llevas 1.928 €" to "este mes", dice(0, 191_800))
+        val otro = YearMonth.of(2026, 10)
+        assertEquals(listOf("Sobraron 282 €", "Te pasaste 47 €", "Gastaste 1.928 €"), listOf(200_000L to 171_710L, 12_000L to 16_720L, 0L to 191_800L).map { (p, l) -> dice(p, l, mes = otro).first })
+        assertEquals("1.717,10 € de 2.000,00 € · Gastos 1.727,10 € · Ingresos 5,00 €", pieGastos(GastosMes("2026-11", 172_710, 500, 200_000, 171_710)).replace('\u00a0', ' '))
+    }
+
     @Test fun `los dias y los meses`() {
-        assertEquals("Faltan 21 días", diasGastos(hoy))
-        assertEquals("Hoy se acaba el mes", diasGastos(hoy.withDayOfMonth(30)))
         assertEquals("Noviembre", mesGastos(YearMonth.from(hoy), hoy))
         assertEquals("Diciembre 2025", mesGastos(YearMonth.of(2025, 12), hoy))
         assertEquals(

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cada media hora, por si acaso: con la app en marcha, al empezar o acabar algo y a medianoche se rehace solo. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:configure="io.github.odps.homeserver.PonAgendaActivity"
+    android:description="@string/agenda_widget_que"
+    android:initialLayout="@layout/widget_filas"
+    android:minWidth="180dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="60dp"
+    android:previewLayout="@layout/widget_agenda_muestra"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="4"
+    android:targetCellHeight="3"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="@integer/donde_widget"
+    android:widgetFeatures="reconfigurable"
+    tools:targetApi="s" />

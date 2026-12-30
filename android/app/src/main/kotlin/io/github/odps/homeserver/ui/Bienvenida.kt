@@ -5,25 +5,18 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,13 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -67,9 +57,9 @@ fun Bienvenida(union: Union) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
     ) {
-        Spacer(Modifier.height(if (letraGrande) Medida.s4 else 72.dp))
-        IconoApp(SERVIDOR, "", 64.dp)
-        Spacer(Modifier.height(Medida.s4))
+        Spacer(Modifier.height(if (letraGrande || bajo) aire else Medida.s5))
+        if (!bajo) IconoApp(SERVIDOR, "", 64.dp)
+        Spacer(Modifier.height(Medida.s3))
         AnimatedContent(paso, transitionSpec = { fadeIn(corto()) togetherWith fadeOut(corto(120)) }, label = "paso") { p ->
             Column(verticalArrangement = Arrangement.spacedBy(Medida.s3)) {
                 when (p) {
@@ -101,39 +91,23 @@ fun Bienvenida(union: Union) {
 
 @Composable
 private fun Direccion(escrita: String, error: String?, propone: (String) -> Unit) {
-    var texto by rememberSaveable { mutableStateOf(escrita) }
+    val texto = rememberTextFieldState(escrita)
+    val foco = remember { FocusRequester() }
+    // Si es lo escrito lo que no vale, se dice en el campo; lo demás (el servidor ha quitado este móvil) no va con él.
+    var probada by rememberSaveable { mutableStateOf<String?>(null) }
+    val delCampo = error != null && probada != null
+    fun sigue() {
+        probada = texto.text.toString()
+        propone(probada!!)
+        foco.requestFocus() // si vale, esta pantalla se va
+    }
     Titulo("Tu servidor, a mano")
     Text("Tus noticias, tus avisos y tus apps, desde tu propio servidor.", style = Estilo.texto, color = color.ink2)
-    error?.let { Nota(it, mal = true) }
-    Spacer(Modifier.height(Medida.s1))
-    Etiqueta("Para empezar")
-    Text("Abre en este móvil la página de descargas de tu servidor y toca «Abrir la app».", style = Estilo.texto, color = color.ink)
-    Linea(Modifier.padding(vertical = Medida.s1), color.rule)
-    Text("O escribe su dirección", style = Estilo.boton, color = color.ink2)
-    Campo(texto, { texto = it }, "Dirección de tu servidor", "nombre.ejemplo.net") { propone(texto) }
-    Boton("Seguir", Modifier.fillMaxWidth(), Clase.PRINCIPAL) { propone(texto) }
-}
-
-@Composable
-private fun Campo(texto: String, cambia: (String) -> Unit, nombre: String, ejemplo: String, sigue: () -> Unit) {
-    var dentro by remember { mutableStateOf(false) }
-    val forma = RoundedCornerShape(Medida.rS)
-    BasicTextField(
-        texto, cambia,
-        Modifier.fillMaxWidth().onFocusChanged { dentro = it.isFocused }.semantics { contentDescription = nombre },
-        singleLine = true, textStyle = Estilo.texto.copy(color = color.ink), cursorBrush = SolidColor(aspecto.accent),
-        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, KeyboardType.Uri, ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { sigue() }),
-    ) { campo ->
-        Row(
-            Modifier.heightIn(min = 52.dp).background(color.card, forma)
-                .border(if (dentro) 2.dp else 1.dp, if (dentro) aspecto.accent else color.field, forma).padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                if (texto.isEmpty()) Text(ejemplo, style = Estilo.texto, color = color.muted)
-                campo()
-            }
-        }
-    }
+    if (error != null && !delCampo) Nota(error, mal = true)
+    Text("Abre en este móvil la página de descargas de tu servidor y toca «Abrir la app». O escribe aquí su dirección.", style = Estilo.texto, color = color.ink)
+    Campo(
+        "Dirección de tu servidor", texto, null, "nombre.ejemplo.net", mal = error.takeIf { delCampo }, foco = foco,
+        opciones = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, KeyboardType.Uri, ImeAction.Go), alIntro = ::sigue,
+    )
+    Boton("Seguir", Modifier.fillMaxWidth(), Clase.PRINCIPAL, onClick = ::sigue)
 }

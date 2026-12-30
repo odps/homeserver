@@ -2,6 +2,7 @@ package io.github.odps.homeserver.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,9 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -37,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -46,8 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.nucleo.Estado
@@ -57,13 +57,14 @@ import io.github.odps.homeserver.nucleo.Papeles
 import io.github.odps.homeserver.nucleo.PapelesDoc
 import io.github.odps.homeserver.nucleo.PapelesEstado
 import io.github.odps.homeserver.nucleo.PapelesLista
-import io.github.odps.homeserver.nucleo.PapelesTipo
 import io.github.odps.homeserver.nucleo.Rechazada
 import io.github.odps.homeserver.nucleo.ZonaPapeles
 import io.github.odps.homeserver.nucleo.en
 import io.github.odps.homeserver.nucleo.esProvisional
 import io.github.odps.homeserver.nucleo.estado
-import io.github.odps.homeserver.nucleo.porTipo
+import io.github.odps.homeserver.nucleo.pendientes
+import io.github.odps.homeserver.nucleo.porFecha
+import io.github.odps.homeserver.nucleo.tipo
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -107,9 +108,7 @@ fun PantallaPapeles(nucleo: Homeserver, vuelve: () -> Unit) {
         renovando?.takeIf(::esProvisional)?.let { id -> p.idDeAhora(id).let { if (renovando == id) renovando = it } }
     }
 
-    LaunchedEffect(Unit) { MesaPapeles.recupera(app) }
-    // Con la cámara delante, Android puede cerrar la app.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { MesaPapeles.guarda(pila.lastOrNull()?.takeIf { it.startsWith("$PON/") }?.removePrefix("$PON/").orEmpty(), app) }
+    LaunchedEffect(Unit) { MesaPapeles.recupera("", app) }
 
     val manos = remember {
         fun anade(de: String) {
@@ -117,6 +116,13 @@ fun PantallaPapeles(nucleo: Homeserver, vuelve: () -> Unit) {
             pila = pila + "$PON/$de"
         }
         ManosPapeles({ pila = pila + "$FICHA$it" }, { renovando = it }, ::anade, { d, f -> pila = pila + "$VER$d/$f" })
+    }
+    // Desde el acceso «Añadir un papel», o con lo que se ha compartido.
+    val anadir by app.anadirEn.collectAsStateWithLifecycle()
+    LaunchedEffect(anadir) {
+        if (anadir != "papeles") return@LaunchedEffect
+        app.anadirEn.value = null
+        if (pila.lastOrNull() != "$PON/") manos.anade("")
     }
     val v = e.valor
     val donde = pila.lastOrNull()
@@ -133,7 +139,14 @@ fun PantallaPapeles(nucleo: Homeserver, vuelve: () -> Unit) {
         LaunchedEffect(id) { p.fichas[id].loGuardado() }
         val d = remember(id, v == null, ficha.de == null) { v?.docs?.find { it.id == id }.let { fila -> ficha.valor?.takeIf { ficha.de != null }?.conFila(fila) ?: fila } }
         if (d != null) HojaRenovarPapeles(d, hoy, { renovando = null }) { hasta ->
-            app.ambito.launch { p.renueva(renovando ?: id, hasta) }
+            val suyo = renovando ?: id
+            app.ambito.launch {
+                p.renueva(suyo, hasta, d.caduca)
+                // Que no se quede dicho lo que no ha sido.
+                val ya = p.idDeAhora(suyo)
+                if (p.rechazadas.value.any { it.op == "doc.renew" && it.cosa == ya }) voz.di("No se ha renovado. Está arriba del todo en Papeles.")
+                else if (ya in p.porMandar.value) voz.di("La fecha nueva está por mandar: saldrá cuando haya conexión.")
+            }
             voz.di("Renovado hasta el ${fechaCortaPapeles(hasta)}")
         } else if (v != null) LaunchedEffect(Unit) { renovando = null }
     }
@@ -148,91 +161,102 @@ private fun ListaPapeles(
     val v = e.valor
     val malas by p.rechazadas.collectAsStateWithLifecycle()
     val anterior = e.fallo == Fallo.ServidorAnterior && e.de == null
+    val buscar = @Composable { m: Modifier ->
+        Caja(busca, remember { FocusRequester() }, "Buscar: DNI, seguro, Ana…", m.fillMaxWidth().padding(bottom = Medida.s2), nombre = "Buscar un papel") { foco.clearFocus() }
+    }
+    val seBusca = v != null && v.docs.size >= BUSCA_DESDE
+    val tumbado = bajo
+    val anade = if (MesaPapeles.aMedias) "Seguir con el que tienes a medias" else "Añadir un papel"
+    // Los tipos los da el servidor: hasta haberlos visto una vez no hay con qué añadir.
+    val sePuede = v != null && v.tipos.isNotEmpty()
     Column(Modifier.fillMaxSize().imePadding()) {
         AltoApp(
             "Papeles", listOfNotNull(v?.takeIf { it.docs.isNotEmpty() }?.let { resumenPapeles(it, hoy) }, comoVa(p, e)).joinToString(" · "), vuelve,
             enLaWeb = "Cambiar o borrar uno, y los avisos en la Agenda",
         ) { web.abre(app = "papeles") }
-        if (v != null && v.docs.size >= BUSCA_DESDE) {
-            Caja(busca, remember { FocusRequester() }, "Buscar: DNI, seguro, Ana…", Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = Medida.s2), nombre = "Buscar un papel") { foco.clearFocus() }
-        }
+        if (seBusca && !tumbado) buscar(Modifier.padding(horizontal = Medida.s3))
         Linea()
-        Tirable({ p.lista.refresca() }, Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
-                if (malas.isNotEmpty()) rechazadas(p, malas, v, manos)
-                when {
-                    anterior -> item("anterior") { ServidorAnterior("papeles", web) }
-                    e.de == null && e.fallo != null && !e.cargando && v == null -> item("mal") {
-                        Vacio("Tus papeles no han llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { p.lista.refresca() } }
+        Box(Modifier.weight(1f)) {
+            Tirable({ p.lista.refresca() }) {
+                LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
+                    if (seBusca && tumbado) item("busca") { buscar(Modifier.padding(top = Medida.s1)) }
+                    if (malas.isNotEmpty()) rechazadas(p, malas, v, manos)
+                    when {
+                        anterior -> item("anterior") { ServidorAnterior("papeles", web) }
+                        e.de == null && e.fallo != null && !e.cargando && v == null -> item("mal") {
+                            Vacio("Tus papeles no han llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { p.lista.refresca() } }
+                        }
+                        v == null -> item("espera") { Esperando() }
+                        v.docs.isEmpty() -> item("vacia") {
+                            Vacio("Guarda aquí el DNI, el carné o el seguro, y te avisa antes de que caduquen.")
+                        }
+                        busca.text.isNotBlank() -> {
+                            val salen = v.porFecha("${busca.text}")
+                            if (salen.isEmpty()) item("nada") { Vacio("No hay nada con «${busca.text}»") }
+                            filas(v, salen, hoy, manos)
+                        }
+                        else -> {
+                            val mal = v.pendientes(hoy)
+                            val resto = v.porFecha().filter { it !in mal }
+                            if (mal.isEmpty()) item("en regla") { EnRegla(v, hoy, manos) }
+                            itemsIndexed(mal, { _, d -> "caduca ${d.id}" }, { i, _ -> if (i == 0) "primera" else "caduca" }) { i, d ->
+                                Caduca(d, hoy, manos, primera = i == 0, Modifier.seMueve(this))
+                            }
+                            if (mal.isNotEmpty() && resto.isNotEmpty()) item("resto", "tipo") { Cabecera("Los demás", Modifier.seMueve(this)) }
+                            filas(v, resto, hoy, manos)
+                        }
                     }
-                    v == null -> item("espera") { Esperando() }
-                    v.docs.isEmpty() -> item("vacia") {
-                        Vacio("Aún no hay papeles", "Hazle una foto al DNI, a la ITV o al seguro y pon hasta cuándo valen. La Agenda te avisa antes de que caduquen.")
-                    }
-                    busca.text.isNotBlank() -> {
-                        val salen = v.porTipo("${busca.text}")
-                        if (salen.isEmpty()) item("nada") { Vacio("No hay nada con «${busca.text}»", "Se busca en el título, el titular, quién lo emite y el tipo.") }
-                        porTipo(v, salen, hoy, manos)
-                    }
-                    else -> {
-                        val mal = v.en(PapelesEstado.CADUCADO, hoy) + v.en(PapelesEstado.PRONTO, hoy)
-                        item("alto") { Spacer(Modifier.height(Medida.s3)) }
-                        if (mal.isEmpty()) item("en regla") { EnRegla(v, hoy, manos) }
-                        items(mal, { "caduca ${it.id}" }, { "caduca" }) { TarjetaCaduca(it, v, hoy, manos, Modifier.seMueve(this)) }
-                        porTipo(v, v.porTipo(), hoy, manos)
-                    }
+                    item("pie") { Spacer(Modifier.height(if (tumbado) DEBAJO_DEL_MAS else Medida.s4)) }
                 }
-                item("pie") { Spacer(Modifier.height(Medida.s4)) }
             }
+            if (sePuede && tumbado) Flotante(anade, Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { manos.anade("") }
         }
-        // Los tipos los da el servidor: hasta haberlos visto una vez no hay con qué añadir.
-        if (v != null && v.tipos.isNotEmpty()) {
-            Linea()
-            Boton(
-                if (MesaPapeles.aMedias) "Seguir con el que tienes a medias" else "Añadir un papel",
-                Modifier.fillMaxWidth().alPie().padding(horizontal = Medida.s3, vertical = Medida.s2).heightIn(min = 52.dp), Clase.PRINCIPAL,
-            ) { manos.anade("") }
+        if (sePuede && !tumbado) {
+            BotonAlPie(anade) { manos.anade("") }
         }
     }
 }
 
-/** El color de lo que le queda. */
+/**
+ * La hoja del calendario: los días que faltan, con la cabecera del acento o, si ha caducado, en rojo. Con la
+ * letra muy grande, en una línea.
+ */
 @Composable
-fun tintaPapeles(e: PapelesEstado): Pair<Color, Color> = when (e) {
-    PapelesEstado.CADUCADO -> color.danger to color.dangerSoft
-    PapelesEstado.PRONTO -> color.warn to color.warnSoft
-    else -> aspecto.accent to aspecto.accentSoft
-}
-
-/** Lo que falta, con la cifra en grande; con la letra muy grande, en una línea. */
-@Composable
-fun CuentaAtrasPapeles(c: CuentaPapeles, tinta: Color, modifier: Modifier = Modifier) {
+fun HojaCalendarioPapeles(c: CuentaPapeles, caducado: Boolean, modifier: Modifier = Modifier) {
+    val (tinta, encima) = if (caducado) color.danger to color.paper else aspecto.accent to aspecto.accentInk
     if (letraGrande) return Text(c.seguido, modifier, style = Estilo.titulo, color = tinta)
-    Column(modifier.clearAndSetSemantics { contentDescription = c.seguido }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(c.antes, style = Estilo.menor, color = color.ink2)
-        Text(c.cifra, style = Estilo.titulo, color = tinta, maxLines = 1)
-        if (c.unidad.isNotEmpty()) Text(c.unidad, style = Estilo.menor, color = color.ink2)
+    val forma = RoundedCornerShape(Medida.rS)
+    Column(
+        modifier.width(78.dp).clip(forma).background(color.card).border(1.5.dp, tinta, forma).clearAndSetSemantics { contentDescription = c.seguido },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(c.antes, Modifier.fillMaxWidth().background(tinta).padding(vertical = 3.dp), style = Estilo.etiqueta, color = encima, textAlign = TextAlign.Center, maxLines = 1)
+        Text(c.cifra, Modifier.padding(top = 4.dp), style = Estilo.titulo.copy(fontSize = 32.sp), color = color.ink, maxLines = 1)
+        Text(c.unidad, Modifier.padding(bottom = 6.dp), style = Estilo.menor, color = color.ink2, maxLines = 1)
     }
 }
 
+/** Uno que caduca pronto o ya ha caducado. [primera]: lo que manda en la pantalla. */
 @Composable
-private fun TarjetaCaduca(d: PapelesDoc, v: PapelesLista, hoy: LocalDate, manos: ManosPapeles, modifier: Modifier) {
-    val (tinta, fondo) = tintaPapeles(d.estado(hoy, v.pronto))
-    val forma = RoundedCornerShape(Medida.r)
+private fun Caduca(d: PapelesDoc, hoy: LocalDate, manos: ManosPapeles, primera: Boolean, modifier: Modifier) {
     val cuenta = cuentaPapeles(d.caduca!!, hoy)
-    @Composable fun Datos(modifier: Modifier) = Column(modifier, Arrangement.spacedBy(2.dp)) {
-        Text(d.titulo, style = Estilo.titular, color = color.ink)
+    val caducado = d.caduca!! < hoy
+    @Composable fun Datos(m: Modifier) = Column(m, Arrangement.spacedBy(3.dp)) {
+        if (primera) Manda(d.titulo) else Text(d.titulo, style = Estilo.titular, color = color.ink)
         d.titular?.let { Text(it, style = Estilo.menor, color = color.ink2) }
         Text(cuandoCaducaPapeles(d, hoy), style = Estilo.menor, color = color.ink2)
-        Boton("Ya lo he renovado", Modifier.padding(top = Medida.s1)) { manos.renueva(d.id) }
+        Boton("Ya lo he renovado", Modifier.padding(top = Medida.s1), Clase.LISTA) { manos.renueva(d.id) }
     }
-    val fila = modifier.padding(bottom = 10.dp).fillMaxWidth().clip(forma).background(fondo).clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(d.id) }.padding(14.dp)
-    if (letraGrande) Column(fila, Arrangement.spacedBy(Medida.s2)) {
-        CuentaAtrasPapeles(cuenta, tinta)
-        Datos(Modifier.fillMaxWidth())
-    } else Row(fila, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        CuentaAtrasPapeles(cuenta, tinta, Modifier.widthIn(min = 72.dp))
-        Datos(Modifier.weight(1f))
+    Column(modifier) {
+        val fila = Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(d.id) }.padding(vertical = Medida.s3)
+        if (letraGrande) Column(fila, Arrangement.spacedBy(Medida.s2)) {
+            HojaCalendarioPapeles(cuenta, caducado)
+            Datos(Modifier.fillMaxWidth())
+        } else Row(fila, Arrangement.spacedBy(14.dp)) {
+            HojaCalendarioPapeles(cuenta, caducado)
+            Datos(Modifier.weight(1f))
+        }
+        Linea()
     }
 }
 
@@ -240,37 +264,29 @@ private fun TarjetaCaduca(d: PapelesDoc, v: PapelesLista, hoy: LocalDate, manos:
 @Composable
 private fun EnRegla(v: PapelesLista, hoy: LocalDate, manos: ManosPapeles) {
     val primero = v.en(PapelesEstado.VIGENTE, hoy).firstOrNull()
-    val forma = RoundedCornerShape(Medida.rL)
     Column(
-        Modifier.fillMaxWidth().clip(forma).background(aspecto.accentSoft)
-            .then(if (primero == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(primero.id) }).padding(Medida.s3),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS))
+            .then(if (primero == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Abrir") { manos.abre(primero.id) }).padding(top = aire, bottom = Medida.s3),
         Arrangement.spacedBy(Medida.s1),
     ) {
-        Text("Todo en regla", style = Estilo.portada, color = color.ink)
-        Text(
-            if (primero == null) "Ninguno de tus papeles caduca."
-            else "Lo primero en caducar: ${primero.titulo}, el ${fechaLargaPapeles(primero.caduca!!)}.",
-            style = Estilo.cuerpo, color = color.ink2,
-        )
+        Manda(if (primero == null) "Ninguno caduca" else "Todo en regla")
+        if (primero != null) Text("Lo primero en caducar: ${primero.titulo}, el ${fechaLargaPapeles(primero.caduca!!)}.", style = Estilo.texto, color = color.ink2)
     }
 }
 
-private fun LazyListScope.porTipo(v: PapelesLista, grupos: List<Pair<PapelesTipo, List<PapelesDoc>>>, hoy: LocalDate, manos: ManosPapeles) =
-    grupos.forEach { (t, docs) ->
-        item("t ${t.clave}", "tipo") { Cabecera(t.nombre, Modifier.seMueve(this)) }
-        itemsIndexed(docs, { _, d -> d.id }, { _, _ -> "doc" }) { i, d ->
-            Column(Modifier.seMueve(this)) {
-                FilaPapel(d, d.estado(hoy, v.pronto)) { manos.abre(d.id) }
-                if (i != docs.lastIndex) Linea()
-            }
+private fun LazyListScope.filas(v: PapelesLista, docs: List<PapelesDoc>, hoy: LocalDate, manos: ManosPapeles) =
+    itemsIndexed(docs, { _, d -> d.id }, { _, _ -> "doc" }) { i, d ->
+        Column(Modifier.seMueve(this)) {
+            FilaPapel(d, v.tipo(d.tipo).nombre, d.estado(hoy, v.pronto)) { manos.abre(d.id) }
+            if (i != docs.lastIndex) Linea()
         }
     }
 
 @Composable
-private fun FilaPapel(d: PapelesDoc, e: PapelesEstado, abre: () -> Unit) {
-    val meta = listOfNotNull("Por mandar".takeIf { esProvisional(d.id) }, d.titular, d.emisor, d.cuantos.takeIf { it > 0 }?.let(::ficherosPapeles)).joinToString(" · ")
+private fun FilaPapel(d: PapelesDoc, tipo: String, e: PapelesEstado, abre: () -> Unit) {
+    val meta = listOfNotNull("Por mandar".takeIf { esProvisional(d.id) }, tipo.takeIf { !d.titulo.contains(it, ignoreCase = true) }, d.titular).joinToString(" · ")
     val hasta = @Composable { modifier: Modifier ->
-        val tinta = if (e == PapelesEstado.CADUCADO || e == PapelesEstado.PRONTO) tintaPapeles(e).first else color.muted
+        val tinta = if (e == PapelesEstado.CADUCADO) color.danger else if (e == PapelesEstado.PRONTO) color.warn else color.muted
         Text(
             d.caduca?.let(::fechaCortaPapeles) ?: "No caduca",
             modifier.semantics { d.caduca?.let { contentDescription = "${if (e == PapelesEstado.CADUCADO) "Caducó" else "Caduca"} el ${fechaLargaPapeles(it)}" } },
@@ -305,13 +321,18 @@ private fun UnaRechazada(p: Papeles, r: Rechazada, v: PapelesLista?, manos: Mano
         r.op == "file.add" -> "Un archivo de $de"
         else -> "La fecha nueva de $de"
     }
+    // Se renovó aquí y en otro sitio: gana una de las dos.
+    p.choqueDe(r)?.let { (hay, mia) ->
+        return NoQuerida(texto, choquePapeles(hay, mia), modifier) {
+            Botones {
+                Boton("Poner la mía") { app.ambito.launch { p.laMia(r) } }
+                Boton("Dejar la que hay") { app.ambito.launch { p.descarta(r.clave) } }
+            }
+        }
+    }
     val descarta: () -> Unit = { app.ambito.launch { p.descarta(r.clave) } }
     // Del que se ha borrado en otro sitio no hay nada que repetir.
-    if (r.codigo == "not_found") return Column(modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
-        Text(texto, style = Estilo.fila, color = color.ink)
-        Text(r.motivo, style = Estilo.menor, color = color.danger)
-        Boton("Vale", Modifier.padding(top = Medida.s1), onClick = descarta)
-    }
+    if (r.codigo == "not_found") return NoQuerida(texto, r.motivo, modifier) { Botones { Boton("Vale", onClick = descarta) } }
     val cambia: (() -> Unit)? = when {
         r.enDuda -> null // pudo llegar: solo se puede repetir igual
         nuevo != null -> ({ manos.anade(r.clave) })

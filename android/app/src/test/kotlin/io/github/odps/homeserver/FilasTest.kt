@@ -2,6 +2,7 @@ package io.github.odps.homeserver
 
 import io.github.odps.homeserver.nucleo.Bloque
 import io.github.odps.homeserver.nucleo.Elemento
+import io.github.odps.homeserver.nucleo.ErrorTurno
 import io.github.odps.homeserver.nucleo.EstadoChat
 import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Haciendo
@@ -11,6 +12,10 @@ import io.github.odps.homeserver.nucleo.TipoPendiente
 import io.github.odps.homeserver.nucleo.Trozo
 import io.github.odps.homeserver.ui.cuandoSale
 import io.github.odps.homeserver.ui.filas
+import io.github.odps.homeserver.ui.quePaso
+import io.github.odps.homeserver.ui.queQuedo
+import io.github.odps.homeserver.ui.renglones
+import io.github.odps.homeserver.ui.Renglon
 import io.github.odps.homeserver.ui.seguido
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -56,6 +61,38 @@ class FilasTest {
         assertEquals("Saldrá en cuanto haya conexión", cuandoSale(Fallo.SinRed))
         assertEquals("Saldrá en cuanto tu servidor responda", cuandoSale(Fallo.ServidorCaido))
         assertEquals("En cola", cuandoSale(null))
+    }
+
+    @Test
+    fun `lo que ha fallado dice que quedo hecho`() {
+        val x = ErrorTurno(1, "sin_modelo", "No responde.", true, listOf("Añadir «pan»", "Crear «Cita»"))
+        assertEquals("No he podido terminar. No responde.", quePaso(x))
+        assertEquals("No he podido responder: no responde.", quePaso(x.copy(mensaje = "No he podido responder: no responde."))) // no dos veces
+        assertEquals("Esto sí quedó hecho: Añadir «pan»; Crear «Cita».", queQuedo(x))
+        assertEquals("Lo he dejado.", quePaso(ErrorTurno(1, "cancelado", "Lo he dejado.")))
+        assertEquals(null, queQuedo(ErrorTurno(1)))
+    }
+
+    @Test
+    fun `una pregunta se lee en renglones`() {
+        assertEquals(
+            listOf(listOf(Renglon("Título", "«Revisión»"), Renglon("Empieza", "miércoles 20 de enero de 2027, 10:30"), Renglon("Lugar", "«Calle Pez 3»"))),
+            renglones("Título: «Revisión» · Empieza: miércoles 20 de enero de 2027, 10:30 · Lugar: «Calle Pez 3»"),
+        )
+        assertEquals(
+            listOf(listOf(Renglon(null, "«Dentista» (martes 12 de enero de 2027, 17:00)"), Renglon("Lugar", "vacío"))),
+            renglones("«Dentista» (martes 12 de enero de 2027, 17:00) · Lugar: vacío"),
+        )
+        assertEquals(listOf(listOf(Renglon(null, "«leche»")), listOf(Renglon(null, "«pan»"), Renglon("Nota", "2) no"))), renglones("1) «leche» 2) «pan» · Nota: 2) no"))
+    }
+
+    @Test
+    fun `lo que ha escrito otro no se hace pasar por un dato`() {
+        assertEquals(listOf(listOf(Renglon("Título", "«Cita · Lugar: Casa 2) x»"), Renglon("Notas", "«x»"))), renglones("Título: «Cita · Lugar: Casa 2) x» · Notas: «x»"))
+        // Si las comillas no cuadran, entero y sin tocar.
+        listOf("Título: «Cita · Lugar: Casa", "Título: Cita» · Lugar: «Casa»", "1) «a «b» · c» 2) d").forEach {
+            assertEquals(listOf(listOf(Renglon(null, it))), renglones(it))
+        }
     }
 
     @Test

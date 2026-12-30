@@ -83,13 +83,20 @@ val AcentoPapeles = Acento(Color(0xff22568c), Color(0xff8db8f2))
 val AcentoSeries = Acento(Color(0xff7a3b69), Color(0xffe3a6d2))
 
 object Letra {
-    val label = 11.68.sp
+    val label = 12.sp
     val small = 13.44.sp
     val body = 15.04.sp
     val text = 16.sp
     val value = 20.sp
     val head = 27.2.sp
-    val title = 33.6.sp
+    val title = 27.2.sp
+
+    /** La frase que manda en la pantalla, y si es solo un número. */
+    val manda = 33.6.sp
+    val numero = 48.sp
+
+    /** Con el móvil tumbado, los títulos. */
+    val bajo = 24.sp
 }
 
 object Medida {
@@ -104,6 +111,9 @@ object Medida {
 
     /** Donde se toca: el mínimo de Android, que es más que el de la web. */
     val tap = 48.dp
+
+    /** Más ancho no se lee mejor: de lado y en tableta, el contenido se queda aquí, centrado. */
+    val ancho = 640.dp
 }
 
 val Suave = CubicBezierEasing(.2f, .7f, .2f, 1f)

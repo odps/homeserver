@@ -4,6 +4,7 @@ import io.github.odps.homeserver.nucleo.LeerBloque
 import io.github.odps.homeserver.nucleo.LeerFila
 import io.github.odps.homeserver.ui.TextoLeer
 import io.github.odps.homeserver.ui.duraLeer
+import io.github.odps.homeserver.ui.enlaceEscrito
 import io.github.odps.homeserver.ui.faltaLeer
 import io.github.odps.homeserver.ui.filtraLeer
 import io.github.odps.homeserver.ui.publicadoLeer
@@ -17,6 +18,13 @@ import org.junit.Test
 class FilasLeerTest {
     private fun fila(id: String, titulo: String, minutos: Int, extracto: String? = null) =
         LeerFila(id, titulo = titulo, sitio = "Medio", minutos = minutos, extracto = extracto, guardado = Instant.EPOCH)
+
+    @Test
+    fun `lo que se pega puede traer mas que el enlace`() {
+        assertEquals("https://medio.example/a", enlaceEscrito("Un titular https://medio.example/a."))
+        assertEquals("https://medio.example/a?b=1", enlaceEscrito(" medio.example/a?b=1 "))
+        assertEquals("no es un enlace", enlaceEscrito("no es un enlace")) // el servidor no llega a verlo
+    }
 
     @Test
     fun `lo que se tarda, y lo que falta`() {

@@ -16,8 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.odps.homeserver.nucleo.GastosFicha
 import io.github.odps.homeserver.nucleo.GastosLinea
 import io.github.odps.homeserver.nucleo.GastosMes
@@ -86,13 +84,28 @@ fun importeGastos(centimos: Long): String = when {
 
 fun mesGastos(mes: YearMonth, hoy: LocalDate): String = (if (mes.year == hoy.year) mesSolo else mesConAno).format(mes).mayuscula()
 
-fun quedaGastos(queda: Long, presupuesto: Long) =
-    if (queda >= 0) "Quedan ${eurosGastos(queda, true)} de ${eurosGastos(presupuesto, true)}" else "${eurosGastos(queda, true)} por encima de ${eurosGastos(presupuesto, true)}"
+/** Lo que contesta a «¿cómo voy?»: el importe, sin céntimos desde 10 €, y nunca más de lo que hay. */
+fun mandaGastos(v: GastosMes, mes: YearMonth, hoy: LocalDate): Pair<String, String?> {
+    fun e(c: Long) = eurosGastos(if (abs(c) < 1000) c else c / 100 * 100, true)
+    val actual = mes == YearMonth.from(hoy)
+    val n = hoy.lengthOfMonth() - hoy.dayOfMonth
+    val dias = if (n == 1) "1 día" else "$n días"
+    return when {
+        v.presupuesto <= 0 -> if (actual) "Llevas ${e(v.gastado)}" to "este mes" else "Gastaste ${e(v.gastado)}" to null
+        !actual -> (if (v.queda < 0) "Te pasaste ${e(v.queda)}" else "Sobraron ${e(v.queda)}") to null
+        v.queda < 0 -> "Te has pasado ${e(v.queda)}" to if (n == 0) "y hoy acaba el mes" else if (n == 1) "y queda 1 día" else "y quedan $dias"
+        else -> "Quedan ${e(v.queda)}" to if (n == 0) "para hoy, que acaba el mes" else "para $dias"
+    }
+}
 
-fun diasGastos(hoy: LocalDate): String = when (val n = hoy.lengthOfMonth() - hoy.dayOfMonth) {
-    0 -> "Hoy se acaba el mes"
-    1 -> "Falta 1 día"
-    else -> "Faltan $n días"
+/** Lo de debajo de la regla: con los céntimos, y lo que no entra en el presupuesto. */
+fun pieGastos(v: GastosMes): String {
+    val fuera = v.gastado - v.delPresupuesto
+    return listOfNotNull(
+        if (v.presupuesto > 0) "${eurosGastos(v.delPresupuesto)} de ${eurosGastos(v.presupuesto)}" else "Gastos ${eurosGastos(v.gastado)}",
+        if (v.presupuesto > 0 && fuera > 0) "Gastos ${eurosGastos(v.gastado)}" else null,
+        if (v.ingresado > 0) "Ingresos ${eurosGastos(v.ingresado)}" else null,
+    ).joinToString(" · ")
 }
 
 fun trasApuntarGastos(categoria: String, queda: Long) =
@@ -159,7 +172,7 @@ fun buscaGastos(todos: List<GastosMovimiento>, que: String, categoria: Boolean =
 
 private val cifraLista = Estilo.fila.copy(fontFeatureSettings = "tnum")
 
-/** El mes: lo gastado y, si hay presupuesto, si se va más deprisa que los días. */
+/** El mes: lo que queda o lo que se lleva y, si hay presupuesto, si se va más deprisa que los días. */
 @Composable
 fun MesGastos(v: GastosMes?, mes: YearMonth, hoy: LocalDate, ve: (YearMonth) -> Unit) {
     val actual = YearMonth.from(hoy)
@@ -167,41 +180,32 @@ fun MesGastos(v: GastosMes?, mes: YearMonth, hoy: LocalDate, ve: (YearMonth) -> 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(mesGastos(mes, hoy), Modifier.weight(1f).semantics { heading() }, style = Estilo.seccion, color = color.ink)
             BotonIcono(Iconos.vuelve, "Mes anterior") { ve(mes.minusMonths(1)) }
-            if (mes < actual) BotonIcono(Iconos.sigue, "Mes siguiente") { ve(mes.plusMonths(1)) } else Spacer(Modifier.size(Medida.tap))
+            if (mes < actual) BotonIcono(Iconos.sigue, "Mes siguiente") { ve(mes.plusMonths(1)) } else {
+                Box(Modifier.size(Medida.tap), Alignment.Center) { Icon(Iconos.sigue, null, Modifier.size(23.dp * crece), color.rule) } // apagada: la otra no baila
+            }
         }
         if (v == null) return@Column
         Column(Modifier.semantics(mergeDescendants = true) {}) {
-            Etiqueta("Gastado", Modifier.padding(top = Medida.s1))
-            CifraGastos(eurosGastos(v.gastado))
-            if (v.ingresado > 0) Text("Ingresos: ${eurosGastos(v.ingresado, true)}", style = Estilo.cuerpo, color = color.ink2)
+            val (manda, para) = mandaGastos(v, mes, hoy)
+            Manda(manda, Modifier.fillMaxWidth(), numero = true)
+            if (para != null) Text(para, style = Estilo.texto, color = color.ink2)
             if (v.presupuesto > 0) {
-                val cuanto = if (mes == actual) hoy.dayOfMonth.toFloat() / hoy.lengthOfMonth() else null
-                Spacer(Modifier.height(Medida.s3))
-                ReglaGastos(v.delPresupuesto, v.presupuesto, 10.dp, cuanto)
-                Text(quedaGastos(v.queda, v.presupuesto), Modifier.padding(top = Medida.s1), style = Estilo.fila, color = if (v.queda < 0) color.danger else color.ink)
-                val fuera = v.gastado - v.delPresupuesto
-                val pie = listOfNotNull(if (mes == actual) diasGastos(hoy) else null, if (fuera > 0) "${eurosGastos(fuera, true)} sin presupuesto" else null)
-                if (pie.isNotEmpty()) Text(pie.joinToString(" · "), style = Estilo.menor, color = color.muted)
+                Spacer(Modifier.height(Medida.s2))
+                ReglaGastos(v.delPresupuesto, v.presupuesto, 8.dp, if (mes == actual) hoy.dayOfMonth.toFloat() / hoy.lengthOfMonth() else null)
             }
+            Text(sinPartir(pieGastos(v)), Modifier.padding(top = Medida.s1), style = Estilo.menor.copy(fontFeatureSettings = "tnum"), color = color.muted)
         }
     }
 }
 
-/** Lo que manda en la pantalla. Se encoge antes que partirse. */
-@Composable
-fun CifraGastos(texto: String) = BasicText(
-    texto, Modifier.fillMaxWidth(), style = Estilo.titulo.copy(color = color.ink, fontSize = 52.sp), maxLines = 1,
-    autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = 52.sp, stepSize = 1.sp),
-)
-
-/** Lo gastado sobre su presupuesto. [hoy]: por dónde va el mes, para ver si se va más deprisa. */
+/** Lo gastado sobre su presupuesto; pasarse no es un error, y no va en rojo. [hoy]: por dónde va el mes, para ver si se va más deprisa. */
 @Composable
 fun ReglaGastos(gastado: Long, presupuesto: Long, alto: Dp, hoy: Float? = null) {
     val lleno = (gastado.toFloat() / presupuesto).coerceIn(0f, 1f)
     Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) { // lo dice el texto de al lado
         Box(Modifier.fillMaxWidth().height(if (hoy != null) alto + 8.dp else alto), Alignment.CenterStart) {
             Box(Modifier.fillMaxWidth().height(alto).background(color.rule, CircleShape))
-            if (lleno > 0) Box(Modifier.fillMaxWidth(lleno).height(alto).background(if (gastado > presupuesto) color.danger else aspecto.accent, CircleShape))
+            if (lleno > 0) Box(Modifier.fillMaxWidth(lleno).height(alto).background(if (gastado > presupuesto) color.warn else aspecto.accent, CircleShape))
             if (hoy != null) Box(Modifier.fillMaxWidth(hoy).fillMaxHeight(), Alignment.CenterEnd) { Box(Modifier.width(2.dp).fillMaxHeight().background(color.ink)) }
         }
         if (hoy != null) Box(Modifier.fillMaxWidth()) { Text("hoy", Modifier.align(BiasAlignment(2 * hoy - 1, 0f)), style = Estilo.menor, color = color.muted) }
@@ -217,7 +221,7 @@ fun LineaGastos(l: GastosLinea, modifier: Modifier = Modifier, toca: () -> Unit)
     ) {
         val nombre = l.nombre.ifEmpty { "Sin categoría" }
         if (l.presupuesto == 0L) return@Column DosLados(nombre, eurosGastos(l.gastado), color.ink)
-        DosLados(nombre, if (l.pasada) "${eurosGastos(l.queda)} por encima" else "te quedan ${eurosGastos(l.queda)}", if (l.pasada) color.danger else color.ink2)
+        DosLados(nombre, if (l.pasada) "${eurosGastos(l.queda)} por encima" else "te quedan ${eurosGastos(l.queda)}", if (l.pasada) color.warn else color.ink2)
         ReglaGastos(l.gastado, l.presupuesto, 5.dp)
         Text("${eurosGastos(l.gastado, true)} de ${eurosGastos(l.presupuesto, true)}", style = Estilo.menor, color = color.muted)
     }
@@ -235,12 +239,13 @@ private fun DosLados(izquierda: String, derecha: String, tinta: Color) {
     }
 }
 
+/** [gastado]: null si solo hay un gasto, que ya se ve en su fila. */
 @Composable
-fun DiaGastos(dia: String, gastado: Long, hoy: LocalDate, modifier: Modifier = Modifier) {
+fun DiaGastos(dia: String, gastado: Long?, hoy: LocalDate, modifier: Modifier = Modifier) {
     Column(modifier.padding(top = 18.dp).semantics(mergeDescendants = true) { heading() }) {
         Row(Modifier.fillMaxWidth().padding(bottom = Medida.s1), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
             Etiqueta(runCatching { diaCercano(LocalDate.parse(dia), hoy) }.getOrDefault(dia), Modifier.weight(1f))
-            if (gastado > 0) Text(eurosGastos(gastado), style = Estilo.cifra, color = color.muted)
+            if (gastado != null) Text(eurosGastos(gastado), style = Estilo.cifra, color = color.muted)
         }
         Linea(tinta = color.rule)
     }
@@ -257,7 +262,7 @@ fun FilaGastos(m: GastosMovimiento, sinEnviar: Boolean, ultima: Boolean, modifie
             listOfNotNull(
                 m.categoria ?: if (m.automatica) "Automática" else "Sin categoría", m.cuenta,
                 if (m.origen == "assistant") "Talia" else if (m.origen == "subscription") "suscripción" else null, m.nota,
-            ).joinToString(" · "), if (sinEnviar) "sin enviar" else null,
+            ).joinToString(" · "), if (sinEnviar) "por mandar" else null,
         )
     }
     if (!ultima) Linea()
@@ -287,7 +292,7 @@ fun SuscripcionGastos(s: GastosSuscripcion, sinEnviar: Boolean, hoy: LocalDate, 
         Text(cobroGastos(s.proximo, hoy), style = Estilo.cuerpo.copy(fontWeight = if (toca) FontWeight.SemiBold else FontWeight.Normal), color = if (toca) color.warn else color.ink2)
         PieGastos(
             listOfNotNull(cadaGastos(s.cada).ifEmpty { null }, if (s.cada != "monthly") "unos ${eurosGastos(s.alMes)} al mes" else null, s.cuenta, s.nota).joinToString(" · "),
-            if (s.cobrando) "cobro sin enviar" else if (sinEnviar) "sin enviar" else null,
+            if (s.cobrando) "cobro por mandar" else if (sinEnviar) "por mandar" else null,
         )
     }
     if (toca && !s.cobrando) Boton("Registrar cobro", Modifier.padding(bottom = 12.dp).semantics { contentDescription = "Registrar cobro de ${s.nombre}" }, onClick = cobra)
@@ -308,15 +313,13 @@ fun RechazoGastos(
         else -> "Borrar ${nombre ?: "algo que apuntaste"}"
     }
     if (!x.eligiendo && !x.soloDecirlo) return NoQuerida(titulo, x.r.motivo, otraVez, descarta, modifier, cambia.takeIf { mia != null })
-    Column(modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
-        Text(titulo, style = Estilo.fila, color = color.ink)
-        Text(x.r.motivo, style = Estilo.menor, color = color.danger)
+    NoQuerida(titulo, x.r.motivo, modifier) {
         if (mia != null && ahora != null && x.eligiendo) {
             Text("Ahora: ${fichaGastos(ahora, hoy)}", Modifier.padding(top = Medida.s1), style = Estilo.cuerpo, color = color.ink)
             Text("Lo tuyo: ${fichaGastos(mia, hoy)}", style = Estilo.cuerpo, color = color.ink)
             Botones {
                 Boton("Poner lo mío", onClick = ponLoMio)
-                Boton("Dejar lo de ahora", onClick = descarta)
+                Boton("Dejar lo que hay", onClick = descarta)
             }
         } else Botones { Boton("Vale", onClick = descarta) }
     }

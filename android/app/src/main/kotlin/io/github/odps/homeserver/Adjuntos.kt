@@ -7,9 +7,14 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.insert
+import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
@@ -22,11 +27,15 @@ import java.io.IOException
 import java.io.InputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val LADO = 2048
 private const val MINI = 320
+private const val ENTRE_GUARDAR = 500L
 private const val MAX_PDF = 5 * 1024 * 1024
 
 /** Una foto o un PDF ya leído, que se ve antes de mandarlo. */
@@ -34,11 +43,48 @@ class Listo(val tipo: TipoAdjunto, val datos: ByteArray, val nombre: String? = n
 
 /**
  * Lo que se tiene entre manos en el chat y aún no se ha mandado. Aquí, y no en la pantalla,
- * para que sobreviva a girar el móvil; y en memoria, para que no llegue al disco.
+ * para que sobreviva a girar el móvil; y en memoria, para que no llegue al disco. Menos [texto],
+ * que además se guarda cifrado: si no, se perdería al actualizar la app.
  */
 class AMano(private val app: Context) {
     val grabadora = Grabadora(app)
     var listo by mutableStateOf<Listo?>(null)
+
+    /** Lo escrito en la caja. Antes de usarla, [recupera]. */
+    val texto = TextFieldState()
+    private val recuperado = CompletableDeferred<Unit>()
+    private var guardando = false
+
+    /** Pone en la caja lo que se dejó a medias y, desde entonces, guarda cada cambio: también el de vaciarla al enviar con la pantalla ya cerrada. */
+    suspend fun recupera() {
+        if (!guardando) {
+            guardando = true
+            app.aplicacion.ambito.launch {
+                val chat = app.nucleo.chat
+                var guardado = chat.borrador().orEmpty()
+                if (guardado.isNotEmpty()) texto.edit {
+                    insert(0, if (length == 0) guardado else "$guardado\n")
+                    placeCursorAtEnd()
+                }
+                recuperado.complete(Unit)
+                snapshotFlow { texto.text.toString() }.collect {
+                    if (it == guardado) return@collect
+                    chat.guardaBorrador(it)
+                    guardado = it
+                    delay(ENTRE_GUARDAR) // y luego lo último, sin pasar por cada letra
+                }
+            }
+        }
+        recuperado.await()
+    }
+
+    /** Lo que lleva una semana sin tocarse, fuera también de la caja. */
+    suspend fun caduca() {
+        if (app.nucleo.chat.caducaBorrador()) withContext(Dispatchers.Main) { texto.clearText() }
+    }
+
+    /** Lo que ha traído «Compartir», hasta que el chat lo pone en su caja. */
+    var compartido by mutableStateOf<Compartido?>(null)
 
     /** El chat se está viendo: lo que conteste Talia no hace falta notificarlo. */
     @Volatile var aLaVista = false
@@ -86,6 +132,8 @@ class AMano(private val app: Context) {
     fun olvida() {
         grabadora.descarta()
         listo = null
+        texto.clearText()
+        compartido = null
         borraCamara()
     }
 
@@ -137,6 +185,16 @@ class AMano(private val app: Context) {
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }?.trim()?.ifEmpty { null } ?: "documento.pdf"
 }
+
+/** Un texto de otra app. [ojo]: lo que hay que saber antes de mandarlo. */
+class Compartido(val texto: String, val ojo: String?)
+
+/**
+ * Si un fichero que trae otra app es suyo. Con un «file:», o con uno de esta, nos haría leer lo nuestro y enseñarlo.
+ * Delante de la autoridad puede ir el número de otro perfil: «10@…».
+ */
+internal fun esDeFuera(esquema: String?, autoridad: String?, paquete: String) =
+    esquema == "content" && autoridad?.substringAfterLast('@')?.startsWith(paquete) == false
 
 /** Uno enorme no se lee entero para decir que no cabe. */
 private fun leeHasta(de: InputStream, tope: Int): ByteArray {

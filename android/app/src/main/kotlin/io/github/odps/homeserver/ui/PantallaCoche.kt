@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,10 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.nucleo.Coche
@@ -135,21 +135,22 @@ fun PantallaCoche(nucleo: Homeserver, vuelve: () -> Unit) {
     val manos = ManosCoche({ hoja = it }, { borrando = it }, { haz { coche.reintenta(it) } }, { haz { coche.descarta(it) } })
 
     Column(Modifier.fillMaxSize()) {
-        val como = listOfNotNull(comoVa(coche, e), e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora) })
+        val como = listOfNotNull(comoVa(coche, e), e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora).replaceFirstChar(Char::lowercase) })
         AltoApp("Coche", como.joinToString(" · "), vuelve, enLaWeb = "Vehículos, tareas, otros gastos, gráficas y municipio") { web.abre(app = "coche") }
         Linea()
+        val apunta = if (c?.electrico == true) "Apuntar carga" else "Apuntar repostaje"
         Tirable({ coche.todo.refresca() }, Modifier.weight(1f)) {
             DiceLoNoQuerido(malas.size, lista)
-            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
+            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3 + if (c != null && bajo) AL_LADO_DEL_MAS else 0.dp)) {
                 if (malas.isNotEmpty()) sinApuntar(coche, coches, malas, hoy, manos)
                 when {
                     e.fallo == Fallo.ServidorAnterior && e.de == null -> item("anterior") { ServidorAnterior("coche", web) }
                     e.valor == null && e.fallo != null && !e.cargando -> item("mal") {
-                        Vacio("El coche no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { coche.todo.refresca() } }
+                        Vacio("El coche no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { coche.todo.refresca() } }
                     }
                     e.valor == null || elegido == null -> item("espera") { Esperando() }
                     c == null -> item("vacia") {
-                        Vacio("Añade tu coche en la web", "Con su nombre y los km que lleva. Después, aquí apuntas cada repostaje y ves lo que gasta y lo que le toca.", boton = "Abrir en la web") { web.abre(app = "coche") }
+                        Vacio("Aún no hay ningún coche", boton = "Añadirlo en la web") { web.abre(app = "coche") }
                     }
                     else -> {
                         item("coche") {
@@ -167,14 +168,9 @@ fun PantallaCoche(nucleo: Homeserver, vuelve: () -> Unit) {
                 }
                 item("pie") { Spacer(Modifier.height(Medida.s4)) }
             }
+            if (c != null && bajo) Flotante(apunta, Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { hoja = REPOSTAR }
         }
-        if (c != null) {
-            Linea()
-            Boton(
-                if (c.electrico) "Apuntar carga" else "Apuntar repostaje",
-                Modifier.fillMaxWidth().alPie().padding(horizontal = Medida.s3, vertical = Medida.s2).heightIn(min = 56.dp), Clase.PRINCIPAL,
-            ) { hoja = REPOSTAR }
-        }
+        if (c != null && !bajo) BotonAlPie(apunta) { hoja = REPOSTAR }
     }
 
     // Al volver de una muerte del proceso, se espera a tener de qué es.
@@ -207,19 +203,11 @@ fun PantallaCoche(nucleo: Homeserver, vuelve: () -> Unit) {
     borrando?.let { id ->
         val r = coches.firstNotNullOfOrNull { x -> x.repostajes.find { it.id == id } }
         if (r == null) LaunchedEffect(id) { borrando = null }
-        else AlertDialog(
-            onDismissRequest = { borrando = null },
-            title = { Text(if (c?.electrico == true) "¿Borrar esta carga?" else "¿Borrar este repostaje?") },
-            text = { Text("${cocheDia(r.dia, hoy)} · ${cocheCifra(r.km)} km · ${cocheEuros(r.centimos)}. Si es para corregirlo, apúntalo después otra vez.") },
-            confirmButton = {
-                Boton("Borrar", clase = Clase.PELIGRO) {
-                    borrando = null
-                    haz { coche.borra(id) }
-                }
-            },
-            dismissButton = { Boton("Dejarlo") { borrando = null } },
-            shape = RoundedCornerShape(Medida.rL), containerColor = color.card, titleContentColor = color.ink, textContentColor = color.ink2,
-        )
+        else Confirma(
+            if (c?.electrico == true) "¿Borrar esta carga?" else "¿Borrar este repostaje?",
+            "${cocheDia(r.dia, hoy)} · ${cocheCifra(r.km)} km · ${cocheEuros(r.centimos)}. Si es para corregirlo, apúntalo después otra vez.",
+            "Borrar", { borrando = null }, "Dejarlo",
+        ) { haz { coche.borra(id) } }
     }
 }
 
@@ -231,8 +219,27 @@ private fun ElCoche(c: CocheVehiculo, coches: List<CocheVehiculo>, hoy: LocalDat
         coches.forEach { x -> key(x.id) { Pildora(x.nombre, x.id == c.id, papel = Role.RadioButton) { elige(x.id) } } }
     } else Text(c.nombre, Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
     val km = c.kmEl(hoy)
-    Cuentakilometros(km, c.ultimoDia < hoy && c.kmAlDia != null)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(Medida.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+        Cuentakilometros(km, c.ultimoDia < hoy && c.kmAlDia != null)
+        c.matricula?.ifBlank { null }?.let { Matricula(it) }
+    }
     Text(cocheSinPartir(cocheDeDonde(c, hoy)), style = Estilo.menor, color = color.muted)
+}
+
+private val matriculaClara = Color(0xff003399)
+private val matriculaOscura = Color(0xff5b82e0)
+
+/** Como la del coche: con su banda azul a la izquierda. */
+@Composable
+private fun Matricula(texto: String) {
+    val forma = RoundedCornerShape(6.dp)
+    Row(
+        Modifier.height(IntrinsicSize.Min).clip(forma).background(color.card).border(1.5.dp, color.field, forma).clearAndSetSemantics { contentDescription = "Matrícula $texto" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(9.dp).fillMaxHeight().background(if (color === Oscuro) matriculaOscura else matriculaClara))
+        Text(texto, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = Estilo.cifra.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = color.ink, maxLines = 1)
+    }
 }
 
 /** Con sus ruedas, que giran al cambiar. */
@@ -267,46 +274,57 @@ private fun Cuentakilometros(km: Int, estimados: Boolean) {
 // ---- Lo que toca ----
 
 private fun LazyListScope.loQueToca(c: CocheVehiculo, hoy: LocalDate, manos: ManosCoche) {
-    item("s toca") { Cabecera("Lo que toca") }
-    if (c.tareas.isEmpty()) item("sin tareas") {
-        Text("Sin tareas. Añade en la web la ITV, el seguro o el aceite, y te avisa cuando toquen.", Modifier.padding(vertical = Medida.s2), style = Estilo.cuerpo, color = color.ink2)
+    val (vencidas, luego) = c.tareas.partition { it.hecha == null && it.estado(hoy) == CocheEstado.VENCIDA }
+    itemsIndexed(vencidas, { _, t -> t.id }, { _, _ -> "vencida" }) { _, t ->
+        Vencida(t, c.kmEl(hoy), hoy, Modifier.seMueve(this).padding(top = Medida.s2)) { manos.abre("hecho ${t.id}") }
     }
-    itemsIndexed(c.tareas, { _, t -> t.id }, { _, _ -> "tarea" }) { i, t ->
+    if (c.tareas.isNotEmpty() && luego.isEmpty()) return
+    item("s toca") { Cabecera("Lo que toca") }
+    if (luego.isEmpty()) item("sin tareas") {
+        Text("Aún no hay tareas: la ITV, el seguro o el aceite se añaden en la web.", Modifier.padding(vertical = Medida.s2), style = Estilo.cuerpo, color = color.ink2)
+    }
+    itemsIndexed(luego, { _, t -> t.id }, { _, _ -> "tarea" }) { i, t ->
         Column(Modifier.seMueve(this)) {
             UnaTarea(t, c.kmEl(hoy), hoy) { manos.abre("hecho ${t.id}") }
-            if (i < c.tareas.lastIndex) Linea()
+            if (i < luego.lastIndex) Linea()
         }
     }
 }
 
+/** Lo vencido va delante, y se da por hecho desde aquí. */
+@Composable
+private fun Vencida(t: CocheTarea, kmHoy: Int, hoy: LocalDate, modifier: Modifier, abre: () -> Unit) {
+    val dice = @Composable { m: Modifier ->
+        Column(m.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(1.dp)) {
+            Text(t.nombre, style = Estilo.fila, color = color.ink)
+            Text(cocheSinPartir(cocheEnCorto(t, kmHoy, hoy)), style = Estilo.menor.copy(fontWeight = FontWeight.SemiBold), color = color.danger)
+        }
+    }
+    val boton = @Composable { Boton("Hecho", Modifier.semantics { contentDescription = "Hecho: ${t.nombre}" }, Clase.LISTA, onClick = abre) }
+    val caja = modifier.fillMaxWidth().background(color.warnSoft, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 10.dp)
+    if (letraGrande) Column(caja, Arrangement.spacedBy(Medida.s2)) {
+        dice(Modifier)
+        boton()
+    } else Row(caja, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        dice(Modifier.weight(1f))
+        boton()
+    }
+}
+
+/** En una línea: lo demás, y darla por hecha, al tocarla. */
 @Composable
 private fun UnaTarea(t: CocheTarea, kmHoy: Int, hoy: LocalDate, abre: () -> Unit) {
-    val estado = t.estado(hoy)
-    Row(
+    val pronto = t.hecha == null && t.estado(hoy) == CocheEstado.PRONTO
+    FlowRow(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = if (t.hecha == null) "Dar por hecho" else "Cambiar", onClick = abre)
-            .heightIn(min = 60.dp).padding(vertical = 10.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+            .heightIn(min = 52.dp).padding(vertical = 8.dp),
+        Arrangement.SpaceBetween, Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Text(t.nombre, style = Estilo.fila, color = color.ink)
-            cocheCuando(t, kmHoy, hoy).forEachIndexed { i, texto ->
-                val dice = if (i > 0 || t.hecha != null) null else when (estado) {
-                    CocheEstado.VENCIDA -> color.danger
-                    CocheEstado.PRONTO -> color.warn
-                    CocheEstado.BIEN -> null
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (dice != null) Punto(dice, 8.dp, Estilo.menor)
-                    Text(cocheSinPartir(texto), style = Estilo.menor.copy(fontWeight = if (dice != null) FontWeight.SemiBold else null), color = dice ?: color.muted)
-                }
-            }
-        }
-        // El sitio de la marca: vacío, invita a ponerla.
-        val puesta = t.hecha != null
-        Box(
-            Modifier.size(34.dp * crece).background(if (puesta) aspecto.accent else color.card, CircleShape).border(2.dp, if (puesta) aspecto.accent else color.field, CircleShape),
-            Alignment.Center,
-        ) { Icon(Iconos.hecho, null, Modifier.size(20.dp * crece), if (puesta) aspecto.accentInk else color.muted) }
+        Text(t.nombre, Modifier.padding(end = 12.dp), style = Estilo.fila, color = color.ink)
+        Text(
+            cocheSinPartir(cocheEnCorto(t, kmHoy, hoy)), style = Estilo.menor.copy(fontWeight = if (pronto || t.hecha != null) FontWeight.SemiBold else null),
+            color = if (t.hecha != null) aspecto.accent else if (pronto) color.warn else color.muted,
+        )
     }
 }
 
@@ -428,7 +446,7 @@ private fun UnRepostaje(r: CocheRepostaje, unidad: String, hoy: LocalDate, sinEn
             r.consumo?.let { Text("${cocheCifra(it, 1)} $unidad/100 km", style = Estilo.fila, color = aspecto.accent) }
         }
         Text("${cocheDia(r.dia, hoy).mayuscula()} · ${cocheCifra(r.km)} km", style = Estilo.menor, color = color.ink2)
-        val pie = listOfNotNull(cocheLinea(r, unidad), if (r.aMedias) "sin llenar" else null, r.gasolinera, if (sinEnviar) "sin enviar" else null)
+        val pie = listOfNotNull(cocheLinea(r, unidad), if (r.aMedias) "sin llenar" else null, r.gasolinera, if (sinEnviar) "por mandar" else null)
         Text(pie.joinToString(" · "), style = Estilo.menor, color = color.muted)
     }
     BotonIcono(Iconos.cierra, "Borrar el del ${cocheDia(r.dia, hoy)}", tinta = color.muted, onClick = borra)
@@ -437,7 +455,7 @@ private fun UnRepostaje(r: CocheRepostaje, unidad: String, hoy: LocalDate, sinEn
 // ---- Lo que no ha querido el servidor ----
 
 private fun LazyListScope.sinApuntar(coche: Coche, coches: List<CocheVehiculo>, malas: List<Rechazada>, hoy: LocalDate, manos: ManosCoche) {
-    item("s mal") { Cabecera("Sin apuntar") }
+    item("s mal") { Cabecera("No se ha guardado") }
     itemsIndexed(malas, { _, r -> "mal ${r.clave}" }, { _, _ -> "mal" }) { i, r ->
         val a = coche.apunteDe(r)
         val vehiculo = a?.let { x -> coches.find { it.id == x.vehiculo } }
@@ -448,9 +466,7 @@ private fun LazyListScope.sinApuntar(coche: Coche, coches: List<CocheVehiculo>, 
                 ?.let { "el del ${cocheDia(it.dia, hoy)}, ${cocheEuros(it.centimos)}" } ?: "un repostaje")
             else -> listOfNotNull(tarea?.nombre ?: "Una tarea", coche.hechoDe(r)?.let { "hecho el ${cocheDia(it.dia, hoy)}" }).joinToString(", ")
         }
-        Column(Modifier.seMueve(this).fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(3.dp)) {
-            Text(texto, style = Estilo.fila, color = color.ink)
-            Text(r.motivo, style = Estilo.menor, color = color.danger)
+        NoQuerida(texto, r.motivo, Modifier.seMueve(this)) {
             Botones {
                 // Si pudo llegar no se cambia: se repite tal cual.
                 if (r.enDuda) Boton("Otra vez") { manos.otraVez(r.clave) }

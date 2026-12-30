@@ -7,14 +7,20 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
@@ -34,7 +40,11 @@ private const val PUBLICADA = "https://github.com/odps/homeserver/releases/downl
 private const val VINCULO = "vinculo"
 private const val GUARDADAS = "guardadas"
 private const val ENSENADOS = "avisos-ensenados"
+private const val SALUD = "salud"
 private const val MAX_GUARDADAS = 600
+private const val CADA_CUANTO = 600_000L // cada cuánto se escribe que el servidor contesta
+private const val RECIENTE = 3_600_000L // de hace menos, no hace falta decir que han sido demasiadas peticiones
+private const val RECIEN = 60_000L // al volver al inicio no se pide otra vez lo de hace un minuto
 private const val LOTE_URLS = 50 // un enlace puede ser largo, y la petición admite 64 KB
 private const val MAX_TITULO = 300
 private const val MAX_FALLOS = 5
@@ -74,13 +84,23 @@ class Homeserver(
     private val publicada: String = PUBLICADA,
     /** Donde van los [ficheros], cifrados: que no entre en las copias de Android. */
     carpeta: File? = null,
+    private val duerme: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val union = MutableStateFlow(
         almacen.lee(VINCULO)?.let { runCatching { json.decodeFromString(Vinculo.serializer(), it.decodeToString()) }.getOrNull() },
     )
     val vinculo: StateFlow<Vinculo?> = union.asStateFlow()
 
-    private val red = Red(http)
+    // Cualquier cosa que conteste cuenta como que está vivo. Si no trae nuestra forma, es de algo de en medio: el túnel, un proxy.
+    private val red = Red(http.newBuilder().addInterceptor { c ->
+        c.proceed(c.request()).also { r ->
+            val suya = union.value?.let { "${c.request().url}".startsWith("${it.servidor}/api/") } == true
+            if (suya && (r.isSuccessful || r.code == 304 || r.header("Content-Type")?.startsWith("application/json") == true)) {
+                respondio = reloj.millis()
+                respuestas.incrementAndGet()
+            }
+        }
+    }.build())
     private val vinculacion = Vinculacion(almacen, clave, red, reloj, version, modelo, so, depuracion)
     internal val sesion: Sesion = Sesion(red, clave, reloj, version, vinculo, ::olvida)
 
@@ -89,6 +109,8 @@ class Homeserver(
     internal val cola = Cola(almacen)
     private val salida = Turno()
     private var atascada = false // en el último turno de la cola el servidor no contestaba
+    private var quieta = 0L // hasta entonces no sale nada: han sido demasiadas peticiones
+    private var limites = 0 // cuántas veces seguidas lo ha dicho
     private val paradas = HashSet<String>() // o sí, pero no la app de estas cosas ([deQue])
 
     @Volatile private var desmentida = false // el servidor ha rechazado algo que ya se veía hecho en Avisos
@@ -116,16 +138,31 @@ class Homeserver(
     /** El servidor ha rechazado un «Hecho» o un «Posponer»: su notificación tiene que volver, con [repasa]. */
     val tocaRepasar: Boolean get() = rechazos != repasados
 
+    private val respuestas = AtomicInteger()
+    @Volatile private var respondio = 0L // sin apuntar aún en [salud]
+    private var salud = union.value?.let { leeSalud() } ?: Salud()
+    private var saludEscrita = salud.contesto
+    private val callado = MutableStateFlow(salud.contesto.takeIf { salud.dicho }?.let(Instant::ofEpochMilli))
+
+    /** Desde cuándo no contesta el servidor, si se ha avisado de ello. Al volver, null. Lo pone [ronda]. */
+    val sinContestar: StateFlow<Instant?> = callado.asStateFlow()
+
+    /** Cuándo contestó por última vez. */
+    val contesto: Instant? get() = maxOf(respondio, salud.contesto).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+
+    /** Cuándo se miró por última vez sin nadie delante: [ronda]. */
+    val fondo: Instant? get() = salud.fondo.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+
     /** Si los avisos llegan como notificaciones a este móvil. Lo cambian [activaPush] y [apagaPush]. */
     val pushActivo: StateFlow<Boolean> = recibe.asStateFlow()
 
     private val digests = ConcurrentHashMap<String, Guardable<Digest>>()
     private val hoy: Guardable<Digest> = Guardable("digest-hoy", Digest.serializer(), Digest::con) { bajaDigest(null) }
-    private val bandeja: Guardable<Avisos> = Guardable("avisos", Avisos.serializer(), Avisos::con) {
+    internal val bandeja: Guardable<Avisos> = Guardable("avisos", Avisos.serializer(), Avisos::con) {
         bajaAvisos()
     }
-    private val portada: Guardable<Inicio> = Guardable("inicio", Inicio.serializer(), ::inicioCon) { lee("hub/home.get", Inicio.serializer()) }
-    private val dias: Guardable<Archivo> = Guardable("archivo", Archivo.serializer(), ::archivoCon) { lee("noticias/digest.list", Archivo.serializer()) }
+    internal val portada: Guardable<Inicio> = Guardable("inicio", Inicio.serializer(), ::inicioCon) { lee("hub/home.get", Inicio.serializer()) }
+    internal val dias: Guardable<Archivo> = Guardable("archivo", Archivo.serializer(), ::archivoCon) { lee("noticias/digest.list", Archivo.serializer()) }
 
     val inicio: Dato<Inicio> get() = portada
     val avisos: Dato<Avisos> get() = bandeja
@@ -244,6 +281,10 @@ class Homeserver(
         chat.olvida()
         ensenados = null
         recibe.value = false
+        respondio = 0
+        salud = Salud()
+        saludEscrita = 0
+        callado.value = null
         val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy, compra.lista) + digests.values // con la cola ya vacía: Compra cuenta otra vez
         todo.forEach { it.olvida(porPedir) }
         apps.values.forEach { it.olvida(porPedir) }
@@ -369,11 +410,19 @@ class Homeserver(
         }
         compra.ponAlDia()
         apps.values.forEach { it.ponAlDia() }
+        apuntaSalud()
         return nada
+    }
+
+    /** Tras un 429 no se repite aquí mismo: quien lo apunta no puede quedarse esperando. Sale en la próxima vuelta, con la misma clave. */
+    private fun espera(a: Averia) {
+        if (a.fallo == Fallo.Limite) quieta = reloj.millis() + esperaTras(limites++, a.espera).coerceAtMost(RECIENTE)
     }
 
     private suspend fun vacia(): Boolean {
         while (true) {
+            // Con tope, por si han cambiado la hora del móvil.
+            if (quieta - reloj.millis() in 1..RECIENTE) return enLocal { cola.pendientes.isEmpty() || cola.cuantas.value == 0 }
             val v = union.value
             val e = enLocal {
                 if (v == null || union.value !== v) null
@@ -386,6 +435,7 @@ class Homeserver(
             var enviada = false
             try {
                 val r = sesion.manda(e.op, QueAvisa(e.cuerpo.enCuerpo()) { enviada = true }, e.id)
+                limites = 0
                 val hecha = compra.contestada(e, r)
                 enLocal {
                     // Lo que aún no se ha leído del disco también tiene que quedar con esto hecho.
@@ -402,6 +452,7 @@ class Homeserver(
                 }
                 esperando[e.id]?.complete(Result.success(r))
             } catch (a: Averia) {
+                espera(a)
                 if (!enviada && !e.salio) enLocal { if (e.op == Op.ANADE) compra.noSalio(e) else cola.noSalio(e) }
                 if (compra.noLaConoce(e, a)) {
                     // El servidor ha vuelto a una versión de antes: ya la hará cuando se actualice.
@@ -445,14 +496,21 @@ class Homeserver(
         var enviada = false
         try {
             val r = app.manda(e) { enviada = true }
+            limites = 0
             enLocal { if (union.value === v) app.contestada(e, r) }
         } catch (a: Averia) {
+            espera(a)
             if (!enviada && !e.salio) enLocal { if (union.value === v) app.noSalio(e) }
             // Un servidor anterior: ya lo hará cuando se actualice.
-            val anterior = a.estado == 404 && a.definitiva && !app.laConoce()
+            val nueva = a.estado == 404 && a.definitiva && app.esNueva(e)
+            val anterior = a.estado == 404 && a.definitiva && !nueva && !app.laConoce()
             enLocal {
                 when {
                     union.value !== v -> {}
+                    nueva -> {
+                        app.noLaSabe(e)
+                        paradas += "${app.nombre} ${e.cosa}"
+                    }
                     anterior -> paradas += app.nombre
                     a.definitiva -> app.rechazada(e, a)
                     // Falla esto, y lo demás de la app puede salir.
@@ -632,13 +690,112 @@ class Homeserver(
         if (union.value == null) return true
         vaciaCola()
         val bien = hoy.refresca()
-        portada.refresca()
-        return bien || hoy.estado.value.fallo !in setOf(Fallo.SinRed, Fallo.ServidorCaido, Fallo.Limite)
+        alDia(menos = "noticias")
+        return bien || hoy.estado.value.fallo.let { it != null && it !in PASAJEROS }
     }
 
-    /** null también si no se ha podido mirar: ya se mirará. */
-    suspend fun novedad(): Novedad? =
-        intenta { entiende(Novedad.serializer(), red.baja(publicada)) }.getOrNull()?.takeIf { it.codigo > versionCodigo }
+    // De cada app, lo que se ve en el inicio o se busca desde allí. Lo de Cartera, Papeles, Gastos y Dossier no baja si no se abren.
+    private val deHoy: Map<String, Lectura<*>> = mapOf("agenda" to agenda.hoy, "entreno" to entreno.hoy, "habitos" to habitos.pantalla, "libros" to libros.inicio)
+    private val deCada = deHoy + mapOf("casa" to casa.hoy, "coche" to coche.todo, "leer" to leer.lista, "series" to series.lista)
+
+    private suspend fun baja(app: String) {
+        when (app) {
+            "noticias" -> hoy.refresca()
+            "compra" -> compra.refresca()
+            else -> deCada[app]?.pide()
+        }
+    }
+
+    private fun susApps(): Set<String>? = portada.estado.value.valor?.apps?.mapTo(HashSet()) { it.id }
+
+    /** Lo de las apps, sin abrirlas: de dos en dos, que el servidor es un móvil. Si la portada no llega, no se pregunta nada más. */
+    private suspend fun alDia(menos: String? = null) {
+        if (!portada.refresca()) return
+        val suyas = susApps().orEmpty() - setOfNotNull(menos)
+        val sitio = Semaphore(2)
+        coroutineScope { suyas.forEach { app -> launch { sitio.withPermit { baja(app) } } } }
+        apuntaSalud()
+    }
+
+    /** Lee del disco lo que enseñan los widgets, sin pedir nada a la red: queda en el `estado` de cada cosa. */
+    suspend fun cargaGuardado() {
+        enLocal {
+            portada.carga()
+            hoy.carga()
+            deHoy.values.forEach { it.carga() }
+            leer.lista.carga()
+        }
+        leer.leeSitios()
+    }
+
+    /** Lo de la franja «Hoy»: lo guardado, en el acto; lo nuevo, a la vez. [ya]: también lo que se acaba de pedir. */
+    suspend fun refrescaHoy(ya: Boolean = false) {
+        enLocal {
+            portada.carga()
+            deHoy.values.forEach { it.carga() }
+        }
+        if (susApps() == null) portada.refresca()
+        val suyas = susApps().orEmpty()
+        val ahora = reloj.millis()
+        coroutineScope {
+            deHoy.filterKeys { it in suyas }.values.forEach { l ->
+                val de = l.estado.value.de?.toEpochMilli() ?: 0
+                if (ya || l.estado.value.fallo != null || ahora - de !in 0..RECIEN) launch { l.pide() }
+            }
+        }
+    }
+
+    /**
+     * La de cada seis horas. Deja al día lo de las apps y, si el servidor lleva medio día sin contestar, lo dice con
+     * [avisa], una vez por caída; si no ha podido decirlo, false. [hayInternet]: de verdad, que un wifi sin salida no
+     * vale; si lo que falta es eso, del servidor no se sabe nada. false: no ha contestado, y hay que volver pronto.
+     */
+    suspend fun ronda(hayInternet: () -> Boolean, avisa: (Instant) -> Boolean): Boolean {
+        if (union.value == null) return true
+        val antes = respuestas.get()
+        val habia = hayInternet()
+        vaciaCola()
+        alDia()
+        apuntaSalud()
+        return enLocal {
+            if (union.value == null) return@enLocal true
+            val ahora = reloj.millis()
+            val bien = respuestas.get() != antes
+            salud = salud.copy(fondo = ahora)
+            if (!bien && habia && hayInternet()) {
+                salud = salud.falla(ahora)
+                salud.porDecir(ahora)?.let { desde ->
+                    if (avisa(desde)) {
+                        salud = salud.copy(dicho = true)
+                        callado.value = desde
+                    }
+                }
+            }
+            escribeSalud()
+            bien
+        }
+    }
+
+    /** Lo último que contestó, ya en [salud]. Al disco, de vez en cuando: esto pasa con cada cosa que se pide. */
+    private suspend fun apuntaSalud() = enLocal {
+        val cuando = respondio
+        respondio = 0
+        if (cuando == 0L || union.value == null) return@enLocal
+        val antes = salud
+        salud = antes.contesta(cuando)
+        callado.value = null
+        if (antes.fallo != 0L || cuando - saludEscrita !in 0..CADA_CUANTO) escribeSalud()
+    }
+
+    private fun leeSalud(): Salud? = almacen.lee(SALUD)?.let { runCatching { json.decodeFromString(Salud.serializer(), it.decodeToString()) }.getOrNull() }
+
+    private fun escribeSalud() {
+        saludEscrita = salud.contesto
+        siSePuede { almacen.guarda(SALUD, json.encodeToString(Salud.serializer(), salud).toByteArray()) }
+    }
+
+    /** null: esta es la última. */
+    suspend fun novedad(): Result<Novedad?> = intenta { entiende(Novedad.serializer(), red.baja(publicada)).takeIf { it.codigo > versionCodigo } }
 
     // ---- Por dentro ----
 
@@ -703,6 +860,13 @@ class Homeserver(
         }
     }
 
+    /** Para el contexto de una lectura. */
+    internal fun paciencia() = Paciencia(duerme)
+
+    /** Lo que se le dice a la persona de una lectura que ha fallado. Demasiadas peticiones es cosa de un momento: con algo reciente, nada. */
+    internal fun porDecir(a: Averia, de: Instant?): Fallo? =
+        a.fallo.takeUnless { it == Fallo.Limite && de != null && reloj.millis() - de.toEpochMilli() in 0..RECIENTE }
+
     internal suspend fun <R> enLocal(hace: () -> R): R = local.withLock { withContext(Dispatchers.IO) { hace() } }
 
     /** Algo que se ve y se guarda. Todo menos [refresca], con el candado [local] cogido. */
@@ -752,7 +916,7 @@ class Homeserver(
                     sello = cola.sello()
                     union.value
                 } ?: throw desvinculado()
-                val nuevo = baja()
+                val nuevo = withContext(paciencia()) { baja() }
                 enLocal {
                     // Se ha podido desvincular mientras tanto: no se guarda nada de esa cuenta.
                     if (union.value != v) throw desvinculado()
@@ -760,7 +924,7 @@ class Homeserver(
                 }
                 ultima = true
             } catch (a: Averia) {
-                enLocal { ensena(visto.value.copy(fallo = a.fallo)) }
+                enLocal { ensena(visto.value.copy(fallo = porDecir(a, visto.value.de))) }
                 ultima = false
             } finally {
                 withContext(NonCancellable) {
@@ -821,6 +985,8 @@ class Homeserver(
     }
 
     companion object {
+        private val PASAJEROS = setOf(Fallo.SinRed, Fallo.ServidorCaido, Fallo.Limite)
+
         /** La dirección limpia de un servidor, para enseñarla antes de conectar con nada. */
         fun normaliza(servidor: String, depuracion: Boolean = false): Result<String> =
             intenta { io.github.odps.homeserver.nucleo.normaliza(servidor, depuracion) }

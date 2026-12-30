@@ -620,6 +620,19 @@ class HabitosTest {
         murio
     }
 
+    @Test fun `el dia cambia a medianoche en Madrid, tambien al cambiar la hora`() = runBlocking {
+        val h = m.unido().habitos
+        listOf(
+            "2026-11-12T09:00:00Z" to "2026-11-12T23:00:00Z",
+            "2026-11-12T23:00:00Z" to "2026-11-13T23:00:00Z", // en punto, ya es la siguiente
+            "2026-10-24T22:30:00Z" to "2026-10-25T23:00:00Z", // el día de 25 horas
+            "2027-03-27T23:30:00Z" to "2027-03-28T22:00:00Z", // el de 23
+        ).forEach { (ahora, medianoche) ->
+            m.reloj.ahora = Instant.parse(ahora)
+            assertEquals(ahora, Instant.parse(medianoche), h.cambiaDeDia)
+        }
+    }
+
     @Test fun `la medianoche pasa sin red`() = runBlocking {
         val n = Rutina(s, m.reloj)
         val leer = n.pon("Leer")

@@ -81,16 +81,13 @@ fun PantallaFichaSeries(id: String, series: Series, lista: SeriesLista?, ahora: 
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-            BotonIcono(Iconos.vuelve, "Volver a Series", onClick = vuelve)
-            Text(comoVa(series, e) ?: "Series", Modifier.weight(1f).padding(end = Medida.s3), style = Estilo.menor, color = color.muted)
-        }
+        AltoFicha("Series", comoVa(series, e).orEmpty(), vuelve)
         Linea()
         Tirable({ dato.refresca() }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Medida.s3)) {
                 if (yaNo || s == null) {
                     item("nada") {
-                        if (yaNo) Vacio("Ya no la sigues", "La has quitado en otro sitio.", boton = "Volver a Series", onClick = vuelve) else Esperando()
+                        if (yaNo) Vacio("Ya no la sigues: la has quitado en otro sitio", boton = "Volver", onClick = vuelve) else Esperando()
                     }
                     return@LazyColumn
                 }
@@ -101,7 +98,7 @@ fun PantallaFichaSeries(id: String, series: Series, lista: SeriesLista?, ahora: 
                 when {
                     ficha != null -> temporadas(ficha, s, ahora, abiertas.orEmpty(), manos) { t -> abiertas = abiertas.orEmpty().let { if (t in it) it - t else it + t } }
                     e.fallo != null && !e.cargando -> item("mal") {
-                        Vacio("Faltan los capítulos", if (e.fallo == Fallo.SinRed) "Hace falta conexión para verlos la primera vez." else e.fallo!!.texto, boton = "Probar otra vez") {
+                        Vacio("Faltan los capítulos", texto = if (e.fallo == Fallo.SinRed) "Hace falta conexión para verlos la primera vez." else e.fallo!!.texto, boton = "Probar otra vez") {
                             aqui.launch { dato.refresca() }
                         }
                     }
@@ -116,11 +113,11 @@ fun PantallaFichaSeries(id: String, series: Series, lista: SeriesLista?, ahora: 
 @Composable
 private fun AltoFicha(s: SeriesFila, manos: ManosSeries) {
     Row(Modifier.padding(top = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
-        if (!letraGrande) CartelSeries(s, 116.dp)
+        if (!letraGrande) CartelSeries(s, CARTEL_GRANDE)
         Column(Modifier.weight(1f), Arrangement.spacedBy(Medida.s1)) {
             Text(s.nombre, Modifier.semantics { heading() }, style = if (s.nombre.length > 40) Estilo.titular else Estilo.portada, color = color.ink)
             val anos = s.estreno?.take(4)?.let { a -> s.final?.take(4)?.takeIf { it != a }?.let { "$a–$it" } ?: a }
-            Text(listOfNotNull(anos, emisionDe(s), s.canal, s.minutos?.let { "$it min" }).joinToString(" · "), style = Estilo.menor, color = color.muted)
+            Text(listOfNotNull(anos, emisionDe(s), s.canal, s.minutos?.let { "$it\u00a0min" }).joinToString(" · "), style = Estilo.menor, color = color.muted)
             s.valoracion?.takeIf { it in 1..5 }?.let { n ->
                 Text("★".repeat(n) + "☆".repeat(5 - n), Modifier.semantics { contentDescription = "Tu valoración: $n de 5" }, style = Estilo.cuerpo, color = aspecto.accent)
             }
@@ -168,15 +165,15 @@ private fun Avance(s: SeriesFila, ahora: Instant, manos: ManosSeries) {
     val quedan = s.quedan(ahora)
     val c = s.teToca(ahora)
     Column(
-        Modifier.padding(top = Medida.s3).fillMaxWidth().background(color.card, RoundedCornerShape(Medida.r)).border(1.dp, color.rule, RoundedCornerShape(Medida.r)).padding(Medida.s3),
+        Modifier.padding(top = Medida.s3).fillMaxWidth(),
         Arrangement.spacedBy(Medida.s2),
     ) {
         if (c != null) {
             Etiqueta(if (s.vistos == 0) "Empieza por aquí" else "Te toca")
-            CapituloQueToca(c, grande = true)
-            Boton("Visto", Modifier.fillMaxWidth().semantics { contentDescription = "Visto: ${c.codigo}" }, Clase.PRINCIPAL) { manos.visto(s, c) }
+            CapituloQueToca(c)
+            Boton("Visto", Modifier.fillMaxWidth().semantics { contentDescription = "Visto: ${c.codigo}" }, Clase.ACENTO) { manos.visto(s, c) }
         } else if (quedan == 0) {
-            Text(if (s.acabada && s.vistos > 0 && s.proximo(ahora) == null) "Vista entera" else "Al día", style = Estilo.portada, color = color.ink)
+            Manda(if (s.acabada && s.vistos > 0 && s.proximo(ahora) == null) "Vista entera" else "Vas al día")
             s.proximo(ahora)?.let { Text("Lo siguiente: ${loSiguiente(s, ahora)}.", style = Estilo.cuerpo, color = color.ink2) }
         }
         val total = s.vistos + quedan
@@ -243,7 +240,7 @@ private fun CabeceraTemporada(n: Int, suyos: List<SeriesCapitulo>, abierta: Bool
                 .semantics { heading(); stateDescription = if (abierta) "Abierta" else "Cerrada" },
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(vertical = Medida.s1)) {
                 Text("Temporada $n", style = Estilo.titular, color = color.ink)
                 if (letraGrande) Text(como, style = Estilo.menor, color = color.muted)
             }

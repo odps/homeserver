@@ -275,6 +275,15 @@ class LibrosTest {
         assertTrue(h.libros.rechazadas.value.isEmpty())
     }
 
+    @Test fun `uno marcado leyendo sin abrir tambien esta a medias`() {
+        val inicio = json.decodeFromString(LibrosInicio.serializer(), fixture("libros/library.get"))
+        val sinAbrir = Libro("x", "Sin abrir", estado = LibroEstado.LEYENDO)
+        val lista = LibrosLista(listOf(sinAbrir, Libro("y", "Pendiente"), inicio.leyendo[0]))
+        assertEquals(listOf(MOLINO, SUCESOS, "x"), aMedias(inicio, lista).map { it.id }) // el que no cabía, al final y una vez
+        assertEquals(listOf("x"), aMedias(null, LibrosLista(listOf(sinAbrir))).map { it.id })
+        assertTrue(aMedias(null, null).isEmpty())
+    }
+
     @Test fun `si el libro ya no esta, se quita y no se repite`() = runBlocking {
         val h = unido()
         synchronized(b) { b.libros.removeAll { it.id == MOLINO } }

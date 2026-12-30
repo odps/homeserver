@@ -247,6 +247,9 @@ class Movil(val s: Servidor) {
     /** Antes de cada petición, cuando aún no ha salido nada. */
     @Volatile var alPedir: () -> Unit = {}
 
+    /** Lo que se ha esperado entre intentos: aquí no se espera, corre el reloj. */
+    val esperas = CopyOnWriteArrayList<Long>()
+
     /** Para los ficheros. null: los tests que no los usan. */
     var carpeta: File? = null
 
@@ -257,7 +260,10 @@ class Movil(val s: Servidor) {
     }.build()
 
     fun otraVez(publicada: String = "${s.direccion}/app.json", depuracion: Boolean = true) =
-        Homeserver(almacen, clave, http, reloj, "2026.11.09-abcdef0", "Prueba 1", "Android 16", 100, depuracion, publicada, carpeta)
+        Homeserver(almacen, clave, http, reloj, "2026.11.09-abcdef0", "Prueba 1", "Android 16", 100, depuracion, publicada, carpeta) {
+            esperas += it
+            reloj.ahora += java.time.Duration.ofMillis(it)
+        }
 
     fun vuelta(direccion: String, code: String = "codigo") =
         "io.github.odps.homeserver://vinculado?code=$code&state=${Regex("state=([^&]+)").find(direccion)!!.groupValues[1]}"

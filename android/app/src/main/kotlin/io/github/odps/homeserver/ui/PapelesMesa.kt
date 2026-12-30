@@ -34,9 +34,10 @@ private const val MAX_A_LA_VEZ = 40 shl 20 // está todo en memoria
 
 /**
  * Un papel a medio añadir. Aquí, y no en la pantalla, para que sobreviva a girar el móvil y a ir a la
- * cámara; y en memoria, para que ni el número ni las fotos lleguen al disco antes de cifrarse.
+ * cámara; y en memoria, para que ni el número ni las fotos lleguen al disco antes de cifrarse. [doc]: el documento al
+ * que se le añaden los ficheros, o vacío si es nuevo.
  */
-class BorradorPapeles(private val app: Aplicacion) {
+class BorradorPapeles(private val app: Aplicacion, internal var doc: String) {
     var tipo by mutableStateOf<String?>(null)
     val titulo = TextFieldState()
     val titular = TextFieldState()
@@ -58,7 +59,8 @@ class BorradorPapeles(private val app: Aplicacion) {
     /** Lo había, y no se guarda a medias: hay que escribirlo otra vez. */
     var faltaNumero by mutableStateOf(false)
         private set
-    private var enDisco = emptyList<Listo>()
+    /** Como se guardó la última vez. null: no se ha guardado. */
+    private var enDisco: Pair<List<String>, List<Listo>>? = null
 
     /** Se ha pulsado «Guardar» con la fecha a medias: ahora sí se dice. */
     var guardarSinFecha by mutableStateOf(false)
@@ -70,11 +72,9 @@ class BorradorPapeles(private val app: Aplicacion) {
     val conDetalles get() = corrige != null || listOf(titulo, titular, numero, meses).any { it.text.isNotEmpty() }
 
     fun olvida() {
-        if (MesaPapeles.enDisco === this) {
-            MesaPapeles.enDisco = null
-            app.ambito.launch { app.nucleo.papeles.olvidaBorrador() }
-        }
-        enDisco = emptyList()
+        val suyo = doc
+        app.ambito.launch { app.nucleo.papeles.olvidaBorrador(suyo) }
+        enDisco = null
         faltaNumero = false
         tipo = null
         corrige = null
@@ -89,15 +89,15 @@ class BorradorPapeles(private val app: Aplicacion) {
     }
 
     /** Al salir de la app. Sin el número, que hasta que se da a guardar no va al disco ni cifrado. */
-    fun aSalvo(para: String) {
+    fun aSalvo() {
         if (corrige != null || guardando) return
-        if (vacio) return olvida()
-        val todos = ficheros.toList()
-        val ya = if (MesaPapeles.enDisco === this) enDisco.zip(todos).takeWhile { (a, b) -> a === b }.size else 0
+        if (vacio) return if (enDisco != null) olvida() else Unit
         val hayNumero = if (numero.text.isNotEmpty() || faltaNumero) "si" else ""
-        val b = PapelesBorrador(para, listOf(tipo.orEmpty(), hayNumero) + campos.map { if (it === numero) "" else "${it.text}" }, subidas(0))
-        MesaPapeles.enDisco = this
-        enDisco = todos
+        val ahora = listOf(tipo.orEmpty(), hayNumero) + campos.map { if (it === numero) "" else "${it.text}" } to ficheros.toList()
+        if (ahora == enDisco) return // el que no se toca se va haciendo viejo
+        val ya = enDisco?.second.orEmpty().zip(ahora.second).takeWhile { (a, b) -> a === b }.size
+        enDisco = ahora
+        val b = PapelesBorrador(doc, ahora.first, subidas(0))
         app.ambito.launch { app.nucleo.papeles.guardaBorrador(b, ya) }
     }
 
@@ -113,8 +113,7 @@ class BorradorPapeles(private val app: Aplicacion) {
         faltaNumero = g.datos[1].isNotEmpty()
         campos.zip(g.datos.drop(2)).forEach { (c, v) -> if (c.text.isEmpty()) c.setTextAndPlaceCursorAtEnd(v) }
         ficheros.addAll(0, suyos)
-        enDisco = suyos
-        MesaPapeles.enDisco = this
+        enDisco = g.datos to suyos
     }
 
     private fun comoEstaba(clave: String, n: PapelesNuevo) {
@@ -131,16 +130,19 @@ class BorradorPapeles(private val app: Aplicacion) {
     var dice by mutableStateOf<String?>(null)
 
     /** La de la cámara, también sin haber puesto la huella: a memoria y, cifrada, al borrador. */
-    suspend fun camara(papel: String, doc: String) {
+    suspend fun camara(papel: String) {
         lee(caben, listOf(suspend { app.aMano.deLaCamara(LADO_PAPELES, papel) }), "Esa foto no se puede leer.") { dice = it }.join()
         app.aMano.borraCamara(papel) // si no cabía, ni se ha leído
-        aSalvo(doc)
+        aSalvo()
     }
 
-    fun galeria(uris: List<Uri>, caben: Int, di: (String) -> Unit) =
-        lee(caben, uris.map { u -> suspend { app.aMano.deLaGaleria(u, LADO_PAPELES) } }, "Alguna foto no se puede leer.", di)
-
-    fun pdf(uri: Uri, caben: Int, di: (String) -> Unit) = lee(caben, listOf(suspend { app.aMano.leePdf(uri, di) }), null, di)
+    /** Fotos y PDF, mezclados. */
+    fun archivos(uris: List<Uri>, caben: Int, di: (String) -> Unit) = lee(caben, uris.map { u ->
+        suspend {
+            if (app.contentResolver.getType(u) == "application/pdf") app.aMano.leePdf(u, di)
+            else app.aMano.deLaGaleria(u, LADO_PAPELES).also { if (it == null) di("Alguna foto no se puede leer.") }
+        }
+    }, null, di)
 
     private suspend fun AMano.leePdf(uri: Uri, di: (String) -> Unit): Listo? {
         val l = pdf(uri, MAX_PDF_PAPELES, "Papeles").onFailure { di((it as NoVale).texto) }.getOrNull() ?: return null
@@ -154,7 +156,7 @@ class BorradorPapeles(private val app: Aplicacion) {
         leyendo = true
         return app.ambito.launch {
             try {
-                MesaPapeles.recupera(app).join()
+                MesaPapeles.recupera(doc, app).join()
                 for (cual in cuales) {
                     if (ficheros.size >= caben) return@launch di("Son $MAX_FICHEROS_PAPELES archivos por documento, como mucho.")
                     val l = cual()
@@ -174,34 +176,30 @@ class BorradorPapeles(private val app: Aplicacion) {
     }
 }
 
-/** Los que hay a medias: uno nuevo («») y los de cada documento al que se le añaden ficheros. */
+/** Los que hay a medias: uno nuevo («») y los de cada documento al que se le añaden ficheros. Cada uno, con su sitio en el disco. */
 object MesaPapeles {
     private val hay = mutableStateMapOf<String, BorradorPapeles>()
-    private var recuperado: Job? = null
+    private val recuperados = HashMap<String, Job>()
 
-    /** El que está guardado, que es uno. */
-    var enDisco: BorradorPapeles? = null
-
-    /** Una vez por arranque: lo que se quedó a medias al cerrar Android la app. */
-    fun recupera(app: Aplicacion): Job = recuperado ?: app.ambito.launch(start = CoroutineStart.LAZY) {
-        app.nucleo.papeles.borrador()?.let { de(it.para, app).recupera(it) }
-    }.also {
-        recuperado = it
-        it.start()
+    /** Una vez por arranque: lo que se quedó a medias al cerrar Android la app. Solo el que hace falta, que está todo en memoria. */
+    fun recupera(doc: String, app: Aplicacion): Job {
+        val b = de(doc, app)
+        return recuperados.getOrPut(doc) {
+            app.ambito.launch(start = CoroutineStart.LAZY) { app.nucleo.papeles.borrador(doc)?.let { b.recupera(it) } }
+        }.also { it.start() }
     }
 
-    /** [abierto]: el de la pantalla que se ve. Si no es ninguno, el nuevo. */
-    fun guarda(abierto: String, app: Aplicacion) {
-        if (recupera(app).isCompleted) hay[abierto]?.aSalvo(abierto)
-    }
+    /** Al salir de la app. Uno que aún se está leyendo del disco no, que se quedaría en lo que haya en memoria. */
+    fun guarda() = hay.values.toList().filter { recuperados[it.doc]?.isCompleted == true }.forEach { it.aSalvo() }
 
     fun de(doc: String, app: Aplicacion): BorradorPapeles = hay.getOrPut(doc) {
         if (hay.isEmpty()) app.ambito.launch {
             app.nucleo.vinculo.first { it == null }
             hay.values.forEach { it.olvida() }
             hay.clear()
+            recuperados.clear()
         }
-        BorradorPapeles(app)
+        BorradorPapeles(app, doc)
     }
 
     private val recogiendo = HashSet<String>()
@@ -217,7 +215,10 @@ object MesaPapeles {
                 // Mientras se hacía la foto, el documento puede haber recibido el id del servidor.
                 val suyo = app.nucleo.papeles.idDeAhora(doc)
                 if (suyo != doc) muda(doc, suyo) // si lo hace después la pantalla, pisaría este
-                de(suyo, app).camara(doc, suyo)
+                val b = de(suyo, app)
+                // Si Android cerró la app, su pantalla aún no ha dicho cuántos tiene ya.
+                app.nucleo.papeles.lista.loGuardado()?.docs?.find { it.id == suyo }?.let { b.caben = MAX_FICHEROS_PAPELES - it.cuantos }
+                b.camara(doc)
                 recogiendo -= doc
             }
         }
@@ -225,7 +226,11 @@ object MesaPapeles {
 
     /** El documento ya tiene el id del servidor. */
     fun muda(de: String, a: String) {
-        hay.remove(de)?.let { hay[a] = it }
+        hay.remove(de)?.let {
+            it.doc = a
+            hay[a] = it
+        }
+        recuperados.remove(de)?.let { recuperados[a] = it }
     }
 
     /** Hay uno nuevo empezado. */

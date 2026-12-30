@@ -117,18 +117,19 @@ class PapelesTest {
         assertEquals(listOf("ITV"), l.en(PapelesEstado.CADUCADO, hoy).map { it.titulo })
         assertEquals(listOf("Seguro del coche"), l.en(PapelesEstado.PRONTO, hoy).map { it.titulo })
         assertEquals(LocalDate.parse("2027-11-20"), l.en(PapelesEstado.PRONTO, hoy).single().siguiente)
-        assertEquals(listOf("DNI", "ITV", "Seguro del coche", "Garantía", "Título o certificado académico"), l.porTipo().map { it.first.nombre })
+        assertEquals(l.docs.toSet(), l.porFecha().toSet())
         val id = l.docs[0].id
         assertTrue(p.fichas[id].refresca())
         val d = p.fichas[id].estado.value.valor!!
         assertEquals(listOf(false, true), d.ficheros.map { it.esPdf })
+        assertEquals(listOf(60f / 90, null), d.ficheros.map { it.proporcion })
         assertEquals(LocalDate.parse("2021-03-01"), d.emitido)
         assertEquals("12345678Z", p.numero(id).getOrThrow())
         assertFalse("el número no se guarda", enElDisco("12345678Z"))
         assertFalse(d.toString(), "12345678Z" in d.toString())
         // Renovar contesta otra ficha, que no pisa esta.
         s.responde["papeles/doc.list"] = { mal(503, "unavailable") } // la de siempre no lo trae
-        p.renueva(l.docs[2].id, LocalDate.parse("2027-11-20"))
+        p.renueva(l.docs[2].id, LocalDate.parse("2027-11-20"), d.caduca) // la de la ficha del contrato, que es la que contesta siempre
         assertEquals(LocalDate.parse("2027-11-20"), p.ve.single { it.tipo == "seguro_coche" }.caduca)
         assertEquals(d, p.fichas[id].estado.value.valor)
     }
@@ -146,9 +147,12 @@ class PapelesTest {
         assertEquals(listOf("0", "1"), de(PapelesEstado.CADUCADO, hoy.plusDays(1)))
         assertEquals(-1L, l.docs[0].faltan(hoy))
         // Un tipo que no se conoce es «Otro», y lo que no caduca va al final.
-        assertEquals("Otro" to listOf("0", "1", "2", "3", "4"), l.porTipo().single().let { (t, d) -> t.nombre to d.map { it.id } })
-        assertEquals(listOf("3"), l.porTipo(" titulo OTRO 3").single().second.map { it.id })
-        assertTrue(l.porTipo("dni").isEmpty())
+        assertEquals("Otro", l.tipo("raro").nombre)
+        assertEquals(listOf("0", "1", "2", "3", "4"), l.porFecha().map { it.id })
+        assertEquals(listOf("3"), l.porFecha(" titulo OTRO 3").map { it.id })
+        assertTrue(l.porFecha("dni").isEmpty())
+        // Lo que se puede arreglar a tiempo, delante; de lo caducado, lo último.
+        assertEquals(listOf("2", "3", "1", "0"), l.pendientes(hoy.plusDays(2)).map { it.id })
     }
 
     @Test fun `las fechas, como vienen en el papel`() {
@@ -167,8 +171,8 @@ class PapelesTest {
         assertEquals("X-99", p.numero(nuevo.id).getOrThrow())
         // Otra más, y la fecha corregida: va dentro del alta.
         assertTrue(p.sube(nuevo.id, listOf(Subida("a.pdf", "application/pdf", "%PDF-".toByteArray()))).isSuccess)
-        p.renueva(nuevo.id, LocalDate.parse("2028-02-15"))
-        p.renueva("id-1", LocalDate.parse("2027-10-01"))
+        p.renueva(nuevo.id, LocalDate.parse("2028-02-15"), null)
+        p.renueva("id-1", LocalDate.parse("2027-10-01"), LocalDate.parse("2026-10-01"))
         assertEquals(4, porSubir())
 
         val q = otra()
@@ -274,7 +278,7 @@ class PapelesTest {
         val p = conLista()
         assertTrue(p.fichas[doc.id].refresca())
         m.sinRed = true
-        p.renueva(doc.id, LocalDate.parse("2028-01-15"))
+        p.renueva(doc.id, LocalDate.parse("2028-01-15"), null)
         p.sube(doc.id, fotos(1))
         p.sube(otro.id, fotos(1))
         a.docs -= doc
@@ -290,13 +294,56 @@ class PapelesTest {
         assertEquals(0, porSubir())
     }
 
+    @Test fun `renovar sin red no pisa lo renovado en la web`() = runBlocking {
+        val d = a.pon("ITV", "2026-11-20")
+        val p = conLista()
+        val (vieja, mia, suya) = listOf("2026-11-20", "2027-11-20", "2028-11-20").map(LocalDate::parse)
+        fun enLaWeb(f: LocalDate) {
+            d.caduca = "$f"
+            d.rev += 10
+        }
+        m.sinRed = true
+        p.renueva(d.id, mia.minusDays(1), vieja)
+        p.renueva(d.id, mia, mia.minusDays(1)) // las dos son una, y cuenta lo que se veía al principio
+        enLaWeb(suya)
+        m.sinRed = false
+        p.casa.vaciaCola()
+        assertEquals("$suya", d.caduca)
+        assertTrue(ops().isEmpty())
+        val r = p.rechazadas.value.single()
+        assertEquals(suya to mia, p.choqueDe(r))
+        assertEquals(suya, p.ve.single().caduca) // se ha vuelto a pedir
+        // Si cambia otra vez antes de elegir, se pregunta otra vez.
+        enLaWeb(suya.plusDays(1))
+        p.laMia(r)
+        assertEquals(suya.plusDays(1) to mia, p.choqueDe(p.rechazadas.value.single()))
+        p.laMia(p.rechazadas.value.single())
+        assertEquals("$mia", d.caduca)
+        assertTrue(p.rechazadas.value.isEmpty())
+        // Con la respuesta perdida, la que hay es la mía: no es un choque.
+        a.falla = { "se pierde".takeIf { _ -> it.op == "papeles/doc.renew" } }
+        p.renueva(d.id, suya, mia)
+        assertEquals("$suya", d.caduca)
+        a.falla = { null }
+        assertTrue(p.casa.vaciaCola())
+        assertTrue(p.rechazadas.value.isEmpty())
+        assertEquals(0, a.choques)
+        // Ni si en la web han puesto la misma.
+        m.sinRed = true
+        p.renueva(d.id, mia, suya)
+        enLaWeb(mia)
+        m.sinRed = false
+        assertTrue(p.casa.vaciaCola())
+        assertTrue(p.rechazadas.value.isEmpty())
+    }
+
     @Test fun `una fecha que no vale se queda a la vista hasta que se pone otra`() = runBlocking {
         val d = a.pon("ITV", "2026-11-20")
         val p = conLista()
-        p.renueva(d.id, LocalDate.parse("1999-01-01"))
+        p.renueva(d.id, LocalDate.parse("1999-01-01"), LocalDate.parse("2026-11-20"))
         assertEquals("Eso no vale.", p.rechazadas.value.single().motivo)
         assertEquals(LocalDate.parse("2026-11-20"), p.ve.single().caduca)
-        p.renueva(d.id, LocalDate.parse("2028-11-20"))
+        p.renueva(d.id, LocalDate.parse("2028-11-20"), LocalDate.parse("2026-11-20"))
         assertTrue(p.rechazadas.value.isEmpty())
         assertEquals("2028-11-20", d.caduca)
     }
@@ -308,7 +355,7 @@ class PapelesTest {
         a.falla = { "500".takeIf { _ -> it.op == "papeles/file.add" && "foto 1" in it.crudo } }
         p.sube(d.id, fotos(2))
         p.casa.vaciaCola()
-        p.renueva(e.id, LocalDate.parse("2030-01-01"))
+        p.renueva(e.id, LocalDate.parse("2030-01-01"), null)
         assertEquals("2030-01-01", e.caduca)
         repeat(5) { p.casa.vaciaCola() }
         assertEquals(listOf("foto 2"), d.ficheros.values.toList())
@@ -350,7 +397,7 @@ class PapelesTest {
 
     @Test fun `lo que esta a medio añadir aguanta que muera la app, y se va al guardarlo`() = runBlocking {
         val p = conLista()
-        suspend fun Papeles.hay() = borrador()?.let { b -> b.para to b.ficheros.map { it.datos.decodeToString() } }
+        suspend fun Papeles.hay(para: String = "") = borrador(para)?.let { b -> b.para to b.ficheros.map { it.datos.decodeToString() } }
         p.guardaBorrador(PapelesBorrador("", listOf("itv", "si"), fotos(2)))
         // Los que ya están no se escriben otra vez.
         p.guardaBorrador(PapelesBorrador("", listOf("itv", "si"), fotos(2, "otra") + fotos(1, "nueva")), ya = 2)
@@ -377,15 +424,65 @@ class PapelesTest {
         q.guardaBorrador(PapelesBorrador(nuevo, emptyList(), fotos(1)))
         m.sinRed = false
         assertTrue(q.casa.vaciaCola())
-        assertEquals(a.docs.last().id to listOf("foto 1"), otra().hay())
+        assertEquals(a.docs.last().id to listOf("foto 1"), otra().hay(a.docs.last().id))
         // A la semana se borra solo.
         m.reloj.ahora = m.reloj.ahora.plusSeconds(8 * 24 * 3600)
-        assertNull(q.borrador())
+        assertNull(q.borrador()) // también los de otros documentos
         assertFalse(enElDisco("foto 1"))
+        q.guardaBorrador(PapelesBorrador(a.docs.last().id, emptyList(), fotos(1)))
+        q.guardaBorrador(PapelesBorrador("", emptyList(), fotos(1)))
         q.casa.desvincula()
         assertTrue(m.almacen.ficheros.isEmpty())
         q.guardaBorrador(PapelesBorrador("", emptyList(), fotos(1)))
         assertTrue(m.almacen.ficheros.isEmpty())
+    }
+
+    @Test fun `cada documento tiene su borrador, y uno no pisa el de otro`() = runBlocking {
+        val p = conLista()
+        val d = a.pon("DNI")
+        suspend fun Papeles.fotosDe(para: String) = borrador(para)?.ficheros?.map { it.datos.decodeToString() }
+        p.guardaBorrador(PapelesBorrador(d.id, listOf("", ""), fotos(2, "dni")))
+        p.guardaBorrador(PapelesBorrador("", listOf("itv", ""), fotos(1, "itv")))
+        val q = otra()
+        assertEquals(listOf("dni 1", "dni 2"), q.fotosDe(d.id))
+        assertEquals(listOf("itv 1"), q.fotosDe(""))
+        assertNull(q.borrador("otro"))
+        // Quitar uno, o guardarlo, deja el otro.
+        q.olvidaBorrador("")
+        assertNull(otra().fotosDe(""))
+        assertEquals(listOf("dni 1", "dni 2"), otra().fotosDe(d.id))
+        q.guardaBorrador(PapelesBorrador("", listOf("itv", ""), fotos(1, "itv")))
+        assertTrue(q.lista.refresca())
+        assertTrue(q.sube(d.id, fotos(2, "dni")).isSuccess)
+        assertNull(q.fotosDe(d.id))
+        assertEquals(listOf("itv 1"), q.fotosDe(""))
+
+        // Hay un tope: se va el que lleva más sin tocarse. Si vuelve, se guarda entero aunque crea que ya estaba.
+        for (i in 1..5) {
+            m.reloj.ahora = m.reloj.ahora.plusSeconds(60)
+            q.guardaBorrador(PapelesBorrador("doc-$i", emptyList(), fotos(1, "de $i,")))
+        }
+        assertNull(q.fotosDe(""))
+        assertFalse(enElDisco("itv 1"))
+        assertEquals((1..5).map { listOf("de $it, 1") }, (1..5).map { q.fotosDe("doc-$it") })
+        q.guardaBorrador(PapelesBorrador("", listOf("itv", ""), fotos(2, "itv")), ya = 1)
+        assertEquals(listOf("itv 1", "itv 2"), q.fotosDe(""))
+        assertNull(q.fotosDe("doc-1"))
+    }
+
+    @Test fun `el borrador que dejo la app anterior se lee, y su sitio vale`() = runBlocking {
+        val p = conLista()
+        m.almacen.guarda("papeles-borrador-0", "vieja".toByteArray())
+        m.almacen.guarda(
+            "papeles-borrador",
+            """{"para":"","datos":["itv",""],"ficheros":[{"en":"papeles-borrador-0","nombre":"Foto 1.jpg","tipo":"image/jpeg"}],"de":${m.reloj.ahora.toEpochMilli()}}""".toByteArray(),
+        )
+        assertEquals(listOf("vieja"), p.borrador()!!.ficheros.map { it.datos.decodeToString() })
+        p.guardaBorrador(PapelesBorrador("doc-1", emptyList(), fotos(1)))
+        assertEquals(listOf("vieja"), p.borrador()!!.ficheros.map { it.datos.decodeToString() })
+        p.olvidaBorrador()
+        assertFalse(enElDisco("vieja"))
+        assertTrue(enElDisco("foto 1"))
     }
 
     @Test fun `una ficha abierta hace tiempo no desmiente a la lista`() = runBlocking {
@@ -402,7 +499,7 @@ class PapelesTest {
         assertEquals(LocalDate.parse("2028-11-20"), junta.caduca)
         assertTrue(junta.tieneNumero)
         // Y lo que se cambie aquí, encima de las dos.
-        q.renueva(d.id, LocalDate.parse("2030-11-20"))
+        q.renueva(d.id, LocalDate.parse("2030-11-20"), null)
         assertEquals(LocalDate.parse("2030-11-20"), q.fichas[d.id].loGuardado()!!.conFila(q.ve.single()).caduca)
     }
 

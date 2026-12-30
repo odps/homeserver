@@ -141,5 +141,4 @@ data class Novedad(
     @SerialName("version_name") val version: String,
     @SerialName("size") val tamano: Long = 0,
     @SerialName("published_at") @Serializable(Hora::class) val publicada: Instant? = null,
-    @SerialName("changes") val cambios: List<String> = emptyList(),
 )

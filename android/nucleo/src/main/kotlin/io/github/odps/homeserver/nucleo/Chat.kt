@@ -213,7 +213,7 @@ data class EstadoChat(
 
 /** Lo que hay que contarle a quien no está mirando. */
 data class Respuesta(
-    /** Lo último que ha dicho Talia, en texto seguido, o lo que pregunta. null: nada nuevo. */
+    /** Lo último que ha dicho Talia, en texto seguido; si pregunta algo, solo dónde se lee. null: nada nuevo. */
     val texto: String?,
     /** Es una pregunta suya sin contestar. */
     val pregunta: Boolean = false,
@@ -261,10 +261,15 @@ private class PaginaGuardada(
 )
 
 @Serializable
+private class AMedias(val de: Long, val texto: String)
+
+@Serializable
 private class Aceptada(val seq: Long? = null, @SerialName("text") val texto: String? = null)
 
 private const val PAGINA = "chat-pagina"
 private const val POR_SALIR = "chat-cola"
+private const val BORRADOR = "chat-borrador"
+private const val DURA_BORRADOR = 7 * 24 * 3600_000L
 private const val MAX_COSAS = 20
 private const val MAX_BYTES = 40L shl 20
 private const val MAX_TEXTO = 8000 // en letras; este y el siguiente son los del servidor
@@ -436,6 +441,26 @@ class Chat internal constructor(
         }
     }
 
+    /** Lo que hay en la caja sin mandar, cifrado: actualizar la app se lleva lo que solo está en la pantalla. Uno, y en blanco no hay ninguno. */
+    suspend fun guardaBorrador(texto: String) = enLocal {
+        if (vinculo.value == null) return@enLocal
+        val b = if (texto.isBlank()) ByteArray(0) else json.encodeToString(AMedias.serializer(), AMedias(reloj.millis(), texto)).toByteArray()
+        siSePuede { almacen.guarda(BORRADOR, b) }
+    }
+
+    suspend fun borrador(): String? = enLocal { aMedias()?.takeUnless { it.viejo() }?.texto }
+
+    /** Una semana después de la última letra, fuera. true: se acaba de borrar. */
+    suspend fun caducaBorrador(): Boolean = enLocal {
+        if (aMedias()?.viejo() != true) return@enLocal false
+        siSePuede { almacen.guarda(BORRADOR, ByteArray(0)) }
+        true
+    }
+
+    private fun aMedias(): AMedias? = almacen.lee(BORRADOR)?.let { runCatching { json.decodeFromString(AMedias.serializer(), it.decodeToString()) }.getOrNull() }
+
+    private fun AMedias.viejo() = reloj.millis() - de >= DURA_BORRADOR
+
     /** En segundo plano: manda la cola y espera a que no quede nada en marcha, 5 minutos como mucho. */
     @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun esperaRespuesta(): Respuesta {
@@ -515,7 +540,8 @@ class Chat internal constructor(
                 if (a.fallo == Fallo.Desvinculado) return@collectLatest
                 enLocal {
                     if (vinculo.value == v) {
-                        fallo = a.fallo
+                        // Demasiadas peticiones es cosa de un momento: la primera vez no se dice.
+                        fallo = a.fallo.takeUnless { it == Fallo.Limite && de != null && seguidos.value == 0 }
                         cargando = false
                         pinta()
                         seguidos.update {
@@ -528,7 +554,7 @@ class Chat internal constructor(
                         }
                     }
                 }
-                delay(espera)
+                delay(maxOf(espera.inWholeMilliseconds, a.pausa()))
                 espera = minOf(espera * 2, TARDE)
             }
         }
@@ -580,10 +606,15 @@ class Chat internal constructor(
         }
     }
 
+    private fun Averia.pausa() = (espera ?: 0).coerceAtMost(MAX_ESPERA)
+    private var quieto = 0L
+
     private suspend fun mandaSiempre(v: Vinculo) {
         var espera = PRONTO
         var pedida = false
         while (true) {
+            delay(quieto) // ni escribiendo otra cosa: lo ha pedido el servidor
+            quieto = 0
             val hasta = hayQueMandar.value
             if (vacia(v)) {
                 hayQueMandar.first { it != hasta }
@@ -614,6 +645,7 @@ class Chat internal constructor(
                 acaba(v, e.copy(hecha = true, seq = r.seq, hueco = null, texto = r.texto.takeIf { e.tipo == TipoPendiente.VOZ } ?: e.texto))
                 if (estado.value.fallo != null) hayQuePedir.update { it + 1 } // hay red
             } catch (a: Averia) {
+                quieto = a.pausa()
                 val nunca = a.definitiva && a.codigo !in SE_REPITEN
                 // Un 500 puede ser de un momento, pero no va a parar a las demás para siempre. Lo
                 // demás, tampoco si al servidor se llega: es esto lo que no pasa.
@@ -827,7 +859,8 @@ class Chat internal constructor(
         val ahora = reloj.instant()
         val pregunta = pagina.mapNotNull { it.pregunta }.lastOrNull { it.sinContestar(ahora) && it.id !in vistas }
         val dicho = pagina.mapNotNull { it.mensaje }.lastOrNull { !it.mio && it.id > visto }
-        val texto = pregunta?.run { listOf(titulo, texto).filter { it.isNotBlank() }.joinToString(": ") } ?: dicho?.texto?.seguido()
+        // Lo que pregunta lleva importes y nombres, y esto acaba en una notificación.
+        val texto = if (pregunta != null) "Toca para leer lo que te pregunta." else dicho?.texto?.seguido()
         if (apuntaVisto()) guardaPagina()
         return Respuesta(texto?.ifBlank { null }, pregunta != null, quedan = estado.value.enMarcha && seguidos.value != NO_HAY_CHAT)
     }

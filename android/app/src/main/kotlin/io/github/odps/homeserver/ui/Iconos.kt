@@ -103,7 +103,9 @@ private fun leeSvg(assets: AssetManager, id: String): ImageVector? {
     }
 }
 
-/** Lo que usan nuestros iconos de SVG, y nada más: rect, path, circle y un degradado de fondo. */
+private val matriz = Regex("""matrix\((\S+) 0 0 (\S+) (\S+) (\S+)\)""")
+
+/** Lo que usan nuestros iconos de SVG, y nada más: rect, path, circle, un degradado de fondo y, en la «D» de Dossier, una escala. */
 private fun dibuja(x: XmlPullParser): ImageVector {
     val v = ImageVector.Builder("", 64.dp, 64.dp, 64f, 64f)
     val degradado = mutableListOf<Color>()
@@ -130,12 +132,15 @@ private fun dibuja(x: XmlPullParser): ImageVector {
             }
             else -> null
         } ?: continue
+        val m = texto("transform")?.let(matriz::matchEntire)?.destructured?.toList()?.map { it.toFloat() }
+        if (m != null) v.addGroup(scaleX = m[0], scaleY = m[1], translationX = m[2], translationY = m[3])
         v.addPath(
             addPathNodes(d), fill = pinta("fill"), stroke = pinta("stroke"), fillAlpha = num("opacity", 1f),
             strokeLineWidth = num("stroke-width", 1f),
             strokeLineCap = if (texto("stroke-linecap") == "round") StrokeCap.Round else StrokeCap.Butt,
             strokeLineJoin = if (texto("stroke-linejoin") == "round") StrokeJoin.Round else StrokeJoin.Miter,
         )
+        if (m != null) v.clearGroup()
     }
     return v.build()
 }

@@ -45,11 +45,13 @@ data class AgendaDia(
 @Serializable
 data class AgendaCumple(@SerialName("name") val nombre: String, @SerialName("age") val edad: Int? = null)
 
-/** Un evento, o una vez de una tarea que se repite. Aquí solo se ven: se cambian en la web. */
+/** Un evento, o una vez de una tarea que se repite. */
 @Serializable
 data class AgendaSuceso(
     /** El mismo en todas las veces de lo que se repite. */
     val id: String,
+    /** 0: solo se cambia en la web, porque se repite o porque el servidor es anterior. */
+    val rev: Long = 0,
     @SerialName("kind") val clase: String = "event",
     @SerialName("title") val titulo: String,
     @SerialName("day") val dia: String,
@@ -66,9 +68,23 @@ data class AgendaSuceso(
     @SerialName("routine") val rutina: Boolean = false,
     /** Su página, para la web. Vacía: aún no ha salido de aquí. */
     @SerialName("path") val ruta: String = "",
+    /** La app que lo ha puesto, si no es de la agenda: «papeles». Se cambia allí. */
+    @SerialName("source") val origen: String? = null,
 ) {
     val esTarea get() = clase == "task"
+
+    /** El nombre de un documento, metido en la agenda: ni en el inicio, ni en los widgets, ni en el buscador. */
+    val esDePapeles get() = dePapeles(origen, notas)
+
+    /** Se cambia y se borra aquí. */
+    val cambiable get() = !esTarea && !esDePapeles && repite == null && (rev > 0 || esProvisional(id))
 }
+
+/** Lo que pone Agenda en los vencimientos de Papeles (deadlineEvent, en apps/agenda/papeles.go). */
+private const val DE_PAPELES = "Vencimiento de Papeles."
+
+/** Un servidor anterior no manda [origen]: entonces, por cómo empiezan las notas. */
+private fun dePapeles(origen: String?, notas: String?) = if (origen != null) origen == "papeles" else notas?.startsWith(DE_PAPELES) == true
 
 @Serializable
 data class AgendaTarea(
@@ -83,7 +99,12 @@ data class AgendaTarea(
     @SerialName("notes_cut") val cortadas: Boolean = false,
     @SerialName("done") val hecha: Boolean = false,
     @SerialName("path") val ruta: String = "",
-)
+    /** Como en [AgendaSuceso]. */
+    @SerialName("source") val origen: String? = null,
+) {
+    /** Como [AgendaSuceso.esDePapeles]. Se hace y se cambia en Papeles. */
+    val esDePapeles get() = dePapeles(origen, notas)
+}
 
 @Serializable
 data class AgendaEnvio(
@@ -107,19 +128,35 @@ data class AgendaEscrito(
     val titulo: String,
     val dia: LocalDate? = null,
     val hora: LocalTime? = null,
-    /** Solo en una tarea. null: no se tocan. */
+    /** null: no se tocan. */
     val notas: String? = null,
-    /** Solo en un evento, como [lugar]. */
+    /** Lo que sigue, solo en un evento. Sin hora de acabar: al crearlo, una hora; al cambiarlo, no dura nada. */
     val acaba: LocalTime? = null,
     val lugar: String = "",
+    /** El último día, si no es el que se entiende: el mismo o, si acaba antes de la hora a la que empieza, el siguiente. */
+    val ultimo: LocalDate? = null,
 )
+
+fun AgendaTarea.escrito() = AgendaEscrito(titulo, dia?.let(LocalDate::parse), hora?.let(LocalTime::parse), notas)
+
+fun AgendaSuceso.escrito(): AgendaEscrito {
+    val d = LocalDate.parse(dia)
+    return AgendaEscrito(titulo, d, empieza?.let(LocalTime::parse), notas, acaba?.let(LocalTime::parse), lugar.orEmpty(), ultimo?.let(LocalDate::parse)?.takeIf { it != seEntiende(d, empieza, acaba) })
+}
+
+/** El día en que acaba, si no se dice otro. A medianoche en punto aún es el mismo. */
+private fun seEntiende(dia: LocalDate, empieza: String?, acaba: String?): LocalDate =
+    if (empieza != null && acaba != null && acaba <= empieza && acaba != "00:00") dia.plusDays(1) else dia
 
 /** Algo que no ha podido ser, como para contarlo. */
 class AgendaNo(
     val clave: String, val op: String, val titulo: String, val motivo: String, val clase: Clase, val escrito: AgendaEscrito, val ruta: String?,
     /** En un choque, la que hay ahora. */
     val otra: AgendaTarea? = null,
+    val otro: AgendaSuceso? = null,
 ) {
+    val esEvento get() = op.startsWith("event.")
+
     enum class Clase {
         /** Se puede mandar otra vez. */
         FALLO,
@@ -130,11 +167,11 @@ class AgendaNo(
         /** Ha cambiado en otro sitio: gana una de las dos. */
         CHOCA,
 
-        /** La han borrado en otro sitio: se puede crear otra vez. */
+        /** La han borrado en otro sitio, seguro: se puede crear otra vez. */
         BORRADA,
 
-        /** Ahora se repite: solo se cambia en la web. */
-        SE_REPITE,
+        /** Solo se cambia en la web: ahora se repite. */
+        A_LA_WEB,
     }
 }
 
@@ -169,8 +206,53 @@ class Agenda internal constructor(casa: Homeserver) : AppConCola(casa, "agenda",
         crea("event.create") { ponEvento(x) }
     }
 
-    /** Un evento que aún no ha salido. false: ya ha podido llegar. */
-    suspend fun retiraEvento(id: String): Boolean = deshaz("event.create", id)
+    /** Solo uno [AgendaSuceso.cambiable]. */
+    suspend fun cambiaEvento(s: AgendaSuceso, x: AgendaEscrito) {
+        val rev = revDe(s)
+        escribe("event.update", s.id, Papel.CAMBIA, junta = "") {
+            put("id", s.id)
+            put("if_rev", rev)
+            // En uno que no ha salido, sin hora de acabar es una hora.
+            ponEvento(if (x.acaba == null && esProvisional(s.id)) x.copy(acaba = x.hora?.plusHours(1)) else x)
+            // Las cortadas no se mandan nunca: se perdería el resto.
+            x.notas?.trim()?.takeIf { !s.cortadas && it != s.notas.orEmpty() }?.let { put("notes", it) }
+            put("_visto", s.enJson())
+        }
+    }
+
+    /** Con el mismo margen que [quita], para [devuelveEvento]. */
+    suspend fun quitaEvento(s: AgendaSuceso) = conMargen(s.id) {
+        val rev = revDe(s)
+        escribe("event.delete", s.id, Papel.QUITA, espera = margen) {
+            put("id", s.id)
+            put("if_rev", rev)
+            put("_visto", s.enJson())
+        }
+    }
+
+    suspend fun devuelveEvento(s: AgendaSuceso) {
+        if (!deshaz("event.delete", s.id)) creaOtraVez(s.escrito())
+    }
+
+    /** Entero, también con las notas y el último día, que un servidor anterior no admite: si se ha podido borrar, no lo es. */
+    private suspend fun creaOtraVez(x: AgendaEscrito) {
+        crea("event.create") {
+            ponEvento(x)
+            x.notas?.trim()?.ifEmpty { null }?.let { put("notes", it) }
+        }
+    }
+
+    private fun AgendaSuceso.enJson() = json.encodeToJsonElement(AgendaSuceso.serializer(), this)
+
+    /** Como la de una tarea. */
+    private suspend fun revDe(s: AgendaSuceso): Long? {
+        val ahora = suceso(idDeAhora(s.id))
+        return (if (ahora?.copy(id = s.id, rev = s.rev, ruta = s.ruta) == s) ahora.rev else s.rev).takeIf { it > 0 }
+    }
+
+    private fun suceso(id: String): AgendaSuceso? =
+        (listOfNotNull(hoy.estado.value.valor?.dias) + meses.todas(cargadas = true).mapNotNull { it.estado.value.valor?.dias })
+            .flatMap { dias -> dias.flatMap { d -> d.sucesos.filter { it.id == id } } }.maxByOrNull { it.rev }
 
     /** Sale al acabar el margen: hasta entonces, [reabre] no deja rastro. */
     suspend fun hecha(t: AgendaTarea) = conMargen(t.id) {
@@ -266,6 +348,7 @@ class Agenda internal constructor(casa: Homeserver) : AppConCola(casa, "agenda",
     private fun JsonObjectBuilder.ponEvento(x: AgendaEscrito) {
         put("title", x.titulo.trim())
         put("day", x.dia.toString())
+        put("last_day", x.ultimo?.takeIf { it > x.dia }?.toString())
         put("start", x.hora?.toString())
         put("end", x.acaba?.takeIf { x.hora != null }?.toString())
         put("place", x.lugar.trim().ifEmpty { null })
@@ -273,46 +356,80 @@ class Agenda internal constructor(casa: Homeserver) : AppConCola(casa, "agenda",
 
     // ---- Lo que no ha querido el servidor ----
 
+    /** Borrar uno que ya no está es un sí: un 404 es que no sabe. Al cambiarlo puede ser cualquiera de las dos, y hay que preguntar. */
+    override suspend fun esNueva(e: Escritura): Boolean = when (e.op) {
+        "agenda/event.delete" -> true
+        "agenda/event.update" -> !sabeCambiar().also { if (it) alDiaSin(e.cosa!!) }
+        else -> false
+    }
+
+    /** Sin nada dentro no cambia nada: si la conoce, dice que no vale. Con cualquier otra cosa no se sabe, y se espera. */
+    private suspend fun sabeCambiar(): Boolean = try {
+        casa.pideNueva("agenda/event.update")
+        true
+    } catch (a: Averia) {
+        a.estado == 400 && a.definitiva
+    }
+
+    /** Lo guardado que aún enseñe ese evento, otra vez: [cuenta] mira si sigue ahí. */
+    private suspend fun alDiaSin(id: String) {
+        fun List<AgendaDia>?.loTiene() = orEmpty().any { d -> d.sucesos.any { it.id == id } }
+        if (hoy.estado.value.valor?.dias.loTiene()) hoy.pide()
+        meses.todas(cargadas = true).filter { it.estado.value.valor?.dias.loTiene() }.forEach { it.pide() }
+    }
+
     override fun alRechazar(e: Escritura, r: Rechazada): TrasElNo = when {
         // En la próxima lista ya no estará: su título y, debajo, sus notas, para crearla otra vez, se quedan aquí.
-        r.codigo == "not_found" && e.papel == Papel.CAMBIA -> {
+        r.codigo == "not_found" && e.papel == Papel.CAMBIA && e.op != "agenda/event.update" -> {
             hoy.carga() // ha podido salir sin haber abierto la agenda
             val suya = tarea(r.cosa)
             TrasElNo.Queda((e.texto("title") ?: suya?.titulo.orEmpty()).replace('\n', ' ') + "\n" + (e.texto("notes") ?: suya?.notas.orEmpty()))
         }
+        e.op == "agenda/event.update" && r.codigo == "not_found" -> TrasElNo.Queda(YA_NO_ESTA)
         else -> super.alRechazar(e, r)
     }
 
     private fun tarea(id: String) = hoy.estado.value.valor?.tareas?.find { it.id == id }
 
     fun cuenta(r: Rechazada): AgendaNo {
-        val borrada = r.codigo == "not_found" && r.op != "task.create" && r.op != "event.create"
+        val esEvento = r.op.startsWith("event.")
         val suya = tarea(r.cosa)
-        val suceso = hoy.estado.value.valor?.dias?.firstNotNullOfOrNull { d -> d.sucesos.find { it.id == r.cosa } }
-        val otra = r.actual?.let { runCatching { json.decodeFromJsonElement(AgendaTarea.serializer(), it) }.getOrNull() }
-        val titulo = (if (borrada) r.motivo.substringBefore('\n') else r.cuerpo.texto("title") ?: suya?.titulo ?: suceso?.titulo ?: otra?.titulo).orEmpty().ifEmpty { "Una tarea" }
+        val suceso = suceso(r.cosa)
+        val visto = (r.cuerpo["_visto"] as? JsonObject)?.let { runCatching { json.decodeFromJsonElement(AgendaSuceso.serializer(), it) }.getOrNull() }
+        val noEsta = r.codigo == "not_found" && !r.op.endsWith(".create")
+        // Una versión anterior de la app daba por rechazado lo que el servidor aún no sabía hacer. El evento puede
+        // seguir ahí, y crearlo otra vez lo dejaría repetido: eso, solo si se ha comprobado.
+        val borrada = noEsta && (!esEvento || r.motivo == YA_NO_ESTA && suceso == null)
+        val actual = r.actual.takeIf { r.codigo == "conflict" }
+        val otra = actual?.takeIf { !esEvento }?.let { runCatching { json.decodeFromJsonElement(AgendaTarea.serializer(), it) }.getOrNull() }
+        val otro = actual?.takeIf { esEvento }?.let { runCatching { json.decodeFromJsonElement(AgendaSuceso.serializer(), it) }.getOrNull() }
+        val titulo = (if (borrada && !esEvento) r.motivo.substringBefore('\n') else r.cuerpo.texto("title") ?: suya?.titulo ?: suceso?.titulo ?: visto?.titulo ?: otra?.titulo).orEmpty()
+            .ifEmpty { if (esEvento) "Un evento" else "Una tarea" }
         fun hora(campo: String) = r.cuerpo.texto(campo)?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+        fun dia(campo: String) = r.cuerpo.texto(campo)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         return AgendaNo(
             r.clave, r.op, titulo,
             when {
+                borrada && esEvento -> YA_NO_ESTA
+                noEsta && esEvento -> "Tu servidor no llegó a hacerlo."
                 borrada -> "Ya no está: la habrán borrado en otro sitio. ¿La creas otra vez?"
-                r.codigo == "conflict" && otra?.hecha == true -> "La han dado por hecha en otro sitio."
-                r.codigo == "conflict" && otra != null -> "Ha cambiado en otro sitio. Ahora es «${otra.titulo}»."
+                otra?.hecha == true -> "La han dado por hecha en otro sitio."
+                otra != null || otro != null -> "Ha cambiado en otro sitio. Ahora es «${otra?.titulo ?: otro?.titulo}»."
                 else -> r.motivo
             },
             when {
                 borrada -> AgendaNo.Clase.BORRADA
                 r.codigo == "conflict" -> AgendaNo.Clase.CHOCA
-                r.campo == "id" -> AgendaNo.Clase.SE_REPITE
+                r.campo == "id" -> AgendaNo.Clase.A_LA_WEB
                 // Si ha podido llegar, no se cambia lo que dice.
                 r.op.endsWith(".create") && !r.enDuda -> AgendaNo.Clase.ALTA
                 else -> AgendaNo.Clase.FALLO
             },
             AgendaEscrito(
-                titulo, r.cuerpo.texto("day")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }, hora("time") ?: hora("start"),
-                if (borrada) r.motivo.substringAfter('\n', "").ifEmpty { null } else r.cuerpo.texto("notes"), hora("end"), r.cuerpo.texto("place").orEmpty(),
+                titulo, dia("day"), hora("time") ?: hora("start"),
+                if (borrada && !esEvento) r.motivo.substringAfter('\n', "").ifEmpty { null } else r.cuerpo.texto("notes") ?: visto?.notas, hora("end"), r.cuerpo.texto("place").orEmpty(), dia("last_day"),
             ),
-            suya?.ruta ?: suceso?.ruta, otra.takeIf { r.codigo == "conflict" },
+            suya?.ruta ?: suceso?.ruta ?: visto?.ruta, otra, otro,
         )
     }
 
@@ -327,16 +444,13 @@ class Agenda internal constructor(casa: Homeserver) : AppConCola(casa, "agenda",
 
     suspend fun recrea(no: AgendaNo, x: AgendaEscrito) {
         descarta(no.clave)
-        anade(x)
+        if (no.esEvento) creaOtraVez(x) else anade(x)
     }
 
     // ---- Cómo queda con cada cosa ----
 
     private fun con(v: AgendaHoy, e: Escritura): AgendaHoy {
-        if (e.op == "agenda/event.create") {
-            val s = suceso(e) ?: return v
-            return v.copy(dias = (v.dias + s.suyos().filter { d -> v.dias.none { it.dia == d } }.map { AgendaDia(it) }).sortedBy { it.dia }.con(s))
-        }
+        if (e.op.startsWith("agenda/event.")) return v.copy(dias = v.dias.con(e) { true })
         val t = (e.respuesta?.get("task") as? JsonObject)?.let { json.decodeFromJsonElement(AgendaTarea.serializer(), it) }
         if (t != null) {
             val esta = v.tareas.find { it.id == t.id }
@@ -364,39 +478,43 @@ class Agenda internal constructor(casa: Homeserver) : AppConCola(casa, "agenda",
         }
     }
 
-    private fun con(v: AgendaMes, e: Escritura): AgendaMes {
-        if (e.op != "agenda/event.create") return v
-        val s = suceso(e) ?: return v
-        val faltan = s.suyos().filter { d -> d.startsWith(v.mes) && v.dias.none { it.dia == d } }
-        return v.copy(dias = (v.dias + faltan.map { AgendaDia(it) }).sortedBy { it.dia }.con(s))
-    }
+    private fun con(v: AgendaMes, e: Escritura): AgendaMes =
+        if (e.op.startsWith("agenda/event.")) v.copy(dias = v.dias.con(e) { it.startsWith(v.mes) }) else v
 
     private fun AgendaHoy.sin(id: String?) = copy(tareas = tareas.filter { it.id != id })
 
     private fun AgendaHoy.con(t: AgendaTarea) =
         copy(tareas = (if (tareas.any { it.id == t.id }) tareas.map { if (it.id == t.id) t else it } else tareas + t).sortedWith(porFecha))
 
-    private fun List<AgendaDia>.con(s: AgendaSuceso): List<AgendaDia> {
+    /** Uno creado, cambiado o borrado. [cabe]: los días que se pueden añadir. */
+    private fun List<AgendaDia>.con(e: Escritura, cabe: (String) -> Boolean): List<AgendaDia> {
+        fun sin(id: String) = map { d -> if (d.sucesos.none { it.id == id }) d else d.copy(sucesos = d.sucesos.filter { it.id != id }) }
+        if (e.op == "agenda/event.delete") return sin(e.cosa!!)
+        val s = suceso(e) ?: return this
+        // Repetir algo contesta lo de entonces: lo de antes no pisa lo de ahora.
+        if (e.respuesta != null && any { d -> d.sucesos.any { it.id == s.id && it.rev > s.rev } }) return this
         val suyos = s.suyos()
-        return map { d ->
-            if (d.dia !in suyos) d
-            else d.copy(sucesos = (d.sucesos.filter { it.id != s.id } + s).sortedWith(compareBy({ it.dia }, { it.empieza.orEmpty() })))
-        }
+        return (sin(s.id) + suyos.filter { d -> cabe(d) && none { it.dia == d } }.map { AgendaDia(it) }).sortedBy { it.dia }
+            .map { d -> if (d.dia !in suyos) d else d.copy(sucesos = (d.sucesos + s).sortedWith(compareBy({ it.dia }, { it.empieza.orEmpty() }))) }
     }
 
     private fun suceso(e: Escritura): AgendaSuceso? {
         (e.respuesta?.get("event") as? JsonObject)?.let { return json.decodeFromJsonElement(AgendaSuceso.serializer(), it) }
         val dia = e.texto("day")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+        val antes = (e.cuerpo["_visto"] as? JsonObject)?.let { json.decodeFromJsonElement(AgendaSuceso.serializer(), it) }
         val empieza = e.texto("start")
-        // Como el servidor: sin fin, una hora; y si no es posterior, del día siguiente. A medianoche en punto, no.
-        val acaba = empieza?.let { e.texto("end") ?: LocalTime.parse(it).plusHours(1).toString() }
-        val pasa = acaba != null && acaba <= empieza && acaba != "00:00"
-        return AgendaSuceso(
-            e.cosa!!, titulo = e.texto("title").orEmpty(), dia = dia.toString(), ultimo = if (pasa) dia.plusDays(1).toString() else null,
-            empieza = empieza, acaba = acaba, lugar = e.texto("place"),
+        // Como el servidor: uno nuevo sin fin, una hora.
+        val acaba = empieza?.let { e.texto("end") ?: if (antes == null) LocalTime.parse(it).plusHours(1).toString() else null }
+        return (antes ?: AgendaSuceso("", titulo = "", dia = "")).copy(
+            id = e.cosa!!, titulo = e.texto("title").orEmpty(), dia = dia.toString(),
+            ultimo = e.texto("last_day") ?: seEntiende(dia, empieza, acaba).takeIf { it != dia }?.toString(),
+            empieza = empieza, acaba = acaba, lugar = e.texto("place"), notas = if ("notes" in e.cuerpo) e.texto("notes")?.ifEmpty { null } else antes?.notas,
         )
     }
 }
+
+/** En [Rechazada.motivo]: el servidor sabe cambiar eventos, y ese no lo tiene. */
+private const val YA_NO_ESTA = "Ya no está: lo habrán borrado en otro sitio. ¿Lo creas otra vez?"
 
 /** Sin fecha, al final; las de todo el día, antes que las que tienen hora. */
 internal val porFecha = compareBy<AgendaTarea>({ it.dia == null }, { it.dia.orEmpty() }, { it.hora.orEmpty() })

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- home_screen|not_keyguard: Android 16 puede ofrecer cualquier widget en la pantalla bloqueada, y estos dicen qué tiene, qué lee y qué le interesa a la persona. -->
+    <integer name="donde_widget">9</integer>
+</resources>

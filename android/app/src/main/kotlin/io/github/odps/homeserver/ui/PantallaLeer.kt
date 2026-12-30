@@ -59,20 +59,24 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.odps.homeserver.Tareas
 import io.github.odps.homeserver.abre
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.comparte
 import io.github.odps.homeserver.nucleo.Estado
 import io.github.odps.homeserver.nucleo.Fallo
+import io.github.odps.homeserver.nucleo.Guardado
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.Leer
 import io.github.odps.homeserver.nucleo.LeerFila
@@ -80,11 +84,12 @@ import io.github.odps.homeserver.nucleo.LeerLista
 import io.github.odps.homeserver.nucleo.LeerPorGuardar
 import io.github.odps.homeserver.nucleo.LeerSitio
 import io.github.odps.homeserver.nucleo.Rechazada
+import io.github.odps.homeserver.nucleo.fallo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val RATOS = listOf(5, 15, 30) // minutos que se tienen para leer
+private val RATOS = listOf(5, 15) // minutos que se tienen para leer
 private const val PARA_BUSCAR = 8 // con menos se ven de un vistazo
 
 /** Lo que se hace con un artículo. En el ámbito de la app: no depende de seguir en la pantalla. */
@@ -107,10 +112,25 @@ class ManosLeer(val leer: Leer, private val ambito: CoroutineScope, private val 
 
     fun quita(f: LeerFila) {
         haz { leer.quita(f.id) }
-        voz.di("Quitado", "Deshacer", { haz { if (!leer.noQuita(f.id)) voz.di("Ya se ha borrado: no se puede deshacer.") } })
+        voz.di("Borrado", "Deshacer", { haz { if (!leer.noQuita(f.id)) voz.di("Ya se ha borrado: no se puede deshacer.") } })
     }
 
-    fun descarta(p: LeerPorGuardar) = haz { if (!leer.noGuarda(p.enlace)) voz.di("Ya ha salido hacia tu servidor. Cuando salga en la lista, lo puedes quitar.") }
+    fun descarta(p: LeerPorGuardar) = haz { if (!leer.noGuarda(p.enlace)) voz.di("Ya ha salido hacia tu servidor. Cuando salga en la lista, lo puedes borrar.") }
+
+    /** false: no es un enlace, o no se ha podido; ya se ha dicho. */
+    suspend fun guarda(nucleo: Homeserver, escrito: String): Boolean {
+        val r = nucleo.guarda(enlaceEscrito(escrito), null)
+        when (r.getOrNull()) {
+            Guardado.GUARDADO -> voz.di("Guardado")
+            Guardado.YA_ESTABA -> voz.di("Ya lo tenías guardado")
+            Guardado.EN_COLA -> voz.di("Se guardará en cuanto responda tu servidor.")
+            null -> voz.di(r.fallo()?.texto.orEmpty())
+        }
+        if (r.isFailure) return false
+        Tareas.bajaLeer(contexto)
+        haz { leer.lista.refresca() }
+        return true
+    }
 
     fun original(f: LeerFila) = contexto.abre(f.enlace, compartir = true)
 
@@ -135,6 +155,16 @@ fun PantallaLeer(nucleo: Homeserver, vuelve: () -> Unit) {
     val falta = abierto != null && e.valor?.filas?.none { it.id == abierto } == true
     LaunchedEffect(falta) { if (falta) abierto = null }
     BackHandler(abierto != null) { abierto = null }
+
+    // Desde el widget. Antes de abrirlo hay que saber por dónde iba.
+    val app = contexto.aplicacion
+    val tocada by app.cosaTocada.collectAsStateWithLifecycle()
+    LaunchedEffect(tocada) {
+        val id = tocada?.takeIf { it.first == "leer" }?.second ?: return@LaunchedEffect
+        leer.leeSitios()
+        if (leer.lista.loGuardado()?.filas?.any { it.id == id } == true) abierto = id
+        app.cosaTocada.value = null
+    }
 
     val sitios = rememberSaveableStateHolder()
     Crossfade(abierto, animationSpec = corto(), label = "lector") { id ->
@@ -169,6 +199,7 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
     var archivo by rememberSaveable { mutableStateOf(false) }
     var rato by rememberSaveable { mutableStateOf<Int?>(null) }
     val busca = rememberTextFieldState()
+    val enlace = rememberTextFieldState()
     val foco = remember { FocusRequester() }
     val dedo = LocalFocusManager.current
     val ahora = ahora()
@@ -179,6 +210,7 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
     val texto = busca.text.toString()
     // Una vez que sale, se queda: si no, al archivar la octava se movería todo bajo el dedo.
     var conBusca by rememberSaveable { mutableStateOf(false) }
+    var buscando by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(todas.size) { if (todas.size >= PARA_BUSCAR) conBusca = true }
     val filas = remember(todas, texto, rato) { filtraLeer(todas, texto, rato) }
     val porGuardar = v?.porGuardar.orEmpty().takeIf { !archivo }.orEmpty()
@@ -187,7 +219,10 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
     Column(Modifier.fillMaxSize().imePadding()) {
         // Por qué se ve lo de antes va en su nota, con la hora.
         AltoApp("Leer", comoVa(leer, e.copy(fallo = null)).orEmpty(), vuelve, enLaWeb = "Favoritos, etiquetas y buscar dentro de los textos") { web.abre(app = "leer") }
-        if (e.de != null) CualesLeer(archivo, { archivo = it }, rato, { rato = it }, conRatos = todas.any { it.minutos > 0 })
+        if (e.de != null) Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) {
+            Solapa("Pendientes", !archivo) { archivo = false }
+            Solapa("Archivo", archivo) { archivo = true }
+        }
         Linea()
         Tirable({ leer.lista.refresca() }, Modifier.weight(1f)) {
             // Cada una guarda por dónde iba.
@@ -199,27 +234,36 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
                         Column(Modifier.padding(horizontal = Medida.s3)) {
                             if (e.de != null) NotaVieja(e, ahora, Modifier.padding(top = Medida.s3))
                             if (!archivo && v != null && v.pendientes.isNotEmpty()) CuantoHay(v, sitios)
+                            if (!archivo && e.de != null) GuardaEnlace(enlace, nucleo, manos)
+                            // Plegado, como en la web: dos cajas seguidas se confunden, y lo guardado quedaría a media pantalla.
                             if (conBusca) {
-                                Caja(busca, foco, "Buscar en lo guardado", Modifier.padding(top = Medida.s3, bottom = Medida.s1).fillMaxWidth(), nombre = "Buscar por título, sitio o extracto", alIntro = { dedo.clearFocus() })
+                                Plegable("Buscar", buscando, Modifier.padding(top = Medida.s1)) {
+                                    buscando = !buscando
+                                    if (!buscando) busca.clearText()
+                                }
+                                if (buscando) {
+                                    Caja(busca, foco, "Título, sitio o extracto", Modifier.padding(bottom = Medida.s1).fillMaxWidth(), nombre = "Buscar por título, sitio o extracto", alIntro = { dedo.clearFocus() })
+                                    SacaElTeclado(foco)
+                                }
                             }
                         }
                     }
+                    // Aparte, que corre de borde a borde.
+                    if (todas.any { it.minutos > 0 } || rato != null) item("rato") { CuantoTengo(rato) { rato = it } }
                     sinMandar(rechazadas, porGuardar, manos)
                     when {
                         e.de == null && e.fallo == Fallo.ServidorAnterior -> dentro("anterior") { ServidorAnterior("leer", web) }
                         e.de == null && e.fallo != null && !e.cargando -> dentro("mal") {
-                            Vacio("Lo guardado no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { manos.haz { leer.lista.refresca() } }
+                            Vacio("Lo guardado no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { manos.haz { leer.lista.refresca() } }
                         }
                         e.de == null -> dentro("espera") { Esperando() }
-                        todas.isEmpty() && archivo -> dentro("vacio") { Vacio("El archivo está vacío", "Lo que termines de leer, archívalo: sale de pendientes y queda aquí por si lo buscas.") }
+                        todas.isEmpty() && archivo -> dentro("vacio") { Vacio("Aquí queda lo que archivas al terminar", boton = "Ver pendientes") { archivo = false } }
                         todas.isEmpty() && porGuardar.isEmpty() -> dentro("vacio") {
-                            Vacio(
-                                if (v!!.archivo.isEmpty()) "Aún no has guardado nada" else "Nada por leer",
-                                "Desde cualquier app, comparte una página con «Leer después», o guárdala en Noticias. Aquí la tendrás limpia y también sin red.",
-                            )
+                            // El botón es el de arriba: guardar un enlace.
+                            Vacio(if (v!!.archivo.isEmpty()) "Pega un enlace, o comparte una página desde cualquier app" else "Nada por leer")
                         }
                         filas.isEmpty() && todas.isNotEmpty() -> dentro("nada") {
-                            Vacio(if (texto.isBlank()) "Nada tan corto" else "No ha salido nada", if (texto.isBlank()) "Con un rato más largo, sí." else "Se busca en el título, el sitio y el extracto de lo que hay en el móvil.", boton = "Ver todo") {
+                            Vacio(if (texto.isBlank()) "Nada tan corto" else "No ha salido nada", boton = "Ver todo") {
                                 rato = null
                                 busca.clearText()
                             }
@@ -240,21 +284,37 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
 
 private fun LazyListScope.dentro(clave: String, que: @Composable () -> Unit) = item(clave) { Box(Modifier.padding(horizontal = Medida.s3)) { que() } }
 
+/** Lo que se haya copiado, a mano: compartir desde otra app no siempre se puede. */
 @Composable
-private fun CualesLeer(archivo: Boolean, alArchivo: (Boolean) -> Unit, rato: Int?, tengo: (Int?) -> Unit, conRatos: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Medida.s3),
-        Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
-    ) {
-        Row(Modifier.selectableGroup(), Arrangement.spacedBy(7.dp)) {
-            Pildora("Pendientes", !archivo, papel = Role.Tab) { alArchivo(false) }
-            Pildora("Archivo", archivo, papel = Role.Tab) { alArchivo(true) }
-        }
-        if (conRatos || rato != null) {
-            Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(20.dp).background(color.rule))
-            RATOS.forEach { n -> Pildora("Hasta $n min", rato == n, Iconos.hecho) { tengo(n.takeIf { rato != n }) } }
+private fun GuardaEnlace(enlace: TextFieldState, nucleo: Homeserver, manos: ManosLeer) {
+    val foco = remember { FocusRequester() }
+    val dedo = LocalFocusManager.current
+    var ocupado by remember { mutableStateOf(false) }
+    fun guarda() {
+        val escrito = enlace.text.toString()
+        if (escrito.isNotBlank() && !ocupado) {
+            ocupado = true
+            manos.haz {
+                try {
+                    if (manos.guarda(nucleo, escrito) && enlace.text.toString() == escrito) {
+                        enlace.clearText()
+                        dedo.clearFocus()
+                    }
+                } finally {
+                    ocupado = false
+                }
+            }
         }
     }
+    CajaConMas(enlace, foco, "Pega aquí un enlace", "Guardar el enlace", Modifier.padding(top = Medida.s3), nombre = "Enlace para guardar", mayusculas = KeyboardCapitalization.None, ocupado = ocupado) { guarda() }
+}
+
+@Composable
+private fun CuantoTengo(rato: Int?, tengo: (Int?) -> Unit) = Row(
+    Modifier.padding(top = Medida.s2).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(7.dp),
+) {
+    Pildora("Todo", rato == null, papel = Role.RadioButton) { tengo(null) }
+    RATOS.forEach { n -> Pildora("Hasta $n min", rato == n, papel = Role.RadioButton) { tengo(n) } }
 }
 
 /** Lo que manda aquí: el tiempo que piden las que esperan. */
@@ -266,7 +326,10 @@ private fun CuantoHay(v: LeerLista, sitios: Map<String, LeerSitio>) {
         minutos == 0 -> porLeer(v.sinLeer)
         else -> "${if (v.masPendientes) "Más de " else ""}${duraLeer(minutos)} de lectura"
     }
-    Titulo(titulo, Modifier.padding(top = Medida.s4, bottom = Medida.s2), sobre = porLeer(v.sinLeer).takeIf { v.sinLeer > 0 && minutos > 0 })
+    Column(Modifier.padding(top = aire, bottom = Medida.s1)) {
+        Manda(titulo, Modifier.semantics { heading() })
+        if (v.sinLeer > 0 && minutos > 0) Text(porLeer(v.sinLeer), style = Estilo.menor, color = color.muted)
+    }
 }
 
 private fun LazyListScope.sinMandar(rechazadas: List<Rechazada>, porGuardar: List<LeerPorGuardar>, manos: ManosLeer) {
@@ -315,9 +378,6 @@ private fun UnaDeLeer(f: LeerFila, sitio: LeerSitio?, sinTexto: Boolean, ultima:
                     f.titulo, style = if (f.leido) Estilo.titular.copy(fontWeight = FontWeight.Normal) else Estilo.titular,
                     color = if (f.leido) color.muted else color.ink, maxLines = if (grande) 5 else 2, overflow = TextOverflow.Ellipsis,
                 )
-                f.extracto?.takeIf { !f.leido && f.listo }?.let {
-                    Text(it, style = Estilo.cuerpo, color = color.ink2, maxLines = if (grande) 4 else 2, overflow = TextOverflow.Ellipsis)
-                }
                 // El número grande ya lo dice; para TalkBack y con la letra muy grande, aquí en palabras.
                 val aLaVista = listOfNotNull(f.sitio.takeIf { it.isNotEmpty() && it != f.titulo }, dura.takeIf { grande || !f.listo }, "sin bajar al móvil".takeIf { sinTexto && f.listo })
                 Text(
@@ -357,7 +417,7 @@ fun MenuLeer(f: LeerFila, manos: ManosLeer, enElLector: Boolean) {
             if (!enElLector) Una(if (f.archivado) "Volver a pendientes" else "Archivar") { if (f.archivado) manos.aPendientes(f) else manos.archiva(f) }
             Una("Abrir el original") { manos.original(f) }
             if (!enElLector) Una("Compartir") { manos.comparte(f) }
-            Una("Quitar", color.danger) { manos.quita(f) }
+            Una("Borrar", color.danger) { manos.quita(f) }
         }
     }
 }

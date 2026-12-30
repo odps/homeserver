@@ -1,6 +1,8 @@
 package io.github.odps.homeserver
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -27,6 +29,7 @@ object Tareas {
     private const val COLA = "cola"
     private const val REPASO = "repaso"
     private const val CADA_SEIS_HORAS = "repaso-6h"
+    private const val AL_DIA = "al-dia"
     private const val ACTIVA = "activa-push"
     private const val CHAT = "chat"
     private const val LEER = "leer"
@@ -44,6 +47,14 @@ object Tareas {
             .build()
         val politica = if (otraVez) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
         WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(DIARIA, politica, tarea)
+        if (!otraVez) ronda(contexto)
+    }
+
+    /** Lo de las apps, y si el servidor contesta: con los avisos o sin ellos. */
+    private fun ronda(contexto: Context) {
+        val tarea = PeriodicWorkRequestBuilder<Ronda>(6, TimeUnit.HOURS).setConstraints(conRed)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.HOURS).build()
+        WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(AL_DIA, ExistingPeriodicWorkPolicy.KEEP, tarea)
     }
 
     /** Manda lo pendiente en cuanto haya red. [yaMismo]: sin esperar a la que ya hubiera apuntada. */
@@ -112,6 +123,7 @@ object Tareas {
     fun quita(contexto: Context) {
         WorkManager.getInstance(contexto).apply {
             cancelUniqueWork(DIARIA)
+            cancelUniqueWork(AL_DIA)
             cancelUniqueWork(COLA)
             cancelUniqueWork(CHAT)
             cancelUniqueWork(LEER)
@@ -128,11 +140,30 @@ internal fun proxima(ahora: ZonedDateTime): ZonedDateTime {
 class Diaria(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
     override suspend fun doWork(): Result {
         val nucleo = applicationContext.nucleo
+        applicationContext.aplicacion.aMano.caduca()
         if (!nucleo.preparaDia() && runAttemptCount < 4) return Result.retry()
         if (nucleo.vinculo.value != null) Tareas.cadaDia(applicationContext, otraVez = true)
         if (nucleo.tocaRepasar) applicationContext.aplicacion.push.repasa()
         return Result.success()
     }
+}
+
+/** Si no contesta, se vuelve en una, dos, tres horas: así a las doce ya se sabe si es que se ha caído. */
+class Ronda(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.aplicacion
+        val bien = app.nucleo.ronda(app::hayInternet, app.notificaciones::noContesta)
+        // Se ha desvinculado a mitad: la que se haya puesto después de quitarlas todas.
+        if (app.nucleo.vinculo.value == null) app.notificaciones.contestaOtraVez()
+        if (bien && app.nucleo.tocaRepasar) app.push.repasa()
+        return if (bien || runAttemptCount >= 3) Result.success() else Result.retry()
+    }
+}
+
+/** De verdad: estar en un wifi que no sale a ninguna parte no es tener Internet. */
+internal fun Context.hayInternet(): Boolean {
+    val redes = getSystemService(ConnectivityManager::class.java)
+    return redes.getNetworkCapabilities(redes.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 }
 
 /** Hasta que no quede nada: cada vez espera más, hasta 5 horas. */

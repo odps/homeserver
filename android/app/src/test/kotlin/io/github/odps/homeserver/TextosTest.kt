@@ -4,6 +4,8 @@ import io.github.odps.homeserver.ui.deCuando
 import io.github.odps.homeserver.ui.diaCercano
 import io.github.odps.homeserver.ui.diaLargo
 import io.github.odps.homeserver.ui.hace
+import io.github.odps.homeserver.ui.partePalabra
+import io.github.odps.homeserver.ui.puntosPegados
 import io.github.odps.homeserver.ui.saludo
 import io.github.odps.homeserver.ui.tambien
 import io.github.odps.homeserver.ui.vuelveA
@@ -25,6 +27,8 @@ class TextosTest {
         assertEquals("De esta tarde a las 17:59", de(ahora.minusMinutes(1)))
         assertEquals("De ayer a las 18:00", de(ahora.minusDays(1)))
         assertEquals("Del viernes, 25 de diciembre a las 18:00", de(ahora.minusDays(3)))
+        assertEquals("esta mañana a las 6:02", cuandoFue(ahora.withHour(6).withMinute(2).toInstant(), ahora))
+        assertEquals("el viernes, 25 de diciembre a las 18:00", cuandoFue(ahora.minusDays(3).toInstant(), ahora))
     }
 
     @Test
@@ -98,4 +102,15 @@ class TextosTest {
         assertEquals("https://prueba.example/Mercurio_(planeta)", enlaceEn("Mira (es https://prueba.example/Mercurio_(planeta)), y dime"))
         assertNull(enlaceEn("sin enlaces, ni file:///etc/hosts"))
     }
+
+    @Test
+    fun `los guiones solo si una palabra no cabe en su linea`() {
+        val t = "Buenas tardes, Ana"
+        assertEquals(false, partePalabra(t, listOf(7, 15, t.length)))
+        assertEquals(true, partePalabra(t, listOf(10, t.length)))
+        assertEquals(false, partePalabra("", listOf(0)))
+    }
+
+    @Test
+    fun `una linea no empieza por el punto`() = assertEquals("Hoy\u00a0· media 70\u00a0· sube", puntosPegados("Hoy · media 70 · sube"))
 }

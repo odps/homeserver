@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los widgets de Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Los colores son los de Tokens.kt: WidgetsColoresTest los compara. -->
+<resources>
+    <color name="rule">#d6d5cf</color>
+    <color name="rule_soft">#e6e4de</color>
+    <color name="danger">#b42318</color>
+    <color name="agenda">#ad411d</color>
+    <color name="leer">#6d6408</color>
+    <color name="libros">#2f6f5e</color>
+
+    <string name="agenda">Agenda</string>
+    <string name="agenda_widget_que">Lo que te queda hoy y lo de mañana. Puede enseñar solo las horas</string>
+    <string name="agenda_ejemplo_dia">Martes 10</string>
+    <string name="agenda_ejemplo_hora_1">\u00a09:30</string>
+    <string name="agenda_ejemplo_1">Dentista</string>
+    <string name="agenda_ejemplo_hora_2">17:00</string>
+    <string name="agenda_ejemplo_2">Recoger el paquete</string>
+    <string name="agenda_ejemplo_hora_3">20:15</string>
+    <string name="agenda_ejemplo_3">Cena</string>
+
+    <string name="noticias">Noticias</string>
+    <string name="noticias_widget_que">Los titulares de hoy que no has leído</string>
+    <string name="noticias_ejemplo_dia">Martes, 10 de marzo</string>
+    <string name="noticias_ejemplo_medio">Un periódico</string>
+    <string name="noticias_ejemplo_1">Abre al público el jardín botánico tras un año de obras</string>
+    <string name="noticias_ejemplo_2">El tren de la costa tendrá más horarios en verano</string>
+
+    <string name="hoy_toca">Hoy toca</string>
+    <string name="hoy_widget_que">Lo de hoy del inicio: agenda, entreno, hábitos y el libro a medias</string>
+    <string name="hoy_ejemplo_cuando_2">hoy</string>
+    <string name="hoy_ejemplo_2">Toca Torso</string>
+    <string name="hoy_ejemplo_app_2">Entreno</string>
+    <string name="hoy_ejemplo_cuando_3">1 de 3</string>
+    <string name="hoy_ejemplo_3">Faltan Agua y Leer</string>
+
+    <string name="leyendo">Seguir leyendo</string>
+    <string name="leyendo_widget_que">El libro o el artículo que dejaste a medias, y por dónde ibas</string>
+    <string name="leyendo_ejemplo">La isla de las tormentas</string>
+    <string name="leyendo_ejemplo_como">42 % · Capítulo 3</string>
+    <string name="leyendo_min">min</string>
+
+    <string name="widget_un_momento">Abriendo…</string>
+
+    <style name="WidgetNombre">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">serif</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="WidgetMenor">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- Lo que se toca: una fila. -->
+    <style name="WidgetFila">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+    </style>
+
+    <style name="WidgetTexto">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <!-- Lo que se lee, en serif. -->
+    <style name="WidgetTexto.Serif">
+        <item name="android:fontFamily">serif</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="WidgetTexto.Serif.Titular">
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="WidgetHora" parent="WidgetMenor">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:minEms">3</item>
+        <item name="android:paddingEnd">8dp</item>
+    </style>
+
+    <style name="WidgetCuando" parent="WidgetMenor">
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:minEms">4</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="WidgetFilete">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginStart">16dp</item>
+        <item name="android:layout_marginEnd">16dp</item>
+        <item name="android:background">@color/rule</item>
+    </style>
+
+    <!-- El carril: seguido de una fila a otra. -->
+    <style name="WidgetCarril">
+        <item name="android:layout_width">4dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:background">@color/agenda</item>
+    </style>
+
+    <style name="WidgetAvance" parent="android:Widget.Material.ProgressBar.Horizontal">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">4dp</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:max">100</item>
+        <item name="android:maxHeight">4dp</item>
+        <item name="android:minHeight">4dp</item>
+        <item name="android:progressDrawable">@drawable/widget_avance</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+</resources>

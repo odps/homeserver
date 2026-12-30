@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +33,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,11 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.Aplicacion
-import io.github.odps.homeserver.Descanso
 import io.github.odps.homeserver.DescansoEntreno
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.notificaciones
 import io.github.odps.homeserver.nucleo.Entreno
+import io.github.odps.homeserver.nucleo.EntrenoDescanso
 import io.github.odps.homeserver.nucleo.EntrenoHoy
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
@@ -91,11 +89,11 @@ class ManosEntreno(private val entreno: Entreno, private val app: Aplicacion, pr
         toque.performHapticFeedback(HapticFeedbackType.Confirm)
         val p = r.ejercicios[i]
         val id = idSerieEntreno()
-        haz { entreno.apunta(p.clave, s, id) }
+        haz { entreno.apunta(p.clave, s, id, p.nombre.takeIf { p.libre }, p.tipo) }
         val n = v.hechas(p.clave).size + 1
-        val sigue = if (n < p.series) p to n + 1 else faltaEntreno(r, v, i + 1)?.takeIf { it != i }?.let { j -> r.ejercicios[j].let { it to v.hechas(it.clave).size + 1 } }
+        val sigue = if (p.libre || n < p.series) p to n + 1 else faltaEntreno(r, v, i + 1)?.takeIf { it != i }?.let { j -> r.ejercicios[j].let { it to v.hechas(it.clave).size + 1 } }
         // Después de la última no hay que esperar a nada.
-        if (sigue == null) DescansoEntreno.quita(app) else DescansoEntreno.empieza(app, p.descanso, "${sigue.first.nombre} · serie ${sigue.second} de ${sigue.first.series}")
+        if (sigue == null) DescansoEntreno.quita(app) else DescansoEntreno.empieza(app, p.descanso, "${sigue.first.nombre} · serie ${sigue.second}" + if (sigue.first.libre) "" else " de ${sigue.first.series}")
         return id
     }
 
@@ -108,22 +106,31 @@ class ManosEntreno(private val entreno: Entreno, private val app: Aplicacion, pr
     }
 }
 
-/** Un ejercicio cada vez: arriba lo de la última vez y lo de hoy; abajo, al alcance del pulgar, la serie. */
+/**
+ * Un ejercicio cada vez: arriba lo de la última vez y lo de hoy; abajo, al alcance del pulgar, la serie. Con el móvil
+ * tumbado, el ejercicio a la izquierda y sus series a la derecha. [quita]: saca uno que se ha añadido.
+ */
 @Composable
-fun GimnasioEntreno(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: Int?, manos: ManosEntreno, estado: String, vuelve: () -> Unit, termina: () -> Unit, noQueridas: @Composable () -> Unit) {
-    var i by rememberSaveable(r.id) { mutableIntStateOf(empiezaEn ?: faltaEntreno(r, v) ?: 0) }
-    val donde = i.coerceIn(r.ejercicios.indices)
+fun GimnasioEntreno(
+    v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: String?, manos: ManosEntreno, estado: String, vuelve: () -> Unit,
+    busca: () -> Unit, quita: ((EntrenoPlan) -> Unit)?, termina: () -> Unit, noQueridas: @Composable () -> Unit,
+) {
+    // Por su clave y no por su sitio, que cambia al añadir otros.
+    var cual by rememberSaveable(r.id) { mutableStateOf(empiezaEn ?: (r.ejercicios.getOrNull(faltaEntreno(r, v) ?: -1) ?: r.ejercicios.lastOrNull { v.hechas(it.clave).isNotEmpty() } ?: r.ejercicios[0]).clave) }
+    val donde = r.ejercicios.indexOfFirst { it.clave == cual }.coerceAtLeast(0)
     val p = r.ejercicios[donde]
     val hechas = v.hechas(p.clave)
     var mia by rememberSaveable { mutableStateOf<String?>(null) } // la última que se ha apuntado aquí
     val ultima = ultimaEntreno(hechas, mia)
-    var demas by rememberSaveable(donde, hechas.size) { mutableStateOf(false) } // una más de las que tocaban
-    var deshecha by rememberSaveable(donde, stateSaver = GuardaAjuste) { mutableStateOf(AjusteEntreno(0.0, 0.0, null)) } // la recién quitada: se propone otra vez
-    var a by rememberSaveable(r.id, donde, hechas.size, ultima?.kg, stateSaver = GuardaAjuste) {
+    var demas by rememberSaveable(p.clave, hechas.size) { mutableStateOf(false) } // una más de las que tocaban
+    var deshecha by rememberSaveable(p.clave, stateSaver = GuardaAjuste) { mutableStateOf(AjusteEntreno(0.0, 0.0, null)) } // la recién quitada: se propone otra vez
+    var a by rememberSaveable(r.id, p.clave, hechas.size, ultima?.kg, stateSaver = GuardaAjuste) {
         mutableStateOf(deshecha.takeIf { it.cantidad > 0 } ?: propuestaEntreno(p, ultima))
     }
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
-    val sigue = faltaEntreno(r, v, donde + 1)?.takeIf { it != donde }
+    fun ve(i: Int) {
+        cual = r.ejercicios[i].clave
+    }
 
     val vista = LocalView.current
     DisposableEffect(Unit) {
@@ -134,48 +141,48 @@ fun GimnasioEntreno(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: 
     val descanso by DescansoEntreno.estado(contexto).collectAsStateWithLifecycle()
 
     val quedan = p.series - hechas.size
-    val apuntando = quedan > 0 || demas
-    val ajustes = @Composable {
+    val apuntando = p.libre || quedan > 0 || demas
+    val falta = faltaEntreno(r, v, donde + 1)
+    val sigue = falta?.takeIf { it != donde }
+    val ajustes: @Composable () -> Unit = {
         Etiqueta(if (quedan > 0) "Serie ${hechas.size + 1} de ${p.series}" else "Serie ${hechas.size + 1}", tinta = aspecto.accent)
         AjustesEntreno(a, p.tipo) { a = it }
     }
+    val nombre = @Composable { Text(p.nombre, Modifier.padding(top = Medida.s1).semantics { heading() }, style = Estilo.portada.copy(fontSize = if (bajo) Letra.value else Letra.head), color = color.ink) }
+    val series: @Composable () -> Unit = {
+        Hechas(p, hechas, ultima, { corrigiendo = it }) { s ->
+            deshecha = s.ajuste()
+            manos.quita(s)
+        }
+    }
+    val consejo: @Composable () -> Unit = {
+        if (p.porque.isNotEmpty()) Text((if (p.estancado) "Estancado. " else "") + conComas(p.porque), style = Estilo.cuerpo, color = if (p.estancado) color.warn else color.ink2)
+        p.nota?.let { Text(it, style = Estilo.cuerpo, color = color.muted) }
+    }
+    val loDemas = @Composable {
+        SinSonido()
+        Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
+            // En uno añadido nada dice cuándo se ha acabado con él.
+            val otro = if (p.libre && r.ejercicios.size > 1) sigue ?: ((donde + 1) % r.ejercicios.size) else null
+            if (otro != null) Boton("Siguiente: ${r.ejercicios[otro].nombre}", Modifier.fillMaxWidth()) { ve(otro) }
+            Boton("Añadir un ejercicio", Modifier.fillMaxWidth(), onClick = busca)
+            if (p.libre && hechas.isEmpty() && quita != null) Boton("Quitar este de la sesión", Modifier.fillMaxWidth()) { quita(p) }
+            // Con lo de este ejercicio hecho también se puede dejar; con todo hecho, «Terminar» ya está abajo.
+            if (v.sesion != null && (apuntando || sigue != null)) Boton("Terminar aquí el entreno", Modifier.fillMaxWidth(), onClick = termina)
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Donde no cabe todo, lo único fijo es el botón.
         val justo = maxHeight < 620.dp || letraGrande
         val muyJusto = maxHeight < 420.dp || letraGrande // de lado, o con la letra al 200 %
-        val rayas = @Composable { Avance(r, v, donde) { i = it } }
-        Column(Modifier.fillMaxSize()) {
-            AltoApp(r.nombre, listOf("${hechasDe(r, v)} de ${cuantasSeries(seriesDe(r))}", estado).filter { it.isNotEmpty() }.joinToString(" · "), vuelve)
-            if (!muyJusto) rayas()
-            val rueda = rememberScrollState()
-            LaunchedEffect(donde) { rueda.scrollTo(0) }
-            Column(Modifier.weight(1f).verticalScroll(rueda)) {
-                if (muyJusto) {
-                    descanso?.let { TiraDescanso(it) }
-                    rayas()
-                }
-                Column(Modifier.padding(horizontal = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
-                    noQueridas()
-                    Text(p.nombre, Modifier.padding(top = Medida.s1).semantics { heading() }, style = Estilo.portada, color = color.ink)
-                    Antes(p, hoy)
-                    if (justo && apuntando) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) { ajustes() }
-                    Hechas(p, hechas, ultima, { corrigiendo = it }) { s ->
-                        deshecha = s.ajuste()
-                        manos.quita(s)
-                    }
-                    if (p.porque.isNotEmpty()) Text(
-                        (if (p.estancado) "Estancado. " else "") + conComas(p.porque), style = Estilo.cuerpo, color = if (p.estancado) color.warn else color.ink2,
-                    )
-                    p.nota?.let { Text(it, style = Estilo.cuerpo, color = color.muted) }
-                    SinSonido()
-                    if (v.sesion != null && faltaEntreno(r, v) != null) Boton("Terminar aquí el entreno", Modifier.fillMaxWidth(), onClick = termina)
-                    Spacer(Modifier.height(Medida.s2))
-                }
-            }
-            Column(Modifier.alPie().background(color.card)) {
+        val aLosLados = bajo && !letraGrande && maxWidth >= 560.dp
+        val rayas = @Composable { Avance(r, v, donde, ::ve) }
+        val pie = @Composable { m: Modifier ->
+            Column(m.alPie().background(color.card)) {
                 Linea()
                 if (!muyJusto) descanso?.let { TiraDescanso(it) }
-                Column(Modifier.padding(horizontal = Medida.s3, vertical = 12.dp), Arrangement.spacedBy(Medida.s2)) {
+                Column(Modifier.padding(horizontal = Medida.s3, vertical = if (bajo) 8.dp else 12.dp), Arrangement.spacedBy(Medida.s2)) {
                     if (apuntando) {
                         if (!justo) ajustes()
                         BotonEntreno(if (justo) sinPartir("Hecha · ${textoSerie(a.serie(p.tipo))}") else "Hecha", vale = a.cantidad > 0) {
@@ -185,10 +192,57 @@ fun GimnasioEntreno(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: 
                             }
                         }
                     } else {
-                        if (sigue != null) BotonEntreno("Siguiente: ${r.ejercicios[sigue].nombre}") { i = sigue } else BotonEntreno("Terminar", onClick = termina)
-                        Boton("Otra serie", Modifier.fillMaxWidth().heightIn(min = 52.dp)) { demas = true }
+                        if (sigue != null) BotonEntreno("Siguiente: ${r.ejercicios[sigue].nombre}") { ve(sigue) } else BotonEntreno("Terminar", onClick = termina)
+                        Boton("Otra serie", Modifier.fillMaxWidth()) { demas = true }
                     }
                 }
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            AltoApp(r.nombre, listOf(vanEntreno(r, v), estado).filter { it.isNotEmpty() }.joinToString(" · "), vuelve)
+            val rueda = rememberScrollState()
+            LaunchedEffect(p.clave) { rueda.scrollTo(0) }
+            if (aLosLados) Row(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    descanso?.let { TiraDescanso(it) }
+                    Column(Modifier.weight(1f).verticalScroll(rueda), Arrangement.spacedBy(Medida.s2)) {
+                        rayas()
+                        Column(Modifier.padding(horizontal = Medida.s3).padding(bottom = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
+                            noQueridas()
+                            nombre()
+                            Antes(p, hoy)
+                            consejo()
+                            loDemas()
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    val suya = rememberScrollState()
+                    LaunchedEffect(p.clave, hechas.size) { suya.scrollTo(0) }
+                    Column(Modifier.weight(1f).verticalScroll(suya).padding(horizontal = Medida.s3).padding(bottom = Medida.s2), Arrangement.spacedBy(Medida.s2)) {
+                        if (apuntando) ajustes()
+                        series()
+                    }
+                    pie(Modifier)
+                }
+            } else {
+                if (!muyJusto) rayas()
+                Column(Modifier.weight(1f).verticalScroll(rueda)) {
+                    if (muyJusto) {
+                        descanso?.let { TiraDescanso(it) }
+                        rayas()
+                    }
+                    Column(Modifier.padding(horizontal = Medida.s3).padding(bottom = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
+                        noQueridas()
+                        nombre()
+                        Antes(p, hoy)
+                        if (justo && apuntando) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) { ajustes() }
+                        series()
+                        consejo()
+                        loDemas()
+                    }
+                }
+                pie(Modifier)
             }
         }
     }
@@ -209,7 +263,7 @@ private fun Avance(r: EntrenoRutina, v: EntrenoHoy, donde: Int, ve: (Int) -> Uni
             val hechas = v.hechas(p.clave).size
             Box(
                 Modifier.weight(1f).height(Medida.tap).selectable(i == donde, role = Role.Tab) { ve(i) }
-                    .semantics { contentDescription = "${p.nombre}, $hechas de ${cuantasSeries(p.series)}" }.padding(horizontal = 3.dp),
+                    .semantics { contentDescription = p.nombre + ", " + if (p.libre) cuantasSeries(hechas) else "$hechas de ${cuantasSeries(p.series)}" }.padding(horizontal = 3.dp),
                 Alignment.Center,
             ) {
                 Box(Modifier.fillMaxWidth().height(if (i == donde) 12.dp else 6.dp).clip(CircleShape).background(if (i == donde) color.field else color.rule)) {
@@ -223,9 +277,11 @@ private fun Avance(r: EntrenoRutina, v: EntrenoHoy, donde: Int, ve: (Int) -> Uni
 @Composable
 private fun Antes(p: EntrenoPlan, hoy: LocalDate) {
     val ultima = p.ultima
-    val uno = @Composable { m: Modifier -> Ficha("La última vez" + (ultima?.let { " · ${diaEntreno(it.dia, hoy)}" } ?: ""), ultima?.let { sinPartir(conComas(it.texto)) } ?: "Es la primera", m) }
+    if (p.objetivo.isEmpty() && ultima == null) return // recién añadido: nada que decir
+    val uno = @Composable { m: Modifier -> Ficha("La última vez" + (ultima?.let { " · ${sinPartir(diaEntreno(it.dia, hoy))}" } ?: ""), ultima?.let { sinPartir(conComas(it.texto)) } ?: "Es la primera", m) }
     val otro = @Composable { m: Modifier -> Ficha("Hoy", sinPartir(conComas(p.objetivo)), m, destaca = true) }
-    if (letraGrande) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
+    if (p.objetivo.isEmpty()) uno(Modifier.fillMaxWidth())
+    else if (letraGrande) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
         uno(Modifier.fillMaxWidth())
         otro(Modifier.fillMaxWidth())
     } else Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Medida.s2)) {
@@ -254,7 +310,7 @@ private fun Hechas(p: EntrenoPlan, hechas: List<EntrenoSerie>, ultima: EntrenoSe
             key(s.id) { FilaSerieEntreno(n + 1, s, { corrige(s.id) }, if (s.id == ultima?.id) ({ deshaz(s) }) else null) }
             if (n < hechas.lastIndex) Linea()
         }
-        if (hechas.size < p.series) Text("Faltan ${p.series - hechas.size}", Modifier.padding(top = Medida.s1), style = Estilo.menor, color = color.muted)
+        if (hechas.size < p.series) Text(faltanSeries(p.series - hechas.size), Modifier.padding(top = Medida.s1), style = Estilo.menor, color = color.muted)
     }
 }
 
@@ -282,7 +338,7 @@ fun FilaSerieEntreno(n: Int, s: EntrenoSerie, corrige: () -> Unit, deshaz: (() -
 
 /** La cuenta atrás, encima de la serie que viene. */
 @Composable
-fun TiraDescanso(d: Descanso) {
+fun TiraDescanso(d: EntrenoDescanso) {
     val app = LocalContext.current.aplicacion
     val quedan by produceState(d.fin - System.currentTimeMillis(), d) {
         while (true) {
@@ -292,6 +348,10 @@ fun TiraDescanso(d: Descanso) {
         }
     }
     if (quedan < -YA) return
+    LifecycleResumeEffect(Unit) {
+        DescansoEntreno.aLaVista++
+        onPauseOrDispose { DescansoEntreno.aLaVista-- }
+    }
     val acabado = quedan <= 0
     val fondo = aspecto.accent.copy(alpha = if (acabado) .22f else .16f)
     val parte = (quedan / (d.segundos * 1000f)).coerceIn(0f, 1f)
@@ -320,7 +380,7 @@ fun TiraDescanso(d: Descanso) {
     }
 }
 
-/** Sin permiso para notificar, con la pantalla apagada el descanso vibra pero no suena. */
+/** Sin permiso para notificar, el descanso solo avisa mientras se mira. */
 @Composable
 private fun SinSonido() {
     val contexto = LocalContext.current
@@ -336,7 +396,7 @@ private fun SinSonido() {
         if (!si) voz.di("Se encienden en los ajustes de Android, en las notificaciones de Homeserver.")
     }
     Column(Modifier.fillMaxWidth().background(color.card, RoundedCornerShape(Medida.r)).padding(14.dp)) {
-        Text("El descanso vibra, pero sin notificaciones no suena ni se ve la cuenta fuera de aquí.", style = Estilo.cuerpo, color = color.ink2)
+        Text("Sin notificaciones, el fin del descanso solo se nota con esto abierto.", style = Estilo.cuerpo, color = color.ink2)
         Botones { Boton("Permitir") { permiso.launch(Manifest.permission.POST_NOTIFICATIONS) } }
     }
 }

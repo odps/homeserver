@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import androidx.core.graphics.createBitmap
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.nucleo.Dossier
 import io.github.odps.homeserver.nucleo.DossierPdf
@@ -84,15 +83,14 @@ private const val ANCHO_MAXIMO = 2200 // píxeles de una página: más no se not
 /** El currículum o la carta, según lo ha impreso Dossier. Lleva el teléfono y la dirección: no pasa por el disco. */
 @Composable
 fun VisorDossier(p: DossierPdf, dossier: Dossier, manos: ManosDossier, guarda: (String) -> Unit) {
+    TodoElAncho()
     val voz = LocalVoz.current
-    val inicio by dossier.inicio.estado.collectAsStateWithLifecycle()
     val datos = p.datos
     Column(Modifier.fillMaxSize()) {
-        AltoDossier("Cerrar", documentoDossier(p.doc), if (datos != null) "Al cerrarlo no queda copia en el móvil" else "", dossier::cierraPdf) {
+        AltoFicha(documentoDossier(p.doc), if (datos != null) "Al cerrarlo no queda copia en el móvil" else "", dossier::cierraPdf, "Cerrar") {
             if (datos != null) BotonIcono(Iconos.baja, "Guardar una copia en el móvil") {
-                val empresa = inicio.valor?.let { v -> v.candidaturas.find { it.id == p.id }?.empresa ?: v.ofertas?.find { it.id == p.id }?.empresa }.orEmpty()
                 try {
-                    guarda(ficheroDossier(p.doc, empresa))
+                    guarda(ficheroDossier(p.doc))
                 } catch (_: ActivityNotFoundException) {
                     voz.di("Este móvil no tiene dónde guardarlo.")
                 }
@@ -108,9 +106,9 @@ fun VisorDossier(p: DossierPdf, dossier: Dossier, manos: ManosDossier, guarda: (
                     Text("Dossier lo imprime en este momento. Suele tardar unos segundos, y a veces más de un minuto.", style = Estilo.texto, color = color.ink2)
                     Boton("Cancelar", Modifier.padding(top = Medida.s2), onClick = dossier::cierraPdf)
                 }
-                Fallo.NoEsta -> Vacio("Ese documento ya no está", "Se habrá quitado en la web de Dossier.", boton = "Volver", onClick = dossier::cierraPdf)
+                Fallo.NoEsta -> Vacio("Ese documento ya no está", texto = "Se habrá quitado en la web de Dossier.", boton = "Volver", onClick = dossier::cierraPdf)
                 else -> Vacio(
-                    "El PDF no ha llegado", if (f == Fallo.SinRed) "No hay conexión, y los PDF no se guardan en el móvil: llevan tus datos." else f.texto, boton = "Probar otra vez",
+                    "El PDF no ha llegado", texto = if (f == Fallo.SinRed) "No hay conexión, y los PDF no se guardan en el móvil: llevan tus datos." else f.texto, boton = "Probar otra vez",
                 ) { manos.abrePdf(p.id, p.doc) }
             }
         }
@@ -132,7 +130,7 @@ private fun Paginas(datos: ByteArray) {
         }
     }
     val hojas = abierto?.getOrNull()
-    if (abierto?.isFailure == true) return Vacio("Este PDF no se puede ver aquí", "Guarda una copia con la flecha de arriba y ábrela con otra app.", Modifier.padding(horizontal = Medida.s3))
+    if (abierto?.isFailure == true) return Vacio("Este PDF no se puede ver aquí", texto = "Guarda una copia con la flecha de arriba y ábrela con otra app.", modifier = Modifier.padding(horizontal = Medida.s3))
     if (hojas == null) return
 
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }

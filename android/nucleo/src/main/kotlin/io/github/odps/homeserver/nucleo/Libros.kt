@@ -59,6 +59,9 @@ data class Libro(
 ) {
     /** Se lee aquí. Lo demás, en la web. */
     val seLee get() = formato in SE_LEEN
+
+    /** Se ha llegado al final: lo que se enseña es 100 %. */
+    val acabado get() = (sitio?.parte ?: 0.0) >= .995
 }
 
 private val SE_LEEN = setOf("epub", "mobi", "azw3", "fb2", "fbz", "pdf", "cbz")
@@ -88,11 +91,21 @@ data class LibroFicha(@SerialName("book") val libro: Libro)
 /** Cómo le gusta leer. Es de este móvil: la web tiene los suyos. */
 @Serializable
 data class LibrosAjustes(
-    /** «claro», «sepia» u «oscuro»; null, el del móvil. */
+    /** «claro», «sepia» u «oscuro»; null, como la app. */
     val tema: String? = null,
     /** En tanto por ciento. */
     val letra: Int = 100,
 )
+
+/**
+ * Lo que tiene a medias, lo último leído primero. [LibrosInicio] trae veinte como mucho, por cuándo se leyeron: uno
+ * marcado «leyendo» que aún no se ha abierto puede no caber, y sale de la biblioteca, al final.
+ */
+fun aMedias(inicio: LibrosInicio?, biblioteca: LibrosLista?): List<Libro> {
+    val estan = inicio?.leyendo.orEmpty()
+    val ids = estan.mapTo(HashSet()) { it.id }
+    return (estan + biblioteca?.libros.orEmpty().filter { it.estado == LibroEstado.LEYENDO && it.id !in ids }).sortedByDescending { it.sitio?.hora ?: Instant.EPOCH }
+}
 
 enum class LibrosOrden { RECIENTES, TITULO, AUTOR }
 
@@ -278,6 +291,9 @@ class Libros internal constructor(casa: Homeserver) : AppConCola(casa, "libros",
     suspend fun abre(id: String): Fichero? = casa.ficheros.abre(LIBRO + id)
 
     suspend fun portada(id: String, cual: String): Result<Fichero> = casa.ficheros.baja(PORTADA + id, "libros-portadas", cual, tope = PORTADAS)
+
+    /** La que ya esté en el móvil, sin pedir nada. Hay que cerrarla. */
+    suspend fun portadaGuardada(id: String): Fichero? = casa.ficheros.abre(PORTADA + id)
 
     // ---- Lo pendiente, encima ----
 

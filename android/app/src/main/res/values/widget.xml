@@ -2,6 +2,8 @@
 <resources>
     <!-- El widget se tacha con casillas, que en la pantalla de inicio son de Android 12. -->
     <bool name="hay_widget">false</bool>
+    <!-- Dónde se pueden poner los widgets: home_screen. Desde Android 16, en values-v36. -->
+    <integer name="donde_widget">1</integer>
     <dimen name="widget_esquina">24dp</dimen>
 
     <style name="CosaWidget">

@@ -50,6 +50,8 @@ Llegan por FCM sin proyecto de Firebase: UnifiedPush con el distribuidor de Goog
 solo despierta (`Push.kt`); el texto se baja del servidor y `Notificaciones.kt` lo enseña. Si no se
 puede bajar a tiempo, sale «Tienes un aviso nuevo» y se cambia por el de verdad cuando haya red.
 
+- Si Talia pregunta algo, la notificación solo dice que espera respuesta: la pregunta suele llevar importes y
+  nombres, y se lee dentro (`loNuevo`).
 - Se usa siempre el distribuidor de dentro, aunque haya otro instalado (ntfy).
 - El único receptor abierto que añade es el de Google, y solo puede llamarlo Google. Los demás del
   conector están cerrados o quitados en `AndroidManifest.xml`: míralo si cambia su versión.
@@ -60,6 +62,30 @@ puede bajar a tiempo, sale «Tienes un aviso nuevo» y se cambia por el de verda
   app no responde (503) o falla (500), espera lo de esa app y sale lo de las otras; si no contesta el
   servidor, espera todo. Se reintenta hasta que sale, y también con cada push.
 - Los canales no cambian de id: se perdería lo que la persona haya elegido en Ajustes.
+- En «Yo» se puede ocultar lo que dicen: queda de quién son, sin botones, y al tocarlas se va a la bandeja.
+
+## Enlaces, accesos y compartir
+
+- Un enlace de un aviso o de Talia pasa por `sitioDe` (`ui/Enlaces.kt`): si es una app de la cuenta con pantalla
+  aquí, va a ella; si es una página de dentro, a la web. Cartera y Papeles van siempre a su pantalla, detrás de la
+  huella. Uno de fuera nunca abre una pantalla, y uno raro (`..`, `//`, `%2e`) no se abre.
+- Los accesos del icono (`xml/accesos.xml`) pasan por `AccesoActivity`: abiertos sobre la principal, Android la
+  cerraría con lo que se estuviera escribiendo.
+- «Compartir» tiene cuatro destinos, que son alias de `CompartirActivity`: Leer después guarda el enlace; Talia y
+  Papeles se abren con lo compartido puesto, sin mandarlo; Compra pregunta antes. No se leen ficheros `file:` ni los
+  de la propia app.
+
+## El inicio, sin red
+
+- La franja «Hoy» se hace en el móvil con lo guardado de cada app (`nucleo/Hoy.kt`). Dice lo mismo que la web
+  (`internal/gateway/hoy.go`): si cambia una, cambia la otra. Entreno y Hábitos solo salen si lo guardado es de
+  hoy; lo de la agenda lleva su fecha, y si se bajó otro día se dice cuándo.
+- La tarea `Ronda` baja cada seis horas lo de las apps que salen en el inicio o en su buscador, con los avisos
+  activados o sin ellos. Lo de Cartera, Papeles, Gastos y Dossier no: solo al abrirlas.
+- Si el servidor lleva 12 h sin contestar, lo dice el móvil, una vez por caída (`nucleo/Salud.kt`). Hacen falta dos
+  fallos con Internet, a una hora o más uno de otro. No va a la bandeja, y se quita cuando vuelve a contestar.
+- El buscador mira solo en lo guardado (`nucleo/Buscar.kt`). Deja fuera esas cuatro apps, lo que hay de ellas en la
+  agenda y en los avisos, el chat y el diario.
 
 ## El chat con Talia
 
@@ -76,6 +102,9 @@ apunta, para un minuto después: por si la app muere sin llegar a salir.
   fichero al que se le quita el nombre antes de escribir en él: `Grabadora.kt`.
 - La foto de la cámara pasa por `cache/camara`, que solo ve la cámara por `FileProvider`. Se borra
   al leerla, y al abrir la app por si se quedó a medias.
+- Lo que hay en la caja sin mandar está en memoria (`AMano.texto`) y, cifrado, en `chat-borrador`: actualizar la app se lleva
+  el estado de las pantallas. Se borra al enviar, al vaciarla, al desvincular y a la semana de la última letra. No es un
+  mensaje: Talia no lo ve hasta que se manda.
 - Mientras se espera a Talia laten tres puntos, y `uiautomator dump` no acaba nunca: quita antes las
   animaciones con `adb shell settings put global animator_duration_scale 0`.
 
@@ -91,6 +120,8 @@ lo demás. Lo que se añade lo separa el servidor, así que hasta entonces va ap
   de la lista va delante de las altas que esperan, y lo que se hace con un alta, justo detrás de ella: al
   final de la cola, quitar las patatas viejas se llevaría las recién apuntadas.
 - Con la respuesta de un alta perdida no vale ninguna lista nueva hasta saber de ella; a los 25 días, pregunta.
+- Un alta que se vuelve a mandar puede encontrarse con que ya se juntó, y con la cosa cambiada a mano entre medias: lo
+  tocado se apunta en `ListaServidor.tocadas`, y la respuesta no lo pisa.
 - Si se rechaza, se queda a la vista con su motivo y no cuenta en `pendientes`.
 - Lo que ya estaba con otra cantidad u otra nota y no se ha podido juntar sale en `sinJuntar`, hasta que se
   cambia la cosa o se dice que está bien.
@@ -102,6 +133,34 @@ lo demás. Lo que se añade lo separa el servidor, así que hasta entonces va ap
   cuanto el toque está en el disco (`apuntada`), o Android no le da el siguiente.
 - Cada fila del widget es una casilla que manda su id al receptor de esta app, que está cerrado a las
   demás. Lleva 100 como mucho: viajan todas juntas, y Android pone un tope.
+
+## Las piezas
+
+En `ui/Piezas.kt`, `ui/PiezasApp.kt` y `ui/PiezasDia.kt`. Si falta algo, se añade ahí y no se copia en una pantalla.
+
+| Para | Pieza |
+|---|---|
+| Arriba de una app | `AltoApp`; de una ficha o un documento, `AltoFicha`; en las pestañas de siempre, `Titulo` con `aire` por encima |
+| La frase o la cifra que manda | `Manda`; `numero = true` si es solo un número, `compara = true` en Entreno y Cartera |
+| Título de un grupo | `Cabecera`; `Etiqueta` (versales de 12 sp), solo para un rótulo pequeño |
+| El gesto de la app | `BotonAlPie`, fijo abajo; `Flotante` sobre una lista, o `Boton(clase = Clase.ACENTO)` en su sitio. Si está, no hay otro relleno |
+| Guardar o confirmar | `Clase.PRINCIPAL`, uno por pantalla |
+| Lo que se repite en cada fila | `Clase.LISTA` |
+| Borrar | `Borrar`, en la ficha: pregunta en el sitio. `Hoja(quita = …)` ya lo lleva. Sin ficha, `Confirma` |
+| Escribir | `Campo`; `mal` sale debajo y lo lee TalkBack. Al guardar con algo mal, `foco.requestFocus()` en el primero |
+| Elegir una de unas pocas | `Elige` |
+| Elegir un día | `QueDia` (hoy, ayer u otro), o `Calendario` si ya hay dónde tocar |
+| Lo que se guarda hasta que se pide | `Plegable` |
+| Lo que no ha querido el servidor | `NoQuerida`, bajo una `Cabecera("No se ha guardado")` |
+| Vacío | `Vacio("Una frase", boton = …)`; `texto`, solo para decir por qué ha fallado |
+
+- `Raiz` deja el contenido en 640 dp, centrado: una pantalla no lo hace por su cuenta. Lo que se mira entero (un
+  PDF, una foto) llama a `TodoElAncho()`.
+- Siempre las mismas palabras: «por mandar» es lo que espera a la red; «Otra vez» y «Descartar», lo que se hace con lo
+  rechazado («Vale» si no hay nada que repetir); y lo que se borra del todo se «borra», como en la web.
+- `bajo` es el móvil tumbado (menos de 480 dp de alto): menos relleno y nada fijo que se pueda quitar. `letraGrande`,
+  más del 140 %: lo que iba al lado pasa debajo.
+- El título de una página usa `estiloTitulo`, y no `Estilo.titulo`, que no sabe de ninguna de las dos.
 
 ## Las demás apps
 
@@ -147,7 +206,7 @@ class Notas internal constructor(casa: Homeserver) : AppConCola(casa, "notas", s
 - Una lectura que es una sola petición manda el `ETag` de la última vez; con un 304 solo cambia la hora. No se
   guarda en el disco: una versión nueva de la app puede leer campos que la anterior tiró.
 - `cambios` cuenta lo que espera de verdad, sin lo que aún se puede deshacer: es lo que dice `comoVa`.
-- Lo que una pantalla tenga fijo abajo lleva `Modifier.alPie()`: lo que se dice con `LocalVoz` sale encima.
+- Lo que una pantalla tenga fijo abajo, si no es un `BotonAlPie`, lleva `Modifier.alPie()`: lo que se dice con `LocalVoz` sale encima.
 - `familia(…, tope)` es una lectura por día, mes o ficha. `ficheros` baja lo grande, cifrado y por trozos;
   `Fichero.descriptor()` se lo da a `PdfRenderer` sin copia en claro.
 - Todas comparten paquete: los tipos y las piezas que no sean `private`, con el nombre de la app delante
@@ -162,20 +221,69 @@ class Notas internal constructor(casa: Homeserver) : AppConCola(casa, "notas", s
   pendiente pasaría por encima de otro hecho en la web sin preguntar.
 - Del diario, cada campo va por su lado: una nota que no cabe no se lleva por delante el ánimo.
 - El widget (`WidgetHabitos.kt`) acaba con cada toque en cuanto está en el disco (`apuntada`, en `escribe`); si
-  espera a la red, Android no le da el siguiente. Al desvincular se vacía al momento.
+  espera a la red, Android no le da el siguiente. Al desvincular se vacía al momento. A medianoche lo repinta una
+  alarma que no despierta el móvil.
+
+## Los widgets que solo enseñan
+
+Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Compra y Hábitos, que se tocan, van por su cuenta.
+
+- Qué se enseña, desde cuándo es viejo y con qué palabras está en `nucleo/Widgets.kt`, con sus tests. En `:app`, cada uno
+  es un `Pintor` (`Widgets.kt`), que lo pasa a `RemoteViews`. Uno nuevo se añade a `PINTORES` y al manifiesto.
+- No piden nada a la red: leen lo guardado (`cargaGuardado`) y se rehacen cuando la app trae algo, al empezar o acabar
+  una cita y a medianoche, con una alarma que no despierta el móvil.
+- No salen importes, papeles ni nada de Cartera, Gastos o Dossier. Agenda y «Hoy toca» pueden enseñar solo las horas: se
+  elige al ponerlos (`PonAgendaActivity`), y cada uno puesto recuerda lo suyo.
+- Las filas no son una lista de Android: esa pide un destino que se pueda cambiar. Cada una lleva el suyo, cerrado, y
+  de las que hay se ponen las que caben (`FilasDeWidget`), contando con el tamaño de la letra.
+- Lo que se toca y hay que abrir dentro (un libro, un artículo, una noticia) entra por `AccesoActivity`, que está
+  cerrada: a `MainActivity` la llama cualquiera, y abrir una noticia la da por leída. Solo abre lo que ya esté guardado.
+- Un vencimiento de Papeles se reconoce por `source`; con un servidor anterior, por cómo empiezan sus notas.
+- Dónde se pueden poner lo dice `donde_widget`: desde Android 16, en la pantalla bloqueada no.
+
+## Entreno
+
+- Lo elegido para hoy (rutina o sesión libre, y lo añadido) está solo en el móvil (`EntrenoMesa`), hasta las 5 del
+  día siguiente; al servidor van las series. Las de un ejercicio que no está en ninguna rutina llevan su nombre en
+  `_name`, que no se manda.
+- El descanso está en su notificación y, cifrado, en `entreno-descanso`: al actualizar la app Android quita las notificaciones,
+  y `DescansoEntreno` la vuelve a poner con `MY_PACKAGE_REPLACED` o al abrir Entreno. La alarma del final sigue puesta.
+- El catálogo se trae una vez al día y no se `mira`: si no, bajaría entero detrás de cada serie.
+
+## Agenda
+
+- `esNueva`: un servidor de antes contesta un 404 a `event.update` y `event.delete`, y se quedan por mandar. Al borrar no
+  hay otra lectura. Al cambiar puede ser que el evento ya no esté: se pregunta con un `event.update` vacío, que uno que la
+  conoce contesta con un 400.
+- «Crearlo otra vez» sale solo si eso se ha comprobado y el evento no está en lo guardado. Lo que rechazó una versión de la
+  app que no preguntaba lleva «Otra vez», que es lo que lo aclara.
+
+## Cartera
+
+- Un cuaderno: se apunta lo ya hecho en otro sitio, y solo sobre lo que ya se tiene. Se dice siempre «apuntar».
+- Lo que está por mandar va aparte (`apuntes`) y no toca ni el total ni las posiciones: las cuentas son del servidor.
+- Que no salga más de lo que había lo decide el servidor. Sin red, una venta va detrás de lo que aún no ha llegado de
+  ese activo (`tras`).
+- `esNueva`: un 404 a `operation.create` es un servidor que aún no la tiene, porque un activo que ya no está lo
+  contesta con un 400. Espera ella, y las alertas siguen saliendo.
 
 ## Papeles
 
 - La foto de la cámara se recoge al volver (`MesaPapeles.recoge`, en `MainActivity.onStart`), antes de la huella
   y sin enseñar nada: pasa a memoria y al borrador cifrado, y se borra de `cache/camara/papeles`.
+- Hay un borrador por documento, cinco como mucho y una semana. Si hacen falta más, se va el que lleva más sin tocarse.
+- `doc.renew` no lleva `if_rev`: justo antes de mandarla se mira qué caducidad hay. Si ya no es la que se veía al
+  renovar (`_visto`, que no se manda) ni la que se quiere poner, no sale: se pregunta cuál vale.
 
 ## El lector de libros
 
 `ui/LibrosWebView.kt` enseña los EPUB con el mismo foliate-js que la web: Gradle lo copia de
 `apps/libros/web/vendor` al compilar, y así la posición (un EPUB CFI) es la misma en los dos. La página,
 `assets/libros/lector.js`, va en un WebView sin red: todo lo que pide lo contesta la app, el libro por trozos
-descifrados al vuelo, y la CSP no deja ejecutar los scripts del libro. Si cambian los estilos o los ajustes de
-serie de `apps/libros/web/assets/reader.js`, cámbialos también ahí. Los PDF van con `PdfRenderer`, y los
+descifrados al vuelo, y la CSP no deja ejecutar los scripts del libro. Lo que haría saltar la página a otro sitio
+lo quita `apps/libros/web/assets/disarm.js`, el de la web. Los colores los manda la app (`LibrosComo`): si no se
+ha elegido otro, los suyos. Si cambian los estilos o los ajustes de serie de `apps/libros/web/assets/reader.js`,
+cámbialos también ahí. Los PDF van con `PdfRenderer`, y los
 CBZ con `LibroComic`; sus páginas se numeran como las numera foliate-js.
 
 ## Cambiar una dependencia

@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 // Cómo se coloca cada cosa en su día. Todo con la hora de Madrid del móvil, y no con el «hoy» que trajera el servidor.
 
@@ -52,6 +53,9 @@ fun AgendaTarea.vencida(ahora: LocalDateTime): Boolean {
     val hoy = ahora.toLocalDate().toString()
     return d < hoy || d == hoy && hora != null && hora < ahora.toLocalTime().toString()
 }
+
+/** Al mover el comienzo, el fin va detrás: dura lo mismo. */
+fun finAgenda(empezaba: LocalTime, acababa: LocalTime, empieza: LocalTime): LocalTime = acababa.plusMinutes(ChronoUnit.MINUTES.between(empezaba, empieza))
 
 /** Cuándo acaba. Sin duración, cuando empieza. */
 private fun AgendaSuceso.fin(): LocalDateTime {

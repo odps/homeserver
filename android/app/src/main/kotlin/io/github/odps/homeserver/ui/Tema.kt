@@ -43,6 +43,10 @@ object Estilo {
     val fila = sans.copy(fontSize = Letra.text, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold)
     val boton = sans.copy(fontSize = 15.sp, lineHeight = 1.2.em, fontWeight = FontWeight.SemiBold)
     val etiqueta = sans.copy(fontSize = Letra.label, lineHeight = 1.3.em, letterSpacing = .14.em, fontWeight = FontWeight.Bold)
+    val manda = serif.copy(fontSize = Letra.manda, lineHeight = 1.05.em, letterSpacing = (-.03).em)
+
+    /** Como [manda], para números que se comparan: Entreno y Cartera. */
+    val marcador = sans.copy(fontSize = Letra.manda, lineHeight = 1.1.em, letterSpacing = (-.03).em, fontWeight = FontWeight(650), fontFeatureSettings = "tnum")
     val cifra = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.8.sp, lineHeight = 1.4.em)
 }
 

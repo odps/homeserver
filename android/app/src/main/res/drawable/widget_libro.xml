@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un libro, para el que no tiene portada y para la muestra. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="96dp"
+    android:viewportWidth="64"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="@color/libros"
+        android:pathData="M3 0h53a8 8 0 0 1 8 8v86a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a3 3 0 0 1 3-3Z" />
+    <path
+        android:pathData="M8 0v96M18 24h34M18 34h22"
+        android:strokeWidth="2.5"
+        android:strokeAlpha=".6"
+        android:strokeColor="@color/card" />
+</vector>

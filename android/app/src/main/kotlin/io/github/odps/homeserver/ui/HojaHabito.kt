@@ -44,7 +44,7 @@ fun enUnaLinea(d: HabitoDatos) = listOfNotNull(
 
 /** Lo de un día de uno de cantidad: aquí se corrige cuando se ha tocado de más. */
 @Composable
-fun HojaCantidadHabito(h: Habito, cuando: String, dia: LocalDate, cierra: () -> Unit, cambia: () -> Unit, guarda: (Double) -> Unit) {
+fun HojaCantidadHabito(h: Habito, cuando: String, dia: LocalDate, sobre: String, cierra: () -> Unit, cambia: () -> Unit, guarda: (Double) -> Unit) {
     val texto = rememberTextFieldState(numeroHabitos(h.cantidad(dia)))
     val n = aNumeroHabitos("${texto.text}")
     val paso = h.paso ?: 1.0
@@ -56,6 +56,7 @@ fun HojaCantidadHabito(h: Habito, cuando: String, dia: LocalDate, cierra: () -> 
             Box(Modifier.weight(1f)) { Campo(h.unidad?.mayuscula() ?: "Cantidad", texto, 10, "0", teclado = KeyboardType.Decimal) }
             PasoHabitos("+", "Sumar ${numeroHabitos(paso)}") { suma(paso) }
         }
+        Text(sobre, style = Estilo.menor, color = color.muted)
         Botones {
             Boton("Hecho: ${metaHabito(h)}") {
                 guarda(h.meta)
@@ -74,9 +75,9 @@ fun PasoHabitos(signo: String, nombre: String, onClick: () -> Unit) = Box(
     Alignment.Center,
 ) { Text(signo, Modifier.clearAndSetSemantics {}, style = Estilo.seccion, color = aspecto.accent) }
 
-/** [otros]: los nombres que ya hay. */
+/** [otros]: los nombres que ya hay. [sobre]: su racha. */
 @Composable
-fun HojaHabito(titulo: String, de: HabitoDatos?, otros: List<String>, cierra: () -> Unit, guarda: (HabitoDatos) -> Unit) {
+fun HojaHabito(titulo: String, de: HabitoDatos?, otros: List<String>, cierra: () -> Unit, sobre: String? = null, guarda: (HabitoDatos) -> Unit) {
     val nombre = rememberTextFieldState(de?.nombre.orEmpty())
     val emoji = rememberTextFieldState(de?.emoji.orEmpty())
     val objetivo = rememberTextFieldState(de?.objetivo?.let(::numeroHabitos).orEmpty())
@@ -95,6 +96,7 @@ fun HojaHabito(titulo: String, de: HabitoDatos?, otros: List<String>, cierra: ()
     fun mal(c: CampoHabito, escrito: CharSequence) = falla?.takeIf { it.first == c && escrito.isNotEmpty() }?.second
 
     Hoja(titulo, cierra, { guarda(d) }, falla == null && !malaHora) {
+        if (sobre != null) Text(sobre, style = Estilo.cuerpo, color = color.ink2)
         Campo("Nombre", nombre, 60, "Leer, beber agua, estirar…", mal = mal(CampoHabito.NOMBRE, nombre.text))
         Campo("Emoji", emoji, 16, "Uno, si quieres", mal = mal(CampoHabito.EMOJI, emoji.text))
         Eleccion("Cómo se marca") {

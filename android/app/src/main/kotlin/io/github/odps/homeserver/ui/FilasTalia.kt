@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import io.github.odps.homeserver.nucleo.AvisoChat
 import io.github.odps.homeserver.nucleo.Bloque
 import io.github.odps.homeserver.nucleo.Boton as BotonChat
@@ -90,7 +92,7 @@ fun filas(e: EstadoChat): List<Fila> {
             }
             x.pregunta != null -> x.pregunta!!.let { Fila("p${it.id}", "pregunta", x, dicho = "Talia pregunta: ${it.titulo}. ${it.texto}") }
             x.orden != null -> x.orden!!.let { Fila("o${it.seq}", "orden", x, dicho = seguido(it.texto)) }
-            x.error != null -> x.error!!.let { Fila("e${it.turno}", "error", x, dicho = it.mensaje) }
+            x.error != null -> x.error!!.let { Fila("e${it.turno}", "error", x, dicho = listOfNotNull(quePaso(it), queQuedo(it)).joinToString(" ")) }
             x.espera != null -> Fila(
                 "t${x.espera}", "espera", x,
                 espera = if (haciendo == null || haciendo.turno == x.espera) haciendo?.texto ?: "Pensando…" else "En cola…",
@@ -105,6 +107,58 @@ fun filas(e: EstadoChat): List<Fila> {
 }
 
 fun seguido(texto: List<Bloque>) = texto.joinToString("\n") { b -> (if (b.b == "li") "• " else "") + b.t.joinToString("") { it.v } }
+
+/** Qué ha pasado con un turno que no ha acabado. Pararlo no es que haya salido mal. Como en la web (chat.html). */
+fun quePaso(x: ErrorTurno) = if (x.codigo == "cancelado" || x.mensaje.startsWith("No he podido")) x.mensaje else "No he podido terminar. ${x.mensaje}".trim()
+
+/** Lo que no hay que volver a pedir. */
+fun queQuedo(x: ErrorTurno) = if (x.hecho.isEmpty()) null else "Esto sí quedó hecho: ${x.hecho.joinToString("; ")}."
+
+/** Un renglón de una pregunta: «Empieza: martes 12, 17:00». [nombre] null: no lleva. */
+data class Renglon(val nombre: String?, val valor: String)
+
+private val nombreDeDato = Regex("""([^«»:]{1,40}): (.+)""", RegexOption.DOT_MATCHES_ALL)
+
+/**
+ * El texto de una pregunta (freno.go, frases.go) en sus renglones: una lista por cosa que se va a hacer. Lo que ha
+ * escrito alguien va siempre entre «», y ahí dentro no se corta: si no, un título podría hacerse pasar por otro dato.
+ * Si no cuadra, tal cual: que se lea todo.
+ */
+fun renglones(texto: String): List<List<Renglon>> {
+    val cosas = arrayListOf(arrayListOf<String>())
+    val numeradas = texto.startsWith("1) ")
+    var i = if (numeradas) 3 else 0
+    var desde = i
+    var dentro = false
+    fun corta(sigue: Int) {
+        cosas.last() += texto.substring(desde, i)
+        i = sigue
+        desde = i
+    }
+    while (i < texto.length) {
+        val otra = " ${cosas.size + 1}) "
+        when {
+            texto[i] == '«' -> if (dentro) return tal(texto) else dentro = true
+            texto[i] == '»' -> if (dentro) dentro = false else return tal(texto)
+            dentro -> {}
+            texto.startsWith(" · ", i) -> {
+                corta(i + 3)
+                continue
+            }
+            numeradas && texto.startsWith(otra, i) -> {
+                corta(i + otra.length)
+                cosas += arrayListOf<String>()
+                continue
+            }
+        }
+        i++
+    }
+    if (dentro) return tal(texto)
+    corta(i)
+    return cosas.map { suyos -> suyos.map { d -> nombreDeDato.matchEntire(d)?.destructured?.let { (n, v) -> Renglon(n, v) } ?: Renglon(null, d) } }
+}
+
+private fun tal(texto: String) = listOf(listOf(Renglon(null, texto)))
 
 /** Cuándo sale lo que está en cola: si es el servidor el que no contesta, que nadie mire su wifi. */
 fun cuandoSale(fallo: Fallo?) = when (fallo) {
@@ -138,7 +192,7 @@ private fun Raya(texto: String, tinta: Color) {
     }
 }
 
-/** Lo que ocupa como mucho lo que dice cada uno: lo mío deja más sitio al otro lado. */
+/** Lo que ocupa como mucho lo que no es un mensaje de Talia: lo mío deja sitio al otro lado. */
 @Composable
 private fun Lado(mio: Boolean, dentro: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), if (mio) Alignment.TopEnd else Alignment.TopStart) {
@@ -172,33 +226,55 @@ private fun Modifier.copiable(texto: String): Modifier {
 }
 
 @Composable
-private fun Burbuja(mio: Boolean, copia: String, modifier: Modifier = Modifier, mal: Boolean = false, dentro: @Composable () -> Unit) {
+private fun Burbuja(copia: String, modifier: Modifier = Modifier, mal: Boolean = false, dentro: @Composable () -> Unit) {
     val r = Medida.rL
-    val forma = if (mio) RoundedCornerShape(r, r, 5.dp, r) else RoundedCornerShape(r, r, r, 5.dp)
+    val forma = RoundedCornerShape(r, r, 5.dp, r)
     val c = color
     Column(
-        modifier.clip(forma).background(if (mal) c.dangerSoft else if (mio) aspecto.accentSoft else c.card)
-            .border(1.dp, if (mal) c.danger.copy(alpha = .5f) else if (mio) Color.Transparent else c.rule, forma)
+        modifier.clip(forma).background(if (mal) c.dangerSoft else aspecto.accentSoft)
+            .border(1.dp, if (mal) c.danger.copy(alpha = .5f) else Color.Transparent, forma)
             .copiable(copia).padding(horizontal = 15.dp, vertical = 10.dp),
         Arrangement.spacedBy(2.dp),
     ) { dentro() }
 }
 
+// La voz de Talia: de leer, y no de tocar.
+private val VozTalia = Estilo.lectura.copy(lineHeight = 1.55.em)
+
 @Composable
 private fun UnMensaje(m: Mensaje, clave: String, ahora: ZonedDateTime, opciones: Boolean, cambiados: MutableMap<String, AvisoChat>, manos: Manos) {
-    Lado(m.mio) {
-        Burbuja(m.mio, listOfNotNull(m.etiqueta, seguido(m.texto).ifEmpty { null }).joinToString("\n"), Modifier.semantics(mergeDescendants = true) {}) {
-            m.etiqueta?.let { Text(it, style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink2) }
-            Bloques(m.texto, manos.abre)
-        }
+    val copia = listOfNotNull(m.etiqueta, seguido(m.texto).ifEmpty { null }).joinToString("\n")
+    val dice = @Composable { estilo: TextStyle ->
+        m.etiqueta?.let { Text(it, style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink2) }
+        Bloques(m.texto, manos.abre, estilo)
+    }
+    val debajo = @Composable {
         Text(
             horaDe(m.cuando, ahora.zone) + if (m.mio && m.deTelegram) " · Telegram" else "",
-            Modifier.padding(horizontal = 5.dp), style = Estilo.menor.copy(fontSize = Letra.label), color = color.muted,
+            Modifier.padding(horizontal = if (m.mio) 5.dp else 0.dp), style = Estilo.menor.copy(fontSize = Letra.label), color = color.muted,
         )
         m.avisos.forEachIndexed { i, a -> UnAvisoChat(a, "$clave/$i", cambiados, manos) }
         if (opciones && m.opciones.isNotEmpty()) {
             Botones { m.opciones.forEach { o -> Boton(o.texto) { manos.elige(m.id, o.n) } } }
         }
+    }
+    if (m.mio) return Lado(mio = true) {
+        Burbuja(copia, Modifier.semantics(mergeDescendants = true) {}) { dice(Estilo.texto) }
+        debajo()
+    }
+    // Lo suyo, sin globo y a todo el ancho: el icono al margen dice de quién es. Con la letra grande, encima.
+    val margen = 24.dp + 12.dp
+    val icono = @Composable { IconoApp("asistente", "Talia", 24.dp, Modifier.semantics { contentDescription = "Talia" }) }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+        val suyo = Modifier.fillMaxWidth().copiable(copia).semantics(mergeDescendants = true) {}
+        if (letraGrande) Column(suyo, Arrangement.spacedBy(6.dp)) {
+            icono()
+            dice(VozTalia)
+        } else Row(suyo, Arrangement.spacedBy(12.dp)) {
+            icono()
+            Column(Modifier.weight(1f)) { dice(VozTalia) }
+        }
+        Column(Modifier.padding(start = if (letraGrande) 0.dp else margen), Arrangement.spacedBy(6.dp)) { debajo() }
     }
 }
 
@@ -238,7 +314,7 @@ private fun Pulsables(botones: List<BotonChat>, pulsa: suspend (BotonChat) -> Un
 @Composable
 private fun UnaOrden(o: Orden, clave: String, cambiados: MutableMap<String, AvisoChat>, manos: Manos) {
     Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
-        o.pide?.let { Lado(mio = true) { Burbuja(true, it) { Text(it, style = Estilo.texto, color = color.ink) } } }
+        o.pide?.let { Lado(mio = true) { Burbuja(it) { Text(it, style = Estilo.texto, color = color.ink) } } }
         Lado(mio = false) { UnAvisoChat(AvisoChat(o.texto, o.botones), clave, cambiados, manos) }
     }
 }
@@ -268,14 +344,47 @@ private fun UnaPregunta(p: Pregunta, ahora: ZonedDateTime, manos: Manos) {
         ) {
             Text(p.titulo, style = Estilo.fila.copy(fontWeight = FontWeight.Bold), color = if (pendiente) color.ink else color.ink2)
             if (pendiente) {
-                Text(p.texto, style = Estilo.texto, color = color.ink)
+                Renglones(p.texto)
                 p.porque?.let { Text(it, style = Estilo.menor, color = color.muted) }
-                Botones(Modifier.padding(top = 4.dp)) {
-                    Boton(if (p.borra) "Borrar" else "Confirmar", clase = if (p.borra) Clase.PELIGRO else Clase.PRINCIPAL, ocupado = ocupado) { di(true) }
-                    Boton("No", ocupado = ocupado) { di(false) }
+                // «No» delante, y cada uno su mitad: se contestan con el pulgar y sin mirar mucho.
+                val no = @Composable { m: Modifier -> Boton("No", m, ocupado = ocupado) { di(false) } }
+                val si = @Composable { m: Modifier ->
+                    Boton(if (p.borra) "Borrar" else "Confirmar", m, if (p.borra) Clase.PELIGRO else Clase.PRINCIPAL, ocupado) { di(true) }
+                }
+                if (letraGrande) Column(Modifier.padding(top = Medida.s2), Arrangement.spacedBy(12.dp)) {
+                    no(Modifier.fillMaxWidth())
+                    si(Modifier.fillMaxWidth())
+                } else Row(Modifier.padding(top = Medida.s2), Arrangement.spacedBy(12.dp)) {
+                    no(Modifier.weight(1f))
+                    si(Modifier.weight(1f))
                 }
             } else {
                 Text(p.fin ?: if (p.estado in setOf("pendiente", "caducada")) "Ha caducado sin contestar." else "Ya está contestado.", style = Estilo.cuerpo, color = color.ink2)
+            }
+        }
+    }
+}
+
+/** Lo que se va a hacer, un dato por renglón. */
+@Composable
+private fun Renglones(texto: String) {
+    val cosas = remember(texto) { renglones(texto) }
+    val tenue = color.ink2
+    Column(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(if (cosas.size > 1 && cosas.any { it.size > 1 }) 12.dp else 6.dp)) {
+        cosas.forEachIndexed { i, datos ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (cosas.size > 1) Text("${i + 1}.", style = Estilo.texto, color = color.muted)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    datos.forEach { d ->
+                        Text(
+                            buildAnnotatedString {
+                                if (d.nombre != null) withStyle(SpanStyle(tenue)) { append("${d.nombre}: ") }
+                                append(d.valor)
+                            },
+                            style = Estilo.texto, color = color.ink,
+                        )
+                    }
+                }
             }
         }
     }
@@ -289,9 +398,10 @@ private fun UnError(x: ErrorTurno, manos: Manos) {
             Modifier.background(if (x.codigo == "cancelado") color.ruleSoft else color.dangerSoft, RoundedCornerShape(Medida.r)).padding(horizontal = 15.dp, vertical = 11.dp),
             Arrangement.spacedBy(Medida.s1),
         ) {
-            Text(x.mensaje, style = Estilo.cuerpo, color = color.ink)
-            if (x.hecho.isNotEmpty()) Text("Antes ya había hecho esto: ${x.hecho.joinToString(", ")}.", style = Estilo.cuerpo, color = color.ink2)
-            if (x.reintentable) Botones { Boton("Reintentar") { manos.reintenta(x.turno) } }
+            Text(quePaso(x), style = Estilo.cuerpo, color = color.ink)
+            val hecho = queQuedo(x)
+            hecho?.let { Text(it, style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink) }
+            if (x.reintentable) Botones { Boton(if (hecho != null) "Seguir desde ahí" else "Repetir todo") { manos.reintenta(x.turno) } }
         }
     }
 }
@@ -343,7 +453,7 @@ private fun UnPendiente(p: Pendiente, fallo: Fallo?, manos: Manos) {
         TipoPendiente.UBICACION -> "Mi ubicación"
     }
     Lado(mio = true) {
-        Burbuja(true, listOfNotNull(que, p.texto.ifEmpty { null }).joinToString("\n"), Modifier.graphicsLayer { alpha = if (mal) 1f else .65f }, mal) {
+        Burbuja(listOfNotNull(que, p.texto.ifEmpty { null }).joinToString("\n"), Modifier.graphicsLayer { alpha = if (mal) 1f else .65f }, mal) {
             que?.let { Text(it, style = Estilo.cuerpo.copy(fontWeight = FontWeight.SemiBold), color = color.ink2) }
             if (p.texto.isNotEmpty()) Text(p.texto, style = Estilo.texto, color = color.ink)
         }

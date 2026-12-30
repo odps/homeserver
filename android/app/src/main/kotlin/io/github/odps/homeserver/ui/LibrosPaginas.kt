@@ -136,7 +136,7 @@ private fun porNumero(): Comparator<String> {
 
 /** El blanco del papel, del color del tema. Un cómic se deja como es. */
 fun tintePdf(como: LibrosComo): ColorFilter? {
-    if (como.tema == "claro") return null
+    if (!como.impone) return null
     val (p, t) = como.fondo to como.tinta
     // El blanco pasa a ser el fondo, y el negro, la letra.
     return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(

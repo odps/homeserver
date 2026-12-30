@@ -16,6 +16,7 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -26,6 +27,7 @@ private const val RENUEVA = "doc.renew"
 private const val SUBE = "file.add"
 private const val FICHAS = 60
 private const val BORRADOR = "papeles-borrador"
+private const val BORRADORES = 5 // a la vez: cada uno puede llevar 40 MB de fotos
 private const val DURA_BORRADOR = 7 * 24 * 3600_000L
 
 /** Donde se cuenta lo que falta: el servidor y la Agenda usan esta hora. */
@@ -82,10 +84,14 @@ data class PapelesFichero(
     @SerialName("kind") val clase: String,
     @SerialName("size") val bytes: Long = 0,
     @SerialName("thumb") val mini: Boolean = false,
+    @SerialName("width") val ancho: Int = 0,
+    @SerialName("height") val alto: Int = 0,
     /** Aún está solo en el móvil. */
     val porSubir: Boolean = false,
 ) {
     val esPdf get() = clase == "pdf"
+    /** Ancho entre alto, para guardarle el sitio a una foto antes de que llegue. null: no se sabe. */
+    val proporcion: Float? get() = if (ancho > 0 && alto > 0) ancho.toFloat() / alto else null
 }
 
 @Serializable
@@ -113,6 +119,9 @@ data class PapelesNuevo(
     // Lleva el número: que no acabe en un log.
     override fun toString() = "PapelesNuevo"
 }
+
+// El primero se llama como en la versión que solo guardaba uno: lo que dejó se sigue leyendo.
+private val huecos = List(BORRADORES) { if (it == 0) BORRADOR else "$BORRADOR-${'a' + it}" }
 
 /** Uno a medio añadir. [para]: el documento al que se le ponen los ficheros, o vacío si es nuevo. */
 class PapelesBorrador(val para: String, val datos: List<String>, val ficheros: List<Subida>)
@@ -142,47 +151,82 @@ class Papeles internal constructor(casa: Homeserver) : AppConCola(casa, "papeles
     suspend fun sube(doc: String, ficheros: List<Subida>): Result<Unit> = apunta(doc, null, ficheros)
 
     /**
-     * Lo que está a medio añadir, cifrado: con la cámara delante, Android puede cerrar la app. Solo uno, y
-     * [anade] y [sube] lo quitan. [ya]: cuántos de sus ficheros, desde el primero, están guardados de antes.
+     * Lo que está a medio añadir, cifrado: con la cámara delante, Android puede cerrar la app. Uno por documento, y
+     * [anade] y [sube] quitan el suyo. Si ya hay [BORRADORES], se va el que lleva más sin tocarse. [ya]: cuántos de sus
+     * ficheros, desde el primero, están guardados de antes.
      */
     suspend fun guardaBorrador(b: PapelesBorrador, ya: Int = 0) = casa.enLocal {
         if (casa.vinculo.value == null) return@enLocal
+        quitaViejos()
+        val hay = borradores()
+        val suyo = hay.entries.find { deAhora(it.value.para) == deAhora(b.para) }
+        val en = suyo?.key ?: huecos.find { it !in hay } ?: hay.minBy { it.value.de }.key.also(::quitaBorrador)
+        val antes = suyo?.value?.ficheros.orEmpty()
+        val estan = if (antes.size < ya) 0 else ya // le tocó irse: otra vez todos
         var bien = false
         siSePuede {
-            val antes = leeBorrador()?.ficheros.orEmpty()
-            val sitios = b.ficheros.mapIndexed { i, f -> PorSubir("$BORRADOR-$i", f.nombre, f.tipo) }
-            sitios.drop(ya).forEachIndexed { i, s -> casa.almacen.guarda(s.en, b.ficheros[ya + i].datos) }
-            casa.almacen.guarda(BORRADOR, json.encodeToString(BorradorGuardado.serializer(), BorradorGuardado(b.para, b.datos, sitios, casa.reloj.millis())).toByteArray())
+            val sitios = b.ficheros.mapIndexed { i, f -> PorSubir("$en-$i", f.nombre, f.tipo) }
+            sitios.drop(estan).forEachIndexed { i, s -> casa.almacen.guarda(s.en, b.ficheros[estan + i].datos) }
+            casa.almacen.guarda(en, json.encodeToString(BorradorGuardado.serializer(), BorradorGuardado(b.para, b.datos, sitios, casa.reloj.millis())).toByteArray())
             antes.drop(sitios.size).forEach { casa.almacen.guarda(it.en, ByteArray(0)) }
             bien = true
         }
-        if (!bien) quitaBorrador() // sin sitio: mejor nada que fotos cambiadas
+        if (!bien) quitaBorrador(en) // sin sitio: mejor nada que fotos cambiadas
     }
 
-    /** El que se quedó a medias. Pasada una semana, se borra. */
-    suspend fun borrador(): PapelesBorrador? = casa.enLocal {
-        val b = leeBorrador() ?: return@enLocal null
-        if (casa.reloj.millis() - b.de > DURA_BORRADOR) return@enLocal null.also { quitaBorrador() }
-        PapelesBorrador(b.para, b.datos, b.ficheros.mapNotNull { f -> casa.almacen.lee(f.en)?.let { Subida(f.nombre, f.tipo, it) } })
-    }?.let { PapelesBorrador(idDeAhora(it.para), it.datos, it.ficheros) }
-
-    suspend fun olvidaBorrador() = casa.enLocal { quitaBorrador() }
-
-    private fun leeBorrador(): BorradorGuardado? =
-        casa.almacen.lee(BORRADOR)?.let { runCatching { json.decodeFromString(BorradorGuardado.serializer(), it.decodeToString()) }.getOrNull() }
-
-    private fun quitaBorrador() {
-        val b = leeBorrador() ?: return
-        siSePuede { (listOf(BORRADOR) + b.ficheros.map { it.en }).forEach { casa.almacen.guarda(it, ByteArray(0)) } }
+    /** El que se quedó a medias de ese documento, o el del nuevo. Pasada una semana, se borran. */
+    suspend fun borrador(para: String = ""): PapelesBorrador? = casa.enLocal {
+        quitaViejos()
+        val b = borradores().values.find { deAhora(it.para) == deAhora(para) } ?: return@enLocal null
+        PapelesBorrador(deAhora(para), b.datos, b.ficheros.mapNotNull { f -> casa.almacen.lee(f.en)?.let { Subida(f.nombre, f.tipo, it) } })
     }
 
-    /** [hasta]: la fecha final, así que repetirlo da lo mismo. */
-    suspend fun renueva(id: String, hasta: LocalDate) {
+    suspend fun olvidaBorrador(para: String = "") = casa.enLocal { quitaElDe(para) }
+
+    /** Los que hay, por el nombre con el que están en el disco. */
+    private fun borradores(): Map<String, BorradorGuardado> = huecos.mapNotNull { en ->
+        casa.almacen.lee(en)?.let { runCatching { json.decodeFromString(BorradorGuardado.serializer(), it.decodeToString()) }.getOrNull() }?.let { en to it }
+    }.toMap()
+
+    private fun quitaViejos() = borradores().forEach { (en, b) -> if (casa.reloj.millis() - b.de > DURA_BORRADOR) quitaBorrador(en) }
+
+    private fun quitaElDe(para: String) = borradores().forEach { (en, b) -> if (deAhora(b.para) == deAhora(para)) quitaBorrador(en) }
+
+    private fun quitaBorrador(en: String) {
+        val b = borradores()[en] ?: return
+        siSePuede { (listOf(en) + b.ficheros.map { it.en }).forEach { casa.almacen.guarda(it, ByteArray(0)) } }
+    }
+
+    /** [hasta]: la fecha final, así que repetirlo da lo mismo. [visto]: la que se veía al ponerla; si al salir hay otra, decide la persona. */
+    suspend fun renueva(id: String, hasta: LocalDate, visto: LocalDate?) {
         escribe(RENUEVA, id, Papel.CAMBIA, junta = "") {
             put("id", id)
             put("expires", hasta.toString())
+            put("_visto", visto?.toString().orEmpty())
         }
     }
+
+    /** `doc.renew` no lleva `if_rev`: se mira justo antes, que sin red puede haber pasado una semana. */
+    override suspend fun manda(e: Escritura, alSalir: () -> Unit): JsonObject {
+        val visto = e.texto("_visto")
+        if (e.op.endsWith("/$RENUEVA") && visto != null) {
+            val hay = pide("doc.get", SobrePapeles.serializer(), deUna = true) { put("id", e.cosa) }.doc.caduca
+            // La que se quiere poner: ya llegó, y se perdió la respuesta.
+            if (hay?.toString().orEmpty() !in listOf(visto, e.texto("expires"))) throw Averia(
+                Fallo.Rechazado("Se ha cambiado en otro sitio mientras tanto."), codigo = "conflict", definitiva = true,
+                actual = buildJsonObject { put("expires", hay?.toString().orEmpty()) },
+            )
+        }
+        return super.manda(e, alSalir)
+    }
+
+    /** Lo que hay ahora en un documento que se ha cambiado en otro sitio, y lo que se quería poner. null: no va de eso. */
+    fun choqueDe(r: Rechazada): Pair<LocalDate?, LocalDate>? =
+        if (r.op != RENUEVA || r.codigo != "conflict") null
+        else r.actual?.texto("expires").orEmpty().ifEmpty { null }?.let(LocalDate::parse) to LocalDate.parse(r.cuerpo.texto("expires"))
+
+    /** Gana la de aquí. Si vuelve a cambiar antes de que salga, se pregunta otra vez. */
+    suspend fun laMia(r: Rechazada) = reintenta(r.clave) { put("_visto", r.actual?.texto("expires").orEmpty()) }
 
     /** Lo que se quiso añadir y el servidor no ha querido, para corregirlo con [corrige]. */
     fun nuevoDe(r: Rechazada): PapelesNuevo? = if (r.op != ALTA) null else with(r.cuerpo) {
@@ -229,7 +273,7 @@ class Papeles internal constructor(casa: Homeserver) : AppConCola(casa, "papeles
                     }
                     casa.cola.cambia(casa.cola.pendientes + nuevas)
                     // Aquí mismo: si la app muere luego, no vuelve a salir como si estuviera por guardar.
-                    if (leeBorrador()?.para in (if (alta != null) listOf("") else listOf(doc, cosa))) quitaBorrador()
+                    quitaElDe(if (alta != null) "" else cosa)
                     pinta()
                     true
                 }
@@ -322,14 +366,17 @@ private val porCaducidad = compareBy<PapelesDoc, LocalDate?>(nullsLast()) { it.c
 /** Los que están en [estado], primero lo que caduca antes. */
 fun PapelesLista.en(estado: PapelesEstado, hoy: LocalDate): List<PapelesDoc> = docs.filter { it.estado(hoy, pronto) == estado }.sortedWith(porCaducidad)
 
+/** Lo que pide hacer algo: lo que caduca pronto, por fecha, y luego lo caducado, empezando por lo último. */
+fun PapelesLista.pendientes(hoy: LocalDate): List<PapelesDoc> = en(PapelesEstado.PRONTO, hoy) + en(PapelesEstado.CADUCADO, hoy).reversed()
+
 /** El de una clave. De un tipo que no se conoce, «Otro». */
 fun PapelesLista.tipo(clave: String): PapelesTipo = tipos.find { it.clave == clave } ?: tipos.find { it.clave == "otro" } ?: PapelesTipo("otro", "Otro")
 
-/** Los que tienen todas las palabras de [busca], por tipo; dentro, primero lo que caduca antes. */
-fun PapelesLista.porTipo(busca: String = ""): List<Pair<PapelesTipo, List<PapelesDoc>>> {
+/** Los que tienen todas las palabras de [busca], primero lo que caduca antes; lo que no caduca, al final. */
+fun PapelesLista.porFecha(busca: String = ""): List<PapelesDoc> {
     val palabras = llano(busca).split(' ').filter { it.isNotEmpty() }
     return docs.filter { d -> llano(listOfNotNull(d.titulo, d.titular, d.emisor, tipo(d.tipo).nombre).joinToString(" ")).let { en -> palabras.all { it in en } } }
-        .sortedWith(porCaducidad).groupBy { tipo(it.tipo) }.toList().sortedBy { (t, _) -> tipos.indexOf(t) }
+        .sortedWith(porCaducidad)
 }
 
 /** Sin tildes ni mayúsculas. */

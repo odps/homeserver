@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import mockwebserver3.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,6 +24,8 @@ import org.junit.Test
 private const val CALDERA = "019b5a60-0000-7000-8000-000000000001"
 private const val REGAR = "019b5a60-0000-7000-8000-000000000003"
 private val HOY = LocalDate.parse("2026-11-09")
+
+private const val CHOCA = """{"error":{"code":"conflict","message":"Ya hay otra lectura de ese día.","details":{"current":"""
 
 /** Las tareas y los contadores de verdad, en pequeño: la misma clave no se hace dos veces. */
 private class Portero(private val s: Servidor) {
@@ -48,7 +51,7 @@ private class Portero(private val s: Servidor) {
             antes.first == cuerpo -> antes.second
             else -> return mal(422, "idempotency_key_reused").also { choques++ }
         }
-        return if (sePierde(p)) MockResponse.Builder().code(502).body("<h1>502</h1>").build() else bien(r)
+        return if (sePierde(p)) MockResponse.Builder().code(502).body("<h1>502</h1>").build() else if (r.startsWith(CHOCA)) MockResponse.Builder().code(409).addHeader("Content-Type", "application/json").body(r).build() else bien(r)
     }
 
     private fun haz(p: Pedido): String {
@@ -62,10 +65,14 @@ private class Portero(private val s: Servidor) {
             return """{"task":${json.encodeToString(CasaTarea.serializer(), queda)}}"""
         }
         val cual = p.texto("meter")!!
+        val valor = p.texto("value")!!.toDouble()
+        val hayYa = lecturas[cual to dia]
+        val vistas = (p.cuerpo["seen"] as? JsonArray)?.map { "$it".toDouble() }
+        if (vistas != null && hayYa != null && hayYa != valor && hayYa !in vistas) return CHOCA + """{"day":"$dia","value":$hayYa}}}}"""
         lecturas[cual to dia] = p.texto("value")!!.toDouble()
         val suyas = lecturas.filterKeys { it.first == cual }.entries.sortedBy { it.key.second }
         val antes = hay.contadores.first { it.id == cual }
-        val c = antes.copy(ultima = suyas.last().let { CasaLectura(it.key.second, it.value) }, gasto = null)
+        val c = antes.copy(ultima = suyas.last().let { CasaLectura(it.key.second, it.value) }, gasto = null, lecturas = suyas.map { CasaLectura(it.key.second, it.value) }.takeIf { antes.lecturas != null })
         hay = hay.copy(contadores = hay.contadores.map { if (it.id == cual) c else it })
         return """{"meter":${json.encodeToString(CasaContador.serializer(), c)}}"""
     }
@@ -134,9 +141,12 @@ class CasaTest {
         assertEquals(listOf(false, false, false, true), t.map { it.alDia(HOY) })
         assertTrue(t[2].alDia(HOY.minusDays(2)))
         val luz = lee("today.get").contadores[0]
-        assertTrue(luz.baja(HOY, 12.0))
-        assertFalse(luz.baja(HOY.minusDays(1), 12.0)) // una de antes marca menos, claro
-        assertFalse(lee("today.get-vacio").contadores[0].baja(HOY, 0.0))
+        assertEquals(12555.6, luz.deEseDia(HOY)!!.valor, 0.0)
+        assertNull(luz.deEseDia(HOY.minusDays(1)))
+        assertEquals(12345.6, luz.noCuadra(HOY, 12.0)!!.valor, 0.0) // con la de antes, que la de hoy es la que se cambia
+        assertEquals(12555.6, luz.noCuadra(HOY.minusDays(1), 99999.0)!!.valor, 0.0) // más que la siguiente
+        assertNull(luz.noCuadra(HOY.minusDays(1), 12400.0))
+        assertNull(lee("today.get-vacio").contadores[0].noCuadra(HOY, 0.0))
     }
 
     @Test fun `las respuestas de verdad quedan puestas`() = runBlocking {
@@ -145,7 +155,7 @@ class CasaTest {
         assertEquals(LocalDate.parse("2027-11-08"), c.yaHecha(CALDERA, HOY.minusDays(1))!!.toca)
         assertEquals("""{"id":"$CALDERA","day":"2026-11-08"}""", s.de("casa/task.done").single().cuerpo.toString())
         c.apunta("electricity", HOY, 12555.6)
-        assertEquals("""{"meter":"electricity","day":"2026-11-09","value":12555.6}""", s.de("casa/reading.set").single().cuerpo.toString())
+        assertEquals("""{"meter":"electricity","day":"2026-11-09","value":12555.6,"seen":[]}""", s.de("casa/reading.set").single().cuerpo.toString())
         assertTrue(c.porMandar.value.isEmpty() && c.rechazadas.value.isEmpty())
         // Sin volver a pedir, lo contestado ya está en lo guardado.
         s.responde["casa/today.get"] = { mal(503, "unavailable") }
@@ -184,6 +194,42 @@ class CasaTest {
         assertTrue(d.porMandar.value.isEmpty())
         assertEquals(p.hay, d.ve)
         assertEquals(p.hay, abierta().ve)
+    }
+
+    @Test fun `una lectura que ya habia no se pisa sin decirlo`() = runBlocking {
+        val p = Portero(s)
+        val c = bajada()
+        p.lecturas["water" to HOY] = 300.0 // desde la web, y aquí no se sabe
+        c.apunta("water", HOY, 321.5)
+        assertEquals(300.0, p.lecturas["water" to HOY]!!, 0.0)
+        val r = abierta().rechazadas.value.single()
+        assertEquals(CasaLectura(HOY, 300.0) to CasaLectura(HOY, 321.5), c.laQueHay(r) to c.lectura(r))
+        p.lecturas["water" to HOY] = 301.0 // y mientras se pregunta, otra vez
+        c.sustituye(r)
+        assertEquals(301.0, c.laQueHay(c.rechazadas.value.single())!!.valor, 0.0)
+        c.sustituye(c.rechazadas.value.single())
+        assertTrue(c.rechazadas.value.isEmpty())
+        assertEquals(321.5, p.lecturas["water" to HOY]!!, 0.0)
+        // La que se ve se pierde solo si se dice, y las de uno mismo no chocan aunque se pierda la respuesta.
+        p.sePierde = { true }
+        c.apunta("water", HOY, 322.0, vista = 321.5)
+        c.apunta("water", HOY, 323.0)
+        p.sePierde = { false }
+        val d = abierta()
+        assertEquals(323.0, d.contador("water").deEseDia(HOY)!!.valor, 0.0)
+        assertTrue(d.casa.vaciaCola())
+        assertTrue(d.rechazadas.value.isEmpty())
+        assertEquals(323.0, p.lecturas["water" to HOY]!!, 0.0)
+    }
+
+    @Test fun `a un servidor anterior no se le dice lo que se ha visto`() = runBlocking {
+        val p = Portero(s)
+        p.hay = p.hay.copy(contadores = p.hay.contadores.map { it.copy(lecturas = null) })
+        val c = bajada()
+        assertEquals(12555.6, c.contador("electricity").deEseDia(HOY)!!.valor, 0.0)
+        c.apunta("electricity", HOY, 12556.0, vista = 12555.6)
+        assertEquals("""{"meter":"electricity","day":"2026-11-09","value":12556.0}""", s.de("casa/reading.set").single().cuerpo.toString())
+        assertNull(c.contador("electricity").lecturas)
     }
 
     @Test fun `con la respuesta perdida se repite con la misma clave`() = runBlocking {

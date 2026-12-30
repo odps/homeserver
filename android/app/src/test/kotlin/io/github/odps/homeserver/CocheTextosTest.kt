@@ -11,6 +11,7 @@ import io.github.odps.homeserver.nucleo.CocheVehiculo
 import io.github.odps.homeserver.ui.cocheCuando
 import io.github.odps.homeserver.ui.cocheDeCuando
 import io.github.odps.homeserver.ui.cocheDeDonde
+import io.github.odps.homeserver.ui.cocheEnCorto
 import io.github.odps.homeserver.ui.cocheEuros
 import io.github.odps.homeserver.ui.cocheHaSalido
 import io.github.odps.homeserver.ui.cocheHechaDicho
@@ -36,8 +37,13 @@ class CocheTextosTest {
         assertEquals(listOf("Venció el 20 oct, hace 17 días", "A los 45.600 km, faltan ≈ 1.600"), de(-17, 45_600))
         assertEquals(listOf("Tocaba a los 43.000 km"), de(null, 43_000))
         assertEquals(listOf("Sin fecha"), de(null))
+        fun corto(dias: Long?, km: Int? = null) = cocheEnCorto(CocheTarea("a", nombre = "ITV", dia = dias?.let(hoy::plusDays), km = km), 44_000, hoy)
+        assertEquals(
+            listOf("Venció hace 5 días", "Venció ayer", "Vence hoy", "Vence mañana", "En 9 días", "Faltan ≈ 1.600 km", "Tocaba a los 43.000 km", "Sin fecha"),
+            listOf(corto(-5), corto(-1), corto(0), corto(1), corto(9), corto(null, 45_600), corto(null, 43_000), corto(null)),
+        )
         val hecha = CocheTarea("a", nombre = "ITV", dia = hoy.plusYears(1), hecha = CocheHecho(hoy.minusDays(1)))
-        assertEquals(listOf("Hecho el 5 nov · sin enviar", "La próxima, el 6 nov 2027"), cocheCuando(hecha, 0, hoy))
+        assertEquals(listOf("Hecho el 5 nov · por mandar", "La próxima, el 6 nov 2027"), cocheCuando(hecha, 0, hoy))
     }
 
     @Test

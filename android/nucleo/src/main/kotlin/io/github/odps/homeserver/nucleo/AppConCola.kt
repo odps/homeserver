@@ -68,6 +68,8 @@ private const val RELOJ_ATRASADO = 60_000L
 
 // El servidor olvida las claves a los 30 días, y repetir con una olvidada lo haría otra vez.
 internal const val CADUCA = 25 * 24 * 3600_000L
+/** En [No.codigo], sin motivo: este servidor aún no la conoce, y espera a que se actualice. */
+internal const val SIN_SABER = "servidor_anterior"
 private val PLAZO_SUBIDA = Duration.ofMinutes(3)
 internal const val EN_DUDA = "No sabemos si esto llegó a tu servidor. Mira si ya está; si no, mándalo otra vez."
 
@@ -100,7 +102,7 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
     private val esperan = MutableStateFlow(0)
     private val malas = MutableStateFlow(emptyList<Rechazada>())
 
-    /** Las cosas con algo «sin enviar», por su id. */
+    /** Las cosas con algo «por mandar», por su id. */
     val porMandar: StateFlow<Set<String>> = conPendientes.asStateFlow()
 
     /** Cuántas son, sin las que aún se pueden deshacer: esas no esperan a nadie. */
@@ -146,6 +148,9 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
     /** El id que ha dado el servidor a lo que se ha creado: de serie, el del primer objeto que contesta. */
     internal open fun idDe(e: Escritura, respuesta: JsonObject): String? =
         respuesta.values.firstNotNullOfOrNull { (it as? JsonObject)?.texto("id") }
+
+    /** Es de después que [sonda], y su 404 es que el servidor no la conoce, o no se ha podido saber. Espera ella, y lo demás de la app sale. */
+    internal open suspend fun esNueva(e: Escritura): Boolean = false
 
     /** Contesta que bien, pero no lo ha hecho porque ya no estaba: por qué, y se queda a la vista. De serie, siempre lo ha hecho. */
     internal open fun noHecha(e: Escritura, respuesta: JsonObject): String? = null
@@ -235,9 +240,12 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
     }
 
     /** El id con el que está ahora algo que se creó con uno provisional. */
-    suspend fun idDeAhora(id: String): String = casa.enLocal {
+    suspend fun idDeAhora(id: String): String = casa.enLocal { deAhora(id) }
+
+    /** Lo mismo, ya dentro de `enLocal`. */
+    protected fun deAhora(id: String): String {
         leeAlias()
-        alias[id] ?: id
+        return alias[id] ?: id
     }
 
     /** Hace algo con la cola y rehace lo que se ve. false: no hay cuenta. */
@@ -371,7 +379,7 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
         familias.forEach { it.vacia() }
     }
 
-    internal fun olvida(porPedir: Boolean) {
+    internal open fun olvida(porPedir: Boolean) {
         alias = emptyMap()
         aliasLeidos = true
         atrasada = false
@@ -414,7 +422,8 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
         return e
     }
 
-    internal suspend fun manda(e: Escritura, alSalir: () -> Unit): JsonObject {
+    /** Un 200 es que está hecho. Una app puede mirar antes si aún se puede, y decir que no con una [Averia] definitiva. */
+    internal open suspend fun manda(e: Escritura, alSalir: () -> Unit): JsonObject {
         val r = casa.sesion.manda(e.op, QueAvisa(cuerpoDe(e), alSalir), e.id, PLAZO_SUBIDA.takeIf { e.adjunto != null })
         val o = try {
             entiende(JsonObject.serializer(), r).also { if (e.papel == Papel.CREA && idDe(e, it) == null) throw Averia(Fallo.ServidorCaido, codigo = "respuesta_ilegible") }
@@ -467,6 +476,12 @@ abstract class AppConCola internal constructor(internal val casa: Homeserver, in
         if (cola.pendientes.none { it.id == e.id }) return
         val libre = cola.pendientes.map { if (it.id == e.id) it.copy(salio = false, desde = null) else it }
         pon(if (e.papel == Papel.CREA) libre.pliega(e.cosa!!) else libre)
+    }
+
+    /** Un servidor anterior a ella: no la ha hecho, así que se puede quitar o cambiar mientras tanto. */
+    internal fun noLaSabe(e: Escritura) {
+        if (!e.salio) noSalio(e)
+        pon(cola.pendientes.map { if (it.id == e.id) it.copy(no = No(SIN_SABER)) else it })
     }
 
     /** Un 500. Al quinto se queda a la vista, y con su clave: alguno ha podido hacerse. */

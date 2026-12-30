@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cómo se ve al elegirlo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <ImageView
+        android:id="@+id/portada"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="14dp"
+        android:adjustViewBounds="true"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:maxWidth="100dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/widget_libro" />
+
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/rotulo"
+            style="@style/WidgetMenor"
+            android:text="@string/leyendo"
+            android:textColor="@color/libros"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/texto"
+            style="@style/WidgetTexto.Serif"
+            android:textSize="17sp"
+            android:maxLines="2"
+            android:text="@string/leyendo_ejemplo" />
+
+        <TextView
+            android:id="@+id/lado"
+            style="@style/WidgetMenor"
+            android:text="@string/leyendo_ejemplo_como" />
+
+        <ProgressBar
+            android:id="@+id/avance"
+            style="@style/WidgetAvance"
+            android:progress="42"
+            android:progressTint="@color/libros" />
+    </LinearLayout>
+</LinearLayout>

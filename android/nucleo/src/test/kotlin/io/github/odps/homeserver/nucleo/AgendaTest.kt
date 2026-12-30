@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -37,7 +39,7 @@ private class Secretaria(private val s: Servidor) {
     @Volatile var falla: (Pedido) -> Tropiezo? = { null }
 
     init {
-        listOf("today.get", "month.get", "event.create", "task.create", "task.update", "task.move", "task.done", "task.delete").forEach { op ->
+        listOf("today.get", "month.get", "event.create", "event.update", "event.delete", "task.create", "task.update", "task.move", "task.done", "task.delete").forEach { op ->
             s.responde["agenda/$op"] = { p -> if (p.token !in s.valen) null else contesta(p) }
         }
     }
@@ -45,6 +47,10 @@ private class Secretaria(private val s: Servidor) {
     val pendientes get() = synchronized(this) { tareas.filter { !it.hecha } }
     fun pon(titulo: String, dia: String? = null, hora: String? = null, notas: String? = null) = synchronized(this) {
         AgendaTarea("id-${++rev}", rev, titulo, dia, hora, notas = notas, ruta = "/agenda/evento/$rev").also { tareas += it }
+    }
+
+    fun evento(titulo: String, dia: String, de: String? = null, a: String? = null, ultimo: String? = null, notas: String? = null, cortadas: Boolean = false) = synchronized(this) {
+        AgendaSuceso("ev-${++rev}", rev, titulo = titulo, dia = dia, ultimo = ultimo, empieza = de, acaba = a, notas = notas, cortadas = cortadas, ruta = "/agenda/evento/$rev").also { eventos += it }
     }
 
     private fun dias(desde: LocalDate, cuantos: Long) = (0 until cuantos).map { desde.plusDays(it).toString() }
@@ -58,13 +64,14 @@ private class Secretaria(private val s: Servidor) {
             val m = YearMonth.parse(p.texto("month"))
             return bien(json.encodeToString(AgendaMes.serializer(), AgendaMes("$m", dias(m.atDay(1), m.lengthOfMonth().toLong()))))
         }
+        if (p.clave == null) return mal(400, "invalid_input", "Falta la clave.")
         check("nuevo-" !in p.cuerpo.toString()) { "un id provisional ha llegado al servidor" }
         val tunel = MockResponse.Builder().code(502).addHeader("Content-Type", "text/html").body("<h1>502</h1>").build()
         val que = falla(p)
         if (que == Tropiezo.NO_LLEGA) return tunel
         if (que == Tropiezo.QUINIENTOS) return mal(500, "internal")
         val cuerpo = p.op + p.cuerpo
-        val r = claves[p.clave!!]?.let { (antes, r) -> if (antes == cuerpo) bien(r) else mal(422, "idempotency_key_reused").also { choques++ } }
+        val r = claves[p.clave]?.let { (antes, r) -> if (antes == cuerpo) bien(r) else mal(422, "idempotency_key_reused").also { choques++ } }
             ?: haz(p).let { (r, bien) -> if (bien == null) r!! else bien(bien).also { claves[p.clave] = cuerpo to bien } }
         if (que == Tropiezo.SE_PIERDE) tunel else r
     }
@@ -76,15 +83,7 @@ private class Secretaria(private val s: Servidor) {
     private fun haz(p: Pedido): Pair<MockResponse?, String?> {
         val titulo = p.texto("title")
         if (titulo != null && (titulo.isBlank() || titulo.startsWith("mala"))) return noVale("title", "Falta el título.") to null
-        if (p.op == "agenda/event.create") {
-            val (d, de, a) = Triple(p.texto("day")!!, p.texto("start"), p.texto("end"))
-            val fin = a ?: de?.let { LocalTime.parse(it).plusHours(1).toString() }
-            val otroDia = fin != null && fin <= de!! && fin != "00:00"
-            val e = AgendaSuceso("ev-${++rev}", titulo = titulo!!, dia = d, ultimo = if (otroDia) LocalDate.parse(d).plusDays(1).toString() else null,
-                empieza = de, acaba = fin, lugar = p.texto("place"), ruta = "/agenda/evento/$rev")
-            eventos += e
-            return null to """{"event":${json.encodeToString(AgendaSuceso.serializer(), e)}}"""
-        }
+        if (p.op.startsWith("agenda/event.")) return evento(p)
         if (p.op == "agenda/task.create") return null to a(pon(titulo!!, p.texto("day"), p.texto("time"), p.texto("notes")?.ifEmpty { null }))
         val i = tareas.indexOfFirst { it.id == p.texto("id") }
         val t = tareas.getOrNull(i)
@@ -106,6 +105,36 @@ private class Secretaria(private val s: Servidor) {
         }
         if (n != t) tareas[i] = n.copy(rev = ++rev)
         return null to a(tareas[i])
+    }
+
+    private fun choca(que: String) = MockResponse.Builder().code(409).addHeader("Content-Type", "application/json")
+        .body("""{"error":{"code":"conflict","message":"Ha cambiado.","details":{"current":$que}}}""").build()
+
+    private fun evento(p: Pedido): Pair<MockResponse?, String?> {
+        fun a(e: AgendaSuceso) = """{"event":${json.encodeToString(AgendaSuceso.serializer(), e)}}"""
+        check(p.cuerpo.keys.none { it.startsWith("_") })
+        val nuevo = p.op == "agenda/event.create"
+        val i = eventos.indexOfFirst { it.id == p.texto("id") }
+        val e = eventos.getOrNull(i)
+        if (!nuevo) {
+            if (e == null) return if (p.op == "agenda/event.delete") null to "{}" else mal(404, "not_found", "No existe.") to null
+            if (e.id in series) return noVale("id", "Este evento se repite: se cambia en la web.") to null
+            val visto = p.texto("if_rev")?.toLong()
+            if (visto != null && visto != e.rev) return choca(json.encodeToString(AgendaSuceso.serializer(), e)) to null
+            if (p.op == "agenda/event.delete") {
+                eventos.removeAt(i)
+                return null to "{}"
+            }
+        }
+        val (d, de, a) = Triple(p.texto("day")!!, p.texto("start"), p.texto("end"))
+        val fin = a ?: de?.takeIf { nuevo }?.let { LocalTime.parse(it).plusHours(1).toString() }
+        val otroDia = de != null && fin != null && fin <= de && fin != "00:00"
+        val n = (e ?: AgendaSuceso("ev-${rev + 1}", titulo = "", dia = "", ruta = "/agenda/evento/${rev + 1}")).copy(
+            titulo = p.texto("title")!!, dia = d, ultimo = p.texto("last_day") ?: if (otroDia) LocalDate.parse(d).plusDays(1).toString() else null,
+            empieza = de, acaba = fin, lugar = p.texto("place"), notas = if ("notes" in p.cuerpo) p.texto("notes")!!.ifEmpty { null } else e?.notas,
+        )
+        if (nuevo) eventos += n.copy(rev = ++rev) else if (n != e) eventos[i] = n.copy(rev = ++rev)
+        return null to a(if (nuevo) eventos.last() else eventos[i])
     }
 }
 
@@ -221,7 +250,7 @@ class AgendaTest {
             m.sinRed = true
             c.creaEvento(AgendaEscrito("x", lunes, de?.let(LocalTime::parse), acaba = a?.let(LocalTime::parse)))
             fun ve() = listOf(c.hoy.estado.value.valor!!.dias, c.meses["2026-11"].estado.value.valor!!.dias)
-                .map { l -> l.flatMap { x -> x.sucesos.filter { it.titulo == "x" }.map { x.dia to it.copy(id = "", ruta = "") } } }
+                .map { l -> l.flatMap { x -> x.sucesos.filter { it.titulo == "x" }.map { x.dia to it.copy(id = "", rev = 0, ruta = "") } } }
             val antes = ve()
             assertEquals(antes[0], antes[1])
             m.sinRed = false
@@ -235,8 +264,265 @@ class AgendaTest {
         c.creaEvento(AgendaEscrito("y", LocalDate.parse("2027-02-03"), diez))
         assertFalse(c.meses["2027-02"].refresca())
         val e = c.meses["2027-02"].estado.value.valor!!.dias.single().sucesos.single()
-        assertTrue(c.retiraEvento(e.id))
+        c.quitaEvento(e)
         assertEquals(0, c.casa.pendientes.value)
+    }
+
+    private fun Agenda.evento(titulo: String) = hoy.estado.value.valor!!.dias.firstNotNullOf { d -> d.sucesos.find { it.titulo == titulo } }
+    private fun Agenda.eventos() = hoy.estado.value.valor!!.dias.flatMap { d -> d.sucesos.map { d.dia to it.titulo } }
+
+    @Test fun `un evento se cambia sin red, y luego sale`() = runBlocking {
+        n.evento("cena", "2026-11-10", "22:00", "01:00", "2026-11-11", notas = "nota")
+        n.evento("viaje", "2026-11-12", ultimo = "2026-11-14", notas = "larga…", cortadas = true)
+        n.evento("curso", "2026-11-16", "09:00", "14:00", "2026-11-18")
+        val c = alDia()
+        assertTrue(c.meses["2026-11"].refresca())
+        val curso = c.evento("curso")
+        assertEquals(listOf(null, "2026-11-14", "2026-11-18"), listOf("cena", "viaje", "curso").map { c.evento(it).escrito().ultimo?.toString() })
+        m.sinRed = true
+        c.cambiaEvento(c.evento("cena"), c.evento("cena").escrito().copy(titulo = "cena2", dia = lunes.plusDays(5)))
+        c.cambiaEvento(c.evento("cena2"), c.evento("cena2").escrito().copy(hora = diez, acaba = LocalTime.NOON, lugar = " Casa ")) // las dos, una
+        c.cambiaEvento(c.evento("viaje"), c.evento("viaje").escrito().copy(ultimo = null))
+        c.cambiaEvento(curso, curso.escrito().copy(notas = "traer portátil"))
+        c.quitaEvento(c.evento("curso"))
+        val d = otra()
+        assertEquals(listOf("2026-11-12" to "viaje", "2026-11-14" to "cena2"), d.eventos())
+        assertFalse(d.hoy.refresca())
+        val sinRed = d.evento("cena2") to d.evento("viaje")
+        m.sinRed = false
+        assertTrue(d.casa.vaciaCola())
+        assertEquals(listOf("event.update", "event.update", "event.update", "event.delete"), ops())
+        assertEquals(listOf(null, null), s.pedidos.filter { it.op == "agenda/event.update" }.take(2).map { it.texto("notes") }) // no han cambiado
+        assertEquals(0, n.choques)
+        assertTrue(d.rechazadas.value.isEmpty())
+        assertEquals(sinRed, (d.evento("cena2").copy(rev = sinRed.first.rev)) to d.evento("viaje").copy(rev = sinRed.second.rev))
+        assertEquals(n.eventos.toSet(), setOf(d.evento("cena2"), d.evento("viaje")))
+        assertEquals("nota" to "Casa", d.evento("cena2").let { it.notas to it.lugar })
+        // También en el mes, y al volver a pedirlo todo es lo mismo.
+        assertEquals(d.eventos(), d.meses["2026-11"].also { it.loGuardado() }.estado.value.valor!!.dias.flatMap { x -> x.sucesos.map { x.dia to it.titulo } })
+        val antes = d.eventos()
+        assertTrue(d.hoy.refresca())
+        assertEquals(antes, d.eventos())
+    }
+
+    @Test fun `lo que se cambia de un evento que no ha salido va dentro de el, y nada que un servidor anterior no entienda`() = runBlocking {
+        val c = alDia()
+        m.sinRed = true
+        c.creaEvento(AgendaEscrito("a", lunes, diez))
+        c.cambiaEvento(c.evento("a"), c.evento("a").escrito().copy(titulo = "b", hora = LocalTime.of(23, 30), acaba = null))
+        c.creaEvento(AgendaEscrito("c", lunes))
+        c.quitaEvento(c.evento("c"))
+        assertEquals("00:30", c.evento("b").acaba)
+        m.sinRed = false
+        assertTrue(c.casa.vaciaCola())
+        assertEquals(setOf("title", "day", "start", "end"), s.pedidos.single { it.op == "agenda/event.create" }.cuerpo.keys)
+        assertEquals(listOf("event.create"), ops())
+        assertEquals(n.eventos.single(), c.evento("b"))
+    }
+
+    @Test fun `un evento, con la respuesta perdida`() = runBlocking {
+        n.evento("a", "2026-11-10", "10:00", "11:00")
+        n.evento("b", "2026-11-10")
+        val c = alDia()
+        n.falla = { Tropiezo.SE_PIERDE }
+        c.cambiaEvento(c.evento("a"), c.evento("a").escrito().copy(titulo = "a2"))
+        c.quitaEvento(c.evento("b"))
+        val d = otra()
+        d.cambiaEvento(d.evento("a2"), d.evento("a2").escrito().copy(titulo = "a3")) // detrás de la que no se sabe
+        n.falla = { null }
+        assertTrue(d.hoy.refresca())
+        assertEquals(listOf("a3"), n.eventos.map { it.titulo })
+        assertEquals(n.eventos, listOf(d.evento("a3")))
+        assertTrue(d.rechazadas.value.isEmpty())
+        assertEquals(0, n.choques)
+    }
+
+    @Test fun `borrar un evento se deshace`() = runBlocking {
+        n.evento("a", "2026-11-10", notas = "nota", ultimo = "2026-11-11")
+        val c = alDia()
+        c.margen = Duration.ofSeconds(50)
+        val a = c.evento("a")
+        withContext(Dispatchers.IO) {
+            val j = launch { c.quitaEvento(a) }
+            withTimeout(20_000) { c.hoy.estado.first { c.eventos().isEmpty() } }
+            c.devuelveEvento(a)
+            j.cancelAndJoin()
+        }
+        assertTrue(ops().isEmpty())
+        assertEquals(a, c.evento("a"))
+        // Si ya ha salido, es otro igual.
+        c.margen = Duration.ZERO
+        c.quitaEvento(a)
+        assertTrue(n.eventos.isEmpty())
+        c.devuelveEvento(a)
+        assertEquals(a, n.eventos.single().copy(id = a.id, rev = a.rev, ruta = a.ruta))
+    }
+
+    @Test fun `si un evento ha cambiado o se ha borrado en otro sitio, decide la persona`() = runBlocking {
+        n.evento("a", "2026-11-10", "10:00", "11:00", notas = "una\ndos")
+        val c = alDia()
+        val a = c.evento("a")
+        n.eventos[0] = a.copy(empieza = "12:00", acaba = "13:00", rev = 50)
+        c.cambiaEvento(a, a.escrito().copy(titulo = "mio"))
+        val no = c.cuenta(c.rechazadas.value.single())
+        assertEquals(Triple(AgendaNo.Clase.CHOCA, "mio", "12:00"), Triple(no.clase, no.titulo, no.otro!!.empieza))
+        assertEquals("a", c.evento("a").titulo)
+        c.laMia(no)
+        assertEquals(listOf("mio" to "10:00"), n.eventos.map { it.titulo to it.empieza })
+        // Borrar tampoco se lleva lo que otro acaba de cambiar.
+        val mio = c.evento("mio")
+        n.eventos[0] = mio.copy(rev = 60)
+        c.quitaEvento(mio)
+        c.cuenta(c.rechazadas.value.single()).let { assertEquals(AgendaNo.Clase.CHOCA to "mio", it.clase to it.titulo); c.laMia(it) }
+        assertTrue(n.eventos.isEmpty() && c.eventos().isEmpty())
+        // Borrado allí: aquí sigue entero para crearlo otra vez, también con la app cerrada.
+        n.eventos += a.copy(rev = 70)
+        assertTrue(c.hoy.refresca())
+        m.sinRed = true
+        c.cambiaEvento(c.evento("a"), a.escrito().copy(titulo = "a2"))
+        n.eventos.clear()
+        m.sinRed = false
+        val d = otra()
+        assertTrue(d.hoy.refresca())
+        val ido = d.cuenta(d.rechazadas.value.single())
+        assertEquals(AgendaNo.Clase.BORRADA to a.escrito().copy(titulo = "a2"), ido.clase to ido.escrito)
+        d.recrea(ido, ido.escrito)
+        assertEquals(listOf("a2" to "una\ndos"), n.eventos.map { it.titulo to it.notas })
+        assertTrue(d.rechazadas.value.isEmpty() && n.tareas.isEmpty())
+        // Y el que ahora se repite, a la web.
+        n.series += n.eventos.single().id
+        d.quitaEvento(d.evento("a2"))
+        assertEquals(AgendaNo.Clase.A_LA_WEB, d.cuenta(d.rechazadas.value.single()).clase)
+    }
+
+    @Test fun `un vencimiento se cambia en Papeles`() {
+        fun evento(mas: String) = entiende(AgendaSuceso.serializer(), """{"id":"1","title":"Caduca: DNI","day":"2026-11-10"$mas}""")
+        // Con un servidor anterior trae rev, y se sabe por las notas.
+        val viejo = evento(""","rev":3,"notes":"Vencimiento de Papeles. Los datos y los avisos se cambian allí."""")
+        assertTrue(viejo.esDePapeles && !viejo.cambiable)
+        val nuevo = evento(""","source":"papeles"""")
+        assertTrue(nuevo.esDePapeles && !nuevo.cambiable)
+        assertTrue(agendaSuceso(nuevo.enTexto()).esDePapeles) // la ficha se guarda entera
+        val otro = evento(""","rev":3,"notes":"Mirar el Vencimiento de Papeles."""")
+        assertTrue(!otro.esDePapeles && otro.cambiable)
+    }
+
+    /** El servidor de antes: no sabe cambiar ni borrar eventos, y no da su rev. Lo que devuelve lo actualiza. */
+    private fun anterior(): () -> Unit {
+        val sabe = listOf("today.get", "event.update", "event.delete").associate { "agenda/$it" to s.responde.getValue("agenda/$it") }
+        listOf("event.update", "event.delete").forEach { s.responde["agenda/$it"] = { mal(404, "not_found", "No existe.") } }
+        s.responde["agenda/today.get"] = { p ->
+            val eventos = n.eventos.toList()
+            n.eventos.replaceAll { it.copy(rev = 0) }
+            sabe.getValue("agenda/today.get")(p).also { n.eventos.clear(); n.eventos += eventos }
+        }
+        return { s.responde.putAll(sabe) }
+    }
+
+    @Test fun `con un servidor que no sabe cambiar ni borrar eventos, espera, y sale solo al actualizarlo`() = runBlocking {
+        n.evento("a", "2026-11-10", "10:00", "11:00", notas = "nota")
+        n.evento("b", "2026-11-10")
+        n.pon("t")
+        var c = alDia()
+        m.sinRed = true
+        c.cambiaEvento(c.evento("a"), c.evento("a").escrito().copy(titulo = "a2"))
+        c.quitaEvento(c.evento("b"))
+        val actualiza = anterior()
+        m.sinRed = false
+        c = otra()
+        assertTrue(c.hoy.refresca())
+        assertFalse(c.casa.vaciaCola())
+        assertTrue(c.rechazadas.value.isEmpty())
+        assertEquals(setOf("ev-1", "ev-2"), c.porMandar.value)
+        assertEquals(listOf("a2"), c.eventos().map { it.second })
+        // Lo demás de la agenda sigue saliendo.
+        c.hecha(c.una("t"))
+        assertTrue(n.tareas.single().hecha)
+        actualiza()
+        c = otra()
+        assertTrue(c.hoy.refresca())
+        assertTrue(c.casa.vaciaCola())
+        assertEquals(listOf("a2" to "nota"), n.eventos.map { it.titulo to it.notas })
+        assertEquals(n.eventos.single(), c.evento("a2"))
+        assertTrue(c.rechazadas.value.isEmpty() && c.porMandar.value.isEmpty())
+        // Uno que un servidor así no da por cambiable.
+        n.eventos[0] = n.eventos[0].copy(rev = 0)
+        assertTrue(c.hoy.refresca())
+        assertFalse(c.evento("a2").cambiable)
+    }
+
+    @Test fun `uno recien creado en un servidor de antes se cambia cuando sepa, y no se crea dos veces`() = runBlocking {
+        val c = alDia()
+        val actualiza = anterior()
+        n.falla = { if (it.op == "agenda/event.create") Tropiezo.SE_PIERDE else null }
+        c.creaEvento(AgendaEscrito("b", lunes, diez))
+        c.cambiaEvento(c.evento("b"), AgendaEscrito("b2", lunes, diez))
+        n.falla = { null }
+        assertTrue(c.hoy.refresca())
+        assertEquals(listOf("b"), n.eventos.map { it.titulo })
+        assertEquals(listOf("b2"), c.eventos().map { it.second })
+        assertTrue(c.rechazadas.value.isEmpty())
+        actualiza()
+        assertTrue(c.casa.vaciaCola())
+        assertEquals(listOf("b2"), n.eventos.map { it.titulo })
+    }
+
+    /** Como lo dejaba la app publicada: sin preguntar si el servidor sabía. */
+    private fun rechazadosDeAntes(vararg cuales: AgendaSuceso) {
+        val cola = Cola(m.almacen)
+        cola.cambia(cuales.flatMap { e ->
+            val visto = json.encodeToJsonElement(AgendaSuceso.serializer(), e)
+            listOf("event.update" to Papel.CAMBIA, "event.delete" to Papel.QUITA).map { (op, papel) ->
+                val cuerpo = buildJsonObject {
+                    put("id", e.id)
+                    put("if_rev", e.rev)
+                    if (papel == Papel.CAMBIA) {
+                        put("title", e.titulo + " cambiado")
+                        put("day", e.dia)
+                    }
+                    put("_visto", visto)
+                }
+                Escritura("agenda/$op", cuerpo, tema = "$op ${e.id}", id = "$op ${e.id}", cosa = e.id, papel = papel, fallos = 1, motivo = "No existe.", no = No("not_found"))
+            }
+        })
+    }
+
+    @Test fun `lo que ya se rechazo con la app de antes no se ofrece crear otra vez, este el evento o no`() = runBlocking {
+        val a = n.evento("a", "2026-11-10")
+        val lejos = n.evento("lejos", "2027-05-10") // no está en la lista
+        alDia()
+        rechazadosDeAntes(a, lejos)
+        val c = otra()
+        assertTrue(c.hoy.refresca())
+        val noes = c.rechazadas.value.map(c::cuenta)
+        assertEquals(List(4) { AgendaNo.Clase.FALLO }, noes.map { it.clase })
+        assertEquals(listOf("a cambiado", "a", "lejos cambiado", "lejos"), noes.map { it.titulo })
+        assertEquals(listOf("a", "lejos"), n.eventos.map { it.titulo }) // sin tocarlo, nada
+        noes.filter { it.op == "event.update" }.forEach { c.reintenta(it.clave) }
+        assertEquals(listOf("a cambiado", "lejos cambiado"), n.eventos.map { it.titulo })
+        noes.filter { it.op == "event.delete" }.forEach { c.reintenta(it.clave) }
+        assertTrue(n.eventos.isEmpty() && c.rechazadas.value.isEmpty())
+        assertTrue("event.create" !in ops())
+    }
+
+    @Test fun `lo rechazado de antes, si de verdad se ha borrado, se puede crear otra vez`() = runBlocking {
+        val a = n.evento("a", "2026-11-10", notas = "nota")
+        val c0 = alDia()
+        assertTrue(c0.meses["2026-11"].refresca())
+        rechazadosDeAntes(a)
+        n.eventos.clear()
+        val c = otra()
+        c.meses["2026-11"].loGuardado() // un mes que ya no se mira aún lo enseña
+        c.rechazadas.value.map(c::cuenta).forEach { c.reintenta(it.clave) }
+        val no = c.cuenta(c.rechazadas.value.single())
+        assertEquals(AgendaNo.Clase.BORRADA to "a cambiado", no.clase to no.titulo)
+        c.recrea(no, no.escrito)
+        assertEquals(listOf("a cambiado" to "nota"), n.eventos.map { it.titulo to it.notas })
+    }
+
+    @Test fun `al mover el comienzo, dura lo mismo`() {
+        assertEquals(LocalTime.of(12, 45), finAgenda(diez, LocalTime.of(10, 45), LocalTime.NOON))
+        assertEquals(LocalTime.of(0, 30), finAgenda(LocalTime.of(22, 0), LocalTime.of(23, 0), LocalTime.of(23, 30)))
     }
 
     @Test fun `dar por hecha se deshace antes de que salga, y despues tambien`() = runBlocking {
@@ -410,7 +696,7 @@ class AgendaTest {
         n.series += "id-1"
         c.hecha(c.una("a"))
         val no = c.cuenta(c.rechazadas.value.single())
-        assertEquals(Triple(AgendaNo.Clase.SE_REPITE, "a", "/agenda/evento/1"), Triple(no.clase, no.titulo, no.ruta))
+        assertEquals(Triple(AgendaNo.Clase.A_LA_WEB, "a", "/agenda/evento/1"), Triple(no.clase, no.titulo, no.ruta))
         c.descarta(no.clave)
         c.anade(AgendaEscrito("mala", lunes, diez))
         c.creaEvento(AgendaEscrito("mala", lunes, diez, acaba = LocalTime.NOON, lugar = "Casa"))

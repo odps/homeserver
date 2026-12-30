@@ -20,7 +20,7 @@ class AppNativa(
     val acento: Acento,
     /** Pide la huella y no sale en capturas: [Puerta]. */
     val candado: Boolean = false,
-    /** Lleva su propia navegación por dentro, con `BackHandler`; `vuelve` va al inicio. */
+    /** Lleva su propia navegación por dentro, con `BackHandler`; `vuelve` va a donde se abrió: casi siempre, el inicio. */
     val pantalla: @Composable (Homeserver, () -> Unit) -> Unit,
 )
 
@@ -57,6 +57,6 @@ fun AunEnLaWeb(id: String, nucleo: Homeserver, vuelve: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         AltoApp(AppsNativas.getValue(id).titulo, "", vuelve)
-        Vacio("Está en la web", "Se abre en el navegador, ya con tu cuenta.", Modifier.padding(horizontal = Medida.s3), boton = "Abrir en la web") { web.abre(app = id) }
+        Vacio("Está en la web", texto = "Se abre en el navegador, ya con tu cuenta.", modifier = Modifier.padding(horizontal = Medida.s3), boton = "Abrir en la web") { web.abre(app = id) }
     }
 }

@@ -63,6 +63,10 @@ fun cuandoCaducaPapeles(d: PapelesDoc, hoy: LocalDate): String {
     return "${if (d.estado(hoy, 0) == PapelesEstado.CADUCADO) "Caducó" else "Caduca"} el ${fechaLargaPapeles(dia)}"
 }
 
+/** De una fecha que se puso aquí y ha cambiado también en otro sitio. */
+fun choquePapeles(hay: LocalDate?, mia: LocalDate): String =
+    "${if (hay == null) "En otro sitio le han quitado la caducidad" else "Se ha renovado en otro sitio hasta el ${fechaLargaPapeles(hay)}"}. Tú pusiste el ${fechaLargaPapeles(mia)}."
+
 /** «Cada año», «Cada 18 meses». */
 fun cadaCuantoPapeles(meses: Int): String = when {
     meses == 1 -> "Cada mes"

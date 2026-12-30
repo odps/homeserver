@@ -12,6 +12,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.net.toUri
 import androidx.core.view.doOnLayout
@@ -30,7 +31,7 @@ private const val ORIGEN = "https://lector.invalid"
 // scripts no se ejecutan, y no puede pedir nada de fuera, ni con un estilo ni con una imagen. Los nuestros, por su
 // nombre y no con 'self': /libro/ también es de este origen, y da lo que diga el libro.
 private const val CSP = "default-src 'none'; script-src $ORIGEN/lector.js $ORIGEN/foliate/; style-src 'unsafe-inline' blob:; img-src blob: data:; font-src blob: data:; " +
-    "media-src blob:; frame-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    "media-src blob:; frame-src blob:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'"
 
 private val CABECERAS = mapOf(
     "Content-Security-Policy" to CSP, "X-Content-Type-Options" to "nosniff", "Referrer-Policy" to "no-referrer",
@@ -123,7 +124,10 @@ class LibrosWebView(
         puerto?.postMessage(WebMessage(JSONObject(mapOf("que" to que, *con)).toString()))
     }
 
-    private fun comoVa() = arrayOf<Pair<String, Any?>>("tema" to como.tema, "letra" to como.letra)
+    private fun comoVa(): Array<Pair<String, Any?>> {
+        fun Color.web() = "#%06x".format(toArgb() and 0xffffff)
+        return arrayOf("fondo" to como.fondo.web(), "tinta" to como.tinta.web(), "enlace" to como.enlace.web(), "oscuro" to como.oscuro, "impone" to como.impone, "letra" to como.letra)
+    }
     private fun sitio(s: LibroSitio?) = arrayOf<Pair<String, Any?>>("lugar" to s?.lugar, "parte" to s?.parte)
 
     override fun sigue() = manda("sigue")

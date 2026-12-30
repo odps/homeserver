@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.nucleo.Dossier
@@ -79,13 +78,13 @@ fun FichaDossier(id: String, dossier: Dossier, manos: ManosDossier, web: Web, ci
     val empresa = f?.empresa ?: c?.empresa ?: o?.empresa.orEmpty()
 
     Column(Modifier.fillMaxSize()) {
-        AltoDossier("Volver a las candidaturas", empresa.ifBlank { "Candidatura" }, comoVaDossier(dossier), cierra)
+        AltoFicha(empresa.ifBlank { "Candidatura" }, comoVaDossier(dossier), cierra)
         Linea()
         Tirable({ dossier.fichas[id].refresca() }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = Medida.s3)) {
                 item("puesto") {
                     Column(Modifier.padding(top = Medida.s3), Arrangement.spacedBy(Medida.s1)) {
-                        if (f != null || c != null || o != null) Text(puesto, Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
+                        if (f != null || c != null || o != null) Titular(puesto, Modifier.semantics { heading() })
                         val pie = listOfNotNull(f?.sitio ?: c?.sitio, f?.modalidad, f?.sueldo).filter { it.isNotBlank() }
                         if (pie.isNotEmpty()) Text(pie.joinToString(" · "), style = Estilo.cuerpo, color = color.ink2)
                     }
@@ -97,10 +96,10 @@ fun FichaDossier(id: String, dossier: Dossier, manos: ManosDossier, web: Web, ci
                 if (estado != null) item("estado") { DondeEsta(estado, { manos.marca(id, estado, it) }) { cambiando = true } }
                 when {
                     f != null -> loDemas(f, manos, web)
-                    e.fallo == Fallo.NoEsta && o == null && c == null -> item("no") { Vacio("Ya no está", "Se habrá borrado o archivado en la web.", boton = "Volver", onClick = cierra) }
+                    e.fallo == Fallo.NoEsta && o == null && c == null -> item("no") { Vacio("Ya no está", texto = "Se habrá borrado o archivado en la web.", boton = "Volver", onClick = cierra) }
                     e.fallo != null && !e.cargando -> item("mal") {
                         val no = e.fallo == Fallo.NoEsta // Dossier aún no da la ficha de las que no se han validado
-                        Vacio(if (no) "Lo demás, en la web" else "El resto no ha llegado", if (no) "Aquí aún no salen los documentos ni el texto de esta oferta." else e.fallo!!.texto, boton = if (no) "Abrir en la web" else "Probar otra vez") {
+                        Vacio(if (no) "Lo demás, en la web" else "El resto no ha llegado", texto = if (no) "Aquí aún no salen los documentos ni el texto de esta oferta." else e.fallo!!.texto, boton = if (no) "Abrir en la web" else "Probar otra vez") {
                             if (no) web.abre(app = "dossier") else aqui.launch { dossier.fichas[id].refresca() }
                         }
                     }
@@ -111,19 +110,6 @@ fun FichaDossier(id: String, dossier: Dossier, manos: ManosDossier, web: Web, ci
         }
     }
     if (cambiando && estado != null) HojaEstadoDossier(estado, { cambiando = false }) { manos.marca(id, estado, it) }
-}
-
-/** Lo de arriba cuando no se vuelve al inicio, sino a la lista. */
-@Composable
-fun AltoDossier(vuelveA: String, titulo: String, estado: String, vuelve: () -> Unit, boton: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BotonIcono(Iconos.vuelve, vuelveA, onClick = vuelve)
-        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-            Text(titulo, style = Estilo.titular, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (estado.isNotEmpty()) Text(estado, style = Estilo.menor, color = color.muted)
-        }
-        boton()
-    }
 }
 
 /** La nota y de dónde sale, y la web donde se envía. */
@@ -144,7 +130,7 @@ private fun PorQue(o: DossierOferta, hoy: LocalDate, estado: String?, manos: Man
 
 /** En qué punto está, y lo de cada día: apuntar que se ha movido. */
 @Composable
-private fun DondeEsta(estado: String, marca: (String) -> Unit, cambia: () -> Unit) = Column(Modifier.padding(top = Medida.s4), Arrangement.spacedBy(Medida.s2)) {
+private fun DondeEsta(estado: String, marca: (String) -> Unit, cambia: () -> Unit) = Column(Modifier.padding(top = aire), Arrangement.spacedBy(Medida.s2)) {
     val paso = DossierEstado.EN_MARCHA.indexOf(estado)
     if (paso >= 0) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp)) {
         DossierEstado.EN_MARCHA.indices.forEach { i -> Box(Modifier.weight(1f).height(6.dp).background(if (i <= paso) aspecto.accent else color.rule, CircleShape)) }
@@ -152,7 +138,7 @@ private fun DondeEsta(estado: String, marca: (String) -> Unit, cambia: () -> Uni
     Text(estadoDossier(estado), Modifier.semantics { heading() }, style = Estilo.portada, color = if (paso >= 0) aspecto.accent else color.ink)
     Botones {
         if (estado == DossierEstado.BORRADOR) {
-            Boton("Ya la he enviado", clase = Clase.PRINCIPAL) { marca(DossierEstado.ENVIADA) }
+            Boton("Ya la he enviado", clase = Clase.ACENTO) { marca(DossierEstado.ENVIADA) }
             Boton("La descarto") { marca(DossierEstado.DESCARTADA) }
         }
         Boton("Cambiar de estado", onClick = cambia)

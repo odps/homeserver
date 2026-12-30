@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -46,7 +45,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,9 +78,9 @@ import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** La conversación con Talia: la misma que en la web y en Telegram. */
+/** La conversación con Talia: la misma que en la web y en Telegram. [aqui]: como en [PantallaAvisos]. */
 @Composable
-fun PantallaTalia(nucleo: Homeserver) {
+fun PantallaTalia(nucleo: Homeserver, aqui: (String) -> Boolean) {
     val app = LocalContext.current.aplicacion
     val chat = nucleo.chat
     val e by chat.estado.collectAsStateWithLifecycle()
@@ -96,6 +97,7 @@ fun PantallaTalia(nucleo: Homeserver) {
             }
             redes?.registerDefaultNetworkCallback(vuelve)
             try {
+                app.aMano.caduca()
                 chat.sigue()
             } finally {
                 redes?.unregisterNetworkCallback(vuelve)
@@ -138,7 +140,7 @@ fun PantallaTalia(nucleo: Homeserver) {
                 reenvia = { haz { chat.reenvia(it) } },
                 descarta = { app.ambito.launch { chat.descarta(it) } },
                 prueba = chat::hayRed,
-                abre = { u -> if (u.startsWith("/")) web.abre(ruta = u) else web.fuera(u) },
+                abre = { u -> if (!u.startsWith("/")) web.fuera(u) else if (!aqui(u)) web.abre(ruta = u) },
             ),
             barra,
         )
@@ -169,8 +171,25 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
     val ahora = ahora()
     val ambito = rememberCoroutineScope()
     val filas = remember(e.elementos, e.pendientes, e.haciendo) { filas(e) }
-    val texto = rememberTextFieldState()
+    val texto = aMano.texto
     val foco = remember { FocusRequester() }
+    val app = LocalContext.current.aplicacion
+
+    // Lo compartido desde otra app va detrás de lo que se estuviera escribiendo, y no sale hasta que se envía.
+    var ojo by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        aMano.recupera()
+        snapshotFlow { texto.text.isBlank() }.collect { if (it) ojo = null }
+    }
+    val compartido = aMano.compartido
+    LaunchedEffect(compartido) {
+        if (compartido == null) return@LaunchedEffect
+        aMano.recupera()
+        val habia = texto.text.trimEnd()
+        texto.setTextAndPlaceCursorAtEnd(if (habia.isEmpty()) compartido.texto else "$habia\n${compartido.texto}")
+        ojo = compartido.ojo
+        aMano.compartido = null
+    }
 
     // Al revés: el pie es lo último, y lo que se añade arriba no mueve lo que se lee.
     val lista = rememberLazyListState()
@@ -188,6 +207,7 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
         if (alPie || !lista.canScrollBackward) lista.requestScrollToItem(0)
         alPie = false
     }
+    var preguntando by remember { mutableStateOf(false) }
     fun baja() {
         ambito.launch { if (lista.firstVisibleItemIndex > 12) lista.scrollToItem(0) else lista.animateScrollToItem(0) }
     }
@@ -198,13 +218,20 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
             when {
                 filas.isNotEmpty() -> Hilo(filas, e, ahora, lista, manos)
                 e.de == null && e.fallo != null && !e.cargando -> Desplazable {
-                    Vacio("No se ha podido abrir", e.fallo!!.texto, boton = "Probar otra vez", onClick = manos.prueba)
+                    Vacio("No se ha podido abrir", texto = e.fallo!!.texto, boton = "Probar otra vez", onClick = manos.prueba)
                 }
                 e.de == null -> Desplazable { Esperando() }
                 else -> Desplazable {
                     Bienvenido { ejemplo ->
-                        texto.setTextAndPlaceCursorAtEnd(ejemplo)
-                        foco.requestFocus()
+                        if (preguntando) return@Bienvenido
+                        preguntando = true
+                        app.ambito.launch {
+                            try {
+                                if (manos.escribe(ejemplo)) baja()
+                            } finally {
+                                preguntando = false
+                            }
+                        }
                     }
                 }
             }
@@ -212,6 +239,7 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
             LoUltimo(lista, Modifier.align(Alignment.BottomCenter), ::baja)
             LoQueDice(barra, Modifier.align(Alignment.BottomCenter))
         }
+        ojo?.let { Nota(it, Modifier.padding(horizontal = Medida.s3, vertical = Medida.s1)) }
         Redactor(
             texto, foco, aMano,
             escribe = {
@@ -237,15 +265,17 @@ private fun Desplazable(dentro: @Composable () -> Unit) =
 /** Quién es y, si lo que se ve no es de ahora, por qué. */
 @Composable
 private fun Cabecera(e: EstadoChat, ahora: ZonedDateTime) {
+    val bajo = bajo
+    if (bajo && e.fallo == null && e.falta == null) return // tumbado y con el teclado, el sitio es para leer
     Column {
-        Row(
+        if (!bajo || e.fallo != null) Row(
             // Con sitio para la línea de debajo: que vaya y venga la red no mueve la conversación.
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = Medida.s3, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (bajo) 0.dp else 64.dp).padding(horizontal = Medida.s3, vertical = if (bajo) 4.dp else 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
-            IconoApp("asistente", "Talia", 36.dp)
+            if (!bajo) IconoApp("asistente", "Talia", 36.dp)
             Column(Modifier.weight(1f)) {
-                Text("Talia", Modifier.semantics { heading() }, style = Estilo.seccion, color = color.ink)
+                if (!bajo) Text("Talia", Modifier.semantics { heading() }, style = Estilo.seccion, color = color.ink)
                 val fallo = e.fallo
                 if (fallo != null && e.de != null) {
                     Text(
@@ -332,14 +362,15 @@ private fun Anuncio(filas: List<Fila>) {
     })
 }
 
-private val ejemplos = listOf("¿Qué tengo mañana por la tarde?", "Apunta 20 € de gasolina y dime cómo va el mes", "Recuerda que prefiero entrenar por la tarde")
+// Solo preguntas: se mandan al tocarlas. Los de la web (chat.html).
+private val ejemplos = listOf("¿Qué tengo mañana por la tarde?", "¿Cómo va el mes de gastos?", "¿Qué me queda por hacer esta semana?")
 
 @Composable
 private fun Bienvenido(usa: (String) -> Unit) {
-    Column(Modifier.padding(vertical = Medida.s4), Arrangement.spacedBy(Medida.s2)) {
+    Column(Modifier.padding(top = aire, bottom = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
         Text("¿En qué te ayudo?", Modifier.semantics { heading() }, style = Estilo.portada, color = color.ink)
         Text(
-            "Es la misma conversación que en Telegram. Puedes preguntarme, por ejemplo:", Modifier.padding(bottom = Medida.s2),
+            "Escríbeme como a cualquiera, o toca una para empezar:", Modifier.padding(bottom = Medida.s2),
             style = Estilo.texto, color = color.ink2,
         )
         ejemplos.forEach { x ->
@@ -347,7 +378,7 @@ private fun Bienvenido(usa: (String) -> Unit) {
             Text(
                 x,
                 Modifier.fillMaxWidth().clip(forma).background(color.card).border(1.dp, color.rule, forma)
-                    .clickable(onClickLabel = "Escribirlo", role = Role.Button) { usa(x) }.padding(horizontal = Medida.s3, vertical = 14.dp),
+                    .clickable(onClickLabel = "Preguntarlo", role = Role.Button) { usa(x) }.padding(horizontal = Medida.s3, vertical = 14.dp),
                 style = Estilo.texto, color = color.ink,
             )
         }

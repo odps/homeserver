@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,16 +30,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,17 +49,20 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -72,7 +70,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -94,6 +94,7 @@ import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.Lista
 import io.github.odps.homeserver.nucleo.PorMandar
+import io.github.odps.homeserver.nucleo.SeccionCompra
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -142,6 +143,7 @@ fun PantallaCompra(nucleo: Homeserver, vuelve: () -> Unit) {
     // Si sigue en la caja, Android saca el teclado al volver, y tapa la lista a quien viene a tachar.
     val enfocado = LocalFocusManager.current
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { enfocado.clearFocus() } // en ON_STOP ya no se esconde bien, y al volver se pierde el primer «atrás»
+    val teclado = LocalSoftwareKeyboardController.current
     val lista = rememberLazyListState()
     var pregunta by rememberSaveable { mutableStateOf(false) }
     var fin by rememberSaveable { mutableIntStateOf(0) } // cuántas eran, al acabar con todo
@@ -188,11 +190,14 @@ fun PantallaCompra(nucleo: Homeserver, vuelve: () -> Unit) {
             "Compra", listOfNotNull(v?.takeIf { e.de != null }?.let { porComprar(it.faltan, it.enElCarro) }, comoVa(compra.cambios.collectAsStateWithLifecycle().value, e)).joinToString(" · "), vuelve,
             enLaWeb = "Vaciar la lista y ordenar las secciones",
         ) { web.abre(app = "compra") }
-        if (!anterior) DondeSeAnade(texto, foco, ::anade)
+        if (!anterior) CajaConMas(
+            texto, foco, if (vacia) "leche, 2 kg de patatas y pan" else "Añadir a la lista", "Añadir", Modifier.padding(horizontal = Medida.s3).padding(bottom = Medida.s2),
+            nombre = "Qué hay que comprar", mayusculas = KeyboardCapitalization.None,
+        ) { anade() }
         Linea()
         Tirable({ compra.refresca() }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(horizontal = Medida.s3)) {
-                item("alto") { Spacer(Modifier.height(1.dp)) } // siempre el primero: lo nuevo entra debajo, a la vista
+                item("alto") { Spacer(Modifier.height(Medida.s2)) } // siempre el primero: lo nuevo entra debajo, a la vista
                 if (v != null && v.sinJuntar.isNotEmpty()) sinJuntar(v, manos)
                 if (v != null && v.porMandar.isNotEmpty()) porMandar(v.porMandar, manos)
                 when {
@@ -200,13 +205,16 @@ fun PantallaCompra(nucleo: Homeserver, vuelve: () -> Unit) {
                         ServidorAnterior("compra", web)
                     }
                     e.de == null && e.fallo != null && !e.cargando -> item("mal") {
-                        Vacio("La lista no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { compra.refresca() } }
+                        Vacio("La lista no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { compra.refresca() } }
                     }
                     e.de == null -> item("espera") { Esperando() }
                     vacia && fin > 0 -> item("fin") { Fin(fin) }
                     else -> {
                         if (vacia) item("vacia") {
-                            Vacio("La lista está vacía", "Escribe arriba lo que haga falta, todo de una vez. Cada cosa va sola a su sección del súper. También se lo puedes pedir a Talia.")
+                            Vacio("La lista está vacía", boton = "Apuntar algo") {
+                                foco.requestFocus()
+                                teclado?.show()
+                            }
                         }
                         secciones(v!!, abajo, manos)
                         sugerencias(v, manos)
@@ -215,32 +223,13 @@ fun PantallaCompra(nucleo: Homeserver, vuelve: () -> Unit) {
                 item("pie") { Spacer(Modifier.height(Medida.s4)) }
             }
         }
-        // Mientras se escribe, ese sitio es para la lista.
-        val teclado = WindowInsets.ime
-        val densidad = LocalDensity.current
-        val escribiendo by remember(teclado, densidad) { derivedStateOf { teclado.getBottom(densidad) > 0 } }
         val ultimas = remember { intArrayOf(0) }.also { if (enElCarro > 0) it[0] = enElCarro } // para cuando se va
         AnimatedVisibility(enElCarro > 0 && !escribiendo, enter = expandVertically(corto()), exit = shrinkVertically(corto(120))) {
-            Column(Modifier.alPie()) {
-                Linea()
-                Boton(
-                    "He terminado · ${ultimas[0]} en el carro",
-                    Modifier.fillMaxWidth().padding(horizontal = Medida.s3, vertical = Medida.s2).heightIn(min = 52.dp), Clase.PRINCIPAL,
-                ) { if (v != null && v.faltan > 0) pregunta = true else termina() }
-            }
+            BotonAlPie("He terminado · ${ultimas[0]} en el carro") { if (v != null && v.faltan > 0) pregunta = true else termina() }
         }
     }
 
-    if (pregunta && v != null) {
-        AlertDialog(
-            onDismissRequest = { pregunta = false },
-            title = { Text("¿Has terminado?") },
-            text = { Text(quedan(v.faltan)) },
-            confirmButton = { Boton("He terminado", clase = Clase.PRINCIPAL, onClick = { termina() }) },
-            dismissButton = { Boton("Seguir comprando") { pregunta = false } },
-            shape = RoundedCornerShape(Medida.rL), containerColor = color.card, titleContentColor = color.ink, textContentColor = color.ink2,
-        )
-    }
+    if (pregunta && v != null) Confirma("¿Has terminado?", quedan(v.faltan), "He terminado", { pregunta = false }, "Seguir comprando", Clase.PRINCIPAL) { termina() }
 
     // Tras matar Android la app, hasta leer la lista del disco no se sabe si aún está.
     cambiando?.takeIf { v != null || !e.cargando }?.let { id ->
@@ -295,35 +284,62 @@ private fun DesdeElMas(foco: FocusRequester?) {
     }
 }
 
-/** Aparte: con cada letra solo se rehace esto. */
-@Composable
-private fun DondeSeAnade(texto: TextFieldState, foco: FocusRequester, anade: () -> Unit) {
-    Row(Modifier.padding(horizontal = 10.dp).padding(bottom = Medida.s2), Arrangement.spacedBy(Medida.s1), Alignment.Bottom) {
-        Caja(
-            texto, foco, "leche, 2 kg de patatas y pan", Modifier.weight(1f), nombre = "Qué hay que comprar",
-            mayusculas = KeyboardCapitalization.None, alIntro = anade,
-        )
-        Redondo(Iconos.mas, "Añadir", ocupado = texto.text.isBlank(), onClick = anade)
+/** Una sola tarjeta, con una tira por sección: cada fila dibuja su trozo. */
+private fun LazyListScope.secciones(v: Lista, abajo: Set<String>, manos: ManosCompra) {
+    val llenas = v.secciones.filter { it.cosas.isNotEmpty() }
+    llenas.forEachIndexed { n, s ->
+        item("s ${s.clave}", "seccion") { TiraSeccion(s, Modifier.seMueve(this).trozo(primero = n == 0)) }
+        itemsIndexed(colocadas(s.cosas, abajo), { _, c -> c.id }, { _, _ -> "cosa" }) { i, c ->
+            val ultima = i == s.cosas.lastIndex
+            UnaCosa(c, ultima, manos, Modifier.seMueve(this).trozo(ultimo = ultima && n == llenas.lastIndex))
+        }
     }
 }
 
-private fun LazyListScope.secciones(v: Lista, abajo: Set<String>, manos: ManosCompra) = v.secciones.forEach { s ->
-    if (s.cosas.isEmpty()) return@forEach
-    item("s ${s.clave}", "seccion") { Cabecera(s.nombre, Modifier.seMueve(this), s.cosas.count { !it.hecha }, "por comprar") }
-    itemsIndexed(colocadas(s.cosas, abajo), { _, c -> c.id }, { _, _ -> "cosa" }) { i, c -> UnaCosa(c, i == s.cosas.lastIndex, manos, Modifier.seMueve(this)) }
+@Composable
+private fun Modifier.trozo(primero: Boolean = false, ultimo: Boolean = false): Modifier {
+    val fondo = color.card
+    val borde = color.rule
+    val r = if (primero || ultimo) Medida.r else 0.dp
+    val forma = RoundedCornerShape(if (primero) r else 0.dp, if (primero) r else 0.dp, if (ultimo) r else 0.dp, if (ultimo) r else 0.dp)
+    return clip(forma).background(fondo).drawWithContent {
+        drawContent()
+        // El marco sigue por fuera donde la tarjeta sigue.
+        val raya = 1.dp.toPx()
+        val redonda = Medida.r.toPx()
+        val sube = if (primero) 0f else 2 * redonda
+        val baja = if (ultimo) 0f else 2 * redonda
+        clipRect {
+            drawRoundRect(borde, Offset(raya / 2, raya / 2 - sube), Size(size.width - raya, size.height - raya + sube + baja), CornerRadius(redonda), Stroke(raya))
+        }
+    }
+}
+
+@Composable
+private fun TiraSeccion(s: SeccionCompra, modifier: Modifier) {
+    val faltan = s.cosas.count { !it.hecha }
+    Row(
+        modifier.fillMaxWidth().background(color.ruleSoft).heightIn(min = 28.dp).padding(horizontal = 12.dp, vertical = 4.dp).semantics(mergeDescendants = true) { heading() },
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        Text(s.nombre, Modifier.weight(1f), style = Estilo.menor.copy(fontWeight = FontWeight.Bold), color = color.ink2)
+        if (faltan > 0) Text("$faltan", Modifier.semantics { contentDescription = "$faltan por comprar" }, style = Estilo.menor.copy(fontFeatureSettings = "tnum"), color = color.ink2)
+    }
 }
 
 @Composable
 private fun UnaCosa(c: Cosa, ultima: Boolean, manos: ManosCompra, modifier: Modifier) = Column(modifier) {
     val tinta by animateColorAsState(if (c.hecha) color.muted else color.ink, corto(), label = "tinta")
     val acento = if (c.hecha) color.muted else aspecto.accent
-    Fila(c.hecha, { manos.marca(c.id, it) }, c.nombre, { manos.abre(c.id) }) {
+    val suya = Estilo.cuerpo.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+    val aparte = !letraGrande && (c.cantidad?.length ?: 0) <= 14 // la larga, seguida: al lado no dejaría sitio al nombre
+    Fila(c.hecha, { manos.marca(c.id, it) }, c.nombre, { manos.abre(c.id) }, alFinal = { if (aparte) c.cantidad?.let { Text(it, style = suya, color = acento) } }) {
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(textDecoration = if (c.hecha) TextDecoration.LineThrough else null)) { append(c.nombre.mayuscula()) }
-                c.cantidad?.let {
+                if (!aparte) c.cantidad?.let {
                     append("  ")
-                    withStyle(SpanStyle(acento, Estilo.menor.fontSize, FontWeight.Bold)) { append(it) }
+                    withStyle(SpanStyle(acento, suya.fontSize, suya.fontWeight)) { append(it) }
                 }
             },
             style = nombreCosa, color = tinta,
@@ -379,19 +395,20 @@ private fun UnaSuelta(p: PorMandar, ultima: Boolean, manos: ManosCompra, modifie
 
 /** Toda ella es la casilla, menos el botón del final. */
 @Composable
-private fun Fila(hecha: Boolean, marca: (Boolean) -> Unit, nombre: String, cambia: () -> Unit, dentro: @Composable () -> Unit) {
+private fun Fila(hecha: Boolean, marca: (Boolean) -> Unit, nombre: String, cambia: () -> Unit, alFinal: @Composable () -> Unit = {}, dentro: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).clip(RoundedCornerShape(Medida.rS)).toggleable(hecha, role = Role.Checkbox, onValueChange = marca)
-                .heightIn(min = 56.dp).padding(vertical = 8.dp),
-            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                .heightIn(min = 52.dp).padding(start = 12.dp, top = 7.dp, bottom = 7.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             val lleno by animateColorAsState(if (hecha) aspecto.accent else color.card, corto(120), label = "casilla")
-            val forma = RoundedCornerShape(8.dp)
-            Box(Modifier.size(26.dp * crece).background(lleno, forma).border(2.dp, if (hecha) aspecto.accent else color.field, forma), Alignment.Center) {
-                if (hecha) Icon(Iconos.hecho, null, Modifier.size(20.dp * crece), aspecto.accentInk)
+            val forma = RoundedCornerShape(7.dp)
+            Box(Modifier.size(24.dp * crece).background(lleno, forma).border(2.dp, if (hecha) aspecto.accent else color.field, forma), Alignment.Center) {
+                if (hecha) Icon(Iconos.hecho, null, Modifier.size(18.dp * crece), aspecto.accentInk)
             }
             Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) { dentro() }
+            alFinal()
         }
         BotonIcono(Iconos.puntos, "Cambiar $nombre", tinta = color.muted, onClick = cambia)
     }
@@ -399,46 +416,39 @@ private fun Fila(hecha: Boolean, marca: (Boolean) -> Unit, nombre: String, cambi
 
 private fun LazyListScope.sugerencias(v: Lista, manos: ManosCompra) {
     if (v.seAcaba.isNotEmpty()) {
-        item("s acaba", "seccion") { Cabecera("Se te estará acabando", Modifier.seMueve(this)) }
-        itemsIndexed(v.seAcaba, { _, x -> "acaba ${x.nombre}" }, { _, _ -> "acaba" }) { _, x ->
-            Row(
-                Modifier.seMueve(this).fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Añadir") { manos.anadeNombre(x.nombre) }
-                    .heightIn(min = 56.dp).padding(vertical = 8.dp),
-                Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(28.dp * crece).background(aspecto.accentSoft, CircleShape), Alignment.Center) {
-                    Icon(Iconos.mas, null, Modifier.size(17.dp * crece), aspecto.accent)
-                }
-                Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
-                    Text(x.nombre.mayuscula(), style = nombreCosa, color = color.ink)
-                    Text(cadaCuanto(x), style = Estilo.menor, color = color.muted)
-                }
+        item("s acaba", "siempre") {
+            Pastillas("Se te estará acabando", Modifier.seMueve(this)) {
+                v.seAcaba.forEach { x -> key(x.nombre) { Sugerencia(x.nombre.mayuscula(), "hace ${enDias(x.hace)}", cadaCuanto(x)) { manos.anadeNombre(x.nombre) } } }
             }
         }
     }
     if (v.deSiempre.isNotEmpty()) item("s siempre", "siempre") {
-        Column(Modifier.seMueve(this@item)) {
-            Cabecera("Lo de siempre", Modifier)
-            FlowRow(Modifier.padding(top = Medida.s1), Arrangement.spacedBy(7.dp)) {
-                v.deSiempre.forEach { x -> key(x.nombre) { Sugerencia(x.nombre.mayuscula()) { manos.anadeNombre(x.nombre) } } }
-            }
+        Pastillas("Lo de siempre", Modifier.seMueve(this)) {
+            v.deSiempre.forEach { x -> key(x.nombre) { Sugerencia(x.nombre.mayuscula()) { manos.anadeNombre(x.nombre) } } }
         }
     }
 }
 
 @Composable
-private fun Sugerencia(nombre: String, anade: () -> Unit) {
+private fun Pastillas(titulo: String, modifier: Modifier, dentro: @Composable () -> Unit) = Column(modifier) {
+    Cabecera(titulo, Modifier)
+    FlowRow(Modifier.padding(top = Medida.s1), Arrangement.spacedBy(7.dp)) { dentro() }
+}
+
+@Composable
+private fun Sugerencia(nombre: String, hace: String? = null, dicho: String? = null, anade: () -> Unit) {
     Box(
-        Modifier.heightIn(min = Medida.tap).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Añadir", onClick = anade)
+        Modifier.semantics(mergeDescendants = true) { if (dicho != null) contentDescription = "$nombre. $dicho" }.heightIn(min = Medida.tap).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Añadir", onClick = anade)
             .padding(vertical = 3.dp), // con la letra grande, que no se toquen
         Alignment.Center,
     ) {
         Row(
-            Modifier.background(color.card, CircleShape).border(1.dp, color.rule, CircleShape).padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.background(color.card, CircleShape).border(1.dp, color.rule, CircleShape).padding(start = 10.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
             Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
         ) {
             Icon(Iconos.mas, null, Modifier.size(16.dp * crece), aspecto.accent)
             Text(nombre, style = Estilo.cuerpo, color = color.ink)
+            if (hace != null) Text(hace, Modifier.semantics { hideFromAccessibility() }, style = Estilo.menor, color = color.muted)
         }
     }
 }

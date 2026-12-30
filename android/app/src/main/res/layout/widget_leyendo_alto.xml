@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Estrecho y alto: la portada, arriba. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <ImageView
+        android:id="@+id/portada"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginBottom="8dp"
+        android:layout_weight="1"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="fitStart" />
+
+    <LinearLayout
+        android:id="@+id/minutos"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:gravity="center_horizontal"
+        android:minWidth="48dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/cuantos"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="serif"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/leer"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/leyendo_min" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/texto"
+        style="@style/WidgetTexto.Serif"
+        android:textSize="17sp" />
+
+    <TextView
+        android:id="@+id/lado"
+        style="@style/WidgetMenor" />
+
+    <ProgressBar
+        android:id="@+id/avance"
+        style="@style/WidgetAvance" />
+</LinearLayout>

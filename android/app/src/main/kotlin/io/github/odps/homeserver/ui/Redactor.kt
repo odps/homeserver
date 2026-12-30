@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +82,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.odps.homeserver.AMano
@@ -232,6 +234,8 @@ fun Redactor(
                                 if (puede) busca() else sitio.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
                             }
                         },
+                        // Lo mismo que «/ayuda» en Telegram.
+                        Opcion("Qué sé hacer", Iconos.talia) { desdeElMenu { manda({ escribe("/ayuda") }) {} } },
                     ),
                 )
             }
@@ -263,7 +267,7 @@ fun Redactor(
                 Row(horizontalArrangement = Arrangement.spacedBy(Medida.s1), verticalAlignment = Alignment.Bottom) {
                     val giro by animateFloatAsState(if (menu) 45f else 0f, corto(), label = "mas")
                     BotonIcono(
-                        Iconos.mas, if (menu) "Cerrar" else "Añadir una foto, un PDF o tu ubicación",
+                        Iconos.mas, if (menu) "Cerrar" else "Añadir una foto, un PDF o tu ubicación, o ver qué sabe hacer Talia",
                         Modifier.graphicsLayer { rotationZ = giro }, color.ink2,
                     ) { menu = !menu }
                     val pista = if (aMano.listo == null) "Escribe a Talia" else if (letraGrande) "Añade algo" else "Añade algo, si quieres"
@@ -328,9 +332,9 @@ private class Opcion(val nombre: String, val icono: ImageVector, val haz: () -> 
 
 @Composable
 private fun Menu(opciones: List<Opcion>) {
-    // De cuatro en fila a dos y dos con la letra grande.
+    val enFila = if (bajo) opciones.size else if (letraGrande) 2 else 3
     Column(Modifier.padding(bottom = Medida.s2), Arrangement.spacedBy(Medida.s1)) {
-        opciones.chunked(if (letraGrande) 2 else 4).forEach { fila ->
+        opciones.chunked(enFila).forEach { fila ->
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(Medida.s1)) {
                 fila.forEach { o ->
                     Column(
@@ -338,9 +342,10 @@ private fun Menu(opciones: List<Opcion>) {
                         Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally,
                     ) {
                         Box(Modifier.size(46.dp).background(aspecto.accentSoft, CircleShape), Alignment.Center) { Icon(o.icono, null, Modifier.size(23.dp), aspecto.accent) }
-                        Text(o.nombre, style = Estilo.menor, color = color.ink2, maxLines = 1)
+                        Text(o.nombre, style = Estilo.menor, color = color.ink2, textAlign = TextAlign.Center)
                     }
                 }
+                repeat(enFila - fila.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

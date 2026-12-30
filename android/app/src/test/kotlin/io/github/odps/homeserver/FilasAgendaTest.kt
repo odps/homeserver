@@ -22,6 +22,8 @@ import io.github.odps.homeserver.ui.pieAgenda
 import io.github.odps.homeserver.ui.semanaQueViene
 import io.github.odps.homeserver.ui.TramoAgenda
 import io.github.odps.homeserver.ui.tramosAgenda
+import io.github.odps.homeserver.ui.vencidasAgenda
+import io.github.odps.homeserver.ui.vencioAgenda
 import io.github.odps.homeserver.ui.vieneAgenda
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -43,8 +45,8 @@ class FilasAgendaTest {
 
     @Test fun `lo que viene`() {
         val f = fila(suceso("2026-11-02", de = "13:00", a = "14:00"), "2026-11-02")
-        assertEquals("A las 13:00, en 2 h 10 min", vieneAgenda(f, hoy, LocalDateTime.parse("2026-11-02T10:50:30")))
-        assertEquals("A las 13:00, en 1 min", vieneAgenda(f, hoy, LocalDateTime.parse("2026-11-02T12:59:30")))
+        assertEquals("A las 13:00, en\u00a02\u00a0h\u00a010\u00a0min", vieneAgenda(f, hoy, LocalDateTime.parse("2026-11-02T10:50:30")))
+        assertEquals("A las 13:00, en\u00a01\u00a0min", vieneAgenda(f, hoy, LocalDateTime.parse("2026-11-02T12:59:30")))
         assertEquals("Mañana a la 1:00", vieneAgenda(fila(suceso("2026-11-03", de = "01:00"), "2026-11-03"), hoy.plusDays(1), hoy.atTime(20, 0)))
     }
 
@@ -53,6 +55,9 @@ class FilasAgendaTest {
         assertEquals("", pieAgenda(fila(cena, "2026-11-03")))
         assertEquals(listOf("Ahora, hasta mañana a la 1:00", "Ahora, hasta la 1:00"), listOf(3, 4).map { pasaAgenda(cena, hoy.withDayOfMonth(it)) })
         assertEquals("Hasta la 1:00", pieAgenda(fila(cena, "2026-11-04")))
+        // El fin va en la columna de las horas, menos en una rutina, que es una línea y sin su dirección.
+        val clase = suceso("2026-11-03", de = "10:00", a = "14:30").copy(lugar = "Calle de Ejemplo 3")
+        assertEquals(listOf("Calle de Ejemplo 3", "Hasta las 14:30"), listOf(clase, clase.copy(rutina = true)).map { pieAgenda(fila(it, "2026-11-03")) })
         assertEquals("Martes 3 de noviembre, de 22:00 a 1:00", cuandoAgenda(cena))
         val viaje = suceso("2026-11-04", "2026-11-06")
         assertEquals("Día 2 de 3", pieAgenda(fila(viaje, "2026-11-05")))
@@ -67,6 +72,11 @@ class FilasAgendaTest {
         assertEquals("Era para el viernes 30 de octubre", eraParaAgenda(AgendaTarea("1", titulo = "x", dia = "2026-10-30"), hoy))
         assertEquals("Mañana a las 9:30", paraAgenda(AgendaTarea("1", titulo = "x", dia = "2026-11-03", hora = "09:30"), hoy))
         assertNull(paraAgenda(AgendaTarea("1", titulo = "x"), hoy))
+        assertEquals(
+            listOf("9:30", "ayer", "vie 30", "1 jul"),
+            listOf("2026-11-02", "2026-11-01", "2026-10-30", "2026-07-01").map { vencioAgenda(AgendaTarea("1", titulo = "x", dia = it, hora = "09:30"), hoy) },
+        )
+        assertEquals(listOf("1 vencida", "2 vencidas"), listOf(1, 2).map(::vencidasAgenda))
     }
 
     @Test fun `en un choque se dice para cuando es ahora`() {
@@ -74,13 +84,15 @@ class FilasAgendaTest {
         assertEquals("Ahora es «x». Mañana a las 9:30.", motivoAgenda(no(AgendaTarea("1", titulo = "x", dia = "2026-11-03", hora = "09:30")), hoy))
         assertEquals("Ahora es «x». Sin fecha.", motivoAgenda(no(AgendaTarea("1", titulo = "x")), hoy))
         assertEquals("Ahora es «x».", motivoAgenda(no(AgendaTarea("1", titulo = "x", hecha = true)), hoy))
+        val evento = AgendaNo("k", "event.update", "x", "Ahora es «x».", AgendaNo.Clase.CHOCA, AgendaEscrito("x"), null, otro = suceso("2026-11-03", de = "09:30", a = "10:00"))
+        assertEquals("Ahora es «x». Martes 3 de noviembre, de 9:30 a 10:00.", motivoAgenda(evento, hoy))
     }
 
     @Test fun `los dias libres van juntos`() {
         val algo = AgendaFila.Tarea("t", AgendaTarea("1", titulo = "x"))
         val t = tramosAgenda(listOf(dia(1), dia(2, algo), dia(3), dia(4), dia(5, algo), dia(6), dia(7), dia(8)))
         assertEquals(
-            listOf("Martes 3, libre", "", "Jueves 5 y viernes 6, libres", "", "Del domingo 8 al martes 10, libres"),
+            listOf("Mar 3: nada", "", "Jue 5 y vie 6: nada", "", "Del dom 8 al mar 10: nada"),
             t.map { if (it is TramoAgenda.Libres) libresAgenda(it) else "" },
         )
         assertEquals("hoy, lunes 2 de noviembre, 2 cosas", celdaAgenda(AgendaUnDia(hoy, listOf(AgendaCumple("Marcos")), listOf(algo)), hoy))

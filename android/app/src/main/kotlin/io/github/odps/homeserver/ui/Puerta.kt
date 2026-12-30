@@ -91,8 +91,8 @@ fun Puerta(app: AppNativa, nucleo: Homeserver, vuelve: () -> Unit, dentro: @Comp
     Column(Modifier.fillMaxSize()) {
         AltoApp(app.titulo, "", vuelve)
         val hueco = Modifier.padding(horizontal = Medida.s3)
-        if (hayBloqueo) Vacio("Con tu huella", "O con el bloqueo del móvil: lo de aquí es solo tuyo.", hueco, boton = "Abrir") { veces++ }
-        else Vacio("Falta el bloqueo del móvil", "Pon un PIN o una huella en los ajustes del móvil para verlo aquí. Mientras, está en la web.", hueco, boton = "Abrir en la web") {
+        if (hayBloqueo) Vacio("Con tu huella", texto = "O con el bloqueo del móvil: lo de aquí es solo tuyo.", modifier = hueco, boton = "Abrir") { veces++ }
+        else Vacio("Falta el bloqueo del móvil", texto = "Pon un PIN o una huella en los ajustes del móvil para verlo aquí. Mientras, está en la web.", modifier = hueco, boton = "Abrir en la web") {
             web.abre(app = app.id)
         }
     }

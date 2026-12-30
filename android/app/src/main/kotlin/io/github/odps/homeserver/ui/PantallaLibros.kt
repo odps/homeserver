@@ -45,8 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,11 +62,13 @@ import io.github.odps.homeserver.nucleo.Libro
 import io.github.odps.homeserver.nucleo.LibroEstado
 import io.github.odps.homeserver.nucleo.LibroSerie
 import io.github.odps.homeserver.nucleo.LibrosOrden
+import io.github.odps.homeserver.nucleo.aMedias
 import io.github.odps.homeserver.nucleo.busca
 import java.time.Instant
+import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 
-private enum class LibrosFiltro(val nombre: String) { TODOS("Todos"), PENDIENTES("Pendientes"), LEIDOS("Leídos"), AQUI("En el móvil") }
+private enum class LibrosFiltro(val nombre: String) { TODOS("Todos"), LEYENDO("Leyendo"), PENDIENTES("Pendientes"), LEIDOS("Leídos"), AQUI("En el móvil") }
 
 private val NOMBRES = mapOf(LibrosOrden.RECIENTES to "Los últimos", LibrosOrden.TITULO to "Por título", LibrosOrden.AUTOR to "Por autoría")
 
@@ -103,6 +107,7 @@ fun PantallaLibros(nucleo: Homeserver, vuelve: () -> Unit) {
             todos.filter {
                 when (filtro) {
                     LibrosFiltro.TODOS -> true
+                    LibrosFiltro.LEYENDO -> it.estado == LibroEstado.LEYENDO
                     LibrosFiltro.PENDIENTES -> it.estado == LibroEstado.PENDIENTE
                     LibrosFiltro.LEIDOS -> it.estado == LibroEstado.LEIDO
                     LibrosFiltro.AQUI -> enElMovil(it.id)
@@ -110,17 +115,24 @@ fun PantallaLibros(nucleo: Homeserver, vuelve: () -> Unit) {
             }.busca(texto.text.toString(), orden)
         }
     }
-    val leyendo = inicio.valor?.leyendo.orEmpty()
+    val leyendo = remember(inicio.valor, e.valor) { aMedias(inicio.valor, e.valor) }
     val series = inicio.valor?.series.orEmpty()
     val anterior = e.de == null && e.fallo == Fallo.ServidorAnterior
     // Lo que no se lee aquí se abre en la web; lo demás, en su sitio.
     val lee = { l: Libro -> if (l.seLee) LibrosLectorActivity.abre(contexto, l.id) else web.abre(ruta = l.ruta) }
 
+    val voz = LocalVoz.current
+    val leido = { l: Libro ->
+        app.ambito.launch { libros.marca(l.id, LibroEstado.LEIDO) }
+        voz.di("Leído: ${l.titulo}", "Deshacer", { app.ambito.launch { libros.marca(l.id, LibroEstado.LEYENDO) } })
+        Unit
+    }
+
     // Al buscar, lo que sale va justo debajo de la caja: lo de encima se quita, y el teclado no la tapa.
     val buscando by remember { derivedStateOf { texto.text.isNotEmpty() } }
     Column(Modifier.fillMaxSize().imePadding()) {
         AltoApp(
-            "Libros", listOfNotNull(cuantosLibros(todos, enteros.keys.count { it.startsWith("libros/file/book/") }), comoVa(libros, e)).joinToString(" · "), vuelve,
+            "Libros", listOfNotNull(cuantosLibros(todos, enteros.keys.count { it.startsWith("libros/file/book/") }), comoVa(libros, e.copy(fallo = null))).joinToString(" · "), vuelve, // el fallo ya lo dice la nota de debajo
             enLaWeb = "Añadir libros, compartirlos y leer cómics por capítulos",
         ) { web.abre(app = "libros") }
         Linea()
@@ -129,8 +141,8 @@ fun PantallaLibros(nucleo: Homeserver, vuelve: () -> Unit) {
             val lista = rememberLazyGridState()
             DiceLoNoQuerido(rechazadas.size, lista)
             LazyVerticalGrid(
-                GridCells.Adaptive(if (letraGrande) 220.dp else 146.dp), Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3, bottom = Medida.s4),
-                horizontalArrangement = Arrangement.spacedBy(Medida.s3), verticalArrangement = Arrangement.spacedBy(Medida.s3),
+                GridCells.Adaptive(if (letraGrande) 220.dp else 146.dp), Modifier.fillMaxSize().clipToBounds(), lista, contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3, bottom = Medida.s4),
+                horizontalArrangement = Arrangement.spacedBy(Medida.s3), verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 // Siempre la primera: si no, lo que llega después se pondría encima, donde no se ve.
                 entera("cima") { Spacer(Modifier.height(1.dp)) }
@@ -142,15 +154,15 @@ fun PantallaLibros(nucleo: Homeserver, vuelve: () -> Unit) {
                 when {
                     anterior -> entera("anterior") { ServidorAnterior("libros", web) }
                     e.de == null && e.fallo != null && !e.cargando -> entera("mal") {
-                        Vacio("La biblioteca no ha llegado", e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { refresca() } }
+                        Vacio("La biblioteca no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { aqui.launch { refresca() } }
                     }
                     e.de == null -> entera("espera") { Esperando() }
                     todos.isEmpty() && series.isEmpty() -> entera("vacia") {
-                        Vacio("Aún no hay libros", "Se añaden desde la web: un EPUB, un PDF o un cómic tuyo, o uno de los catálogos gratuitos.", boton = "Abrir en la web") { web.abre(app = "libros") }
+                        Vacio("Tu estantería está vacía", boton = "Añadir libros en la web") { web.abre(app = "libros") }
                     }
                     else -> {
                         if (e.fallo != null) entera("nota") { NotaVieja(e, ahora(), Modifier.padding(top = Medida.s2)) }
-                        if (leyendo.isNotEmpty() && !buscando) entera("sigue") { SeguirLeyendo(leyendo, portadas, e.de, { enElMovil(it) }, lee) }
+                        if (leyendo.isNotEmpty() && !buscando) entera("sigue") { SeguirLeyendo(leyendo, portadas, e.de, ahora(), { enElMovil(it) }, lee, leido) }
                         if (series.isNotEmpty() && !buscando) entera("series") { Series(series) { web.abre(ruta = it.ruta) } }
                         entera("biblioteca") {
                             Cabecera("Biblioteca", cuantas = todos.size, de = "libros")
@@ -185,31 +197,62 @@ private fun LazyGridScope.entera(clave: String, dentro: @Composable ColumnScope.
 
 /** El último, en grande y a un toque; los demás, al lado. */
 @Composable
-private fun SeguirLeyendo(leyendo: List<Libro>, portadas: LibrosPortadas, vez: Any?, aqui: (String) -> Boolean, lee: (Libro) -> Unit) {
+private fun SeguirLeyendo(leyendo: List<Libro>, portadas: LibrosPortadas, vez: Any?, ahora: ZonedDateTime, aqui: (String) -> Boolean, lee: (Libro) -> Unit, leido: (Libro) -> Unit) {
     val l = leyendo.first()
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Seguir leyendo") { lee(l) },
-        Arrangement.spacedBy(Medida.s3), Alignment.CenterVertically,
-    ) {
-        PortadaLibro(l, portadas, Modifier.width(if (letraGrande) 88.dp else 124.dp), vez)
+    val estrecha = letraGrande || bajo
+    Row(Modifier.fillMaxWidth().padding(top = Medida.s2), Arrangement.spacedBy(Medida.s3), Alignment.CenterVertically) {
+        // También se abre tocando la portada; para TalkBack basta con el botón.
+        Box(Modifier.clearAndSetSemantics {}.clickable { lee(l) }) { PortadaLibro(l, portadas, Modifier.width(if (estrecha) 96.dp else 124.dp), vez) }
         Column(Modifier.weight(1f), Arrangement.spacedBy(Medida.s1)) {
-            Etiqueta("Seguir leyendo", tinta = aspecto.accent)
-            Text(l.titulo, style = Estilo.portada, color = color.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            l.sitio?.texto?.let { Text(it, style = Estilo.cuerpo, color = color.ink2, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            CintaLibro(l.sitio?.parte ?: 0.0, Modifier.padding(top = Medida.s1))
-            Text(listOfNotNull((l.sitio?.parte ?: 0.0).librosPct(), "en el móvil".takeIf { aqui(l.id) }).joinToString(" · "), style = Estilo.cifra, color = color.muted)
+            Titular(l.titulo, Modifier.semantics { heading() }, lineas = 3)
+            if (l.autores.isNotEmpty()) Text(l.autores.joinToString(", "), style = Estilo.menor, color = color.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            l.sitio?.let { CintaLibro(it.parte, Modifier.padding(top = Medida.s1)) }
+            Text(
+                puntosPegados(listOfNotNull(porDondeLibro(l), l.sitio?.texto, l.sitio?.let { hace(it.hora, ahora.toInstant()) }, "en el móvil".takeIf { aqui(l.id) }).joinToString(" · ")),
+                style = Estilo.menor, color = color.ink2, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+            if (!estrecha) Continuar(l, lee, leido)
         }
     }
-    if (leyendo.size > 1) LazyRow(Modifier.padding(top = Medida.s3), horizontalArrangement = Arrangement.spacedBy(Medida.s3)) {
-        items(leyendo.drop(1), { it.id }) { o ->
-            Column(Modifier.width(96.dp).clickable(role = Role.Button, onClickLabel = "Seguir leyendo") { lee(o) }, Arrangement.spacedBy(5.dp)) {
-                PortadaLibro(o, portadas, Modifier.fillMaxWidth(), vez)
-                CintaLibro(o.sitio?.parte ?: 0.0)
-                Text(o.titulo, style = Estilo.menor, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text((o.sitio?.parte ?: 0.0).librosPct(), style = Estilo.cifra, color = color.muted)
+    if (estrecha) Continuar(l, lee, leido)
+    if (leyendo.size > 1) {
+        Cabecera("Seguir leyendo", cuantas = leyendo.size - 1, de = "libros más a medias")
+        LazyRow(Modifier.fillMaxWidth().padding(top = Medida.s3), horizontalArrangement = Arrangement.spacedBy(Medida.s3)) {
+            items(leyendo.drop(1), { it.id }) { o ->
+                Column(Modifier.width(if (letraGrande) 140.dp else 100.dp).clickable(role = Role.Button, onClickLabel = "Continuar") { lee(o) }, Arrangement.spacedBy(4.dp)) {
+                    PortadaApoyada(o, portadas, vez)
+                    Text(o.titulo, Modifier.padding(top = 4.dp), style = Estilo.menor, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(porDondeLibro(o), style = Estilo.menor, color = color.muted)
+                }
             }
         }
     }
+}
+
+/** Al que se ha llegado al final solo le falta darlo por leído. */
+@Composable
+private fun Continuar(l: Libro, lee: (Libro) -> Unit, leido: (Libro) -> Unit) {
+    val sobre = Modifier.padding(top = Medida.s1)
+    val marca = @Composable { m: Modifier -> if (l.acabado) Boton("Marcar como leído", m, Clase.ACENTO) { leido(l) } }
+    val sigue = @Composable { m: Modifier -> Boton("Continuar", m, if (l.acabado) Clase.NORMAL else Clase.ACENTO) { lee(l) } }
+    // Tumbado no hay alto para uno debajo de otro.
+    if (bajo && !letraGrande) Row(sobre, Arrangement.spacedBy(Medida.s2), Alignment.CenterVertically) {
+        sigue(Modifier.weight(1f))
+        marca(Modifier.weight(1f))
+    } else Column(sobre, Arrangement.spacedBy(Medida.s2)) {
+        marca(Modifier.fillMaxWidth())
+        sigue(Modifier.fillMaxWidth())
+    }
+}
+
+/** Uno marcado «leyendo» puede no haberse abierto nunca. */
+private fun porDondeLibro(l: Libro) = l.sitio?.parte?.librosPct() ?: "Sin abrir aún"
+
+/** En su estante, y con lo leído en el canto de abajo. */
+@Composable
+private fun PortadaApoyada(l: Libro, portadas: LibrosPortadas, vez: Any?) = Box(Modifier.fillMaxWidth().apoyada()) {
+    PortadaLibro(l, portadas, Modifier.fillMaxWidth(), vez)
+    if (l.estado == LibroEstado.LEYENDO) l.sitio?.let { CintaLibro(it.parte, Modifier.align(Alignment.BottomCenter)) }
 }
 
 @Composable
@@ -238,14 +281,13 @@ private fun numeroLibro(n: Double) = if (n % 1.0 == 0.0) "${n.toLong()}" else "$
 @Composable
 private fun Tomo(l: Libro, portadas: LibrosPortadas, vez: Any?, aqui: Boolean, abre: () -> Unit) {
     Column(Modifier.clickable(role = Role.Button, onClickLabel = "Ver la ficha", onClick = abre).padding(bottom = Medida.s1), Arrangement.spacedBy(4.dp)) {
-        PortadaLibro(l, portadas, Modifier.fillMaxWidth(), vez)
-        if (l.estado == LibroEstado.LEYENDO && l.sitio != null) CintaLibro(l.sitio!!.parte)
-        Text(l.titulo, Modifier.padding(top = 2.dp), style = Estilo.fila, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        PortadaApoyada(l, portadas, vez)
+        Text(l.titulo, Modifier.padding(top = 5.dp), style = Estilo.fila, color = color.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (l.autores.isNotEmpty()) Text(l.autores.joinToString(", "), style = Estilo.menor, color = color.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val que = listOfNotNull(
             when (l.estado) {
                 LibroEstado.LEIDO -> "Leído"
-                LibroEstado.LEYENDO -> (l.sitio?.parte ?: 0.0).librosPct()
+                LibroEstado.LEYENDO -> porDondeLibro(l)
                 LibroEstado.PENDIENTE -> null
             },
             "En el móvil".takeIf { aqui },
@@ -304,7 +346,7 @@ private fun FichaLibro(deLista: Libro, vez: Instant?, nucleo: Homeserver, portad
                 LinearProgressIndicator({ parte.toFloat() }, Modifier.fillMaxWidth(), color = aspecto.accent, trackColor = color.ruleSoft)
             }
             bajando[l.id]?.let { Text(it.texto, style = Estilo.menor, color = color.danger) }
-            Boton(if (!l.seLee) "Leer en la web" else if (l.sitio != null) "Seguir leyendo" else "Leer", Modifier.fillMaxWidth(), Clase.PRINCIPAL) {
+            Boton(if (!l.seLee) "Leer en la web" else if (l.estado == LibroEstado.LEIDO) "Releer" else if (l.sitio != null || l.estado == LibroEstado.LEYENDO) "Continuar" else "Empezar a leer", Modifier.fillMaxWidth(), Clase.ACENTO) {
                 cierra()
                 lee(l)
             }

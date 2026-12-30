@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los accesos del icono, y con quién se comparte desde otras apps. -->
+<resources>
+    <string name="acceso_talia">Talia</string>
+    <string name="acceso_talia_largo">Hablar con Talia</string>
+    <string name="acceso_gasto">Apuntar gasto</string>
+    <string name="acceso_gasto_largo">Apuntar un gasto</string>
+    <string name="acceso_compra">Añadir a la compra</string>
+    <string name="acceso_compra_largo">Añadir algo a la compra</string>
+    <string name="acceso_leer">Seguir leyendo</string>
+    <string name="acceso_leer_largo">Seguir con el libro a medias</string>
+    <string name="papeles">Papeles</string>
+</resources>

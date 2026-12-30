@@ -165,9 +165,6 @@ private fun Etiquetas(d: HabitosDiario, conocidas: List<String>, manos: ManosHab
                 Pildora(t, esta) { if (esta || caben) manos.toca { etiquetas(d.dia, if (esta) d.etiquetas - t else d.etiquetas + t) } }
             }
         }
-        if (caben) Row(horizontalArrangement = Arrangement.spacedBy(Medida.s1), verticalAlignment = Alignment.Bottom) {
-            Caja(otra, foco, "Otra etiqueta", Modifier.weight(1f), mayusculas = KeyboardCapitalization.None, alIntro = { anade() })
-            Redondo(Iconos.mas, "Añadir la etiqueta", ocupado = otra.text.isBlank(), onClick = { anade() })
-        }
+        if (caben) CajaConMas(otra, foco, "Otra etiqueta", "Añadir la etiqueta", mayusculas = KeyboardCapitalization.None) { anade() }
     }
 }

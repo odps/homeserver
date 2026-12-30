@@ -91,7 +91,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.odps.homeserver.Aplicacion
 import io.github.odps.homeserver.abre
 import io.github.odps.homeserver.aplicacion
-import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Libro
 import io.github.odps.homeserver.nucleo.LibroEstado
 import io.github.odps.homeserver.nucleo.LibroSitio
@@ -119,10 +118,21 @@ private const val ACABADO = .995
 private const val OTRA_VEZ = 60_000L // si Android lo vuelve a cerrar antes, es que no cabe
 private const val NO_LLEGA = 40_000L // el más gordo se abre en unos segundos
 
-/** Cómo se ve: los tres temas del lector de la web. */
-data class LibrosComo(val tema: String, val letra: Int) {
-    val fondo get() = when (tema) { "oscuro" -> Color(0xff121212); "sepia" -> Color(0xfff4ecd8); else -> Color.White }
-    val tinta get() = when (tema) { "oscuro" -> Color(0xffd7d4cd); "sepia" -> Color(0xff5b4636); else -> Color(0xff1d1c1a) }
+/** Cómo se ve: los temas del lector de la web. [tema] null, el de fábrica: como la app, que va con el móvil ([noche]). */
+data class LibrosComo(val tema: String?, val noche: Boolean, val letra: Int) {
+    private val colores: List<Color> get() = when (tema) {
+        "claro" -> listOf(Color.White, Color(0xff1d1c1a), Color(0xff2f6f5e))
+        "sepia" -> listOf(Color(0xfff4ecd8), Color(0xff5b4636), Color(0xff8a5a2b))
+        "oscuro" -> listOf(Color(0xff121212), Color(0xffd7d4cd), Color(0xff6cc3a7))
+        else -> (if (noche) Oscuro else Claro).let { listOf(it.paper, it.ink, if (noche) AcentoLibros.oscuro else AcentoLibros.claro) }
+    }
+    val fondo get() = colores[0]
+    val tinta get() = colores[1]
+    val enlace get() = colores[2]
+    val oscuro get() = if (tema == null) noche else tema == "oscuro"
+
+    /** Manda sobre los colores que traiga el libro: muchos fijan texto negro sobre blanco. */
+    val impone get() = oscuro || tema == "sepia"
 }
 
 class LibrosCapitulo(val texto: String, val a: String, val nivel: Int)
@@ -302,7 +312,7 @@ private fun Lector(id: String) {
     var fallo by remember { mutableStateOf<String?>(null) }
     var otraVez by remember { mutableIntStateOf(0) }
     val delMovil = isSystemInDarkTheme()
-    val como = LibrosComo(ajustes?.tema ?: if (delMovil) "oscuro" else "claro", ajustes?.letra ?: 100)
+    val como = LibrosComo(ajustes?.tema, delMovil, ajustes?.letra ?: 100)
 
     val ficha = mira(libros.fichas[id])
     val bajando by libros.bajando.collectAsStateWithLifecycle()
@@ -330,7 +340,7 @@ private fun Lector(id: String) {
         libro = con
         va.hora = con.sitio?.hora ?: Instant.EPOCH
         try {
-            val tema = LibrosComo(a.tema ?: if (delMovil) "oscuro" else "claro", a.letra)
+            val tema = LibrosComo(a.tema, delMovil, a.letra)
             mando = abreLibro(contexto, app, con, tema, va) ?: return@LaunchedEffect run { fallo = "El libro ya no está en el móvil." }
         } catch (e: CancellationException) {
             throw e
@@ -374,8 +384,8 @@ private fun Lector(id: String) {
     val barras = va.barras || fallo != null || !va.abierto
     // Lo de alrededor, con el tema del libro y no con el del móvil.
     val configuracion = LocalConfiguration.current
-    val suya = remember(configuracion, como.tema) {
-        Configuration(configuracion).apply { uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or if (como.tema == "oscuro") Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
+    val suya = remember(configuracion, como.oscuro) {
+        Configuration(configuracion).apply { uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or if (como.oscuro) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
     }
     CompositionLocalProvider(LocalConfiguration provides suya, LocalVoz provides voz) {
         Tema(AcentoLibros) {
@@ -394,7 +404,7 @@ private fun Lector(id: String) {
                     fallo != null -> Box(Modifier.align(Alignment.Center).safeDrawingPadding().padding(top = 56.dp).verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3)) {
                         val web = web(app.nucleo)
                         val seArregla = bajando[id] != null || va.seFue
-                        Vacio(l?.titulo ?: "No está", fallo!!, boton = if (seArregla) "Probar otra vez" else "Abrir en la web".takeIf { l != null }) {
+                        Vacio(l?.titulo ?: "No está", texto = fallo!!, boton = if (seArregla) "Probar otra vez" else "Abrir en la web".takeIf { l != null }) {
                             if (seArregla) {
                                 va.guarda(ya = false) // la última página, si aún no se había apuntado
                                 otraVez++
@@ -469,11 +479,11 @@ private fun PantallaEntera(va: LibrosLectura, como: LibrosComo) {
     val vista = LocalView.current
     val ventana = LocalActivity.current!!.window
     val conBarras = va.barras || !va.abierto
-    LaunchedEffect(conBarras, como.tema) {
+    LaunchedEffect(conBarras, como.oscuro) {
         WindowCompat.getInsetsController(ventana, vista).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            isAppearanceLightStatusBars = como.tema != "oscuro"
-            isAppearanceLightNavigationBars = como.tema != "oscuro"
+            isAppearanceLightStatusBars = !como.oscuro
+            isAppearanceLightNavigationBars = !como.oscuro
             if (conBarras) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars())
         }
     }
@@ -585,7 +595,7 @@ private fun HojaAjustes(ajustes: LibrosAjustes, como: LibrosComo, conLetra: Bool
             Column(verticalArrangement = Arrangement.spacedBy(Medida.s1)) {
                 Etiqueta("Color")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("claro" to "Claro", "sepia" to "Sepia", "oscuro" to "Oscuro").forEach { (t, nombre) ->
+                    listOf(null to "Como la app", "claro" to "Claro", "sepia" to "Sepia", "oscuro" to "Oscuro").forEach { (t, nombre) ->
                         Pildora(nombre, como.tema == t, Iconos.hecho, Role.RadioButton) { ajusta(ajustes.copy(tema = t)) }
                     }
                 }

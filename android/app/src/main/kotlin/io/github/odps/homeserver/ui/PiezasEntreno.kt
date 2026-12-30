@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -40,36 +37,26 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.odps.homeserver.nucleo.EntrenoPeso
 import io.github.odps.homeserver.nucleo.EntrenoSerie
 import io.github.odps.homeserver.nucleo.EntrenoTipo
 
-// Para tocar con un pulgar y las manos sudadas: teclas de 60 dp, y los números a la vista.
+// Para tocar con un pulgar y las manos sudadas: teclas de 60 dp (48 de lado, donde no cabe más), y los números a la vista.
 
-val CifraEntreno = Estilo.titulo.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", lineHeight = 1.1.em)
+val CifraEntreno = Estilo.marcador.copy(fontSize = Letra.title)
 
 /** Para que sobreviva a girar. */
 val GuardaAjuste = Saver<AjusteEntreno, List<Double>>({ listOf(it.cantidad, it.kg, it.rir?.toDouble() ?: -1.0) }, { (c, k, r) -> AjusteEntreno(c, k, r.toInt().takeIf { it >= 0 }) })
 
 /** El de cada pantalla: uno, y abajo. */
 @Composable
-fun BotonEntreno(texto: String, modifier: Modifier = Modifier, vale: Boolean = true, onClick: () -> Unit) {
-    val toque = remember { MutableInteractionSource() }
-    val pulsado by toque.collectIsPressedAsState()
-    val forma = RoundedCornerShape(Medida.r)
-    Box(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).clip(forma).background(if (!vale) color.ruleSoft else aspecto.accent.copy(alpha = if (pulsado) .85f else 1f))
-            .clickable(toque, androidx.compose.material3.ripple(), enabled = vale, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp),
-        Alignment.Center,
-    ) { Text(texto, style = Estilo.boton.copy(fontSize = 20.sp), color = if (vale) aspecto.accentInk else color.muted, textAlign = TextAlign.Center) }
-}
+fun BotonEntreno(texto: String, modifier: Modifier = Modifier, vale: Boolean = true, onClick: () -> Unit) =
+    Boton(texto, modifier.fillMaxWidth().heightIn(min = if (bajo) 56.dp else 64.dp), Clase.ACENTO, ocupado = !vale, onClick = onClick)
 
 /** Un número con su − y su +. Tocarlo deja escribirlo. */
 @Composable
@@ -77,11 +64,13 @@ fun RuedaEntreno(nombre: String, valor: String, unidad: String, menos: () -> Uni
     var escribiendo by rememberSaveable { mutableStateOf(false) }
     val dicho = "$valor $unidad"
     Column(modifier, Arrangement.spacedBy(Medida.s1), Alignment.CenterHorizontally) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(onClickLabel = "Escribirlo", role = Role.Button) { escribiendo = true }
-                .heightIn(min = 56.dp).clearAndSetSemantics { contentDescription = "$nombre, $dicho" },
-            Arrangement.Center, Alignment.CenterHorizontally,
-        ) {
+        val cifra = Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(onClickLabel = "Escribirlo", role = Role.Button) { escribiendo = true }
+            .heightIn(min = if (bajo) Medida.tap else 56.dp).clearAndSetSemantics { contentDescription = "$nombre, $dicho" }
+        // De lado, en una línea: así se ve también la reserva.
+        if (bajo) Row(cifra, Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            Text(valor, Modifier.alignByBaseline(), style = CifraEntreno, color = color.ink)
+            Text(unidad, Modifier.alignByBaseline(), style = Estilo.menor, color = color.muted)
+        } else Column(cifra, Arrangement.Center, Alignment.CenterHorizontally) {
             Text(valor, style = CifraEntreno, color = color.ink, textAlign = TextAlign.Center)
             Text(unidad, style = Estilo.menor, color = color.muted)
         }
@@ -107,7 +96,7 @@ private fun Tecla(signo: String, nombre: String, valor: String, modifier: Modifi
     val toque = LocalHapticFeedback.current
     val forma = RoundedCornerShape(Medida.r)
     Box(
-        modifier.heightIn(min = 60.dp).clip(forma).background(color.card).border(1.dp, color.field, forma)
+        modifier.heightIn(min = if (bajo) Medida.tap else 60.dp).clip(forma).background(color.card).border(1.dp, color.field, forma)
             .clickable(role = Role.Button) {
                 toque.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()

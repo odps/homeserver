@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cómo se ve al elegirlo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:id="@+id/titulo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?android:attr/selectableItemBackground"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/nombre"
+            style="@style/WidgetNombre"
+            android:text="@string/noticias" />
+
+        <TextView
+            android:id="@+id/cuenta"
+            style="@style/WidgetMenor"
+            android:text="@string/noticias_ejemplo_dia" />
+    </LinearLayout>
+
+    <!-- El filete doble, que solo lo lleva Noticias. -->
+    <LinearLayout
+        android:id="@+id/doble"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:background="@color/ink" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="2dp"
+            android:background="@color/ink" />
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="vertical"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
+
+        <TextView
+            style="@style/WidgetTexto.Serif.Titular"
+            android:maxLines="2"
+            android:text="@string/noticias_ejemplo_1" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/noticias_ejemplo_medio" />
+    </LinearLayout>
+
+    <FrameLayout style="@style/WidgetFilete" />
+
+    <LinearLayout
+        style="@style/WidgetFila"
+        android:orientation="vertical"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
+
+        <TextView
+            style="@style/WidgetTexto.Serif.Titular"
+            android:maxLines="2"
+            android:text="@string/noticias_ejemplo_2" />
+
+        <TextView
+            style="@style/WidgetMenor"
+            android:text="@string/noticias_ejemplo_medio" />
+    </LinearLayout>
+</LinearLayout>

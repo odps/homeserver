@@ -9,6 +9,7 @@ import io.github.odps.homeserver.nucleo.HabitosPantalla
 import io.github.odps.homeserver.nucleo.HabitosTipo
 import io.github.odps.homeserver.ui.AcentoHabitos
 import io.github.odps.homeserver.ui.CampoHabito
+import io.github.odps.homeserver.ui.CuadroHabito
 import io.github.odps.homeserver.ui.FilaHabito
 import io.github.odps.homeserver.ui.aHoraHabitos
 import io.github.odps.homeserver.ui.aNumeroHabitos
@@ -16,9 +17,10 @@ import io.github.odps.homeserver.ui.cadaHabito
 import io.github.odps.homeserver.ui.dibujoHabito
 import io.github.odps.homeserver.ui.fallaHabito
 import io.github.odps.homeserver.ui.filasHabitos
-import io.github.odps.homeserver.ui.fraseHabitos
 import io.github.odps.homeserver.ui.numeroHabitos
 import io.github.odps.homeserver.ui.pieHabito
+import io.github.odps.homeserver.ui.semanaHabito
+import io.github.odps.homeserver.ui.sobreHabito
 import java.io.File
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -45,8 +47,10 @@ class FilasHabitosTest {
 
     @Test
     fun `como se cuenta`() {
-        assertEquals("2,5 de 8 vasos · Cada día", pieHabito(agua, hoy, hoy))
-        assertEquals("2 días", pieHabito(leer, hoy, hoy))
+        assertEquals("2,5 de 8 vasos", pieHabito(agua, hoy, hoy))
+        assertEquals("", pieHabito(leer, hoy, hoy))
+        assertEquals("Cada día · racha de 2 días", sobreHabito(leer, hoy))
+        assertEquals("L y V", sobreHabito(ingles, hoy))
         assertEquals("L y V", pieHabito(ingles, hoy, hoy))
         assertEquals("1 de 3 esta semana", pieHabito(correr, hoy, hoy))
         assertEquals("1 de 3 esta semana", pieHabito(correr, hoy.minusDays(1), hoy))
@@ -55,10 +59,20 @@ class FilasHabitosTest {
         assertEquals("Ningún día", cadaHabito(ingles.datos.copy(dias = emptyList())))
         assertEquals(listOf("💧", "L", "C"), listOf(agua, leer, leer.copy(nombre = "🏃 correr")).map(::dibujoHabito))
         assertEquals("L, X y D", cadaHabito(ingles.datos.copy(dias = listOf(7, 1, 3))))
-        assertEquals(
-            listOf("Hoy no toca nada", "3 por hacer", "Te queda 1", "Lo de hoy, hecho", "Quedaron 2 sin marcar"),
-            listOf(fraseHabitos(0, 0, true), fraseHabitos(0, 3, true), fraseHabitos(2, 3, true), fraseHabitos(3, 3, true), fraseHabitos(1, 3, false)),
-        )
+    }
+
+    @Test
+    fun `los cuadros de la semana`() {
+        fun cuadros(h: Habito, dia: LocalDate = hoy) = semanaHabito(h, dia, hoy).joinToString("") {
+            when (it) { CuadroHabito.HECHO -> "#"; CuadroHabito.A_MEDIAS -> "/"; CuadroHabito.PENDIENTE -> "!"; CuadroHabito.SIN_HACER -> "o"; CuadroHabito.NO_TOCA -> "." }
+        }
+        assertEquals("ooo/...", cuadros(agua)) // jueves
+        assertEquals("oo##...", cuadros(leer))
+        assertEquals("ooo!...", cuadros(leer.copy(marcas = emptyList())))
+        assertEquals("..o!...", cuadros(leer.copy(marcas = emptyList(), desde = hoy.minusDays(1))))
+        assertEquals("o......", cuadros(ingles)) // hoy no toca, y mañana aún no ha llegado
+        assertEquals("..#!...", cuadros(correr))
+        assertEquals("ooooooo", cuadros(leer, hoy.minusDays(7)))
     }
 
     @Test
