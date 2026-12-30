@@ -74,12 +74,10 @@ func nuevaPuertaAPI(t *testing.T) *puertaAPI {
 	p := &puertaAPI{harness: newHarness(t), app: &appConOps{}}
 	srv := httptest.NewServer(p.app)
 	t.Cleanup(srv.Close)
-	for _, name := range []string{"gastos", "libros"} { // libros no está en conAPI
-		p.g.apps[name] = appSpec{Name: name, Port: portOf(t, srv)}
-	}
+	p.g.apps["gastos"] = appSpec{Name: "gastos", Port: portOf(t, srv)} // hola no está en conAPI
 	conFirma(t, p.harness)
 	p.ana, p.eva = p.client(), p.client()
-	p.appLogin(t, p.ana, "ana", []string{"gastos", "hola", "libros"}, "usuario")
+	p.appLogin(t, p.ana, "ana", []string{"gastos", "hola"}, "usuario")
 	p.appLogin(t, p.eva, "eva", []string{"hola"}, "usuario")
 	token := func(name, user string, apps ...string) string {
 		tok, err := p.g.tokens.create(name, user, apps, time.Hour)
@@ -277,7 +275,7 @@ func TestAPIRutas(t *testing.T) {
 		status       int
 		code         string
 	}{
-		{"POST", "/api/v1/libros/book.list", 404, "not_found"},
+		{"POST", "/api/v1/hola/book.list", 404, "not_found"},
 		{"POST", "/api/v1/nada/book.list", 404, "not_found"},
 		{"POST", "/api/v1/vieja/item.list", 404, "not_found"},
 		{"POST", "/api/v1/gastos", 404, "not_found"},

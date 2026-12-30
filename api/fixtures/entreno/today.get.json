@@ -1,0 +1,248 @@
+{
+  "day": "2026-11-03",
+  "week": [
+    {
+      "day": "2026-11-03",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    },
+    {
+      "day": "2026-11-04",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    },
+    {
+      "day": "2026-11-05",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    },
+    {
+      "day": "2026-11-06",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    },
+    {
+      "day": "2026-11-07",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000002"
+    },
+    {
+      "day": "2026-11-08",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    },
+    {
+      "day": "2026-11-09",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000001"
+    }
+  ],
+  "routines": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "name": "Empuje",
+      "days": [
+        2,
+        5
+      ],
+      "items": [
+        {
+          "exercise": "bench_press",
+          "name": "Press de banca con barra",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 6,
+            "kg": 62.5,
+            "rir": 2
+          },
+          "goal": "3×6 · 62.5 kg · RIR 2",
+          "advice": "Llegaste a 8 con RIR 2 o más en todas las series: sube a 62.5 kg y vuelve a 6.",
+          "stalled": false,
+          "rest_s": 150,
+          "note": "Pausa abajo y escápulas juntas durante toda la serie, sin rebotar en el pecho",
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×8 · 60 kg · RIR 2"
+          }
+        },
+        {
+          "exercise": "overhead_press",
+          "name": "Press militar con barra",
+          "kind": "reps",
+          "sets": 2,
+          "target": {
+            "reps": 6,
+            "kg": 35,
+            "rir": 2
+          },
+          "goal": "2×6 · 35 kg · RIR 2",
+          "advice": "Llevas 4 sesiones sin progresar con 40 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.",
+          "stalled": true,
+          "rest_s": 120,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×6 · 40 kg · RIR 0"
+          }
+        },
+        {
+          "exercise": "u1",
+          "name": "Máquina de press inclinado convergente con agarre neutro y apoyo en el pecho",
+          "kind": "reps",
+          "sets": 4,
+          "target": {
+            "reps": 10,
+            "rir": 1
+          },
+          "goal": "4×10 · RIR 1",
+          "advice": "Primera vez: elige una carga con la que llegues a 10–12 repeticiones dejando 1 en reserva.",
+          "stalled": false,
+          "rest_s": 90
+        },
+        {
+          "exercise": "hollow_hold",
+          "name": "Hollow hold",
+          "kind": "time",
+          "sets": 3,
+          "target": {
+            "seconds": 40,
+            "rir": 1
+          },
+          "goal": "3×40 s · RIR 1",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 60,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×35 s"
+          }
+        },
+        {
+          "exercise": "farmer_carry",
+          "name": "Paseo del granjero",
+          "kind": "distance",
+          "sets": 3,
+          "target": {
+            "meters": 25,
+            "kg": 22,
+            "rir": 2
+          },
+          "goal": "3×25 m · 22 kg · RIR 2",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 90,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×20 m · 22 kg por lado"
+          }
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "name": "Tirón",
+      "days": [],
+      "items": [
+        {
+          "exercise": "lat_pulldown",
+          "name": "Jalón al pecho",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 9,
+            "kg": 50,
+            "rir": 2
+          },
+          "goal": "3×9 · 50 kg · RIR 2",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 90,
+          "last": {
+            "day": "2026-10-29",
+            "summary": "3×8 · 50 kg · RIR 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "name": "Pierna larga de los sábados, también con cadena posterior",
+      "days": [
+        6
+      ],
+      "items": [
+        {
+          "exercise": "back_squat",
+          "name": "Sentadilla trasera con barra",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 5,
+            "rir": 2
+          },
+          "goal": "3×5 · RIR 2",
+          "advice": "Primera vez: elige una carga con la que llegues a 5–7 repeticiones dejando 2 en reserva.",
+          "stalled": false,
+          "rest_s": 180
+        }
+      ]
+    }
+  ],
+  "session": {
+    "day": "2026-11-03",
+    "started_at": "2026-11-03T18:40:00+01:00",
+    "exercises": [
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "aaaaaaaaaaaaaaaa",
+            "reps": 5,
+            "kg": 62.5
+          }
+        ]
+      },
+      {
+        "exercise": "hollow_hold",
+        "name": "Hollow hold",
+        "kind": "time",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "019b5a603f1c7d2a8a510c9f6e2b7d14",
+            "seconds": 40
+          }
+        ]
+      },
+      {
+        "exercise": "back_squat",
+        "name": "Sentadilla trasera con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "cccccccccccccccc",
+            "reps": 5,
+            "kg": 80,
+            "rir": 0
+          }
+        ]
+      },
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "0000000000120000",
+            "reps": 12,
+            "kg": 40
+          }
+        ]
+      }
+    ]
+  },
+  "weight": {
+    "day": "2026-11-03",
+    "kg": 78.4,
+    "avg7": 78.6,
+    "week_change": -0.6
+  }
+}

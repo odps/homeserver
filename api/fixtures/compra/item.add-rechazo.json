@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "No he entendido nada que añadir.",
+    "request_id": "prueba-compra"
+  }
+}

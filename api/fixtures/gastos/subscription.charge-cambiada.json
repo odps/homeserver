@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "Ha cambiado desde que lo abriste.",
+    "details": {
+      "current": {
+        "id": "019b5a60-0000-7000-8000-000000000029",
+        "rev": 124,
+        "name": "Periódico de ejemplo",
+        "amount_cents": 1099,
+        "period": "monthly",
+        "next": "2026-12-09",
+        "notice_days": 3,
+        "category_id": "019b5a60-0000-7000-8000-000000000006",
+        "category": "Suscripciones",
+        "month_cents": 1099
+      }
+    },
+    "request_id": "de-ejemplo"
+  }
+}

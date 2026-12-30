@@ -309,6 +309,7 @@ func newWebEnv(t *testing.T) *webEnv {
 	env.DB = oneConn(t, env.DB, nil)
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
 	svc := newService(env, func() time.Time { return now })
+	svc.reg.Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)
@@ -554,7 +555,7 @@ func TestWebRoutines(t *testing.T) {
 		!strings.Contains(body, `name="filas" value="5"`) || !strings.Contains(body, `value="agarre neutro"`) || !strings.Contains(body, "Rutina guardada.") {
 		t.Fatalf("editar: %d\n%s", code, body)
 	}
-	apptest.NoPlain(t, e.svc.store.db, "routines", "Empuje", "agarre neutro", "bench_press")
+	apptest.NoPlain(t, e.env.DB, "routines", "Empuje", "agarre neutro", "bench_press")
 
 	// Errores: se vuelve a enseñar lo escrito.
 	bad := url.Values{"nombre": {""}, "filas": {"1"}, "k_0": {"bench_press"}, "s_0": {"4"}}

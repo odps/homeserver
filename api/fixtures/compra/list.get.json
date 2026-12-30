@@ -1,0 +1,166 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "rev": 28,
+      "name": "Leche",
+      "section": "lacteos",
+      "done": false
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "rev": 31,
+      "name": "patatas",
+      "qty": "2,5 kg",
+      "section": "fruta",
+      "done": false
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "rev": 30,
+      "name": "pan",
+      "note": "de pueblo",
+      "section": "panaderia",
+      "done": false
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+      "rev": 32,
+      "name": "tomates",
+      "section": "fruta",
+      "done": false
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000005",
+      "rev": 34,
+      "name": "huevos",
+      "section": "lacteos",
+      "done": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000007",
+      "rev": 35,
+      "name": "yogures",
+      "qty": "x4",
+      "section": "lacteos",
+      "done": false,
+      "by": "Talia"
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000008",
+      "rev": 36,
+      "name": "lejía",
+      "section": "limpieza",
+      "done": false,
+      "by": "Talia"
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000009",
+      "rev": 40,
+      "name": "plátanos",
+      "section": "fruta",
+      "done": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000010",
+      "rev": 38,
+      "name": "atún en lata",
+      "qty": "x3",
+      "section": "conservas",
+      "done": false
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000006",
+      "rev": 41,
+      "name": "Servilletas",
+      "qty": "2 paquetes",
+      "note": "De papel, de las blancas",
+      "section": "limpieza",
+      "done": false
+    }
+  ],
+  "sections": [
+    {
+      "key": "fruta",
+      "label": "Fruta y verdura"
+    },
+    {
+      "key": "panaderia",
+      "label": "Panadería"
+    },
+    {
+      "key": "lacteos",
+      "label": "Lácteos y huevos"
+    },
+    {
+      "key": "carne",
+      "label": "Carne"
+    },
+    {
+      "key": "pescado",
+      "label": "Pescado"
+    },
+    {
+      "key": "charcuteria",
+      "label": "Charcutería y quesos"
+    },
+    {
+      "key": "despensa",
+      "label": "Despensa"
+    },
+    {
+      "key": "conservas",
+      "label": "Conservas"
+    },
+    {
+      "key": "congelados",
+      "label": "Congelados"
+    },
+    {
+      "key": "bebidas",
+      "label": "Bebidas"
+    },
+    {
+      "key": "desayuno",
+      "label": "Desayuno y dulces"
+    },
+    {
+      "key": "limpieza",
+      "label": "Limpieza"
+    },
+    {
+      "key": "higiene",
+      "label": "Higiene"
+    },
+    {
+      "key": "mascotas",
+      "label": "Mascotas"
+    },
+    {
+      "key": "otros",
+      "label": "Otros"
+    }
+  ],
+  "running": [
+    {
+      "name": "café",
+      "every_days": 14,
+      "since_days": 14
+    },
+    {
+      "name": "detergente",
+      "every_days": 14,
+      "since_days": 14
+    }
+  ],
+  "usual": [
+    {
+      "name": "aceite de oliva",
+      "times": 3
+    },
+    {
+      "name": "pasta",
+      "times": 2
+    }
+  ]
+}

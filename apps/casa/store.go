@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
@@ -30,8 +30,16 @@ const (
 // consultas filtran por el dueño, salvo las de la tarea periódica (lo que
 // toca avisar, de todos) y las de los precios de la luz, que son públicos.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
+}
+
+// conn es el pool o, dentro de service.change o de una operación, su transacción.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -116,6 +124,8 @@ type taskData struct {
 
 type task struct {
 	ID       int64
+	UID      string // el id de la API
+	Rev      int64
 	Due      time.Time
 	Notified time.Time
 	Created  time.Time
@@ -172,14 +182,14 @@ func (t taskData) every() string {
 	return ""
 }
 
-const taskCols = `id, due, notified, created_at, sealed`
+const taskCols = `id, uid::text, rev, due, notified, created_at, sealed`
 
 func (s store) scanTasks(rows pgx.Rows) ([]task, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (task, error) {
 		var t task
 		var notified *time.Time
 		var sealed []byte
-		if err := r.Scan(&t.ID, &t.Due, &notified, &t.Created, &sealed); err != nil {
+		if err := r.Scan(&t.ID, &t.UID, &t.Rev, &t.Due, &notified, &t.Created, &sealed); err != nil {
 			return t, err
 		}
 		if notified != nil {
@@ -226,26 +236,22 @@ func nullDay(d time.Time) *string {
 	return &s
 }
 
+// addTask va dentro de service.change: cuenta y luego añade.
 func (s store) addTask(ctx context.Context, owner string, t task) (int64, error) {
 	sealed, err := s.box.SealJSON(sealTask, t.taskData)
 	if err != nil {
 		return 0, err
 	}
+	var n int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE owner = $1`, owner).Scan(&n); err != nil {
+		return 0, err
+	}
+	if n >= maxTasks {
+		return 0, errFull
+	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "casa|"+owner); err != nil {
-			return err
-		}
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE owner = $1`, owner).Scan(&n); err != nil {
-			return err
-		}
-		if n >= maxTasks {
-			return errFull
-		}
-		return tx.QueryRow(ctx, `INSERT INTO tasks (owner, due, notified, sealed) VALUES ($1, $2, $3, $4) RETURNING id`,
-			owner, fmtes.ISODay(t.Due), nullDay(t.Notified), sealed).Scan(&id)
-	})
+	err = s.db.QueryRow(ctx, `INSERT INTO tasks (owner, due, notified, sealed) VALUES ($1, $2, $3, $4) RETURNING id`,
+		owner, fmtes.ISODay(t.Due), nullDay(t.Notified), sealed).Scan(&id)
 	return id, err
 }
 
@@ -369,41 +375,34 @@ func (s store) readings(ctx context.Context, owner string) ([]reading, error) {
 }
 
 // addReading apunta una lectura. Si ya había una de ese contador ese día,
-// la sustituye (y devuelve true).
+// la sustituye (y devuelve true). Va dentro de service.change: mira y luego escribe.
 func (s store) addReading(ctx context.Context, owner string, x reading) (int64, bool, error) {
 	sealed, err := s.box.SealJSON(sealReading, x.readingData)
 	if err != nil {
 		return 0, false, err
 	}
+	rows, _ := s.db.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(x.Day))
+	same, err := s.scanReadings(rows)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, o := range same {
+		if o.Meter == x.Meter {
+			_, err := s.db.Exec(ctx, `UPDATE readings SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, o.ID, sealed)
+			return o.ID, true, err
+		}
+	}
+	var n int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM readings WHERE owner = $1`, owner).Scan(&n); err != nil {
+		return 0, false, err
+	}
+	if n >= maxReadings {
+		return 0, false, errFull
+	}
 	var id int64
-	replaced := false
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "casa|"+owner); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(x.Day))
-		same, err := s.scanReadings(rows)
-		if err != nil {
-			return err
-		}
-		for _, o := range same {
-			if o.Meter == x.Meter {
-				id, replaced = o.ID, true
-				_, err := tx.Exec(ctx, `UPDATE readings SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, o.ID, sealed)
-				return err
-			}
-		}
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM readings WHERE owner = $1`, owner).Scan(&n); err != nil {
-			return err
-		}
-		if n >= maxReadings {
-			return errFull
-		}
-		return tx.QueryRow(ctx, `INSERT INTO readings (owner, day, sealed) VALUES ($1, $2, $3) RETURNING id`,
-			owner, fmtes.ISODay(x.Day), sealed).Scan(&id)
-	})
-	return id, replaced, err
+	err = s.db.QueryRow(ctx, `INSERT INTO readings (owner, day, sealed) VALUES ($1, $2, $3) RETURNING id`,
+		owner, fmtes.ISODay(x.Day), sealed).Scan(&id)
+	return id, false, err
 }
 
 func (s store) deleteReading(ctx context.Context, owner string, id int64) error {

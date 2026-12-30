@@ -76,7 +76,8 @@ func (s store) moveExercise(ctx context.Context, owner, from, to string, names [
 	if e, ok := lookup(from); ok {
 		official = e.Name
 	}
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := s.change(ctx, owner, func(tx pgx.Tx) error {
+		res = moveResult{}
 		rows, _ := tx.Query(ctx, `SELECT id, sealed FROM entries WHERE owner = $1 AND ex_token = $2 ORDER BY id FOR UPDATE`, owner, s.exToken(from))
 		type row struct {
 			id int64

@@ -1,0 +1,18 @@
+{
+  "days": [],
+  "tasks": [],
+  "meters": [
+    {
+      "meter": "electricity",
+      "unit": "kWh"
+    },
+    {
+      "meter": "water",
+      "unit": "m³"
+    },
+    {
+      "meter": "gas",
+      "unit": "m³"
+    }
+  ]
+}

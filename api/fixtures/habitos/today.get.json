@@ -1,0 +1,256 @@
+{
+  "today": "2026-11-12",
+  "from": "2026-10-30",
+  "habits": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000001",
+      "rev": 41,
+      "name": "Beber agua",
+      "emoji": "💧",
+      "kind": "amount",
+      "target": 6,
+      "unit": "vasos",
+      "freq": "daily",
+      "step": 1,
+      "start": "2026-10-23",
+      "streak": 0,
+      "best": 3,
+      "week_done": 2,
+      "week_total": 7,
+      "marks": [
+        {
+          "day": "2026-10-30",
+          "amount": 5
+        },
+        {
+          "day": "2026-10-31",
+          "amount": 8
+        },
+        {
+          "day": "2026-11-01",
+          "amount": 7
+        },
+        {
+          "day": "2026-11-02",
+          "amount": 6
+        },
+        {
+          "day": "2026-11-03",
+          "amount": 5
+        },
+        {
+          "day": "2026-11-04",
+          "amount": 8
+        },
+        {
+          "day": "2026-11-05",
+          "amount": 7
+        },
+        {
+          "day": "2026-11-06",
+          "amount": 6
+        },
+        {
+          "day": "2026-11-07",
+          "amount": 5
+        },
+        {
+          "day": "2026-11-08",
+          "amount": 8
+        },
+        {
+          "day": "2026-11-09",
+          "amount": 7
+        },
+        {
+          "day": "2026-11-10",
+          "amount": 6
+        },
+        {
+          "day": "2026-11-11",
+          "amount": 5
+        },
+        {
+          "day": "2026-11-12",
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000002",
+      "rev": 2,
+      "name": "Meditar",
+      "emoji": "🧘",
+      "kind": "yes_no",
+      "freq": "daily",
+      "start": "2026-10-23",
+      "streak": 13,
+      "best": 13,
+      "week_done": 3,
+      "week_total": 7,
+      "marks": [
+        {
+          "day": "2026-10-30",
+          "amount": 1
+        },
+        {
+          "day": "2026-10-31",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-01",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-02",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-03",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-04",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-05",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-06",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-07",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-08",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-09",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-10",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-11",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000003",
+      "rev": 3,
+      "name": "Correr",
+      "emoji": "🏃",
+      "kind": "yes_no",
+      "freq": "weekly",
+      "times": 3,
+      "start": "2026-10-23",
+      "streak": 1,
+      "best": 1,
+      "week_done": 2,
+      "week_total": 3,
+      "marks": [
+        {
+          "day": "2026-10-30",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-01",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-03",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-05",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-07",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-09",
+          "amount": 1
+        },
+        {
+          "day": "2026-11-11",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000004",
+      "rev": 4,
+      "name": "Repasar inglés",
+      "kind": "yes_no",
+      "freq": "weekdays",
+      "weekdays": [
+        1,
+        3,
+        5
+      ],
+      "start": "2026-10-23",
+      "streak": 0,
+      "best": 0,
+      "week_done": 0,
+      "week_total": 3,
+      "marks": []
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000005",
+      "rev": 5,
+      "name": "Leer un libro que no sea del trabajo antes de dormir, sin mi",
+      "kind": "amount",
+      "target": 22.5,
+      "unit": "páginas del capítulo",
+      "freq": "daily",
+      "step": 5,
+      "start": "2026-10-23",
+      "streak": 0,
+      "best": 0,
+      "week_done": 0,
+      "week_total": 7,
+      "marks": [
+        {
+          "day": "2026-11-11",
+          "amount": 7.5
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "day": "2026-11-10",
+      "mood": 2
+    },
+    {
+      "day": "2026-11-11",
+      "energy": 5,
+      "sleep_hours": 7.5,
+      "note": "Comida en el campo.\n\nPor la tarde llovió, y aun así salimos a andar.\nUna línea larga para ver cómo se corta en la pantalla. Una línea larga para ver cómo se corta en la pantalla. Una línea larga para ver cómo se corta en la pantalla. Una línea larga para ver cómo se corta en la pantalla. Una línea larga para ver cómo se corta en la pantalla. Una línea larga para ver cómo se corta en la pantalla.",
+      "tags": [
+        "campo",
+        "familia"
+      ]
+    },
+    {
+      "day": "2026-11-12",
+      "mood": 4,
+      "energy": 3,
+      "sleep_hours": 6,
+      "note": "Mañana tranquila",
+      "tags": [
+        "casa"
+      ]
+    }
+  ]
+}

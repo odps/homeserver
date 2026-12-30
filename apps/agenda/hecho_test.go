@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-ical"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/apptest"
 	"homeserver/platform/db"
@@ -70,7 +71,7 @@ func TestDoneFromNotice(t *testing.T) {
 	now = due
 	svc.fireAlarms(ctx)
 	svc.store.addNotice(ctx, "ana", "resumen", "Buenos días", "", now)
-	apptest.NoPlain(t, svc.store.db, "notices", "Llamar", "taller", "Regar", "Dentista")
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "notices", "Llamar", "taller", "Regar", "Dentista")
 
 	list, err := svc.store.takeNotices(ctx, "ana", now)
 	if err != nil {

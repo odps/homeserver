@@ -47,7 +47,9 @@ type habitData struct {
 }
 
 type habit struct {
-	ID         int64
+	ID         int64  // el de la web y las tools
+	UID        string // el de la API, que vale fuera de esta base
+	Rev        int64  // cambia con cada cambio; lo pone la base
 	Archived   bool
 	Created    time.Time
 	RemindedOn time.Time

@@ -448,7 +448,9 @@ type eventInput struct {
 	NoAlarms bool    // quitar todos los avisos, también esos
 	Due      *time.Time
 	NoDue    bool // tarea: quitar el vencimiento
+	NoStart  bool // tarea: y su comienzo, que sin vencimiento se enseña en su lugar
 	Done     *bool
+	DoneAt   time.Time // cuándo se hizo; a cero, ahora
 }
 
 // before dice si un aviso es de los que se eligen en la app («N minutos
@@ -567,6 +569,10 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 			return err
 		}
 	} else {
+		if in.NoStart {
+			c.Props.Del(ical.PropDateTimeStart)
+			c.Props.Del(ical.PropDuration) // no puede ir sin él
+		}
 		if in.NoDue {
 			c.Props.Del(ical.PropDue)
 		} else if in.Due != nil {
@@ -586,7 +592,11 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 		if in.Done != nil {
 			if *in.Done {
 				c.Props.SetText(ical.PropStatus, "COMPLETED")
-				c.Props.SetDateTime(ical.PropCompleted, now.UTC())
+				at := in.DoneAt
+				if at.IsZero() {
+					at = now
+				}
+				c.Props.SetDateTime(ical.PropCompleted, at.UTC())
 				c.Props.Set(&ical.Prop{Name: ical.PropPercentComplete, Value: "100", Params: ical.Params{}})
 			} else {
 				c.Props.SetText(ical.PropStatus, "NEEDS-ACTION")

@@ -1,0 +1,12 @@
+{
+  "entry": {
+    "day": "2026-11-12",
+    "mood": 4,
+    "energy": 3,
+    "sleep_hours": 6,
+    "note": "Mañana tranquila",
+    "tags": [
+      "casa"
+    ]
+  }
+}

@@ -1,0 +1,1300 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Libros",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/libros/book.get": {
+      "post": {
+        "operationId": "book.get",
+        "summary": "Ver un libro",
+        "description": "La ficha de un libro, con su sinopsis",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-7c1e-7d44-9f0a-3b1c5e7a9d21"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "book": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "authors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "series": {
+                          "type": "string"
+                        },
+                        "series_index": {
+                          "type": [
+                            "null",
+                            "number"
+                          ]
+                        },
+                        "format": {
+                          "type": "string",
+                          "description": "epub, pdf, mobi, azw3, fb2, fbz o cbz"
+                        },
+                        "size_bytes": {
+                          "type": "integer"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "description": "la huella del fichero, que no cambia nunca"
+                        },
+                        "cover": {
+                          "type": "string",
+                          "description": "cambia cuando puede haber otra portada; falta si no tiene"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "pending (pendiente), reading (leyendo) o read (leído)"
+                        },
+                        "progress": {
+                          "type": [
+                            "null",
+                            "object"
+                          ],
+                          "properties": {
+                            "location": {
+                              "type": "string",
+                              "description": "el sitio exacto, un EPUB CFI como lo guarda la web"
+                            },
+                            "fraction": {
+                              "type": "number",
+                              "description": "de 0 a 1"
+                            },
+                            "label": {
+                              "type": "string",
+                              "description": "el capítulo, o «pág. 3 de 40»"
+                            },
+                            "device_id": {
+                              "type": "string",
+                              "description": "el dispositivo donde se leyó"
+                            },
+                            "device": {
+                              "type": "string",
+                              "description": "y su nombre"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "la lectura más reciente en cualquiera de sus dispositivos; falta si no lo ha abierto",
+                          "required": [
+                            "location",
+                            "fraction",
+                            "device_id",
+                            "device",
+                            "at"
+                          ]
+                        },
+                        "added_at": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página en la web"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "genres": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "publisher": {
+                          "type": "string"
+                        },
+                        "published": {
+                          "type": "string",
+                          "description": "como venga en el libro: un año o una fecha"
+                        },
+                        "language": {
+                          "type": "string"
+                        },
+                        "shared": {
+                          "type": "boolean",
+                          "description": "lo ven también las demás cuentas"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title",
+                        "authors",
+                        "format",
+                        "size_bytes",
+                        "sha256",
+                        "status",
+                        "added_at",
+                        "path",
+                        "genres",
+                        "shared"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "book"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/libros/book.list": {
+      "post": {
+        "operationId": "book.list",
+        "summary": "Ver la biblioteca",
+        "description": "Los libros que puede ver, suyos y compartidos, del último añadido al primero",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "series": {
+                            "type": "string"
+                          },
+                          "series_index": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "format": {
+                            "type": "string",
+                            "description": "epub, pdf, mobi, azw3, fb2, fbz o cbz"
+                          },
+                          "size_bytes": {
+                            "type": "integer"
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "description": "la huella del fichero, que no cambia nunca"
+                          },
+                          "cover": {
+                            "type": "string",
+                            "description": "cambia cuando puede haber otra portada; falta si no tiene"
+                          },
+                          "status": {
+                            "type": "string",
+                            "description": "pending (pendiente), reading (leyendo) o read (leído)"
+                          },
+                          "progress": {
+                            "type": [
+                              "null",
+                              "object"
+                            ],
+                            "properties": {
+                              "location": {
+                                "type": "string",
+                                "description": "el sitio exacto, un EPUB CFI como lo guarda la web"
+                              },
+                              "fraction": {
+                                "type": "number",
+                                "description": "de 0 a 1"
+                              },
+                              "label": {
+                                "type": "string",
+                                "description": "el capítulo, o «pág. 3 de 40»"
+                              },
+                              "device_id": {
+                                "type": "string",
+                                "description": "el dispositivo donde se leyó"
+                              },
+                              "device": {
+                                "type": "string",
+                                "description": "y su nombre"
+                              },
+                              "at": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "la lectura más reciente en cualquiera de sus dispositivos; falta si no lo ha abierto",
+                            "required": [
+                              "location",
+                              "fraction",
+                              "device_id",
+                              "device",
+                              "at"
+                            ]
+                          },
+                          "added_at": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "su página en la web"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "authors",
+                          "format",
+                          "size_bytes",
+                          "sha256",
+                          "status",
+                          "added_at",
+                          "path"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/libros/book.mark": {
+      "post": {
+        "operationId": "book.mark",
+        "summary": "Cambiar el estado de un libro",
+        "description": "Lo marca como pendiente, leyendo o leído a esa hora. Si después se puso otro, gana ese",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "pending, reading o read"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se marcó, no cuándo se manda"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "at"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-7c1e-7d44-9f0a-3b1c5e7a9d21",
+                "status": "read",
+                "at": "2026-01-15T21:30:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "book": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "authors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "series": {
+                          "type": "string"
+                        },
+                        "series_index": {
+                          "type": [
+                            "null",
+                            "number"
+                          ]
+                        },
+                        "format": {
+                          "type": "string",
+                          "description": "epub, pdf, mobi, azw3, fb2, fbz o cbz"
+                        },
+                        "size_bytes": {
+                          "type": "integer"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "description": "la huella del fichero, que no cambia nunca"
+                        },
+                        "cover": {
+                          "type": "string",
+                          "description": "cambia cuando puede haber otra portada; falta si no tiene"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "pending (pendiente), reading (leyendo) o read (leído)"
+                        },
+                        "progress": {
+                          "type": [
+                            "null",
+                            "object"
+                          ],
+                          "properties": {
+                            "location": {
+                              "type": "string",
+                              "description": "el sitio exacto, un EPUB CFI como lo guarda la web"
+                            },
+                            "fraction": {
+                              "type": "number",
+                              "description": "de 0 a 1"
+                            },
+                            "label": {
+                              "type": "string",
+                              "description": "el capítulo, o «pág. 3 de 40»"
+                            },
+                            "device_id": {
+                              "type": "string",
+                              "description": "el dispositivo donde se leyó"
+                            },
+                            "device": {
+                              "type": "string",
+                              "description": "y su nombre"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "la lectura más reciente en cualquiera de sus dispositivos; falta si no lo ha abierto",
+                          "required": [
+                            "location",
+                            "fraction",
+                            "device_id",
+                            "device",
+                            "at"
+                          ]
+                        },
+                        "added_at": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página en la web"
+                        }
+                      },
+                      "description": "cómo queda; falta si ese libro ya no está",
+                      "required": [
+                        "id",
+                        "title",
+                        "authors",
+                        "format",
+                        "size_bytes",
+                        "sha256",
+                        "status",
+                        "added_at",
+                        "path"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/libros/library.get": {
+      "post": {
+        "operationId": "library.get",
+        "summary": "Ver lo que se está leyendo",
+        "description": "Los libros que está leyendo y las series de cómic que sigue, con por dónde va en cada cosa",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reading": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "series": {
+                            "type": "string"
+                          },
+                          "series_index": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "format": {
+                            "type": "string",
+                            "description": "epub, pdf, mobi, azw3, fb2, fbz o cbz"
+                          },
+                          "size_bytes": {
+                            "type": "integer"
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "description": "la huella del fichero, que no cambia nunca"
+                          },
+                          "cover": {
+                            "type": "string",
+                            "description": "cambia cuando puede haber otra portada; falta si no tiene"
+                          },
+                          "status": {
+                            "type": "string",
+                            "description": "pending (pendiente), reading (leyendo) o read (leído)"
+                          },
+                          "progress": {
+                            "type": [
+                              "null",
+                              "object"
+                            ],
+                            "properties": {
+                              "location": {
+                                "type": "string",
+                                "description": "el sitio exacto, un EPUB CFI como lo guarda la web"
+                              },
+                              "fraction": {
+                                "type": "number",
+                                "description": "de 0 a 1"
+                              },
+                              "label": {
+                                "type": "string",
+                                "description": "el capítulo, o «pág. 3 de 40»"
+                              },
+                              "device_id": {
+                                "type": "string",
+                                "description": "el dispositivo donde se leyó"
+                              },
+                              "device": {
+                                "type": "string",
+                                "description": "y su nombre"
+                              },
+                              "at": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "la lectura más reciente en cualquiera de sus dispositivos; falta si no lo ha abierto",
+                            "required": [
+                              "location",
+                              "fraction",
+                              "device_id",
+                              "device",
+                              "at"
+                            ]
+                          },
+                          "added_at": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "su página en la web"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "authors",
+                          "format",
+                          "size_bytes",
+                          "sha256",
+                          "status",
+                          "added_at",
+                          "path"
+                        ]
+                      },
+                      "description": "lo que está leyendo, lo último primero; 20 como mucho"
+                    },
+                    "series": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "description": "la web de origen"
+                          },
+                          "last_read": {
+                            "type": [
+                              "null",
+                              "number"
+                            ],
+                            "description": "el último capítulo leído; falta si no ha empezado"
+                          },
+                          "next": {
+                            "type": [
+                              "null",
+                              "object"
+                            ],
+                            "properties": {
+                              "number": {
+                                "type": "number"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "el siguiente sin leer; falta si está al día",
+                            "required": [
+                              "number"
+                            ]
+                          },
+                          "unread": {
+                            "type": "integer",
+                            "description": "capítulos sin leer"
+                          },
+                          "latest_at": {
+                            "type": [
+                              "null",
+                              "string"
+                            ],
+                            "description": "cuándo salió el último"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "su página en la web, donde se lee"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "source",
+                          "unread",
+                          "path"
+                        ]
+                      },
+                      "description": "las series que sigue, primero las que tienen algo que seguir leyendo; 200 como mucho"
+                    }
+                  },
+                  "required": [
+                    "reading",
+                    "series"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/libros/progress.save": {
+      "post": {
+        "operationId": "progress.save",
+        "summary": "Guardar por dónde se va",
+        "description": "Apunta por dónde iba este dispositivo a esa hora. Gana la lectura más reciente, llegue cuando llegue, y es la que devuelve",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "el del libro"
+                  },
+                  "location": {
+                    "type": "string",
+                    "description": "epubcfi(…), 2000 letras como mucho"
+                  },
+                  "fraction": {
+                    "type": "number",
+                    "description": "de 0 a 1"
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "el capítulo, o «pág. 3 de 40»"
+                  },
+                  "device_id": {
+                    "type": "string",
+                    "description": "uno al azar que el móvil guarda; 64 letras como mucho"
+                  },
+                  "device": {
+                    "type": "string",
+                    "description": "el nombre que se enseña en los demás"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se leyó, no cuándo se manda"
+                  }
+                },
+                "required": [
+                  "id",
+                  "location",
+                  "fraction",
+                  "device_id",
+                  "device",
+                  "at"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-7c1e-7d44-9f0a-3b1c5e7a9d21",
+                "location": "epubcfi(/6/8!/4/2/6,/1:0,/3:120)",
+                "fraction": 0.42,
+                "label": "Capítulo 3",
+                "device_id": "3f6c0f1e-movil",
+                "device": "Mi móvil",
+                "at": "2026-01-15T21:30:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "book": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "authors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "series": {
+                          "type": "string"
+                        },
+                        "series_index": {
+                          "type": [
+                            "null",
+                            "number"
+                          ]
+                        },
+                        "format": {
+                          "type": "string",
+                          "description": "epub, pdf, mobi, azw3, fb2, fbz o cbz"
+                        },
+                        "size_bytes": {
+                          "type": "integer"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "description": "la huella del fichero, que no cambia nunca"
+                        },
+                        "cover": {
+                          "type": "string",
+                          "description": "cambia cuando puede haber otra portada; falta si no tiene"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "pending (pendiente), reading (leyendo) o read (leído)"
+                        },
+                        "progress": {
+                          "type": [
+                            "null",
+                            "object"
+                          ],
+                          "properties": {
+                            "location": {
+                              "type": "string",
+                              "description": "el sitio exacto, un EPUB CFI como lo guarda la web"
+                            },
+                            "fraction": {
+                              "type": "number",
+                              "description": "de 0 a 1"
+                            },
+                            "label": {
+                              "type": "string",
+                              "description": "el capítulo, o «pág. 3 de 40»"
+                            },
+                            "device_id": {
+                              "type": "string",
+                              "description": "el dispositivo donde se leyó"
+                            },
+                            "device": {
+                              "type": "string",
+                              "description": "y su nombre"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "la lectura más reciente en cualquiera de sus dispositivos; falta si no lo ha abierto",
+                          "required": [
+                            "location",
+                            "fraction",
+                            "device_id",
+                            "device",
+                            "at"
+                          ]
+                        },
+                        "added_at": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página en la web"
+                        }
+                      },
+                      "description": "cómo queda; falta si ese libro ya no está",
+                      "required": [
+                        "id",
+                        "title",
+                        "authors",
+                        "format",
+                        "size_bytes",
+                        "sha256",
+                        "status",
+                        "added_at",
+                        "path"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

@@ -13,7 +13,6 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
-	"homeserver/platform/textx"
 	"homeserver/platform/ui"
 )
 
@@ -206,14 +205,7 @@ func groupItems(list []item, order []string) ([]sectionView, int, int) {
 			sv = &sectionView{Key: it.Section, Label: sectionLabel(it.Section)}
 			by[it.Section] = sv
 		}
-		v := itemView{ID: it.ID, Name: it.Name, Qty: it.Qty, Note: it.Note, Done: it.Done}
-		switch it.Source {
-		case sourceAssistant:
-			v.By = "Talia"
-		case sourceRecipe:
-			v.By = it.Recipe
-		}
-		sv.Items = append(sv.Items, v)
+		sv.Items = append(sv.Items, itemView{ID: it.ID, Name: it.Name, Qty: it.Qty, Note: it.Note, Done: it.Done, By: it.by()})
 		if it.Done {
 			done++
 		} else {
@@ -391,19 +383,15 @@ func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		return
 	}
 	f := r.PostForm
-	in := &itemForm{ID: id, Name: textx.Clip(f.Get("nombre"), maxName), Qty: textx.Clip(f.Get("cantidad"), maxQty), Note: textx.Clip(f.Get("nota"), maxNote), Section: f.Get("seccion")}
-	if !validSection(in.Section) {
-		http.Error(rw, "Esa sección no existe.", http.StatusBadRequest)
+	in, err := cleanItem(f.Get("nombre"), f.Get("cantidad"), f.Get("nota"), f.Get("seccion"))
+	if errors.Is(err, errSection) {
+		http.Error(rw, string(errSection), http.StatusBadRequest)
+		return
+	} else if err != nil {
+		w.renderItem(rw, r, &itemForm{ID: id, Name: in.Name, Qty: in.Qty, Note: in.Note, Section: in.Section}, err.Error())
 		return
 	}
-	if q, ok := parseQty(in.Qty); ok {
-		in.Qty = q.String()
-	}
-	if in.Name == "" || nameKey(in.Name) == "" {
-		w.renderItem(rw, r, in, "Ponle un nombre.")
-		return
-	}
-	err := w.svc.store.update(r.Context(), who.User, id, in.Name, in.Qty, in.Note, in.Section, w.now())
+	err = w.svc.store.update(r.Context(), who.User, id, in.Name, in.Qty, in.Note, in.Section, w.now())
 	switch {
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)

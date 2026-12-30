@@ -16,7 +16,8 @@ import (
 // crear hábitos, marcar, el diario, los avisos, que nadie vea lo de otro y
 // que nada quede en claro.
 func TestFlowAndPrivacy(t *testing.T) {
-	svc, c := newTestService(t)
+	a := newTestApp(t)
+	svc, c := a.svc, a.c
 	ctx := context.Background()
 	today := fmtes.Day(testNow())
 
@@ -222,7 +223,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"Meditar", "Beber agua", "agua", "vasos", "correr", "proyecto secreto", "nota inventada", "trabajo", "familia",
 		"09:00", "10:00", "21:30", "Racha", "diario", "\"animo\"", "cantidad", "si_no"}
 	for _, tb := range []string{"habits", "checkins", "journal", "settings", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, a.env.DB, tb, words...)
 	}
 
 	// Borrar un hábito se lleva sus marcas.

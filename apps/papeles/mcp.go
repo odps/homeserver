@@ -26,7 +26,7 @@ func typeKeys() string {
 	return strings.Join(keys, ", ")
 }
 
-const filesNote = "Los archivos (escaneos, fotos, PDF) solo se ven en la web de Papeles."
+const filesNote = "Los archivos (escaneos, fotos, PDF) solo se ven en Papeles: en la app del móvil o en la web."
 
 type listIn struct {
 	Todos bool   `json:"todos,omitempty" jsonschema:"true para todos los documentos; por defecto, solo los caducados y los que caducan en los próximos días"`
@@ -214,25 +214,27 @@ func addTools(env *app.Env, svc *service) {
 		})
 	app.AddTool(env, &mcp.Tool{Name: "papeles_guardar", Description: "Crea un documento (sin id; tipo y título obligatorios) o cambia uno (con id: solo los campos que mandes, lo demás se queda igual). La Agenda avisará antes de la caducidad. Los archivos se suben en la web. Tipos: " + typeKeys()},
 		func(ctx context.Context, who app.Identity, in saveIn) (docFull, error) {
-			var d doc
-			if in.ID != 0 {
-				var err error
-				if d, err = svc.store.doc(ctx, who.User, in.ID); errors.Is(err, app.ErrNotFound) {
+			id := in.ID
+			if id != 0 {
+				if _, err := svc.changeDoc(ctx, who.User, id, in.merge); errors.Is(err, app.ErrNotFound) {
 					return docFull{}, app.Bad("no existe ese documento: búscalo con papeles_lista")
 				} else if err != nil {
 					return docFull{}, err
 				}
-			} else if in.Tipo == nil {
-				return docFull{}, app.Bad("falta el tipo: usa una de estas claves: " + typeKeys())
+			} else {
+				if in.Tipo == nil {
+					return docFull{}, app.Bad("falta el tipo: usa una de estas claves: " + typeKeys())
+				}
+				var d doc
+				err := in.merge(&d)
+				if err == nil {
+					id, err = svc.saveDoc(ctx, who.User, d)
+				}
+				if err != nil {
+					return docFull{}, err
+				}
 			}
-			if err := in.merge(&d); err != nil {
-				return docFull{}, err
-			}
-			id, err := svc.saveDoc(ctx, who.User, d)
-			if err != nil {
-				return docFull{}, err
-			}
-			d, err = svc.store.doc(ctx, who.User, id)
+			d, err := svc.store.doc(ctx, who.User, id)
 			if err != nil {
 				return docFull{}, err
 			}

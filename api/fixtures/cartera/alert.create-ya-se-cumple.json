@@ -1,0 +1,12 @@
+{
+  "alert": {
+    "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+    "rev": 14,
+    "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+    "symbol": "ETH",
+    "text": "ETH por debajo de 2.050 € (una vez)",
+    "active": false,
+    "fired_at": "2026-11-06T11:04:00Z",
+    "last_notice": "📉 ETH ha bajado de 2.050 €: ahora 2.000 € (−4,8 % hoy)"
+  }
+}

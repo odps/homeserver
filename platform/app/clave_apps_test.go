@@ -26,7 +26,7 @@ import (
 // en las bases de datos de verdad, y cambiarlo sin migrar deja de leerlo.
 var sealedApps = map[string]map[string]string{
 	"agenda":    {"users.prefs_sealed": "agenda/prefs", "mail_accounts.secret": mailSecret},
-	"asistente": {}, "cartera": {}, "casa": {}, "compra": {}, "gastos": {}, "habitos": {}, "noticias": {}, "papeles": {},
+	"asistente": {}, "cartera": {}, "casa": {}, "compra": {}, "gastos": {}, "habitos": {}, "libros": {}, "noticias": {}, "papeles": {},
 	"coche": {"prices.sealed": "coche/prices/28079"},
 	"entreno": {"custom_exercises.sealed": "entreno/custom", "body_logs.sealed": "entreno/body",
 		"nutrition_goals.sealed": "entreno/goals", "foods.sealed": "entreno/food", "food_logs.sealed": "entreno/meal"},

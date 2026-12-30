@@ -1,0 +1,13 @@
+{
+  "movement": {
+    "id": "019b5a60-0000-7000-8000-000000000027",
+    "rev": 120,
+    "day": "2026-11-09",
+    "kind": "expense",
+    "amount_cents": 1580,
+    "concept": "Entradas de cine",
+    "category_id": "019b5a60-0000-7000-8000-000000000002",
+    "category": "Ocio",
+    "origin": "person"
+  }
+}

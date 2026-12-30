@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
 	"homeserver/platform/statefile"
@@ -62,11 +61,11 @@ type Chapter struct {
 }
 
 type seriesStore struct {
-	db     *pgxpool.Pool
+	db     conn
 	checks *checkTimes
 }
 
-func newSeriesStore(db *pgxpool.Pool) seriesStore {
+func newSeriesStore(db conn) seriesStore {
 	return seriesStore{db: db, checks: &checkTimes{at: map[int64]time.Time{}, saved: map[int64]time.Time{}}}
 }
 
@@ -434,7 +433,7 @@ type seriesService struct {
 	results map[string]string // portada de cada resultado de búsqueda reciente (fuente:id → URL)
 }
 
-func newSeriesService(db *pgxpool.Pool, dir string, urls seriesURLs, hosts []string, allowPrivate bool, log *slog.Logger) (*seriesService, error) {
+func newSeriesService(db conn, dir string, urls seriesURLs, hosts []string, allowPrivate bool, log *slog.Logger) (*seriesService, error) {
 	c := newCatalog(catalogURLs{}, hosts, allowPrivate, log)
 	c.userAgent = comicUserAgent
 	covers, err := newCoverCache(filepath.Join(dir, "series-covers"), c)

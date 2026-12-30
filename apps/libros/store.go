@@ -8,7 +8,8 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"homeserver/platform/app"
 )
@@ -17,6 +18,7 @@ import (
 // y su última posición son de quien pregunta. Los ficheros viven en DATA_DIR.
 type Book struct {
 	ID          int64      `json:"id"`
+	UID         string     `json:"-"` // el id de la API (ops.go)
 	SHA256      string     `json:"sha256"`
 	Format      string     `json:"format"`
 	FileName    string     `json:"file_name"`
@@ -60,9 +62,17 @@ type Progress struct {
 var errNotFound = errors.New("no existe")
 var errForbidden = errors.New("no permitido")
 
-type store struct{ db *pgxpool.Pool }
+type store struct{ db conn }
 
-const bookCols = `b.id, b.sha256, b.format, b.file_name, b.size, b.title, b.authors, b.genres,
+// conn es el pool o la transacción de una operación.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+const bookCols = `b.id, b.uid::text, b.sha256, b.format, b.file_name, b.size, b.title, b.authors, b.genres,
 	b.series, b.series_index, b.language, b.publisher, b.published, b.description, b.isbn, b.has_cover,
 	b.owner, b.visibility, b.source, b.added_at, b.updated_at,
 	coalesce(r.status, 'pendiente'), coalesce(r.favorite, false), r.finished_at,
@@ -83,7 +93,7 @@ func scanBook(row pgx.Row, who app.Identity) (Book, error) {
 	var frac *float32
 	var label *string
 	var at *time.Time
-	err := row.Scan(&b.ID, &b.SHA256, &b.Format, &b.FileName, &b.Size, &b.Title, &b.Authors, &b.Genres,
+	err := row.Scan(&b.ID, &b.UID, &b.SHA256, &b.Format, &b.FileName, &b.Size, &b.Title, &b.Authors, &b.Genres,
 		&b.Series, &b.SeriesIndex, &b.Language, &b.Publisher, &b.Published, &b.Description, &b.ISBN, &b.HasCover,
 		&b.Owner, &b.Visibility, &b.Source, &b.AddedAt, &b.UpdatedAt, &b.Status, &b.Favorite, &b.FinishedAt,
 		&devID, &devName, &loc, &frac, &label, &at)
@@ -183,6 +193,24 @@ func (s store) get(ctx context.Context, who app.Identity, id int64) (Book, error
 		WHERE b.id = $2 AND `+visible, who.User, id), who)
 }
 
+// getUID es get con el id de la API.
+func (s store) getUID(ctx context.Context, who app.Identity, uid string) (Book, error) {
+	var id pgtype.UUID
+	if id.Scan(uid) != nil {
+		return Book{}, errNotFound
+	}
+	return scanBook(s.db.QueryRow(ctx, `SELECT `+bookCols+` FROM books b `+personal+`
+		WHERE b.uid = $2 AND `+visible, who.User, id), who)
+}
+
+// page son hasta limit libros, del último añadido al primero, desde el anterior a before (0: desde
+// el principio).
+func (s store) page(ctx context.Context, who app.Identity, before int64, limit int) ([]Book, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+bookCols+` FROM books b `+personal+`
+		WHERE `+visible+` AND ($2 = 0 OR b.id < $2) ORDER BY b.id DESC LIMIT $3`, who.User, before, limit)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Book, error) { return scanBook(row, who) })
+}
+
 // findCopy busca un libro con ese fichero que la persona ya pueda ver: el suyo
 // o uno compartido. Así no se duplica al subirlo otra vez.
 func (s store) findCopy(ctx context.Context, who app.Identity, sha string) (Book, error) {
@@ -247,16 +275,29 @@ func (s store) update(ctx context.Context, b Book) error {
 	return err
 }
 
-// setStatus cambia el estado de lectura de la persona.
+// setStatus cambia el estado de lectura de la persona, ahora.
 func (s store) setStatus(ctx context.Context, who app.Identity, id int64, status string) error {
+	return s.setStatusAt(ctx, who, id, status, time.Now(), true)
+}
+
+// setStatusAt apunta el estado que puso a esa hora. Sin force, si el de ahora es posterior, no lo
+// toca: lo del móvil puede llegar horas después.
+func (s store) setStatusAt(ctx context.Context, who app.Identity, id int64, status string, at time.Time, force bool) error {
 	if _, err := s.get(ctx, who, id); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `INSERT INTO reading (book_id, username, status, finished_at)
-		VALUES ($1, $2, $3, CASE WHEN $3 = 'leido' THEN now() END)
-		ON CONFLICT (book_id, username) DO UPDATE SET status = excluded.status, updated_at = now(),
-			finished_at = CASE WHEN excluded.status = 'leido' THEN coalesce(reading.finished_at, now()) END`,
-		id, who.User, status)
+	_, err := s.db.Exec(ctx, `INSERT INTO reading (book_id, username, status, finished_at, updated_at)
+		VALUES ($1, $2, $3, CASE WHEN $3 = 'leido' THEN $4::timestamptz END, $4)
+		ON CONFLICT (book_id, username) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
+			finished_at = CASE WHEN excluded.status = 'leido' THEN coalesce(reading.finished_at, excluded.finished_at) END
+		WHERE $5 OR reading.updated_at <= excluded.updated_at`,
+		id, who.User, status, at, force)
+	if err != nil || force || status != "pendiente" {
+		return err
+	}
+	// Ya había leído después de dejarlo pendiente: queda como si hubiera llegado en orden.
+	_, err = s.db.Exec(ctx, `UPDATE reading r SET status = 'leyendo' WHERE book_id = $1 AND username = $2 AND status = 'pendiente'
+		AND EXISTS (SELECT FROM progress p WHERE p.book_id = $1 AND p.username = $2 AND p.updated_at >= r.updated_at)`, id, who.User)
 	return err
 }
 
@@ -267,12 +308,13 @@ func (s store) coverChanged(ctx context.Context, sha string) error {
 	return err
 }
 
-// setFavorite marca o desmarca un libro como favorito de la persona.
+// setFavorite marca o desmarca un libro como favorito de la persona. updated_at es la hora del
+// estado (setStatusAt): sin ninguno puesto, la más antigua.
 func (s store) setFavorite(ctx context.Context, who app.Identity, id int64, fav bool) error {
 	if _, err := s.get(ctx, who, id); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `INSERT INTO reading (book_id, username, status, favorite) VALUES ($1, $2, 'pendiente', $3)
+	_, err := s.db.Exec(ctx, `INSERT INTO reading (book_id, username, status, favorite, updated_at) VALUES ($1, $2, 'pendiente', $3, 'epoch')
 		ON CONFLICT (book_id, username) DO UPDATE SET favorite = excluded.favorite`, id, who.User, fav)
 	return err
 }
@@ -302,9 +344,11 @@ func (s store) saveProgress(ctx context.Context, who app.Identity, bookID int64,
 			return err
 		}
 		if tag.RowsAffected() > 0 {
-			_, err = tx.Exec(ctx, `INSERT INTO reading (book_id, username, status) VALUES ($1, $2, 'leyendo')
-				ON CONFLICT (book_id, username) DO UPDATE SET status = 'leyendo', updated_at = now()
-				WHERE reading.status = 'pendiente'`, bookID, who.User)
+			// Sin tocar updated_at, que es la hora de lo que se marcó: un «leído» de antes de esta
+			// lectura aún puede llegar, y vale.
+			_, err = tx.Exec(ctx, `INSERT INTO reading (book_id, username, status, updated_at) VALUES ($1, $2, 'leyendo', 'epoch')
+				ON CONFLICT (book_id, username) DO UPDATE SET status = 'leyendo'
+				WHERE reading.status = 'pendiente' AND reading.updated_at <= $3`, bookID, who.User, p.UpdatedAt)
 		}
 		return err
 	})

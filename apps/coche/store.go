@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
@@ -32,8 +33,59 @@ const (
 // allSettings), que recorren las cuentas para pedir cada municipio una sola
 // vez y avisar de lo que vence.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si ya
+	// se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// conn es el pool o, dentro de change o de una operación (platform/ops), su transacción.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// in es el store dentro de una transacción. Usar allí el pool sería esperarse a sí misma: la
+// app solo tiene dos conexiones.
+func (s store) in(tx pgx.Tx) store { return store{db: tx, box: s.box} }
+
+// change hace do con el cerrojo de la persona. Lo que escribe en vehicles, refuels, maintenance
+// o expenses pasa por aquí: es el cerrojo que toman el motor y los disparadores, y cogerlo antes
+// que ninguna fila evita que se esperen unos a otros. Los gastos no tienen disparadores, pero
+// «hecho» lee el suyo y lo vuelve a escribir. do puede ejecutarse dos veces.
+func (s store) change(ctx context.Context, owner string, do func(s store) error) error {
+	if s.write == nil {
+		return do(s)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(s.in(tx)) })
+}
+
+// one cambia una fila de la persona; si no está, app.ErrNotFound. owner es $1 e id, $2.
+func (s store) one(ctx context.Context, sql, owner string, id int64, args ...any) error {
+	return s.change(ctx, owner, func(s store) error {
+		tag, err := s.db.Exec(ctx, sql, append([]any{owner, id}, args...)...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return app.ErrNotFound
+		}
+		return err
+	})
+}
+
+// idOf pasa del uid, que es el id de las operaciones, al número con el que se unen las
+// tablas, y de paso dice si la fila es de la persona. table es siempre una constante.
+func (s store) idOf(ctx context.Context, table, owner, uid string) (id int64, err error) {
+	var u pgtype.UUID
+	if u.Scan(uid) != nil {
+		return 0, app.ErrNotFound // no es de ninguna fila, y a la base le parecería un error
+	}
+	err = s.db.QueryRow(ctx, `SELECT id FROM `+table+` WHERE owner = $1 AND uid = $2`, owner, u).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, app.ErrNotFound
+	}
+	return id, err
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -84,7 +136,9 @@ type vehicleData struct {
 }
 
 type vehicle struct {
-	ID      int64
+	ID      int64  // el de la web y las tools
+	UID     string // el de las operaciones, que vale fuera de esta base
+	Rev     int64  // cambia con cada cambio; lo pone la base
 	Created time.Time
 	vehicleData
 }
@@ -101,7 +155,7 @@ func (s store) scanVehicles(rows pgx.Rows) ([]vehicle, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (vehicle, error) {
 		var v vehicle
 		var sealed []byte
-		if err := r.Scan(&v.ID, &v.Created, &sealed); err != nil {
+		if err := r.Scan(&v.ID, &v.UID, &v.Rev, &v.Created, &sealed); err != nil {
 			return v, err
 		}
 		return v, s.box.OpenJSON(sealVehicle, sealed, &v.vehicleData)
@@ -110,12 +164,12 @@ func (s store) scanVehicles(rows pgx.Rows) ([]vehicle, error) {
 
 // vehicles son los de una persona, en el orden en que los añadió.
 func (s store) vehicles(ctx context.Context, owner string) ([]vehicle, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, created_at, sealed FROM vehicles WHERE owner = $1 ORDER BY id`, owner)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, created_at, sealed FROM vehicles WHERE owner = $1 ORDER BY id`, owner)
 	return s.scanVehicles(rows)
 }
 
 func (s store) vehicle(ctx context.Context, owner string, id int64) (vehicle, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, created_at, sealed FROM vehicles WHERE owner = $1 AND id = $2`, owner, id)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, created_at, sealed FROM vehicles WHERE owner = $1 AND id = $2`, owner, id)
 	list, err := s.scanVehicles(rows)
 	if err != nil {
 		return vehicle{}, err
@@ -132,18 +186,15 @@ func (s store) addVehicle(ctx context.Context, owner string, d vehicleData, at t
 		return 0, err
 	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "coche|"+owner); err != nil {
-			return err
-		}
+	err = s.change(ctx, owner, func(s store) error {
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM vehicles WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM vehicles WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxVehicles {
 			return errFull
 		}
-		return tx.QueryRow(ctx, `INSERT INTO vehicles (owner, created_at, sealed) VALUES ($1, $2, $3) RETURNING id`, owner, at, sealed).Scan(&id)
+		return s.db.QueryRow(ctx, `INSERT INTO vehicles (owner, created_at, sealed) VALUES ($1, $2, $3) RETURNING id`, owner, at, sealed).Scan(&id)
 	})
 	return id, err
 }
@@ -153,20 +204,12 @@ func (s store) updateVehicle(ctx context.Context, owner string, v vehicle) error
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE vehicles SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, v.ID, sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE vehicles SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, v.ID, sealed)
 }
 
 // deleteVehicle borra el vehículo con sus repostajes, tareas y gastos.
 func (s store) deleteVehicle(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM vehicles WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM vehicles WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // owners son las cuentas con algún vehículo o con preferencias: solo para
@@ -183,9 +226,9 @@ const vehicleCheck = `EXISTS (SELECT 1 FROM vehicles WHERE owner = $1 AND id = $
 // del máximo.
 func (s store) insertChecked(ctx context.Context, owner string, vehicleID int64, table string, max int, insert string, args ...any) (int64, error) {
 	var id int64
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := s.change(ctx, owner, func(s store) error {
 		var ok bool
-		if err := tx.QueryRow(ctx, `SELECT `+vehicleCheck, owner, vehicleID).Scan(&ok); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT `+vehicleCheck, owner, vehicleID).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
@@ -197,13 +240,13 @@ func (s store) insertChecked(ctx context.Context, owner string, vehicleID int64,
 		if table == "maintenance" {
 			q, qargs = q+` AND vehicle_id = $2`, append(qargs, vehicleID)
 		}
-		if err := tx.QueryRow(ctx, q, qargs...).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, q, qargs...).Scan(&n); err != nil {
 			return err
 		}
 		if n >= max {
 			return errFull
 		}
-		return tx.QueryRow(ctx, insert, args...).Scan(&id)
+		return s.db.QueryRow(ctx, insert, args...).Scan(&id)
 	})
 	return id, err
 }
@@ -218,11 +261,13 @@ type refuelData struct {
 	Full    bool    `json:"lleno"`
 	Station string  `json:"gasolinera,omitempty"`
 	Note    string  `json:"nota,omitempty"`
-	Origin  string  `json:"origen,omitempty"` // web o asistente
+	Origin  string  `json:"origen,omitempty"` // web, app o asistente
 }
 
 type refuel struct {
 	ID        int64
+	UID       string
+	Rev       int64
 	VehicleID int64
 	Day       time.Time
 	refuelData
@@ -232,7 +277,7 @@ func (s store) scanRefuels(rows pgx.Rows) ([]refuel, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (refuel, error) {
 		var x refuel
 		var sealed []byte
-		if err := r.Scan(&x.ID, &x.VehicleID, &x.Day, &sealed); err != nil {
+		if err := r.Scan(&x.ID, &x.UID, &x.Rev, &x.VehicleID, &x.Day, &sealed); err != nil {
 			return x, err
 		}
 		return x, s.box.OpenJSON(sealRefuel, sealed, &x.refuelData)
@@ -258,12 +303,12 @@ func sortRefuels(list []refuel) {
 // refuels son los repostajes de una persona (de un vehículo, o de todos con
 // vehicleID 0), del más antiguo al más nuevo.
 func (s store) refuels(ctx context.Context, owner string, vehicleID int64) ([]refuel, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, vehicle_id, day, sealed FROM refuels WHERE owner = $1 AND ($2::bigint = 0 OR vehicle_id = $2)`, owner, vehicleID)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, vehicle_id, day, sealed FROM refuels WHERE owner = $1 AND ($2::bigint = 0 OR vehicle_id = $2)`, owner, vehicleID)
 	return s.scanRefuels(rows)
 }
 
 func (s store) refuel(ctx context.Context, owner string, id int64) (refuel, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, vehicle_id, day, sealed FROM refuels WHERE owner = $1 AND id = $2`, owner, id)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, vehicle_id, day, sealed FROM refuels WHERE owner = $1 AND id = $2`, owner, id)
 	list, err := s.scanRefuels(rows)
 	if err != nil {
 		return refuel{}, err
@@ -288,19 +333,11 @@ func (s store) updateRefuel(ctx context.Context, owner string, r refuel) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE refuels SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, r.ID, fmtes.ISODay(r.Day), sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE refuels SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, r.ID, fmtes.ISODay(r.Day), sealed)
 }
 
 func (s store) deleteRefuel(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM refuels WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM refuels WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Mantenimiento ----
@@ -354,6 +391,8 @@ type taskData struct {
 
 type task struct {
 	ID        int64
+	UID       string
+	Rev       int64
 	VehicleID int64
 	Created   time.Time
 	taskData
@@ -370,7 +409,7 @@ func (s store) scanTasks(rows pgx.Rows) ([]task, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (task, error) {
 		var t task
 		var sealed []byte
-		if err := r.Scan(&t.ID, &t.VehicleID, &t.Created, &sealed); err != nil {
+		if err := r.Scan(&t.ID, &t.UID, &t.Rev, &t.VehicleID, &t.Created, &sealed); err != nil {
 			return t, err
 		}
 		return t, s.box.OpenJSON(sealTask, sealed, &t.taskData)
@@ -379,12 +418,12 @@ func (s store) scanTasks(rows pgx.Rows) ([]task, error) {
 
 // tasks son las tareas de una persona (de un vehículo, o de todos con 0).
 func (s store) tasks(ctx context.Context, owner string, vehicleID int64) ([]task, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, vehicle_id, created_at, sealed FROM maintenance WHERE owner = $1 AND ($2::bigint = 0 OR vehicle_id = $2) ORDER BY id`, owner, vehicleID)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, vehicle_id, created_at, sealed FROM maintenance WHERE owner = $1 AND ($2::bigint = 0 OR vehicle_id = $2) ORDER BY id`, owner, vehicleID)
 	return s.scanTasks(rows)
 }
 
 func (s store) task(ctx context.Context, owner string, id int64) (task, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, vehicle_id, created_at, sealed FROM maintenance WHERE owner = $1 AND id = $2`, owner, id)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, rev, vehicle_id, created_at, sealed FROM maintenance WHERE owner = $1 AND id = $2`, owner, id)
 	list, err := s.scanTasks(rows)
 	if err != nil {
 		return task{}, err
@@ -409,19 +448,11 @@ func (s store) updateTask(ctx context.Context, owner string, t task) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE maintenance SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, t.ID, sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE maintenance SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, t.ID, sealed)
 }
 
 func (s store) deleteTask(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM maintenance WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM maintenance WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // taskDone guarda la tarea hecha y su gasto, a la vez.
@@ -435,15 +466,11 @@ func (s store) taskDone(ctx context.Context, owner string, t task, e expense) (i
 		return 0, err
 	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE maintenance SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, t.ID, tSealed)
-		if err != nil {
+	err = s.change(ctx, owner, func(s store) error {
+		if err := s.one(ctx, `UPDATE maintenance SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, t.ID, tSealed); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return app.ErrNotFound
-		}
-		return tx.QueryRow(ctx, `INSERT INTO expenses (owner, vehicle_id, maintenance_id, day, sealed) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		return s.db.QueryRow(ctx, `INSERT INTO expenses (owner, vehicle_id, maintenance_id, day, sealed) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			owner, t.VehicleID, t.ID, fmtes.ISODay(e.Day), eSealed).Scan(&id)
 	})
 	return id, err
@@ -548,19 +575,11 @@ func (s store) updateExpense(ctx context.Context, owner string, e expense) error
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE expenses SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, e.ID, fmtes.ISODay(e.Day), sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE expenses SET day = $3, sealed = $4 WHERE owner = $1 AND id = $2`, owner, e.ID, fmtes.ISODay(e.Day), sealed)
 }
 
 func (s store) deleteExpense(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM expenses WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM expenses WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Preferencias ----

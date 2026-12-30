@@ -12,6 +12,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/textx"
 )
 
@@ -20,11 +21,15 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	tasks *jobs.Loop
+	reg   *ops.Registry
 }
 
 func newService(env *app.Env, now func() time.Time) *service {
-	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now}
-	s.tasks = jobs.New(env.Log, now, &jobs.Job{Name: "borrar lo antiguo", Do: s.purge, Every: 12 * time.Hour})
+	s := &service{store: store{db: env.DB, box: env.Box}, log: env.Log, now: now}
+	s.reg = newOps(env, s)
+	s.store.write = s.reg.Write
+	s.tasks = jobs.New(env.Log, now, &jobs.Job{Name: "borrar lo antiguo", Do: s.purge, Every: 12 * time.Hour},
+		&jobs.Job{Name: "lo caducado", Do: s.reg.Purge})
 	return s
 }
 
@@ -46,6 +51,26 @@ func (s *service) addName(ctx context.Context, owner, name, source string) ([]ad
 		return nil, errNothing
 	}
 	return s.store.add(ctx, owner, []parsed{{Name: name}}, source, s.now())
+}
+
+const (
+	errNoName  = app.Bad("Ponle un nombre.")
+	errSection = app.Bad("Esa sección no existe.")
+)
+
+// cleanItem deja lo que se escribe al cambiar una cosa como se guarda, o dice qué le falta.
+func cleanItem(name, qty, note, sec string) (itemData, error) {
+	d := itemData{Name: textx.Clip(name, maxName), Qty: textx.Clip(qty, maxQty), Note: textx.Clip(note, maxNote), Section: sec}
+	if q, ok := parseQty(d.Qty); ok {
+		d.Qty = q.String()
+	}
+	switch {
+	case !validSection(sec):
+		return d, errSection
+	case d.Name == "" || nameKey(d.Name) == "":
+		return d, errNoName
+	}
+	return d, nil
 }
 
 // ---- Sugerencias, sin IA ----

@@ -237,7 +237,7 @@ func TestWebNutrition(t *testing.T) {
 	if len(list) != 1 || list[0].Generic != rice.Key || list[0].Amount != 200 || list[0].Meal != "comida" || list[0].Source != "web" {
 		t.Fatalf("apuntado: %+v", list)
 	}
-	apptest.NoPlain(t, e.svc.store.db, "food_logs", rice.Name, `"comida"`)
+	apptest.NoPlain(t, e.env.DB, "food_logs", rice.Name, `"comida"`)
 
 	// Lo que no se encuentra: no se apunta nada y se ofrece buscarlo.
 	form.Set("texto", "200 g de arroz, 100 g de blorpitos")
@@ -498,7 +498,7 @@ func TestWebFoods(t *testing.T) {
 	if err != nil || f.Per.Prot != 30.5 || f.Per.Fat != 2 || f.Portion != 1 || f.Unit != "batido" || f.Note != "Nota de prueba" {
 		t.Fatalf("creado: %+v %v", f, err)
 	}
-	apptest.NoPlain(t, e.svc.store.db, "foods", "Batido de prueba", "Nota de prueba")
+	apptest.NoPlain(t, e.env.DB, "foods", "Batido de prueba", "Nota de prueba")
 	if code, body = e.get(loc, "ana"); code != 200 || !strings.Contains(body, "Guardado.") || !strings.Contains(body, `name="proteina" value="30.5"`) || !strings.Contains(body, "Borrar…") {
 		t.Fatalf("editar: %d\n%s", code, body)
 	}

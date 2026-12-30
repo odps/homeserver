@@ -1,0 +1,24 @@
+{
+  "applications": [
+    {
+      "id": "cmuno",
+      "title": "Diseño en Ejemplo",
+      "role": "Diseñadora de producto",
+      "company": "Ejemplo S. L.",
+      "location": "Madrid",
+      "status": "interview",
+      "updated": "2026-12-20"
+    },
+    {
+      "id": "cmdos",
+      "title": "Una con un título larguísimo que no cabe en una línea ni en dos, con su nombre legal entero y todo lo demás",
+      "role": "",
+      "company": "",
+      "location": "",
+      "status": "no_response",
+      "updated": "2026-11-02"
+    }
+  ],
+  "more": false,
+  "offers": null
+}

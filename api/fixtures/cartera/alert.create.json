@@ -1,0 +1,10 @@
+{
+  "alert": {
+    "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+    "rev": 12,
+    "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+    "symbol": "BTC",
+    "text": "BTC por encima de 55.000 € (cada vez)",
+    "active": true
+  }
+}

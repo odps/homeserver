@@ -1,0 +1,13 @@
+{
+  "book": {
+    "id": "019b5a60-7c1e-7d44-9f0a-3b1c5e7a9d23",
+    "title": "sin nada",
+    "authors": [],
+    "format": "epub",
+    "size_bytes": 1037034,
+    "sha256": "bfbf107e9200cb68ff96b018965663032c37eefc8a8e78b4442fcb227d716847",
+    "status": "read",
+    "added_at": "2026-10-09T20:00:00Z",
+    "path": "/libros/#/libros/3"
+  }
+}

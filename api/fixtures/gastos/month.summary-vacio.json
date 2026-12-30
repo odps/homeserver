@@ -1,0 +1,49 @@
+{
+  "month": "2026-11",
+  "expenses_cents": 0,
+  "income_cents": 0,
+  "balance_cents": 0,
+  "previous": {
+    "month": "2026-10",
+    "expenses_cents": 0,
+    "income_cents": 0
+  },
+  "budget_cents": 0,
+  "budget_spent_cents": 0,
+  "budget_left_cents": 0,
+  "days_left": 21,
+  "categories": [],
+  "months": [
+    {
+      "month": "2026-06",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-07",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-08",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-09",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-10",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-11",
+      "expenses_cents": 0,
+      "income_cents": 0
+    }
+  ],
+  "subscriptions_month_cents": 0
+}

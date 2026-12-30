@@ -1,0 +1,20 @@
+{
+  "doc": {
+    "id": "019b5a60-0000-7000-8000-000000000009",
+    "rev": 14,
+    "type": "pasaporte",
+    "title": "Pasaporte",
+    "holder": "Ana Pérez",
+    "expires": "2034-06-30",
+    "next_expires": "2044-06-30",
+    "file_count": 0,
+    "months": 120,
+    "alerts": [
+      60,
+      30,
+      7
+    ],
+    "has_number": true,
+    "files": []
+  }
+}

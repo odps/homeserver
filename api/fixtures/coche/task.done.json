@@ -1,0 +1,11 @@
+{
+  "task": {
+    "id": "019b5a60-3f1c-7d2a-8a51-000000000007",
+    "rev": 14,
+    "kind": "inspection",
+    "name": "ITV",
+    "due_day": "2028-11-06",
+    "soon_from": "2028-10-07",
+    "over_from": "2028-11-07"
+  }
+}

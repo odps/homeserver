@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
@@ -34,8 +33,26 @@ const (
 // (allHabits, allSettings), que recorren los de todos para saber a quién
 // avisar.
 type store struct {
-	db  *pgxpool.Pool
+	db interface { // el pool o, dentro de change o de una operación, su transacción
+		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	}
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si
+	// ya se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// change hace do en una transacción con el cerrojo de la persona. Todo lo que escribe en los
+// hábitos, las marcas y el diario pasa por aquí: es el mismo cerrojo que toman el motor y los
+// disparadores, y cogerlo antes que ninguna fila evita que se esperen unos a otros. do puede
+// ejecutarse dos veces.
+func (s store) change(ctx context.Context, owner string, do func(s store) error) error {
+	if s.write == nil {
+		return do(s)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(store{db: tx, box: s.box}) })
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -55,7 +72,7 @@ func (s store) nameToken(name string) int64 {
 	return s.box.Token("habito", strings.Join(seal.Words(name), " "))
 }
 
-const habitCols = `id, owner, archived, created_at, reminded_on, sealed`
+const habitCols = `id, uid::text, rev, owner, archived, created_at, reminded_on, sealed`
 
 type ownedHabit struct {
 	Owner string
@@ -67,7 +84,7 @@ func (s store) scanHabits(rows pgx.Rows) ([]ownedHabit, error) {
 		var h ownedHabit
 		var reminded *time.Time
 		var sealed []byte
-		if err := r.Scan(&h.ID, &h.Owner, &h.Archived, &h.Created, &reminded, &sealed); err != nil {
+		if err := r.Scan(&h.ID, &h.UID, &h.Rev, &h.Owner, &h.Archived, &h.Created, &reminded, &sealed); err != nil {
 			return h, err
 		}
 		if reminded != nil {
@@ -106,6 +123,21 @@ func (s store) habit(ctx context.Context, owner string, id int64) (habit, error)
 	return list[0].habit, nil
 }
 
+// habitByUID es el de la API. Se busca aquí y no en la base: lo que manda un programa puede
+// no tener forma de uid, y son cien como mucho.
+func (s store) habitByUID(ctx context.Context, owner, uid string) (habit, error) {
+	list, err := s.habits(ctx, owner)
+	if err != nil {
+		return habit{}, err
+	}
+	for _, h := range list {
+		if h.UID == uid {
+			return h, nil
+		}
+	}
+	return habit{}, app.ErrNotFound
+}
+
 // allHabits son los activos de todos: solo para la tarea de los avisos.
 func (s store) allHabits(ctx context.Context) ([]ownedHabit, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+habitCols+` FROM habits WHERE NOT archived`)
@@ -124,19 +156,16 @@ func (s store) addHabit(ctx context.Context, owner string, d habitData, now time
 		return habit{}, err
 	}
 	h := habit{habitData: d, Created: now}
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "habitos|"+owner); err != nil {
-			return err
-		}
+	err = s.change(ctx, owner, func(s store) error {
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM habits WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM habits WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxHabits {
 			return errFull
 		}
-		return tx.QueryRow(ctx, `INSERT INTO habits (owner, name_token, created_at, sealed) VALUES ($1, $2, $3, $4) RETURNING id`,
-			owner, s.nameToken(d.Name), now, sealed).Scan(&h.ID)
+		return s.db.QueryRow(ctx, `INSERT INTO habits (owner, name_token, created_at, sealed) VALUES ($1, $2, $3, $4) RETURNING id, uid::text, rev`,
+			owner, s.nameToken(d.Name), now, sealed).Scan(&h.ID, &h.UID, &h.Rev)
 	})
 	if isUnique(err) {
 		return habit{}, errDuplicate
@@ -150,36 +179,36 @@ func (s store) updateHabit(ctx context.Context, owner string, h habit) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE habits SET name_token = $3, sealed = $4 WHERE owner = $1 AND id = $2`,
-		owner, h.ID, s.nameToken(h.Name), sealed)
-	switch {
-	case isUnique(err):
+	err = s.one(ctx, owner, `UPDATE habits SET name_token = $3, sealed = $4 WHERE owner = $1 AND id = $2`, h.ID, s.nameToken(h.Name), sealed)
+	if isUnique(err) {
 		return errDuplicate
-	case err == nil && tag.RowsAffected() == 0:
-		return app.ErrNotFound
 	}
 	return err
 }
 
+// one escribe en un hábito, que va en $1 (el dueño) y $2. app.ErrNotFound si no está.
+func (s store) one(ctx context.Context, owner, sql string, args ...any) error {
+	return s.change(ctx, owner, func(s store) error {
+		tag, err := s.db.Exec(ctx, sql, append([]any{owner}, args...)...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return app.ErrNotFound
+		}
+		return err
+	})
+}
+
 func (s store) setArchived(ctx context.Context, owner string, id int64, on bool) error {
-	tag, err := s.db.Exec(ctx, `UPDATE habits SET archived = $3 WHERE owner = $1 AND id = $2`, owner, id, on)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, owner, `UPDATE habits SET archived = $3 WHERE owner = $1 AND id = $2`, id, on)
 }
 
 // deleteHabit borra el hábito con todo lo apuntado.
 func (s store) deleteHabit(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM habits WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, owner, `DELETE FROM habits WHERE owner = $1 AND id = $2`, id)
 }
 
 // claimReminder apunta que hoy ya se ha avisado de ese hábito; false si
-// ya estaba (así un aviso no sale dos veces).
+// ya estaba (así un aviso no sale dos veces). No es un cambio del hábito: ni le toca el rev
+// ni necesita el cerrojo.
 func (s store) claimReminder(ctx context.Context, owner string, id int64, day time.Time) (bool, error) {
 	tag, err := s.db.Exec(ctx, `UPDATE habits SET reminded_on = $3 WHERE owner = $1 AND id = $2 AND reminded_on IS DISTINCT FROM $3::date`,
 		owner, id, fmtes.ISODay(day))
@@ -231,15 +260,23 @@ func (s store) collectMarks(rows pgx.Rows) (map[int64]marks, error) {
 	return out, err
 }
 
+// markedAt es cuándo se cambió la marca de un día; cero, si no hay.
+func (s store) markedAt(ctx context.Context, owner string, habitID int64, day time.Time) (at time.Time, err error) {
+	err = s.db.QueryRow(ctx, `SELECT updated_at FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day)).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return at, nil
+	}
+	return at, err
+}
+
 // changeMark cambia la cantidad de un día según la que haya (0 si no hay
 // nada; dejarla en 0 la quita). El hábito tiene que ser de la misma persona. La
 // cantidad va cifrada, así que no se puede sumar en un UPDATE: se lee y se
-// guarda en una transacción con el hábito bloqueado. Se bloquea el hábito y no
-// la marca porque la primera del día aún no existe.
-func (s store) changeMark(ctx context.Context, owner string, habitID int64, day time.Time, origin string, change func(cur float64) (float64, error)) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+// guarda sin soltar el cerrojo de la persona.
+func (s store) changeMark(ctx context.Context, owner string, habitID int64, day time.Time, origin string, at time.Time, change func(cur float64) (float64, error)) error {
+	return s.change(ctx, owner, func(s store) error {
 		var one int
-		err := tx.QueryRow(ctx, `SELECT 1 FROM habits WHERE owner = $1 AND id = $2 FOR NO KEY UPDATE`, owner, habitID).Scan(&one)
+		err := s.db.QueryRow(ctx, `SELECT 1 FROM habits WHERE owner = $1 AND id = $2`, owner, habitID).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.ErrNotFound
 		} else if err != nil {
@@ -247,7 +284,7 @@ func (s store) changeMark(ctx context.Context, owner string, habitID int64, day 
 		}
 		var cur checkinData
 		var sealed []byte
-		err = tx.QueryRow(ctx, `SELECT sealed FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day)).Scan(&sealed)
+		err = s.db.QueryRow(ctx, `SELECT sealed FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day)).Scan(&sealed)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
@@ -262,15 +299,15 @@ func (s store) changeMark(ctx context.Context, owner string, habitID int64, day 
 			return err
 		}
 		if amount <= eps {
-			_, err := tx.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day))
+			_, err := s.db.Exec(ctx, `DELETE FROM checkins WHERE owner = $1 AND habit_id = $2 AND day = $3`, owner, habitID, fmtes.ISODay(day))
 			return err
 		}
 		if sealed, err = s.box.SealJSON(sealCheckin, checkinData{Amount: amount, Origin: origin}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO checkins (habit_id, owner, day, updated_at, sealed) VALUES ($1, $2, $3, now(), $4)
+		_, err = s.db.Exec(ctx, `INSERT INTO checkins (habit_id, owner, day, updated_at, sealed) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (habit_id, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
-			habitID, owner, fmtes.ISODay(day), sealed)
+			habitID, owner, fmtes.ISODay(day), at, sealed)
 		return err
 	})
 }
@@ -315,15 +352,19 @@ func (s store) saveEntry(ctx context.Context, owner string, day time.Time, d ent
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO journal (owner, day, updated_at, sealed) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (owner, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
-		owner, fmtes.ISODay(day), now, sealed)
-	return err
+	return s.change(ctx, owner, func(s store) error {
+		_, err := s.db.Exec(ctx, `INSERT INTO journal (owner, day, updated_at, sealed) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (owner, day) DO UPDATE SET updated_at = excluded.updated_at, sealed = excluded.sealed`,
+			owner, fmtes.ISODay(day), now, sealed)
+		return err
+	})
 }
 
 func (s store) deleteEntry(ctx context.Context, owner string, day time.Time) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM journal WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(day))
-	return err
+	return s.change(ctx, owner, func(s store) error {
+		_, err := s.db.Exec(ctx, `DELETE FROM journal WHERE owner = $1 AND day = $2`, owner, fmtes.ISODay(day))
+		return err
+	})
 }
 
 // hasEntry dice si hay algo escrito ese día (sin descifrarlo).

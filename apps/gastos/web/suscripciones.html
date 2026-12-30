@@ -20,6 +20,7 @@
       <span class="row-side2 tnum muted">{{mean .Monthly}}/mes</span>
     </a>
     <form class="row-actions" method="post" action="{{$.Base}}/suscripcion/{{.ID}}/cobro">
+      <input type="hidden" name="proximo" value="{{.Next.Format "2006-01-02"}}">
       <button class="btn small{{if or .Late .Due}} primary{{end}}" aria-label="Registrar cobro de {{.Name}}">Registrar cobro</button>
     </form>
   </li>

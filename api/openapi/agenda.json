@@ -1,0 +1,1543 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Agenda",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/agenda/event.create": {
+      "post": {
+        "operationId": "event.create",
+        "summary": "Crear un evento",
+        "description": "Crea un evento en su primer calendario, con el aviso de sus ajustes",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD"
+                  },
+                  "start": {
+                    "type": "string",
+                    "description": "HH:MM; sin ella, todo el día"
+                  },
+                  "end": {
+                    "type": "string",
+                    "description": "HH:MM; si no es posterior a start, del día siguiente; sin ella, una hora"
+                  },
+                  "place": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "title": "Dentista de ejemplo",
+                "day": "2026-01-15",
+                "start": "17:00",
+                "end": "17:45",
+                "place": "Calle de Ejemplo 3"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "event": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "el día en que empieza; los días y las horas son los de Madrid"
+                        },
+                        "last_day": {
+                          "type": "string",
+                          "description": "el último, si no es el mismo"
+                        },
+                        "start": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es de todo el día"
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "HH:MM; falta si no dura nada"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web"
+                        },
+                        "repeats": {
+                          "type": "string",
+                          "description": "cada cuánto, en palabras; falta si no se repite"
+                        },
+                        "routine": {
+                          "type": "boolean",
+                          "description": "es de su calendario de rutinas"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "title",
+                        "day",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "event"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/month.get": {
+      "post": {
+        "operationId": "month.get",
+        "summary": "Ver un mes",
+        "description": "Los eventos, los cumpleaños y lo que se repite de un mes, día a día",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "month": {
+                    "type": "string",
+                    "description": "AAAA-MM"
+                  }
+                },
+                "required": [
+                  "month"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "month": "2026-01"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "month": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "birthdays": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "age": {
+                                  "type": [
+                                    "null",
+                                    "integer"
+                                  ],
+                                  "description": "los que cumple; falta si no se sabe"
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ]
+                            }
+                          },
+                          "entries": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "type": "string",
+                                  "description": "el día en que empieza; los días y las horas son los de Madrid"
+                                },
+                                "last_day": {
+                                  "type": "string",
+                                  "description": "el último, si no es el mismo"
+                                },
+                                "start": {
+                                  "type": "string",
+                                  "description": "HH:MM; falta si es de todo el día"
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "description": "HH:MM; falta si no dura nada"
+                                },
+                                "place": {
+                                  "type": "string"
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "description": "1000 letras como mucho"
+                                },
+                                "notes_cut": {
+                                  "type": "boolean",
+                                  "description": "hay más: están en la web"
+                                },
+                                "repeats": {
+                                  "type": "string",
+                                  "description": "cada cuánto, en palabras; falta si no se repite"
+                                },
+                                "routine": {
+                                  "type": "boolean",
+                                  "description": "es de su calendario de rutinas"
+                                },
+                                "path": {
+                                  "type": "string",
+                                  "description": "su página, para web.open"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "kind",
+                                "title",
+                                "day",
+                                "path"
+                              ]
+                            },
+                            "description": "por orden; lo que dura varios días, en todos. Las tareas que no se repiten van aparte, en tasks"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "birthdays",
+                          "entries"
+                        ]
+                      },
+                      "description": "todos los del mes"
+                    }
+                  },
+                  "required": [
+                    "month",
+                    "days"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/task.create": {
+      "post": {
+        "operationId": "task.create",
+        "summary": "Crear una tarea",
+        "description": "Crea una tarea",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD; sin él, no tiene fecha"
+                  },
+                  "time": {
+                    "type": "string",
+                    "description": "HH:MM; con ella, avisa a esa hora"
+                  },
+                  "notes": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "title": "Llamar al taller de ejemplo",
+                "day": "2026-01-15",
+                "time": "10:00",
+                "notes": "Preguntar por las ruedas"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "cuándo vence; falta si no tiene fecha"
+                        },
+                        "time": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es para todo el día"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web, y aquí no se pueden cambiar"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "done",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/task.delete": {
+      "post": {
+        "operationId": "task.delete",
+        "summary": "Quitar una tarea",
+        "description": "Borra una tarea. Que ya no esté no es un error",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/task.done": {
+      "post": {
+        "operationId": "task.done",
+        "summary": "Dar por hecha una tarea",
+        "description": "Marca una tarea como hecha, o la reabre. Repetirlo no cambia nada, y que ya no esté no es un error",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean",
+                    "description": "false la reabre"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se hizo, si se manda más tarde; una hora imposible se acerca a la más próxima que valga"
+                  }
+                },
+                "required": [
+                  "id",
+                  "done"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "done": true,
+                "at": "2026-01-15T10:05:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "cuándo vence; falta si no tiene fecha"
+                        },
+                        "time": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es para todo el día"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web, y aquí no se pueden cambiar"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "description": "falta si ya no está",
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "done",
+                        "path"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/task.move": {
+      "post": {
+        "operationId": "task.move",
+        "summary": "Posponer una tarea",
+        "description": "Pone otro vencimiento a una tarea, y no toca nada más",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD"
+                  },
+                  "time": {
+                    "type": "string",
+                    "description": "HH:MM; sin ella, todo el día"
+                  }
+                },
+                "required": [
+                  "id",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "day": "2026-01-17",
+                "time": "09:30"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "cuándo vence; falta si no tiene fecha"
+                        },
+                        "time": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es para todo el día"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web, y aquí no se pueden cambiar"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "done",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/task.update": {
+      "post": {
+        "operationId": "task.update",
+        "summary": "Cambiar una tarea",
+        "description": "Cambia una tarea. Va entera, salvo las notas: si faltan, se quedan como están. El lugar y los avisos se conservan",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD; sin él, se queda sin fecha"
+                  },
+                  "time": {
+                    "type": "string",
+                    "description": "HH:MM; sin ella, todo el día"
+                  },
+                  "notes": {
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "si falta, se quedan como están; vacías, se borran"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "title": "Llamar al otro taller",
+                "day": "2026-01-16",
+                "notes": "Por la mañana"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "cuándo vence; falta si no tiene fecha"
+                        },
+                        "time": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es para todo el día"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web, y aquí no se pueden cambiar"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "done",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/today.get": {
+      "post": {
+        "operationId": "today.get",
+        "summary": "Ver los próximos días",
+        "description": "Hoy y los 13 días siguientes (eventos, cumpleaños y lo que se repite), las tareas pendientes y los envíos en camino",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "hoy"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "birthdays": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "age": {
+                                  "type": [
+                                    "null",
+                                    "integer"
+                                  ],
+                                  "description": "los que cumple; falta si no se sabe"
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ]
+                            }
+                          },
+                          "entries": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "type": "string",
+                                  "description": "el día en que empieza; los días y las horas son los de Madrid"
+                                },
+                                "last_day": {
+                                  "type": "string",
+                                  "description": "el último, si no es el mismo"
+                                },
+                                "start": {
+                                  "type": "string",
+                                  "description": "HH:MM; falta si es de todo el día"
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "description": "HH:MM; falta si no dura nada"
+                                },
+                                "place": {
+                                  "type": "string"
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "description": "1000 letras como mucho"
+                                },
+                                "notes_cut": {
+                                  "type": "boolean",
+                                  "description": "hay más: están en la web"
+                                },
+                                "repeats": {
+                                  "type": "string",
+                                  "description": "cada cuánto, en palabras; falta si no se repite"
+                                },
+                                "routine": {
+                                  "type": "boolean",
+                                  "description": "es de su calendario de rutinas"
+                                },
+                                "path": {
+                                  "type": "string",
+                                  "description": "su página, para web.open"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "kind",
+                                "title",
+                                "day",
+                                "path"
+                              ]
+                            },
+                            "description": "por orden; lo que dura varios días, en todos. Las tareas que no se repiten van aparte, en tasks"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "birthdays",
+                          "entries"
+                        ]
+                      },
+                      "description": "hoy y los siguientes, 14 en total"
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "string",
+                            "description": "cuándo vence; falta si no tiene fecha"
+                          },
+                          "time": {
+                            "type": "string",
+                            "description": "HH:MM; falta si es para todo el día"
+                          },
+                          "place": {
+                            "type": "string"
+                          },
+                          "notes": {
+                            "type": "string",
+                            "description": "1000 letras como mucho"
+                          },
+                          "notes_cut": {
+                            "type": "boolean",
+                            "description": "hay más: están en la web, y aquí no se pueden cambiar"
+                          },
+                          "done": {
+                            "type": "boolean"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "su página, para web.open"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "title",
+                          "done",
+                          "path"
+                        ]
+                      },
+                      "description": "las pendientes que no se repiten: por fecha, y al final las que no tienen; 300 como mucho"
+                    },
+                    "more_tasks": {
+                      "type": "integer",
+                      "description": "las que no han cabido"
+                    },
+                    "shipments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "merchant": {
+                            "type": "string"
+                          },
+                          "carrier": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "ordered, shipped, out_for_delivery, problem o pickup (para recoger)"
+                          },
+                          "expected": {
+                            "type": "string",
+                            "description": "el día que llega, si se sabe"
+                          },
+                          "link": {
+                            "type": "string",
+                            "description": "el seguimiento, en la web de un transportista conocido"
+                          }
+                        },
+                        "required": [
+                          "state"
+                        ]
+                      },
+                      "description": "los que están en camino, primero los que llegan antes"
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "days",
+                    "tasks",
+                    "more_tasks",
+                    "shipments"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

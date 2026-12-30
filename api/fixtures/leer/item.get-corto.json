@@ -1,0 +1,23 @@
+{
+  "item": {
+    "id": "019b5a60-1111-7000-8000-000000000004",
+    "rev": 15,
+    "title": "Pan sin amasar",
+    "site": "medio-c.example",
+    "url": "https://medio-c.example/pan",
+    "state": "ready",
+    "minutes": 1,
+    "saved_at": "2026-11-04T01:30:00Z",
+    "text_at": "2026-11-04T01:30:03Z",
+    "read": true,
+    "archived": false,
+    "lang": "es",
+    "truncated": false,
+    "blocks": [
+      {
+        "type": "p",
+        "text": "Harina, agua, sal y tiempo."
+      }
+    ]
+  }
+}

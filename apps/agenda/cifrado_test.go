@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/apptest"
 	"homeserver/platform/db"
@@ -163,7 +164,7 @@ func TestMailClassifiedAndSealed(t *testing.T) {
 	if l, _ := svc.store.searchMessages(ctx, "ana", mailQuery{Text: "casa pep"}); len(l) != 1 {
 		t.Fatalf("por el texto: %+v", l)
 	}
-	apptest.NoPlain(t, svc.store.db, "messages", "Casa Pepe", "luis", "Rebajas", "Alerta")
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "messages", "Casa Pepe", "luis", "Rebajas", "Alerta")
 
 	// El resumen solo nombra lo personal e importante; lo comercial, contado.
 	text, err := svc.summary(ctx, "ana", time.Now(), false)

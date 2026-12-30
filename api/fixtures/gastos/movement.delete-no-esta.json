@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "not_found",
+    "message": "No existe.",
+    "request_id": "de-ejemplo"
+  }
+}

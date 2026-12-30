@@ -197,10 +197,7 @@ func addTools(env *app.Env, svc *service) {
 			if max <= 0 || max > maxToolText {
 				max = maxToolText
 			}
-			out := articleOut{itemOut: itemOf(a, false), Autor: a.Author, Fecha: a.Published, URL: a.URL}
-			if a.Final != "" {
-				out.URL = a.Final
-			}
+			out := articleOut{itemOut: itemOf(a, false), Autor: a.Author, Fecha: a.Published, URL: a.original()}
 			out.Texto, out.Recortado = plainText(blocks, max)
 			out.Recortado = out.Recortado || a.Truncated
 			if out.Texto == "" {

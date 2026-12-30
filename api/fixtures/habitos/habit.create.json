@@ -1,0 +1,20 @@
+{
+  "habit": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "rev": 1,
+    "name": "Beber agua",
+    "emoji": "💧",
+    "kind": "amount",
+    "target": 8,
+    "unit": "vasos",
+    "freq": "daily",
+    "remind": "18:00",
+    "step": 1,
+    "start": "2026-10-23",
+    "streak": 0,
+    "best": 0,
+    "week_done": 0,
+    "week_total": 7,
+    "marks": []
+  }
+}

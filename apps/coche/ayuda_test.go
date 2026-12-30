@@ -13,6 +13,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
+	"homeserver/platform/ops"
 	"homeserver/platform/version"
 )
 
@@ -130,6 +131,7 @@ type testApp struct {
 	env  *app.Env
 	logs *apptest.Log
 	svc  *service
+	reg  *ops.Registry
 	fm   *fakeMinisterio
 	c    *apptest.Clock
 	url  string
@@ -142,12 +144,14 @@ func newTestApp(t *testing.T) *testApp {
 	fm := newFakeMinisterio(t)
 	f := newFuelSource(fm.URL+"/PreciosCarburantes", fm.Listener.Addr().String())
 	f.now = c.Now
-	svc := newService(store{env.DB, env.Box}, f, env.Log, c.Now)
+	svc := newService(store{db: env.DB, box: env.Box}, f, env.Log, c.Now)
+	reg := newOps(env, svc)
+	reg.Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)
 	}
-	return &testApp{t, env, logs, svc, fm, c, apptest.Serve(t, env)}
+	return &testApp{t, env, logs, svc, reg, fm, c, apptest.Serve(t, env)}
 }
 
 func (e *testApp) get(path, user string) (int, string) {

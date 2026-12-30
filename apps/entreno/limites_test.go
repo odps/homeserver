@@ -202,7 +202,7 @@ func TestToolLimits(t *testing.T) {
 	// No ha quedado nada apuntado.
 	for _, table := range []string{"sessions", "aliases", "custom_exercises", "food_logs", "body_logs", "cardio", "nutrition_goals"} {
 		var n int
-		if err := e.svc.store.db.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
+		if err := e.env.DB.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%s: %d filas, %v", table, n, err)
 		}
 	}
@@ -237,7 +237,7 @@ func TestInternalErrorsStayInside(t *testing.T) {
 	}
 	// El error de pgx nombra la relación.
 	for _, table := range []string{"aliases", "sessions", "foods", "body_logs"} {
-		if _, err := e.svc.store.db.Exec(t.Context(), `ALTER TABLE `+table+` RENAME TO `+table+`_rota`); err != nil {
+		if _, err := e.env.DB.Exec(t.Context(), `ALTER TABLE `+table+` RENAME TO `+table+`_rota`); err != nil {
 			t.Fatal(err)
 		}
 	}

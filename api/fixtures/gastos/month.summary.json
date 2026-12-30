@@ -1,0 +1,129 @@
+{
+  "month": "2026-11",
+  "expenses_cents": 56124,
+  "income_cents": 167500,
+  "balance_cents": 111376,
+  "previous": {
+    "month": "2026-10",
+    "expenses_cents": 104500,
+    "income_cents": 165000
+  },
+  "expenses_change_pct": -46.29,
+  "budget_cents": 60000,
+  "budget_spent_cents": 53025,
+  "budget_left_cents": 6975,
+  "days_left": 21,
+  "categories": [
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000001",
+      "category": "Comida",
+      "movements": 2,
+      "spent_cents": 29765,
+      "prev_spent_cents": 32000,
+      "budget_cents": 35000,
+      "left_cents": 5235,
+      "used_pct": 85.04
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000002",
+      "category": "Ocio",
+      "movements": 2,
+      "spent_cents": 16720,
+      "prev_spent_cents": 7500,
+      "budget_cents": 12000,
+      "left_cents": -4720,
+      "used_pct": 139.33,
+      "over": true
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000003",
+      "category": "Mascotas",
+      "movements": 1,
+      "spent_cents": 4200,
+      "prev_spent_cents": 0,
+      "budget_cents": 4000,
+      "left_cents": -200,
+      "used_pct": 105,
+      "over": true
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000004",
+      "category": "Transporte",
+      "movements": 1,
+      "spent_cents": 2340,
+      "prev_spent_cents": 0,
+      "budget_cents": 9000,
+      "left_cents": 6660,
+      "used_pct": 26
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000005",
+      "category": "Otros",
+      "movements": 1,
+      "spent_cents": 1800,
+      "prev_spent_cents": 0
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "movements": 1,
+      "spent_cents": 1299,
+      "prev_spent_cents": 0
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000007",
+      "category": "Ingresos",
+      "movements": 1,
+      "spent_cents": 0,
+      "income_cents": 165000,
+      "prev_spent_cents": 0
+    },
+    {
+      "category": "Sin categoría",
+      "movements": 1,
+      "spent_cents": 0,
+      "income_cents": 2500,
+      "prev_spent_cents": 0
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000008",
+      "category": "Vivienda",
+      "movements": 0,
+      "spent_cents": 0,
+      "prev_spent_cents": 65000
+    }
+  ],
+  "months": [
+    {
+      "month": "2026-06",
+      "expenses_cents": 110500,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-07",
+      "expenses_cents": 109000,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-08",
+      "expenses_cents": 107500,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-09",
+      "expenses_cents": 106000,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-10",
+      "expenses_cents": 104500,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-11",
+      "expenses_cents": 56124,
+      "income_cents": 167500
+    }
+  ],
+  "subscriptions_month_cents": 16220
+}

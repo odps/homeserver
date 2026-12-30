@@ -10,14 +10,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/textx"
 )
 
 type service struct {
 	store  store
+	reg    *ops.Registry // nil dentro de una transacción (in)
 	ree    *ree
 	log    *slog.Logger
 	now    func() time.Time
@@ -46,6 +50,22 @@ func newService(st store, r *ree, log *slog.Logger, now func() time.Time, once f
 }
 
 func (s *service) clock() time.Time { return s.now() }
+
+// in es lo que hace falta del servicio dentro de una transacción: lo guardado y la hora en que
+// empezó. Sin REE: ahí no se pide nada a nadie.
+func (s *service) in(tx pgx.Tx, now time.Time) *service {
+	return &service{store: store{tx, s.store.box}, log: s.log, now: func() time.Time { return now }}
+}
+
+// change hace do en una transacción, con el cerrojo de la persona: el mismo que toman el motor
+// de operaciones y los disparadores de tasks. do puede ejecutarse dos veces.
+func (s *service) change(ctx context.Context, owner string, do func(ctx context.Context, s *service) error) error {
+	if s.reg == nil {
+		return do(ctx, s)
+	}
+	now := s.now()
+	return s.reg.Write(ctx, owner, func(ctx context.Context, tx pgx.Tx) error { return do(ctx, s.in(tx, now)) })
+}
 
 // ---- Precio de la luz ----
 
@@ -176,6 +196,22 @@ const askWait = 5 * time.Second
 // askPrices pide los precios que falten cuando alguien los mira (la web, Talia
 // o el resumen de la mañana): si nadie usa nada más de Casa, no se piden solos.
 func (s *service) askPrices(ctx context.Context) {
+	done := s.fetchMissing()
+	if done == nil {
+		return
+	}
+	wait := time.NewTimer(askWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-wait.C:
+	}
+}
+
+// fetchMissing pide los precios que falten y no espera: el canal se cierra al acabar. Es nil si
+// no hay nada que pedir ahora.
+func (s *service) fetchMissing() <-chan struct{} {
 	now := s.clock()
 	today := fmtes.Day(now)
 	s.mu.Lock()
@@ -191,7 +227,7 @@ func (s *service) askPrices(ctx context.Context) {
 	due := now.Sub(s.lastFetch) >= want.gap(misses)
 	s.mu.Unlock()
 	if !need || !due || !s.ree.ready() {
-		return
+		return nil
 	}
 	done := make(chan struct{})
 	// Aunque la persona se vaya, lo pedido se aprovecha.
@@ -203,13 +239,7 @@ func (s *service) askPrices(ctx context.Context) {
 			s.prices.Soon(0) // si son los de mañana, hay que avisar
 		}
 	})
-	wait := time.NewTimer(askWait)
-	defer wait.Stop()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	case <-wait.C:
-	}
+	return done
 }
 
 // luzDay son los precios de un día ya con sus cuentas, para la web, Talia y
@@ -377,17 +407,19 @@ const (
 // falta (negativo: cuánto hace).
 func (t task) state(today time.Time) (string, int) {
 	n := fmtes.DaysBetween(today, t.Due)
-	soon := min(max(t.periodDays()/10, 3), 14)
 	switch {
 	case n < 0:
 		return stLate, n
 	case n == 0:
 		return stToday, n
-	case n <= soon:
+	case n <= t.soonDays():
 		return stSoon, n
 	}
 	return stOK, n
 }
+
+// soonDays son los días que faltan, como mucho, para que toque pronto.
+func (t taskData) soonDays() int { return min(max(t.periodDays()/10, 3), 14) }
 
 // taskInput es una tarea tal como llega de la web o de Talia.
 type taskInput struct {
@@ -467,20 +499,29 @@ func (s *service) addTask(ctx context.Context, owner string, in taskInput) (task
 	if err != nil {
 		return t, err
 	}
-	t.ID, err = s.store.addTask(ctx, owner, t)
+	err = s.change(ctx, owner, func(ctx context.Context, s *service) (err error) {
+		t.ID, err = s.store.addTask(ctx, owner, t)
+		return err
+	})
 	return t, err
 }
 
-func (s *service) updateTask(ctx context.Context, owner string, id int64, in taskInput) (task, error) {
-	old, err := s.store.task(ctx, owner, id)
-	if err != nil {
-		return old, err
-	}
-	t, err := s.buildTask(in, &old)
-	if err != nil {
-		return t, err
-	}
-	return t, s.store.updateTask(ctx, owner, t)
+func (s *service) updateTask(ctx context.Context, owner string, id int64, in taskInput) (t task, err error) {
+	err = s.change(ctx, owner, func(ctx context.Context, s *service) error {
+		old, err := s.store.task(ctx, owner, id)
+		if err != nil {
+			return err
+		}
+		if t, err = s.buildTask(in, &old); err != nil {
+			return err
+		}
+		return s.store.updateTask(ctx, owner, t)
+	})
+	return t, err
+}
+
+func (s *service) deleteTask(ctx context.Context, owner string, id int64) error {
+	return s.change(ctx, owner, func(ctx context.Context, s *service) error { return s.store.deleteTask(ctx, owner, id) })
 }
 
 // addTemplate añade una tarea sugerida. Si ya la tenía, devuelve la suya.
@@ -502,9 +543,20 @@ func (s *service) addTemplate(ctx context.Context, owner, key string) (task, boo
 	return t, false, err
 }
 
+// firstDay es lo más atrás que se apunta que se hizo algo.
+var firstDay = time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // markDone la da por hecha el día day (hoy si es cero): la próxima es ese
 // día más el periodo. Un día anterior a la última vez solo va al historial.
-func (s *service) markDone(ctx context.Context, owner string, id int64, day time.Time) (task, error) {
+func (s *service) markDone(ctx context.Context, owner string, id int64, day time.Time) (t task, err error) {
+	err = s.change(ctx, owner, func(ctx context.Context, s *service) (err error) {
+		t, err = s.markDoneNow(ctx, owner, id, day)
+		return err
+	})
+	return t, err
+}
+
+func (s *service) markDoneNow(ctx context.Context, owner string, id int64, day time.Time) (task, error) {
 	t, err := s.store.task(ctx, owner, id)
 	if err != nil {
 		return t, err
@@ -516,7 +568,7 @@ func (s *service) markDone(ctx context.Context, owner string, id int64, day time
 	if day.After(today) {
 		return t, app.Bad("No se puede dar por hecha en el futuro.")
 	}
-	if day.Year() < 1990 {
+	if day.Before(firstDay) {
 		return t, app.Bad("Esa fecha no es válida.")
 	}
 	t.Done = addDone(t.Done, day)
@@ -584,7 +636,8 @@ func (s *service) checkTasks(ctx context.Context) (int, error) {
 		if st.MaintOff {
 			text = "" // apagado: se marcan sin avisar, para no avisar de golpe al encenderlo
 		}
-		if err := s.store.notifyTasks(ctx, owner, due, text, now); err != nil {
+		err = s.change(ctx, owner, func(ctx context.Context, s *service) error { return s.store.notifyTasks(ctx, owner, due, text, now) })
+		if err != nil {
 			return n, err
 		}
 		if text != "" {
@@ -621,8 +674,10 @@ func (s *service) addReading(ctx context.Context, owner string, in readingInput)
 		return x, false, app.Bad("La lectura es lo que marca el contador: un número positivo.")
 	}
 	var replaced bool
-	var err error
-	x.ID, replaced, err = s.store.addReading(ctx, owner, x)
+	err := s.change(ctx, owner, func(ctx context.Context, s *service) (err error) {
+		x.ID, replaced, err = s.store.addReading(ctx, owner, x)
+		return err
+	})
 	return x, replaced, err
 }
 
@@ -855,5 +910,6 @@ func (s *service) maintRound(ctx context.Context) error {
 func (s *service) clean(ctx context.Context) error {
 	today := fmtes.Day(s.clock())
 	return errors.Join(s.store.prunePrices(ctx, today.Add(-keepPrices)),
-		s.store.pruneReadings(ctx, today.AddDate(-keepReadings, 0, 0)))
+		s.store.pruneReadings(ctx, today.AddDate(-keepReadings, 0, 0)),
+		s.reg.Purge(ctx))
 }

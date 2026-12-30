@@ -65,7 +65,7 @@ func TestBodyLogsTrendAndPrivacy(t *testing.T) {
 			t.Fatalf("acepta %+v", bad)
 		}
 	}
-	apptest.NoPlain(t, svc.store.db, "body_logs", "Tras el desayuno", "cintura", "84.5", "medidas")
+	apptest.NoPlain(t, poolOf(svc), "body_logs", "Tras el desayuno", "cintura", "84.5", "medidas")
 	if l, _ := svc.store.bodyLogs(ctx, "luis", time.Time{}, today); len(l) != 0 {
 		t.Fatal("otro ve el peso")
 	}
@@ -99,7 +99,7 @@ func TestCardio(t *testing.T) {
 	if len(weeks) != 3 || weeks[2].Count != 1 || weeks[2].Seconds != 1710 || weeks[1].Count != 1 || weeks[1].Meters != 2400 {
 		t.Fatalf("semanas: %+v", weeks)
 	}
-	apptest.NoPlain(t, svc.store.db, "cardio", "correr", "Por el río", `"metros"`, `"pulso"`) // números cortos no: podrían salir en el hexadecimal
+	apptest.NoPlain(t, poolOf(svc), "cardio", "correr", "Por el río", `"metros"`, `"pulso"`) // números cortos no: podrían salir en el hexadecimal
 	for _, bad := range []cardioLog{{Start: at, Type: "volar", Seconds: 600}, {Start: at, Type: "correr", Seconds: 10}, {Start: at, Type: "correr", Seconds: 600, HR: 300}} {
 		if _, err := svc.store.addCardio(ctx, "ana", bad); err == nil {
 			t.Fatalf("acepta %+v", bad)
@@ -268,7 +268,7 @@ func TestPhotosStoredEncrypted(t *testing.T) {
 	if len(list) != 2 || list[0].Day.Format("2006-01-02") != "2026-11-04" {
 		t.Fatalf("lista: %+v", list)
 	}
-	apptest.NoPlain(t, svc.store.db, "photos", "perfil", "Semana 1", "definición")
+	apptest.NoPlain(t, poolOf(svc), "photos", "perfil", "Semana 1", "definición")
 	if err := svc.deletePhoto(ctx, "ana", id); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-1111-7000-8000-000000000005",
+      "rev": 19,
+      "title": "Rutas en bicicleta por la sierra",
+      "site": "Rutas de Ejemplo",
+      "url": "https://medio-c.example/bicis",
+      "state": "ready",
+      "minutes": 7,
+      "excerpt": "Tres rutas para empezar.",
+      "saved_at": "2026-11-02T23:30:00Z",
+      "text_at": "2026-11-02T23:30:03Z",
+      "read": true,
+      "archived": true
+    }
+  ],
+  "unread": 3
+}

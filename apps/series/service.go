@@ -13,6 +13,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/textx"
 )
 
@@ -25,12 +26,20 @@ type service struct {
 	tasks            *jobs.Loop
 	refresh, notices *jobs.Job
 
+	reg   *ops.Registry
+	cache *showCache
+}
+
+// showCache son las series ya descifradas, por id.
+type showCache struct {
 	mu    sync.Mutex
-	cache map[int64]cachedShow // series ya descifradas, por id
+	shows map[int64]cachedShow
 }
 
 func newService(env *app.Env, tv *tvmaze, now func() time.Time) *service {
-	s := &service{store: store{env.DB, env.Box}, tv: tv, log: env.Log, now: now}
+	s := &service{store: store{db: env.DB, box: env.Box}, tv: tv, log: env.Log, now: now, cache: &showCache{shows: map[int64]cachedShow{}}}
+	s.reg = newOps(env, s)
+	s.store.write = s.reg.Write
 	// La puesta al día, desde las 6:00; los avisos, desde las 9:00 (o a la hora del
 	// capítulo) y con lo que traiga la puesta al día.
 	s.refresh = &jobs.Job{Name: "puesta al día", Do: s.daily, From: 6 * time.Hour, Timeout: 20 * time.Minute}
@@ -43,6 +52,23 @@ func newService(env *app.Env, tv *tvmaze, now func() time.Time) *service {
 	}, From: noticeHour, Retry: noticeDelay}
 	s.tasks = jobs.New(env.Log, now, s.refresh, s.notices)
 	return s
+}
+
+// in es el servicio dentro de una operación: todo va por su transacción, y es siempre la hora
+// en que empezó.
+func (s *service) in(c *ops.Call) *service {
+	svc := *s
+	svc.store = store{db: c.Tx, box: s.store.box}
+	svc.now = func() time.Time { return c.Now }
+	return &svc
+}
+
+// wake adelanta los avisos. Dentro de una operación no hace nada, porque aún no está guardado:
+// lo hace ella al acabar (c.After).
+func (s *service) wake() {
+	if s.store.write != nil {
+		s.notices.Soon(noticeDelay)
+	}
 }
 
 type cachedShow struct {
@@ -64,18 +90,15 @@ func (s *service) showsFor(ctx context.Context, ids []int64) (map[int64]*showDat
 		return nil, err
 	}
 	var stale []int64
-	s.mu.Lock()
-	if s.cache == nil {
-		s.cache = map[int64]cachedShow{}
-	}
+	s.cache.mu.Lock()
 	for id, st := range stamps {
-		if c, ok := s.cache[id]; ok && c.ver == st.Version {
+		if c, ok := s.cache.shows[id]; ok && c.ver == st.Version {
 			out[id] = c.d
 		} else {
 			stale = append(stale, id)
 		}
 	}
-	s.mu.Unlock()
+	s.cache.mu.Unlock()
 	if len(stale) == 0 {
 		return out, nil
 	}
@@ -83,21 +106,21 @@ func (s *service) showsFor(ctx context.Context, ids []int64) (map[int64]*showDat
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
+	s.cache.mu.Lock()
 	for id, d := range got {
-		s.cache[id] = cachedShow{ver: at[id], d: d}
+		s.cache.shows[id] = cachedShow{ver: at[id], d: d}
 		out[id] = d
 	}
-	s.mu.Unlock()
+	s.cache.mu.Unlock()
 	return out, nil
 }
 
 func (s *service) forget(ids []int64) {
-	s.mu.Lock()
+	s.cache.mu.Lock()
 	for _, id := range ids {
-		delete(s.cache, id)
+		delete(s.cache.shows, id)
 	}
-	s.mu.Unlock()
+	s.cache.mu.Unlock()
 }
 
 // ---- Lo de una persona ----
@@ -108,6 +131,7 @@ type showView struct {
 	Show      *showData
 	Prog      progress
 	HasPoster bool
+	poster    int64 // huella de la dirección del cartel: cambia con él
 	watched   idSet
 }
 
@@ -142,8 +166,8 @@ func (s *service) load(ctx context.Context, owner string) (*view, error) {
 			continue
 		}
 		w := setOf(f.Watched)
-		_, hp := posters[f.ShowID]
-		v.shows = append(v.shows, showView{follow: f, Show: d, Prog: progressOf(d, w, now), HasPoster: hp, watched: w})
+		poster, hp := posters[f.ShowID]
+		v.shows = append(v.shows, showView{follow: f, Show: d, Prog: progressOf(d, w, now), HasPoster: hp, poster: poster, watched: w})
 	}
 	sort.SliceStable(v.shows, func(i, j int) bool {
 		return strings.ToLower(v.shows[i].Show.Name) < strings.ToLower(v.shows[j].Show.Name)
@@ -291,7 +315,7 @@ func (s *service) followShow(ctx context.Context, owner string, tvmazeID int64, 
 			fd.Notified = append(fd.Notified, e.ID)
 		}
 	}
-	defer s.notices.Soon(noticeDelay)
+	defer s.wake()
 	f, existed, err := s.store.addFollow(ctx, owner, id, fd)
 	if err != nil || !existed || state == "" || f.State == state {
 		return f, existed, err
@@ -321,6 +345,30 @@ func (s *service) unfollow(ctx context.Context, owner string, id int64) error {
 // markWatched marca o desmarca capítulos (uno, hasta uno, o una temporada).
 // Devuelve la serie y cuántos han cambiado.
 func (s *service) markWatched(ctx context.Context, owner string, id int64, mode string, epID int64, season int, on bool) (follow, int, error) {
+	return s.changeWatched(ctx, owner, id, on, func(d *showData, w idSet, now time.Time) (int, error) {
+		n, ok := mark(d, w, mode, epID, season, on, now)
+		if !ok {
+			return 0, app.Bad("Ese capítulo no es de esta serie.")
+		}
+		return n, nil
+	})
+}
+
+// markEpisodes deja unos capítulos como vistos o sin ver. Los que la serie no tiene no cuentan:
+// TVmaze puede haberlos quitado después.
+func (s *service) markEpisodes(ctx context.Context, owner string, id int64, episodes []int64, on bool) error {
+	_, _, err := s.changeWatched(ctx, owner, id, on, func(d *showData, w idSet, now time.Time) (n int, _ error) {
+		for _, ep := range episodes {
+			changed, _ := mark(d, w, markOne, ep, 0, on, now)
+			n += changed
+		}
+		return n, nil
+	})
+	return err
+}
+
+// changeWatched cambia los vistos de una serie. change dice cuántos ha cambiado.
+func (s *service) changeWatched(ctx context.Context, owner string, id int64, on bool, change func(d *showData, w idSet, now time.Time) (int, error)) (follow, int, error) {
 	f, err := s.store.follow(ctx, owner, id)
 	if err != nil {
 		return f, 0, err
@@ -335,16 +383,12 @@ func (s *service) markWatched(ctx context.Context, owner string, id int64, mode 
 	}
 	now := s.now()
 	n := 0
-	defer s.notices.Soon(noticeDelay)
+	defer s.wake()
 	f, err = s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
 		w := setOf(f.Watched)
-		var ok bool
-		n, ok = mark(d, w, mode, epID, season, on, now)
-		if !ok {
-			return false, app.Bad("Ese capítulo no es de esta serie.")
-		}
-		if n == 0 {
-			return false, nil
+		var err error
+		if n, err = change(d, w, now); err != nil || n == 0 {
+			return false, err
 		}
 		f.Watched = w.list()
 		if on {
@@ -363,7 +407,7 @@ func (s *service) setMeta(ctx context.Context, owner string, id int64, state str
 	if rating < 0 || rating > 5 {
 		return follow{}, app.Bad("La valoración va de 1 a 5.")
 	}
-	defer s.notices.Soon(noticeDelay)
+	defer s.wake()
 	return s.store.updateFollow(ctx, owner, id, func(f *follow) (bool, error) {
 		f.State, f.Rating, f.Note = state, rating, textx.Clip(note, 300)
 		return true, nil

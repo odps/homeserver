@@ -1,0 +1,740 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cartera",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/cartera/alert.create": {
+      "post": {
+        "operationId": "alert.create",
+        "summary": "Crear una alerta de precio",
+        "description": "Avisa cuando el precio de un activo suyo pase de ese o baje de él. Si con el precio guardado ya se cumple, salta al crearla",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "asset_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "above (por encima) o below (por debajo)"
+                  },
+                  "price": {
+                    "type": "number",
+                    "description": "en la moneda del activo"
+                  },
+                  "repeat": {
+                    "type": "boolean",
+                    "description": "avisar cada vez que vuelva a cruzarlo; si no, una vez"
+                  }
+                },
+                "required": [
+                  "asset_id",
+                  "kind",
+                  "price"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "asset_id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "kind": "above",
+                "price": 70000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "alert": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "asset_id": {
+                          "type": "string",
+                          "description": "falta si es de toda la cartera"
+                        },
+                        "symbol": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "qué vigila, ya escrito"
+                        },
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "fired_at": {
+                          "type": "string",
+                          "description": "la última vez que saltó"
+                        },
+                        "last_notice": {
+                          "type": "string",
+                          "description": "lo que dijo entonces"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "text",
+                        "active"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "alert"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/cartera/alert.delete": {
+      "post": {
+        "operationId": "alert.delete",
+        "summary": "Quitar una alerta",
+        "description": "Quita una alerta, de la clase que sea. Si ya no está, no pasa nada",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/cartera/portfolio.get": {
+      "post": {
+        "operationId": "portfolio.get",
+        "summary": "Ver la cartera",
+        "description": "La pantalla entera: lo que vale, lo de hoy, la ganancia, las posiciones, lo que sigue, sus alertas y el valor de los últimos 90 días. Con los últimos precios guardados, cada uno con su hora: no va a buscar otros",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "value_cents": {
+                      "type": "integer",
+                      "description": "en céntimos: 12,50 € son 1250"
+                    },
+                    "cost_cents": {
+                      "type": "integer",
+                      "description": "lo que costó lo que tiene (en céntimos: 12,50 € son 1250)"
+                    },
+                    "day_cents": {
+                      "type": "integer",
+                      "description": "lo de hoy; falta si no ha cambiado o no se sabe (en céntimos: 12,50 € son 1250)"
+                    },
+                    "day_pct": {
+                      "type": "number"
+                    },
+                    "gain_cents": {
+                      "type": "integer",
+                      "description": "la ganancia de lo que tiene, sin vender (en céntimos: 12,50 € son 1250)"
+                    },
+                    "gain_pct": {
+                      "type": "number"
+                    },
+                    "total_gain_cents": {
+                      "type": "integer",
+                      "description": "además, lo ya vendido, dividendos y recompensas, menos comisiones (en céntimos: 12,50 € son 1250)"
+                    },
+                    "positions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "asset_id": {
+                            "type": "string"
+                          },
+                          "symbol": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "quantity": {
+                            "type": "number"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "description": "la de price"
+                          },
+                          "price": {
+                            "type": "number",
+                            "description": "de una unidad; falta si no se sabe"
+                          },
+                          "price_at": {
+                            "type": "string",
+                            "description": "de cuándo es el precio"
+                          },
+                          "price_from": {
+                            "type": "string",
+                            "description": "market (su fuente), manual (puesto a mano), close (el último cierre guardado) u operation (el de su última operación)"
+                          },
+                          "value_cents": {
+                            "type": [
+                              "null",
+                              "integer"
+                            ],
+                            "description": "en euros; falta si no hay precio (en céntimos: 12,50 € son 1250)"
+                          },
+                          "day_pct": {
+                            "type": "number",
+                            "description": "lo de hoy; falta si no ha cambiado o no se sabe"
+                          },
+                          "gain_cents": {
+                            "type": [
+                              "null",
+                              "integer"
+                            ],
+                            "description": "frente a lo que costó, en euros (en céntimos: 12,50 € son 1250)"
+                          },
+                          "gain_pct": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "asset_id",
+                          "symbol",
+                          "name",
+                          "quantity",
+                          "currency"
+                        ]
+                      },
+                      "description": "de mayor a menor valor"
+                    },
+                    "watched": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "asset_id": {
+                            "type": "string"
+                          },
+                          "symbol": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "price": {
+                            "type": "number"
+                          },
+                          "price_at": {
+                            "type": "string"
+                          },
+                          "price_from": {
+                            "type": "string"
+                          },
+                          "day_pct": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "asset_id",
+                          "symbol",
+                          "name",
+                          "currency"
+                        ]
+                      },
+                      "description": "por símbolo; puede estar también en positions"
+                    },
+                    "alerts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "asset_id": {
+                            "type": "string",
+                            "description": "falta si es de toda la cartera"
+                          },
+                          "symbol": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "qué vigila, ya escrito"
+                          },
+                          "active": {
+                            "type": "boolean"
+                          },
+                          "fired_at": {
+                            "type": "string",
+                            "description": "la última vez que saltó"
+                          },
+                          "last_notice": {
+                            "type": "string",
+                            "description": "lo que dijo entonces"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "text",
+                          "active"
+                        ]
+                      },
+                      "description": "de la más antigua a la más nueva"
+                    },
+                    "chart": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "value_cents": {
+                            "type": "integer",
+                            "description": "en céntimos: 12,50 € son 1250"
+                          },
+                          "cost_cents": {
+                            "type": "integer",
+                            "description": "lo que había costado lo que tenía ese día (en céntimos: 12,50 € son 1250)"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "value_cents",
+                          "cost_cents"
+                        ]
+                      },
+                      "description": "un punto por día, los últimos 90 días"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "por qué el total puede no estar completo"
+                    }
+                  },
+                  "required": [
+                    "value_cents",
+                    "cost_cents",
+                    "gain_cents",
+                    "gain_pct",
+                    "total_gain_cents",
+                    "positions",
+                    "watched",
+                    "alerts",
+                    "chart",
+                    "warnings"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

@@ -369,7 +369,10 @@ func (e *engine) value(quotes map[int64]quote, hist map[int64]series, fx fxTable
 		if a.Value != b.Value {
 			return a.Value > b.Value
 		}
-		return strings.ToLower(a.Asset.Symbol) < strings.ToLower(b.Asset.Symbol)
+		if x, y := strings.ToLower(a.Asset.Symbol), strings.ToLower(b.Asset.Symbol); x != y {
+			return x < y
+		}
+		return a.Asset.ID < b.Asset.ID // el mismo símbolo de dos fuentes: siempre en el mismo orden
 	})
 	pf.Unrealized = 0
 	for _, p := range pf.Positions {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
@@ -28,8 +28,26 @@ const (
 // fondo (allFollows), que recorre lo de todos para pedir cada serie una sola
 // vez y preparar los avisos.
 type store struct {
-	db  *pgxpool.Pool
+	db interface { // el pool o, dentro de change o de una operación, su transacción
+		Begin(ctx context.Context) (pgx.Tx, error)
+		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	}
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si
+	// ya se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// change hace do en una transacción con el cerrojo de la persona. Todo lo que escribe en
+// follows pasa por aquí: es el mismo cerrojo que toman el motor y los disparadores, y cogerlo
+// antes que ninguna fila evita que se esperen unos a otros. do puede ejecutarse dos veces.
+func (s store) change(ctx context.Context, owner string, do func(s store) error) error {
+	if s.write == nil {
+		return do(s)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(store{db: tx, box: s.box}) })
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -171,20 +189,22 @@ type followData struct {
 }
 
 type follow struct {
-	ID      int64
+	ID      int64  // el de la web y las tools
+	UID     string // el de la API, que vale fuera de esta base
+	Rev     int64  // cambia con cada cambio; lo pone la base
 	Owner   string
 	ShowID  int64
 	Created time.Time
 	followData
 }
 
-const followCols = `id, owner, show_id, created_at, sealed`
+const followCols = `id, uid::text, rev, owner, show_id, created_at, sealed`
 
 func (s store) scanFollows(rows pgx.Rows) ([]follow, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (follow, error) {
 		var f follow
 		var sealed []byte
-		if err := r.Scan(&f.ID, &f.Owner, &f.ShowID, &f.Created, &sealed); err != nil {
+		if err := r.Scan(&f.ID, &f.UID, &f.Rev, &f.Owner, &f.ShowID, &f.Created, &sealed); err != nil {
 			return f, err
 		}
 		return f, s.box.OpenJSON(sealFollow, sealed, &f.followData)
@@ -208,6 +228,16 @@ func (s store) follow(ctx context.Context, owner string, id int64) (follow, erro
 	return list[0], nil
 }
 
+// followID es el id de aquí de una serie que sigue la persona, por el de la API. Se compara
+// como texto: lo que manda un programa puede no tener forma de uid.
+func (s store) followID(ctx context.Context, owner, uid string) (id int64, err error) {
+	err = s.db.QueryRow(ctx, `SELECT id FROM follows WHERE owner = $1 AND uid::text = $2`, owner, uid).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, app.ErrNotFound
+	}
+	return id, err
+}
+
 // allFollows son las de todos: solo para la tarea de fondo.
 func (s store) allFollows(ctx context.Context) ([]follow, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+followCols+` FROM follows ORDER BY id`)
@@ -219,11 +249,8 @@ func (s store) allFollows(ctx context.Context) ([]follow, error) {
 func (s store) addFollow(ctx context.Context, owner string, showID int64, d followData) (follow, bool, error) {
 	var out follow
 	existed := false
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "series|"+owner); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(ctx, `SELECT `+followCols+` FROM follows WHERE owner = $1 AND show_id = $2`, owner, showID)
+	err := s.change(ctx, owner, func(s store) error {
+		rows, _ := s.db.Query(ctx, `SELECT `+followCols+` FROM follows WHERE owner = $1 AND show_id = $2`, owner, showID)
 		list, err := s.scanFollows(rows)
 		if err != nil {
 			return err
@@ -233,7 +260,7 @@ func (s store) addFollow(ctx context.Context, owner string, showID int64, d foll
 			return nil
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM follows WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM follows WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxFollows {
@@ -244,8 +271,8 @@ func (s store) addFollow(ctx context.Context, owner string, showID int64, d foll
 			return err
 		}
 		out = follow{Owner: owner, ShowID: showID, followData: d}
-		return tx.QueryRow(ctx, `INSERT INTO follows (owner, show_id, sealed) VALUES ($1, $2, $3) RETURNING id, created_at`,
-			owner, showID, sealed).Scan(&out.ID, &out.Created)
+		return s.db.QueryRow(ctx, `INSERT INTO follows (owner, show_id, sealed) VALUES ($1, $2, $3) RETURNING id, uid::text, rev, created_at`,
+			owner, showID, sealed).Scan(&out.ID, &out.UID, &out.Rev, &out.Created)
 	})
 	return out, existed, err
 }
@@ -254,8 +281,8 @@ func (s store) addFollow(ctx context.Context, owner string, showID int64, d foll
 // Talia y los avisos pueden tocarla a la vez). fn dice si hay que guardar.
 func (s store) updateFollow(ctx context.Context, owner string, id int64, fn func(*follow) (bool, error)) (follow, error) {
 	var out follow
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(ctx, `SELECT `+followCols+` FROM follows WHERE owner = $1 AND id = $2 FOR UPDATE`, owner, id)
+	err := s.change(ctx, owner, func(s store) error {
+		rows, _ := s.db.Query(ctx, `SELECT `+followCols+` FROM follows WHERE owner = $1 AND id = $2 FOR UPDATE`, owner, id)
 		list, err := s.scanFollows(rows)
 		if err != nil {
 			return err
@@ -272,7 +299,7 @@ func (s store) updateFollow(ctx context.Context, owner string, id int64, fn func
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE follows SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, id, sealed)
+		_, err = s.db.Exec(ctx, `UPDATE follows SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, id, sealed)
 		return err
 	})
 	return out, err
@@ -281,16 +308,21 @@ func (s store) updateFollow(ctx context.Context, owner string, id int64, fn func
 // deleteFollow deja de seguir una serie y, si ya no la sigue nadie, la borra
 // con su cartel.
 func (s store) deleteFollow(ctx context.Context, owner string, id int64) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	return s.change(ctx, owner, func(s store) error {
 		var showID int64
-		err := tx.QueryRow(ctx, `DELETE FROM follows WHERE owner = $1 AND id = $2 RETURNING show_id`, owner, id).Scan(&showID)
+		err := s.db.QueryRow(ctx, `DELETE FROM follows WHERE owner = $1 AND id = $2 RETURNING show_id`, owner, id).Scan(&showID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM shows s WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.show_id = s.id)`, showID)
+		// Si otra persona la está añadiendo, se espera a que acabe: borrarla sin ver lo suyo se lo
+		// llevaría en cascada.
+		if _, err = s.db.Exec(ctx, `SELECT 1 FROM shows WHERE id = $1 FOR UPDATE`, showID); err != nil {
+			return err
+		}
+		_, err = s.db.Exec(ctx, `DELETE FROM shows s WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.show_id = s.id)`, showID)
 		return err
 	})
 }

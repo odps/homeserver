@@ -189,11 +189,28 @@ func step(a *alert, st alertState, now time.Time) (changed bool, fire string) {
 	return false, ""
 }
 
-// checkAlerts evalúa las alertas de una persona y encola los avisos.
-func (s *service) checkAlerts(ctx context.Context, owner string) (int, error) {
+// checkAlerts evalúa las alertas de una persona y encola los avisos. Leerlas, avisar y guardar
+// cómo quedan va con su cerrojo: si no, la tarea y el móvil a la vez avisarían dos veces de lo
+// mismo, y una que se apaga mientras se mira se volvería a encender.
+func (s *service) checkAlerts(ctx context.Context, owner string) (fired int, err error) {
 	list, err := s.store.alerts(ctx, owner)
 	if err != nil || !slices.ContainsFunc(list, func(a alert) bool { return a.Active }) {
-		return 0, err // sin ninguna encendida no hay que leer la cartera
+		return 0, err // sin ninguna encendida no hay que coger el cerrojo ni leer la cartera
+	}
+	err = s.store.change(ctx, owner, func(st store) (err error) {
+		fired, err = (&service{store: st, now: s.now}).evalAlerts(ctx, owner)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return fired, nil
+}
+
+func (s *service) evalAlerts(ctx context.Context, owner string) (int, error) {
+	list, err := s.store.alerts(ctx, owner)
+	if err != nil {
+		return 0, err
 	}
 	now := s.clock()
 	v, err := s.load(ctx, owner)

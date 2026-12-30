@@ -1,0 +1,12 @@
+{
+  "task": {
+    "id": "019b5a60-0000-7000-8000-000000000002",
+    "rev": 2,
+    "title": "Llamar al taller",
+    "day": "2026-11-02",
+    "time": "10:00",
+    "notes": "Preguntar por las ruedas",
+    "done": false,
+    "path": "/agenda/evento/2"
+  }
+}

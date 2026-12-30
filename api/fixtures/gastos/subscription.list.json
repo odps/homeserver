@@ -1,0 +1,79 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000019",
+      "rev": 106,
+      "name": "Gimnasio de ejemplo",
+      "amount_cents": 3500,
+      "period": "monthly",
+      "next": "2026-11-05",
+      "notice_days": 1,
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "month_cents": 3500,
+      "unregistered": true
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000020",
+      "rev": 107,
+      "name": "Plataforma de ejemplo",
+      "amount_cents": 1299,
+      "period": "monthly",
+      "next": "2026-11-09",
+      "notice_days": 3,
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "month_cents": 1299
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000021",
+      "rev": 108,
+      "name": "Música de ejemplo",
+      "amount_cents": 1099,
+      "period": "monthly",
+      "next": "2026-11-12",
+      "notice_days": 0,
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "month_cents": 1099
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000022",
+      "rev": 109,
+      "name": "Clases semanales",
+      "amount_cents": 1500,
+      "period": "weekly",
+      "next": "2026-11-16",
+      "notice_days": -1,
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "month_cents": 6522
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000023",
+      "rev": 113,
+      "name": "Una suscripción con un nombre tan largo que en el móvil no c",
+      "amount_cents": 599,
+      "period": "every_2_months",
+      "next": "2026-12-31",
+      "notice_days": -1,
+      "account": "Tarjeta",
+      "note": "la familiar",
+      "month_cents": 300
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000024",
+      "rev": 110,
+      "name": "Seguro del coche de ejemplo",
+      "amount_cents": 42000,
+      "period": "yearly",
+      "next": "2027-03-01",
+      "notice_days": 15,
+      "category_id": "019b5a60-0000-7000-8000-000000000004",
+      "category": "Transporte",
+      "month_cents": 3500
+    }
+  ],
+  "month_cents": 16220,
+  "year_cents": 194638
+}

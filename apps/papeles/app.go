@@ -11,7 +11,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"homeserver/platform/app"
+	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/statefile"
 )
 
@@ -20,13 +24,15 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{}, Setup: setup}
+	return app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe}
 }
 
 func setup(env *app.Env) error {
-	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log,
+	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log, now: time.Now,
 		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignTo("agenda"))}
 	statefile.Clean(time.Now(), svc.files.dir)
+	mountAPI(env, svc)
+	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: svc.reg.Purge}).Run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)
 	return err
@@ -36,49 +42,65 @@ type service struct {
 	store  store
 	files  *fileStore
 	log    *slog.Logger
-	agenda *agendaClient    // nil: sin agenda (tests)
-	now    func() time.Time // nil: time.Now
+	reg    *ops.Registry // lo pone newOps
+	agenda *agendaClient // nil: sin agenda (tests)
+	now    func() time.Time
 }
 
-func (s *service) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
-}
+func (s *service) today() time.Time { return s.now().In(madrid) }
 
-func (s *service) today() time.Time { return s.clock().In(madrid) }
+// write es una escritura de la web o de una tool, con el cerrojo de la persona (ops.Registry).
+// do puede ejecutarse dos veces.
+func (s *service) write(ctx context.Context, owner string, do func(ctx context.Context, st store) error) error {
+	return s.reg.Write(ctx, owner, func(ctx context.Context, tx pgx.Tx) error { return do(ctx, s.store.in(tx)) })
+}
 
 // saveDoc guarda el documento y avisa a la Agenda.
 func (s *service) saveDoc(ctx context.Context, owner string, d doc) (int64, error) {
-	id, err := s.store.saveDoc(ctx, owner, d)
+	var id int64
+	err := s.write(ctx, owner, func(ctx context.Context, st store) (err error) {
+		id, err = st.saveDoc(ctx, owner, d)
+		return err
+	})
 	if err == nil {
 		s.syncAgendaQuiet(ctx, owner)
 	}
 	return id, err
 }
 
-// renewDoc renueva el documento (fecha nueva o, sin ella, cada_meses) y
-// avisa a la Agenda.
+// changeDoc cambia un documento y avisa a la Agenda. Se lee ya con el cerrojo: si no, se
+// guardaría encima de lo que otro acaba de cambiar.
+func (s *service) changeDoc(ctx context.Context, owner string, id int64, change func(*doc) error) (doc, error) {
+	var d doc
+	err := s.write(ctx, owner, func(ctx context.Context, st store) (err error) {
+		if d, err = st.doc(ctx, owner, id); err != nil {
+			return err
+		}
+		if err = change(&d); err != nil {
+			return err
+		}
+		_, err = st.saveDoc(ctx, owner, d)
+		return err
+	})
+	if err == nil {
+		s.syncAgendaQuiet(ctx, owner)
+	}
+	return d, err
+}
+
+// renewDoc renueva el documento: fecha nueva o, sin ella, cada_meses.
 func (s *service) renewDoc(ctx context.Context, owner string, id int64, newDate string) (doc, error) {
-	d, err := s.store.doc(ctx, owner, id)
-	if err != nil {
-		return d, err
-	}
-	if err := d.renew(newDate); err != nil {
-		return d, err
-	}
-	if _, err := s.store.saveDoc(ctx, owner, d); err != nil {
-		return d, err
-	}
-	s.syncAgendaQuiet(ctx, owner)
-	return d, nil
+	return s.changeDoc(ctx, owner, id, func(d *doc) error { return d.renew(newDate) })
 }
 
 // deleteDoc borra el documento con sus archivos (también del disco) y avisa
 // a la Agenda.
 func (s *service) deleteDoc(ctx context.Context, owner string, id int64) error {
-	files, err := s.store.deleteDoc(ctx, owner, id)
+	var files []int64
+	err := s.write(ctx, owner, func(ctx context.Context, st store) (err error) {
+		files, err = st.deleteDoc(ctx, owner, id)
+		return err
+	})
 	if err != nil {
 		return err
 	}

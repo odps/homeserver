@@ -285,6 +285,22 @@ func bestBlock(hs []hourPrice, n int) (block, bool) {
 	return block{Start: hs[at].T, End: hs[at+n-1].T.Add(time.Hour), Avg: best / float64(n), N: n}, true
 }
 
+// bestFrom es el mejor tramo de lo que queda, según avanza el día: el primero es el del día
+// entero, y cada uno vale hasta que acaba su primera hora. Cuando ya no quedan 3 horas, son de
+// una. Así quien solo tiene los precios guardados sabe el que toca a cualquier hora.
+func bestFrom(hs []hourPrice) (out []block) {
+	for i := range hs {
+		b, ok := bestBlock(hs[i:], 3)
+		if !ok {
+			b, _ = bestBlock(hs[i:], 1)
+		}
+		if n := len(out); n == 0 || !b.Start.Equal(out[n-1].Start) || b.N != out[n-1].N {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // from son las horas que aún no han acabado en el instante t.
 func from(hs []hourPrice, t time.Time) []hourPrice {
 	for i, h := range hs {

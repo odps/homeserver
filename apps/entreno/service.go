@@ -11,7 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"homeserver/platform/app"
+	"homeserver/platform/ops"
 )
 
 type service struct {
@@ -22,10 +25,14 @@ type service struct {
 	off     *offClient    // Open Food Facts (productos envasados)
 	agenda  *agendaClient // nil: sin agenda (tests)
 	now     func() time.Time
+	reg     *ops.Registry
 }
 
 func newService(env *app.Env, now func() time.Time) *service {
-	return &service{store: store{env.DB, env.Box}, log: env.Log, imports: newImports(), photos: newPhotoFiles(env.DataDir, env.Box), now: now}
+	s := &service{store: store{db: env.DB, box: env.Box}, log: env.Log, imports: newImports(), photos: newPhotoFiles(env.DataDir, env.Box), now: now}
+	s.reg = newOps(env, s)
+	s.store.write = s.reg.Write
+	return s
 }
 
 func (s *service) clock() time.Time { return s.now() }
@@ -62,11 +69,19 @@ func (s *service) record(ctx context.Context, owner, text string, at time.Time, 
 		}
 		return res, app.Bad("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
 	}
-	if id, ok := s.store.sessionOn(ctx, owner, at, ""); ok {
-		res.SessionID = id
-		return res, s.store.addToSession(ctx, owner, id, notes, res.Saved)
-	}
-	res.SessionID, err = s.store.saveSession(ctx, owner, at, source, notes, res.Saved)
+	// Mirar si ya hay sesión y escribir en ella van con el mismo cerrojo: entre medias, la app
+	// del móvil puede crearla o quitarla.
+	err = s.store.change(ctx, owner, func(tx pgx.Tx) error {
+		st := s.store
+		st.db, st.write = tx, nil
+		if id, ok := st.sessionOn(ctx, owner, at, ""); ok {
+			res.SessionID = id
+			return st.addToSession(ctx, owner, id, notes, res.Saved)
+		}
+		var err error
+		res.SessionID, err = st.saveSession(ctx, owner, at, source, notes, res.Saved)
+		return err
+	})
 	return res, err
 }
 

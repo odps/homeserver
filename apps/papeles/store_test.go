@@ -30,6 +30,7 @@ func newTestApp(t *testing.T) *testApp {
 	env, logs := apptest.NewEnv(t, Spec())
 	svc := &service{store: store{env.DB, env.Box}, files: newFileStore(env.DataDir, env.Box), log: env.Log,
 		now: func() time.Time { return testNow }}
+	mountAPI(env, svc)
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)
@@ -50,7 +51,8 @@ func sampleDNI() doc {
 }
 
 func TestStoreOwnerAndPrivacy(t *testing.T) {
-	svc := newTestService(t)
+	e := newTestApp(t)
+	svc := e.svc
 	ctx := context.Background()
 	st := svc.store
 
@@ -85,7 +87,7 @@ func TestStoreOwnerAndPrivacy(t *testing.T) {
 	}
 
 	// Nada en claro.
-	apptest.NoPlain(t, st.db, "docs", "DNI de Ana", "Ana Pérez", "12345678Z", "Policía", "comisaría", "POL-998877", "Seguro Ejemplo", "2031-03-01", "seguro_coche")
+	apptest.NoPlain(t, e.env.DB, "docs", "DNI de Ana", "Ana Pérez", "12345678Z", "Policía", "comisaría", "POL-998877", "Seguro Ejemplo", "2031-03-01", "seguro_coche")
 
 	// Cada uno ve solo lo suyo.
 	luisID, _ := st.saveDoc(ctx, "luis", doc{Type: "pasaporte", Title: "Pasaporte de Luis", Number: "PAX123456"})

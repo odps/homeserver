@@ -424,7 +424,7 @@ func TestWebCardio(t *testing.T) {
 		list[1].Start.In(madrid).Format("15:04") != "07:15" || list[2].Start.In(madrid).Format("15:04") != "12:00" {
 		t.Fatalf("guardado: %+v", list)
 	}
-	apptest.NoPlain(t, e.svc.store.db, "cardio", "Nota de prueba", "correr", `"metros"`)
+	apptest.NoPlain(t, e.env.DB, "cardio", "Nota de prueba", "correr", `"metros"`)
 
 	// Errores: se vuelve a enseñar lo escrito.
 	for _, c := range []struct {

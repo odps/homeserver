@@ -1,0 +1,410 @@
+{
+  "day": "2026-11-02",
+  "days": [
+    {
+      "day": "2026-11-02",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-02",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000001",
+          "kind": "event",
+          "title": "Dentista",
+          "day": "2026-11-02",
+          "start": "17:00",
+          "end": "17:45",
+          "place": "Calle de Ejemplo 3, Madrid",
+          "path": "/agenda/evento/1"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-03",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-03",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2026-11-03",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000005",
+          "kind": "event",
+          "title": "Cena",
+          "day": "2026-11-03",
+          "last_day": "2026-11-04",
+          "start": "22:00",
+          "end": "01:00",
+          "path": "/agenda/evento/6"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-04",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000005",
+          "kind": "event",
+          "title": "Cena",
+          "day": "2026-11-03",
+          "last_day": "2026-11-04",
+          "start": "22:00",
+          "end": "01:00",
+          "path": "/agenda/evento/6"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000006",
+          "kind": "event",
+          "title": "Viaje a Lisboa",
+          "day": "2026-11-04",
+          "last_day": "2026-11-06",
+          "notes": "Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. U…",
+          "notes_cut": true,
+          "path": "/agenda/evento/5"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-04",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-05",
+      "birthdays": [
+        {
+          "name": "Lucía Ejemplo",
+          "age": 36
+        },
+        {
+          "name": "Marcos"
+        }
+      ],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000006",
+          "kind": "event",
+          "title": "Viaje a Lisboa",
+          "day": "2026-11-04",
+          "last_day": "2026-11-06",
+          "notes": "Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. U…",
+          "notes_cut": true,
+          "path": "/agenda/evento/5"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-05",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-06",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000006",
+          "kind": "event",
+          "title": "Viaje a Lisboa",
+          "day": "2026-11-04",
+          "last_day": "2026-11-06",
+          "notes": "Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. Un hotel cerca del centro. U…",
+          "notes_cut": true,
+          "path": "/agenda/evento/5"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-06",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-07",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-07",
+          "last_day": "2026-11-08",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-08",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-07",
+          "last_day": "2026-11-08",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-08",
+          "last_day": "2026-11-09",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-09",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-08",
+          "last_day": "2026-11-09",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-09",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-10",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-10",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2026-11-10",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-11",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-11",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-12",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-12",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-13",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2026-11-13",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-14",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-14",
+          "last_day": "2026-11-15",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2026-11-15",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-14",
+          "last_day": "2026-11-15",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2026-11-15",
+          "last_day": "2026-11-16",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000008",
+      "rev": 3,
+      "title": "Pagar el seguro",
+      "day": "2026-10-30",
+      "done": false,
+      "path": "/agenda/evento/3"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000002",
+      "rev": 2,
+      "title": "Llamar al taller",
+      "day": "2026-11-02",
+      "time": "10:00",
+      "notes": "Preguntar por las ruedas",
+      "done": false,
+      "path": "/agenda/evento/2"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000009",
+      "rev": 4,
+      "title": "Un título larguísimo, de los que se dictan andando por la calle y no caben en una línea de un móvil pequeño ni en dos, pero que hay que leer entero para enterarse",
+      "done": false,
+      "path": "/agenda/evento/4"
+    }
+  ],
+  "more_tasks": 0,
+  "shipments": [
+    {
+      "merchant": "Zapatería de Ejemplo",
+      "carrier": "Correos",
+      "state": "out_for_delivery",
+      "expected": "2026-11-02",
+      "link": "https://www.correos.es/localizador?n=1"
+    },
+    {
+      "merchant": "Tienda de Ejemplo",
+      "state": "ordered"
+    }
+  ]
+}

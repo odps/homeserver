@@ -1,0 +1,35 @@
+{
+  "book": {
+    "id": "019b5a60-7c1e-7d44-9f0a-3b1c5e7a9d21",
+    "title": "El molino de las nubes",
+    "authors": [
+      "Autora Inventada"
+    ],
+    "series": "Los molinos",
+    "series_index": 2,
+    "format": "epub",
+    "size_bytes": 345678,
+    "sha256": "ae4bbb7362edbb8f2b89735f24ca02b2152c0ecbf387297ad8240411beb324c3",
+    "cover": "mv1e3cw0",
+    "status": "reading",
+    "progress": {
+      "location": "epubcfi(/6/8!/4/2/6,/1:0,/3:120)",
+      "fraction": 0.42,
+      "label": "Capítulo 3",
+      "device_id": "movil",
+      "device": "El movil",
+      "at": "2026-11-09T19:00:00Z"
+    },
+    "added_at": "2026-10-09T20:00:00Z",
+    "path": "/libros/#/libros/1",
+    "description": "Una molinera descubre que el viento le habla, y no siempre dice la verdad.",
+    "genres": [
+      "Novela",
+      "Aventuras"
+    ],
+    "publisher": "Editorial Ejemplo",
+    "published": "2019",
+    "language": "es",
+    "shared": true
+  }
+}

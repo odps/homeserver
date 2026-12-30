@@ -1,0 +1,21 @@
+{
+  "doc": {
+    "id": "019b5a60-0000-7000-8000-000000000002",
+    "rev": 13,
+    "type": "seguro_coche",
+    "title": "Seguro del coche",
+    "issuer": "Seguros de Prueba",
+    "expires": "2027-11-20",
+    "next_expires": "2028-11-20",
+    "file_count": 0,
+    "issued": "2025-11-20",
+    "months": 12,
+    "alerts": [
+      30,
+      7
+    ],
+    "amount_cents": 45050,
+    "has_number": false,
+    "files": []
+  }
+}

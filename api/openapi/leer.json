@@ -14,6 +14,607 @@
     }
   ],
   "paths": {
+    "/api/v1/leer/item.delete": {
+      "post": {
+        "operationId": "item.delete",
+        "summary": "Quitar un artículo",
+        "description": "Borra un artículo guardado. No se puede deshacer",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-1111-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/leer/item.get": {
+      "post": {
+        "operationId": "item.get",
+        "summary": "Leer un artículo",
+        "description": "Un artículo con su texto limpio. No lo marca como leído",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-1111-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "site": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "la del original, para abrirlo o compartirlo; https o http"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "queued (aún se está bajando), ready (hay texto) o failed (no se ha podido leer)"
+                        },
+                        "error": {
+                          "type": "string",
+                          "description": "por qué no se ha podido leer, para enseñarlo"
+                        },
+                        "minutes": {
+                          "type": "integer"
+                        },
+                        "excerpt": {
+                          "type": "string"
+                        },
+                        "saved_at": {
+                          "type": "string"
+                        },
+                        "text_at": {
+                          "type": "string",
+                          "description": "cuándo se bajó el texto; si no cambia, el texto es el mismo. Solo si lo hay"
+                        },
+                        "read": {
+                          "type": "boolean"
+                        },
+                        "archived": {
+                          "type": "boolean"
+                        },
+                        "author": {
+                          "type": "string"
+                        },
+                        "published": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "lang": {
+                          "type": "string",
+                          "description": "el idioma del texto: es, en-GB…"
+                        },
+                        "truncated": {
+                          "type": "boolean",
+                          "description": "era más largo de lo que se guarda"
+                        },
+                        "blocks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "description": "p, h2, h3, ul, ol, quote, pre o caption"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "texto plano, con sus saltos de línea"
+                              },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "los elementos de ul y ol"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ]
+                          },
+                          "description": "el texto, por trozos; vacío si aún no lo hay"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "site",
+                        "url",
+                        "state",
+                        "saved_at",
+                        "read",
+                        "archived",
+                        "lang",
+                        "truncated",
+                        "blocks"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "item"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/leer/item.list": {
+      "post": {
+        "operationId": "item.list",
+        "summary": "Ver lo guardado",
+        "description": "Los artículos pendientes, o los archivados, del más nuevo al más viejo",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "archived": {
+                    "type": "boolean",
+                    "description": "los archivados; sin él, los pendientes"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "archived": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "site": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "description": "la del original, para abrirlo o compartirlo; https o http"
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "queued (aún se está bajando), ready (hay texto) o failed (no se ha podido leer)"
+                          },
+                          "error": {
+                            "type": "string",
+                            "description": "por qué no se ha podido leer, para enseñarlo"
+                          },
+                          "minutes": {
+                            "type": "integer"
+                          },
+                          "excerpt": {
+                            "type": "string"
+                          },
+                          "saved_at": {
+                            "type": "string"
+                          },
+                          "text_at": {
+                            "type": "string",
+                            "description": "cuándo se bajó el texto; si no cambia, el texto es el mismo. Solo si lo hay"
+                          },
+                          "read": {
+                            "type": "boolean"
+                          },
+                          "archived": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "title",
+                          "site",
+                          "url",
+                          "state",
+                          "saved_at",
+                          "read",
+                          "archived"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    },
+                    "unread": {
+                      "type": "integer",
+                      "description": "los pendientes sin leer, contando los de las demás páginas"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "unread"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/leer/item.mark": {
+      "post": {
+        "operationId": "item.mark",
+        "summary": "Marcar o archivar un artículo",
+        "description": "Deja un artículo leído o sin leer, archivado o en pendientes. Lo que no se manda no se toca",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se tocó, no cuándo se manda"
+                  },
+                  "read": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ]
+                  },
+                  "archived": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ],
+                    "description": "true lo archiva y, si no se dice read, lo da por leído; false lo devuelve a pendientes"
+                  }
+                },
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-1111-7000-8000-000000000001",
+                "at": "2026-11-08T09:00:00Z",
+                "read": true,
+                "archived": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "item": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "site": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "la del original, para abrirlo o compartirlo; https o http"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "queued (aún se está bajando), ready (hay texto) o failed (no se ha podido leer)"
+                        },
+                        "error": {
+                          "type": "string",
+                          "description": "por qué no se ha podido leer, para enseñarlo"
+                        },
+                        "minutes": {
+                          "type": "integer"
+                        },
+                        "excerpt": {
+                          "type": "string"
+                        },
+                        "saved_at": {
+                          "type": "string"
+                        },
+                        "text_at": {
+                          "type": "string",
+                          "description": "cuándo se bajó el texto; si no cambia, el texto es el mismo. Solo si lo hay"
+                        },
+                        "read": {
+                          "type": "boolean"
+                        },
+                        "archived": {
+                          "type": "boolean"
+                        }
+                      },
+                      "description": "falta si ya no está",
+                      "required": [
+                        "id",
+                        "rev",
+                        "title",
+                        "site",
+                        "url",
+                        "state",
+                        "saved_at",
+                        "read",
+                        "archived"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/leer/item.save": {
       "post": {
         "operationId": "item.save",

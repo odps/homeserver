@@ -1,0 +1,13 @@
+{
+  "task": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "rev": 9,
+    "name": "Revisión de la caldera",
+    "every": 1,
+    "unit": "years",
+    "last": "2026-11-08",
+    "due": "2027-11-08",
+    "soon_days": 14,
+    "note": "La hace un técnico autorizado; guarda el justificante."
+  }
+}

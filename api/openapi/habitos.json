@@ -1,0 +1,1331 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hábitos",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/habitos/entry.set": {
+      "post": {
+        "operationId": "entry.set",
+        "summary": "Escribir en el diario",
+        "description": "Cambia el diario de un día. Lo que no se manda, se queda como está",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, en Madrid; si es futuro, cuenta hoy"
+                  },
+                  "mood": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "de 1 a 5; 0 lo quita"
+                  },
+                  "energy": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "de 1 a 5; 0 la quita"
+                  },
+                  "sleep_hours": {
+                    "type": [
+                      "null",
+                      "number"
+                    ],
+                    "description": "de 0 a 24; -1 las quita"
+                  },
+                  "note": {
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "entera; vacía, la quita"
+                  },
+                  "note_was": {
+                    "type": "string",
+                    "description": "la nota que había al empezar a escribir. Si entre tanto se ha cambiado en otro sitio, se guardan las dos, una detrás de otra"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "todas; ninguna, las quita"
+                  }
+                },
+                "required": [
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "day": "2026-01-15",
+                "mood": 4,
+                "note": "Paseo por el río"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "day": {
+                          "type": "string"
+                        },
+                        "mood": {
+                          "type": "integer",
+                          "description": "ánimo, de 1 (muy mal) a 5 (muy bien)"
+                        },
+                        "energy": {
+                          "type": "integer",
+                          "description": "energía, de 1 (agotado) a 5 (a tope)"
+                        },
+                        "sleep_hours": {
+                          "type": [
+                            "null",
+                            "number"
+                          ],
+                          "description": "horas dormidas, de 0 a 24"
+                        },
+                        "note": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "description": "cómo queda el día; falta si se ha quedado sin nada",
+                      "required": [
+                        "day"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/habitos/habit.create": {
+      "post": {
+        "operationId": "habit.create",
+        "summary": "Crear un hábito",
+        "description": "Crea un hábito. No puede haber dos con el mismo nombre",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "emoji": {
+                    "type": "string",
+                    "description": "uno solo"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                  },
+                  "target": {
+                    "type": "number",
+                    "description": "en los de amount, lo de cada día: 8, 20"
+                  },
+                  "unit": {
+                    "type": "string",
+                    "description": "en los de amount: vasos, min, páginas"
+                  },
+                  "freq": {
+                    "type": "string",
+                    "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                  },
+                  "weekdays": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                  },
+                  "times": {
+                    "type": "integer",
+                    "description": "con freq weekly: cuántas veces, de 1 a 7"
+                  },
+                  "remind": {
+                    "type": "string",
+                    "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind",
+                  "freq"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "name": "Beber agua",
+                "emoji": "💧",
+                "kind": "amount",
+                "target": 8,
+                "unit": "vasos",
+                "freq": "daily",
+                "remind": "18:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "habit": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "emoji": {
+                          "type": "string",
+                          "description": "uno solo"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                        },
+                        "target": {
+                          "type": "number",
+                          "description": "en los de amount, lo de cada día: 8, 20"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "description": "en los de amount: vasos, min, páginas"
+                        },
+                        "freq": {
+                          "type": "string",
+                          "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                        },
+                        "times": {
+                          "type": "integer",
+                          "description": "con freq weekly: cuántas veces, de 1 a 7"
+                        },
+                        "remind": {
+                          "type": "string",
+                          "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                        },
+                        "step": {
+                          "type": "number",
+                          "description": "en los de amount, lo que suma el botón rápido"
+                        },
+                        "archived": {
+                          "type": "boolean",
+                          "description": "ya no sale en la pantalla"
+                        },
+                        "start": {
+                          "type": "string",
+                          "description": "desde qué día cuenta"
+                        },
+                        "streak": {
+                          "type": "integer",
+                          "description": "la racha de ahora: días, o semanas si freq es weekly. Lo de hoy sin hacer no la corta"
+                        },
+                        "best": {
+                          "type": "integer",
+                          "description": "la racha mejor"
+                        },
+                        "week_done": {
+                          "type": "integer",
+                          "description": "los días hechos esta semana, de lunes a hoy"
+                        },
+                        "week_total": {
+                          "type": "integer",
+                          "description": "los que tocan esta semana"
+                        },
+                        "marks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "amount": {
+                                "type": "number",
+                                "description": "en los de sí o no, 1"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "amount"
+                            ]
+                          },
+                          "description": "lo apuntado en los días de la pantalla, del más antiguo al más nuevo; sin marca, nada"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "kind",
+                        "freq",
+                        "start",
+                        "streak",
+                        "best",
+                        "week_done",
+                        "week_total",
+                        "marks"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "habit"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/habitos/habit.update": {
+      "post": {
+        "operationId": "habit.update",
+        "summary": "Cambiar un hábito",
+        "description": "Cambia un hábito. Va entero: lo que no se manda, se vacía",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "emoji": {
+                    "type": "string",
+                    "description": "uno solo"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                  },
+                  "target": {
+                    "type": "number",
+                    "description": "en los de amount, lo de cada día: 8, 20"
+                  },
+                  "unit": {
+                    "type": "string",
+                    "description": "en los de amount: vasos, min, páginas"
+                  },
+                  "freq": {
+                    "type": "string",
+                    "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                  },
+                  "weekdays": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                  },
+                  "times": {
+                    "type": "integer",
+                    "description": "con freq weekly: cuántas veces, de 1 a 7"
+                  },
+                  "remind": {
+                    "type": "string",
+                    "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "freq"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "name": "Beber agua",
+                "emoji": "💧",
+                "kind": "amount",
+                "target": 8,
+                "unit": "vasos",
+                "freq": "daily",
+                "remind": "18:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "habit": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "emoji": {
+                          "type": "string",
+                          "description": "uno solo"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                        },
+                        "target": {
+                          "type": "number",
+                          "description": "en los de amount, lo de cada día: 8, 20"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "description": "en los de amount: vasos, min, páginas"
+                        },
+                        "freq": {
+                          "type": "string",
+                          "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                        },
+                        "times": {
+                          "type": "integer",
+                          "description": "con freq weekly: cuántas veces, de 1 a 7"
+                        },
+                        "remind": {
+                          "type": "string",
+                          "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                        },
+                        "step": {
+                          "type": "number",
+                          "description": "en los de amount, lo que suma el botón rápido"
+                        },
+                        "archived": {
+                          "type": "boolean",
+                          "description": "ya no sale en la pantalla"
+                        },
+                        "start": {
+                          "type": "string",
+                          "description": "desde qué día cuenta"
+                        },
+                        "streak": {
+                          "type": "integer",
+                          "description": "la racha de ahora: días, o semanas si freq es weekly. Lo de hoy sin hacer no la corta"
+                        },
+                        "best": {
+                          "type": "integer",
+                          "description": "la racha mejor"
+                        },
+                        "week_done": {
+                          "type": "integer",
+                          "description": "los días hechos esta semana, de lunes a hoy"
+                        },
+                        "week_total": {
+                          "type": "integer",
+                          "description": "los que tocan esta semana"
+                        },
+                        "marks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "amount": {
+                                "type": "number",
+                                "description": "en los de sí o no, 1"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "amount"
+                            ]
+                          },
+                          "description": "lo apuntado en los días de la pantalla, del más antiguo al más nuevo; sin marca, nada"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "kind",
+                        "freq",
+                        "start",
+                        "streak",
+                        "best",
+                        "week_done",
+                        "week_total",
+                        "marks"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "habit"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/habitos/mark.set": {
+      "post": {
+        "operationId": "mark.set",
+        "summary": "Marcar un día",
+        "description": "Deja así lo hecho un día de un hábito. Si el hábito ya no está, no hace nada",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "habit_id": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, en Madrid; si es futuro, cuenta hoy"
+                  },
+                  "amount": {
+                    "type": "number",
+                    "description": "cómo queda ese día, no lo que se suma: 0 la quita; en los de sí o no, 1 es hecho"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se pulsó; sin él, ahora. Si la marca se ha cambiado después, no se toca"
+                  }
+                },
+                "required": [
+                  "habit_id",
+                  "day",
+                  "amount"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "habit_id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "day": "2026-01-15",
+                "amount": 3,
+                "at": "2026-01-15T17:30:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "habit": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "emoji": {
+                          "type": "string",
+                          "description": "uno solo"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                        },
+                        "target": {
+                          "type": "number",
+                          "description": "en los de amount, lo de cada día: 8, 20"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "description": "en los de amount: vasos, min, páginas"
+                        },
+                        "freq": {
+                          "type": "string",
+                          "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                        },
+                        "times": {
+                          "type": "integer",
+                          "description": "con freq weekly: cuántas veces, de 1 a 7"
+                        },
+                        "remind": {
+                          "type": "string",
+                          "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                        },
+                        "step": {
+                          "type": "number",
+                          "description": "en los de amount, lo que suma el botón rápido"
+                        },
+                        "archived": {
+                          "type": "boolean",
+                          "description": "ya no sale en la pantalla"
+                        },
+                        "start": {
+                          "type": "string",
+                          "description": "desde qué día cuenta"
+                        },
+                        "streak": {
+                          "type": "integer",
+                          "description": "la racha de ahora: días, o semanas si freq es weekly. Lo de hoy sin hacer no la corta"
+                        },
+                        "best": {
+                          "type": "integer",
+                          "description": "la racha mejor"
+                        },
+                        "week_done": {
+                          "type": "integer",
+                          "description": "los días hechos esta semana, de lunes a hoy"
+                        },
+                        "week_total": {
+                          "type": "integer",
+                          "description": "los que tocan esta semana"
+                        },
+                        "marks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "amount": {
+                                "type": "number",
+                                "description": "en los de sí o no, 1"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "amount"
+                            ]
+                          },
+                          "description": "lo apuntado en los días de la pantalla, del más antiguo al más nuevo; sin marca, nada"
+                        }
+                      },
+                      "description": "cómo queda, con su racha; falta si el hábito ya no está",
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "kind",
+                        "freq",
+                        "start",
+                        "streak",
+                        "best",
+                        "week_done",
+                        "week_total",
+                        "marks"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/habitos/today.get": {
+      "post": {
+        "operationId": "today.get",
+        "summary": "Ver los hábitos y el diario",
+        "description": "La pantalla entera: los hábitos con sus rachas, y sus marcas y el diario de los últimos 14 días",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "today": {
+                      "type": "string",
+                      "description": "qué día es en Madrid"
+                    },
+                    "from": {
+                      "type": "string",
+                      "description": "el primer día que lleva la pantalla"
+                    },
+                    "habits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "emoji": {
+                            "type": "string",
+                            "description": "uno solo"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "description": "yes_no (hecho o no) o amount (una cantidad con su objetivo)"
+                          },
+                          "target": {
+                            "type": "number",
+                            "description": "en los de amount, lo de cada día: 8, 20"
+                          },
+                          "unit": {
+                            "type": "string",
+                            "description": "en los de amount: vasos, min, páginas"
+                          },
+                          "freq": {
+                            "type": "string",
+                            "description": "daily (cada día), weekdays (unos días de la semana) o weekly (unas veces por semana, cualquier día)"
+                          },
+                          "weekdays": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "con freq weekdays: 1 es lunes y 7, domingo"
+                          },
+                          "times": {
+                            "type": "integer",
+                            "description": "con freq weekly: cuántas veces, de 1 a 7"
+                          },
+                          "remind": {
+                            "type": "string",
+                            "description": "HH:MM en Madrid; si a esa hora no está hecho, avisa"
+                          },
+                          "step": {
+                            "type": "number",
+                            "description": "en los de amount, lo que suma el botón rápido"
+                          },
+                          "archived": {
+                            "type": "boolean",
+                            "description": "ya no sale en la pantalla"
+                          },
+                          "start": {
+                            "type": "string",
+                            "description": "desde qué día cuenta"
+                          },
+                          "streak": {
+                            "type": "integer",
+                            "description": "la racha de ahora: días, o semanas si freq es weekly. Lo de hoy sin hacer no la corta"
+                          },
+                          "best": {
+                            "type": "integer",
+                            "description": "la racha mejor"
+                          },
+                          "week_done": {
+                            "type": "integer",
+                            "description": "los días hechos esta semana, de lunes a hoy"
+                          },
+                          "week_total": {
+                            "type": "integer",
+                            "description": "los que tocan esta semana"
+                          },
+                          "marks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "day": {
+                                  "type": "string"
+                                },
+                                "amount": {
+                                  "type": "number",
+                                  "description": "en los de sí o no, 1"
+                                }
+                              },
+                              "required": [
+                                "day",
+                                "amount"
+                              ]
+                            },
+                            "description": "lo apuntado en los días de la pantalla, del más antiguo al más nuevo; sin marca, nada"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "name",
+                          "kind",
+                          "freq",
+                          "start",
+                          "streak",
+                          "best",
+                          "week_done",
+                          "week_total",
+                          "marks"
+                        ]
+                      },
+                      "description": "los que no están archivados, en el orden en que se crearon"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "mood": {
+                            "type": "integer",
+                            "description": "ánimo, de 1 (muy mal) a 5 (muy bien)"
+                          },
+                          "energy": {
+                            "type": "integer",
+                            "description": "energía, de 1 (agotado) a 5 (a tope)"
+                          },
+                          "sleep_hours": {
+                            "type": [
+                              "null",
+                              "number"
+                            ],
+                            "description": "horas dormidas, de 0 a 24"
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "day"
+                        ]
+                      },
+                      "description": "el diario de los días de la pantalla que tienen algo, del más antiguo al más nuevo"
+                    }
+                  },
+                  "required": [
+                    "today",
+                    "from",
+                    "habits",
+                    "entries"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

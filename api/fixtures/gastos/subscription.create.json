@@ -1,0 +1,14 @@
+{
+  "subscription": {
+    "id": "019b5a60-0000-7000-8000-000000000029",
+    "rev": 122,
+    "name": "Periódico de ejemplo",
+    "amount_cents": 999,
+    "period": "monthly",
+    "next": "2026-11-09",
+    "notice_days": 3,
+    "category_id": "019b5a60-0000-7000-8000-000000000006",
+    "category": "Suscripciones",
+    "month_cents": 999
+  }
+}

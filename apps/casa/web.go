@@ -502,7 +502,7 @@ func (w *web) taskDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 		back(rw, r, "/tarea/"+idStr(id)+"?borrar=1#borrar")
 		return
 	}
-	err := w.svc.store.deleteTask(r.Context(), who.User, id)
+	err := w.svc.deleteTask(r.Context(), who.User, id)
 	switch {
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)

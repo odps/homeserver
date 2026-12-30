@@ -1,0 +1,137 @@
+{
+  "shows": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "rev": 3,
+      "name": "Las extraordinarias y larguísimas aventuras de una familia inventada que nunca acaba de llegar a la estación de tren",
+      "state": "pending",
+      "status": "ended",
+      "watched_count": 0,
+      "aired_count": 2,
+      "left_count": 2,
+      "next": [
+        {
+          "id": 70001,
+          "season": 1,
+          "number": 1,
+          "name": "Parte 1",
+          "day": "2023-05-01",
+          "watched": false
+        },
+        {
+          "id": 70002,
+          "season": 1,
+          "number": 2,
+          "name": "Parte 2",
+          "day": "2023-05-08",
+          "watched": false
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "rev": 6,
+      "name": "Otra Serie Inventada",
+      "state": "watching",
+      "status": "running",
+      "watched_count": 3,
+      "aired_count": 3,
+      "left_count": 0,
+      "next": [
+        {
+          "id": 60201,
+          "season": 3,
+          "number": 1,
+          "day": "2027-01-15",
+          "watched": false
+        },
+        {
+          "id": 60202,
+          "season": 3,
+          "number": 2,
+          "day": "2027-01-22",
+          "watched": false
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "rev": 5,
+      "name": "Serie de Ejemplo",
+      "state": "watching",
+      "status": "running",
+      "rating": 4,
+      "poster": "1x9k2f7q0ab3c",
+      "watched_count": 4,
+      "aired_count": 5,
+      "left_count": 1,
+      "next": [
+        {
+          "id": 50102,
+          "season": 2,
+          "number": 2,
+          "name": "El domingo",
+          "day": "2026-11-09",
+          "at": "2026-11-09T02:00:00Z",
+          "watched": false
+        },
+        {
+          "id": 50103,
+          "season": 2,
+          "number": 3,
+          "name": "El miércoles",
+          "day": "2026-11-12",
+          "at": "2026-11-12T02:00:00Z",
+          "watched": false
+        }
+      ]
+    }
+  ],
+  "upcoming": [
+    {
+      "show_id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "episode": {
+        "id": 60101,
+        "season": 2,
+        "number": 1,
+        "name": "Tres",
+        "day": "2026-11-09",
+        "watched": true
+      }
+    },
+    {
+      "show_id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "episode": {
+        "id": 50102,
+        "season": 2,
+        "number": 2,
+        "name": "El domingo",
+        "day": "2026-11-09",
+        "at": "2026-11-09T02:00:00Z",
+        "watched": false
+      }
+    },
+    {
+      "show_id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "episode": {
+        "id": 50103,
+        "season": 2,
+        "number": 3,
+        "name": "El miércoles",
+        "day": "2026-11-12",
+        "at": "2026-11-12T02:00:00Z",
+        "watched": false
+      }
+    },
+    {
+      "show_id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "episode": {
+        "id": 60201,
+        "season": 3,
+        "number": 1,
+        "day": "2027-01-15",
+        "watched": false
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/jobs"
+	"homeserver/platform/ops"
 	"homeserver/platform/seal"
 	"homeserver/platform/textx"
 )
@@ -25,12 +26,13 @@ type service struct {
 	log   *slog.Logger
 	now   func() time.Time
 
+	reg       *ops.Registry // lo pone newOps
 	tasks     *jobs.Loop
 	reminders *jobs.Job
 }
 
 func newService(env *app.Env, now func() time.Time) *service {
-	s := &service{store: store{env.DB, env.Box}, log: env.Log, now: now}
+	s := &service{store: store{db: env.DB, box: env.Box}, log: env.Log, now: now}
 	s.reminders = &jobs.Job{Name: "recordatorios", Do: func(ctx context.Context) error {
 		n, err := s.remind(ctx)
 		if n > 0 {
@@ -39,8 +41,21 @@ func newService(env *app.Env, now func() time.Time) *service {
 		return err
 	}, Retry: time.Minute, Timeout: 50 * time.Second}
 	s.tasks = jobs.New(env.Log, now, s.reminders,
-		&jobs.Job{Name: "borrar avisos viejos", Do: func(ctx context.Context) error { return s.store.purgeNotices(ctx, s.now()) }})
+		&jobs.Job{Name: "lo caducado", Do: func(ctx context.Context) error {
+			return errors.Join(s.store.purgeNotices(ctx, s.now()), s.reg.Purge(ctx))
+		}})
 	return s
+}
+
+// in es el servicio dentro de una operación: todo va por su transacción, y es siempre la hora
+// en que empezó. Los recordatorios no se adelantan ahí, que aún no está guardado: lo hace la
+// operación al acabar (c.After).
+func (s *service) in(c *ops.Call) *service {
+	svc := *s
+	svc.reminders = nil
+	svc.store = store{db: c.Tx, box: s.store.box}
+	svc.now = func() time.Time { return c.Now }
+	return &svc
 }
 
 func (s *service) today() time.Time { return fmtes.Day(s.now()) }
@@ -277,10 +292,15 @@ func (s *service) setAmount(ctx context.Context, owner string, h habit, day time
 // Se lee y se guarda sin que nadie se cuele en medio: dos toques seguidos en
 // «+1», o la web y Talia a la vez, suman los dos.
 func (s *service) changeAmount(ctx context.Context, owner string, h habit, day time.Time, origin string, change func(cur float64) float64) error {
+	return s.changeAmountAt(ctx, owner, h, day, origin, s.now(), change)
+}
+
+// changeAmountAt, además, dice cuándo se hizo: lo del móvil puede llegar horas después.
+func (s *service) changeAmountAt(ctx context.Context, owner string, h habit, day time.Time, origin string, at time.Time, change func(cur float64) float64) error {
 	if err := s.checkDay(day); err != nil {
 		return err
 	}
-	return s.store.changeMark(ctx, owner, h.ID, day, origin, func(cur float64) (float64, error) {
+	return s.store.changeMark(ctx, owner, h.ID, day, origin, at, func(cur float64) (float64, error) {
 		amount := change(cur)
 		if math.IsNaN(amount) || amount < 0 || amount > maxTarget*10 {
 			return 0, app.Bad("Esa cantidad no tiene sentido.")
@@ -337,6 +357,9 @@ func cleanTags(list []string) []string {
 	return out
 }
 
+// cleanNote es la nota como se guarda.
+func cleanNote(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+
 // checkEntry valida una entrada del diario.
 func checkEntry(d *entryData) error {
 	if d.Mood < 0 || d.Mood > 5 {
@@ -352,7 +375,7 @@ func checkEntry(d *entryData) error {
 		v := math.Round(*d.Sleep*100) / 100
 		d.Sleep = &v
 	}
-	d.Note = strings.TrimSpace(strings.ReplaceAll(d.Note, "\r\n", "\n"))
+	d.Note = cleanNote(d.Note)
 	if len([]rune(d.Note)) > maxNote {
 		return app.Bad("La nota es demasiado larga (como mucho " + strconv.Itoa(maxNote) + " letras).")
 	}

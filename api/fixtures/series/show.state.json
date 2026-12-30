@@ -1,0 +1,30 @@
+{
+  "show": {
+    "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+    "rev": 7,
+    "name": "Las extraordinarias y larguísimas aventuras de una familia inventada que nunca acaba de llegar a la estación de tren",
+    "state": "paused",
+    "status": "ended",
+    "watched_count": 0,
+    "aired_count": 2,
+    "left_count": 2,
+    "next": [
+      {
+        "id": 70001,
+        "season": 1,
+        "number": 1,
+        "name": "Parte 1",
+        "day": "2023-05-01",
+        "watched": false
+      },
+      {
+        "id": 70002,
+        "season": 1,
+        "number": 2,
+        "name": "Parte 2",
+        "day": "2023-05-08",
+        "watched": false
+      }
+    ]
+  }
+}

@@ -76,6 +76,22 @@ func (r *Registry) serveAPI(w http.ResponseWriter, req *http.Request) {
 	r.logStatus(name, API, id, start, status)
 }
 
+// Fail contesta un error como los de una operación. Es para las rutas de la API que no lo son,
+// las de los ficheros; what las nombra en el registro.
+func (r *Registry) Fail(w http.ResponseWriter, req *http.Request, what string, err error) {
+	id := requestIDOf(req.Header)
+	e, inside := toError(err)
+	if inside {
+		r.logCause("api", what, id, err)
+	}
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Type", mediaJSON)
+	w.WriteHeader(e.Status())
+	w.Write(errorBody(e, id))
+}
+
 // errMethod lleva su propio estado: el código es el de un cuerpo que no vale.
 var errMethod = &Error{Code: codeInvalid, Message: "Las operaciones se piden con POST.", status: http.StatusMethodNotAllowed}
 

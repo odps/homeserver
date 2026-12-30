@@ -15,7 +15,7 @@ import (
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-vcard"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	sealpkg "homeserver/platform/seal"
 )
@@ -29,8 +29,25 @@ var (
 // eventos, contactos, correos, avisos y ajustes va en columnas "sealed" y, para
 // buscar, quedan huellas de las palabras en "tokens".
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *sealpkg.Box
+}
+
+// conn es el pool o la transacción de una operación.
+type conn interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+// lockOwner toma el cerrojo del dueño de un calendario: el de las operaciones (platform/ops) y
+// el de los disparadores de objects. Va antes de tocar la fila: al revés, una operación y el
+// móvil que sincroniza se esperarían el uno al otro.
+func lockOwner(ctx context.Context, tx pgx.Tx, collID int64) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || '|' || owner, 0)) FROM collections WHERE id = $1`, collID)
+	return err
 }
 
 // Contextos de cifrado: lo de una columna no se descifra como otra.
@@ -254,15 +271,17 @@ type object struct {
 	Data     string
 	ETag     string
 	Updated  time.Time
+	APIID    string // el que sale por la API
+	Rev      int64
 }
 
-const objectCols = `o.id, o.collection_id, c.slug, o.name, o.sealed, o.etag, o.updated_at`
+const objectCols = `o.id, o.collection_id, c.slug, o.name, o.sealed, o.etag, o.updated_at, o.api_id::text, o.rev`
 
 // scanObject lee objectCols (y dest, detrás) y descifra el iCalendar.
 func (s store) scanObject(r pgx.CollectableRow, dest ...any) (object, error) {
 	var o object
 	var sealed []byte
-	if err := r.Scan(append([]any{&o.ID, &o.CollID, &o.Calendar, &o.Name, &sealed, &o.ETag, &o.Updated}, dest...)...); err != nil {
+	if err := r.Scan(append([]any{&o.ID, &o.CollID, &o.Calendar, &o.Name, &sealed, &o.ETag, &o.Updated, &o.APIID, &o.Rev}, dest...)...); err != nil {
 		return o, err
 	}
 	var err error
@@ -292,6 +311,16 @@ func (s store) objectByName(ctx context.Context, collID int64, name string) (obj
 
 func (s store) objectByID(ctx context.Context, owner string, id int64) (object, error) {
 	return s.object(ctx, `c.owner = $1 AND o.id = $2`, owner, id)
+}
+
+// taskID es el id de aquí de una tarea que se nombra por el de la API.
+func (s store) taskID(ctx context.Context, owner, apiID string) (id int64, err error) {
+	err = s.db.QueryRow(ctx, `SELECT o.id FROM objects o JOIN collections c ON c.id = o.collection_id
+		WHERE c.owner = $1 AND o.api_id = $2 AND o.comp = 'VTODO'`, owner, apiID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errNotFound
+	}
+	return id, err
 }
 
 func (s store) listObjects(ctx context.Context, collID int64) ([]object, error) {
@@ -340,6 +369,9 @@ func (s store) putObject(ctx context.Context, collID int64, name string, cal *ic
 		return object{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockOwner(ctx, tx, collID); err != nil {
+		return object{}, err
+	}
 	var cur string
 	err = tx.QueryRow(ctx, `SELECT etag FROM objects WHERE collection_id = $1 AND name = $2 FOR UPDATE`, collID, name).Scan(&cur)
 	exists := err == nil
@@ -378,7 +410,13 @@ func (s store) deleteObject(ctx context.Context, collID int64, name, ifMatch str
 	if ifMatch != "" {
 		q, args = q+` AND etag = $3`, append(args, ifMatch)
 	}
-	tag, err := s.db.Exec(ctx, q, args...)
+	var tag pgconn.CommandTag
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if err = lockOwner(ctx, tx, collID); err == nil {
+			tag, err = tx.Exec(ctx, q, args...)
+		}
+		return err
+	})
 	if err == nil && tag.RowsAffected() == 0 {
 		if ifMatch != "" {
 			if _, err := s.objectByName(ctx, collID, name); err == nil {
@@ -492,8 +530,13 @@ func (s store) searchCards(ctx context.Context, owner, q string, limit int) ([]c
 	return byName(list, limit), err
 }
 
-func (s store) birthdays(ctx context.Context, owner, mmdd string) ([]cardRow, error) {
-	list, err := s.cards(ctx, `c.owner = $1 AND k.birthday_token = $2`, owner, s.box.Token("cumple", mmdd))
+// birthdays son los contactos que cumplen años alguno de esos días (MM-DD).
+func (s store) birthdays(ctx context.Context, owner string, mmdd ...string) ([]cardRow, error) {
+	tokens := make([]int64, 0, len(mmdd))
+	for _, d := range mmdd {
+		tokens = append(tokens, s.box.Token("cumple", d))
+	}
+	list, err := s.cards(ctx, `c.owner = $1 AND k.birthday_token = ANY($2)`, owner, tokens)
 	return byName(list, 0), err
 }
 

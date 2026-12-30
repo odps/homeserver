@@ -1,0 +1,1242 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Papeles",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/papeles/changes": {
+      "post": {
+        "operationId": "changes",
+        "summary": "Lo que ha cambiado",
+        "description": "Para tener una copia al día: lo que ha cambiado desde `since`, una vez cada fila y como está ahora. Sin `since`, todo. Con `more`, pedir otra vez con `next`. Con `reset`, tirar la copia y empezar sin `since`.",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "string",
+                    "description": "el next de la última respuesta, tal cual; sin él, todo lo que hay"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 500; por defecto 100",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer"
+                          },
+                          "entity": {
+                            "type": "string",
+                            "enum": [
+                              "doc"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "op": {
+                            "type": "string",
+                            "enum": [
+                              "upsert",
+                              "delete"
+                            ]
+                          },
+                          "data": {
+                            "description": "La fila de ahora; solo en un `upsert`.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Doc"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "entity",
+                          "id",
+                          "op"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "description": "para el siguiente since; vacío si hay que empezar de cero"
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "quedan más: pedir otra vez con next"
+                    },
+                    "reset": {
+                      "type": "boolean",
+                      "description": "lo que se tiene no sirve: tirarlo, con sus ETag, y pedir sin since"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "next",
+                    "more",
+                    "reset"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/papeles/doc.create": {
+      "post": {
+        "operationId": "doc.create",
+        "summary": "Añadir un documento",
+        "description": "Añade un documento, con los avisos de su tipo. Los ficheros se suben después, con su id",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "hasta 120 letras"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "holder": {
+                    "type": "string",
+                    "description": "hasta 80 letras"
+                  },
+                  "number": {
+                    "type": "string",
+                    "description": "hasta 60 letras"
+                  },
+                  "expires": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD"
+                  },
+                  "months": {
+                    "type": "integer",
+                    "description": "cada cuántos meses se renueva, hasta 120"
+                  }
+                },
+                "required": [
+                  "title",
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "title": "DNI de Ana",
+                "type": "dni",
+                "holder": "Ana Pérez",
+                "number": "12345678Z",
+                "expires": "2031-03-01",
+                "months": 120
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "doc": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "uno de los de types, en doc.list"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "holder": {
+                          "type": "string",
+                          "description": "de quién es, si lo dice"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "expires": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD; falta si no caduca"
+                        },
+                        "next_expires": {
+                          "type": "string",
+                          "description": "la caducidad que tendría al renovarlo, si se renueva cada cierto tiempo"
+                        },
+                        "file_count": {
+                          "type": "integer"
+                        },
+                        "issued": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "months": {
+                          "type": "integer",
+                          "description": "cada cuántos meses se renueva"
+                        },
+                        "alerts": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "días antes en que avisa la Agenda, de más a menos; vacío, no avisa"
+                        },
+                        "amount_cents": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "prima o precio (en céntimos: 12,50 € son 1250)"
+                        },
+                        "notes": {
+                          "type": "string"
+                        },
+                        "has_number": {
+                          "type": "boolean",
+                          "description": "tiene número: se pide con doc.number"
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "description": "image (siempre JPEG) o pdf"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "description": "en bytes"
+                              },
+                              "thumb": {
+                                "type": "boolean",
+                                "description": "tiene miniatura"
+                              },
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "kind",
+                              "size",
+                              "thumb"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "type",
+                        "title",
+                        "file_count",
+                        "alerts",
+                        "has_number",
+                        "files"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "doc"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/papeles/doc.get": {
+      "post": {
+        "operationId": "doc.get",
+        "summary": "Ver un documento",
+        "description": "La ficha de un documento con la lista de sus ficheros. El número va aparte",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "doc": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "uno de los de types, en doc.list"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "holder": {
+                          "type": "string",
+                          "description": "de quién es, si lo dice"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "expires": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD; falta si no caduca"
+                        },
+                        "next_expires": {
+                          "type": "string",
+                          "description": "la caducidad que tendría al renovarlo, si se renueva cada cierto tiempo"
+                        },
+                        "file_count": {
+                          "type": "integer"
+                        },
+                        "issued": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "months": {
+                          "type": "integer",
+                          "description": "cada cuántos meses se renueva"
+                        },
+                        "alerts": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "días antes en que avisa la Agenda, de más a menos; vacío, no avisa"
+                        },
+                        "amount_cents": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "prima o precio (en céntimos: 12,50 € son 1250)"
+                        },
+                        "notes": {
+                          "type": "string"
+                        },
+                        "has_number": {
+                          "type": "boolean",
+                          "description": "tiene número: se pide con doc.number"
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "description": "image (siempre JPEG) o pdf"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "description": "en bytes"
+                              },
+                              "thumb": {
+                                "type": "boolean",
+                                "description": "tiene miniatura"
+                              },
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "kind",
+                              "size",
+                              "thumb"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "type",
+                        "title",
+                        "file_count",
+                        "alerts",
+                        "has_number",
+                        "files"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "doc"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/papeles/doc.list": {
+      "post": {
+        "operationId": "doc.list",
+        "summary": "Ver los documentos",
+        "description": "Todos sus documentos y cuándo caducan, sin sus números",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "docs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Doc"
+                      },
+                      "description": "todos, por tipo; dentro, primero lo que caduca antes y al final lo que no caduca"
+                    },
+                    "types": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "alerts": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "los avisos que se le ponen, en días antes"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "label",
+                          "alerts"
+                        ]
+                      },
+                      "description": "en su orden"
+                    },
+                    "soon_days": {
+                      "type": "integer",
+                      "description": "desde cuántos días antes se dice que caduca pronto"
+                    }
+                  },
+                  "required": [
+                    "docs",
+                    "types",
+                    "soon_days"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/papeles/doc.number": {
+      "post": {
+        "operationId": "doc.number",
+        "summary": "Ver el número de un documento",
+        "description": "El número de un documento. No sale en ningún otro sitio",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string",
+                      "description": "vacío, no tiene"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/papeles/doc.renew": {
+      "post": {
+        "operationId": "doc.renew",
+        "summary": "Renovar un documento",
+        "description": "Le pone la caducidad nueva y no toca nada más",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "expires": {
+                    "type": "string",
+                    "description": "la caducidad nueva, AAAA-MM-DD; hace falta siempre, y no puede ser anterior a issued"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-0000-7000-8000-000000000001",
+                "expires": "2041-03-01"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "doc": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "uno de los de types, en doc.list"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "holder": {
+                          "type": "string",
+                          "description": "de quién es, si lo dice"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "expires": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD; falta si no caduca"
+                        },
+                        "next_expires": {
+                          "type": "string",
+                          "description": "la caducidad que tendría al renovarlo, si se renueva cada cierto tiempo"
+                        },
+                        "file_count": {
+                          "type": "integer"
+                        },
+                        "issued": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "months": {
+                          "type": "integer",
+                          "description": "cada cuántos meses se renueva"
+                        },
+                        "alerts": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          },
+                          "description": "días antes en que avisa la Agenda, de más a menos; vacío, no avisa"
+                        },
+                        "amount_cents": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "prima o precio (en céntimos: 12,50 € son 1250)"
+                        },
+                        "notes": {
+                          "type": "string"
+                        },
+                        "has_number": {
+                          "type": "boolean",
+                          "description": "tiene número: se pide con doc.number"
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "description": "image (siempre JPEG) o pdf"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "description": "en bytes"
+                              },
+                              "thumb": {
+                                "type": "boolean",
+                                "description": "tiene miniatura"
+                              },
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "kind",
+                              "size",
+                              "thumb"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "type",
+                        "title",
+                        "file_count",
+                        "alerts",
+                        "has_number",
+                        "files"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "doc"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Doc": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string",
+            "description": "uno de los de types, en doc.list"
+          },
+          "title": {
+            "type": "string"
+          },
+          "holder": {
+            "type": "string",
+            "description": "de quién es, si lo dice"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string",
+            "description": "AAAA-MM-DD; falta si no caduca"
+          },
+          "next_expires": {
+            "type": "string",
+            "description": "la caducidad que tendría al renovarlo, si se renueva cada cierto tiempo"
+          },
+          "file_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "type",
+          "title",
+          "file_count"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

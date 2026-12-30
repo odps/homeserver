@@ -18,7 +18,7 @@ import (
 // consumos) las hace el programa, como en la web: la IA solo las cuenta.
 // Respuestas en JSON con claves en español.
 
-func r3(v float64) float64 { return math.Round(v*1000) / 1000 }
+func r3(v float64) float64 { return math.Round(v*1000)/1000 + 0 } // + 0: un -0 pasa a 0
 
 // ---- Luz ----
 

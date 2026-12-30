@@ -264,7 +264,7 @@ func TestNutritionStoreAndPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pool := svc.store.db
+	pool := poolOf(svc)
 	apptest.NoPlain(t, pool, "foods", "Cuajada", "Fresquita", "batido", "Arroz con huevo")
 	apptest.NoPlain(t, pool, "food_logs", "Tasca Pelayo", "arroz", "Arroz", "huevo", "merienda", "estimado")
 	apptest.NoPlain(t, pool, "nutrition_goals", "proteina", "kcal")

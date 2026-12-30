@@ -1,0 +1,181 @@
+{
+  "docs": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000001",
+      "rev": 12,
+      "type": "dni",
+      "title": "DNI de Ana",
+      "holder": "Ana Pérez",
+      "issuer": "Policía Nacional",
+      "expires": "2031-03-01",
+      "file_count": 2
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000003",
+      "rev": 6,
+      "type": "itv",
+      "title": "ITV",
+      "expires": "2026-10-01",
+      "file_count": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000002",
+      "rev": 4,
+      "type": "seguro_coche",
+      "title": "Seguro del coche",
+      "issuer": "Seguros de Prueba",
+      "expires": "2026-11-20",
+      "next_expires": "2027-11-20",
+      "file_count": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000004",
+      "rev": 8,
+      "type": "garantia",
+      "title": "Garantía larguísima de la lavadora Garantía larguísima de la lavadora Garantía larguísima de la lavadora nueva",
+      "holder": "Una persona con un nombre muy largo, de los que no caben en una línea del móvil",
+      "issuer": "Electrodomésticos y Menaje del Hogar de Prueba",
+      "expires": "2028-03-15",
+      "file_count": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000005",
+      "rev": 10,
+      "type": "titulo",
+      "title": "Título de grado",
+      "file_count": 0
+    }
+  ],
+  "types": [
+    {
+      "key": "dni",
+      "label": "DNI",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "pasaporte",
+      "label": "Pasaporte",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "carne",
+      "label": "Carné de conducir",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "nie",
+      "label": "NIE/TIE",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "sanitaria",
+      "label": "Tarjeta sanitaria",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "certificado",
+      "label": "Certificado digital",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "itv",
+      "label": "ITV",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_coche",
+      "label": "Seguro del coche",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_hogar",
+      "label": "Seguro del hogar",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_salud",
+      "label": "Seguro de salud",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_vida",
+      "label": "Seguro de vida",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "garantia",
+      "label": "Garantía",
+      "alerts": [
+        30
+      ]
+    },
+    {
+      "key": "contrato",
+      "label": "Contrato",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "factura",
+      "label": "Factura",
+      "alerts": []
+    },
+    {
+      "key": "titulo",
+      "label": "Título o certificado académico",
+      "alerts": []
+    },
+    {
+      "key": "otro",
+      "label": "Otro",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    }
+  ],
+  "soon_days": 90
+}

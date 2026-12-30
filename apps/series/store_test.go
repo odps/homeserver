@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 )
@@ -214,9 +216,9 @@ func TestFlowAndPrivacy(t *testing.T) {
 		"inventada para las pruebas", "tvmaze.com", "nota secreta", "Peli de Prueba", "Filmin", "me encantó", "Juego Inventado", "Consola",
 		"Vuelve", "temporada", "viendo", "terminado", "\"estado\"", "50102", "1001"}
 	for _, tb := range []string{"shows", "follows", "items", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), tb, words...)
 	}
-	apptest.NoPlain(t, svc.store.db, "posters", "1001", "JFIF")
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "posters", "1001", "JFIF")
 
 	// Dejar de seguir: si nadie más la sigue, se borra la serie (y su cartel).
 	if err := svc.unfollow(ctx, "ana", fin.ID); err != nil {

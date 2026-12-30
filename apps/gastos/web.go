@@ -17,6 +17,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
+	"homeserver/platform/ops"
 	"homeserver/platform/textx"
 	"homeserver/platform/ui"
 )
@@ -618,9 +619,14 @@ func (w *web) subPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 func (w *web) subCharge(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	uid, err := w.svc.store.uidOf(r.Context(), "subscriptions", who.User, httpx.ID(r))
+	x, err := w.svc.store.subscription(r.Context(), who.User, httpx.ID(r))
+	// Si el cobro que enseñaba la página ya se registró (en el móvil, o con otro toque), el
+	// siguiente no se apunta sin querer. El rev, por si llega otro a la vez.
+	if seen := r.PostForm.Get("proximo"); err == nil && seen != "" && seen != fmtes.ISODay(x.Next) {
+		err = app.Bad("Ese cobro ya no es el que toca: puede que ya esté registrado.")
+	}
 	if err == nil {
-		_, err = w.ops.subCharge.Do(r.Context(), who, rowIn{ID: uid})
+		_, err = w.ops.subCharge.Do(r.Context(), who, rowIn{ID: x.UID, IfRev: ops.IfRev{Rev: x.Rev}})
 	}
 	if err != nil {
 		return w.renderSubs(rw, r, who, nil, err)

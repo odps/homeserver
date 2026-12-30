@@ -11,6 +11,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/geo"
+	"homeserver/platform/jobs"
 )
 
 //go:embed migrations/*.sql
@@ -28,7 +29,7 @@ func Spec() app.App {
 			}
 			return err
 		}}}},
-		Setup: setup}
+		Setup: setup, API: describe}
 }
 
 func setup(env *app.Env) error {
@@ -45,6 +46,9 @@ func setup(env *app.Env) error {
 		geo: geo.New(), looked: make(chan struct{}, 1)}
 	env.Go("avisos", svc.run)
 	env.Go("correo", svc.runMail)
+	reg := newOps(env, svc)
+	reg.Mount()
+	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: reg.Purge}).Run)
 	addTools(env, svc)
 	_, err = newWeb(env, svc, newDAV(st, env.Log))
 	return err

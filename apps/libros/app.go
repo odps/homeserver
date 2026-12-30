@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/jobs"
 )
 
 //go:embed migrations/*.sql
@@ -18,8 +19,9 @@ var migrations embed.FS
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
 	// Cuatro conexiones: la estantería pide muchas portadas a la vez, y además hay
-	// dos tareas de fondo.
-	return app.App{Name: "libros", Title: "Libros", Migrations: migrations, Setup: setup, MaxConns: 4}
+	// dos tareas de fondo. Con la clave solo se cifra lo de la API (idempotency); los libros y
+	// por dónde va cada uno siguen como estaban.
+	return app.App{Name: "libros", Title: "Libros", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe, MaxConns: 4}
 }
 
 func setup(env *app.Env) error {
@@ -38,6 +40,10 @@ func setup(env *app.Env) error {
 	// Busca en internet los datos que les falten a los libros.
 	env.Go("datos de los libros", a.metaWorker)
 	a.routes(env.Mux)
+	reg := newOps(env, a.store, series.store, time.Now)
+	reg.Mount()
+	addFiles(env.Mux, reg, a)
+	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: reg.Purge}).Run)
 	serveWeb(env.Mux)
 	addTools(env.MCP, a, series.store)
 	return nil

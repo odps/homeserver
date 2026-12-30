@@ -128,11 +128,11 @@ func TestMCPTools(t *testing.T) {
 	ana.fails("papeles_lista", map[string]any{"tipo": "nada"}, "tipo no válido")
 
 	// La ficha, con el número; los archivos solo se cuentan.
-	if _, err := svc.addFile(ctx, "ana", dni, "dni-escaneo-secreto.pdf", []byte(testPDF)); err != nil {
+	if _, err := svc.addFile(ctx, "ana", dni, "", "dni-escaneo-secreto.pdf", []byte(testPDF)); err != nil {
 		t.Fatal(err)
 	}
 	out = ana.call("papeles_ver", map[string]any{"id": dni}, &v)
-	if v.Numero != "12345678Z" || v.Titular != "Ana Pérez" || v.Archivos != 1 || !strings.Contains(v.ArchivosVer, "solo se ven en la web") {
+	if v.Numero != "12345678Z" || v.Titular != "Ana Pérez" || v.Archivos != 1 || !strings.Contains(v.ArchivosVer, "solo se ven en Papeles") {
 		t.Fatalf("ver: %s", out)
 	}
 	if strings.Contains(out, "dni-escaneo") || strings.Contains(out, "PDF-1.4") || strings.Contains(out, "archivo/") {

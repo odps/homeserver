@@ -201,7 +201,7 @@ func (m metaIn) apply(b *Book) {
 var visibilities = map[string]bool{"privado": true, "compartido": true}
 
 func clean(s string, max int) string {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, ""))
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")) // PostgreSQL no guarda un cero
 	s = strings.Join(strings.Fields(s), " ")
 	n := 0
 	for i := range s { // una sola pasada: la descripción de un EPUB puede medir 1 MB
@@ -464,17 +464,22 @@ func (a *api) remove(w http.ResponseWriter, r *http.Request, who app.Identity) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// file sirve el libro con soporte de rangos y ETag (el SHA-256 nunca cambia).
 func (a *api) file(w http.ResponseWriter, r *http.Request, who app.Identity) {
 	b, err := a.load(r, who)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
+	if err := a.serveBook(w, r, b); err != nil {
+		a.fail(w, err)
+	}
+}
+
+// serveBook sirve el libro con soporte de rangos y ETag (el SHA-256 nunca cambia).
+func (a *api) serveBook(w http.ResponseWriter, r *http.Request, b Book) error {
 	f, err := os.Open(a.files.bookPath(b))
 	if err != nil {
-		a.fail(w, err)
-		return
+		return err
 	}
 	defer f.Close()
 	h := w.Header()
@@ -483,29 +488,39 @@ func (a *api) file(w http.ResponseWriter, r *http.Request, who app.Identity) {
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": b.FileName}))
 	http.ServeContent(w, r, "", b.AddedAt, f)
+	return nil
 }
 
 func (a *api) cover(w http.ResponseWriter, r *http.Request, who app.Identity) {
 	b, err := a.load(r, who)
-	if err != nil || !b.HasCover {
-		http.NotFound(w, r)
-		return
-	}
-	f, err := os.Open(a.files.coverPath(b))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
 	// La portada se puede cambiar: la URL lleva la fecha del cambio (?v=) y el
 	// ETag, la del fichero.
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	if a.serveCover(w, r, b) != nil {
+		http.NotFound(w, r)
+	}
+}
+
+func (a *api) serveCover(w http.ResponseWriter, r *http.Request, b Book) error {
+	if !b.HasCover {
+		return errNotFound
+	}
+	f, err := os.Open(a.files.coverPath(b))
+	if err != nil {
+		return errNotFound
+	}
+	defer f.Close()
 	mod := b.AddedAt
 	if st, err := f.Stat(); err == nil {
 		mod = st.ModTime()
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%s-%d"`, b.SHA256[:16], mod.Unix()))
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, "", mod, f)
+	return nil
 }
 
 type progressIn struct {
@@ -515,6 +530,27 @@ type progressIn struct {
 	Fraction   float32   `json:"fraction"`
 	Label      string    `json:"label"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// check da la posición, si vale.
+func (in progressIn) check(now time.Time) (Progress, error) {
+	p := Progress{
+		DeviceID: clean(in.DeviceID, 64), DeviceName: clean(in.DeviceName, 80),
+		Location: strings.TrimSpace(in.Location), Fraction: in.Fraction, Label: optional(in.Label, 300),
+		UpdatedAt: notAhead(in.UpdatedAt, now),
+	}
+	if p.DeviceID == "" || p.DeviceName == "" || p.Location == "" || len(p.Location) > 2000 || p.Fraction < 0 || p.Fraction > 1 {
+		return p, bad("progreso no válido")
+	}
+	return p, nil
+}
+
+// notAhead: un reloj adelantado no puede ganar a todas las lecturas futuras.
+func notAhead(at, now time.Time) time.Time {
+	if at.IsZero() || at.After(now.Add(5*time.Minute)) {
+		return now
+	}
+	return at
 }
 
 func (a *api) progress(w http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -528,18 +564,10 @@ func (a *api) progress(w http.ResponseWriter, r *http.Request, who app.Identity)
 		a.fail(w, bad("datos no válidos"))
 		return
 	}
-	p := Progress{
-		DeviceID: clean(in.DeviceID, 64), DeviceName: clean(in.DeviceName, 80),
-		Location: strings.TrimSpace(in.Location), Fraction: in.Fraction, Label: optional(in.Label, 300),
-		UpdatedAt: in.UpdatedAt,
-	}
-	if p.DeviceID == "" || p.DeviceName == "" || p.Location == "" || len(p.Location) > 2000 || p.Fraction < 0 || p.Fraction > 1 {
-		a.fail(w, bad("progreso no válido"))
+	p, err := in.check(time.Now())
+	if err != nil {
+		a.fail(w, err)
 		return
-	}
-	// Un reloj adelantado no puede ganar a todas las lecturas futuras.
-	if now := time.Now(); p.UpdatedAt.IsZero() || p.UpdatedAt.After(now.Add(5*time.Minute)) {
-		p.UpdatedAt = now
 	}
 	last, err := a.store.saveProgress(r.Context(), who, id, p)
 	if err != nil {

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 	"homeserver/platform/fmtes"
@@ -228,9 +230,9 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"Coche de prueba", "Modelo Ejemplo", "0000 TST", "segunda mano", "Gasolinera de la esquina", "Seguro anual", "Aceite", "ITV",
 		"Frenos", "Taller de prueba", "pastillas", "seguro", "parking", "mantenimiento", "gasolina", "13300", "12600", "Valencia", "Madrid", "goa"}
 	for _, tb := range []string{"vehicles", "refuels", "maintenance", "expenses", "settings", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), tb, words...)
 	}
-	apptest.NoPlain(t, svc.store.db, "prices", "EJEMPLO", "Calle Falsa", "Valencia", "Madrid", "1,399", "1.399")
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "prices", "EJEMPLO", "Calle Falsa", "Valencia", "Madrid", "1,399", "1.399")
 
 	// Borrar el vehículo se lleva todo lo suyo.
 	if err := svc.store.deleteVehicle(ctx, "ana", vid); err != nil {

@@ -22,13 +22,14 @@ import (
 // ninguna otra: con dos, los límites de una no valdrían.
 //
 // El chat del asistente también entra por aquí, sin ser operaciones: es una conversación en
-// directo, y solo la pide la app (apps/asistente/api.go).
+// directo, y solo la pide la app (apps/asistente/api.go). Y Dossier, que no las tiene por ser de
+// otro repositorio: las suyas las traduce la pasarela (api_dossier.go).
 //
 // Todo lo que contesta es JSON, también los errores de antes de llegar a la app.
 
 // conAPI son las apps con operaciones. cmd/nueva añade aquí las suyas.
 var conAPI = map[string]bool{
-	"gastos": true, "leer": true, "noticias": true,
+	"agenda": true, "cartera": true, "casa": true, "coche": true, "compra": true, "entreno": true, "gastos": true, "habitos": true, "leer": true, "libros": true, "noticias": true, "papeles": true, "series": true,
 }
 
 // AppsConAPI da sus nombres, en orden. Un test de cmd/hs los compara con las que tienen
@@ -83,6 +84,11 @@ type errorAPI struct {
 	RequestID string `json:"request_id"`
 }
 
+func (e errorAPI) cuerpo() []byte {
+	b, _ := json.Marshal(map[string]errorAPI{"error": e})
+	return b
+}
+
 // Lo que contesta la pasarela por su cuenta, por estado HTTP.
 var erroresAPI = map[int]errorAPI{
 	http.StatusBadRequest:            {Code: "invalid_input", Message: "La petición no se entiende."},
@@ -119,7 +125,7 @@ func (g *gateway) fallaCon(w http.ResponseWriter, r *http.Request, status int, c
 		e.Message = mensaje
 	}
 	e.RequestID = pedidoDe(r)
-	b, _ := json.Marshal(map[string]errorAPI{"error": e})
+	b := e.cuerpo()
 	h := w.Header()
 	cabecerasAPI(h, e.RequestID)
 	h.Set("Content-Type", "application/json")
@@ -149,6 +155,10 @@ func cabecerasAPI(h http.Header, pedido string) {
 // api atiende /api/….
 func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 	g.limpiaIdentidad(r.Header)
+	if m := reFichero().FindStringSubmatch(r.URL.Path); m != nil && r.Method == http.MethodGet && m[1] != appDossier {
+		g.fichero(w, r, m[1], m[2])
+		return
+	}
 	m := reOperacion.FindStringSubmatch(r.URL.Path)
 	if m == nil {
 		g.fallaAPI(w, r, http.StatusNotFound, "")
@@ -163,26 +173,8 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 		g.apiHub(w, r, op)
 		return
 	}
-	// Antes de mirar el token: si no, cualquiera llenaría la auditoría de nombres
-	// inventados. No cuenta nada que no diga ya /<app>/.
-	if _, ok := g.apps[app]; !ok || !conAPI[app] && app != assistantApp {
-		g.fallaAPI(w, r, http.StatusNotFound, "")
-		return
-	}
-
-	r, p := g.quienEntra(r, app)
-	switch p.como {
-	case entraToken:
-	case entraSesion:
-		if !desdeAqui(r) {
-			g.fallaAPI(w, r, http.StatusForbidden, "")
-			return
-		}
-	case sinPermiso:
-		g.fallaAPI(w, r, http.StatusForbidden, "Tu cuenta no tiene esta app.")
-		return
-	default:
-		g.fallaAPI(w, r, http.StatusUnauthorized, "")
+	r, p, ok := g.pasaAPI(w, r, app)
+	if !ok {
 		return
 	}
 
@@ -204,6 +196,10 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 	if !sube && !g.limitarCuerpo(w, r, cuerpoAPI) {
 		return
 	}
+	if app == appDossier { // no tiene operaciones: las hace la pasarela
+		g.apiDossier(w, r, op)
+		return
+	}
 	// A la app le llega como todo lo suyo: con su prefijo, la identidad firmada y sin
 	// credenciales. Nada va en la dirección, así que lo que venga ahí se queda aquí.
 	r.URL = &url.URL{Path: "/" + app + ruta}
@@ -212,6 +208,31 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 		plazoDe(r).noEsperar()
 	}
 	g.proxy(w, r)
+}
+
+// pasaAPI dice quién entra en la API de una app. Si no es nadie, ya ha contestado.
+func (g *gateway) pasaAPI(w http.ResponseWriter, r *http.Request, app string) (*http.Request, pase, bool) {
+	// Antes de mirar el token: si no, cualquiera llenaría la auditoría de nombres
+	// inventados. No cuenta nada que no diga ya /<app>/.
+	if _, ok := g.apps[app]; !ok || !conAPI[app] && app != assistantApp && app != appDossier {
+		g.fallaAPI(w, r, http.StatusNotFound, "")
+		return r, pase{}, false
+	}
+	r, p := g.quienEntra(r, app)
+	switch p.como {
+	case entraToken:
+		return r, p, true
+	case entraSesion:
+		if desdeAqui(r) {
+			return r, p, true
+		}
+		g.fallaAPI(w, r, http.StatusForbidden, "")
+	case sinPermiso:
+		g.fallaAPI(w, r, http.StatusForbidden, "Tu cuenta no tiene esta app.")
+	default:
+		g.fallaAPI(w, r, http.StatusUnauthorized, "")
+	}
+	return r, p, false
 }
 
 // desdeAqui exige que el navegador diga que la petición sale de una página de este mismo
@@ -232,11 +253,17 @@ func rutaViejaAPI(app, ruta string) bool {
 	return ruta == base || strings.HasPrefix(ruta, base+"/")
 }
 
-var errSinJSON = errors.New("contesta a la API con algo que no es JSON")
+var (
+	errSinJSON    = errors.New("contesta a la API con algo que no es JSON")
+	errSinFichero = errors.New("no da el fichero que se le pide")
+)
 
 // respuestaAPI repasa lo que contesta la app. Una que está arrancando, o una versión de
 // antes de las operaciones, contesta texto: quien llama espera siempre lo mismo.
 func respuestaAPI(resp *http.Response, r *http.Request) error {
+	if r.Method == http.MethodGet { // las operaciones son todas POST
+		return respuestaFichero(resp, r)
+	}
 	if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt != "application/json" && resp.StatusCode != http.StatusNotModified {
 		return errSinJSON
 	}

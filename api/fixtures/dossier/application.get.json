@@ -1,0 +1,30 @@
+{
+  "application": {
+    "id": "cmuno",
+    "title": "Diseño en Ejemplo",
+    "role": "Diseñadora de producto",
+    "company": "Ejemplo S. L.",
+    "location": "Madrid",
+    "status": "interview",
+    "mode": "Híbrido",
+    "salary": "30.000–35.000 €",
+    "posting_url": "https://empleo.example/1",
+    "posting": "Buscamos a alguien.\n\nQue sepa dibujar.",
+    "requirements": [
+      {
+        "text": "Tres años de experiencia",
+        "result": "covered",
+        "must": true,
+        "note": "Cuatro en Taller de Prueba"
+      },
+      {
+        "text": "Alemán",
+        "result": "gap",
+        "must": false
+      }
+    ],
+    "documents": [
+      "resume"
+    ]
+  }
+}

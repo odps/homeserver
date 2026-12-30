@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
@@ -16,9 +16,18 @@ import (
 // por el dueño. Hay pocos cientos de documentos por persona: los filtros y el
 // orden se hacen en Go, después de descifrar.
 type store struct {
-	db  *pgxpool.Pool
+	db interface { // el pool o, dentro de una escritura, su transacción
+		Begin(ctx context.Context) (pgx.Tx, error)
+		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	}
 	box *seal.Box
 }
+
+// in es el store dentro de una transacción. Usar allí el pool sería esperarse a sí misma: la
+// app solo tiene dos conexiones.
+func (s store) in(tx pgx.Tx) store { return store{tx, s.box} }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
 const (
@@ -26,46 +35,43 @@ const (
 	sealFile = "papeles/files"
 )
 
+const selectDocs = `SELECT d.id, d.uid::text, d.rev, d.sealed, d.created_at, d.updated_at,
+	(SELECT count(*) FROM files f WHERE f.doc_id = d.id AND f.owner = $1)
+	FROM docs d WHERE d.owner = $1`
+
+func (s store) scanDoc(r pgx.CollectableRow) (doc, error) {
+	var d doc
+	var sealed []byte
+	if err := r.Scan(&d.ID, &d.UID, &d.Rev, &sealed, &d.Created, &d.Updated, &d.Files); err != nil {
+		return doc{}, err
+	}
+	if err := s.box.OpenJSON(sealDoc, sealed, &d); err != nil {
+		return doc{}, err
+	}
+	return d, nil
+}
+
 // docs son todos los documentos de la persona con cuántos archivos tiene
 // cada uno, sin ordenar.
 func (s store) docs(ctx context.Context, owner string) ([]doc, error) {
-	rows, _ := s.db.Query(ctx, `SELECT d.id, d.sealed, d.created_at, d.updated_at,
-		(SELECT count(*) FROM files f WHERE f.doc_id = d.id AND f.owner = $1)
-		FROM docs d WHERE d.owner = $1`, owner)
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (doc, error) {
-		var d doc
-		var sealed []byte
-		if err := r.Scan(&d.ID, &sealed, &d.Created, &d.Updated, &d.Files); err != nil {
-			return d, err
-		}
-		id, c, u, n := d.ID, d.Created, d.Updated, d.Files
-		if err := s.box.OpenJSON(sealDoc, sealed, &d); err != nil {
-			return d, err
-		}
-		d.ID, d.Created, d.Updated, d.Files = id, c, u, n
-		return d, nil
-	})
+	rows, _ := s.db.Query(ctx, selectDocs, owner)
+	return pgx.CollectRows(rows, s.scanDoc)
 }
 
 // doc es un documento de la persona (app.ErrNotFound si no es suyo).
 func (s store) doc(ctx context.Context, owner string, id int64) (doc, error) {
-	var d doc
-	var sealed []byte
-	err := s.db.QueryRow(ctx, `SELECT d.sealed, d.created_at, d.updated_at,
-		(SELECT count(*) FROM files f WHERE f.doc_id = d.id AND f.owner = $1)
-		FROM docs d WHERE d.owner = $1 AND d.id = $2`, owner, id).Scan(&sealed, &d.Created, &d.Updated, &d.Files)
+	rows, _ := s.db.Query(ctx, selectDocs+` AND d.id = $2`, owner, id)
+	d, err := pgx.CollectExactlyOneRow(rows, s.scanDoc)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return doc{}, app.ErrNotFound
+		err = app.ErrNotFound
 	}
-	if err != nil {
-		return doc{}, err
-	}
-	c, u, n := d.Created, d.Updated, d.Files
-	if err := s.box.OpenJSON(sealDoc, sealed, &d); err != nil {
-		return doc{}, err
-	}
-	d.ID, d.Created, d.Updated, d.Files = id, c, u, n
-	return d, nil
+	return d, err
+}
+
+// byUID son los documentos de la persona con esos ids de fuera.
+func (s store) byUID(ctx context.Context, owner string, uids ...string) ([]doc, error) {
+	rows, _ := s.db.Query(ctx, selectDocs+` AND d.uid = ANY($2::uuid[])`, owner, uids)
+	return pgx.CollectRows(rows, s.scanDoc)
 }
 
 // saveDoc valida y guarda un documento (ID 0: nuevo). Devuelve su id.
@@ -116,6 +122,7 @@ func (s store) deleteDoc(ctx context.Context, owner string, id int64) ([]int64, 
 // fileMeta son los datos de un archivo; el contenido va en el disco.
 type fileMeta struct {
 	ID      int64  `json:"-"`
+	UID     string `json:"-"`
 	DocID   int64  `json:"-"`
 	Name    string `json:"nombre"`
 	Type    string `json:"tipo"` // application/pdf o image/jpeg
@@ -126,41 +133,73 @@ type fileMeta struct {
 	Created string `json:"-"`
 }
 
+const selectFiles = `SELECT id, uid::text, doc_id, sealed, created_at FROM files WHERE owner = $1 AND `
+
+func (s store) scanFile(r pgx.CollectableRow) (fileMeta, error) {
+	var f fileMeta
+	var sealed []byte
+	var created time.Time
+	if err := r.Scan(&f.ID, &f.UID, &f.DocID, &sealed, &created); err != nil {
+		return fileMeta{}, err
+	}
+	if err := s.box.OpenJSON(sealFile, sealed, &f); err != nil {
+		return fileMeta{}, err
+	}
+	f.Created = created.In(madrid).Format(time.DateOnly)
+	return f, nil
+}
+
 func (s store) files(ctx context.Context, owner string, docID int64) ([]fileMeta, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, sealed, created_at FROM files WHERE owner = $1 AND doc_id = $2 ORDER BY id`, owner, docID)
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (fileMeta, error) {
-		var f fileMeta
-		var sealed []byte
-		var created time.Time
-		if err := r.Scan(&f.ID, &sealed, &created); err != nil {
-			return f, err
-		}
-		id := f.ID
-		if err := s.box.OpenJSON(sealFile, sealed, &f); err != nil {
-			return f, err
-		}
-		f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(time.DateOnly)
-		return f, nil
-	})
-	return list, err
+	rows, _ := s.db.Query(ctx, selectFiles+`doc_id = $2 ORDER BY id`, owner, docID)
+	return pgx.CollectRows(rows, s.scanFile)
 }
 
 // file es un archivo de la persona (app.ErrNotFound si no es suyo).
 func (s store) file(ctx context.Context, owner string, id int64) (fileMeta, error) {
-	var f fileMeta
-	var sealed []byte
-	var created time.Time
-	err := s.db.QueryRow(ctx, `SELECT doc_id, sealed, created_at FROM files WHERE owner = $1 AND id = $2`, owner, id).Scan(&f.DocID, &sealed, &created)
+	return s.oneFile(ctx, `id = $2`, owner, id)
+}
+
+func (s store) fileByUID(ctx context.Context, owner, uid string) (fileMeta, error) {
+	return s.oneFile(ctx, `uid = $2::uuid`, owner, uid)
+}
+
+func (s store) oneFile(ctx context.Context, where, owner string, id any) (fileMeta, error) {
+	rows, _ := s.db.Query(ctx, selectFiles+where, owner, id)
+	f, err := pgx.CollectExactlyOneRow(rows, s.scanFile)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fileMeta{}, app.ErrNotFound
+		err = app.ErrNotFound
+	}
+	return f, err
+}
+
+// addFile apunta un archivo ya escrito en el disco, si cabe en el documento.
+func (s store) addFile(ctx context.Context, owner string, docID, id int64, uid string, sealed []byte) error {
+	tag, err := s.db.Exec(ctx, `INSERT INTO files (id, uid, owner, doc_id, sealed)
+		SELECT $3, coalesce(nullif($4, '')::uuid, uuidv7()), $1, $2, $5
+		WHERE (SELECT count(*) FROM files WHERE owner = $1 AND doc_id = $2) < $6`, owner, docID, id, uid, sealed, maxDocFiles)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errTooMany
+	}
+	return s.touchDoc(ctx, owner, docID)
+}
+
+// deleteFile borra su fila y devuelve de qué documento era.
+func (s store) deleteFile(ctx context.Context, owner string, id int64) (docID int64, err error) {
+	err = s.db.QueryRow(ctx, `DELETE FROM files WHERE owner = $1 AND id = $2 RETURNING doc_id`, owner, id).Scan(&docID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, app.ErrNotFound
 	}
 	if err != nil {
-		return fileMeta{}, err
+		return 0, err
 	}
-	docID := f.DocID
-	if err := s.box.OpenJSON(sealFile, sealed, &f); err != nil {
-		return fileMeta{}, err
-	}
-	f.ID, f.DocID, f.Created = id, docID, created.In(madrid).Format(time.DateOnly)
-	return f, nil
+	return docID, s.touchDoc(ctx, owner, docID)
+}
+
+// touchDoc cambia el rev del documento: sus archivos van con él.
+func (s store) touchDoc(ctx context.Context, owner string, id int64) error {
+	_, err := s.db.Exec(ctx, `UPDATE docs SET updated_at = now() WHERE owner = $1 AND id = $2`, owner, id)
+	return err
 }

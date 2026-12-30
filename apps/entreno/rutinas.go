@@ -33,6 +33,7 @@ type routineItem struct {
 // routine es una rutina.
 type routine struct {
 	ID       int64         `json:"id"`
+	UID      string        `json:"-"` // el de las operaciones, que vale fuera de esta base
 	Name     string        `json:"nombre"`
 	Days     []int         `json:"dias,omitempty"`       // días de la semana (0 domingo … 6 sábado)
 	Hour     string        `json:"hora,omitempty"`       // HH:MM para la agenda; vacío: todo el día
@@ -107,17 +108,18 @@ func containsInt(l []int, v int) bool {
 }
 
 func (s store) routines(ctx context.Context, owner string) ([]routine, error) {
-	rows, _ := s.db.Query(ctx, `SELECT id, position, sealed FROM routines WHERE owner = $1 ORDER BY position, id`, owner)
+	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, position, sealed FROM routines WHERE owner = $1 ORDER BY position, id`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (routine, error) {
 		var r routine
 		var id int64
+		var uid string
 		var pos int
 		var sealed []byte
-		if err := row.Scan(&id, &pos, &sealed); err != nil {
+		if err := row.Scan(&id, &uid, &pos, &sealed); err != nil {
 			return r, err
 		}
 		err := s.box.OpenJSON(sealRoutine, sealed, &r)
-		r.ID, r.Position = id, pos
+		r.ID, r.UID, r.Position = id, uid, pos
 		return r, err
 	})
 }
@@ -155,23 +157,20 @@ func (s store) saveRoutine(ctx context.Context, owner string, r routine) (int64,
 	}
 	if r.ID == 0 {
 		var id int64
-		err := s.db.QueryRow(ctx, `INSERT INTO routines (owner, position, sealed)
-			VALUES ($1, (SELECT coalesce(max(position) + 1, 0) FROM routines WHERE owner = $1), $2) RETURNING id`, owner, sealed).Scan(&id)
+		err := s.change(ctx, owner, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `INSERT INTO routines (owner, position, sealed)
+				VALUES ($1, (SELECT coalesce(max(position) + 1, 0) FROM routines WHERE owner = $1), $2) RETURNING id`, owner, sealed).Scan(&id)
+		})
 		return id, err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE routines SET sealed = $3, updated_at = now() WHERE owner = $1 AND id = $2`, owner, r.ID, sealed)
-	if err == nil && tag.RowsAffected() == 0 {
-		return 0, errNotFound
+	if err := s.one(ctx, owner, `UPDATE routines SET sealed = $3, updated_at = now() WHERE owner = $1 AND id = $2`, r.ID, sealed); err != nil {
+		return 0, err
 	}
-	return r.ID, err
+	return r.ID, nil
 }
 
 func (s store) deleteRoutine(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM routines WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, owner, `DELETE FROM routines WHERE owner = $1 AND id = $2`, id)
 }
 
 // ---- Qué toca hoy ----
@@ -188,6 +187,11 @@ func (s *service) todayRoutine(ctx context.Context, owner string, now time.Time)
 
 // pickToday es todayRoutine con las rutinas ya leídas.
 func (s *service) pickToday(ctx context.Context, owner string, list []routine, now time.Time) (routine, bool, error) {
+	return s.pickOn(ctx, owner, list, now, now)
+}
+
+// pickOn es la rutina de un día; la rotación mira las sesiones hasta el día until, incluido.
+func (s *service) pickOn(ctx context.Context, owner string, list []routine, now, until time.Time) (routine, bool, error) {
 	if len(list) == 0 {
 		return routine{}, false, nil
 	}
@@ -198,7 +202,7 @@ func (s *service) pickToday(ctx context.Context, owner string, list []routine, n
 		}
 	}
 	// Rotación: la que más se parece a la última sesión, y la siguiente.
-	last, err := s.store.sessions(ctx, owner, time.Time{}, now, 1)
+	last, err := s.store.sessions(ctx, owner, time.Time{}, until, 1)
 	if err != nil || len(last) == 0 {
 		return list[0], true, err
 	}

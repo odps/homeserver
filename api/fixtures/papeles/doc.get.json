@@ -1,0 +1,38 @@
+{
+  "doc": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "rev": 12,
+    "type": "dni",
+    "title": "DNI de Ana",
+    "holder": "Ana Pérez",
+    "issuer": "Policía Nacional",
+    "expires": "2031-03-01",
+    "file_count": 2,
+    "issued": "2021-03-01",
+    "alerts": [
+      60,
+      30,
+      7
+    ],
+    "notes": "Renovar en comisaría con cita previa",
+    "has_number": true,
+    "files": [
+      {
+        "id": "019b5a60-0000-7000-8000-0000000000f1",
+        "name": "dni-delante.jpg",
+        "kind": "image",
+        "size": 1843200,
+        "thumb": true,
+        "width": 60,
+        "height": 90
+      },
+      {
+        "id": "019b5a60-0000-7000-8000-0000000000f2",
+        "name": "resguardo.pdf",
+        "kind": "pdf",
+        "size": 93,
+        "thumb": false
+      }
+    ]
+  }
+}

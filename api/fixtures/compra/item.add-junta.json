@@ -1,0 +1,35 @@
+{
+  "added": [
+    {
+      "item": {
+        "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+        "rev": 31,
+        "name": "patatas",
+        "qty": "2,5 kg",
+        "section": "fruta",
+        "done": false
+      },
+      "result": "merged"
+    },
+    {
+      "item": {
+        "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+        "rev": 28,
+        "name": "Leche",
+        "section": "lacteos",
+        "done": false
+      },
+      "result": "already"
+    },
+    {
+      "item": {
+        "id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+        "rev": 32,
+        "name": "tomates",
+        "section": "fruta",
+        "done": false
+      },
+      "result": "added"
+    }
+  ]
+}

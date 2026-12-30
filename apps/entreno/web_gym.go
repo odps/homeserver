@@ -261,12 +261,12 @@ const errSet = setErr("Serie no válida: revisa los números.")
 
 // checkSet valida la serie y comprueba que el ejercicio es del catálogo o de
 // la persona. El error es para enseñarlo.
-func (w *web) checkSet(ctx context.Context, owner string, in setInput) (setLog, error) {
+func (s *service) checkSet(ctx context.Context, owner string, in setInput) (setLog, error) {
 	if !reKey().MatchString(in.Key) {
 		return setLog{}, setErr("Ese ejercicio no existe.")
 	}
 	if _, ok := lookup(in.Key); !ok {
-		custom, err := w.svc.store.customNames(ctx, owner)
+		custom, err := s.store.customNames(ctx, owner)
 		if err != nil {
 			return setLog{}, err
 		}
@@ -351,7 +351,7 @@ func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		to += "?rutina=" + strconv.FormatInt(id, 10)
 	}
 	in, ok := formSet(r)
-	st, err := w.checkSet(r.Context(), who.User, in)
+	st, err := w.svc.checkSet(r.Context(), who.User, in)
 	var se setErr
 	switch {
 	case !ok || (errors.As(err, &se) && reKey().MatchString(in.Key)):
@@ -398,7 +398,7 @@ func (w *web) apiSet(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 		fail(http.StatusBadRequest, "Serie no válida.")
 		return
 	}
-	st, err := w.checkSet(r.Context(), who.User, in)
+	st, err := w.svc.checkSet(r.Context(), who.User, in)
 	if err != nil {
 		var se setErr
 		if errors.As(err, &se) {

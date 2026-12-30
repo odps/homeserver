@@ -1,0 +1,19 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "Ha cambiado desde que lo abriste.",
+    "details": {
+      "current": {
+        "id": "019b5a60-0000-7000-8000-000000000002",
+        "rev": 13,
+        "title": "Llamar al otro taller",
+        "day": "2026-11-04",
+        "time": "09:30",
+        "notes": "Preguntar por las ruedas",
+        "done": false,
+        "path": "/agenda/evento/2"
+      }
+    },
+    "request_id": "ejemplo"
+  }
+}

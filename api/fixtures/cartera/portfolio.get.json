@@ -1,0 +1,208 @@
+{
+  "value_cents": 552960,
+  "cost_cents": 548461,
+  "day_cents": 3894,
+  "day_pct": 0.71,
+  "gain_cents": 4499,
+  "gain_pct": 0.82,
+  "total_gain_cents": 4499,
+  "positions": [
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000005",
+      "symbol": "EJEM.AS",
+      "name": "Ejemplo World ETF",
+      "quantity": 30,
+      "currency": "EUR",
+      "price": 80.5,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "value_cents": 241500,
+      "day_pct": 0.63,
+      "gain_cents": 0,
+      "gain_pct": 0
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000006",
+      "symbol": "FONDOX",
+      "name": "Fondo de ejemplo garantizado de rentabilidad objetivo 2030, clase A acumulación",
+      "quantity": 100.5,
+      "currency": "EUR",
+      "price": 12.5,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "manual",
+      "value_cents": 125625,
+      "gain_cents": 4725,
+      "gain_pct": 3.91
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000007",
+      "symbol": "ACME",
+      "name": "Acme Corp",
+      "quantity": 12,
+      "currency": "USD",
+      "price": 110,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "value_cents": 120000,
+      "day_pct": 1.85,
+      "gain_cents": -1636,
+      "gain_pct": -1.35
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "symbol": "BTC",
+      "name": "BTC",
+      "quantity": 0.0125,
+      "currency": "EUR",
+      "price": 50120,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "value_cents": 62650,
+      "day_pct": 0.34,
+      "gain_cents": 1525,
+      "gain_pct": 2.49
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000008",
+      "symbol": "RARO",
+      "name": "RARO",
+      "quantity": 2,
+      "currency": "SEK",
+      "price": 15,
+      "price_from": "operation",
+      "value_cents": 3000,
+      "gain_cents": 0,
+      "gain_pct": 0
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000009",
+      "symbol": "EJC",
+      "name": "Ejemplo Coin",
+      "quantity": 150000,
+      "currency": "EUR",
+      "price": 0.00001234,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "value_cents": 185,
+      "gain_cents": -115,
+      "gain_pct": -38.3
+    }
+  ],
+  "watched": [
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "symbol": "BTC",
+      "name": "BTC",
+      "currency": "EUR",
+      "price": 50120,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "day_pct": 0.34
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+      "symbol": "ETH",
+      "name": "ETH",
+      "currency": "EUR",
+      "price": 2000,
+      "price_at": "2026-11-06T11:00:00Z",
+      "price_from": "market",
+      "day_pct": -4.76
+    },
+    {
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000010",
+      "symbol": "SINPRECIO",
+      "name": "SINPRECIO",
+      "currency": "USD"
+    }
+  ],
+  "alerts": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000011",
+      "rev": 10,
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+      "symbol": "ETH",
+      "text": "ETH: cae un 20 % o más desde el máximo de 30 días (cada vez)",
+      "active": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000012",
+      "rev": 11,
+      "text": "La cartera por debajo de 1.000 € (una vez)",
+      "active": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "rev": 12,
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "symbol": "BTC",
+      "text": "BTC por encima de 55.000 € (cada vez)",
+      "active": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "rev": 14,
+      "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+      "symbol": "ETH",
+      "text": "ETH por debajo de 2.050 € (una vez)",
+      "active": false,
+      "fired_at": "2026-11-06T11:04:00Z",
+      "last_notice": "📉 ETH ha bajado de 2.050 €: ahora 2.000 € (−4,8 % hoy)"
+    }
+  ],
+  "chart": [
+    {
+      "day": "2026-10-28",
+      "value_cents": 190050,
+      "cost_cents": 185325
+    },
+    {
+      "day": "2026-10-29",
+      "value_cents": 190188,
+      "cost_cents": 185325
+    },
+    {
+      "day": "2026-10-30",
+      "value_cents": 190326,
+      "cost_cents": 185325
+    },
+    {
+      "day": "2026-10-31",
+      "value_cents": 309155,
+      "cost_cents": 306961
+    },
+    {
+      "day": "2026-11-01",
+      "value_cents": 551911,
+      "cost_cents": 548461
+    },
+    {
+      "day": "2026-11-02",
+      "value_cents": 551667,
+      "cost_cents": 548461
+    },
+    {
+      "day": "2026-11-03",
+      "value_cents": 551423,
+      "cost_cents": 548461
+    },
+    {
+      "day": "2026-11-04",
+      "value_cents": 551180,
+      "cost_cents": 548461
+    },
+    {
+      "day": "2026-11-05",
+      "value_cents": 548972,
+      "cost_cents": 548461
+    },
+    {
+      "day": "2026-11-06",
+      "value_cents": 552960,
+      "cost_cents": 548461
+    }
+  ],
+  "warnings": [
+    "Falta el cambio de SEK: esos importes van sin convertir."
+  ]
+}

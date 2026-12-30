@@ -1,0 +1,73 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000001",
+      "rev": 71,
+      "name": "Comida",
+      "key": "comida",
+      "budget_cents": 35000
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000025",
+      "rev": 8,
+      "name": "Educación",
+      "key": "educacion",
+      "budget_cents": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000003",
+      "rev": 82,
+      "name": "Mascotas",
+      "budget_cents": 4000
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000002",
+      "rev": 79,
+      "name": "Ocio",
+      "key": "ocio",
+      "budget_cents": 12000
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000026",
+      "rev": 5,
+      "name": "Salud",
+      "key": "salud",
+      "budget_cents": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000006",
+      "rev": 6,
+      "name": "Suscripciones",
+      "key": "suscripciones",
+      "budget_cents": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000004",
+      "rev": 73,
+      "name": "Transporte",
+      "key": "transporte",
+      "budget_cents": 9000
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000008",
+      "rev": 1,
+      "name": "Vivienda",
+      "key": "vivienda",
+      "budget_cents": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000007",
+      "rev": 9,
+      "name": "Ingresos",
+      "key": "ingresos",
+      "budget_cents": 0
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000005",
+      "rev": 10,
+      "name": "Otros",
+      "key": "otros",
+      "budget_cents": 0
+    }
+  ]
+}

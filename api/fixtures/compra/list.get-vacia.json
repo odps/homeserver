@@ -1,0 +1,67 @@
+{
+  "items": [],
+  "sections": [
+    {
+      "key": "fruta",
+      "label": "Fruta y verdura"
+    },
+    {
+      "key": "carne",
+      "label": "Carne"
+    },
+    {
+      "key": "pescado",
+      "label": "Pescado"
+    },
+    {
+      "key": "charcuteria",
+      "label": "Charcutería y quesos"
+    },
+    {
+      "key": "lacteos",
+      "label": "Lácteos y huevos"
+    },
+    {
+      "key": "panaderia",
+      "label": "Panadería"
+    },
+    {
+      "key": "despensa",
+      "label": "Despensa"
+    },
+    {
+      "key": "conservas",
+      "label": "Conservas"
+    },
+    {
+      "key": "congelados",
+      "label": "Congelados"
+    },
+    {
+      "key": "bebidas",
+      "label": "Bebidas"
+    },
+    {
+      "key": "desayuno",
+      "label": "Desayuno y dulces"
+    },
+    {
+      "key": "limpieza",
+      "label": "Limpieza"
+    },
+    {
+      "key": "higiene",
+      "label": "Higiene"
+    },
+    {
+      "key": "mascotas",
+      "label": "Mascotas"
+    },
+    {
+      "key": "otros",
+      "label": "Otros"
+    }
+  ],
+  "running": [],
+  "usual": []
+}

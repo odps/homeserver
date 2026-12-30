@@ -1,0 +1,49 @@
+{
+  "session": {
+    "day": "2026-11-03",
+    "started_at": "2026-11-03T18:40:00+01:00",
+    "finished_at": "2026-11-03T19:25:00+01:00",
+    "exercises": [
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "aaaaaaaaaaaaaaaa",
+            "reps": 5,
+            "kg": 62.5
+          }
+        ]
+      },
+      {
+        "exercise": "back_squat",
+        "name": "Sentadilla trasera con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "cccccccccccccccc",
+            "reps": 5,
+            "kg": 80,
+            "rir": 0
+          }
+        ]
+      },
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "0000000000120000",
+            "reps": 12,
+            "kg": 40
+          }
+        ]
+      }
+    ]
+  }
+}

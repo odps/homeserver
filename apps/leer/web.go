@@ -345,12 +345,9 @@ func (w *web) savePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 func (w *web) artViewOf(a article, blocks []block) *artView {
 	v := &artView{ID: a.ID, Title: a.title(), Site: a.site(), Author: a.Author, Date: publishedES(a.Published),
-		Saved: savedES(a.Created, w.svc.clock()), URL: a.URL, Minutes: a.Minutes, Tags: a.Tags, TagsText: strings.Join(a.Tags, ", "),
+		Saved: savedES(a.Created, w.svc.clock()), URL: a.original(), Minutes: a.Minutes, Tags: a.Tags, TagsText: strings.Join(a.Tags, ", "),
 		Read: a.Read, Favorite: a.Favorite, Archived: a.Archived, Failed: a.State == stateError, Queued: a.State == stateQueued,
 		Err: a.Err, Blocks: blocks, Truncated: a.Truncated, Back: "/", BackLabel: "Pendientes", Lang: langTag(a.Lang)}
-	if a.Final != "" {
-		v.URL = a.Final
-	}
 	if a.Archived {
 		v.Back, v.BackLabel = "/archivo", "Archivo"
 	}

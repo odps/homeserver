@@ -1,0 +1,55 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-1111-7000-8000-000000000001",
+      "rev": 3,
+      "title": "medio-b.example",
+      "site": "medio-b.example",
+      "url": "https://medio-b.example/lluvias",
+      "state": "queued",
+      "saved_at": "2026-11-07T07:30:00Z",
+      "read": false,
+      "archived": false
+    },
+    {
+      "id": "019b5a60-1111-7000-8000-000000000002",
+      "rev": 7,
+      "title": "Por qué los huertos urbanos han vuelto a los tejados de media Europa, qué dicen quienes los cuidan y qué haría falta para que no acaben, otra vez, en una moda de tres veranos",
+      "site": "Revista de Ejemplo",
+      "url": "https://www.revista.example/2026/10/huertos-urbanos",
+      "state": "ready",
+      "minutes": 24,
+      "excerpt": "Hace diez años eran una rareza; hoy hay lista de espera para una parcela de seis metros. Hace diez años eran una rareza; hoy hay lista de espera para una parcela de seis metros. H…",
+      "saved_at": "2026-11-06T05:30:00Z",
+      "text_at": "2026-11-06T05:30:03Z",
+      "read": false,
+      "archived": false
+    },
+    {
+      "id": "019b5a60-1111-7000-8000-000000000003",
+      "rev": 11,
+      "title": "Una página que no se deja leer",
+      "site": "medio-a.example",
+      "url": "https://medio-a.example/de-pago",
+      "state": "failed",
+      "error": "No se ha encontrado el texto del artículo: quizá la página necesita JavaScript o pide suscripción.",
+      "saved_at": "2026-11-05T03:30:00Z",
+      "read": false,
+      "archived": false
+    },
+    {
+      "id": "019b5a60-1111-7000-8000-000000000004",
+      "rev": 15,
+      "title": "Pan sin amasar",
+      "site": "medio-c.example",
+      "url": "https://medio-c.example/pan",
+      "state": "ready",
+      "minutes": 1,
+      "saved_at": "2026-11-04T01:30:00Z",
+      "text_at": "2026-11-04T01:30:03Z",
+      "read": true,
+      "archived": false
+    }
+  ],
+  "unread": 3
+}

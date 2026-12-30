@@ -1,0 +1,77 @@
+{
+  "vehicles": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "rev": 1,
+      "name": "Ibiza",
+      "unit": "l",
+      "start_km": 42000,
+      "last_km": 42000,
+      "last_km_day": "2026-11-06",
+      "months": [
+        {
+          "month": "2025-12",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-01",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-02",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-03",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-04",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-05",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-06",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-07",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-08",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-09",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-10",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-11",
+          "fuel_cents": 0,
+          "other_cents": 0
+        }
+      ],
+      "refuels": [],
+      "tasks": []
+    }
+  ]
+}

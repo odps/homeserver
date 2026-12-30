@@ -120,7 +120,7 @@ func (s store) saveBody(ctx context.Context, owner string, day time.Time, upd bo
 	}
 	d := day.Format("2006-01-02")
 	var out bodyLog
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := s.change(ctx, owner, func(tx pgx.Tx) error {
 		cur := bodyLog{}
 		if merge {
 			var sealed []byte
@@ -196,8 +196,10 @@ func (s store) bodyOn(ctx context.Context, owner string, day time.Time) (bodyLog
 }
 
 func (s store) deleteBody(ctx context.Context, owner string, day time.Time) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM body_logs WHERE owner = $1 AND day = $2`, owner, day.Format("2006-01-02"))
-	return err
+	return s.change(ctx, owner, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM body_logs WHERE owner = $1 AND day = $2`, owner, day.Format("2006-01-02"))
+		return err
+	})
 }
 
 // ---- Tendencias ----

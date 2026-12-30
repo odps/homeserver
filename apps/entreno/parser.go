@@ -43,6 +43,8 @@ type exerciseLog struct {
 	Sets    []setLog `json:"sets,omitempty"`
 	PerSide bool     `json:"lado,omitempty"` // carga por lado/mano
 	Note    string   `json:"note,omitempty"`
+
+	row int64 // su fila de entries, si se ha leído de ahí
 }
 
 // lineKind es lo que resulta de una línea.

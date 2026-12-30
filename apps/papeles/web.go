@@ -607,15 +607,16 @@ type upload struct {
 }
 
 // readUploads lee en memoria, con límites, los archivos del formulario: uno o
-// varios, y de más de un campo «archivo» (el de elegir y el de la cámara, por
+// varios, y de más de un campo «field» (el de elegir y el de la cámara, por
 // ejemplo), que si están vacíos no cuentan. Nada pasa por el disco en claro. Se
-// leen todos antes de guardar ninguno: una subida cortada no deja nada.
-func readUploads(r *http.Request) ([]upload, error) {
+// leen todos antes de guardar ninguno: una subida cortada no deja nada. Los demás
+// campos, que son ids, van en values.
+func readUploads(r *http.Request, field string) (list []upload, values map[string]string, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return nil, errNoFile
+		return nil, nil, errNoFile
 	}
-	var list []upload
+	values = map[string]string{}
 	readErr := func(err error) error {
 		var mb *http.MaxBytesError
 		switch {
@@ -632,21 +633,25 @@ func readUploads(r *http.Request) ([]upload, error) {
 			break
 		}
 		if err != nil {
-			return nil, readErr(err)
+			return nil, nil, readErr(err)
 		}
 		if n >= maxDocFiles+4 {
-			return nil, app.Bad("Como mucho 10 archivos a la vez.")
+			return nil, nil, app.Bad("Como mucho 10 archivos a la vez.")
 		}
-		if part.FormName() != "archivo" {
-			part.Close()
+		if name := part.FormName(); name != field {
+			b, err := io.ReadAll(io.LimitReader(part, 64))
+			if err != nil {
+				return nil, nil, readErr(err)
+			}
+			values[name] = string(b)
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(part, maxFile+1))
 		if err != nil {
-			return nil, readErr(err)
+			return nil, nil, readErr(err)
 		}
 		if len(b) > maxFile {
-			return nil, errTooBig
+			return nil, nil, errTooBig
 		}
 		name := part.FileName()
 		part.Close()
@@ -655,9 +660,9 @@ func readUploads(r *http.Request) ([]upload, error) {
 		}
 	}
 	if len(list) == 0 {
-		return nil, errNoFile
+		return nil, nil, errNoFile
 	}
-	return list, nil
+	return list, values, nil
 }
 
 // uploadFiles guarda lo subido. Si alguno no vale, guarda los demás y dice
@@ -669,12 +674,12 @@ func (w *web) uploadFiles(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+1<<20)
-	list, err := readUploads(r)
+	list, _, err := readUploads(r, "archivo")
 	var failed []string
 	for i := 0; err == nil && i < len(list); i++ {
 		u := list[i]
 		list[i].raw = nil // ya guardado, no hace falta en memoria
-		_, err = w.svc.addFile(r.Context(), who.User, id, u.name, u.raw)
+		_, err = w.svc.addFile(r.Context(), who.User, id, "", u.name, u.raw)
 		if app.IsBad(err) && len(list) > 1 {
 			failed = append(failed, "«"+oneLine(u.name)+"»: "+err.Error())
 			err = nil

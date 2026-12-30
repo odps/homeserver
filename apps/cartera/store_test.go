@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
 	"homeserver/platform/fmtes"
@@ -187,9 +189,9 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"BTC", "XBTEUR", "Acme", "ACME", "US0000000001", "EJC", "ejemplo-coin", "Fondo de ejemplo", "FONDOX", "Kraken", "DEGIRO",
 		"Banco de ejemplo", "primera compra", "superado", "compra", "recompensa", "\"USD\""}
 	for _, tb := range []string{"assets", "operations", "quotes", "history", "alerts", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), tb, words...)
 	}
-	apptest.NoPlain(t, svc.store.db, "fx", "BTC", "ACME", "ana") // datos públicos: solo cambios
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "fx", "BTC", "ACME", "ana") // datos públicos: solo cambios
 
 	// Borrar un activo se lleva sus operaciones, precios y alertas.
 	if err := svc.store.deleteAsset(ctx, "ana", btc.ID); err != nil {

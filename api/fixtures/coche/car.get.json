@@ -1,0 +1,257 @@
+{
+  "vehicles": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "rev": 1,
+      "name": "Ibiza",
+      "unit": "l",
+      "start_km": 42000,
+      "last_km": 43980,
+      "last_km_day": "2026-10-03",
+      "km_per_day": 40.17,
+      "avg_l100": 6.1,
+      "last_l100": 6.1,
+      "months": [
+        {
+          "month": "2025-12",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-01",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-02",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-03",
+          "fuel_cents": 0,
+          "other_cents": 31240
+        },
+        {
+          "month": "2026-04",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-05",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-06",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-07",
+          "fuel_cents": 5722,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-08",
+          "fuel_cents": 11050,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-09",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-10",
+          "fuel_cents": 5919,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-11",
+          "fuel_cents": 0,
+          "other_cents": 635
+        }
+      ],
+      "refuels": [
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+          "rev": 5,
+          "day": "2026-10-03",
+          "km": 43980,
+          "liters": 40.02,
+          "price": 1.479,
+          "total_cents": 5919,
+          "l100": 6.1
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+          "rev": 4,
+          "day": "2026-08-29",
+          "km": 43320,
+          "liters": 37.51,
+          "price": 1.49,
+          "total_cents": 5589,
+          "l100": 6.1
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+          "rev": 3,
+          "day": "2026-08-01",
+          "km": 42710,
+          "liters": 36.9,
+          "price": 1.48,
+          "total_cents": 5461,
+          "station": "Gasolinera de la autovía de Ejemplo, salida 12, sentido Pueblo de Ejemplo",
+          "l100": 6
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000005",
+          "rev": 2,
+          "day": "2026-07-04",
+          "km": 42100,
+          "liters": 38.2,
+          "price": 1.498,
+          "total_cents": 5722
+        }
+      ],
+      "tasks": [
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000006",
+          "rev": 9,
+          "kind": "oil",
+          "name": "Aceite y filtro",
+          "due_day": "2026-10-20",
+          "due_km": 45000,
+          "soon_from": "2026-09-20",
+          "over_from": "2026-10-21"
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000007",
+          "rev": 6,
+          "kind": "inspection",
+          "name": "ITV",
+          "due_day": "2026-11-20",
+          "soon_from": "2026-10-21",
+          "over_from": "2026-11-21"
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000008",
+          "rev": 7,
+          "kind": "other",
+          "name": "Seguro a todo riesgo con franquicia y asistencia en carreter",
+          "due_day": "2027-03-15",
+          "soon_from": "2027-02-13",
+          "over_from": "2027-03-16",
+          "one_off": true
+        },
+        {
+          "id": "019b5a60-3f1c-7d2a-8a51-000000000009",
+          "rev": 10,
+          "kind": "tyres",
+          "name": "Neumáticos"
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000010",
+      "rev": 11,
+      "name": "El eléctrico de la empresa que usamos lo",
+      "unit": "kWh",
+      "start_km": 0,
+      "last_km": 0,
+      "last_km_day": "2026-11-06",
+      "months": [
+        {
+          "month": "2025-12",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-01",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-02",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-03",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-04",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-05",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-06",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-07",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-08",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-09",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-10",
+          "fuel_cents": 0,
+          "other_cents": 0
+        },
+        {
+          "month": "2026-11",
+          "fuel_cents": 0,
+          "other_cents": 0
+        }
+      ],
+      "refuels": [],
+      "tasks": []
+    }
+  ],
+  "stations": {
+    "town": "Valencia",
+    "fuel": "Gasolina 95 E5",
+    "updated_at": "2026-11-06T10:30:00Z",
+    "items": [
+      {
+        "name": "BAJOCOSTE EJEMPLO",
+        "address": "Calle Falsa, 123",
+        "price": 1.399
+      },
+      {
+        "name": "GASOLINERA EJEMPLO",
+        "address": "Avenida de Ejemplo, 1",
+        "price": 1.459
+      },
+      {
+        "name": "LA DEL PUEBLO",
+        "address": "Carretera de Ejemplo Km 2",
+        "price": 1.489
+      },
+      {
+        "name": "ESTACION SOLO GASOLINA",
+        "address": "Plaza Mayor de Ejemplo, 4",
+        "price": 1.519
+      }
+    ]
+  }
+}

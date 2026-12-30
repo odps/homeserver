@@ -1,0 +1,76 @@
+{
+  "show": {
+    "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+    "rev": 6,
+    "name": "Otra Serie Inventada",
+    "state": "watching",
+    "status": "running",
+    "watched_count": 3,
+    "aired_count": 3,
+    "left_count": 0,
+    "next": [
+      {
+        "id": 60201,
+        "season": 3,
+        "number": 1,
+        "day": "2027-01-15",
+        "watched": false
+      },
+      {
+        "id": 60202,
+        "season": 3,
+        "number": 2,
+        "day": "2027-01-22",
+        "watched": false
+      }
+    ],
+    "network": "Plataforma de Ejemplo",
+    "genres": [
+      "Comedy"
+    ],
+    "language": "Spanish",
+    "premiered": "2024-03-01",
+    "runtime_min": 32,
+    "url": "https://www.tvmaze.com/shows/1002/otra-serie-inventada"
+  },
+  "episodes": [
+    {
+      "id": 60001,
+      "season": 1,
+      "number": 1,
+      "name": "Uno",
+      "day": "2024-03-01",
+      "watched": true
+    },
+    {
+      "id": 60002,
+      "season": 1,
+      "number": 2,
+      "name": "Dos",
+      "day": "2024-03-01",
+      "watched": true
+    },
+    {
+      "id": 60101,
+      "season": 2,
+      "number": 1,
+      "name": "Tres",
+      "day": "2026-11-09",
+      "watched": true
+    },
+    {
+      "id": 60201,
+      "season": 3,
+      "number": 1,
+      "day": "2027-01-15",
+      "watched": false
+    },
+    {
+      "id": 60202,
+      "season": 3,
+      "number": 2,
+      "day": "2027-01-22",
+      "watched": false
+    }
+  ]
+}

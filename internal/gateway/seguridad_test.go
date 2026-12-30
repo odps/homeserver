@@ -856,7 +856,7 @@ func TestLimitesDeAppsJSON(t *testing.T) {
 	}{
 		{"libros", "POST", "/api/books", 255}, {"libros", "PUT", "/api/books/12/cover", 5},
 		{"entreno", "POST", "/importar", 5}, {"entreno", "POST", "/fotos", 16},
-		{"papeles", "POST", "/doc/3/archivo", 16}, {"dossier", "POST", "/api/import", 25},
+		{"papeles", "POST", "/doc/3/archivo", 16}, {"papeles", "POST", "/api/v1/file.add", 16}, {"dossier", "POST", "/api/import", 25},
 	} {
 		if got := limiteCuerpo(apps[c.app], c.method, c.path); got < c.mb<<20 {
 			t.Errorf("%s %s: %d MB, hacen falta %d", c.app, c.path, got>>20, c.mb)

@@ -16,7 +16,8 @@ import (
 // el REE falso: los precios de hoy y de mañana, las tareas, los avisos, las
 // lecturas, que nadie vea lo de otro y que nada quede en claro.
 func TestFlowAndPrivacy(t *testing.T) {
-	svc, f, c := newTestService(t)
+	e := newTestApp(t)
+	svc, f, c := e.svc, e.f, e.c
 	ctx := context.Background()
 	today := day0("2026-11-09")
 
@@ -191,9 +192,9 @@ func TestFlowAndPrivacy(t *testing.T) {
 	words := []string{"caldera", "deshumidificador", "Desengrasar", "campana", "huerto", "marca de ejemplo", "factura", "1234.5", "1490.2",
 		"321.5", "98.7", "muy barata", "hoy toca", "kWh", "luz", "agua", "nombre", "contador", "aviso_barata", "unidad_gas"}
 	for _, tb := range []string{"tasks", "readings", "settings", "notices"} {
-		apptest.NoPlain(t, svc.store.db, tb, words...)
+		apptest.NoPlain(t, e.env.DB, tb, words...)
 	}
-	apptest.NoPlain(t, svc.store.db, "prices", "ana", "luis") // públicos: sin nadie
+	apptest.NoPlain(t, e.env.DB, "prices", "ana", "luis") // públicos: sin nadie
 
 	// Se borran los avisos viejos, las lecturas de más de 5 años y los precios de más de 60 días.
 	svc.store.db.Exec(ctx, `INSERT INTO notices (owner, created_at, sealed) VALUES ('ana', $1, '\x00')`, c.Now().Add(-8*24*time.Hour))

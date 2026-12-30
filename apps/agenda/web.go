@@ -261,21 +261,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	if err != nil {
 		data.Error = w.explain("leer la agenda", err)
 	}
-	today := time.Now().In(madrid).Format("2006-01-02")
-	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
-		day := dayView{Date: d.Format("2006-01-02"), Label: longDate(d)}
-		day.Today = day.Date == today
-		next := d.AddDate(0, 0, 1)
-		for _, e := range items {
-			if e.Start != nil && e.Start.Before(next) && (e.End != nil && e.End.After(d) || !e.Start.Before(d)) {
-				if e.Kind == "tarea" && e.Start.Before(d) {
-					continue
-				}
-				day.Items = append(day.Items, e)
-			}
-		}
-		data.Days = append(data.Days, day)
-	}
+	data.Days = byDay(items, from, to, time.Now())
 	if tasks, err := w.svc.tasks(ctx, who.User); err == nil {
 		for _, t := range tasks {
 			if t.Overdue || t.Start == nil {
@@ -297,6 +283,28 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		}
 	}
 	w.render(rw, r, "agenda.html", data)
+}
+
+// byDay reparte items en los días de from a to (sin incluirlo). Un evento de varios días sale
+// en todos; una tarea, solo en el suyo.
+func byDay(items []entry, from, to, now time.Time) []dayView {
+	var out []dayView
+	today := now.In(madrid).Format("2006-01-02")
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		day := dayView{Date: d.Format("2006-01-02"), Label: longDate(d)}
+		day.Today = day.Date == today
+		next := d.AddDate(0, 0, 1)
+		for _, e := range items {
+			if e.Start != nil && e.Start.Before(next) && (e.End != nil && e.End.After(d) || !e.Start.Before(d)) {
+				if e.Kind == "tarea" && e.Start.Before(d) {
+					continue
+				}
+				day.Items = append(day.Items, e)
+			}
+		}
+		out = append(out, day)
+	}
+	return out
 }
 
 func (w *web) formPage(rw http.ResponseWriter, r *http.Request, who app.Identity, f formView, errMsg error) {

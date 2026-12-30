@@ -1,0 +1,1262 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Entreno",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/entreno/progress.get": {
+      "post": {
+        "operationId": "progress.get",
+        "summary": "Ver el progreso",
+        "description": "Las sesiones de cada semana y los récords recientes",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "weeks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "start": {
+                            "type": "string",
+                            "description": "el lunes"
+                          },
+                          "sessions": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "start",
+                          "sessions"
+                        ]
+                      },
+                      "description": "12, de la más antigua a esta"
+                    },
+                    "records": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "exercise": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "string"
+                          },
+                          "kg": {
+                            "type": "number",
+                            "description": "máximo estimado a una repetición"
+                          },
+                          "prev_kg": {
+                            "type": "number",
+                            "description": "el mejor hasta entonces"
+                          }
+                        },
+                        "required": [
+                          "exercise",
+                          "name",
+                          "day",
+                          "kg",
+                          "prev_kg"
+                        ]
+                      },
+                      "description": "los de los últimos 28 días, 8 como mucho"
+                    }
+                  },
+                  "required": [
+                    "weeks",
+                    "records"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/entreno/session.finish": {
+      "post": {
+        "operationId": "session.finish",
+        "summary": "Terminar la sesión",
+        "description": "Pone la hora de fin a la sesión de un día. Se puede repetir, y después se puede seguir apuntando",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, el de la sesión"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se terminó, RFC 3339; fuera de sitio, cuenta el límite"
+                  }
+                },
+                "required": [
+                  "day",
+                  "at"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "day": "2026-11-03",
+                "at": "2026-11-03T20:45:00+01:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "day": {
+                          "type": "string"
+                        },
+                        "started_at": {
+                          "type": "string"
+                        },
+                        "finished_at": {
+                          "type": "string"
+                        },
+                        "exercises": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "exercise": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "description": "reps, time o distance"
+                              },
+                              "per_side": {
+                                "type": "boolean",
+                                "description": "la carga es de cada lado"
+                              },
+                              "sets": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string",
+                                      "description": "lo pone quien la apunta: de 8 a 32 letras de 0-9a-f"
+                                    },
+                                    "reps": {
+                                      "type": "integer"
+                                    },
+                                    "seconds": {
+                                      "type": "integer"
+                                    },
+                                    "meters": {
+                                      "type": "number"
+                                    },
+                                    "kg": {
+                                      "type": "number"
+                                    },
+                                    "rir": {
+                                      "type": [
+                                        "null",
+                                        "integer"
+                                      ],
+                                      "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "exercise",
+                              "name",
+                              "kind",
+                              "per_side",
+                              "sets"
+                            ]
+                          },
+                          "description": "en su orden; el mismo puede salir dos veces"
+                        }
+                      },
+                      "description": "falta si ese día no hay nada apuntado",
+                      "required": [
+                        "day",
+                        "started_at",
+                        "exercises"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/entreno/set.delete": {
+      "post": {
+        "operationId": "set.delete",
+        "summary": "Quitar una serie",
+        "description": "Quita una serie. Si ya no está, no pasa nada",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "set_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "set_id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "set_id": "019b5a603f1c7d2a8a510c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/entreno/set.save": {
+      "post": {
+        "operationId": "set.save",
+        "summary": "Apuntar o corregir una serie",
+        "description": "Deja así la serie con ese id: si no está, la apunta en la sesión de su día",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "exercise": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "cuándo se hizo, RFC 3339: decide el día. Si es futuro o de hace más de 30 días, cuenta el límite. Al corregir no la mueve"
+                  },
+                  "set": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "lo pone quien la apunta: de 8 a 32 letras de 0-9a-f"
+                      },
+                      "reps": {
+                        "type": "integer"
+                      },
+                      "seconds": {
+                        "type": "integer"
+                      },
+                      "meters": {
+                        "type": "number"
+                      },
+                      "kg": {
+                        "type": "number"
+                      },
+                      "rir": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ],
+                        "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                      }
+                    },
+                    "description": "entera: lo que no se manda, se vacía",
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "exercise",
+                  "at",
+                  "set"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "exercise": "bench_press",
+                "at": "2026-11-03T19:30:00+01:00",
+                "set": {
+                  "id": "019b5a603f1c7d2a8a510c9f6e2b7d14",
+                  "reps": 8,
+                  "kg": 62.5,
+                  "rir": 2
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "el de la sesión en la que está"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "lo pone quien la apunta: de 8 a 32 letras de 0-9a-f"
+                        },
+                        "reps": {
+                          "type": "integer"
+                        },
+                        "seconds": {
+                          "type": "integer"
+                        },
+                        "meters": {
+                          "type": "number"
+                        },
+                        "kg": {
+                          "type": "number"
+                        },
+                        "rir": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "set"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/entreno/today.get": {
+      "post": {
+        "operationId": "today.get",
+        "summary": "Ver lo que toca hoy",
+        "description": "La rutina de hoy y las demás, con lo de la última vez y lo propuesto; lo apuntado hoy y el último peso",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string"
+                    },
+                    "week": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "routine_id": {
+                            "type": "string",
+                            "description": "la que toca; falta si no hay rutinas"
+                          }
+                        },
+                        "required": [
+                          "day"
+                        ]
+                      },
+                      "description": "7 días desde day"
+                    },
+                    "routines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "days": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "0 domingo … 6 sábado; vacío, sin día fijo"
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "exercise": {
+                                  "type": "string",
+                                  "description": "su clave, la que se manda al apuntar"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "description": "reps, time (seconds) o distance (meters)"
+                                },
+                                "sets": {
+                                  "type": "integer",
+                                  "description": "cuántas tocan"
+                                },
+                                "target": {
+                                  "type": "object",
+                                  "properties": {
+                                    "reps": {
+                                      "type": "integer"
+                                    },
+                                    "seconds": {
+                                      "type": "integer"
+                                    },
+                                    "meters": {
+                                      "type": "number"
+                                    },
+                                    "kg": {
+                                      "type": "number"
+                                    },
+                                    "rir": {
+                                      "type": [
+                                        "null",
+                                        "integer"
+                                      ],
+                                      "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                                    }
+                                  },
+                                  "description": "lo propuesto para cada una"
+                                },
+                                "goal": {
+                                  "type": "string",
+                                  "description": "lo mismo, escrito: «4×6 · 20 kg · RIR 2»"
+                                },
+                                "advice": {
+                                  "type": "string",
+                                  "description": "por qué"
+                                },
+                                "stalled": {
+                                  "type": "boolean",
+                                  "description": "no progresa, y lo propuesto es una descarga"
+                                },
+                                "rest_s": {
+                                  "type": "integer",
+                                  "description": "descanso entre series, en segundos"
+                                },
+                                "note": {
+                                  "type": "string",
+                                  "description": "la de la rutina"
+                                },
+                                "last": {
+                                  "type": [
+                                    "null",
+                                    "object"
+                                  ],
+                                  "properties": {
+                                    "day": {
+                                      "type": "string"
+                                    },
+                                    "summary": {
+                                      "type": "string",
+                                      "description": "«3×10 · 50 kg · RIR 2»"
+                                    }
+                                  },
+                                  "description": "la última vez antes de hoy; falta si es la primera",
+                                  "required": [
+                                    "day",
+                                    "summary"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "exercise",
+                                "name",
+                                "kind",
+                                "sets",
+                                "target",
+                                "goal",
+                                "advice",
+                                "stalled",
+                                "rest_s"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "days",
+                          "items"
+                        ]
+                      },
+                      "description": "todas, con lo propuesto para hoy"
+                    },
+                    "session": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "day": {
+                          "type": "string"
+                        },
+                        "started_at": {
+                          "type": "string"
+                        },
+                        "finished_at": {
+                          "type": "string"
+                        },
+                        "exercises": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "exercise": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "description": "reps, time o distance"
+                              },
+                              "per_side": {
+                                "type": "boolean",
+                                "description": "la carga es de cada lado"
+                              },
+                              "sets": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string",
+                                      "description": "lo pone quien la apunta: de 8 a 32 letras de 0-9a-f"
+                                    },
+                                    "reps": {
+                                      "type": "integer"
+                                    },
+                                    "seconds": {
+                                      "type": "integer"
+                                    },
+                                    "meters": {
+                                      "type": "number"
+                                    },
+                                    "kg": {
+                                      "type": "number"
+                                    },
+                                    "rir": {
+                                      "type": [
+                                        "null",
+                                        "integer"
+                                      ],
+                                      "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "exercise",
+                              "name",
+                              "kind",
+                              "per_side",
+                              "sets"
+                            ]
+                          },
+                          "description": "en su orden; el mismo puede salir dos veces"
+                        }
+                      },
+                      "description": "lo apuntado en day; falta si no hay nada",
+                      "required": [
+                        "day",
+                        "started_at",
+                        "exercises"
+                      ]
+                    },
+                    "weight": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "day": {
+                          "type": "string"
+                        },
+                        "kg": {
+                          "type": "number"
+                        },
+                        "avg7": {
+                          "type": "number",
+                          "description": "media de los 7 días hasta hoy; falta si no hay ninguno"
+                        },
+                        "week_change": {
+                          "type": [
+                            "null",
+                            "number"
+                          ],
+                          "description": "esa media frente a la de la semana anterior"
+                        },
+                        "month_change": {
+                          "type": [
+                            "null",
+                            "number"
+                          ],
+                          "description": "y frente a la de hace cuatro"
+                        }
+                      },
+                      "description": "el último de los 60 días anteriores",
+                      "required": [
+                        "day",
+                        "kg"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "week",
+                    "routines"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/entreno/weight.save": {
+      "post": {
+        "operationId": "weight.save",
+        "summary": "Apuntar el peso",
+        "description": "Pone el peso de un día, en lugar del que hubiera",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD; si es futuro o de hace más de 30 días, cuenta el límite"
+                  },
+                  "kg": {
+                    "type": "number",
+                    "description": "de 20 a 400"
+                  }
+                },
+                "required": [
+                  "day",
+                  "kg"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "day": "2026-11-03",
+                "kg": 78.4
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "weight": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "day": {
+                          "type": "string"
+                        },
+                        "kg": {
+                          "type": "number"
+                        },
+                        "avg7": {
+                          "type": "number",
+                          "description": "media de los 7 días hasta hoy; falta si no hay ninguno"
+                        },
+                        "week_change": {
+                          "type": [
+                            "null",
+                            "number"
+                          ],
+                          "description": "esa media frente a la de la semana anterior"
+                        },
+                        "month_change": {
+                          "type": [
+                            "null",
+                            "number"
+                          ],
+                          "description": "y frente a la de hace cuatro"
+                        }
+                      },
+                      "description": "el último, que puede ser de otro día",
+                      "required": [
+                        "day",
+                        "kg"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "weight"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

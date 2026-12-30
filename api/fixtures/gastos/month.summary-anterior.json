@@ -1,0 +1,105 @@
+{
+  "month": "2026-10",
+  "expenses_cents": 104500,
+  "income_cents": 165000,
+  "balance_cents": 60500,
+  "previous": {
+    "month": "2026-09",
+    "expenses_cents": 106000,
+    "income_cents": 165000
+  },
+  "expenses_change_pct": -1.42,
+  "budget_cents": 60000,
+  "budget_spent_cents": 39500,
+  "budget_left_cents": 20500,
+  "categories": [
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000008",
+      "category": "Vivienda",
+      "movements": 1,
+      "spent_cents": 65000,
+      "prev_spent_cents": 65000
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000001",
+      "category": "Comida",
+      "movements": 1,
+      "spent_cents": 32000,
+      "prev_spent_cents": 34000,
+      "budget_cents": 35000,
+      "left_cents": 3000,
+      "used_pct": 91.43
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000002",
+      "category": "Ocio",
+      "movements": 1,
+      "spent_cents": 7500,
+      "prev_spent_cents": 7000,
+      "budget_cents": 12000,
+      "left_cents": 4500,
+      "used_pct": 62.5
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000004",
+      "category": "Transporte",
+      "movements": 0,
+      "spent_cents": 0,
+      "prev_spent_cents": 0,
+      "budget_cents": 9000,
+      "left_cents": 9000,
+      "used_pct": 0
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000003",
+      "category": "Mascotas",
+      "movements": 0,
+      "spent_cents": 0,
+      "prev_spent_cents": 0,
+      "budget_cents": 4000,
+      "left_cents": 4000,
+      "used_pct": 0
+    },
+    {
+      "category_id": "019b5a60-0000-7000-8000-000000000007",
+      "category": "Ingresos",
+      "movements": 1,
+      "spent_cents": 0,
+      "income_cents": 165000,
+      "prev_spent_cents": 0
+    }
+  ],
+  "months": [
+    {
+      "month": "2026-05",
+      "expenses_cents": 0,
+      "income_cents": 0
+    },
+    {
+      "month": "2026-06",
+      "expenses_cents": 110500,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-07",
+      "expenses_cents": 109000,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-08",
+      "expenses_cents": 107500,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-09",
+      "expenses_cents": 106000,
+      "income_cents": 165000
+    },
+    {
+      "month": "2026-10",
+      "expenses_cents": 104500,
+      "income_cents": 165000
+    }
+  ],
+  "subscriptions_month_cents": 16220
+}

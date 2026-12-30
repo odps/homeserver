@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
 	"homeserver/platform/hora"
+	"homeserver/platform/ops"
 	"homeserver/platform/seal"
 )
 
@@ -20,8 +22,34 @@ const errNotFound = app.Bad("no existe")
 
 // store guarda lo de cada persona cifrado (platform/seal).
 type store struct {
-	db  *pgxpool.Pool
+	db interface { // el pool o, dentro de una operación, su transacción
+		Begin(ctx context.Context) (pgx.Tx, error)
+		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	}
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si
+	// ya se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// in es el store dentro de una operación. Usar allí el pool sería esperarse a sí misma: la
+// app solo tiene dos conexiones.
+func (s store) in(c *ops.Call) store {
+	s.db, s.write = c.Tx, nil
+	return s
+}
+
+// change hace do en una transacción con el cerrojo de la persona. Pasa por aquí todo lo que
+// escribe en una tabla con disparadores: es el mismo cerrojo que toman ellos y el motor, y
+// cogerlo antes que ninguna fila evita que se esperen unos a otros. do puede ejecutarse dos
+// veces.
+func (s store) change(ctx context.Context, owner string, do func(tx pgx.Tx) error) error {
+	if s.write == nil {
+		return pgx.BeginFunc(ctx, s.db, do)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(tx) })
 }
 
 // Contextos de cifrado: lo de una columna no se descifra como otra.
@@ -49,6 +77,7 @@ type session struct {
 	ID        int64         `json:"id"`
 	Day       time.Time     `json:"-"`
 	Started   time.Time     `json:"inicio"`
+	Finished  *time.Time    `json:"-"` // nil: no se ha terminado en la app
 	Source    string        `json:"origen"`
 	Notes     []string      `json:"notas,omitempty"`
 	Exercises []exerciseLog `json:"ejercicios"`
@@ -66,7 +95,7 @@ func (s store) saveSession(ctx context.Context, owner string, start time.Time, s
 		return 0, err
 	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err = s.change(ctx, owner, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO sessions (owner, day, started_at, source, sealed) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			owner, dayOf(start).Format("2006-01-02"), start, source, sealed).Scan(&id); err != nil {
 			return err
@@ -95,7 +124,7 @@ func (s store) insertEntries(ctx context.Context, tx pgx.Tx, owner string, id in
 
 // addToSession añade ejercicios (y notas) a una sesión que ya existe.
 func (s store) addToSession(ctx context.Context, owner string, id int64, notes []string, exs []exerciseLog) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	return s.change(ctx, owner, func(tx pgx.Tx) error {
 		var sealed []byte
 		if err := tx.QueryRow(ctx, `SELECT sealed FROM sessions WHERE owner = $1 AND id = $2 FOR UPDATE`, owner, id).Scan(&sealed); err != nil {
 			return errNotFound
@@ -129,17 +158,24 @@ func (s store) sessionOn(ctx context.Context, owner string, day time.Time, sourc
 }
 
 func (s store) deleteSession(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM sessions WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, owner, `DELETE FROM sessions WHERE owner = $1 AND id = $2`, id)
+}
+
+// one cambia o borra una fila de la persona; si no está, errNotFound.
+func (s store) one(ctx context.Context, owner, sql string, id int64, args ...any) error {
+	return s.change(ctx, owner, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, sql, append([]any{owner, id}, args...)...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
 }
 
 // sessions devuelve las sesiones (con ejercicios) entre dos días, de la más
 // reciente a la más antigua; limit 0 = todas.
 func (s store) sessions(ctx context.Context, owner string, from, to time.Time, limit int) ([]session, error) {
-	q := `SELECT id, day, started_at, source, sealed FROM sessions WHERE owner = $1 AND day >= $2 AND day <= $3 ORDER BY started_at DESC`
+	q := `SELECT id, day, started_at, finished_at, source, sealed FROM sessions WHERE owner = $1 AND day >= $2 AND day <= $3 ORDER BY started_at DESC`
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
@@ -147,7 +183,7 @@ func (s store) sessions(ctx context.Context, owner string, from, to time.Time, l
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (session, error) {
 		var x session
 		var sealed []byte
-		if err := r.Scan(&x.ID, &x.Day, &x.Started, &x.Source, &sealed); err != nil {
+		if err := r.Scan(&x.ID, &x.Day, &x.Started, &x.Finished, &x.Source, &sealed); err != nil {
 			return x, err
 		}
 		var d sessionData
@@ -163,11 +199,11 @@ func (s store) sessions(ctx context.Context, owner string, from, to time.Time, l
 	for i, x := range list {
 		ids[i], byID[x.ID] = x.ID, i
 	}
-	rows, _ = s.db.Query(ctx, `SELECT session_id, sealed FROM entries WHERE owner = $1 AND session_id = ANY($2) ORDER BY session_id, position`, owner, ids)
-	var sid int64
+	rows, _ = s.db.Query(ctx, `SELECT session_id, id, sealed FROM entries WHERE owner = $1 AND session_id = ANY($2) ORDER BY session_id, position`, owner, ids)
+	var sid, eid int64
 	var sealed []byte
-	_, err = pgx.ForEachRow(rows, []any{&sid, &sealed}, func() error {
-		var e exerciseLog
+	_, err = pgx.ForEachRow(rows, []any{&sid, &eid, &sealed}, func() error {
+		e := exerciseLog{row: eid}
 		if err := s.box.OpenJSON(sealEntry, sealed, &e); err != nil {
 			return err
 		}
@@ -363,7 +399,10 @@ func (s store) addCustom(ctx context.Context, owner, name, kind string) (string,
 		return "", err
 	}
 	var id int64
-	if err := s.db.QueryRow(ctx, `INSERT INTO custom_exercises (owner, sealed) VALUES ($1, $2) RETURNING id`, owner, sealed).Scan(&id); err != nil {
+	err = s.change(ctx, owner, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO custom_exercises (owner, sealed) VALUES ($1, $2) RETURNING id`, owner, sealed).Scan(&id)
+	})
+	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("u%d", id), nil
@@ -422,12 +461,8 @@ func sortedKeys(m map[string]int) []string {
 // o el ejercicio si no están). Si la serie trae id y ya estaba, no la repite.
 func (s store) appendSet(ctx context.Context, owner string, at time.Time, key string, st setLog) (int64, error) {
 	var sid int64
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := s.change(ctx, owner, func(tx pgx.Tx) error {
 		day := dayOf(at).Format("2006-01-02")
-		// Una sola sesión por día y persona a la vez.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, owner+"|"+day); err != nil {
-			return err
-		}
 		err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE owner = $1 AND day = $2 ORDER BY id LIMIT 1`, owner, day).Scan(&sid)
 		if errors.Is(err, pgx.ErrNoRows) {
 			sealed, err := s.box.SealJSON(sealSession, sessionData{})
@@ -480,4 +515,99 @@ func (s store) insertEntriesAt(ctx context.Context, tx pgx.Tx, owner string, sid
 		return err
 	}
 	return s.insertEntries(ctx, tx, owner, sid, n, exs)
+}
+
+// ---- Corregir y quitar una serie ----
+
+// nameSets da un id a las series que se apuntaron sin él (con el asistente, al importar),
+// hecho de su fila y su sitio. Vale siempre lo mismo: las series solo se añaden al final, y
+// editSet, que puede quitar una, guarda los ids de las demás.
+func (e *exerciseLog) nameSets() {
+	for i := range e.Sets {
+		if e.Sets[i].ID == "" {
+			e.Sets[i].ID = fmt.Sprintf("%012x%04x", e.row, i)
+		}
+	}
+}
+
+// editDays es hasta cuándo se busca una serie por su id: lo que tarda como mucho en llegar
+// (maxLate) y otro tanto para corregirla.
+const editDays = 2 * maxLate
+
+// editSet busca la serie con ese id y la cambia por st, o la quita si es nil. found dice si
+// estaba. Mira todos los ejercicios: el suyo puede haber cambiado de clave (moveExercise).
+func (s store) editSet(ctx context.Context, owner, id string, st *setLog, now time.Time) (day time.Time, found bool, err error) {
+	err = s.change(ctx, owner, func(tx pgx.Tx) error {
+		type row struct {
+			sid int64
+			day time.Time
+			e   exerciseLog
+		}
+		rows, _ := tx.Query(ctx, `SELECT e.id, e.session_id, s.day, e.sealed FROM entries e JOIN sessions s ON s.id = e.session_id
+			WHERE e.owner = $1 AND s.owner = $1 AND s.day >= $2 ORDER BY s.day DESC, e.id DESC`, owner, dayOf(now).AddDate(0, 0, -editDays).Format("2006-01-02"))
+		list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x row, err error) {
+			var sealed []byte
+			if err := r.Scan(&x.e.row, &x.sid, &x.day, &sealed); err != nil {
+				return x, err
+			}
+			err = s.box.OpenJSON(sealEntry, sealed, &x.e)
+			x.e.nameSets()
+			return x, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, x := range list {
+			i := slices.IndexFunc(x.e.Sets, func(o setLog) bool { return o.ID == id })
+			if i < 0 {
+				continue
+			}
+			day, found = x.day, true
+			if st != nil {
+				x.e.Sets[i] = *st
+			} else if x.e.Sets = slices.Delete(x.e.Sets, i, i+1); len(x.e.Sets) == 0 && x.e.Note == "" {
+				return s.dropEntry(ctx, tx, owner, x.e.row, x.sid)
+			}
+			sealed, err := s.box.SealJSON(sealEntry, x.e)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE entries SET sealed = $3 WHERE owner = $1 AND id = $2`, owner, x.e.row, sealed)
+			return err
+		}
+		return nil
+	})
+	return day, found, err
+}
+
+// dropEntry quita un ejercicio que se ha quedado sin nada y, si era el último de una sesión
+// sin notas, también la sesión: se creó al apuntar aquella serie.
+func (s store) dropEntry(ctx context.Context, tx pgx.Tx, owner string, id, sid int64) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM entries WHERE owner = $1 AND id = $2`, owner, id); err != nil {
+		return err
+	}
+	var sealed []byte
+	err := tx.QueryRow(ctx, `SELECT sealed FROM sessions WHERE owner = $1 AND id = $2
+		AND NOT EXISTS (SELECT FROM entries WHERE session_id = $2)`, owner, sid).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var d sessionData
+	if err := s.box.OpenJSON(sealSession, sealed, &d); err != nil || len(d.Notes) > 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE owner = $1 AND id = $2`, owner, sid)
+	return err
+}
+
+// finishDay pone la hora de fin de lo de ese día, nunca antes de su principio.
+func (s store) finishDay(ctx context.Context, owner string, day, at time.Time) error {
+	return s.change(ctx, owner, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE sessions SET finished_at = greatest($3, started_at) WHERE owner = $1 AND day = $2`,
+			owner, day.Format("2006-01-02"), at)
+		return err
+	})
 }

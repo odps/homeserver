@@ -24,9 +24,9 @@ func Spec() app.App {
 
 func setup(env *app.Env) error {
 	svc := newService(env, newFetcher(), time.Now)
-	env.Go("reintentos y aviso semanal", svc.tasks.Run)
 	reg := newOps(env, svc)
 	reg.Mount()
+	env.Go("reintentos y aviso semanal", svc.tasks.Run)
 	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: reg.Purge}).Run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)

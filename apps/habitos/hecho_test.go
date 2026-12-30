@@ -60,7 +60,7 @@ func TestHechoDesdeElAviso(t *testing.T) {
 	if n, err := e.svc.remind(ctx); err != nil || n != 3 {
 		t.Fatalf("%d %v", n, err)
 	}
-	apptest.NoPlain(t, e.svc.store.db, "notices", "Meditar", "Beber agua")
+	apptest.NoPlain(t, e.env.DB, "notices", "Meditar", "Beber agua")
 	_, _, body := e.do("POST", "/api/avisos", "ana", nil)
 	var list []notice
 	json.Unmarshal([]byte(body), &list)

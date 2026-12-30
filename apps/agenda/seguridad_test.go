@@ -21,6 +21,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"homeserver/platform/apptest"
 	"homeserver/platform/netguard"
@@ -287,7 +288,7 @@ func TestToolErrorsWithoutInternals(t *testing.T) {
 	if got := apptest.Call(t, apptest.Session(t, env.MCP, ""), "tareas_ver", nil, nil); !strings.Contains(got, "no está asociado a ninguna persona") {
 		t.Errorf("sin persona: %q", got)
 	}
-	apptest.BrokenDatabase(t, svc.store.db, apptest.Serve(t, env)+"/", env.MCP, logs)
+	apptest.BrokenDatabase(t, svc.store.db.(*pgxpool.Pool), apptest.Serve(t, env)+"/", env.MCP, logs)
 }
 
 // La clave del correo se crea una vez; una dañada no se sustituye por otra nueva.

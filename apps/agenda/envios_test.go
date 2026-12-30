@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"homeserver/platform/apptest"
@@ -244,7 +245,7 @@ func TestShipmentsStoredSealedAndJoined(t *testing.T) {
 		t.Fatalf("correo contado dos veces: %+v", l[0])
 	}
 
-	apptest.NoPlain(t, svc.store.db, "shipments", "Zalando", "Amazon", "SEUR", "Correos", "InPost", "Shein", "PQ4C9H0712345670128001K",
+	apptest.NoPlain(t, svc.store.db.(*pgxpool.Pool), "shipments", "Zalando", "Amazon", "SEUR", "Correos", "InPost", "Shein", "PQ4C9H0712345670128001K",
 		"08765432109", "405-1234567", "520113014230722029585646", "correos.es", "progress-tracker", "Auriculares")
 
 	// Cada uno ve los suyos: el mismo número en otra cuenta es otro envío.

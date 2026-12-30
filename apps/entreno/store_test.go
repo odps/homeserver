@@ -6,10 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"homeserver/platform/apptest"
 )
 
 func newTestService(t *testing.T) *service { return newWebEnv(t).svc }
+
+func poolOf(svc *service) *pgxpool.Pool { return svc.store.db.(*pgxpool.Pool) }
 
 func TestRecordHistoryAndPrivacy(t *testing.T) {
 	svc := newTestService(t)
@@ -53,10 +57,10 @@ func TestRecordHistoryAndPrivacy(t *testing.T) {
 		t.Fatalf("estadísticas: %+v", stats)
 	}
 	// Nada en claro, y nadie ve lo de otro.
-	apptest.NoPlain(t, svc.store.db, "sessions", "Molestia", "hombro")
-	apptest.NoPlain(t, svc.store.db, "entries", "Lat machine", "lat_pulldown", "Face", "Pressa", "kg")
-	apptest.NoPlain(t, svc.store.db, "aliases", "Maquin", "leg_press")
-	apptest.NoPlain(t, svc.store.db, "custom_exercises", "Maquin")
+	apptest.NoPlain(t, poolOf(svc), "sessions", "Molestia", "hombro")
+	apptest.NoPlain(t, poolOf(svc), "entries", "Lat machine", "lat_pulldown", "Face", "Pressa", "kg")
+	apptest.NoPlain(t, poolOf(svc), "aliases", "Maquin", "leg_press")
+	apptest.NoPlain(t, poolOf(svc), "custom_exercises", "Maquin")
 	if _, err := svc.store.session(ctx, "luis", res.SessionID); err == nil {
 		t.Fatal("otro ve la sesión")
 	}

@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "Pon cuántas has hecho.",
+    "field": "set",
+    "request_id": "prueba-entreno"
+  }
+}

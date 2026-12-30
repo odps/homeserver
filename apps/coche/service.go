@@ -44,6 +44,13 @@ func newService(st store, fuel *fuelSource, log *slog.Logger, now func() time.Ti
 	return s
 }
 
+// with es el servicio sobre otro store: el de una transacción.
+func (s *service) with(st store) *service {
+	c := *s
+	c.store = st
+	return &c
+}
+
 func (s *service) clock() time.Time { return s.now() }
 
 func (s *service) today() time.Time { return fmtes.Day(s.clock()) }
@@ -309,38 +316,47 @@ func unitWord1(unit string) string {
 	return "litro"
 }
 
-func (s *service) addRefuel(ctx context.Context, owner string, in refuelInput) (refuel, error) {
-	st, err := s.load(ctx, owner, in.VehicleID)
+// addRefuel mira si los km cuadran y lo guarda con el mismo cerrojo: el móvil y la web pueden
+// apuntar a la vez, y dos que no cuadran entre sí no pasan los dos.
+func (s *service) addRefuel(ctx context.Context, owner string, in refuelInput) (r refuel, err error) {
+	err = s.store.change(ctx, owner, func(db store) error {
+		s := s.with(db)
+		st, err := s.load(ctx, owner, in.VehicleID)
+		if err != nil {
+			return err
+		}
+		if r, err = s.buildRefuel(st, in, 0); err != nil {
+			return err
+		}
+		r.ID, err = db.addRefuel(ctx, owner, r)
+		return err
+	})
 	if err != nil {
-		return refuel{}, err
-	}
-	r, err := s.buildRefuel(st, in, 0)
-	if err != nil {
-		return r, err
-	}
-	if r.ID, err = s.store.addRefuel(ctx, owner, r); err != nil {
 		return r, err
 	}
 	s.afterChange(ctx, owner)
 	return r, nil
 }
 
-func (s *service) updateRefuel(ctx context.Context, owner string, id int64, in refuelInput) (refuel, error) {
-	old, err := s.store.refuel(ctx, owner, id)
+func (s *service) updateRefuel(ctx context.Context, owner string, id int64, in refuelInput) (r refuel, err error) {
+	err = s.store.change(ctx, owner, func(db store) error { // como al apuntarlo
+		s := s.with(db)
+		old, err := db.refuel(ctx, owner, id)
+		if err != nil {
+			return err
+		}
+		st, err := s.load(ctx, owner, old.VehicleID)
+		if err != nil {
+			return err
+		}
+		in.VehicleID, in.Origin = old.VehicleID, old.Origin
+		if r, err = s.buildRefuel(st, in, id); err != nil {
+			return err
+		}
+		r.ID = id
+		return db.updateRefuel(ctx, owner, r)
+	})
 	if err != nil {
-		return old, err
-	}
-	st, err := s.load(ctx, owner, old.VehicleID)
-	if err != nil {
-		return old, err
-	}
-	in.VehicleID, in.Origin = old.VehicleID, old.Origin
-	r, err := s.buildRefuel(st, in, id)
-	if err != nil {
-		return r, err
-	}
-	r.ID = id
-	if err := s.store.updateRefuel(ctx, owner, r); err != nil {
 		return r, err
 	}
 	s.afterChange(ctx, owner)
@@ -540,6 +556,19 @@ func (s *service) taskDone(ctx context.Context, owner string, id int64, in doneI
 	if err != nil {
 		return t, expense{}, err
 	}
+	t, e, err := s.buildDone(st, t, in)
+	if err != nil {
+		return t, e, err
+	}
+	if e.ID, err = s.store.taskDone(ctx, owner, t, e); err != nil {
+		return t, e, err
+	}
+	s.afterChange(ctx, owner)
+	return t, e, nil
+}
+
+// buildDone da la tarea contada desde ese día y su gasto, sin guardar nada.
+func (s *service) buildDone(st *vstats, t task, in doneInput) (task, expense, error) {
 	if in.Day.IsZero() {
 		in.Day = s.today()
 	}
@@ -571,13 +600,8 @@ func (s *service) taskDone(ctx context.Context, owner string, id int64, in doneI
 	if n := textx.Clip(in.Note, 240); n != "" {
 		note += ": " + n
 	}
-	e := expense{VehicleID: t.VehicleID, TaskID: t.ID, Day: in.Day, expenseData: expenseData{Kind: "mantenimiento", Amount: r2(in.Cost), Km: in.Km,
-		Note: note, Origin: in.Origin}}
-	if e.ID, err = s.store.taskDone(ctx, owner, t, e); err != nil {
-		return t, e, err
-	}
-	s.afterChange(ctx, owner)
-	return t, e, nil
+	return t, expense{VehicleID: t.VehicleID, TaskID: t.ID, Day: in.Day, expenseData: expenseData{Kind: "mantenimiento", Amount: r2(in.Cost), Km: in.Km,
+		Note: note, Origin: in.Origin}}, nil
 }
 
 // ---- Avisos ----
@@ -606,8 +630,20 @@ func dueNotice(vname string, t taskState, lastKm int, today time.Time) string {
 }
 
 // checkDue avisa (una vez por vencimiento) de las tareas de una persona que
-// tocan.
-func (s *service) checkDue(ctx context.Context, owner string) (int, error) {
+// tocan. Lee y escribe con su cerrojo: si no, al apuntar que ya ha avisado podría
+// deshacer lo que se acaba de dar por hecho.
+func (s *service) checkDue(ctx context.Context, owner string) (n int, err error) {
+	err = s.store.change(ctx, owner, func(st store) error {
+		n, err = s.with(st).notifyDue(ctx, owner)
+		return err
+	})
+	if err != nil {
+		return 0, err // no ha quedado ninguno
+	}
+	return n, nil
+}
+
+func (s *service) notifyDue(ctx context.Context, owner string) (int, error) {
 	all, err := s.loadAll(ctx, owner)
 	if err != nil {
 		return 0, err

@@ -1,0 +1,16 @@
+{
+  "item": {
+    "id": "019b5a60-1111-7000-8000-000000000001",
+    "rev": 3,
+    "title": "medio-b.example",
+    "site": "medio-b.example",
+    "url": "https://medio-b.example/lluvias",
+    "state": "queued",
+    "saved_at": "2026-11-07T07:30:00Z",
+    "read": false,
+    "archived": false,
+    "lang": "es",
+    "truncated": false,
+    "blocks": []
+  }
+}

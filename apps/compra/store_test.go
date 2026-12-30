@@ -30,6 +30,7 @@ func newTestApp(t *testing.T) *testApp {
 	env, logs := apptest.NewEnv(t, Spec())
 	c := apptest.NewClock(day(2026, 11, 3))
 	svc := newService(env, c.Now)
+	svc.reg.Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)
@@ -59,7 +60,8 @@ func names(list []item) string {
 }
 
 func TestAddMergeAndPrivacy(t *testing.T) {
-	svc, _ := newTestService(t)
+	e := newTestApp(t)
+	svc, db := e.svc, e.env.DB
 	ctx := context.Background()
 	res, err := svc.addText(ctx, "ana", "Yogur griego, 2 kg de patatas, lejía y pan (de pueblo)", sourceWeb)
 	if err != nil || len(res) != 4 {
@@ -145,10 +147,10 @@ func TestAddMergeAndPrivacy(t *testing.T) {
 		t.Fatalf("terminar: %d %v", n, err)
 	}
 	words := []string{"yogur", "griego", "patata", "lejía", "lejia", "pueblo", "siempre", "botella", "higiene", "limpieza", "lacteos", "mascotas", "Talia"}
-	apptest.NoPlain(t, svc.store.db, "items", words...)
-	apptest.NoPlain(t, svc.store.db, "history", words...)
-	apptest.NoPlain(t, svc.store.db, "section_prefs", words...)
-	apptest.NoPlain(t, svc.store.db, "settings", words...)
+	apptest.NoPlain(t, db, "items", words...)
+	apptest.NoPlain(t, db, "history", words...)
+	apptest.NoPlain(t, db, "section_prefs", words...)
+	apptest.NoPlain(t, db, "settings", words...)
 
 	// Nadie ve ni toca lo de otro.
 	if l, _ := svc.store.items(ctx, "luis"); len(l) != 0 {
@@ -282,9 +284,7 @@ func TestHistoryAndSuggestions(t *testing.T) {
 	// Conservación: a los 18 meses sin comprarlo, fuera; las secciones
 	// elegidas para lo que ya no está, también.
 	svc.store.update(ctx, "ana", list[0].ID, "leche", "", "", "despensa", svc.now())
-	tx, _ := svc.store.db.Begin(ctx)
-	svc.store.setPrefTx(ctx, tx, "ana", "tinte", "higiene", svc.now())
-	tx.Commit(ctx)
+	svc.store.setPref(ctx, "ana", "tinte", "higiene", svc.now())
 	if hn, pn, err := svc.store.purge(ctx, svc.now()); err != nil || hn != 0 || pn != 0 {
 		t.Fatalf("aún nada que borrar: %d %d %v", hn, pn, err)
 	}

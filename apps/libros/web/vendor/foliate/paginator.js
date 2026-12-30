@@ -814,10 +814,14 @@ export class Paginator extends HTMLElement {
 
         this.#scrollToPage(page, 'snap').then(() => {
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir) return this.#goTo({
+            // [xperia] Con el capítulo de al lado ya cargando, pedirlo otra vez quita el
+            // iframe a medio cargar, y quien lo esperaba no soltaría nunca #locked.
+            if (!dir || this.#locked) return
+            this.#locked = true
+            return this.#goTo({
                 index: this.#adjacentIndex(dir),
                 anchor: dir < 0 ? () => 1 : () => 0,
-            })
+            }).finally(() => this.#locked = false)
         })
     }
     #onTouchStart(e) {
@@ -851,8 +855,10 @@ export class Paginator extends HTMLElement {
         this.scrollBy(dx, dy)
     }
     #onTouchEnd() {
+        // [xperia] Un toque sin arrastrar no tiene nada que recolocar, y a la vez puede estar pasando página.
+        const moved = this.#touchScrolled
         this.#touchScrolled = false
-        if (this.scrolled) return
+        if (this.scrolled || !moved) return
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at

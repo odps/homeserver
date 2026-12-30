@@ -107,8 +107,11 @@ var uploads = map[string][]uploadRoute{
 		{"POST", "/importar", 6}, // un fichero de 5 MB
 		{"POST", "/fotos", 20},   // fotos de 15 MB
 	},
-	"papeles": {{"POST", "/doc/*/archivo", 0}}, // ficheros de 15 MB
-	"agenda":  {{"PUT", "/dav/", 4}},           // un contacto con foto, hasta 2 MB
+	"papeles": { // ficheros de 15 MB: varios desde la web, y de uno en uno desde el móvil
+		{"POST", "/doc/*/archivo", 0},
+		{"POST", "/api/v1/file.add", 17},
+	},
+	"agenda": {{"PUT", "/dav/", 4}}, // un contacto con foto, hasta 2 MB
 	"asistente": { // un audio de 15 MB; el plazo largo es también para transcribirlo
 		{"POST", "/chat/adjuntos", 17},
 		{"POST", "/adjuntos", 17},

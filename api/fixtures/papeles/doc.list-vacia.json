@@ -1,0 +1,135 @@
+{
+  "docs": [],
+  "types": [
+    {
+      "key": "dni",
+      "label": "DNI",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "pasaporte",
+      "label": "Pasaporte",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "carne",
+      "label": "Carné de conducir",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "nie",
+      "label": "NIE/TIE",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "sanitaria",
+      "label": "Tarjeta sanitaria",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "certificado",
+      "label": "Certificado digital",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "itv",
+      "label": "ITV",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_coche",
+      "label": "Seguro del coche",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_hogar",
+      "label": "Seguro del hogar",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_salud",
+      "label": "Seguro de salud",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "seguro_vida",
+      "label": "Seguro de vida",
+      "alerts": [
+        30,
+        7
+      ]
+    },
+    {
+      "key": "garantia",
+      "label": "Garantía",
+      "alerts": [
+        30
+      ]
+    },
+    {
+      "key": "contrato",
+      "label": "Contrato",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    },
+    {
+      "key": "factura",
+      "label": "Factura",
+      "alerts": []
+    },
+    {
+      "key": "titulo",
+      "label": "Título o certificado académico",
+      "alerts": []
+    },
+    {
+      "key": "otro",
+      "label": "Otro",
+      "alerts": [
+        60,
+        30,
+        7
+      ]
+    }
+  ],
+  "soon_days": 90
+}

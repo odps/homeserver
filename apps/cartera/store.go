@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
@@ -30,8 +31,59 @@ const (
 // (allAssets), que recorre los activos de todos para pedir cada precio una
 // sola vez.
 type store struct {
-	db  *pgxpool.Pool
+	db  conn
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si ya
+	// se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// conn es el pool o, dentro de change o de una operación (platform/ops), su transacción.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+// in es el store dentro de una transacción. Usar allí el pool sería esperarse a sí misma: la
+// app solo tiene dos conexiones.
+func (s store) in(tx pgx.Tx) store { return store{db: tx, box: s.box} }
+
+// change hace do con el cerrojo de la persona. Lo que escribe en assets o en alerts pasa por
+// aquí: es el cerrojo que toman el motor y los disparadores de esas tablas, y cogerlo antes
+// que ninguna fila evita que se esperen unos a otros. do puede ejecutarse dos veces.
+func (s store) change(ctx context.Context, owner string, do func(s store) error) error {
+	if s.write == nil {
+		return do(s)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(s.in(tx)) })
+}
+
+// one cambia una fila de la persona; si no está, app.ErrNotFound. owner es $1 e id, $2.
+func (s store) one(ctx context.Context, sql, owner string, id int64, args ...any) error {
+	return s.change(ctx, owner, func(s store) error {
+		tag, err := s.db.Exec(ctx, sql, append([]any{owner, id}, args...)...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return app.ErrNotFound
+		}
+		return err
+	})
+}
+
+// idOf pasa del uid, que es el id de las operaciones, al número con el que se unen las
+// tablas, y de paso dice si la fila es de la persona. table es siempre una constante.
+func (s store) idOf(ctx context.Context, table, owner, uid string) (id int64, err error) {
+	var u pgtype.UUID
+	if u.Scan(uid) != nil {
+		return 0, app.ErrNotFound // no es de ninguna fila, y a la base le parecería un error
+	}
+	err = s.db.QueryRow(ctx, `SELECT id FROM `+table+` WHERE owner = $1 AND uid = $2`, owner, u).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, app.ErrNotFound
+	}
+	return id, err
 }
 
 // Contextos de cifrado: lo de una tabla no se descifra como otra.
@@ -84,7 +136,8 @@ type assetData struct {
 }
 
 type asset struct {
-	ID      int64
+	ID      int64  // el de la web y las tools
+	UID     string // el de las operaciones, que vale fuera de esta base
 	Owner   string
 	Watch   bool
 	Created time.Time
@@ -101,13 +154,13 @@ func (a assetData) key() string {
 
 func (s store) assetToken(a assetData) int64 { return s.box.Token("activo", a.key()) }
 
-const assetCols = `id, owner, watch, created_at, sealed`
+const assetCols = `id, uid::text, owner, watch, created_at, sealed`
 
 func (s store) scanAssets(rows pgx.Rows) ([]asset, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (asset, error) {
 		var a asset
 		var sealed []byte
-		if err := r.Scan(&a.ID, &a.Owner, &a.Watch, &a.Created, &sealed); err != nil {
+		if err := r.Scan(&a.ID, &a.UID, &a.Owner, &a.Watch, &a.Created, &sealed); err != nil {
 			return a, err
 		}
 		return a, s.box.OpenJSON(sealAsset, sealed, &a.assetData)
@@ -146,11 +199,9 @@ func (s store) addAsset(ctx context.Context, owner string, d assetData, watch bo
 	tok := s.assetToken(d)
 	var out asset
 	existed := false
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "cartera|"+owner); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(ctx, `SELECT `+assetCols+` FROM assets WHERE owner = $1 AND key_token = $2`, owner, tok)
+	err := s.change(ctx, owner, func(s store) error {
+		out, existed = asset{}, false
+		rows, _ := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets WHERE owner = $1 AND key_token = $2`, owner, tok)
 		list, err := s.scanAssets(rows)
 		if err != nil {
 			return err
@@ -159,12 +210,12 @@ func (s store) addAsset(ctx context.Context, owner string, d assetData, watch bo
 			out, existed = list[0], true
 			if watch && !out.Watch {
 				out.Watch = true
-				_, err = tx.Exec(ctx, `UPDATE assets SET watch = true WHERE owner = $1 AND id = $2`, owner, out.ID)
+				_, err = s.db.Exec(ctx, `UPDATE assets SET watch = true WHERE owner = $1 AND id = $2`, owner, out.ID)
 			}
 			return err
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM assets WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM assets WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxAssets {
@@ -175,8 +226,8 @@ func (s store) addAsset(ctx context.Context, owner string, d assetData, watch bo
 			return err
 		}
 		out = asset{Owner: owner, Watch: watch, assetData: d}
-		return tx.QueryRow(ctx, `INSERT INTO assets (owner, key_token, watch, sealed) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-			owner, tok, watch, sealed).Scan(&out.ID, &out.Created)
+		return s.db.QueryRow(ctx, `INSERT INTO assets (owner, key_token, watch, sealed) VALUES ($1, $2, $3, $4) RETURNING id, uid::text, created_at`,
+			owner, tok, watch, sealed).Scan(&out.ID, &out.UID, &out.Created)
 	})
 	return out, existed, err
 }
@@ -188,28 +239,16 @@ func (s store) updateAsset(ctx context.Context, owner string, a asset) error {
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE assets SET sealed = $3, watch = $4 WHERE owner = $1 AND id = $2`, owner, a.ID, sealed, a.Watch)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE assets SET sealed = $3, watch = $4 WHERE owner = $1 AND id = $2`, owner, a.ID, sealed, a.Watch)
 }
 
 func (s store) setWatch(ctx context.Context, owner string, id int64, watch bool) error {
-	tag, err := s.db.Exec(ctx, `UPDATE assets SET watch = $3 WHERE owner = $1 AND id = $2`, owner, id, watch)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `UPDATE assets SET watch = $3 WHERE owner = $1 AND id = $2`, owner, id, watch)
 }
 
 // deleteAsset borra el activo con sus operaciones, precios y alertas.
 func (s store) deleteAsset(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM assets WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM assets WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Operaciones ----
@@ -567,7 +606,9 @@ type alertData struct {
 
 type alert struct {
 	ID      int64
-	AssetID int64 // 0: la cartera entera
+	UID     string // el de las operaciones
+	Rev     int64  // cambia con cada cambio; lo pone la base
+	AssetID int64  // 0: la cartera entera
 	Active  bool
 	Crossed bool
 	Created time.Time
@@ -581,7 +622,7 @@ func (s store) scanAlerts(rows pgx.Rows) ([]alert, error) {
 		var aid *int64
 		var fired *time.Time
 		var sealed []byte
-		if err := r.Scan(&a.ID, &aid, &a.Active, &a.Crossed, &a.Created, &fired, &sealed); err != nil {
+		if err := r.Scan(&a.ID, &a.UID, &a.Rev, &aid, &a.Active, &a.Crossed, &a.Created, &fired, &sealed); err != nil {
 			return a, err
 		}
 		if aid != nil {
@@ -594,7 +635,7 @@ func (s store) scanAlerts(rows pgx.Rows) ([]alert, error) {
 	})
 }
 
-const alertCols = `id, asset_id, active, crossed, created_at, fired_at, sealed`
+const alertCols = `id, uid::text, rev, asset_id, active, crossed, created_at, fired_at, sealed`
 
 func (s store) alerts(ctx context.Context, owner string) ([]alert, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+alertCols+` FROM alerts WHERE owner = $1 ORDER BY id`, owner)
@@ -607,10 +648,10 @@ func (s store) addAlert(ctx context.Context, owner string, a alert) (int64, erro
 		return 0, err
 	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err = s.change(ctx, owner, func(s store) error {
 		if a.AssetID != 0 {
 			var ok bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assets WHERE owner = $1 AND id = $2)`, owner, a.AssetID).Scan(&ok); err != nil {
+			if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assets WHERE owner = $1 AND id = $2)`, owner, a.AssetID).Scan(&ok); err != nil {
 				return err
 			}
 			if !ok {
@@ -618,13 +659,13 @@ func (s store) addAlert(ctx context.Context, owner string, a alert) (int64, erro
 			}
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM alerts WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxAlerts {
 			return errFull
 		}
-		return tx.QueryRow(ctx, `INSERT INTO alerts (owner, asset_id, sealed) VALUES ($1, $2, $3) RETURNING id`,
+		return s.db.QueryRow(ctx, `INSERT INTO alerts (owner, asset_id, sealed) VALUES ($1, $2, $3) RETURNING id`,
 			owner, nullID(a.AssetID), sealed).Scan(&id)
 	})
 	return id, err
@@ -632,12 +673,8 @@ func (s store) addAlert(ctx context.Context, owner string, a alert) (int64, erro
 
 // setAlertActive enciende o apaga una alerta. Al encenderla se rearma.
 func (s store) setAlertActive(ctx context.Context, owner string, id int64, on bool) error {
-	tag, err := s.db.Exec(ctx, `UPDATE alerts SET active = $3, crossed = CASE WHEN $3 THEN false ELSE crossed END
+	return s.one(ctx, `UPDATE alerts SET active = $3, crossed = CASE WHEN $3 THEN false ELSE crossed END
 		WHERE owner = $1 AND id = $2`, owner, id, on)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
 }
 
 // saveAlertState guarda lo que cambia al evaluar una alerta.
@@ -650,17 +687,16 @@ func (s store) saveAlertState(ctx context.Context, owner string, a alert) error 
 	if !a.Fired.IsZero() {
 		fired = &a.Fired
 	}
-	_, err = s.db.Exec(ctx, `UPDATE alerts SET active = $3, crossed = $4, fired_at = $5, sealed = $6 WHERE owner = $1 AND id = $2`,
+	err = s.one(ctx, `UPDATE alerts SET active = $3, crossed = $4, fired_at = $5, sealed = $6 WHERE owner = $1 AND id = $2`,
 		owner, a.ID, a.Active, a.Crossed, fired, sealed)
+	if errors.Is(err, app.ErrNotFound) {
+		return nil // la han quitado mientras se miraba
+	}
 	return err
 }
 
 func (s store) deleteAlert(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM alerts WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return app.ErrNotFound
-	}
-	return err
+	return s.one(ctx, `DELETE FROM alerts WHERE owner = $1 AND id = $2`, owner, id)
 }
 
 // ---- Avisos para Telegram ----

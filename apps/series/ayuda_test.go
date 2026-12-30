@@ -164,6 +164,8 @@ func newTestApp(t *testing.T) *testApp {
 	env, logs := apptest.NewEnv(t, Spec())
 	c, f := apptest.NewClock(testNow()), newFakeTV(t)
 	svc := newService(env, newTestTV(f, c), c.Now)
+	svc.reg.Mount()
+	addPosters(env.Mux, svc)
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,61 @@
+{
+  "weeks": [
+    {
+      "start": "2026-08-17",
+      "sessions": 0
+    },
+    {
+      "start": "2026-08-24",
+      "sessions": 0
+    },
+    {
+      "start": "2026-08-31",
+      "sessions": 0
+    },
+    {
+      "start": "2026-09-07",
+      "sessions": 0
+    },
+    {
+      "start": "2026-09-14",
+      "sessions": 0
+    },
+    {
+      "start": "2026-09-21",
+      "sessions": 1
+    },
+    {
+      "start": "2026-09-28",
+      "sessions": 0
+    },
+    {
+      "start": "2026-10-05",
+      "sessions": 0
+    },
+    {
+      "start": "2026-10-12",
+      "sessions": 1
+    },
+    {
+      "start": "2026-10-19",
+      "sessions": 1
+    },
+    {
+      "start": "2026-10-26",
+      "sessions": 2
+    },
+    {
+      "start": "2026-11-02",
+      "sessions": 1
+    }
+  ],
+  "records": [
+    {
+      "exercise": "bench_press",
+      "name": "Press de banca con barra",
+      "day": "2026-10-27",
+      "kg": 80,
+      "prev_kg": 72.8
+    }
+  ]
+}

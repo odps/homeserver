@@ -135,17 +135,18 @@ func TestPrepare(t *testing.T) {
 }
 
 func TestFilesStoreAndOwner(t *testing.T) {
-	svc := newTestService(t)
+	e := newTestApp(t)
+	svc := e.svc
 	ctx := context.Background()
 	id, err := svc.store.saveDoc(ctx, "ana", sampleDNI())
 	if err != nil {
 		t.Fatal(err)
 	}
-	pdfID, err := svc.addFile(ctx, "ana", id, "escaneo-pasaporte.pdf", []byte(testPDF))
+	pdfID, err := svc.addFile(ctx, "ana", id, "", "escaneo-pasaporte.pdf", []byte(testPDF))
 	if err != nil {
 		t.Fatal(err)
 	}
-	jpgID, err := svc.addFile(ctx, "ana", id, "dni-delante.jpg", testJPEG(t, 60, 30))
+	jpgID, err := svc.addFile(ctx, "ana", id, "", "dni-delante.jpg", testJPEG(t, 60, 30))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,13 +178,13 @@ func TestFilesStoreAndOwner(t *testing.T) {
 	if _, _, err := svc.fileContent(ctx, "ana", pdfID, true); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("un PDF con miniatura")
 	}
-	apptest.NoPlain(t, svc.store.db, "files", "escaneo-pasaporte", "dni-delante", "application/pdf", "image/jpeg")
+	apptest.NoPlain(t, e.env.DB, "files", "escaneo-pasaporte", "dni-delante", "application/pdf", "image/jpeg")
 
 	// Cada uno lo suyo.
 	if _, _, err := svc.fileContent(ctx, "luis", pdfID, false); !errors.Is(err, app.ErrNotFound) {
 		t.Fatal("luis lee un archivo de ana")
 	}
-	if _, err := svc.addFile(ctx, "luis", id, "mio.pdf", []byte(testPDF)); !errors.Is(err, app.ErrNotFound) {
+	if _, err := svc.addFile(ctx, "luis", id, "", "mio.pdf", []byte(testPDF)); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("luis sube a un documento de ana: %v", err)
 	}
 	if _, err := svc.deleteFile(ctx, "luis", pdfID); !errors.Is(err, app.ErrNotFound) {
@@ -195,11 +196,11 @@ func TestFilesStoreAndOwner(t *testing.T) {
 
 	// Como mucho 10 por documento.
 	for i := 2; i < maxDocFiles; i++ {
-		if _, err := svc.addFile(ctx, "ana", id, "p.pdf", []byte(testPDF)); err != nil {
+		if _, err := svc.addFile(ctx, "ana", id, "", "p.pdf", []byte(testPDF)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.addFile(ctx, "ana", id, "once.pdf", []byte(testPDF)); !errors.Is(err, errTooMany) {
+	if _, err := svc.addFile(ctx, "ana", id, "", "once.pdf", []byte(testPDF)); !errors.Is(err, errTooMany) {
 		t.Fatalf("el undécimo: %v", err)
 	}
 	if d, _ := svc.store.doc(ctx, "ana", id); d.Files != maxDocFiles {

@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000009",
+      "rev": 75,
+      "day": "2026-11-09",
+      "kind": "expense",
+      "amount_cents": 320,
+      "concept": "Café",
+      "category_id": "019b5a60-0000-7000-8000-000000000002",
+      "category": "Ocio",
+      "account": "Efectivo",
+      "origin": "assistant"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000010",
+      "rev": 74,
+      "day": "2026-11-09",
+      "kind": "expense",
+      "amount_cents": 2340,
+      "concept": "Gasolinera de ejemplo",
+      "category_id": "019b5a60-0000-7000-8000-000000000004",
+      "category": "Transporte",
+      "account": "Tarjeta",
+      "origin": "person"
+    }
+  ],
+  "next_cursor": "de-ejemplo",
+  "month": "2026-11",
+  "total": 10,
+  "expenses_cents": 56124,
+  "income_cents": 167500
+}

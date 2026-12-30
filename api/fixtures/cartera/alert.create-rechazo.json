@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "Pon un precio mayor que cero.",
+    "field": "price",
+    "request_id": "prueba-cartera"
+  }
+}

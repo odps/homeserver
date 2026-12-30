@@ -40,6 +40,8 @@ type service struct {
 // entry es una vez de un evento, o una tarea, lista para mostrar.
 type entry struct {
 	ID       int64      `json:"id"`
+	APIID    string     `json:"-"` // el de la API, con su rev
+	Rev      int64      `json:"-"`
 	Kind     string     `json:"tipo"` // evento o tarea
 	Title    string     `json:"titulo"`
 	Start    *time.Time `json:"inicio,omitempty"`
@@ -52,6 +54,7 @@ type entry struct {
 	Notes    string     `json:"notas,omitempty"`
 	Repeat   string     `json:"repeticion,omitempty"`
 	RRule    string     `json:"-"`
+	Series   bool       `json:"-"` // se repite, por una regla o por fechas sueltas
 	Alarms   []int      `json:"avisos_min,omitempty"`
 	Others   []string   `json:"otros_avisos,omitempty"` // a una hora fija, desde el final…: se ven, no se cambian aquí
 	Calendar string     `json:"calendario"`
@@ -101,7 +104,7 @@ func (s *service) entryFrom(o object, cal *ical.Calendar, occ *occurrence, home 
 	if occ != nil {
 		c = occ.Comp
 	}
-	e := entry{ID: o.ID, Kind: "evento", Title: text(c, ical.PropSummary), Location: text(c, ical.PropLocation),
+	e := entry{ID: o.ID, APIID: o.APIID, Rev: o.Rev, Series: repeats(m), Kind: "evento", Title: text(c, ical.PropSummary), Location: text(c, ical.PropLocation),
 		Notes: text(c, ical.PropDescription), Calendar: o.Calendar, Alarms: alarmMinutes(c), Others: otherAlarms(c), Routine: o.Calendar == routinesSlug}
 	if m.Name == ical.CompToDo {
 		e.Kind = "tarea"
@@ -319,10 +322,14 @@ func doneRef(id int64, cal *ical.Calendar) string {
 
 func singleTask(cal *ical.Calendar) bool {
 	m, err := master(cal)
-	return err == nil && m.Name == ical.CompToDo && m.Props.Get(ical.PropRecurrenceRule) == nil && m.Props.Get(ical.PropRecurrenceDates) == nil
+	return err == nil && m.Name == ical.CompToDo && !repeats(m)
 }
 
-var errAlreadyDone = errors.New("ya estaba hecha")
+func repeats(m *ical.Component) bool {
+	return m.Props.Get(ical.PropRecurrenceRule) != nil || m.Props.Get(ical.PropRecurrenceDates) != nil
+}
+
+var errAlreadyDone = errors.New("ya estaba así")
 
 // markDone marca hecha la tarea de una referencia; repetirlo no cambia nada. errNotFound es
 // que ya no está, que no es suya o que ahora se repite.
@@ -331,13 +338,17 @@ func (s *service) markDone(ctx context.Context, owner, ref string) error {
 	if err != nil || !strings.HasPrefix(ref, "t") {
 		return errNotFound
 	}
-	done := true
-	_, err = s.updateIf(ctx, owner, id, eventInput{Done: &done}, func(cal *ical.Calendar) error {
+	return s.setDone(ctx, owner, id, true, time.Time{})
+}
+
+// setDone deja una tarea hecha (en at; a cero, ahora) o por hacer. Si ya lo estaba, no toca nada.
+func (s *service) setDone(ctx context.Context, owner string, id int64, done bool, at time.Time) error {
+	_, err := s.updateIf(ctx, owner, id, eventInput{Done: &done, DoneAt: at}, func(cal *ical.Calendar) error {
 		if !singleTask(cal) {
 			return errNotFound
 		}
 		d, err := derive(cal)
-		if err == nil && d.Done {
+		if err == nil && d.Done == done {
 			err = errAlreadyDone
 		}
 		return err
@@ -645,20 +656,13 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 	section("📦 Envíos", ships)
 
 	var bdays []string
-	if rows, err := s.store.birthdays(ctx, owner, local.Format("01-02")); err == nil {
-		for _, r := range rows {
-			if c, err := decodeCard(r.Data); err == nil {
-				v := viewContact(r.ID, c)
-				line := "• " + v.Name
-				if y := v.Birthday; len(y) == 10 {
-					var year int
-					fmt.Sscanf(y[:4], "%d", &year)
-					if year > 1900 {
-						line += fmt.Sprintf(" (%d años)", local.Year()-year)
-					}
-				}
-				bdays = append(bdays, line)
+	if list, err := s.birthdays(ctx, owner, today, today.AddDate(0, 0, 1)); err == nil {
+		for _, b := range list {
+			line := "• " + b.Name
+			if b.Age != nil {
+				line += fmt.Sprintf(" (%d años)", *b.Age)
 			}
+			bdays = append(bdays, line)
 		}
 	}
 	section("🎂 Cumpleaños", bdays)
@@ -725,6 +729,45 @@ func (s *service) buildSummary(ctx context.Context, owner string, now time.Time,
 		}
 	}
 	return strings.TrimSpace(b.String()), nil
+}
+
+// birthday es el cumpleaños de un contacto.
+type birthday struct {
+	Day  string // AAAA-MM-DD
+	Name string
+	Age  *int // los que cumple; nil, si no se sabe de qué año es
+}
+
+// birthdays son los de los días de from a to (sin incluirlo), por orden.
+func (s *service) birthdays(ctx context.Context, owner string, from, to time.Time) ([]birthday, error) {
+	var days []string
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		days = append(days, d.Format("01-02"))
+	}
+	rows, err := s.store.birthdays(ctx, owner, days...)
+	if err != nil {
+		return nil, err
+	}
+	people := map[string][]contact{} // por su MM-DD
+	for _, r := range rows {
+		if c, err := decodeCard(r.Data); err == nil {
+			v := viewContact(r.ID, c)
+			people[birthdayKey(v.Birthday)] = append(people[birthdayKey(v.Birthday)], v)
+		}
+	}
+	var out []birthday
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		for _, v := range people[d.Format("01-02")] {
+			b := birthday{Day: d.Format(time.DateOnly), Name: v.Name}
+			if y := v.Birthday; len(y) == 10 {
+				if year, _ := strconv.Atoi(y[:4]); year > 1900 {
+					b.Age = new(d.Year() - year)
+				}
+			}
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 
 // bullets pone viñeta a las líneas que llegan de otras apps, como en el

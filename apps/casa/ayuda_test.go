@@ -162,7 +162,12 @@ func newTestApp(t *testing.T) *testApp {
 	f := newFakeREE(t)
 	r := newREE(f.URL, f.Listener.Addr().String())
 	r.now = c.Now
-	svc := newService(store{env.DB, env.Box}, r, env.Log, c.Now, func(_ string, fn func(context.Context)) { go fn(context.Background()) })
+	var pending sync.WaitGroup // lo que se pide sin esperar acaba antes de cerrar la base
+	t.Cleanup(pending.Wait)
+	svc := newService(store{env.DB, env.Box}, r, env.Log, c.Now, func(_ string, fn func(context.Context)) {
+		pending.Go(func() { fn(context.Background()) })
+	})
+	newOps(env, svc).Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)

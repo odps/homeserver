@@ -39,6 +39,7 @@ func newTestApp(t *testing.T) *testApp {
 	env, logs := apptest.NewEnv(t, Spec())
 	c := apptest.NewClock(testNow())
 	svc := newService(env, c.Now)
+	newOps(env, svc).Mount()
 	addTools(env, svc)
 	if _, err := newWeb(env, svc); err != nil {
 		t.Fatal(err)

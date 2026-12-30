@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "Los km no cuadran con el repostaje del 29 ago (43.320 km).",
+    "request_id": "prueba-coche"
+  }
+}

@@ -49,6 +49,35 @@ type conn interface {
 type store struct {
 	db  conn
 	box *seal.Box
+	// write abre una transacción con el cerrojo de la persona (ops.Registry.Write); nil si
+	// ya se está dentro de una.
+	write func(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error
+}
+
+// in es el store dentro de una transacción que ya tiene el cerrojo: la de change o la de una
+// operación.
+func (s store) in(tx pgx.Tx) store { return store{db: tx, box: s.box} }
+
+// change hace do en una transacción con el cerrojo de la persona. Todo lo que escribe en
+// articles pasa por aquí: es el mismo cerrojo que toman el motor y los disparadores, y
+// cogerlo antes que ninguna fila evita que se esperen unos a otros. do puede ejecutarse dos
+// veces.
+func (s store) change(ctx context.Context, owner string, do func(s store) error) error {
+	if s.write == nil {
+		return do(s)
+	}
+	return s.write(ctx, owner, func(_ context.Context, tx pgx.Tx) error { return do(s.in(tx)) })
+}
+
+// one escribe en un artículo de la persona, que va en $1. errNotFound si no está.
+func (s store) one(ctx context.Context, owner, sql string, args ...any) error {
+	return s.change(ctx, owner, func(s store) error {
+		tag, err := s.db.Exec(ctx, sql, append([]any{owner}, args...)...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
 }
 
 // Contextos de cifrado: lo de una columna no se descifra como otra.
@@ -84,7 +113,9 @@ type meta struct {
 }
 
 type article struct {
-	ID       int64
+	ID       int64  // el de la web y las tools
+	UID      string // el de la API, que vale fuera de esta base
+	Rev      int64  // cambia con cada cambio; lo pone la base
 	Read     bool
 	Favorite bool
 	Archived bool
@@ -109,10 +140,15 @@ func (a article) site() string {
 	if a.Site != "" {
 		return a.Site
 	}
+	return hostOf(a.original())
+}
+
+// original es la dirección que se abre: donde acabó la descarga, si cambió por el camino.
+func (a article) original() string {
 	if a.Final != "" {
-		return hostOf(a.Final)
+		return a.Final
 	}
-	return hostOf(a.URL)
+	return a.URL
 }
 
 func (s store) urlToken(u string) int64 { return s.box.Token("url", u) }
@@ -133,14 +169,14 @@ func (s store) tokens(m meta, blocks []block) []int64 {
 
 func (s store) tagToken(tag string) int64 { return s.box.Token(fieldTag, seal.Fold(tag)) }
 
-const cols = `id, read, favorite, archived, state, attempts, created_at, fetched_at, read_at, sealed`
+const cols = `id, read, favorite, archived, state, attempts, created_at, fetched_at, read_at, sealed, uid::text, rev`
 
 func (s store) scan(rows pgx.Rows) ([]article, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (article, error) {
 		var a article
 		var fetched, readAt *time.Time
 		var sealed []byte
-		if err := r.Scan(&a.ID, &a.Read, &a.Favorite, &a.Archived, &a.State, &a.Attempts, &a.Created, &fetched, &readAt, &sealed); err != nil {
+		if err := r.Scan(&a.ID, &a.Read, &a.Favorite, &a.Archived, &a.State, &a.Attempts, &a.Created, &fetched, &readAt, &sealed, &a.UID, &a.Rev); err != nil {
 			return a, err
 		}
 		if fetched != nil {
@@ -165,21 +201,18 @@ func (s store) insert(ctx context.Context, owner string, m meta, at time.Time, f
 	tok := s.urlToken(m.URL)
 	var out article
 	existed := false
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "leer|"+owner); err != nil {
-			return err
-		}
-		rows, _ := tx.Query(ctx, `SELECT `+cols+` FROM articles WHERE owner = $1 AND url_token = $2`, owner, tok)
+	err := s.change(ctx, owner, func(s store) error {
+		rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles WHERE owner = $1 AND url_token = $2`, owner, tok)
 		list, err := s.scan(rows)
 		if err != nil {
 			return err
 		}
-		if len(list) > 0 {
-			out, existed = list[0], true
+		if existed = len(list) > 0; existed {
+			out = list[0]
 			return nil
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM articles WHERE owner = $1`, owner).Scan(&n); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM articles WHERE owner = $1`, owner).Scan(&n); err != nil {
 			return err
 		}
 		if n >= maxArticles {
@@ -190,7 +223,7 @@ func (s store) insert(ctx context.Context, owner string, m meta, at time.Time, f
 			return err
 		}
 		out = article{State: stateQueued, meta: m}
-		return tx.QueryRow(ctx, `INSERT INTO articles (owner, url_token, tokens, sealed, created_at, fetched_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
+		return s.db.QueryRow(ctx, `INSERT INTO articles (owner, url_token, tokens, sealed, created_at, fetched_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
 			owner, tok, s.tokens(m, nil), sealed, at, fetched).Scan(&out.ID, &out.Created)
 	})
 	return out, existed, err
@@ -215,7 +248,16 @@ func (s store) entered(ctx context.Context, owner string) (ok bool, err error) {
 }
 
 func (s store) get(ctx context.Context, owner string, id int64) (article, error) {
-	rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles WHERE owner = $1 AND id = $2`, owner, id)
+	return s.find(ctx, owner, `id = $2`, id)
+}
+
+// getUID es get con el id de la API, que ya viene con su forma (platform/ops).
+func (s store) getUID(ctx context.Context, owner, uid string) (article, error) {
+	return s.find(ctx, owner, `uid = $2`, uid)
+}
+
+func (s store) find(ctx context.Context, owner, where string, arg any) (article, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles WHERE owner = $1 AND `+where, owner, arg)
 	list, err := s.scan(rows)
 	if err != nil {
 		return article{}, err
@@ -296,6 +338,21 @@ func (s store) list(ctx context.Context, owner string, f filter) ([]article, int
 	return list, total, err
 }
 
+// position es la última fila de una página.
+type position struct {
+	Created time.Time `json:"c"`
+	ID      int64     `json:"i"`
+}
+
+// page son los n artículos que van detrás de after, en el orden de list; con el cero, los
+// primeros.
+func (s store) page(ctx context.Context, owner string, archived bool, after position, n int) ([]article, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+cols+` FROM articles
+		WHERE owner = $1 AND archived = $2 AND ($4 = 0 OR (created_at, id) < ($3::timestamptz, $4))
+		ORDER BY created_at DESC, id DESC LIMIT $5`, owner, archived, after.Created, after.ID, n)
+	return s.scan(rows)
+}
+
 // counts son los números de cada lista.
 type counts struct {
 	Pending, Unread, Favorite, Archive int
@@ -312,42 +369,50 @@ func (s store) counts(ctx context.Context, owner string) (counts, error) {
 // saveFetch guarda el resultado de una descarga: los datos, el texto (sin
 // texto, si falló) y el estado.
 func (s store) saveFetch(ctx context.Context, owner string, a article, blocks []block, at time.Time) error {
-	sealed, err := s.box.SealJSON(sealMeta, a.meta)
-	if err != nil {
-		return err
-	}
 	var body []byte
 	if len(blocks) > 0 {
+		var err error
 		if body, err = s.box.SealJSON(sealBody, blocks); err != nil {
 			return err
 		}
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE articles SET state = $3, attempts = $4, fetched_at = $5, tokens = $6, sealed = $7, body = $8
-		WHERE owner = $1 AND id = $2`,
-		owner, a.ID, a.State, a.Attempts, at, s.tokens(a.meta, blocks), sealed, body)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.change(ctx, owner, func(s store) error {
+		// Mientras se descargaba se han podido cambiar las etiquetas.
+		cur, err := s.get(ctx, owner, a.ID)
+		if err != nil {
+			return err
+		}
+		a.Tags = cur.Tags
+		sealed, err := s.box.SealJSON(sealMeta, a.meta)
+		if err != nil {
+			return err
+		}
+		return s.one(ctx, owner, `UPDATE articles SET state = $3, attempts = $4, fetched_at = $5, tokens = $6, sealed = $7, body = $8
+			WHERE owner = $1 AND id = $2`,
+			a.ID, a.State, a.Attempts, at, s.tokens(a.meta, blocks), sealed, body)
+	})
 }
 
-// setMeta guarda lo cifrado de un artículo (por ejemplo, sus etiquetas) y
-// rehace sus huellas.
-func (s store) setMeta(ctx context.Context, owner string, a article) error {
-	blocks, err := s.body(ctx, owner, a.ID)
-	if err != nil {
-		return err
-	}
-	sealed, err := s.box.SealJSON(sealMeta, a.meta)
-	if err != nil {
-		return err
-	}
-	tag, err := s.db.Exec(ctx, `UPDATE articles SET sealed = $3, tokens = $4 WHERE owner = $1 AND id = $2`,
-		owner, a.ID, sealed, s.tokens(a.meta, blocks))
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+// setTags cambia las etiquetas de un artículo por las que dé change y rehace sus huellas. Lo
+// lee ya con el cerrojo: si acaba de llegar su descarga, no se pisa.
+func (s store) setTags(ctx context.Context, owner string, id int64, change func(have []string) []string) (a article, err error) {
+	err = s.change(ctx, owner, func(s store) error {
+		if a, err = s.get(ctx, owner, id); err != nil {
+			return err
+		}
+		blocks, err := s.body(ctx, owner, id)
+		if err != nil {
+			return err
+		}
+		a.Tags = change(a.Tags)
+		sealed, err := s.box.SealJSON(sealMeta, a.meta)
+		if err != nil {
+			return err
+		}
+		return s.one(ctx, owner, `UPDATE articles SET sealed = $3, tokens = $4 WHERE owner = $1 AND id = $2`,
+			id, sealed, s.tokens(a.meta, blocks))
+	})
+	return a, err
 }
 
 // flags son los interruptores que se cambian; nil deja el que hay.
@@ -356,22 +421,14 @@ type flags struct {
 }
 
 func (s store) setFlags(ctx context.Context, owner string, id int64, f flags, at time.Time) error {
-	tag, err := s.db.Exec(ctx, `UPDATE articles SET
+	return s.one(ctx, owner, `UPDATE articles SET
 		read = coalesce($3, read), favorite = coalesce($4, favorite), archived = coalesce($5, archived),
 		read_at = CASE WHEN $3 IS NULL THEN read_at WHEN $3 THEN coalesce(read_at, $6) ELSE NULL END
-		WHERE owner = $1 AND id = $2`, owner, id, f.Read, f.Favorite, f.Archived, at)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+		WHERE owner = $1 AND id = $2`, id, f.Read, f.Favorite, f.Archived, at)
 }
 
 func (s store) delete(ctx context.Context, owner string, id int64) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM articles WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+	return s.one(ctx, owner, `DELETE FROM articles WHERE owner = $1 AND id = $2`, id)
 }
 
 // retryItem es un artículo de alguien que toca volver a descargar.
@@ -392,7 +449,7 @@ func (s store) toRetry(ctx context.Context, now time.Time, limit int) ([]retryIt
 		var it retryItem
 		var fetched, readAt *time.Time
 		var sealed []byte
-		if err := r.Scan(&it.Owner, &it.ID, &it.Read, &it.Favorite, &it.Archived, &it.State, &it.Attempts, &it.Created, &fetched, &readAt, &sealed); err != nil {
+		if err := r.Scan(&it.Owner, &it.ID, &it.Read, &it.Favorite, &it.Archived, &it.State, &it.Attempts, &it.Created, &fetched, &readAt, &sealed, &it.UID, &it.Rev); err != nil {
 			return it, err
 		}
 		if fetched != nil {

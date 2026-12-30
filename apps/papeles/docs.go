@@ -101,7 +101,9 @@ func defaultAlerts(key string) []int {
 // doc es un documento. Lo que lleva json va cifrado; ID y las fechas de la
 // fila van en claro.
 type doc struct {
-	ID      int64     `json:"-"`
+	ID      int64     `json:"-"` // el de las direcciones de la web y las tools
+	UID     string    `json:"-"` // el de la API, que vale fuera de esta base
+	Rev     int64     `json:"-"` // cambia con cada cambio; lo pone la base
 	Created time.Time `json:"-"`
 	Updated time.Time `json:"-"`
 	Files   int       `json:"-"` // cuántos archivos tiene

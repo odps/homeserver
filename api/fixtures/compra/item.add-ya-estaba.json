@@ -1,0 +1,32 @@
+{
+  "added": [
+    {
+      "item": {
+        "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+        "rev": 31,
+        "name": "patatas",
+        "qty": "2,5 kg",
+        "section": "fruta",
+        "done": false
+      },
+      "result": "already",
+      "lost": {
+        "qty": "3 bolsas"
+      }
+    },
+    {
+      "item": {
+        "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+        "rev": 30,
+        "name": "pan",
+        "note": "de pueblo",
+        "section": "panaderia",
+        "done": false
+      },
+      "result": "already",
+      "lost": {
+        "note": "integral"
+      }
+    }
+  ]
+}

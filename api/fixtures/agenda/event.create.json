@@ -1,0 +1,12 @@
+{
+  "event": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "kind": "event",
+    "title": "Dentista",
+    "day": "2026-11-02",
+    "start": "17:00",
+    "end": "17:45",
+    "place": "Calle de Ejemplo 3, Madrid",
+    "path": "/agenda/evento/1"
+  }
+}

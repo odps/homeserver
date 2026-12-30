@@ -23,10 +23,11 @@ type agendaClient struct {
 	base string
 	http *http.Client
 	sign func(*http.Request) // env.SignTo("agenda")
+	turn chan struct{}       // de una en una: va la lista entera, y una vieja no puede llegar la última
 }
 
 func newAgenda(base string, sign func(*http.Request)) *agendaClient {
-	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}, sign: sign}
+	return &agendaClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 10 * time.Second}, sign: sign, turn: make(chan struct{}, 1)}
 }
 
 // expiry es lo que se manda de cada documento con caducidad.
@@ -111,6 +112,12 @@ func expiries(list []doc) []expiry {
 // syncAgenda manda a la Agenda las caducidades de la persona tal como están.
 func (s *service) syncAgenda(ctx context.Context, owner string) (agendaResult, error) {
 	if s.agenda == nil {
+		return agendaResult{}, errNoAgenda
+	}
+	select {
+	case s.agenda.turn <- struct{}{}:
+		defer func() { <-s.agenda.turn }()
+	case <-ctx.Done():
 		return agendaResult{}, errNoAgenda
 	}
 	list, err := s.store.docs(ctx, owner)

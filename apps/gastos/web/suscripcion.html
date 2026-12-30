@@ -14,6 +14,7 @@
 </form>
 
 <form class="panel inline" method="post" action="{{.Base}}/suscripcion/{{.Form.ID}}/cobro">
+  <input type="hidden" name="proximo" value="{{.Form.Next}}">
   <p>¿Ya te lo han cobrado? Se apunta como gasto con su categoría y el próximo cobro pasa al siguiente.</p>
   <button class="btn">Registrar cobro</button>
 </form>

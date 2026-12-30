@@ -1,0 +1,1081 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Series y pelis",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/series/show.get": {
+      "post": {
+        "operationId": "show.get",
+        "summary": "Ver una serie",
+        "description": "La ficha de una serie que sigue, con todos sus capítulos",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c5f2b7e9d10"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "show": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "el de la persona: watching, pending (quiere verla), paused, done o abandoned"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "el de la serie: running, ended, undecided (no se sabe si sigue) o development"
+                        },
+                        "rating": {
+                          "type": "integer",
+                          "description": "de 1 a 5; falta sin valorar"
+                        },
+                        "poster": {
+                          "type": "string",
+                          "description": "qué cartel es: cambia con él; falta si no tiene. El cartel, en GET file/poster/<id>"
+                        },
+                        "watched_count": {
+                          "type": "integer",
+                          "description": "capítulos vistos"
+                        },
+                        "aired_count": {
+                          "type": "integer",
+                          "description": "los que han salido"
+                        },
+                        "left_count": {
+                          "type": "integer",
+                          "description": "los que han salido y no ha visto"
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "description": "el de TVmaze"
+                              },
+                              "season": {
+                                "type": "integer"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "description": "dentro de su temporada; el 1 es un estreno"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "day": {
+                                "type": "string",
+                                "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                              },
+                              "at": {
+                                "type": "string",
+                                "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                              },
+                              "watched": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "season",
+                              "number",
+                              "watched"
+                            ]
+                          },
+                          "description": "los 10 primeros sin ver que tienen fecha, en orden; los últimos pueden no haber salido"
+                        },
+                        "network": {
+                          "type": "string"
+                        },
+                        "genres": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "language": {
+                          "type": "string"
+                        },
+                        "premiered": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "ended": {
+                          "type": "string",
+                          "description": "AAAA-MM-DD"
+                        },
+                        "runtime_min": {
+                          "type": "integer"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string",
+                          "description": "la de la persona"
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "su página en TVmaze, que hay que citar"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "state",
+                        "watched_count",
+                        "aired_count",
+                        "left_count",
+                        "next"
+                      ]
+                    },
+                    "episodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "description": "el de TVmaze"
+                          },
+                          "season": {
+                            "type": "integer"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "description": "dentro de su temporada; el 1 es un estreno"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "string",
+                            "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                          },
+                          "at": {
+                            "type": "string",
+                            "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                          },
+                          "watched": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "season",
+                          "number",
+                          "watched"
+                        ]
+                      },
+                      "description": "todos, por temporada y número; 3000 como mucho"
+                    }
+                  },
+                  "required": [
+                    "show",
+                    "episodes"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/series/show.list": {
+      "post": {
+        "operationId": "show.list",
+        "summary": "Qué toca ver",
+        "description": "Las series que sigue, con lo siguiente que le toca de cada una, y lo que sale estos días",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "shows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "el de la persona: watching, pending (quiere verla), paused, done o abandoned"
+                          },
+                          "status": {
+                            "type": "string",
+                            "description": "el de la serie: running, ended, undecided (no se sabe si sigue) o development"
+                          },
+                          "rating": {
+                            "type": "integer",
+                            "description": "de 1 a 5; falta sin valorar"
+                          },
+                          "poster": {
+                            "type": "string",
+                            "description": "qué cartel es: cambia con él; falta si no tiene. El cartel, en GET file/poster/<id>"
+                          },
+                          "watched_count": {
+                            "type": "integer",
+                            "description": "capítulos vistos"
+                          },
+                          "aired_count": {
+                            "type": "integer",
+                            "description": "los que han salido"
+                          },
+                          "left_count": {
+                            "type": "integer",
+                            "description": "los que han salido y no ha visto"
+                          },
+                          "next": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "description": "el de TVmaze"
+                                },
+                                "season": {
+                                  "type": "integer"
+                                },
+                                "number": {
+                                  "type": "integer",
+                                  "description": "dentro de su temporada; el 1 es un estreno"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "day": {
+                                  "type": "string",
+                                  "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                                },
+                                "watched": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "season",
+                                "number",
+                                "watched"
+                              ]
+                            },
+                            "description": "los 10 primeros sin ver que tienen fecha, en orden; los últimos pueden no haber salido"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "name",
+                          "state",
+                          "watched_count",
+                          "aired_count",
+                          "left_count",
+                          "next"
+                        ]
+                      },
+                      "description": "todas las que sigue, por nombre"
+                    },
+                    "upcoming": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "show_id": {
+                            "type": "string"
+                          },
+                          "episode": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "description": "el de TVmaze"
+                              },
+                              "season": {
+                                "type": "integer"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "description": "dentro de su temporada; el 1 es un estreno"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "day": {
+                                "type": "string",
+                                "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                              },
+                              "at": {
+                                "type": "string",
+                                "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                              },
+                              "watched": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "season",
+                              "number",
+                              "watched"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "show_id",
+                          "episode"
+                        ]
+                      },
+                      "description": "lo que sale de hoy a dentro de 6 días y los estrenos de temporada de los próximos 90, en orden; sin las abandonadas"
+                    }
+                  },
+                  "required": [
+                    "shows",
+                    "upcoming"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/series/show.mark": {
+      "post": {
+        "operationId": "show.mark",
+        "summary": "Marcar capítulos",
+        "description": "Deja unos capítulos como vistos o sin ver. Al marcar, una serie pendiente pasa a watching, y una acabada que ya ha visto entera, a done",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "episode_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "de 1 a 3000; los que la serie ya no tenga no cuentan"
+                  },
+                  "watched": {
+                    "type": "boolean",
+                    "description": "cómo quedan: true, vistos; false, sin ver"
+                  }
+                },
+                "required": [
+                  "id",
+                  "episode_ids",
+                  "watched"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c5f2b7e9d10",
+                "episode_ids": [
+                  50102
+                ],
+                "watched": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "show": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "el de la persona: watching, pending (quiere verla), paused, done o abandoned"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "el de la serie: running, ended, undecided (no se sabe si sigue) o development"
+                        },
+                        "rating": {
+                          "type": "integer",
+                          "description": "de 1 a 5; falta sin valorar"
+                        },
+                        "poster": {
+                          "type": "string",
+                          "description": "qué cartel es: cambia con él; falta si no tiene. El cartel, en GET file/poster/<id>"
+                        },
+                        "watched_count": {
+                          "type": "integer",
+                          "description": "capítulos vistos"
+                        },
+                        "aired_count": {
+                          "type": "integer",
+                          "description": "los que han salido"
+                        },
+                        "left_count": {
+                          "type": "integer",
+                          "description": "los que han salido y no ha visto"
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "description": "el de TVmaze"
+                              },
+                              "season": {
+                                "type": "integer"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "description": "dentro de su temporada; el 1 es un estreno"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "day": {
+                                "type": "string",
+                                "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                              },
+                              "at": {
+                                "type": "string",
+                                "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                              },
+                              "watched": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "season",
+                              "number",
+                              "watched"
+                            ]
+                          },
+                          "description": "los 10 primeros sin ver que tienen fecha, en orden; los últimos pueden no haber salido"
+                        }
+                      },
+                      "description": "cómo queda; falta si ya no la sigue",
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "state",
+                        "watched_count",
+                        "aired_count",
+                        "left_count",
+                        "next"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/series/show.state": {
+      "post": {
+        "operationId": "show.state",
+        "summary": "Cambiar el estado de una serie",
+        "description": "Cambia el estado de una serie que sigue, y nada más: ni la valoración, ni la nota, ni lo visto",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "description": "watching, pending, paused, done o abandoned"
+                  }
+                },
+                "required": [
+                  "id",
+                  "state"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c5f2b7e9d10",
+                "state": "paused"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "show": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "el de la persona: watching, pending (quiere verla), paused, done o abandoned"
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "el de la serie: running, ended, undecided (no se sabe si sigue) o development"
+                        },
+                        "rating": {
+                          "type": "integer",
+                          "description": "de 1 a 5; falta sin valorar"
+                        },
+                        "poster": {
+                          "type": "string",
+                          "description": "qué cartel es: cambia con él; falta si no tiene. El cartel, en GET file/poster/<id>"
+                        },
+                        "watched_count": {
+                          "type": "integer",
+                          "description": "capítulos vistos"
+                        },
+                        "aired_count": {
+                          "type": "integer",
+                          "description": "los que han salido"
+                        },
+                        "left_count": {
+                          "type": "integer",
+                          "description": "los que han salido y no ha visto"
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "description": "el de TVmaze"
+                              },
+                              "season": {
+                                "type": "integer"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "description": "dentro de su temporada; el 1 es un estreno"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "day": {
+                                "type": "string",
+                                "description": "AAAA-MM-DD en que sale, en Madrid; falta si aún no se sabe"
+                              },
+                              "at": {
+                                "type": "string",
+                                "description": "el instante, en UTC, si se sabe la hora. Ha salido si at ya ha pasado o, sin at, si day es hoy o antes"
+                              },
+                              "watched": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "season",
+                              "number",
+                              "watched"
+                            ]
+                          },
+                          "description": "los 10 primeros sin ver que tienen fecha, en orden; los últimos pueden no haber salido"
+                        }
+                      },
+                      "description": "cómo queda; falta si ya no la sigue",
+                      "required": [
+                        "id",
+                        "rev",
+                        "name",
+                        "state",
+                        "watched_count",
+                        "aired_count",
+                        "left_count",
+                        "next"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

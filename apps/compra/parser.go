@@ -327,11 +327,46 @@ func splitParts(text string) []string {
 	return out
 }
 
-// parseItem lee una cosa: nombre, cantidad y nota.
+// parseItem lee una cosa: nombre, cantidad y nota, cada una hasta su tope.
 func parseItem(p string) (parsed, bool) {
+	it, ok := readItem(p)
+	it.Name, it.Qty, it.Note = textx.Clip(it.Name, maxName), textx.Clip(it.Qty, maxQty), textx.Clip(it.Note, maxNote)
+	return it, ok && isName(it.Name)
+}
+
+// isName: tiene algo que buscar.
+func isName(s string) bool { return nameKey(s) != "" && reHasLetter().MatchString(s) }
+
+// tooMuch dice por qué el texto no se puede guardar entero, o nada. Para lo que se apuntó sin
+// cobertura: la web lo corta y se ve al momento.
+func tooMuch(text string) string {
+	for _, p := range splitParts(text) {
+		it, ok := readItem(p)
+		switch {
+		case !ok && (strings.ContainsAny(p, "0123456789") || isQty(p)):
+			return "Hay algo suelto que no es una cosa: pon de qué es cada cantidad."
+		case !ok:
+		case it.Name != textx.Clip(it.Name, maxName):
+			return "Hay un nombre demasiado largo: 80 letras como mucho."
+		case it.Qty != textx.Clip(it.Qty, maxQty):
+			return "Hay una cantidad demasiado larga: 30 letras como mucho."
+		case it.Note != textx.Clip(it.Note, maxNote):
+			return "Hay una nota demasiado larga: 200 letras como mucho."
+		}
+	}
+	return ""
+}
+
+func isQty(s string) bool {
+	_, ok := parseQty(s)
+	return ok
+}
+
+// readItem es parseItem sin cortar nada.
+func readItem(p string) (parsed, bool) {
 	var it parsed
 	if m := reNote().FindStringSubmatch(p); m != nil && strings.TrimSpace(m[1]) != "" {
-		p, it.Note = m[1], textx.Clip(m[2], maxNote)
+		p, it.Note = m[1], textx.Clip(m[2], len(m[2]))
 	}
 	// «patatas: 2 kg»
 	if i := strings.LastIndex(p, ":"); i > 0 {
@@ -340,13 +375,13 @@ func parseItem(p string) (parsed, bool) {
 			if qq, ok := parseQty(q); ok {
 				it.Qty = qq.String()
 			} else {
-				it.Qty = textx.Clip(q, maxQty)
+				it.Qty = textx.Clip(q, len(q))
 			}
 			p = name
 		}
 	}
 	toks := strings.Fields(p)
-	if _, ok := parseQty(p); ok { // solo una cantidad, sin nombre
+	if isQty(p) { // solo una cantidad, sin nombre
 		return parsed{}, false
 	}
 	if it.Qty == "" {
@@ -364,8 +399,9 @@ func parseItem(p string) (parsed, bool) {
 			}
 		}
 	}
-	it.Name = textx.Clip(strings.Join(toks, " "), maxName)
-	if it.Name == "" || nameKey(it.Name) == "" || !reHasLetter().MatchString(it.Name) {
+	it.Name = strings.Join(toks, " ")
+	it.Name = textx.Clip(it.Name, len(it.Name))
+	if !isName(it.Name) {
 		return parsed{}, false
 	}
 	return it, true
@@ -373,13 +409,16 @@ func parseItem(p string) (parsed, bool) {
 
 // parseAdd lee el cuadro de añadir: una cosa por trozo, como mucho maxParts.
 func parseAdd(text string) []parsed {
+	list := parseAll(text)
+	return list[:min(len(list), maxParts)]
+}
+
+// parseAll es parseAdd sin el máximo de cosas.
+func parseAll(text string) []parsed {
 	var out []parsed
 	for _, p := range splitParts(text) {
 		if it, ok := parseItem(p); ok {
 			out = append(out, it)
-			if len(out) == maxParts {
-				break
-			}
 		}
 	}
 	return out

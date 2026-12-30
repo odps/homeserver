@@ -1,0 +1,927 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Coche",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/coche/car.get": {
+      "post": {
+        "operationId": "car.get",
+        "summary": "Ver el coche",
+        "description": "La pantalla entera, de todos sus vehículos: consumo, gasto por meses, últimos repostajes, lo que toca y las gasolineras más baratas de su municipio, con los últimos precios guardados",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "rev": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string",
+                            "description": "l, o kWh en un eléctrico"
+                          },
+                          "start_km": {
+                            "type": "integer",
+                            "description": "los que tenía al añadirlo"
+                          },
+                          "last_km": {
+                            "type": "integer",
+                            "description": "los últimos apuntados"
+                          },
+                          "last_km_day": {
+                            "type": "string"
+                          },
+                          "km_per_day": {
+                            "type": "number",
+                            "description": "a qué ritmo va, para estimar los de hoy; falta si no se sabe"
+                          },
+                          "avg_l100": {
+                            "type": "number",
+                            "description": "consumo medio cada 100 km; falta hasta tener dos llenados"
+                          },
+                          "last_l100": {
+                            "type": "number"
+                          },
+                          "months": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "month": {
+                                  "type": "string",
+                                  "description": "AAAA-MM"
+                                },
+                                "fuel_cents": {
+                                  "type": "integer",
+                                  "description": "en céntimos: 12,50 € son 1250"
+                                },
+                                "other_cents": {
+                                  "type": "integer",
+                                  "description": "taller, seguro, parking… (en céntimos: 12,50 € son 1250)"
+                                }
+                              },
+                              "required": [
+                                "month",
+                                "fuel_cents",
+                                "other_cents"
+                              ]
+                            },
+                            "description": "los 12 últimos, del más antiguo al actual"
+                          },
+                          "refuels": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "rev": {
+                                  "type": "integer"
+                                },
+                                "day": {
+                                  "type": "string"
+                                },
+                                "km": {
+                                  "type": "integer"
+                                },
+                                "liters": {
+                                  "type": "number",
+                                  "description": "o kWh, según unit"
+                                },
+                                "price": {
+                                  "type": "number",
+                                  "description": "euros por litro o kWh"
+                                },
+                                "total_cents": {
+                                  "type": "integer",
+                                  "description": "en céntimos: 12,50 € son 1250"
+                                },
+                                "partial": {
+                                  "type": "boolean",
+                                  "description": "no llenó el depósito"
+                                },
+                                "station": {
+                                  "type": "string"
+                                },
+                                "l100": {
+                                  "type": "number",
+                                  "description": "consumo cada 100 km del tramo que cierra; falta si no cierra ninguno"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "rev",
+                                "day",
+                                "km",
+                                "liters",
+                                "price",
+                                "total_cents"
+                              ]
+                            },
+                            "description": "los 10 últimos, del más nuevo al más antiguo"
+                          },
+                          "tasks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "rev": {
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "description": "oil, inspection (la ITV), tyres, brakes, filters, timing_belt, service (la revisión) u other"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "due_day": {
+                                  "type": "string"
+                                },
+                                "due_km": {
+                                  "type": "integer"
+                                },
+                                "soon_from": {
+                                  "type": "string",
+                                  "description": "desde qué día toca pronto; por km, estimado"
+                                },
+                                "over_from": {
+                                  "type": "string",
+                                  "description": "desde qué día ha vencido; por km, estimado"
+                                },
+                                "one_off": {
+                                  "type": "boolean",
+                                  "description": "no tiene cada cuánto toca: al darla por hecha se queda sin próxima si no se manda next_day"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "rev",
+                                "kind",
+                                "name"
+                              ]
+                            },
+                            "description": "lo que toca, lo más urgente primero"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rev",
+                          "name",
+                          "unit",
+                          "start_km",
+                          "last_km",
+                          "last_km_day",
+                          "months",
+                          "refuels",
+                          "tasks"
+                        ]
+                      }
+                    },
+                    "stations": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "town": {
+                          "type": "string",
+                          "description": "el municipio elegido en la web"
+                        },
+                        "fuel": {
+                          "type": "string",
+                          "description": "el carburante, ya escrito"
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "description": "de cuándo son los precios"
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "address": {
+                                "type": "string"
+                              },
+                              "price": {
+                                "type": "number",
+                                "description": "euros por litro"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "address",
+                              "price"
+                            ]
+                          },
+                          "description": "de la más barata a la más cara, 5 como mucho"
+                        }
+                      },
+                      "description": "falta si no hay precios o solo tiene eléctricos",
+                      "required": [
+                        "town",
+                        "fuel",
+                        "updated_at",
+                        "items"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "vehicles"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/coche/refuel.create": {
+      "post": {
+        "operationId": "refuel.create",
+        "summary": "Apuntar un repostaje",
+        "description": "Apunta un repostaje, o una carga en un eléctrico. Los km tienen que cuadrar con los demás",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vehicle_id": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD; uno futuro cuenta como hoy"
+                  },
+                  "km": {
+                    "type": "integer",
+                    "description": "los del cuentakilómetros"
+                  },
+                  "liters": {
+                    "type": "number",
+                    "description": "o kWh, en un eléctrico"
+                  },
+                  "total_cents": {
+                    "type": "integer",
+                    "description": "en céntimos: 12,50 € son 1250"
+                  },
+                  "partial": {
+                    "type": "boolean",
+                    "description": "no llenó el depósito"
+                  }
+                },
+                "required": [
+                  "vehicle_id",
+                  "day",
+                  "km",
+                  "liters",
+                  "total_cents"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "vehicle_id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "day": "2026-11-05",
+                "km": 13100,
+                "liters": 35.5,
+                "total_cents": 5108
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "refuel": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "day": {
+                          "type": "string"
+                        },
+                        "km": {
+                          "type": "integer"
+                        },
+                        "liters": {
+                          "type": "number",
+                          "description": "o kWh, según unit"
+                        },
+                        "price": {
+                          "type": "number",
+                          "description": "euros por litro o kWh"
+                        },
+                        "total_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "partial": {
+                          "type": "boolean",
+                          "description": "no llenó el depósito"
+                        },
+                        "station": {
+                          "type": "string"
+                        },
+                        "l100": {
+                          "type": "number",
+                          "description": "consumo cada 100 km del tramo que cierra; falta si no cierra ninguno"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "rev",
+                        "day",
+                        "km",
+                        "liters",
+                        "price",
+                        "total_cents"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "refuel"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/coche/refuel.delete": {
+      "post": {
+        "operationId": "refuel.delete",
+        "summary": "Borrar un repostaje",
+        "description": "Borra un repostaje. Si ya no está, no pasa nada",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/coche/task.done": {
+      "post": {
+        "operationId": "task.done",
+        "summary": "Dar por hecha una tarea",
+        "description": "Se hizo ese día: la tarea cuenta desde ahí y queda su gasto. Repetirlo con el mismo día cambia lo que se mande y no apunta otro gasto",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "cuándo se hizo, AAAA-MM-DD; uno futuro cuenta como hoy"
+                  },
+                  "km": {
+                    "type": "integer",
+                    "description": "si falta, los estimados de ese día"
+                  },
+                  "cost_cents": {
+                    "type": "integer",
+                    "description": "en céntimos: 12,50 € son 1250"
+                  },
+                  "next_day": {
+                    "type": "string",
+                    "description": "la próxima, si se sabe; si no, sale de cada cuánto toca"
+                  }
+                },
+                "required": [
+                  "id",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "day": "2026-11-05",
+                "km": 13100,
+                "cost_cents": 4550,
+                "next_day": "2028-11-05"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "rev": {
+                          "type": "integer"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "oil, inspection (la ITV), tyres, brakes, filters, timing_belt, service (la revisión) u other"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "due_day": {
+                          "type": "string"
+                        },
+                        "due_km": {
+                          "type": "integer"
+                        },
+                        "soon_from": {
+                          "type": "string",
+                          "description": "desde qué día toca pronto; por km, estimado"
+                        },
+                        "over_from": {
+                          "type": "string",
+                          "description": "desde qué día ha vencido; por km, estimado"
+                        },
+                        "one_off": {
+                          "type": "boolean",
+                          "description": "no tiene cada cuánto toca: al darla por hecha se queda sin próxima si no se manda next_day"
+                        }
+                      },
+                      "description": "falta si la tarea ya no está: no se ha apuntado nada",
+                      "required": [
+                        "id",
+                        "rev",
+                        "kind",
+                        "name"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

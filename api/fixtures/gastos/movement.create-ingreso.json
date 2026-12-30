@@ -1,0 +1,13 @@
+{
+  "movement": {
+    "id": "019b5a60-0000-7000-8000-000000000028",
+    "rev": 119,
+    "day": "2026-11-08",
+    "kind": "income",
+    "amount_cents": 6000,
+    "concept": "Venta de una bici",
+    "category_id": "019b5a60-0000-7000-8000-000000000007",
+    "category": "Ingresos",
+    "origin": "person"
+  }
+}

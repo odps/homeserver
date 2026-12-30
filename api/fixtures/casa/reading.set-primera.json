@@ -1,0 +1,10 @@
+{
+  "meter": {
+    "meter": "electricity",
+    "unit": "kWh",
+    "last": {
+      "day": "2026-10-10",
+      "value": 12345.6
+    }
+  }
+}

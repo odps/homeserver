@@ -1,0 +1,124 @@
+{
+  "items": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000009",
+      "rev": 75,
+      "day": "2026-11-09",
+      "kind": "expense",
+      "amount_cents": 320,
+      "concept": "Café",
+      "category_id": "019b5a60-0000-7000-8000-000000000002",
+      "category": "Ocio",
+      "account": "Efectivo",
+      "origin": "assistant"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000010",
+      "rev": 74,
+      "day": "2026-11-09",
+      "kind": "expense",
+      "amount_cents": 2340,
+      "concept": "Gasolinera de ejemplo",
+      "category_id": "019b5a60-0000-7000-8000-000000000004",
+      "category": "Transporte",
+      "account": "Tarjeta",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000011",
+      "rev": 76,
+      "day": "2026-11-08",
+      "kind": "expense",
+      "amount_cents": 8765,
+      "concept": "Supermercado del barrio",
+      "category_id": "019b5a60-0000-7000-8000-000000000001",
+      "category": "Comida",
+      "account": "Tarjeta",
+      "note": "compra de la semana",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000012",
+      "rev": 77,
+      "day": "2026-11-07",
+      "kind": "expense",
+      "amount_cents": 1299,
+      "concept": "Plataforma de ejemplo",
+      "category_id": "019b5a60-0000-7000-8000-000000000006",
+      "category": "Suscripciones",
+      "account": "Tarjeta",
+      "origin": "subscription"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000013",
+      "rev": 78,
+      "day": "2026-11-06",
+      "kind": "expense",
+      "amount_cents": 16400,
+      "concept": "Cena con amigos en un restaurante con un nombre muy largo para ver cómo se parte",
+      "category_id": "019b5a60-0000-7000-8000-000000000002",
+      "category": "Ocio",
+      "account": "Tarjeta",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000014",
+      "rev": 80,
+      "day": "2026-11-05",
+      "kind": "expense",
+      "amount_cents": 21000,
+      "concept": "Supermercado grande",
+      "category_id": "019b5a60-0000-7000-8000-000000000001",
+      "category": "Comida",
+      "account": "Tarjeta",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000015",
+      "rev": 81,
+      "day": "2026-11-04",
+      "kind": "expense",
+      "amount_cents": 4200,
+      "concept": "Pienso y veterinario",
+      "category_id": "019b5a60-0000-7000-8000-000000000003",
+      "category": "Mascotas",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000016",
+      "rev": 83,
+      "day": "2026-11-03",
+      "kind": "expense",
+      "amount_cents": 1800,
+      "concept": "Regalo",
+      "category_id": "019b5a60-0000-7000-8000-000000000005",
+      "category": "Otros",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000017",
+      "rev": 112,
+      "day": "2026-11-01",
+      "kind": "income",
+      "amount_cents": 2500,
+      "concept": "Devolución de una compra",
+      "origin": "person"
+    },
+    {
+      "id": "019b5a60-0000-7000-8000-000000000018",
+      "rev": 84,
+      "day": "2026-11-01",
+      "kind": "income",
+      "amount_cents": 165000,
+      "concept": "Nómina",
+      "category_id": "019b5a60-0000-7000-8000-000000000007",
+      "category": "Ingresos",
+      "account": "Cuenta de ejemplo",
+      "origin": "person"
+    }
+  ],
+  "month": "2026-11",
+  "total": 10,
+  "expenses_cents": 56124,
+  "income_cents": 167500
+}

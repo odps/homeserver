@@ -38,7 +38,7 @@ type service struct {
 }
 
 func newService(env *app.Env, f *fetcher, now func() time.Time) *service {
-	s := &service{store: store{env.DB, env.Box}, fetch: f, log: env.Log, now: now, sem: make(chan struct{}, 3), tags: map[string][]tagCount{}}
+	s := &service{store: store{db: env.DB, box: env.Box}, fetch: f, log: env.Log, now: now, sem: make(chan struct{}, 3), tags: map[string][]tagCount{}}
 	// Recién arrancada, sin prisa. Los reintentos se hacen cuando le toca al siguiente
 	// (At); sin ninguno, se miran una vez por semana. El aviso solo sale en domingo.
 	s.retries = &jobs.Job{Name: "reintentos", Do: s.retryFailed, Every: 7 * 24 * time.Hour, Delay: roundGap, Timeout: 9 * time.Minute}
@@ -122,9 +122,11 @@ func (s *service) save(ctx context.Context, owner, raw string, tags []string, or
 		s.download(ctx, owner, &a, true)
 		return a, false, nil
 	}
-	if merged, changed := mergeTags(a.Tags, tags); changed {
-		a.Tags = merged
-		err := s.store.setMeta(ctx, owner, a)
+	if _, changed := mergeTags(a.Tags, tags); changed {
+		a, err = s.store.setTags(ctx, owner, a.ID, func(have []string) []string {
+			have, _ = mergeTags(have, tags)
+			return have
+		})
 		s.forgetTags(owner)
 		if err != nil {
 			return a, true, err
@@ -262,14 +264,19 @@ func (s *service) retry(ctx context.Context, owner string, id int64) (article, e
 
 // mark cambia leído, favorito o archivado. Archivar es darlo por leído.
 func (s *service) mark(ctx context.Context, owner string, id int64, f flags) (article, error) {
+	return s.markIn(ctx, s.store, owner, id, f, s.clock())
+}
+
+// markIn es mark con el store de una operación y con cuándo se tocó, que pudo ser antes.
+func (s *service) markIn(ctx context.Context, st store, owner string, id int64, f flags, at time.Time) (article, error) {
 	if f.Archived != nil && *f.Archived && f.Read == nil {
 		yes := true
 		f.Read = &yes
 	}
-	if err := s.store.setFlags(ctx, owner, id, f, s.clock()); err != nil {
+	if err := st.setFlags(ctx, owner, id, f, at); err != nil {
 		return article{}, err
 	}
-	return s.store.get(ctx, owner, id)
+	return st.get(ctx, owner, id)
 }
 
 // setTags cambia todas las etiquetas de un artículo.
@@ -278,12 +285,7 @@ func (s *service) setTags(ctx context.Context, owner string, id int64, tags []st
 	if err != nil {
 		return article{}, err
 	}
-	a, err := s.store.get(ctx, owner, id)
-	if err != nil {
-		return a, err
-	}
-	a.Tags = tags
-	err = s.store.setMeta(ctx, owner, a)
+	a, err := s.store.setTags(ctx, owner, id, func([]string) []string { return tags })
 	s.forgetTags(owner)
 	return a, err
 }

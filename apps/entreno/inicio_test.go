@@ -245,7 +245,7 @@ func TestHomeBounded(t *testing.T) {
 	count := &queryCount{}
 	env := newWebEnv(t)
 	svc := env.svc
-	svc.store.db = oneConn(t, svc.store.db, count)
+	svc.store.db = oneConn(t, env.env.DB, count)
 	monday := time.Date(2026, 11, 2, 19, 30, 0, 0, madrid)
 	svc.now = func() time.Time { return monday }
 	short := seedHistory(t, svc, monday)[0]

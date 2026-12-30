@@ -1,0 +1,23 @@
+{
+  "movement": {
+    "id": "019b5a60-0000-7000-8000-000000000027",
+    "rev": 118,
+    "day": "2026-11-09",
+    "kind": "expense",
+    "amount_cents": 1850,
+    "concept": "Entradas de cine",
+    "category_id": "019b5a60-0000-7000-8000-000000000002",
+    "category": "Ocio",
+    "account": "Tarjeta",
+    "note": "con palomitas",
+    "origin": "person"
+  },
+  "budget": {
+    "category": "Ocio",
+    "spent_cents": 18570,
+    "budget_cents": 12000,
+    "left_cents": -6570,
+    "used_pct": 154.75,
+    "over": true
+  }
+}

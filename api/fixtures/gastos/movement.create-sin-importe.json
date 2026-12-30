@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "Falta el importe.",
+    "field": "amount_cents",
+    "request_id": "de-ejemplo"
+  }
+}

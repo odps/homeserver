@@ -394,37 +394,45 @@ func addTools(env *app.Env, svc *service) {
 			if err != nil {
 				return journalOut{}, err
 			}
-			e, _, err := svc.store.entry(ctx, who.User, day)
-			if err != nil {
-				return journalOut{}, err
-			}
-			d := e.entryData
-			if in.Animo != nil {
-				d.Mood = *in.Animo
-			}
-			if in.Energia != nil {
-				d.Energy = *in.Energia
-			}
-			if in.Sueno != nil {
-				s := *in.Sueno
-				d.Sleep = &s
-			}
-			if note := strings.TrimSpace(in.Nota); note != "" || in.ReemplazarNota {
-				if in.ReemplazarNota || d.Note == "" {
-					d.Note = note
-				} else {
-					d.Note += "\n" + note
+			// Se lee y se guarda sin soltar el cerrojo: si no, lo que se escriba entre tanto en
+			// el móvil se perdería.
+			var saved entry
+			err = svc.store.change(ctx, who.User, func(st store) error {
+				svc := *svc
+				svc.store = st
+				e, _, err := st.entry(ctx, who.User, day)
+				if err != nil {
+					return err
 				}
-			}
-			d.Tags = append(d.Tags, in.Etiquetas...)
-			d.Origin = "asistente"
-			if d.empty() {
-				return journalOut{}, app.Bad("Di qué apuntar: ánimo, energía, sueño, una nota o etiquetas.")
-			}
-			if err := svc.saveEntry(ctx, who.User, day, d); err != nil {
-				return journalOut{}, err
-			}
-			saved, _, err := svc.store.entry(ctx, who.User, day)
+				d := e.entryData
+				if in.Animo != nil {
+					d.Mood = *in.Animo
+				}
+				if in.Energia != nil {
+					d.Energy = *in.Energia
+				}
+				if in.Sueno != nil {
+					s := *in.Sueno
+					d.Sleep = &s
+				}
+				if note := strings.TrimSpace(in.Nota); note != "" || in.ReemplazarNota {
+					if in.ReemplazarNota || d.Note == "" {
+						d.Note = note
+					} else {
+						d.Note += "\n" + note
+					}
+				}
+				d.Tags = append(d.Tags, in.Etiquetas...)
+				d.Origin = "asistente"
+				if d.empty() {
+					return app.Bad("Di qué apuntar: ánimo, energía, sueño, una nota o etiquetas.")
+				}
+				if err := svc.saveEntry(ctx, who.User, day, d); err != nil {
+					return err
+				}
+				saved, _, err = st.entry(ctx, who.User, day)
+				return err
+			})
 			if err != nil {
 				return journalOut{}, err
 			}

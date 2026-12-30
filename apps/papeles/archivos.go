@@ -12,8 +12,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"homeserver/platform/app"
 	"homeserver/platform/seal"
 	"homeserver/platform/statefile"
@@ -50,6 +48,7 @@ var (
 	errHEIC      = app.Bad("Las fotos HEIC (las del iPhone) no se admiten: cámbialas a JPEG en Ajustes > Cámara > Formatos > «Más compatible», o sube una captura.")
 	errEmptyFile = app.Bad("El archivo está vacío.")
 	errTooMany   = app.Bad("Este documento ya tiene 10 archivos: borra alguno antes.")
+	errOtherDoc  = app.Bad("Ese archivo ya está en otro documento.")
 )
 
 // fileStore guarda el contenido cifrado en un directorio.
@@ -175,8 +174,9 @@ func cleanName(name, ext string) string {
 
 // ---- Guardar, leer y borrar ----
 
-// addFile guarda un archivo en un documento de la persona.
-func (s *service) addFile(ctx context.Context, owner string, docID int64, name string, raw []byte) (int64, error) {
+// addFile guarda un archivo en un documento de la persona. uid es el id que le ha puesto quien
+// lo sube, para no guardarlo dos veces si repite; vacío, uno nuevo.
+func (s *service) addFile(ctx context.Context, owner string, docID int64, uid, name string, raw []byte) (int64, error) {
 	meta, content, thumb, err := prepare(ctx, name, raw)
 	if err != nil {
 		return 0, err
@@ -185,43 +185,55 @@ func (s *service) addFile(ctx context.Context, owner string, docID int64, name s
 	if err != nil {
 		return 0, err
 	}
+	// El fichero se escribe antes que la fila, con el id ya pedido: así el cerrojo no espera al
+	// disco. Si no se guarda la fila, se borra; si se corta al confirmar, no se sabe, y se queda:
+	// peor que un fichero de más es una fila sin el suyo.
 	var id int64
-	err = pgx.BeginFunc(ctx, s.store.db, func(tx pgx.Tx) error {
-		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM docs WHERE owner = $1 AND id = $2 FOR UPDATE`, owner, docID).Scan(&one); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return app.ErrNotFound
-			}
+	if err := s.store.db.QueryRow(ctx, `SELECT nextval('files_id_seq')`).Scan(&id); err != nil {
+		return 0, err
+	}
+	saved := false
+	defer func() {
+		if !saved {
+			s.files.remove(id)
+		}
+	}()
+	if err := s.files.write(id, false, content); err != nil {
+		return 0, err
+	}
+	if thumb != nil {
+		if err := s.files.write(id, true, thumb); err != nil {
+			return 0, err
+		}
+	}
+	var old int64 // el que ya estaba con ese uid
+	err = s.write(ctx, owner, func(ctx context.Context, st store) error {
+		old, saved = 0, false
+		if _, err := st.doc(ctx, owner, docID); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM files WHERE owner = $1 AND doc_id = $2`, owner, docID).Scan(&n); err != nil {
-			return err
-		}
-		if n >= maxDocFiles {
-			return errTooMany
-		}
-		if err := tx.QueryRow(ctx, `INSERT INTO files (owner, doc_id, sealed) VALUES ($1, $2, $3) RETURNING id`, owner, docID, sealed).Scan(&id); err != nil {
-			return err
-		}
-		// El fichero se escribe dentro de la transacción: si falla, no queda
-		// la fila; si falla el commit, se borra abajo.
-		if err := s.files.write(id, false, content); err != nil {
-			return err
-		}
-		if thumb != nil {
-			if err := s.files.write(id, true, thumb); err != nil {
+		if uid != "" {
+			switch f, err := st.fileByUID(ctx, owner, uid); {
+			case err == nil && f.DocID != docID:
+				return errOtherDoc
+			case err == nil:
+				old = f.ID
+				return nil
+			case !errors.Is(err, app.ErrNotFound):
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE docs SET updated_at = now() WHERE owner = $1 AND id = $2`, owner, docID)
-		return err
+		if err := st.addFile(ctx, owner, docID, id, uid, sealed); err != nil {
+			return err
+		}
+		saved = true
+		return nil
 	})
 	if err != nil {
-		if id != 0 {
-			s.files.remove(id)
-		}
 		return 0, err
+	}
+	if old != 0 {
+		return old, nil
 	}
 	return id, nil
 }
@@ -232,25 +244,28 @@ func (s *service) fileContent(ctx context.Context, owner string, id int64, mini 
 	if err != nil {
 		return m, nil, err
 	}
-	if mini && !m.Mini {
-		return m, nil, app.ErrNotFound
-	}
-	b, err := s.files.read(id, mini)
+	b, err := s.readFile(m, mini)
 	return m, b, err
+}
+
+func (s *service) readFile(m fileMeta, mini bool) ([]byte, error) {
+	if mini && !m.Mini {
+		return nil, app.ErrNotFound
+	}
+	return s.files.read(m.ID, mini)
 }
 
 // deleteFile borra un archivo de la persona, también del disco. Devuelve el
 // documento al que pertenecía.
 func (s *service) deleteFile(ctx context.Context, owner string, id int64) (int64, error) {
 	var docID int64
-	err := s.store.db.QueryRow(ctx, `DELETE FROM files WHERE owner = $1 AND id = $2 RETURNING doc_id`, owner, id).Scan(&docID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, app.ErrNotFound
-	}
+	err := s.write(ctx, owner, func(ctx context.Context, st store) (err error) {
+		docID, err = st.deleteFile(ctx, owner, id)
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
 	s.files.remove(id)
-	s.store.db.Exec(ctx, `UPDATE docs SET updated_at = now() WHERE owner = $1 AND id = $2`, owner, docID)
 	return docID, nil
 }
