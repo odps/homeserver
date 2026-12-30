@@ -220,7 +220,7 @@ func tabs(vehicleID int64) []ui.Tab {
 
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
-		Title: "Coche", Accent: ui.Accent{Light: "#1f6b66", Dark: "#7fd1c6"},
+		Title: "Coche", Accent: ui.Accent{Light: "#586172", Dark: "#a6b0bf"},
 		Tabs: tabs(0),
 		Foot: "Tu coche, cifrado en tu servidor. Precios de carburantes: Ministerio para la Transición Ecológica (datos públicos).", Web: webFS,
 		Flashes: flashes, Funcs: template.FuncMap{"hasPrefix": strings.HasPrefix, "mayuscula": func(s string) string { return strings.ToUpper(s[:1]) + s[1:] }},

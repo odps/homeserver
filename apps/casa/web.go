@@ -171,7 +171,7 @@ func tabs(late int) []ui.Tab {
 
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
-		Title: "Casa", Accent: ui.Accent{Light: "#1f6b5c", Dark: "#7fd1bd"}, Tabs: tabs(0),
+		Title: "Casa", Accent: ui.Accent{Light: "#765643", Dark: "#bfa18c"}, Tabs: tabs(0),
 		Foot: "Tu casa, cifrada en tu servidor. Precios de la luz: Red Eléctrica (PVPC, sin impuestos).", Web: webFS,
 		Flashes: flashes,
 		Funcs: template.FuncMap{"fila": func(p *pageData, t taskRow, from string) any { return map[string]any{"P": p, "T": t, "From": from} },

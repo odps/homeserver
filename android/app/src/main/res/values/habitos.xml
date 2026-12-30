@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- El acento de Hábitos en Tokens.kt: FilasHabitosTest compara los dos. -->
-    <color name="habitos">#2e7253</color>
+    <color name="habitos">#3f5808</color>
 
     <string name="habitos">Hábitos</string>
     <string name="habitos_widget_que">Los hábitos de hoy, para marcarlos desde aquí</string>

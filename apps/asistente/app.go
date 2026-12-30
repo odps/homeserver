@@ -52,7 +52,7 @@ func setup(env *app.Env) error {
 func webSite(env *app.Env) (*httpx.Site, error) {
 	return httpx.New(env, ui.App{
 		Title: "Talia", Web: webFS,
-		Accent: ui.Accent{Light: "#5b4a9c", Dark: "#b9a9f5"},
+		Accent: ui.Accent{Light: "#8a36ab", Dark: "#c48fe2"},
 		Tabs: []ui.Tab{
 			{Key: "chat", Label: "Chat", Path: "/", Icon: `<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5z"/>`},
 			{Key: "recuerdos", Label: "Recuerdos", Path: "/recuerdos", Icon: `<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z"/>`},

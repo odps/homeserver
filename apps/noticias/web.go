@@ -161,7 +161,7 @@ type web struct {
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
 		Title:  "Noticias",
-		Accent: ui.Accent{Light: "#b53c0b", Dark: "#fb7a3c"},
+		Accent: ui.Accent{Light: "#48443a", Dark: "#c6c1b5"},
 		Tabs: []ui.Tab{
 			{Key: "hoy", Label: "Hoy", Path: "/", Icon: `<path d="M4 5h13v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 9h3v9a1.9 1.9 0 0 1-1 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5"/>`},
 			{Key: "dias", Label: "Archivo", Path: "/dias", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},

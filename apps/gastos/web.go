@@ -38,7 +38,7 @@ type web struct {
 func addWeb(env *app.Env, o *operations) error {
 	site, err := httpx.New(env, ui.App{
 		Title:  "Gastos",
-		Accent: ui.Accent{Light: "#1f6a66", Dark: "#72d1c8"},
+		Accent: ui.Accent{Light: "#10595f", Dark: "#64b4be"},
 		Tabs: []ui.Tab{
 			{Key: "movimientos", Label: "Movimientos", Path: "/", Icon: `<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/>`},
 			{Key: "presupuesto", Label: "Presupuesto", Path: "/presupuesto", Icon: `<path d="M4 19.5h16"/><path d="M6.5 16V11M11 16V6.5M15.5 16v-4M20 16V9"/>`},

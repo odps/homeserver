@@ -143,7 +143,7 @@ type web struct {
 
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
-		Title: "Papeles", Accent: ui.Accent{Light: "#22568c", Dark: "#8db8f2"},
+		Title: "Papeles", Accent: ui.Accent{Light: "#63529a", Dark: "#bfb5f8"},
 		Foot: "Tus papeles, cifrados en tu servidor.", Web: webFS,
 		Funcs: template.FuncMap{"lines": lines}, Flashes: flashes,
 	})
