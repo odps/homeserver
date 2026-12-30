@@ -13,6 +13,13 @@
     <string name="canal_silencio_que">Los que llegan de noche o no corren prisa</string>
     <string name="canal_talia">Talia</string>
     <string name="canal_talia_que">Lo que contesta cuando ya no estás en el chat</string>
+    <string name="compra">Compra</string>
+    <string name="widget_que">Lo que falta por comprar, para tacharlo desde aquí</string>
+    <string name="widget_anadir">Añadir a la lista</string>
+    <string name="widget_cuenta">Por comprar</string>
+    <string name="widget_ejemplo_1">Leche</string>
+    <string name="widget_ejemplo_2">Patatas, 2 kg</string>
+    <string name="widget_ejemplo_3">Pan</string>
     <string name="hecho">Hecho</string>
     <string name="posponer">Posponer 1 h</string>
 </resources>

@@ -107,10 +107,35 @@ val copiaIconos = tasks.register<CopiaIconos>("copiaIconos") {
 
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copiaIconos, CopiaIconos::salida) }
 
+/** El lector de libros de la web, dentro de esta: con el mismo, la posición es la misma. Sin pdf.js, que son 3 MB. */
+abstract class CopiaLector @Inject constructor(private val ficheros: FileSystemOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val lector: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val salida: DirectoryProperty
+
+    @TaskAction
+    fun copia() {
+        ficheros.sync {
+            from(lector.asFileTree)
+            into(salida.dir("libros/foliate"))
+        }
+    }
+}
+
+val copiaLector = tasks.register<CopiaLector>("copiaLector") {
+    lector.from(fileTree(rootDir.resolve("../apps/libros/web/vendor/foliate")) { exclude("pdf.js", "vendor/pdfjs/**", "ui/**") })
+}
+
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copiaLector, CopiaLector::salida) }
+
 tasks.withType<Test>().configureEach {
     // Tokens.kt se compara con lo que pone la web.
     val raiz = rootDir.resolve("..")
-    listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go", "apps/asistente/app.go").forEach {
+    listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go", "apps/asistente/app.go", "apps/compra/web.go", "apps/libros/web/assets/app.css",
+        "apps/agenda/web.go", "apps/cartera/web.go", "apps/casa/web.go", "apps/coche/web.go", "apps/entreno/web.go", "apps/gastos/web.go", "apps/habitos/web.go", "apps/leer/web.go", "apps/papeles/web.go", "apps/series/web.go").forEach {
         inputs.file(raiz.resolve(it)).withPathSensitivity(PathSensitivity.RELATIVE)
     }
     systemProperty("raiz", raiz.path)

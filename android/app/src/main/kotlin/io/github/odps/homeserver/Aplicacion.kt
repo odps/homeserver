@@ -5,12 +5,15 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import io.github.odps.homeserver.nucleo.Homeserver
+import java.io.File
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
@@ -34,6 +37,7 @@ class Aplicacion : Application() {
             so = "Android ${Build.VERSION.RELEASE}",
             versionCodigo = BuildConfig.VERSION_CODE.toLong(),
             depuracion = BuildConfig.LOCAL,
+            carpeta = File(noBackupFilesDir, "ficheros"),
         )
     }
 
@@ -45,6 +49,12 @@ class Aplicacion : Application() {
 
     /** Se ha tocado la notificación de Talia: abrir el chat. */
     val chatTocado = MutableStateFlow(false)
+
+    /** Se ha tocado el widget de Compra. */
+    val compraTocada = MutableStateFlow<CompraTocada?>(null)
+
+    /** Se ha tocado el widget de otra app: la que hay que abrir. */
+    val appTocada = MutableStateFlow<String?>(null)
 
     /** El aviso que se ha tocado en una notificación, hasta que su pantalla lo enseña. */
     val avisoTocado = MutableStateFlow<String?>(null)
@@ -60,9 +70,16 @@ class Aplicacion : Application() {
                 } else if (deVerdad) {
                     Tareas.quita(this@Aplicacion)
                     push.olvida()
+                    DescansoEntreno.quita(this@Aplicacion) // su alarma lleva el ejercicio, y sonaría en la cuenta siguiente
                     aMano.olvida()
                     avisoTocado.value = null
                     chatTocado.value = false
+                    compraTocada.value = null
+                    appTocada.value = null
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        WidgetCompra.borra(this@Aplicacion)
+                        WidgetHabitos.borra(this@Aplicacion)
+                    }
                 }
                 deVerdad = true
             }
@@ -77,6 +94,17 @@ class Aplicacion : Application() {
         }
         ambito.launch {
             nucleo.avisos.estado.mapNotNull { it.valor }.distinctUntilChanged().collect { notificaciones.ajusta(it) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ambito.launch {
+                combine(nucleo.vinculo, nucleo.compra.estado) { v, e -> (v != null) to e.valor }.distinctUntilChanged()
+                    .drop(1) // al arrancar aún no se ha leído nada, y el widget sigue como estaba
+                    .collect { WidgetCompra.enUnMomento(this@Aplicacion) }
+            }
+            ambito.launch {
+                combine(nucleo.vinculo, nucleo.habitos.pantalla.estado) { v, e -> (v != null) to e.valor }.distinctUntilChanged()
+                    .drop(1).collect { WidgetHabitos.enUnMomento(this@Aplicacion) }
+            }
         }
     }
 

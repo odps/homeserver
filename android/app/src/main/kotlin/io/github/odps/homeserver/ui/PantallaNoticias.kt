@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.odps.homeserver.Tareas
 import io.github.odps.homeserver.abre
 import io.github.odps.homeserver.aplicacion
 import io.github.odps.homeserver.comparte
@@ -97,7 +98,7 @@ fun PantallaNoticias(nucleo: Homeserver, alDia: (String) -> Unit) {
 }
 
 @Composable
-private fun Solapa(texto: String, esta: Boolean, onClick: () -> Unit) {
+fun Solapa(texto: String, esta: Boolean, onClick: () -> Unit) {
     val tinta by animateColorAsState(if (esta) color.ink else color.muted, corto(), label = "tinta")
     val raya by animateFloatAsState(if (esta) 1f else 0f, corto(), label = "raya")
     Box(Modifier.heightIn(min = 52.dp).width(IntrinsicSize.Max).selectable(esta, role = Role.Tab, onClick = onClick), Alignment.Center) {
@@ -339,6 +340,7 @@ private class Acciones(val nucleo: Homeserver, val contexto: android.content.Con
     fun guarda(n: Noticia) {
         ambito.launch {
             val r = nucleo.guarda(n.enlace, n.titulo)
+            if (r.isSuccess) Tareas.bajaLeer(contexto)
             when (r.getOrNull()) {
                 Guardado.GUARDADO -> voz.di("Guardada en Leer después", "Ver", aLeer)
                 Guardado.YA_ESTABA -> voz.di("Ya estaba en Leer después", "Ver", aLeer)
@@ -353,8 +355,7 @@ private class Acciones(val nucleo: Homeserver, val contexto: android.content.Con
 private fun acciones(nucleo: Homeserver): Acciones {
     val contexto = LocalContext.current
     val voz = LocalVoz.current
-    val web = web(nucleo)
-    return remember(nucleo, contexto, voz) { Acciones(nucleo, contexto, voz) { web.abre(app = "leer") } }
+    return remember(nucleo, contexto, voz) { Acciones(nucleo, contexto, voz) { contexto.aplicacion.appTocada.value = "leer" } }
 }
 
 @Composable

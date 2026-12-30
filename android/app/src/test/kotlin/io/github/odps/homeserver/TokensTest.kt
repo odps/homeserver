@@ -1,9 +1,12 @@
 package io.github.odps.homeserver
 
 import io.github.odps.homeserver.ui.Acento
+import io.github.odps.homeserver.ui.AcentoCompra
 import io.github.odps.homeserver.ui.AcentoInicio
+import io.github.odps.homeserver.ui.AcentoLibros
 import io.github.odps.homeserver.ui.AcentoNoticias
 import io.github.odps.homeserver.ui.AcentoTalia
+import io.github.odps.homeserver.ui.AppsNativas
 import io.github.odps.homeserver.ui.Claro
 import io.github.odps.homeserver.ui.Colores
 import io.github.odps.homeserver.ui.Letra
@@ -60,12 +63,23 @@ class TokensTest {
         compara("internal/gateway/hub/hub.go", AcentoInicio)
         compara("apps/noticias/web.go", AcentoNoticias)
         compara("apps/asistente/app.go", AcentoTalia)
+        compara("apps/compra/web.go", AcentoCompra)
+        // Dossier está en otro repositorio, y Libros tiene su propia hoja de estilo.
+        AppsNativas.values.filter { it.id != "dossier" && it.id != "libros" }.forEach { compara("apps/${it.id}/web.go", it.acento) }
+        val libros = Regex("""--accent: (#\w{6});""").findAll(raiz.resolve("apps/libros/web/assets/app.css").readText()).map { it.groupValues[1] }.distinct().toList()
+        assertEquals(libros, listOf(AcentoLibros.claro, AcentoLibros.oscuro).map { hex(it.value.toLong()) })
     }
 
     @Test
-    fun `el fondo de arranque es el de la app`() {
-        fun paper(carpeta: String) = Regex("#\\w{6}").find(raiz.resolve("android/app/src/main/res/$carpeta/colores.xml").readText())!!.value
-        assertEquals(hex(Claro.paper.value.toLong()), paper("values"))
-        assertEquals(hex(Oscuro.paper.value.toLong()), paper("values-night"))
+    fun `los colores del arranque y del widget son los de la app`() {
+        fun enXml(carpeta: String) = Regex("""<color name="(\w+)">(#\w{6})<""").findAll(raiz.resolve("android/app/src/main/res/$carpeta/colores.xml").readText())
+            .associate { it.groupValues[1] to it.groupValues[2] }
+        fun compara(carpeta: String, c: Colores, compra: Long) {
+            val suyos = enXml(carpeta)
+            assertEquals(setOf("paper", "card", "ink", "muted", "field", "compra"), suyos.keys)
+            assertEquals((campos(c) + ("compra" to hex(compra))).filterKeys { it in suyos }, suyos)
+        }
+        compara("values", Claro, AcentoCompra.claro.value.toLong())
+        compara("values-night", Oscuro, AcentoCompra.oscuro.value.toLong())
     }
 }

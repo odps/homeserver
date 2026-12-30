@@ -50,7 +50,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Unit, aTalia: () -> Unit) {
+fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Unit, aTalia: () -> Unit, aApp: (String) -> Unit) {
     val e = mira(nucleo.inicio)
     val digest = mira(nucleo.digest(null))
     val vinculo by nucleo.vinculo.collectAsStateWithLifecycle()
@@ -83,6 +83,7 @@ fun PantallaInicio(nucleo: Homeserver, aNoticias: () -> Unit, aAvisos: () -> Uni
                     } else {
                         val aqui = buildMap {
                             put("noticias", aNoticias)
+                            AppsNativas.keys.forEach { id -> put(id) { aApp(id) } }
                             if (v.chat) put("asistente", aTalia)
                         }
                         Rejilla(v.apps, web.abriendo, aqui.keys) { app -> aqui[app.id]?.invoke() ?: web.abre(app = app.id, seVe = true) }

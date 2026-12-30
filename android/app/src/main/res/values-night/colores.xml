@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="paper">#0f1113</color>
+    <color name="card">#181b1e</color>
+    <color name="ink">#eef0f2</color>
+    <color name="muted">#959aa1</color>
+    <color name="field">#656970</color>
+    <color name="compra">#7fd39c</color>
 </resources>

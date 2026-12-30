@@ -16,6 +16,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -30,6 +31,8 @@ class AlmacenDePrueba : Almacen {
     val ficheros = ConcurrentHashMap<String, ByteArray>()
     @Volatile var lleno: String? = null // el que ya no cabe
     @Volatile var ilegible: String? = null // el que no se deja leer, solo una vez
+    @Volatile var leQuedan: Int? = null // cuántas veces escribe antes de que muera la app
+    val muerto get() = leQuedan == 0
     override fun lee(nombre: String): ByteArray? {
         if (nombre == ilegible) return null.also { ilegible = null }
         return ficheros[nombre]?.takeIf { it.isNotEmpty() }
@@ -38,6 +41,8 @@ class AlmacenDePrueba : Almacen {
     override fun guarda(nombre: String, datos: ByteArray) {
         check(nombre.matches(Regex("[a-z0-9-]+"))) { nombre }
         if (nombre == lleno) throw java.io.IOException("lleno")
+        if (muerto) return
+        leQuedan = leQuedan?.dec()
         ficheros[nombre] = datos
     }
 
@@ -80,8 +85,14 @@ fun mal(estado: Int, codigo: String, mensaje: String = "No puede ser."): MockRes
     MockResponse.Builder().code(estado).addHeader("Content-Type", "application/json")
         .body("""{"error":{"code":"$codigo","message":"$mensaje","request_id":"abc"}}""").build()
 
-/** [crudo]: lo que ha llegado, si no era JSON. */
-class Pedido(val op: String, val cuerpo: JsonObject, val token: String?, val clave: String?, val crudo: String = "") {
+/** [bien], con su ETag; o un 304, si es lo que ya se tiene. */
+fun bienSiHaCambiado(p: Pedido, cuerpo: String): MockResponse {
+    val etag = "W/\"${(p.op + p.cuerpo + cuerpo).hashCode()}\""
+    return (if (p.siNoEs == etag) MockResponse.Builder().code(304) else bien(cuerpo).newBuilder()).addHeader("ETag", etag).build()
+}
+
+/** [crudo]: lo que ha llegado, si no era JSON. [siNoEs]: If-None-Match. */
+class Pedido(val op: String, val cuerpo: JsonObject, val token: String?, val clave: String?, val crudo: String = "", val siNoEs: String? = null) {
     fun texto(campo: String) = (cuerpo[campo] as? JsonPrimitive)?.contentOrNull
 }
 
@@ -102,7 +113,7 @@ class Servidor : AutoCloseable {
                 val crudo = request.body?.utf8().orEmpty().ifEmpty { "{}" }
                 val formulario = request.headers["Content-Type"]?.startsWith("multipart/form-data") == true
                 val p = Pedido(op, json.parseToJsonElement(if (formulario) "{}" else crudo).jsonObject,
-                    request.headers["Authorization"]?.removePrefix("Bearer "), request.headers["Idempotency-Key"], if (formulario) crudo else "")
+                    request.headers["Authorization"]?.removePrefix("Bearer "), request.headers["Idempotency-Key"], if (formulario) crudo else "", request.headers["If-None-Match"])
                 pedidos += p
                 return responde[op]?.invoke(p) ?: contesta(p)
             }
@@ -135,7 +146,7 @@ class Servidor : AutoCloseable {
                 bien("""{"access_token":"$t","expires_in":1800,"user":"luis","name":"Luis"}""")
             }
         }
-        else -> if (p.token !in valen) mal(401, "unauthenticated", "Hay que entrar otra vez.") else bien(fixture(p.op))
+        else -> if (p.token !in valen) mal(401, "unauthenticated", "Hay que entrar otra vez.") else bienSiHaCambiado(p, fixture(p.op))
     }
 
     private fun firmado(k: ByteArray, texto: String, firma: String?): Boolean =
@@ -148,6 +159,84 @@ class Servidor : AutoCloseable {
     override fun close() = web.close()
 }
 
+/** Una lista de la compra como la de verdad: separa, junta lo repetido y no hace dos veces la misma clave. */
+class Super(s: Servidor) {
+    class Suya(val id: String, var nombre: String, var hecha: Boolean, var rev: Int, var resto: String = "")
+
+    val cosas = mutableListOf<Suya>()
+    val historial = mutableListOf<String>()
+    private val claves = HashMap<String, Pair<String, String>>()
+    private var rev = 0
+
+    /** Claves repetidas con otro cuerpo: no puede haber ninguna. */
+    @Volatile var choques = 0
+
+    /** Qué pasa con una escritura: NO_LLEGA, SE_PIERDE lo contestado, o null. */
+    @Volatile var estropea: (Pedido) -> Estropicio? = { null }
+
+    enum class Estropicio { NO_LLEGA, SE_PIERDE }
+
+    init {
+        listOf(Op.ANADE, Op.TACHA, Op.CAMBIA, Op.QUITA, Op.TERMINA, "compra/list.get").forEach { op ->
+            s.responde[op] = { p -> if (p.token !in s.valen) null else contesta(p) }
+        }
+    }
+
+    private fun contesta(p: Pedido): MockResponse = synchronized(this) {
+        val tunel = MockResponse.Builder().code(502).addHeader("Content-Type", "text/html").body("<h1>502</h1>").build()
+        if (p.op == "compra/list.get") return bien(lista())
+        val que = estropea(p)
+        if (que == Estropicio.NO_LLEGA) return tunel
+        val cuerpo = p.op + p.cuerpo
+        val r = claves[p.clave!!]?.let { (antes, r) -> if (antes == cuerpo) bien(r) else mal(422, "idempotency_key_reused").also { choques++ } }
+            ?: haz(p)?.let { r -> bien(r).also { claves[p.clave] = cuerpo to r } }
+            ?: if (p.op == Op.ANADE) mal(400, "invalid_input", "No he entendido nada que añadir.") else mal(404, "not_found", "No existe.")
+        if (que == Estropicio.SE_PIERDE) tunel else r
+    }
+
+    private fun json(c: Suya) = """{"id":"${c.id}","rev":${c.rev},"name":"${c.nombre}","section":"otros","done":${c.hecha}${c.resto}}"""
+
+    fun lista() = synchronized(this) {
+        """{"items":[${cosas.joinToString(",", transform = ::json)}],"sections":[{"key":"fruta","label":"Fruta"},{"key":"otros","label":"Otros"}],"running":[],"usual":[{"name":"Café","times":3}]}"""
+    }
+
+    fun pon(nombre: String, hecha: Boolean = false) = synchronized(this) {
+        Suya(java.util.UUID.randomUUID().toString(), nombre, hecha, ++rev).also { cosas += it }
+    }
+
+    fun nombres() = synchronized(this) { cosas.map { it.nombre } }
+
+    private fun haz(p: Pedido): String? {
+        val ids = (p.cuerpo["ids"] as? JsonArray)?.map { (it as JsonPrimitive).content }.orEmpty()
+        check(ids.size <= 400)
+        val una = cosas.find { it.id == p.texto("id") }
+        when (p.op) {
+            Op.ANADE -> {
+                val nombres = p.texto("text")?.split(",")?.map { it.trim() } ?: listOf(p.texto("name")!!)
+                if (nombres.any { it.startsWith("mala") }) return null
+                val suyas = nombres.map { n ->
+                    cosas.find { !it.hecha && it.nombre.equals(n, ignoreCase = true) }?.let { it to "already" } ?: (pon(n) to "added")
+                }
+                if (p.texto("done") == "true") suyas.forEach { (c, _) -> c.hecha = true; c.rev = ++rev }
+                return """{"added":[${suyas.joinToString(",") { (c, r) -> """{"item":${json(c)},"result":"$r"}""" }}]}"""
+            }
+            Op.TACHA -> cosas.filter { it.id in ids }.forEach { it.hecha = p.texto("done") == "true"; it.rev = ++rev }
+            Op.CAMBIA -> (una ?: return null).run {
+                nombre = p.texto("name")!!
+                resto = listOf("qty", "note").mapNotNull { k -> p.texto(k)?.let { ""","$k":"$it"""" } }.joinToString("")
+                rev = ++this@Super.rev
+            }
+            Op.QUITA -> cosas.remove(una ?: return null)
+            Op.TERMINA -> cosas.filter { it.id in ids }.let { compradas ->
+                historial += compradas.map { it.nombre }
+                cosas.removeAll(compradas)
+                return """{"count":${compradas.size}}"""
+            }
+        }
+        return "{}"
+    }
+}
+
 /** Un móvil. [otraVez] es cerrar la app y abrirla. */
 class Movil(val s: Servidor) {
     val almacen = AlmacenDePrueba()
@@ -155,13 +244,20 @@ class Movil(val s: Servidor) {
     val reloj = RelojDePrueba()
     @Volatile var sinRed = false
 
+    /** Antes de cada petición, cuando aún no ha salido nada. */
+    @Volatile var alPedir: () -> Unit = {}
+
+    /** Para los ficheros. null: los tests que no los usan. */
+    var carpeta: File? = null
+
     private val http = OkHttpClient.Builder().addInterceptor {
-        if (sinRed) throw UnknownHostException("prueba.example")
+        if (sinRed || almacen.muerto) throw UnknownHostException("prueba.example")
+        alPedir()
         it.proceed(it.request())
     }.build()
 
     fun otraVez(publicada: String = "${s.direccion}/app.json", depuracion: Boolean = true) =
-        Homeserver(almacen, clave, http, reloj, "2026.11.09-abcdef0", "Prueba 1", "Android 16", 100, depuracion, publicada)
+        Homeserver(almacen, clave, http, reloj, "2026.11.09-abcdef0", "Prueba 1", "Android 16", 100, depuracion, publicada, carpeta)
 
     fun vuelta(direccion: String, code: String = "codigo") =
         "io.github.odps.homeserver://vinculado?code=$code&state=${Regex("state=([^&]+)").find(direccion)!!.groupValues[1]}"

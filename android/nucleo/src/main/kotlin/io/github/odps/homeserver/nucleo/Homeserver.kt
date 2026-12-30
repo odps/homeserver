@@ -1,9 +1,11 @@
 package io.github.odps.homeserver.nucleo
 
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -60,16 +62,18 @@ private class Direccion(val url: String)
  * se queda guardado para cuando no haya red, y lo que se escribe pasa siempre por la cola.
  */
 class Homeserver(
-    private val almacen: Almacen,
+    internal val almacen: Almacen,
     private val clave: ClaveDispositivo,
     http: OkHttpClient,
-    private val reloj: Clock,
+    internal val reloj: Clock,
     version: String,
-    modelo: String,
+    internal val modelo: String,
     so: String,
     private val versionCodigo: Long,
     private val depuracion: Boolean = false,
     private val publicada: String = PUBLICADA,
+    /** Donde van los [ficheros], cifrados: que no entre en las copias de Android. */
+    carpeta: File? = null,
 ) {
     private val union = MutableStateFlow(
         almacen.lee(VINCULO)?.let { runCatching { json.decodeFromString(Vinculo.serializer(), it.decodeToString()) }.getOrNull() },
@@ -78,11 +82,11 @@ class Homeserver(
 
     private val red = Red(http)
     private val vinculacion = Vinculacion(almacen, clave, red, reloj, version, modelo, so, depuracion)
-    private val sesion: Sesion = Sesion(red, clave, reloj, version, vinculo, ::olvida)
+    internal val sesion: Sesion = Sesion(red, clave, reloj, version, vinculo, ::olvida)
 
     // Guarda la cola, la caché y lo que se ve. Con él cogido no se habla con la red.
     private val local = Mutex()
-    private val cola = Cola(almacen)
+    internal val cola = Cola(almacen)
     private val salida = Turno()
     private var atascada = false // en el último turno de la cola el servidor no contestaba
     private val paradas = HashSet<String>() // o sí, pero no la app de estas cosas ([deQue])
@@ -129,6 +133,31 @@ class Homeserver(
 
     /** La conversación con Talia. */
     val chat = Chat(almacen, reloj, vinculo, sesion, local)
+
+    /** La lista de la compra. */
+    val compra = Compra(this, reloj)
+
+    // Las de [AppConCola]: cada una, en su fichero.
+    val agenda = Agenda(this)
+    val cartera = Cartera(this)
+    val casa = Casa(this)
+    val coche = Coche(this)
+    val dossier = Dossier(this)
+    val entreno = Entreno(this)
+    val gastos = Gastos(this)
+    val habitos = Habitos(this)
+    val leer = Leer(this)
+    val libros = Libros(this)
+    val papeles = Papeles(this)
+    val series = Series(this)
+
+    /** Lo que se baja entero: libros, carteles… */
+    val ficheros = Ficheros(this, carpeta)
+
+    internal val apps: MutableMap<String, AppConCola> =
+        listOf(agenda, cartera, casa, coche, dossier, entreno, gastos, habitos, leer, libros, papeles, series).associateByTo(ConcurrentHashMap()) { it.nombre }
+
+    private fun appDe(e: Escritura) = apps[e.op.substringBefore('/')]
 
     /** null: el de hoy. */
     fun digest(dia: String?): Dato<Digest> = if (dia == null) hoy else digestDe(dia)
@@ -201,6 +230,7 @@ class Homeserver(
                 // Cada cosa por su lado: que falle una no deja las demás.
                 siSePuede { almacen.borraTodo() }
                 siSePuede { clave.borra() }
+                siSePuede { ficheros.olvida() }
                 nadaDeAntes(porPedir = false)
                 union.value = null
             }
@@ -214,8 +244,9 @@ class Homeserver(
         chat.olvida()
         ensenados = null
         recibe.value = false
-        val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy) + digests.values
+        val todo: List<Guardable<*>> = listOf(portada, bandeja, dias, hoy, compra.lista) + digests.values // con la cola ya vacía: Compra cuenta otra vez
         todo.forEach { it.olvida(porPedir) }
+        apps.values.forEach { it.olvida(porPedir) }
         enLeer.value = emptySet()
         enLeerLeidas = true
     }
@@ -288,6 +319,15 @@ class Homeserver(
         if (entiende(EstadoGuardado.serializer(), respuesta).state == "already") Guardado.YA_ESTABA else Guardado.GUARDADO
     }
 
+    /** Quita de la cola un enlace por guardar. false: ya ha salido, o puede que sí. */
+    internal suspend fun noGuarda(enlace: String): Boolean = enLocal {
+        val e = cola.pendientes.find { it.op == Op.GUARDA && it.texto("url") == enlace && !it.salio } ?: return@enLocal false
+        cola.cambia(cola.pendientes - e)
+        ponEnLeer(enLeerAhora() - enlace)
+        leer.pinta()
+        true
+    }
+
     /** Lo que contesta el servidor, o null si se queda en la cola. */
     private suspend fun manda(e: Escritura, vararg donde: Guardable<*>): String? {
         val respuesta = CompletableDeferred<Result<String>>()
@@ -307,7 +347,8 @@ class Homeserver(
         enLocal {
             if (union.value == null) return@enLocal false
             cola.pon(e)
-            donde.forEach { it.toca(e) }
+            donde.forEach { it.toca(listOf(e)) }
+            appDe(e)?.pinta()
             if (e.op == Op.GUARDA) e.texto("url")?.let { ponEnLeer(enLeerAhora() + it) }
             true
         }
@@ -326,17 +367,47 @@ class Homeserver(
             desmentida = false
             bandeja.pide()
         }
+        compra.ponAlDia()
+        apps.values.forEach { it.ponAlDia() }
         return nada
     }
 
     private suspend fun vacia(): Boolean {
         while (true) {
-            val e = enLocal { siguiente().takeIf { union.value != null } } ?: return enLocal { cola.pendientes.isEmpty() }
+            val v = union.value
+            val e = enLocal {
+                if (v == null || union.value !== v) null
+                else siguiente()?.also { if ((it.op == Op.ANADE || it.op == Op.GUARDA) && (!it.salio || it.desde == null)) cola.vaASalir(it, reloj.millis()) }
+            } ?: return cola.cuantas.value == 0
+            val app = appDe(e)
+            if (app != null && e.cosa != null) {
+                if (sale(app, e, v!!)) continue else return false
+            }
+            var enviada = false
             try {
-                val r = sesion.pide(e.op, e.cuerpo, e.id)
-                enLocal { cola.sale(e, hecha = true) }
+                val r = sesion.manda(e.op, QueAvisa(e.cuerpo.enCuerpo()) { enviada = true }, e.id)
+                val hecha = compra.contestada(e, r)
+                enLocal {
+                    // Lo que aún no se ha leído del disco también tiene que quedar con esto hecho.
+                    if (e.op.startsWith("compra/") && union.value === v) compra.lista.carga()
+                    when {
+                        union.value !== v -> {} // se ha desvinculado, y quizá unido otra vez
+                        hecha.op == Op.ANADE -> compra.anadida(e, hecha)
+                        else -> {
+                            cola.sale(e, hecha = true)
+                            app?.salioOtra()
+                            if (e.op.startsWith("compra/")) compra.pinta()
+                        }
+                    }
+                }
                 esperando[e.id]?.complete(Result.success(r))
             } catch (a: Averia) {
+                if (!enviada && !e.salio) enLocal { if (e.op == Op.ANADE) compra.noSalio(e) else cola.noSalio(e) }
+                if (compra.noLaConoce(e, a)) {
+                    // El servidor ha vuelto a una versión de antes: ya la hará cuando se actualice.
+                    enLocal { paradas += deQue(e) }
+                    continue
+                }
                 // Un 500 puede ser de un momento, pero no va a parar a las demás para siempre.
                 if (!a.definitiva && (a.estado != 500 || e.fallos + 1 < MAX_FALLOS)) {
                     enLocal {
@@ -348,7 +419,13 @@ class Homeserver(
                     continue
                 }
                 enLocal {
-                    cola.sale(e, hecha = false)
+                    if (union.value !== v) return@enLocal
+                    if (compra.rechazada(e, a)) return@enLocal
+                    // Un enlace que se guardó sin red: nadie espera ya la respuesta, así que se queda a la vista en Leer.
+                    if (e.op == Op.GUARDA && esperando[e.id] == null) {
+                        cola.cambia(cola.pendientes.map { if (it.id == e.id) it.copy(id = UUID.randomUUID().toString(), salio = false, motivo = a.fallo.texto) else it })
+                    } else cola.sale(e, hecha = false)
+                    app?.salioOtra()
                     if (e.op == Op.GUARDA) ponEnLeer(enLeerAhora() - e.texto("url").orEmpty())
                     if (e.op == Op.HECHO_AVISO || e.op == Op.POSPON_AVISO) {
                         ensenados?.let {
@@ -363,10 +440,53 @@ class Homeserver(
         }
     }
 
+    /** Una de una [AppConCola]. false: con el servidor así no vale la pena seguir. */
+    private suspend fun sale(app: AppConCola, e: Escritura, v: Vinculo): Boolean {
+        var enviada = false
+        try {
+            val r = app.manda(e) { enviada = true }
+            enLocal { if (union.value === v) app.contestada(e, r) }
+        } catch (a: Averia) {
+            if (!enviada && !e.salio) enLocal { if (union.value === v) app.noSalio(e) }
+            // Un servidor anterior: ya lo hará cuando se actualice.
+            val anterior = a.estado == 404 && a.definitiva && !app.laConoce()
+            enLocal {
+                when {
+                    union.value !== v -> {}
+                    anterior -> paradas += app.nombre
+                    a.definitiva -> app.rechazada(e, a)
+                    // Falla esto, y lo demás de la app puede salir.
+                    a.estado == 500 && a.codigo.isNotEmpty() -> {
+                        app.otroFallo(e, a)
+                        paradas += "${app.nombre} ${e.cosa}"
+                    }
+                    a.estado == 503 && a.codigo.isNotEmpty() -> paradas += app.nombre
+                    // Un fichero puede no acabar nunca de subir con mala cobertura: que no pare lo pequeño.
+                    e.adjunto != null && a.fallo == Fallo.ServidorCaido -> paradas += "${app.nombre} ${e.cosa}"
+                    else -> atascada = true
+                }
+            }
+        }
+        return !atascada
+    }
+
     /** La primera que puede salir. Lo que va detrás de una parada, sobre lo mismo, espera con ella. */
-    private fun siguiente(): Escritura? = cola.pendientes.firstOrNull { e ->
-        val de = deQue(e)
-        de.none { it in paradas }.also { if (!it) paradas += de }
+    private fun siguiente(): Escritura? {
+        val esperan = HashSet<String>() // las cosas con algo por delante
+        if (compra.caducan()) return siguiente()
+        val deCompra = cola.pendientes.esperanEnCompra()
+        for (e in cola.pendientes) {
+            val app = appDe(e)
+            if (app != null && e.cosa != null) {
+                app.prepara(e, paradas, esperan)?.let { return it }
+                continue
+            }
+            if (e.motivo != null || e.id in deCompra) continue
+            val de = deQue(e)
+            if (de.none { it in paradas }) return e
+            paradas += de
+        }
+        return null
     }
 
     /** De qué depende que salga: de su app o, si es de un aviso, de lo que se haga antes con él. */
@@ -378,7 +498,7 @@ class Homeserver(
     // ---- Avisos como notificaciones ----
 
     /** La clave pública del servidor (VAPID, en base64url), que el transporte pide para dar un destino. */
-    suspend fun clavePush(): Result<String> = intenta { entiende(ClavePush.serializer(), pidePush("hub/push.key")).key }
+    suspend fun clavePush(): Result<String> = intenta { entiende(ClavePush.serializer(), pideNueva("hub/push.key")).key }
 
     /**
      * Desde ahora los avisos llegan a [destino]. Los que ya estaban no se notifican.
@@ -398,7 +518,7 @@ class Homeserver(
             // Antes de pedirlo: uno que llegue entre medias es nuevo, y sale en el primer repaso.
             val atrasados = if (recibe.value) null else bajaBandeja(v).filter { !it.leido }.associate { it.id to it.hora }
             try {
-                pidePush("hub/push.set") {
+                pideNueva("hub/push.set") {
                     put("endpoint", destino.endpoint)
                     put("p256dh", destino.p256dh)
                     put("auth", destino.auth)
@@ -420,7 +540,7 @@ class Homeserver(
     suspend fun apagaPush(): Result<Unit> = intenta {
         repasando.withLock {
             try {
-                pidePush("hub/push.unset")
+                pideNueva("hub/push.unset")
             } catch (a: Averia) {
                 if (a.fallo != Fallo.ServidorAnterior) throw a // ese no manda ninguno
             }
@@ -431,7 +551,7 @@ class Homeserver(
     /** Pide un aviso de prueba para este móvil: llega como los demás. */
     suspend fun pruebaPush(): Result<Unit> = intenta {
         try {
-            pidePush("hub/push.test")
+            pideNueva("hub/push.test")
         } catch (a: Averia) {
             // El servidor ya no tiene este móvil: que se vea, para poder activarlo otra vez.
             if (a.codigo == "push_off") repasando.withLock { enLocal { ponEnsenados(null) } }
@@ -473,7 +593,8 @@ class Homeserver(
         return enLocal { bandeja.estado.value.valor.takeIf { union.value == v } ?: throw desvinculado() }.avisos
     }
 
-    private suspend fun pidePush(op: String, cuerpo: JsonObjectBuilder.() -> Unit = {}): String =
+    /** Para lo que un servidor anterior puede no tener. */
+    internal suspend fun pideNueva(op: String, cuerpo: JsonObjectBuilder.() -> Unit = {}): String =
         try {
             sesion.pide(op, buildJsonObject(cuerpo))
         } catch (a: Averia) {
@@ -576,24 +697,30 @@ class Homeserver(
         }
         enLocal {
             if (union.value == v) {
-                val mias = cola.desde(sello).filter { it.op == Op.GUARDA }.mapNotNull { it.texto("url") }
+                val mias = cola.desde(sello).filter { it.op == Op.GUARDA && it.motivo == null }.mapNotNull { it.texto("url") }
                 ponEnLeer(enLeerAhora() - enlaces.toSet() + hay + mias)
             }
         }
     }
 
-    private suspend fun <R> enLocal(hace: () -> R): R = local.withLock { withContext(Dispatchers.IO) { hace() } }
+    internal suspend fun <R> enLocal(hace: () -> R): R = local.withLock { withContext(Dispatchers.IO) { hace() } }
 
     /** Algo que se ve y se guarda. Todo menos [refresca], con el candado [local] cogido. */
-    private inner class Guardable<T : Any>(
+    internal inner class Guardable<T : Any>(
         private val fichero: String?,
         forma: KSerializer<T>,
         private val aplica: (T, Escritura) -> T,
         private val vale: (T) -> Boolean = { true },
+        private val alCambiar: () -> Unit = {},
         private val baja: suspend () -> T,
     ) : Dato<T> {
         private val visto = MutableStateFlow(Estado<T>(null, null, cargando = true, fallo = null))
         override val estado: StateFlow<Estado<T>> = visto.asStateFlow()
+
+        private fun ensena(e: Estado<T>) {
+            visto.value = e
+            alCambiar()
+        }
 
         private val forma = Cacheado.serializer(forma)
         private val turno = Turno()
@@ -621,7 +748,7 @@ class Homeserver(
                     pidiendo = true
                     carga()
                     enLeerAhora()
-                    visto.value = visto.value.copy(cargando = true)
+                    ensena(visto.value.copy(cargando = true))
                     sello = cola.sello()
                     union.value
                 } ?: throw desvinculado()
@@ -633,13 +760,13 @@ class Homeserver(
                 }
                 ultima = true
             } catch (a: Averia) {
-                enLocal { visto.value = visto.value.copy(fallo = a.fallo) }
+                enLocal { ensena(visto.value.copy(fallo = a.fallo)) }
                 ultima = false
             } finally {
                 withContext(NonCancellable) {
                     enLocal {
                         pidiendo = false
-                        visto.value = visto.value.copy(cargando = false)
+                        ensena(visto.value.copy(cargando = false))
                     }
                 }
             }
@@ -651,26 +778,30 @@ class Homeserver(
             leido = true
             val c = fichero?.let(almacen::lee)?.let { runCatching { json.decodeFromString(forma, it.decodeToString()) }.getOrNull() }
                 ?.takeIf { vale(it.valor) }
-            visto.value = visto.value.copy(
+            ensena(visto.value.copy(
                 valor = c?.let { cola.pendientes.fold(it.valor, aplica) },
                 de = c?.let { Instant.ofEpochMilli(it.de) },
                 cargando = pidiendo,
-            )
+            ))
+            // Lo que se quitó y no llegó a escribirse aquí no puede volver cuando ya no esté en la cola.
+            if (c != null && visto.value.valor != c.valor) escribe()
         }
 
-        fun toca(e: Escritura) {
+        fun toca(es: List<Escritura>) = cambia { es.fold(it, aplica) }
+
+        fun cambia(como: (T) -> T) {
             carga()
             val antes = visto.value.valor ?: return
-            val nuevo = aplica(antes, e)
+            val nuevo = como(antes)
             if (nuevo != antes) {
-                visto.value = visto.value.copy(valor = nuevo)
+                ensena(visto.value.copy(valor = nuevo))
                 escribe()
             }
         }
 
         fun pon(valor: T, de: Instant) {
             leido = true
-            visto.value = Estado(valor, de, cargando = pidiendo, fallo = null)
+            ensena(Estado(valor, de, cargando = pidiendo, fallo = null))
             escribe()
             // El de hoy también es el de su día, para verlo mañana en el archivo sin red.
             if (this === hoy && valor is Digest) digestDe(valor.dia).pon(valor, de)
@@ -678,7 +809,7 @@ class Homeserver(
 
         fun olvida(porPedir: Boolean) {
             leido = true
-            visto.value = Estado(null, null, cargando = porPedir, fallo = null)
+            ensena(Estado(null, null, cargando = porPedir, fallo = null))
         }
 
         private fun escribe() {

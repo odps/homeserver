@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="entreno_canal_cuenta">Descanso en marcha</string>
+    <string name="entreno_canal_cuenta_que">La cuenta atrás entre series, sin sonido</string>
+    <string name="entreno_canal_fin">Fin del descanso</string>
+    <string name="entreno_canal_fin_que">Cuando toca la siguiente serie. También vibra</string>
+    <string name="entreno_descanso">Descanso</string>
+    <string name="entreno_a_por_ella">A por la siguiente</string>
+    <string name="entreno_mas">+30 s</string>
+    <string name="entreno_saltar">Saltar</string>
+</resources>

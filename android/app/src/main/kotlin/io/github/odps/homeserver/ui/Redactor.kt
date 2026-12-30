@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -63,6 +64,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -72,6 +79,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -258,7 +266,8 @@ fun Redactor(
                         Iconos.mas, if (menu) "Cerrar" else "Añadir una foto, un PDF o tu ubicación",
                         Modifier.graphicsLayer { rotationZ = giro }, color.ink2,
                     ) { menu = !menu }
-                    Caja(texto, foco, aMano.listo != null, Modifier.weight(1f))
+                    val pista = if (aMano.listo == null) "Escribe a Talia" else if (letraGrande) "Añade algo" else "Añade algo, si quieres"
+                    Caja(texto, foco, pista, Modifier.weight(1f))
                     val hay = texto.text.isNotBlank() || aMano.listo != null
                     Redondo(if (hay) Iconos.manda else Iconos.micro, if (hay) "Enviar" else "Grabar una nota de voz", mandando) {
                         if (hay) mandaLoEscrito() else micro.launch(Manifest.permission.RECORD_AUDIO)
@@ -269,15 +278,24 @@ fun Redactor(
     }
 }
 
+/** [alIntro]: lo que hace el «intro» del teclado. Sin él, otra línea. */
 @Composable
-private fun Caja(texto: TextFieldState, foco: FocusRequester, conAdjunto: Boolean, modifier: Modifier) {
-    val pista = if (!conAdjunto) "Escribe a Talia" else if (letraGrande) "Añade algo" else "Añade algo, si quieres"
+fun Caja(
+    texto: TextFieldState, foco: FocusRequester, pista: String, modifier: Modifier, nombre: String = pista,
+    mayusculas: KeyboardCapitalization = KeyboardCapitalization.Sentences, alIntro: (() -> Unit)? = null,
+) {
     BasicTextField(
         texto,
-        modifier.focusRequester(foco).semantics { contentDescription = pista },
+        modifier.focusRequester(foco).semantics { contentDescription = nombre }.onPreviewKeyEvent {
+            // El de un teclado de verdad no llega como acción.
+            val intro = alIntro != null && (it.key == Key.Enter || it.key == Key.NumPadEnter) && !it.isShiftPressed
+            if (intro && it.type == KeyEventType.KeyDown) alIntro()
+            intro
+        },
         textStyle = Estilo.texto.copy(color = color.ink),
         cursorBrush = SolidColor(aspecto.accent),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        keyboardOptions = KeyboardOptions(mayusculas, imeAction = if (alIntro == null) ImeAction.Default else ImeAction.Send),
+        onKeyboardAction = alIntro?.let { haz -> KeyboardActionHandler { haz() } },
         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
         decorator = { dentro ->
             Box(
@@ -293,7 +311,7 @@ private fun Caja(texto: TextFieldState, foco: FocusRequester, conAdjunto: Boolea
 }
 
 @Composable
-private fun Redondo(icono: ImageVector, nombre: String, ocupado: Boolean, onClick: () -> Unit) {
+fun Redondo(icono: ImageVector, nombre: String, ocupado: Boolean, onClick: () -> Unit) {
     val fondo by animateColorAsState(aspecto.accent.copy(alpha = if (ocupado) .6f else 1f), corto(), label = "redondo")
     Box(
         Modifier.size(Medida.tap).clip(CircleShape).background(fondo).clickable(enabled = !ocupado, role = Role.Button, onClick = onClick)

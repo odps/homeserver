@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import io.github.odps.homeserver.ui.MesaPapeles
 import io.github.odps.homeserver.ui.Raiz
 import io.github.odps.homeserver.ui.Tema
 import kotlinx.coroutines.launch
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        MesaPapeles.recoge(aplicacion)
         aplicacion.ambito.launch { aplicacion.push.repasa() }
     }
 
@@ -55,6 +57,9 @@ class MainActivity : ComponentActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         Notificaciones.avisoDe(intent)?.let { aplicacion.avisoTocado.value = it }
         if (Notificaciones.esDelChat(intent)) aplicacion.chatTocado.value = true
+        CompraTocada.de(intent)?.let { aplicacion.compraTocada.value = it }
+        if (intent.action == VER_HABITOS) aplicacion.appTocada.value = "habitos"
+        if (intent.action == VER_LEER) aplicacion.appTocada.value = "leer"
         if (intent.action == Intent.ACTION_VIEW) intent.data?.let(aplicacion.union::llega)
     }
 }

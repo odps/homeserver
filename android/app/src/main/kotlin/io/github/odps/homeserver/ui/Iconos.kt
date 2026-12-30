@@ -57,11 +57,12 @@ object Iconos {
     val foto = linea("M4 5h16v14H4ZM4 16l4.8-4.8 3.7 3.7 2.6-2.6L20 17M15.8 9h.01")
     val pdf = linea("M6.5 3.5h7.5l4 4v13H6.5ZM14 3.5v4h4M9.5 12h5M9.5 15.5h5")
     val lugar = linea("M12 21c-4.4-4.4-6.6-7.7-6.6-10.6a6.6 6.6 0 0 1 13.2 0C18.6 13.3 16.4 16.6 12 21ZM14.4 10.4a2.4 2.4 0 1 1-4.8 0a2.4 2.4 0 1 1 4.8 0Z")
+    val puntos = linea("M5.5 12h.01M12 12h.01M18.5 12h.01", grueso = 2.8f)
 
-    private fun linea(d: String, lleno: Boolean = false): ImageVector = ImageVector.Builder("", 24.dp, 24.dp, 24f, 24f)
+    private fun linea(d: String, lleno: Boolean = false, grueso: Float = 1.7f): ImageVector = ImageVector.Builder("", 24.dp, 24.dp, 24f, 24f)
         .addPath(
             addPathNodes(d), fill = if (lleno) SolidColor(Color.Black) else null, stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            strokeLineWidth = grueso, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
         ).build()
 }
 

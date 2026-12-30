@@ -49,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +75,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import io.github.odps.homeserver.CompraTocada
 import io.github.odps.homeserver.Union
 import io.github.odps.homeserver.abre
 import io.github.odps.homeserver.aplicacion
@@ -155,8 +157,12 @@ private const val INICIO = "inicio"
 private const val NOTICIAS = "noticias"
 private const val DIA = "noticias/{dia}"
 private const val TALIA = "talia"
+private const val APP = "app/{id}"
 private const val AVISOS = "avisos"
 private const val YO = "yo"
+
+/** Las que cuelgan de otra: entran de lado. */
+private val DENTRO = setOf(DIA, APP)
 
 @Composable
 private fun Dentro(nucleo: Homeserver, union: Union) {
@@ -168,7 +174,8 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     val avisos by nucleo.avisos.estado.collectAsStateWithLifecycle()
     // Lo cuentan los dos, y vale el último: un push baja los avisos y no el inicio.
     val sinLeer = if ((avisos.de ?: Instant.MIN) > (inicio.de ?: Instant.MIN)) avisos.valor?.sinLeer else inicio.valor?.sinLeer
-    val ruta = nav.currentBackStackEntryAsState().value?.destination?.route
+    val entrada = nav.currentBackStackEntryAsState().value
+    val ruta = entrada?.destination?.route
 
     val dice by union.dice.collectAsStateWithLifecycle()
     LaunchedEffect(dice) {
@@ -178,10 +185,18 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         }
     }
 
-    fun ve(a: String) = nav.navigate(a) {
-        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
+    fun ve(a: String) {
+        // Las apps cuelgan del inicio: no se guardan, o «Inicio» volvería a ellas en vez de al inicio.
+        if (nav.popBackStack(APP, inclusive = true) && a == INICIO) return
+        nav.navigate(a) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+    fun aApp(id: String) {
+        nav.popBackStack(INICIO, inclusive = false, saveState = true)
+        nav.navigate("app/$id") { launchSingleTop = true }
     }
 
     // Se ha tocado una notificación: su aviso está en la bandeja.
@@ -195,6 +210,19 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         app.chatTocado.value = false
         ve(TALIA)
     }
+    // Desde el widget. Con [CompraTocada.ANADIR], el teclado lo saca la pantalla.
+    val compraTocada by app.compraTocada.collectAsStateWithLifecycle()
+    LaunchedEffect(compraTocada) {
+        if (compraTocada == null) return@LaunchedEffect
+        if (compraTocada == CompraTocada.LISTA) app.compraTocada.value = null
+        if (entrada?.arguments?.getString("id") != "compra") aApp("compra")
+    }
+    val appTocada by app.appTocada.collectAsStateWithLifecycle()
+    LaunchedEffect(appTocada) {
+        val id = appTocada ?: return@LaunchedEffect
+        app.appTocada.value = null
+        if (entrada?.arguments?.getString("id") != id) aApp(id)
+    }
     // Al volver a otra pestaña que no sea el inicio, nadie más lo lee del disco.
     LaunchedEffect(Unit) { if (inicio.valor == null) nucleo.inicio.refresca() }
     val hayChat = inicio.valor?.chat ?: (ruta == TALIA)
@@ -203,7 +231,8 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
 
     var altoBarra by remember { mutableIntStateOf(0) }
     val hayNoticias = inicio.valor?.apps?.any { it.id == NOTICIAS } ?: true
-    CompositionLocalProvider(LocalVoz provides voz) {
+    val pie = remember { mutableStateMapOf<Any, Int>() }
+    CompositionLocalProvider(LocalVoz provides voz, LocalAltoPie provides pie) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
@@ -211,21 +240,24 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
                 .consumeWindowInsets(PaddingValues(bottom = with(LocalDensity.current) { altoBarra.toDp() }))) {
                 NavHost(
                     nav, INICIO, Modifier.fillMaxSize(),
-                    enterTransition = { if (targetState.destination.route == DIA) entraDeLado() else fadeIn(corto()) },
+                    enterTransition = { if (targetState.destination.route in DENTRO) entraDeLado() else fadeIn(corto()) },
                     exitTransition = { fadeOut(corto(120)) },
                     popEnterTransition = { fadeIn(corto()) },
-                    popExitTransition = { if (initialState.destination.route == DIA) saleDeLado() else fadeOut(corto(120)) },
+                    popExitTransition = { if (initialState.destination.route in DENTRO) saleDeLado() else fadeOut(corto(120)) },
                 ) {
-                    composable(INICIO) { PantallaInicio(nucleo, { ve(NOTICIAS) }, { ve(AVISOS) }, { ve(TALIA) }) }
+                    composable(INICIO) { PantallaInicio(nucleo, { ve(NOTICIAS) }, { ve(AVISOS) }, { ve(TALIA) }, ::aApp) }
                     composable(NOTICIAS) { Tema(AcentoNoticias) { PantallaNoticias(nucleo) { nav.navigate("noticias/$it") } } }
                     composable(DIA) { e ->
                         Tema(AcentoNoticias) { PantallaDia(nucleo, e.arguments?.getString("dia").orEmpty()) { nav.popBackStack(DIA, inclusive = true) } }
+                    }
+                    composable(APP) { e ->
+                        AppsNativas[e.arguments?.getString("id")]?.let { PantallaApp(it, nucleo) { nav.popBackStack(APP, inclusive = true) } }
                     }
                     composable(TALIA) { Tema(AcentoTalia) { PantallaTalia(nucleo) } }
                     composable(AVISOS) { PantallaAvisos(nucleo) }
                     composable(YO) { PantallaYo(nucleo, union) }
                 }
-                LoQueDice(barra, Modifier.align(Alignment.BottomCenter))
+                LoQueDice(barra, Modifier.align(Alignment.BottomCenter).padding(bottom = with(LocalDensity.current) { (pie.values.maxOrNull() ?: 0).toDp() }))
             }
             Barra(
                 listOfNotNull(
@@ -235,7 +267,7 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
                     Destino(AVISOS, "Avisos", Iconos.avisos, AcentoInicio, sinLeer ?: 0),
                     Destino(YO, "Yo", Iconos.yo, AcentoInicio),
                 ),
-                if (ruta == DIA) NOTICIAS else ruta, Modifier.onSizeChanged { altoBarra = it.height }, ::ve,
+                if (ruta == DIA) NOTICIAS else if (ruta == APP) INICIO else ruta, Modifier.onSizeChanged { altoBarra = it.height }, ::ve,
             )
         }
     }

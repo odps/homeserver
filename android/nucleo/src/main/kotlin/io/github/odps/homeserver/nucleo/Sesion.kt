@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.RequestBody
+import okhttp3.Response
 
 @Serializable
 private class Reto(val challenge: String)
@@ -45,18 +46,25 @@ internal class Sesion(
 
     suspend fun pide(op: String, cuerpo: JsonObject, clave: String? = null): String = manda(op, cuerpo.enCuerpo(), clave)
 
-    suspend fun manda(op: String, cuerpo: RequestBody, clave: String? = null, plazo: Duration? = null): String {
+    suspend fun manda(op: String, cuerpo: RequestBody, clave: String? = null, plazo: Duration? = null): String =
+        conToken { v, t -> red.manda(v.servidor, op, cuerpo, t, clave, plazo) }
+
+    /** [ruta]: «libros/file/book/…». Con [cuerpo], una operación que contesta un fichero. */
+    suspend fun <R> fichero(ruta: String, cabeceras: Map<String, String> = emptyMap(), cuerpo: RequestBody? = null, plazo: Duration? = null, lee: (Response) -> R): R =
+        conToken { v, t -> red.fichero(v.servidor, ruta, t, cabeceras, cuerpo, plazo, lee) }
+
+    private suspend fun <R> conToken(pide: suspend (Vinculo, String) -> R): R {
         val v = vinculo.value ?: throw desvinculado()
         val t = token(v, malo = null)
         try {
-            return red.manda(v.servidor, op, cuerpo, t, clave, plazo)
+            return pide(v, t)
         } catch (a: Averia) {
             // Un servidor que ha vuelto a una versión sin la app contesta «no existe» a todo:
             // con un 404 se mira antes si aún da retos. Si no, no es un no a esto.
             if (a.estado == 404) reto(v)
             if (a.estado != 401) throw a
         }
-        return red.manda(v.servidor, op, cuerpo, token(v, malo = t), clave, plazo)
+        return pide(v, token(v, malo = t))
     }
 
     fun olvida() {

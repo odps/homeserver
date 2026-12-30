@@ -43,7 +43,10 @@ import io.github.odps.homeserver.ui.color
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 
-private const val SE_LEE = 1800L
+private const val SE_LEE = 4_000L // y da tiempo a tocar «Ver»
+
+/** Lo que se acaba de guardar: abrir Leer. */
+const val VER_LEER = "io.github.odps.homeserver.VER_LEER"
 
 /** «Compartir» desde cualquier app: guarda el enlace en Leer después y se quita. */
 class CompartirActivity : ComponentActivity() {
@@ -59,6 +62,7 @@ class CompartirActivity : ComponentActivity() {
                 nucleo.vinculo.value == null -> Fin("Este móvil no está unido a tu servidor. Abre la app Homeserver y únelo.", bien = false)
                 enlace == null -> Fin("Ahí no hay ningún enlace que guardar.", bien = false)
                 else -> nucleo.guarda(enlace, titulo).let { r ->
+                    if (r.isSuccess) Tareas.bajaLeer(aplicacion)
                     when (r.getOrNull()) {
                         Guardado.GUARDADO -> Fin("Guardado en Leer después")
                         Guardado.YA_ESTABA -> Fin("Ya estaba en Leer después")
@@ -79,7 +83,13 @@ class CompartirActivity : ComponentActivity() {
                         finish()
                     }
                 }
-                Tarjeta(fin, titulo ?: enlace, ::finish)
+                Tarjeta(fin, titulo ?: enlace, ::finish) {
+                    startActivity(
+                        Intent(VER_LEER, null, this, MainActivity::class.java)
+                            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    )
+                    finish()
+                }
             }
         }
     }
@@ -96,7 +106,7 @@ fun enlaceEn(texto: String): String? {
 }
 
 @Composable
-private fun Tarjeta(fin: Fin?, que: String?, cierra: () -> Unit) {
+private fun Tarjeta(fin: Fin?, que: String?, cierra: () -> Unit, ve: () -> Unit) {
     val forma = RoundedCornerShape(Medida.rL)
     Box(
         Modifier.fillMaxSize().clickable(onClickLabel = "Cerrar", interactionSource = null, indication = null, onClick = cierra)
@@ -118,6 +128,7 @@ private fun Tarjeta(fin: Fin?, que: String?, cierra: () -> Unit) {
                 }
             }
             if (fin?.bien == false) Boton("Cerrar", Modifier.align(Alignment.End), onClick = cierra)
+            else if (fin != null) Boton("Ver", Modifier.align(Alignment.End), onClick = ve)
         }
     }
 }

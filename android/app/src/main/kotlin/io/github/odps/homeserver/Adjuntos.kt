@@ -48,21 +48,36 @@ class AMano(private val app: Context) {
 
     private val carpeta = File(app.cacheDir, "camara")
 
-    /** Dónde tiene que dejar la foto la cámara. */
-    fun paraLaCamara(): Uri {
-        carpeta.mkdirs()
-        return FileProvider.getUriForFile(app, "${app.packageName}.camara", File(carpeta, "foto.jpg"))
+    private val dePapeles = File(carpeta, "papeles")
+    private fun deCamara(papel: String?) = if (papel == null) File(carpeta, "foto.jpg") else File(dePapeles, "de-$papel.jpg")
+
+    /** Dónde tiene que dejar la foto la cámara. [papel]: para qué documento, y la recoge [recogidas]. */
+    fun paraLaCamara(papel: String? = null): Uri {
+        val f = deCamara(papel)
+        f.parentFile?.mkdirs()
+        return FileProvider.getUriForFile(app, "${app.packageName}.camara", f)
     }
 
-    suspend fun deLaCamara(): Listo? = withContext(Dispatchers.IO) {
+    suspend fun deLaCamara(lado: Int = LADO, papel: String? = null): Listo? = withContext(Dispatchers.IO) {
         try {
-            foto(ImageDecoder.createSource(File(carpeta, "foto.jpg")))
+            foto(ImageDecoder.createSource(deCamara(papel)), lado)
         } finally {
-            borraCamara()
+            borraCamara(papel)
         }
     }
 
-    suspend fun deLaGaleria(uri: Uri): Listo? = withContext(Dispatchers.IO) { foto(ImageDecoder.createSource(app.contentResolver, uri)) }
+    fun borraCamara(papel: String?) {
+        deCamara(papel).delete()
+    }
+
+    /** De qué documentos hay una foto de la cámara sin recoger. */
+    fun recogidas(): List<String> {
+        val hay = dePapeles.listFiles().orEmpty()
+        hay.filter { it.length() == 0L }.forEach { it.delete() } // se volvió sin hacerla
+        return hay.filter { it.length() > 0 }.map { it.name.removePrefix("de-").removeSuffix(".jpg") }
+    }
+
+    suspend fun deLaGaleria(uri: Uri, lado: Int = LADO): Listo? = withContext(Dispatchers.IO) { foto(ImageDecoder.createSource(app.contentResolver, uri), lado) }
 
     fun borraCamara() {
         carpeta.deleteRecursively()
@@ -75,10 +90,10 @@ class AMano(private val app: Context) {
     }
 
     /** Más pequeña y en JPEG. Al volver a hacerla se quedan fuera el sitio y la hora que llevaba dentro. */
-    private fun foto(de: ImageDecoder.Source): Listo? = try {
+    private fun foto(de: ImageDecoder.Source, lado: Int): Listo? = try {
         val grande = ImageDecoder.decodeBitmap(de) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val (w, h) = cabe(info.size.width, info.size.height, LADO)
+            val (w, h) = cabe(info.size.width, info.size.height, lado)
             d.setTargetSize(w, h)
         }
         val salida = ByteArrayOutputStream()
@@ -103,12 +118,12 @@ class AMano(private val app: Context) {
     }
 
     /** El PDF, o por qué no puede ser. */
-    suspend fun pdf(uri: Uri): Result<Listo> = withContext(Dispatchers.IO) {
+    suspend fun pdf(uri: Uri, tope: Int = MAX_PDF, quien: String = "Talia"): Result<Listo> = withContext(Dispatchers.IO) {
         try {
-            val datos = app.contentResolver.openInputStream(uri)?.use { leeHasta(it, MAX_PDF + 1) }
+            val datos = app.contentResolver.openInputStream(uri)?.use { leeHasta(it, tope + 1) }
             when {
                 datos == null || datos.isEmpty() -> Result.failure(NoVale("Ese PDF no se puede leer."))
-                datos.size > MAX_PDF -> Result.failure(NoVale("Ese PDF pasa de 5 MB, que es lo que admite Talia."))
+                datos.size > tope -> Result.failure(NoVale("Ese PDF pasa de ${tope shr 20} MB, que es lo que admite $quien."))
                 else -> Result.success(Listo(TipoAdjunto.PDF, datos, nombreDe(uri)))
             }
         } catch (_: IOException) {

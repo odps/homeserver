@@ -4,6 +4,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,6 +18,12 @@ internal object Op {
     const val HECHO_AVISO = "hub/notice.done"
     const val POSPON_AVISO = "hub/notice.snooze"
     const val GUARDA = "leer/item.save"
+
+    const val ANADE = "compra/item.add"
+    const val TACHA = "compra/item.mark"
+    const val CAMBIA = "compra/item.update"
+    const val QUITA = "compra/item.delete"
+    const val TERMINA = "compra/list.finish"
 
     val DE_AVISOS = setOf(LEE_AVISO, QUITA_AVISO, HECHO_AVISO, POSPON_AVISO)
 }
@@ -35,14 +42,60 @@ internal data class Escritura(
     val fallos: Int = 0,
     /** En un «Hecho», la app que lo tiene que saber. */
     val app: String? = null,
+    /** Un [Op.ANADE] que ha podido llegar al servidor: con la misma clave ya no se cambia lo que dice. */
+    val salio: Boolean = false,
+    /** Un [Op.ANADE] rechazado, y por qué. No sale hasta que lo diga la persona. */
+    val motivo: String? = null,
+
+    // Lo que sigue es de las de una [AppConCola], que son las que tienen [cosa].
+
+    /** De qué va: el id del servidor o, si lo ha creado algo que aún está en la cola, el provisional. */
+    val cosa: String? = null,
+    val papel: Papel = Papel.HACE,
+    /** Otras cosas que tienen que haber salido antes. */
+    val tras: List<String> = emptyList(),
+    /** Dos seguidas con la misma son una, si la primera no ha salido. */
+    val junta: String? = null,
+    /** Cuándo pudo llegar por primera vez, en milisegundos. */
+    val desde: Long? = null,
+    /** Hasta entonces se puede deshacer, y no sale. */
+    val noAntes: Long? = null,
+    val adjunto: PorSubir? = null,
+    /** Con [motivo], lo demás que dijo el servidor. */
+    val no: No? = null,
+    /** Lo que ha contestado el servidor; null, si aún está por mandar. No va al disco. */
+    @Transient val respuesta: JsonObject? = null,
 ) {
     fun texto(campo: String): String? = (cuerpo[campo] as? JsonPrimitive)?.contentOrNull
     fun hora(campo: String): Instant? = texto(campo)?.let { runCatching { Instant.parse(it) }.getOrNull() }
     fun si(campo: String): Boolean = (cuerpo[campo] as? JsonPrimitive)?.booleanOrNull == true
 }
 
+/** Qué hace una escritura con su cosa: de eso depende cómo se junta con un alta que aún no ha salido. */
+@Serializable
+internal enum class Papel {
+    /** La crea. Lo que se haga con ella espera a que salga. */
+    CREA,
+
+    /** Cambia sus campos: sobre un alta que no ha salido, van en el alta. */
+    CAMBIA,
+
+    /** La borra: con un alta que no ha salido, no se manda nada. */
+    QUITA,
+
+    /** Lo demás (marcarla, cobrarla…): va siempre aparte, detrás del alta. */
+    HACE,
+}
+
+/** Un fichero que sube con la escritura; está en el almacén, cifrado, con el nombre [en]. */
+@Serializable
+internal data class PorSubir(val en: String, val nombre: String, val tipo: String)
+
+@Serializable
+internal data class No(val codigo: String = "", val campo: String? = null, val actual: JsonObject? = null)
+
 private const val FICHERO = "cola"
-private const val MAX_HECHAS = 200
+private const val MAX_HECHAS = 1000 // con mucho apuntado sin red, salen todas mientras se pide la lista
 
 /** Las escrituras por mandar, en orden y en disco. Se usa siempre con el candado de Homeserver. */
 internal class Cola(private val almacen: Almacen) {
@@ -54,6 +107,7 @@ internal class Cola(private val almacen: Almacen) {
     private val hechas = ArrayDeque<Pair<Long, Escritura>>()
     private var numero = 0L
 
+    /** Las que han de salir solas. */
     val cuantas = MutableStateFlow(0)
 
     val pendientes: List<Escritura>
@@ -61,27 +115,38 @@ internal class Cola(private val almacen: Almacen) {
             if (!leida) {
                 leida = true
                 lista = almacen.lee(FICHERO)?.let { runCatching { json.decodeFromString(forma, it.decodeToString()) }.getOrNull() }.orEmpty()
-                cuantas.value = lista.size
+                cuantas.value = lista.porSalir()
             }
             return lista
         }
 
-    fun pon(e: Escritura) = cambia(pendientes.filter { it.tema != e.tema } + e)
+    fun pon(vararg es: Escritura) = cambia(pendientes.filter { p -> es.none { it.tema == p.tema } } + es)
 
-    fun sale(e: Escritura, hecha: Boolean) {
+    /** [quedan]: las demás, si al salir esta cambian. Van al disco de una vez. */
+    fun sale(e: Escritura, hecha: Boolean, quedan: List<Escritura> = pendientes.filter { it.id != e.id }) {
         if (hecha) {
             hechas.addLast(++numero to e)
             if (hechas.size > MAX_HECHAS) hechas.removeFirst()
         }
-        cambia(pendientes.filter { it.id != e.id })
+        cambia(quedan)
     }
 
-    fun otroFallo(e: Escritura) = cambia(pendientes.map { if (it.id == e.id) it.copy(fallos = it.fallos + 1) else it })
+    fun otroFallo(e: Escritura) = una(e.id) { it.copy(fallos = it.fallos + 1) }
+
+    /** Antes de mandarla: si la app muere en ese momento, no se sabrá si llegó. */
+    fun vaASalir(e: Escritura, ahora: Long? = null) = una(e.id) { it.copy(salio = true, desde = it.desde ?: ahora) }
+
+    fun noSalio(e: Escritura) = una(e.id) { it.copy(salio = false, desde = null) }
+
+    private fun una(id: String, como: (Escritura) -> Escritura) = cambia(pendientes.map { if (it.id == id) como(it) else it })
 
     fun sello(): Long = numero
 
     /** Lo que puede no saber una respuesta que se pidió en [sello]. */
     fun desde(sello: Long): List<Escritura> = hechas.filter { it.first > sello }.map { it.second } + pendientes
+
+    /** De esas, las que ya han salido, con su respuesta. */
+    fun hechasDesde(sello: Long): List<Escritura> = hechas.filter { it.first > sello }.map { it.second }
 
     /** Ya se ha borrado todo. */
     fun olvida() {
@@ -91,9 +156,18 @@ internal class Cola(private val almacen: Almacen) {
         cuantas.value = 0
     }
 
-    private fun cambia(nueva: List<Escritura>) {
+    /** Sin las rechazadas ni, si es un alta, lo que espera con ella: eso no sale hasta que lo diga la persona. */
+    private fun List<Escritura>.porSalir(): Int {
+        val paradas = filter { it.motivo != null && it.papel == Papel.CREA }.mapTo(HashSet()) { it.cosa }
+        val deCompra = esperanEnCompra()
+        return count { it.motivo == null && (if (it.cosa == null) it.id !in deCompra else it.cosa !in paradas && it.tras.none { t -> t in paradas }) }
+    }
+
+    fun cambia(nueva: List<Escritura>) {
+        // Tampoco se toca el disco si se ha desvinculado con algo a medias: ahí ya no hay nada.
+        if (nueva == pendientes) return
         lista = nueva
-        cuantas.value = nueva.size
+        cuantas.value = nueva.porSalir()
         // Sin sitio en el disco, al menos sale mientras la app siga abierta.
         siSePuede { almacen.guarda(FICHERO, json.encodeToString(forma, nueva).toByteArray()) }
     }

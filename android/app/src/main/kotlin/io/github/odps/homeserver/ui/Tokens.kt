@@ -64,7 +64,23 @@ class Acento(val claro: Color, val oscuro: Color)
 
 val AcentoInicio = Acento(Color(0xff4a55cc), Color(0xff8c9bff))
 val AcentoNoticias = Acento(Color(0xffb53c0b), Color(0xfffb7a3c))
+val AcentoCompra = Acento(Color(0xff2f6b45), Color(0xff7fd39c))
 val AcentoTalia = Acento(Color(0xff5b4a9c), Color(0xffb9a9f5))
+val AcentoAgenda = Acento(Color(0xffad411d), Color(0xfffb7a3c))
+val AcentoCartera = Acento(Color(0xff2b5c86), Color(0xff8cc0ec))
+val AcentoCasa = Acento(Color(0xff1f6b5c), Color(0xff7fd1bd))
+val AcentoCoche = Acento(Color(0xff1f6b66), Color(0xff7fd1c6))
+
+/** De su propio repositorio: el `accent` de su globals.css. */
+val AcentoDossier = Acento(Color(0xff2a5cda), Color(0xff87afff))
+
+val AcentoEntreno = Acento(Color(0xffad411d), Color(0xfffb7a3c))
+val AcentoGastos = Acento(Color(0xff1f6a66), Color(0xff72d1c8))
+val AcentoHabitos = Acento(Color(0xff2e7253), Color(0xff7fd0a6))
+val AcentoLeer = Acento(Color(0xffa0441f), Color(0xfff0a27f))
+val AcentoLibros = Acento(Color(0xff2f6f5e), Color(0xff72c9ad))
+val AcentoPapeles = Acento(Color(0xff22568c), Color(0xff8db8f2))
+val AcentoSeries = Acento(Color(0xff7a3b69), Color(0xffe3a6d2))
 
 object Letra {
     val label = 11.68.sp

@@ -2,6 +2,7 @@ package io.github.odps.homeserver
 
 import android.content.Context
 import android.os.Build
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -28,6 +29,7 @@ object Tareas {
     private const val CADA_SEIS_HORAS = "repaso-6h"
     private const val ACTIVA = "activa-push"
     private const val CHAT = "chat"
+    private const val LEER = "leer"
     private val conRed = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     /**
@@ -72,6 +74,12 @@ object Tareas {
         WorkManager.getInstance(contexto).cancelUniqueWork(CHAT)
     }
 
+    /** Se ha guardado un enlace: que su texto esté aquí aunque no se abra Leer. */
+    fun bajaLeer(contexto: Context) {
+        val tarea = OneTimeWorkRequestBuilder<BajaLeer>().setConstraints(conRed).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS).expres().build()
+        WorkManager.getInstance(contexto).enqueueUniqueWork(LEER, ExistingWorkPolicy.REPLACE, tarea)
+    }
+
     /** Por si el fabricante se come algún push. */
     fun cadaSeisHoras(contexto: Context) {
         val tarea = PeriodicWorkRequestBuilder<Repasa>(6, TimeUnit.HOURS).setConstraints(conRed).build()
@@ -106,6 +114,7 @@ object Tareas {
             cancelUniqueWork(DIARIA)
             cancelUniqueWork(COLA)
             cancelUniqueWork(CHAT)
+            cancelUniqueWork(LEER)
         }
     }
 }
@@ -130,8 +139,21 @@ class Diaria(contexto: Context, datos: WorkerParameters) : CoroutineWorker(conte
 class Pendientes(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
     override suspend fun doWork(): Result {
         val nada = applicationContext.nucleo.vaciaCola()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WidgetCompra.alDia(applicationContext.aplicacion)
         if (applicationContext.nucleo.tocaRepasar) applicationContext.aplicacion.push.repasa()
         return if (nada) Result.success() else Result.retry()
+    }
+}
+
+/** El servidor tarda un poco en sacar el texto: se vuelve unas veces. Si no, al abrir Leer. */
+class BajaLeer(contexto: Context, datos: WorkerParameters) : CoroutineWorker(contexto, datos) {
+    override suspend fun doWork(): Result {
+        val leer = applicationContext.nucleo.leer
+        val bien = leer.lista.refresca()
+        if (bien) leer.preparaTextos()
+        val v = leer.lista.estado.value.valor
+        val falta = !bien || v?.porGuardar?.isNotEmpty() == true || v?.pendientes.orEmpty().any { !it.listo && !it.fallido }
+        return if (falta && runAttemptCount < 5) Result.retry() else Result.success()
     }
 }
 

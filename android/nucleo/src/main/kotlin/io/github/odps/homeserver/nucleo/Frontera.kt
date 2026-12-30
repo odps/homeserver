@@ -64,6 +64,11 @@ sealed interface Fallo {
         override val texto = "Tu servidor es de una versión anterior y aún no sabe hacer esto. Actualízalo y prueba otra vez."
     }
 
+    /** Lo que se pide se ha borrado en otro sitio. */
+    data object NoEsta : Fallo {
+        override val texto = "Ya no está. Se habrá borrado en otro sitio."
+    }
+
     /** La persona los ha quitado desde la web: solo vuelven si pulsa «Activar». */
     data object AvisosQuitados : Fallo {
         override val texto = "Has quitado los avisos de este móvil desde la web."

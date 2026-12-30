@@ -116,10 +116,10 @@ fun BotonIcono(icono: ImageVector, nombre: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun Pildora(texto: String, elegida: Boolean?, icono: ImageVector? = null, onClick: () -> Unit) {
+fun Pildora(texto: String, elegida: Boolean?, icono: ImageVector? = null, papel: Role = Role.Switch, onClick: () -> Unit) {
     val si = elegida == true
     Box(
-        Modifier.defaultMinSize(minHeight = Medida.tap).clip(CircleShape).clickable(role = if (elegida == null) Role.Button else Role.Switch, onClick = onClick)
+        Modifier.defaultMinSize(minHeight = Medida.tap).clip(CircleShape).clickable(role = if (elegida == null) Role.Button else papel, onClick = onClick)
             .semantics { if (elegida != null) selected = si },
         Alignment.Center,
     ) {
@@ -209,12 +209,18 @@ fun <T> mira(dato: Dato<T>): Estado<T> {
 
 /** La hora, que pasa mientras se mira. */
 @Composable
-fun ahora(): ZonedDateTime = produceState(ZonedDateTime.now()) {
-    while (true) {
-        delay(60_000)
-        value = ZonedDateTime.now()
-    }
-}.value
+fun ahora(): ZonedDateTime {
+    val quien = LocalLifecycleOwner.current
+    return produceState(ZonedDateTime.now(), quien) {
+        // Al volver, en el acto: con el móvil dormido la espera no corre, y seguiría siendo ayer.
+        quien.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = ZonedDateTime.now()
+                delay(60_000)
+            }
+        }
+    }.value
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

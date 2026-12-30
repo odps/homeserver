@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- El acento de Hábitos en Tokens.kt: FilasHabitosTest compara los dos. -->
+    <color name="habitos">#2e7253</color>
+
+    <string name="habitos">Hábitos</string>
+    <string name="habitos_widget_que">Los hábitos de hoy, para marcarlos desde aquí</string>
+    <string name="habitos_widget_cuenta">1 de 3</string>
+    <string name="habitos_ejemplo_1">💧 Beber agua  3 de 8 vasos</string>
+    <string name="habitos_ejemplo_2">📖 Leer</string>
+    <string name="habitos_ejemplo_3">🧘 Estirar</string>
+
+    <style name="HabitoWidget" parent="CosaWidget">
+        <item name="android:buttonTint">@color/habitos_casilla</item>
+    </style>
+
+    <!-- El dibujo y el texto, en línea con los de las casillas. -->
+    <style name="HabitoWidget.Suma">
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:drawablePadding">14dp</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+    </style>
+</resources>

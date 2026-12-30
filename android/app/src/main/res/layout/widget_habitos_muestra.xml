@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cómo se ve al elegirlo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo"
+    android:orientation="vertical"
+    android:paddingBottom="8dp">
+
+    <include layout="@layout/widget_habitos_cabecera" />
+
+    <TextView
+        style="@style/HabitoWidget.Suma"
+        android:drawableStart="@drawable/habitos_mas"
+        android:layout_marginStart="6dp"
+        android:text="@string/habitos_ejemplo_1" />
+
+    <CheckBox
+        style="@style/HabitoWidget"
+        android:layout_marginStart="6dp"
+        android:checked="true"
+        android:text="@string/habitos_ejemplo_2" />
+
+    <CheckBox
+        style="@style/HabitoWidget"
+        android:layout_marginStart="6dp"
+        android:text="@string/habitos_ejemplo_3" />
+</LinearLayout>

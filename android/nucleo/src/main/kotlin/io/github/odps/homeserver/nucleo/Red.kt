@@ -5,11 +5,19 @@ import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +29,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 
 /**
  * Lo que sale mal al hablar con el servidor. [definitiva]: repetirlo daría lo mismo. Sin
@@ -33,6 +42,10 @@ internal class Averia(
     val definitiva: Boolean = false,
     /** Lo que ha dicho el servidor, si no va ya en [fallo]. */
     val mensaje: String = "",
+    /** El campo que no vale. */
+    val campo: String? = null,
+    /** En un conflicto, lo que hay ahora. */
+    val actual: JsonObject? = null,
 ) : Exception("$estado $codigo")
 
 internal fun desvinculado() = Averia(Fallo.Desvinculado)
@@ -41,11 +54,22 @@ internal fun desvinculado() = Averia(Fallo.Desvinculado)
 private class SobreError(val error: DetalleError)
 
 @Serializable
-private class DetalleError(val code: String = "", val message: String = "")
+private class DetalleError(val code: String = "", val message: String = "", val field: String? = null, val details: JsonObject? = null)
 
 private val tipoJSON = "application/json".toMediaType()
 private const val MAX_RESPUESTA = 4L shl 20
 private const val MAX_MENSAJE = 300
+
+/**
+ * En el contexto de una lectura: su petición lleva el [etag] de la última vez, y si no ha cambiado falla con un 304.
+ * Solo sirve para la que es una petición: con varias, que la primera siga igual no dice nada de las demás.
+ */
+internal class SiHaCambiado(val etag: String?) : AbstractCoroutineContextElement(SiHaCambiado) {
+    companion object Key : CoroutineContext.Key<SiHaCambiado>
+
+    @Volatile var nuevo: String? = null
+    val peticiones = AtomicInteger()
+}
 
 internal class Red(http: OkHttpClient) {
     // Sin seguir redirecciones: el token no se le enseña a nadie más.
@@ -61,6 +85,9 @@ internal class Red(http: OkHttpClient) {
     @Volatile var adelanta = 0L
         private set
 
+    // Un fichero grande tarda lo que tarde: lo que no puede es quedarse parado.
+    private val ficheros = servidor.newBuilder().callTimeout(Duration.ZERO).readTimeout(Duration.ofSeconds(30)).build()
+
     // GitHub sí redirige a donde guarda los ficheros. Aquí no viaja nada nuestro.
     private val fuera = http.newBuilder().followSslRedirects(false).callTimeout(Duration.ofSeconds(30)).build()
 
@@ -73,14 +100,65 @@ internal class Red(http: OkHttpClient) {
         val r = Request.Builder().url("$base/api/v1/$op").post(cuerpo)
         token?.let { r.header("Authorization", "Bearer $it") }
         clave?.let { r.header("Idempotency-Key", it) }
+        val si = currentCoroutineContext()[SiHaCambiado]?.takeIf { token != null }
+        if (si?.peticiones?.incrementAndGet() == 1) si.etag?.let { r.header("If-None-Match", it) }
         val con = plazo?.let { p -> conPlazo.getOrPut(p) { servidor.newBuilder().callTimeout(p).readTimeout(p).build() } } ?: servidor
-        return con.newCall(r.build()).contesta { suya -> suya.headers.getDate("Date")?.let { adelanta = it.time - suya.receivedResponseAtMillis } }
+        return con.newCall(r.build()).contesta { suya ->
+            suya.headers.getDate("Date")?.let { adelanta = it.time - suya.receivedResponseAtMillis }
+            si?.nuevo = suya.header("ETag")
+        }
+    }
+
+    /**
+     * Un fichero: [ruta] cuelga de /api/v1. [lee] recibe la respuesta según llega, en otro hilo, y si
+     * se cancela, esto no vuelve hasta que ha acabado: nadie más escribe en el mismo sitio.
+     * [cuerpo]: con él es un POST, para lo que el servidor hace en ese momento.
+     */
+    suspend fun <R> fichero(base: String, ruta: String, token: String, cabeceras: Map<String, String>, cuerpo: RequestBody?, plazo: Duration?, lee: (Response) -> R): R {
+        val r = Request.Builder().url("$base/api/v1/$ruta").header("Authorization", "Bearer $token").header("Accept-Encoding", "identity")
+        cabeceras.forEach { (k, v) -> r.header(k, v) }
+        cuerpo?.let { r.post(it) }
+        val con = plazo?.let { ficheros.newBuilder().callTimeout(it).readTimeout(it).build() } ?: ficheros
+        val c = con.newCall(r.build())
+        val sale = CompletableDeferred<R>()
+        c.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                sale.completeExceptionally(sinRespuesta(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    sale.complete(response.use(lee))
+                } catch (e: IOException) {
+                    sale.completeExceptionally(sinRespuesta(e))
+                } catch (e: Exception) {
+                    sale.completeExceptionally(e)
+                }
+            }
+        })
+        try {
+            return sale.await()
+        } catch (e: CancellationException) {
+            c.cancel()
+            withContext(NonCancellable) { sale.join() }
+            throw e
+        }
     }
 
     suspend fun baja(url: String): String = fuera.newCall(Request.Builder().url(url).build()).contesta(soloJSON = false)
 }
 
 internal fun JsonObject.enCuerpo(): RequestBody = toString().toByteArray().toRequestBody(tipoJSON)
+
+/** Avisa cuando empieza a salir: antes de eso, el servidor no ha podido hacer nada. */
+internal class QueAvisa(private val este: RequestBody, private val alSalir: () -> Unit) : RequestBody() {
+    override fun contentType() = este.contentType()
+    override fun contentLength() = este.contentLength()
+    override fun writeTo(sink: BufferedSink) {
+        alSalir()
+        este.writeTo(sink)
+    }
+}
 
 internal fun <T> entiende(forma: KSerializer<T>, texto: String): T =
     try {
@@ -114,7 +192,7 @@ private fun sinRespuesta(e: IOException): Averia {
     return Averia(if (sinRed) Fallo.SinRed else Fallo.ServidorCaido, codigo = "sin_respuesta")
 }
 
-private fun lee(r: Response, soloJSON: Boolean): String {
+internal fun lee(r: Response, soloJSON: Boolean = true): String {
     val esJSON = r.body.contentType()?.let { it.type == "application" && it.subtype == "json" } == true
     val fuente = r.body.source()
     if (fuente.request(MAX_RESPUESTA + 1)) throw Averia(Fallo.ServidorCaido, r.code, "respuesta_enorme")
@@ -130,7 +208,7 @@ private fun lee(r: Response, soloJSON: Boolean): String {
             Averia(Fallo.ServidorCaido, r.code, e?.code.orEmpty(), mensaje = e?.message.orEmpty().take(MAX_MENSAJE))
         else -> Averia(
             Fallo.Rechazado(e.message.take(MAX_MENSAJE).ifBlank { "Tu servidor no lo ha aceptado." }),
-            r.code, e.code, definitiva = true,
+            r.code, e.code, definitiva = true, campo = e.field, actual = e.details?.get("current") as? JsonObject,
         )
     }
 }

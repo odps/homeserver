@@ -4,10 +4,18 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- La huella que piden Cartera y Papeles. No pregunta nada. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Para el chat, y se piden al pulsar su botón. Las fotos van sin permiso: las hace la cámara del sistema. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- El descanso de Entreno acaba a su hora, también con la pantalla apagada. Lint lo guarda para
+         los despertadores porque lo pide Google Play, donde esta app no está. -->
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:ignore="ExactAlarm" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
@@ -71,6 +79,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Un libro, a pantalla completa. Al girar no se rehace: volvería a abrirlo. -->
+        <activity
+            android:name=".ui.LibrosLectorActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.camara"
@@ -84,6 +98,37 @@
         <receiver
             android:name=".Botones"
             android:exported="false" />
+
+        <receiver
+            android:name=".DescansoEntreno"
+            android:exported="false" />
+
+        <!-- Cerrado: lo de todos los widgets lo manda el sistema, y lo de tachar, esta app. -->
+        <receiver
+            android:name=".WidgetCompra"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/compra">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compra" />
+        </receiver>
+
+        <receiver
+            android:name=".WidgetHabitos"
+            android:enabled="@bool/hay_widget"
+            android:exported="false"
+            android:label="@string/habitos">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_habitos" />
+        </receiver>
 
         <service
             android:name=".ServicioPush"

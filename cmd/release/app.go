@@ -37,10 +37,10 @@ const (
 )
 
 // loDeAndroid es lo que mira su CI, que además de android/ es lo que Gradle lee de fuera (los
-// colores, los iconos y los ejemplos de la API): si no ha cambiado, lo que probó vale.
+// colores, los iconos, el lector de libros y los ejemplos de la API): si no ha cambiado, lo que probó vale.
 var loDeAndroid = []string{
 	"android", "api/fixtures", "platform/ui/tokens.json", "internal/gateway/hub/hub.go", "internal/gateway/hub/web/static/icon.svg",
-	"apps/noticias/web.go", "apps/*/web/*/icon.svg", ".github/workflows/" + flujoApp,
+	"apps/*/web.go", "apps/asistente/app.go", "apps/libros/web/assets/app.css", "apps/libros/web/vendor/foliate", "apps/*/web/*/icon.svg", ".github/workflows/" + flujoApp,
 }
 
 // novedad es app.json: lo que lee la app para saber si hay una versión más nueva.

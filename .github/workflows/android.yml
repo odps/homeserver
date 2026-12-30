@@ -13,7 +13,10 @@ on:
       - platform/ui/tokens.json
       - internal/gateway/hub/hub.go
       - internal/gateway/hub/web/static/icon.svg
-      - apps/noticias/web.go
+      - apps/*/web.go
+      - apps/asistente/app.go
+      - apps/libros/web/assets/app.css
+      - apps/libros/web/vendor/foliate/**
       - apps/*/web/*/icon.svg
       - .github/workflows/android.yml
   pull_request:
@@ -23,7 +26,10 @@ on:
       - platform/ui/tokens.json
       - internal/gateway/hub/hub.go
       - internal/gateway/hub/web/static/icon.svg
-      - apps/noticias/web.go
+      - apps/*/web.go
+      - apps/asistente/app.go
+      - apps/libros/web/assets/app.css
+      - apps/libros/web/vendor/foliate/**
       - apps/*/web/*/icon.svg
       - .github/workflows/android.yml
   workflow_dispatch:
