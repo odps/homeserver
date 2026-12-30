@@ -248,6 +248,10 @@ Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Compra y Hábitos, que se t
   `_name`, que no se manda.
 - El descanso está en su notificación y, cifrado, en `entreno-descanso`: al actualizar la app Android quita las notificaciones,
   y `DescansoEntreno` la vuelve a poner con `MY_PACKAGE_REPLACED` o al abrir Entreno. La alarma del final sigue puesta.
+- En un Xiaomi con HyperOS el descanso no avisaba hasta encender la pantalla. Pasa lo mismo en el emulador si se congela la app
+  (`adb shell am freeze --sticky io.github.odps.homeserver`): la alarma espera. Por eso la cuenta la lleva un servicio en primer plano
+  (`ServicioDescanso`), que Android no congela, y que la acaba él mismo si la alarma no llega. Si la persona ha restringido la app en
+  Ajustes, el servicio no puede estar en primer plano: queda la alarma.
 - El catálogo se trae una vez al día y no se `mira`: si no, bajaría entero detrás de cada serie.
 
 ## Agenda
