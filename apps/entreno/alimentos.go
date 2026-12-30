@@ -214,8 +214,11 @@ var measures = map[string]float64{
 	"punado": 30, "scoop": 30, "cazo": 30, "loncha": 20, "rebanada": 35, "lata": 80, "plato": 300,
 }
 
+var reDecimal = lazyRe(`(\d),(\d)`)
+
 // splitFoods parte un texto en cosas: por líneas, comas, «y» o «+».
 func splitFoods(text string) []string {
+	text = reDecimal().ReplaceAllString(text, "$1.$2") // «1,5 huevos» es una cosa
 	text = strings.NewReplacer("\n", ",", ";", ",", "+", ",").Replace(text)
 	var out []string
 	for _, part := range strings.Split(text, ",") {

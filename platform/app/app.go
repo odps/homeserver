@@ -63,6 +63,9 @@ type App struct {
 	// API da el OpenAPI de sus operaciones (platform/ops), sin abrir nada; nil, no tiene.
 	// Es para «hs openapi»: en marcha no se llama.
 	API func() ([]byte, error)
+	// Exports son las tablas de las que cada persona se puede llevar lo suyo (exportar.go); nil,
+	// la app no tiene nada de nadie.
+	Exports []Export
 	// MaxConns son las conexiones a PostgreSQL que puede tener a la vez; 0, las
 	// de casi todas (defaultMaxConns). Pedir más solo si de verdad tiene muchas
 	// consultas simultáneas: la suma de todas no puede pasar de max_connections
@@ -88,6 +91,10 @@ type Env struct {
 	Log     *slog.Logger
 	Box     *seal.Box // la clave de la app, ya comprobada; nil sin App.Keys
 	DataDir string    // la carpeta de la app; nunca vacía
+
+	// ExportsTo dice a quién se le dan los Exports, si no es a cualquiera que tenga la app. Es
+	// para lo que no lleva escrito de quién es: las notas de Talia.
+	ExportsTo func(user string) bool
 
 	conf     Lookup
 	proxyKey string // la clave de la pasarela, para SignTo
@@ -218,6 +225,9 @@ func Serve(ctx context.Context, a App, conf Lookup, log *slog.Logger) error {
 	}
 	if err := a.Setup(env); err != nil {
 		return err
+	}
+	if a.Exports != nil {
+		env.Mux.HandleFunc("POST "+ExportPath, env.export(a))
 	}
 	srv := newServer(env.handler(newDoor(a.Name, key, mode, env.Config(envGateway, defaultGateway), log)), log)
 	errc := make(chan error, 1)

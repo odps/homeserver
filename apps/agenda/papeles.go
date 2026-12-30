@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,8 +17,8 @@ import (
 
 // Papeles: cada documento con fecha de caducidad es un evento de todo el día
 // en el calendario «Vencimientos», con un aviso a las 9:00 de cada día de
-// antelación (60, 30, 7…). Los avisos van a una hora fija (no relativos)
-// porque los relativos de más de 8 días no se miran (nextAlarm, firing).
+// antelación (60, 30, 7…). Los avisos van a una hora fija, no relativos: así son a
+// las 9:00 también si entre medias cambia la hora.
 // Papeles manda solo el título y la fecha: nunca el número ni las notas.
 
 const (
@@ -27,6 +28,48 @@ const (
 	maxDeadlines    = 500
 	alarmHour       = 9
 )
+
+// errPapeles: un vencimiento se cambia en Papeles. Cambiado aquí, la agenda diría otra fecha
+// hasta que Papeles volviera a mandar la lista, que lo rehace (syncDeadlines).
+var errPapeles = userErr("Se cambia en Papeles.")
+
+func isDeadline(calendar, name string) bool {
+	return calendar == deadlinesSlug && strings.HasPrefix(name, deadlinesPrefix)
+}
+
+// source es la app que manda este elemento, si solo se cambia en ella.
+func (o object) source() string {
+	if isDeadline(o.Calendar, o.Name) {
+		return "papeles"
+	}
+	return ""
+}
+
+// deadlinePath es la página del documento de un vencimiento, por su nombre («papeles-7.ics»).
+func deadlinePath(name string) string {
+	id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(name, deadlinesPrefix), ".ics"), 10, 64)
+	if err != nil {
+		return "/papeles/"
+	}
+	return fmt.Sprintf("/papeles/doc/%d", id)
+}
+
+// sameDeadline dice si dos versiones de un vencimiento dicen lo mismo en lo que es de Papeles. Lo
+// demás (un aviso más, el color, un lugar) sí lo puede poner la persona, y keepOwn lo conserva.
+func sameDeadline(old, cal *ical.Calendar) bool {
+	theirs := func(cal *ical.Calendar) (out [4]string, ok bool) {
+		m, err := master(cal)
+		if err != nil || m.Name != ical.CompEvent || len(cal.Events()) != 1 || repeats(m) {
+			return out, false
+		}
+		start, dur, allDay, _ := span(m)
+		last := start.Add(dur - 12*time.Hour) // hay días de 23 horas y de 25
+		return [4]string{text(m, ical.PropSummary), text(m, ical.PropDescription), start.Format(time.DateOnly), last.Format(time.DateOnly)}, allDay
+	}
+	a, okA := theirs(old)
+	b, okB := theirs(cal)
+	return okA && okB && a == b
+}
 
 // deadline es un vencimiento tal como lo manda Papeles.
 type deadline struct {
@@ -65,7 +108,8 @@ func (d deadline) mark() string {
 }
 
 // deadlineEvent hace el evento: todo el día, con los avisos que aún no han
-// pasado.
+// pasado. El de hoy cuenta aunque ya haya sido su hora: Papeles pudo no llegar
+// antes (deadlineSince).
 func deadlineEvent(d deadline, now time.Time) (*ical.Calendar, error) {
 	title := d.Title
 	notes := "Vencimiento de Papeles. Los datos y los avisos se cambian allí."
@@ -79,7 +123,7 @@ func deadlineEvent(d deadline, now time.Time) (*ical.Calendar, error) {
 	m.Props.SetText(ical.PropUID, fmt.Sprintf("%s%d@homeserver", deadlinesPrefix, d.ID))
 	for _, days := range d.Alarms {
 		at := d.day.AddDate(0, 0, -days).Add(alarmHour * time.Hour)
-		if !at.After(now) {
+		if at.Before(dayStart(now)) {
 			continue
 		}
 		a := ical.NewComponent(ical.CompAlarm)
@@ -92,6 +136,21 @@ func deadlineEvent(d deadline, now time.Time) (*ical.Calendar, error) {
 		m.Children = append(m.Children, a)
 	}
 	return cal, nil
+}
+
+// deadlineSince es desde cuándo cuentan los avisos de un vencimiento nuevo o rehecho: desde el
+// principio de hoy, para que el de las 9:00 no se pierda si la lista llega a las 11:00. Los que
+// hoy ya ha dado el de antes (old, o nil), también los que la persona le puso, no se repiten.
+func deadlineSince(old *ical.Calendar, now time.Time) time.Time {
+	since := dayStart(now)
+	if old != nil {
+		for _, f := range firing(old, since.Add(-time.Second), now) {
+			if f.At.After(since) {
+				since = f.At
+			}
+		}
+	}
+	return since
 }
 
 // deadlinesCalendar devuelve el calendario de vencimientos, y lo crea si no existe.
@@ -119,7 +178,8 @@ func (s *service) syncDeadlines(ctx context.Context, owner string, list []deadli
 			return 0, 0, err
 		}
 		events[fmt.Sprintf("%s%d.ics", deadlinesPrefix, d.ID)] = extEvent{mark: d.mark(),
-			build: func(now time.Time) (*ical.Calendar, error) { return deadlineEvent(d, now) }}
+			build: func(now time.Time) (*ical.Calendar, error) { return deadlineEvent(d, now) }, since: deadlineSince,
+			same: sameDeadline} // los cambiados desde el móvil cuando aún se dejaba
 	}
 	c, err := s.deadlinesCalendar(ctx, owner)
 	if err != nil {

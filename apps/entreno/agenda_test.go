@@ -3,6 +3,7 @@ package entreno
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
 )
 
 func TestRoutineHour(t *testing.T) {
@@ -143,4 +146,58 @@ func TestAgendaSyncAndToday(t *testing.T) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// Con la Agenda caída al guardar una rutina, se repite sola; y cada día se le manda la lista de
+// todos, también la vacía de quien ha borrado la última.
+func TestAgendaDownWhenSaving(t *testing.T) {
+	e := newWebEnv(t)
+	svc, ctx := e.svc, t.Context()
+	var sent []string
+	down := false
+	agenda := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent = append(sent, string(b))
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{"agenda":true}`))
+	}))
+	defer agenda.Close()
+	svc.agenda = &agendaClient{base: agenda.URL, http: agenda.Client(), sign: func(*http.Request) {}}
+	c := apptest.NewClock(time.Date(2026, 11, 2, 7, 0, 0, 0, madrid))
+	svc.now = c.Now
+	tasks := svc.newTasks()
+	pass := func(d time.Duration) []string {
+		n := len(sent)
+		c.Add(d)
+		tasks.Pass(ctx)
+		return sent[n:]
+	}
+	if got := pass(0); len(got) != 0 {
+		t.Fatalf("sin nadie: %v", got)
+	}
+	down = true
+	id, err := svc.store.saveRoutine(ctx, "ana", routine{Name: "Torso", Days: []int{1}, Items: []routineItem{{Key: "bench_press"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.syncAgendaQuiet(ctx, "ana")
+	if got := pass(9 * time.Minute); len(got) != 0 {
+		t.Fatalf("insiste demasiado pronto: %v", got)
+	}
+	down = false
+	if got := pass(time.Minute); len(got) != 1 || !strings.Contains(got[0], "Torso") {
+		t.Fatalf("a los diez minutos: %v", got)
+	}
+	if got := pass(10 * time.Minute); len(got) != 0 {
+		t.Fatalf("se repite sin motivo: %v", got)
+	}
+	if err := svc.store.deleteRoutine(ctx, "ana", id); err != nil {
+		t.Fatal(err)
+	}
+	if got := pass(24 * time.Hour); len(got) != 1 || got[0] != `{"rutinas":[],"usuario":"ana"}` {
+		t.Fatalf("al día siguiente: %v", got)
+	}
 }

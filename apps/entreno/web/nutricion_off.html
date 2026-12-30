@@ -1,8 +1,8 @@
 {{define "nutricion_off.html"}}{{template "head" .}}
 {{$p := .OFF}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/nutricion/buscar?dia={{$p.ISO}}&amp;comida={{$p.Meal}}{{with $p.Query}}&amp;q={{.}}{{end}}">Buscar alimento</a></p>
-  <h1 class="date">Open Food Facts</h1>
+  <h1 class="titular">Open Food Facts</h1>
   <div class="hero-meta"><span>Productos envasados · se apunta {{$p.DayText}}</span></div>
 </section>
 
@@ -12,7 +12,7 @@
     <input type="hidden" name="comida" value="{{$p.Meal}}">
     <label class="vh" for="off-q">Producto</label>
     <input type="search" id="off-q" name="q" value="{{$p.Query}}" maxlength="80" placeholder="yogur proteínas marca…" autocomplete="off" required>
-    <button class="btn primary">Buscar</button>
+    <button class="btn acento">Buscar</button>
   </form>
   <form class="search barcode" method="get" action="{{.Base}}/nutricion/off">
     <input type="hidden" name="dia" value="{{$p.ISO}}">
@@ -41,7 +41,7 @@
           <input name="cantidad" value="{{.Amount}}" inputmode="decimal" maxlength="7" autocomplete="off" required></label>
         <label class="num">Comida
           <select name="comida">{{range $p.Slots}}<option value="{{.Key}}"{{if eq .Key $p.Meal}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-        <button class="btn primary">Apuntar</button>
+        <button class="btn linea">Apuntar</button>
       </form>
       {{if .SavedID}}<p class="help"><a href="{{$.Base}}/nutricion/alimento/{{.SavedID}}">Ya está en tus alimentos</a></p>{{else}}
       <form class="save-generic" method="post" action="{{$.Base}}/nutricion/off/guardar">

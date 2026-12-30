@@ -688,6 +688,7 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	sent := 0
+	var fails []error
 	for _, f := range all {
 		d := data[f.ShowID]
 		if d == nil {
@@ -702,26 +703,31 @@ func (s *service) checkNotices(ctx context.Context) (int, error) {
 		if len(dueNotices(&probe, d, now)) == 0 {
 			continue
 		}
+		// Apuntar que se ha avisado y dejar los avisos, a la vez: o las dos cosas o ninguna.
 		var texts []string
-		_, err := s.store.updateFollow(ctx, f.Owner, f.ID, func(f *follow) (bool, error) {
-			texts = dueNotices(f, d, now)
-			return len(texts) > 0, nil
+		err := s.store.change(ctx, f.Owner, func(st store) error {
+			_, err := st.updateFollow(ctx, f.Owner, f.ID, func(f *follow) (bool, error) {
+				texts = dueNotices(f, d, now)
+				return len(texts) > 0, nil
+			})
+			for _, t := range texts {
+				if err == nil {
+					err = st.addNotice(ctx, f.Owner, t, now)
+				}
+			}
+			return err
 		})
 		if errors.Is(err, app.ErrNotFound) {
 			continue // la ha dejado de seguir mientras tanto
 		}
 		if err != nil {
-			return sent, err
+			fails = append(fails, err) // y se repite: que no deje a los demás sin lo suyo
+			continue
 		}
-		for _, t := range texts {
-			if err := s.store.addNotice(ctx, f.Owner, t, now); err != nil {
-				return sent, err
-			}
-			sent++
-		}
+		sent += len(texts)
 	}
 	s.notices.At(next)
-	return sent, nil
+	return sent, errors.Join(fails...)
 }
 
 // nextNotice es cuándo se avisará del siguiente capítulo de hoy; cero, ninguno.

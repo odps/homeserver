@@ -208,7 +208,8 @@ func TestCorrelations(t *testing.T) {
 	}
 	// Con pocos días, no se enseña.
 	few := correlations([]habit{h}, m, entries[:2], ago(89), today)
-	if few[0].enough() || corrRowOf(few[0]).Missing == "" {
+	var d pageData
+	if d.relate(few); few[0].enough() || len(d.Corrs) != 0 || !strings.Contains(d.Missing, h.Name) {
 		t.Fatal("con dos días no hay medias")
 	}
 }

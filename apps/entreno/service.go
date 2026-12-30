@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"homeserver/platform/app"
+	"homeserver/platform/jobs"
 	"homeserver/platform/ops"
 )
 
@@ -26,6 +27,13 @@ type service struct {
 	agenda  *agendaClient // nil: sin agenda (tests)
 	now     func() time.Time
 	reg     *ops.Registry
+
+	agendaJob *jobs.Job // syncAll, una vez al día
+}
+
+func (s *service) newTasks() *jobs.Loop {
+	s.agendaJob = &jobs.Job{Name: "rutinas a la agenda", Do: s.syncAll, Retry: agendaRetry}
+	return jobs.New(s.log, s.now, &jobs.Job{Name: "lo caducado", Do: s.reg.Purge}, s.agendaJob)
 }
 
 func newService(env *app.Env, now func() time.Time) *service {
@@ -314,6 +322,9 @@ func setText(n int, st setLog, perSide bool) string {
 	return s
 }
 
+// trimNum es una cifra con los decimales que tenga (dos como mucho) y coma. Sin punto de
+// miles: también va en los campos y en los botones, que se vuelven a leer.
 func trimNum(f float64) string {
-	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", f), "0"), ".")
+	s := strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", f), "0"), ".")
+	return strings.ReplaceAll(s, ".", ",")
 }

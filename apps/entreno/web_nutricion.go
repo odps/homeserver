@@ -299,6 +299,18 @@ func (w *web) dayPath(day time.Time) string {
 	return "/nutricion?dia=" + iso
 }
 
+// mealPath es dayPath con esa comida elegida, para seguir apuntando en ella.
+func (w *web) mealPath(day time.Time, meal string) string {
+	to := w.dayPath(day)
+	if meal == w.defaultMeal(day) {
+		return to
+	}
+	if strings.Contains(to, "?") {
+		return to + "&comida=" + meal
+	}
+	return to + "?comida=" + meal
+}
+
 // defaultMeal es la comida que sale elegida: hoy, la de la hora; otro día,
 // la comida.
 func (w *web) defaultMeal(day time.Time) string {
@@ -400,7 +412,7 @@ func (w *web) nutriPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		confirm = &row
 		day = dayOf(e.Day)
 	}
-	w.renderNutri(rw, r, who, pageData{}, day, logForm{}, confirm)
+	w.renderNutri(rw, r, who, pageData{}, day, logForm{Meal: q.Get("comida")}, confirm)
 }
 
 func (w *web) renderNutri(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, day time.Time, f logForm, confirm *entryRow) {
@@ -490,7 +502,9 @@ func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	}
 	day := dayOf(at)
 	f := logForm{Text: formGet(r, "texto"), Meal: formGet(r, "comida")}
-	bad := func(msg string) { w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, day, f, nil) }
+	bad := func(msg string) {
+		w.renderNutri(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg), Field: "texto"}}, day, f, nil)
+	}
 	switch {
 	case !validMeal(f.Meal):
 		bad("Elige la comida.")
@@ -507,7 +521,7 @@ func (w *web) nutriLogPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if !w.nutriDone(rw, r, "comida apuntar", err, bad) {
 		return
 	}
-	httpx.Back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.mealPath(day, f.Meal), "apuntado")
 }
 
 var reFoodKey = lazyRe(`^[a-z0-9_-]{1,64}$`)
@@ -584,7 +598,7 @@ func (w *web) nutriQuickPost(rw http.ResponseWriter, r *http.Request, who app.Id
 	if !w.nutriDone(rw, r, "comida rapido", err, bad) {
 		return
 	}
-	httpx.Back(rw, r, w.dayPath(day), "apuntado")
+	httpx.Back(rw, r, w.mealPath(day, meal)+"#frecuentes", "apuntado")
 }
 
 func (w *web) nutriDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -610,7 +624,7 @@ func (w *web) nutriDelete(rw http.ResponseWriter, r *http.Request, who app.Ident
 		w.fail(rw, r, "comida borrar", err)
 		return
 	}
-	httpx.Back(rw, r, w.dayPath(dayOf(e.Day)), "comida-borrada")
+	httpx.Back(rw, r, w.dayPath(dayOf(e.Day))+"#comidas", "comida-borrada")
 }
 
 // nutriSaveMeal guarda una comida de un día como habitual.
@@ -636,7 +650,7 @@ func (w *web) nutriSaveMeal(rw http.ResponseWriter, r *http.Request, who app.Ide
 	if !w.nutriDone(rw, r, "comida guardar", err, bad) {
 		return
 	}
-	httpx.Back(rw, r, w.dayPath(day), "habitual")
+	httpx.Back(rw, r, w.dayPath(day)+"#comidas", "habitual")
 }
 
 // nutriCopy copia a hoy una comida de otro día (o el día entero).
@@ -1155,30 +1169,40 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 	ff := &foodForm{ID: f.ID, New: f.ID == 0, Name: formGet(r, "nombre"), Base: formGet(r, "base"), Unit: formGet(r, "unidad"),
 		Kcal: formGet(r, "kcal"), Prot: formGet(r, "proteina"), Carb: formGet(r, "hidratos"), Fat: formGet(r, "grasa"),
 		Portion: formGet(r, "racion"), Note: formGet(r, "nota"), Items: itemsText(f.Items), Bases: foodBases, Origin: foodRowOf(f).Origin}
-	bad := func(msg string) {
+	bad := func(field, msg string) {
 		title := "Nuevo alimento"
 		if !ff.New {
 			title = f.Name
 		}
-		w.render(rw, r, "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: title, Error: app.Bad(msg)}, Food: ff})
+		w.render(rw, r, "nutricion_alimento.html", pageData{Page: ui.Page{Tab: "comida", Title: title, Error: app.Bad(msg), Field: field}, Food: ff})
 	}
-	ok := true
-	read := func(s string) float64 {
+	wrong := ""
+	read := func(name, s string) float64 {
 		v, err := parseNumber(s)
 		if err != nil {
-			ok = false
+			wrong = orText(wrong, name)
 		}
 		return v
 	}
 	f.Name, f.Base, f.Unit, f.Note = ff.Name, ff.Base, ff.Unit, ff.Note
-	f.Per = macros{read(ff.Kcal), read(ff.Prot), read(ff.Carb), read(ff.Fat)}
-	f.Portion = read(ff.Portion)
-	if !ok {
-		bad("Revisa los números: usa cifras, con coma o punto.")
+	f.Per = macros{read("kcal", ff.Kcal), read("proteina", ff.Prot), read("hidratos", ff.Carb), read("grasa", ff.Fat)}
+	f.Portion = read("racion", ff.Portion)
+	if wrong != "" {
+		bad(wrong, "Revisa los números: usa cifras, con coma o punto.")
 		return
 	}
 	if err := f.check(); err != nil {
-		bad(sentence(err))
+		one := func(x food) error { // lo demás, con valores que valen
+			x.Name, x.Base = orText(x.Name, "x"), orText(x.Base, baseUd)
+			if x.Per == (macros{}) {
+				x.Per.Kcal = 1
+			}
+			return x.check()
+		}
+		field := badField(try{"nombre", (&food{Name: f.Name, Base: baseUd, Per: macros{Kcal: 1}}).check()}, try{"proteina", one(food{Per: macros{Prot: f.Per.Prot}})},
+			try{"hidratos", one(food{Per: macros{Carb: f.Per.Carb}})}, try{"grasa", one(food{Per: macros{Fat: f.Per.Fat}})}, try{"racion", one(food{Portion: f.Portion})},
+			try{"unidad", one(food{Unit: f.Unit})}, try{"nota", one(food{Note: f.Note})}, try{"kcal", err})
+		bad(field, sentence(err))
 		return
 	}
 	id, err := w.svc.store.saveFood(ctx, who.User, f)
@@ -1188,7 +1212,7 @@ func (w *web) foodSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	if err != nil {
 		if msg, ok := userMsg(err); ok {
-			bad(msg)
+			bad("", msg)
 			return
 		}
 		w.fail(rw, r, "alimento", err)
@@ -1269,23 +1293,24 @@ func (w *web) goalsPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	f := &goalsForm{Kcal: formGet(r, "kcal"), Prot: formGet(r, "proteina"), Carb: formGet(r, "hidratos"), Fat: formGet(r, "grasa")}
-	ok := true
-	read := func(s string) float64 {
+	wrong := ""
+	read := func(name, s string) float64 {
 		v, err := parseNumber(s)
 		if err != nil {
-			ok = false
+			wrong = orText(wrong, name)
 		}
 		return v
 	}
-	g := goals{read(f.Kcal), read(f.Prot), read(f.Carb), read(f.Fat)}
+	g := goals{read("kcal", f.Kcal), read("proteina", f.Prot), read("hidratos", f.Carb), read("grasa", f.Fat)}
 	msg := ""
-	if !ok {
+	if wrong != "" {
 		msg = "Revisa los números: usa cifras, con coma o punto."
 	} else if err := g.check(); err != nil {
 		msg = sentence(err)
+		wrong = badField(try{"kcal", goals{Kcal: g.Kcal}.check()}, try{"proteina", goals{Prot: g.Prot}.check()}, try{"hidratos", goals{Carb: g.Carb}.check()}, try{"grasa", err})
 	}
 	if msg != "" {
-		w.renderGoals(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, f)
+		w.renderGoals(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg), Field: wrong}}, f)
 		return
 	}
 	if err := w.svc.store.saveGoals(r.Context(), who.User, g); err != nil {

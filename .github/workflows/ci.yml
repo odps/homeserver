@@ -70,6 +70,7 @@ jobs:
       - run: bash .github/scripts/api-compatible_test.sh
       - run: bash .github/scripts/podar-releases_test.sh
       - run: bash .github/scripts/hay-que-compilar_test.sh
+      - run: bash .github/scripts/novedades-lector_test.sh
       - run: bash tools/tailscale/vulncheck_test.sh
       # En su propio contenedor, sin usar el PostgreSQL de arriba.
       - run: bash deploy/termux/ajustar-postgres_test.sh

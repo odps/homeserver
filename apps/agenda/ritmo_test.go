@@ -60,7 +60,7 @@ func TestHomeCountsWithoutDecrypting(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := ask(t, svc, "ana", "GET", "/", nil).Body.String()
-	for _, want := range []string{"7 correos sin leer", "7 sin leer en total", "Asunto ana 1<", "Asunto ana 3<", "Asunto ana 6<"} {
+	for _, want := range []string{"7 correos sin leer", "Los 7 sin leer", "Asunto ana 1<", "Asunto ana 3<", "Asunto ana 6<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a la portada le falta %q", want)
 		}

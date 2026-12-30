@@ -48,7 +48,7 @@ func TestParseLine(t *testing.T) {
 		"Back squat 4x5 70kg rir n/a":               "back_squat[Back squat] 4×5 · 70 kg",
 		"Rdl 40kg 4x6 rír 2":                        "romanian_deadlift[Rdl] 4×6 · 40 kg · RIR 2",
 		"Rdl 4x6 4x6 50kg rir 0":                    "romanian_deadlift[Rdl] 4×6 · 50 kg · RIR 0",
-		"Seated calf 12.5kg 3x30":                   "seated_calf_raise[Seated calf] 3×30 · 12.5 kg",
+		"Seated calf 12.5kg 3x30":                   "seated_calf_raise[Seated calf] 3×30 · 12,5 kg",
 		"Incline bench press 30° 3x10 18kg rir 2":   "incline_db_press[Incline bench press 30°] 3×10 · 18 kg · RIR 2",
 		"3x6 14kg bench press rir 2":                "bench_press[bench press] 3×6 · 14 kg · RIR 2",
 		"5x5 squat multipower, 50kg rir 2":          "smith_squat[squat multipower] 5×5 · 50 kg · RIR 2",

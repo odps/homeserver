@@ -103,7 +103,7 @@ func (s *service) syncAgenda(ctx context.Context, owner string) (agendaResult, e
 }
 
 // syncAgendaQuiet es syncAgenda tras guardar o borrar una rutina: si la
-// Agenda falla, queda en el log y se arregla con el botón de Rutinas.
+// Agenda falla, queda en el log y se repite en un rato (syncAll).
 func (s *service) syncAgendaQuiet(ctx context.Context, owner string) {
 	if s.agenda == nil {
 		return
@@ -112,7 +112,24 @@ func (s *service) syncAgendaQuiet(ctx context.Context, owner string) {
 	defer cancel()
 	if _, err := s.syncAgenda(ctx, owner); err != nil {
 		s.log.Warn("rutinas a la agenda", "err", err)
+		s.agendaJob.Soon(agendaRetry)
 	}
+}
+
+const agendaRetry = 10 * time.Minute
+
+// syncAll manda a la Agenda las rutinas de todos, una vez al día, por si no estaba cuando se
+// guardaron. Que falle lo de uno no deja a los demás sin lo suyo.
+func (s *service) syncAll(ctx context.Context) error {
+	if s.agenda == nil {
+		return nil
+	}
+	owners, err := s.store.routineOwners(ctx)
+	for _, owner := range owners {
+		_, oerr := s.syncAgenda(ctx, owner)
+		err = errors.Join(err, oerr)
+	}
+	return err
 }
 
 // ---- Resumen de la mañana ----

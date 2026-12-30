@@ -1,35 +1,30 @@
 {{define "luz.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Precio de la luz</p>
-  {{with .Today}}{{if .Now}}
-  <h1 class="big-value tnum lv-{{.NowLevel}}">{{.Now}}</h1>
-  <div class="hero-meta">
-    <span>Ahora, de {{.NowAt}}: <span class="chip lv-{{.NowLevel}}">{{if eq .NowLevel "barata"}}barata{{else if eq .NowLevel "cara"}}cara{{else}}normal{{end}}</span></span>
-    {{if .Rest}}<span>Lo mejor desde ahora: de {{.Rest}}</span>{{else if .Block3}}<span>3 h más baratas: de {{.Block3}}</span>{{end}}
-  </div>
-  {{else}}
-  <h1 class="date">Hoy</h1>
-  {{end}}{{else}}
-  <h1 class="date">Luz por horas</h1>
-  <p class="lead">Aún no están los precios de hoy. Se piden a Red Eléctrica en cuanto se puede.</p>
-  {{end}}
-</section>
+<header class="hero">
+  <h1 class="vh">La luz, hoy</h1>
+  {{with .Today}}<p class="manda">{{.Head}}</p>
+  {{with .Sub}}<p class="hero-meta tnum">{{.}}</p>{{end}}
+  {{else}}<p class="manda">Aún no están los precios de hoy</p>
+  <p class="lead">Se piden a Red Eléctrica en cuanto se puede.</p>{{end}}
+</header>
+{{if not .Source.OK}}<p class="note warn">Red Eléctrica falla: {{.Source.Error}}{{with .Source.Retry}}; {{.}}{{end}}. Última buena: {{.Source.Last}}.</p>{{end}}
 
-{{with .Today}}{{template "luzday" .}}{{end}}
+<div class="reparto casa">
+  {{with .Today}}<section class="group" aria-label="La luz de hoy">{{template "dia" .}}</section>{{end}}
 
-{{with .Tomorrow}}{{template "luzday" .}}{{else}}
-<section class="group" id="manana">
-  <h2 class="label">Mañana</h2>
-  <p class="quiet">Los precios de mañana se publican hacia las 20:30. Saldrán aquí en cuanto estén.</p>
-</section>
-{{end}}
+  <section class="lado group" id="toca">
+    <div class="group-head"><h2 class="titulo">Toca en casa</h2><a class="link" href="{{.Base}}/mantenimiento">{{if or .Tasks .Next}}Todas{{else}}Añadir{{end}}</a></div>
+    {{if .Tasks}}<ul class="rows plain">{{range .Tasks}}{{template "tarea-fila" (fila $ . "luz")}}{{end}}</ul>
+    {{else}}<p class="quiet">{{with .Next}}Nada por ahora. Lo siguiente, «{{.Name}}»: {{.When | minuscula}}.{{else}}Aún no hay nada apuntado.{{end}}</p>{{end}}
+  </section>
 
-<section class="group sources">
-  <h2 class="label">Fuente</h2>
-  <ul class="rows compact">
-    <li class="row"><div class="row-body"><span class="row-main"><span class="dot {{if .Source.OK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>Red Eléctrica (PVPC, península)</span>
-      <span class="row-meta">{{if .Source.Pending}}Aún no se ha consultado{{else if .Source.OK}}Consultada {{.Source.Last}}{{else}}Falla: {{.Source.Error}}{{with .Source.Retry}}; {{.}}{{end}}. Última buena: {{.Source.Last}}{{end}}</span></div></li>
-  </ul>
-  <p class="help">Es el término de energía de la tarifa regulada (2.0TD), con peajes y cargos y sin impuestos. Con una tarifa de mercado libre tu precio es otro, pero las horas baratas suelen coincidir.</p>
-</section>
+  <section class="group" id="manana">
+    {{with .Tomorrow}}<h2 class="titulo">{{.Head}}</h2>
+    <p class="quiet tnum">{{.Sub}}</p>
+    {{template "dia" .}}
+    {{else}}<h2 class="titulo">Mañana</h2>
+    <p class="quiet">{{.NoTomorrow}}</p>{{end}}
+    <p class="fuente help">PVPC de Red Eléctrica en la península, con peajes y sin impuestos{{if and .Source.OK (not .Source.Pending)}}; consultado {{.Source.Last}}{{end}}. Con una tarifa de mercado libre tu precio es otro, pero las horas baratas suelen coincidir.</p>
+    <a class="link" href="{{.Base}}/ajustes">Avisarme si va a estar muy barata o muy cara</a>
+  </section>
+</div>
 {{template "foot" .}}{{end}}

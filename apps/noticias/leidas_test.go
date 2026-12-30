@@ -80,12 +80,15 @@ const (
 	rain     = "https://a.es/lluvias"
 )
 
+// unread es el botón de una noticia ya leída.
+const unread = `aria-label="Leída. Marcar como no leída"`
+
 func TestMarkRead(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	h.svc.collect(ctx, readAll)
 	_, body := h.do(t, "GET", "/", nil)
-	if !strings.Contains(body, "Marcar como leída") || strings.Contains(body, " leídas") || strings.Contains(body, "✓ Leída") {
+	if !strings.Contains(body, "Marcar como leída") || strings.Contains(body, " leídas") || strings.Contains(body, unread) {
 		t.Fatal("sin nada leído, no se cuenta nada")
 	}
 	form := func(link, read string) url.Values {
@@ -100,7 +103,7 @@ func TestMarkRead(t *testing.T) {
 		t.Fatalf("con script: %d", resp.StatusCode)
 	}
 	resp, body = h.do(t, "GET", "/", nil)
-	if !strings.Contains(body, "2 de 3 leídas") || strings.Count(body, "✓ Leída") != 2 || !strings.Contains(body, `id="n0-1" class="noticia story leida"`) {
+	if !strings.Contains(body, "2 de 3 leídas") || strings.Count(body, unread) != 2 || !strings.Contains(body, `id="n0-1" class="noticia leida"`) {
 		t.Fatalf("la página no dice lo leído:\n%s", body)
 	}
 	// El titular va directo al medio, y el script solo está en las páginas del digest.
@@ -132,7 +135,7 @@ func TestMarkRead(t *testing.T) {
 	if code, _, _ := apptest.Do(t, "POST", h.url+"/leida", "luis", form(rain, "1")); code != http.StatusNotFound {
 		t.Errorf("luis marca en el digest de ana: %d", code)
 	}
-	if _, _, body := apptest.Do(t, "GET", h.url+"/", "luis", nil); !strings.Contains(body, "Marcar como leída") || strings.Contains(body, "✓ Leída") {
+	if _, _, body := apptest.Do(t, "GET", h.url+"/", "luis", nil); !strings.Contains(body, "Marcar como leída") || strings.Contains(body, unread) {
 		t.Error("luis ve lo leído por ana")
 	}
 	var n int
@@ -168,7 +171,7 @@ func TestReadSurvivesRebuild(t *testing.T) {
 		if resp, _ := h.do(t, "POST", "/leida", form(read), "Accept", asScript); resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("desde la página de antes: %d", resp.StatusCode)
 		}
-		if _, body := h.do(t, "GET", "/", nil); strings.Count(body, "✓ Leída") != want {
+		if _, body := h.do(t, "GET", "/", nil); strings.Count(body, unread) != want {
 			t.Fatalf("leida=%s no sale así", read)
 		}
 	}
@@ -210,7 +213,7 @@ func TestAllRead(t *testing.T) {
 	h := newHarness(t)
 	ctx := t.Context()
 	const all = "Ya has leído todo lo que hay."
-	if _, body := h.do(t, "GET", "/", nil); !strings.Contains(body, "Aún no hay noticias.") || strings.Contains(body, all) {
+	if _, body := h.do(t, "GET", "/", nil); !strings.Contains(body, "Aún no hay noticias.") || strings.Contains(body, all) || !strings.Contains(body, `action="/rehacer"`) {
 		t.Fatal("sin nada recogido")
 	}
 	h.svc.collect(ctx, readAll)
@@ -293,7 +296,7 @@ func TestSaveToLeer(t *testing.T) {
 	h := newHarness(t)
 	leer := h.withLeer(t)
 	h.svc.collect(t.Context(), readAll)
-	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, ">Guardar</button>") != 3 || strings.Contains(body, "Guardada") || !strings.Contains(body, `<a href="/leer/">Leer después</a>`) {
+	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardar en Leer después"`) != 3 || strings.Contains(body, "Guardada") || !strings.Contains(body, `<a href="/leer/">Leer después</a>`) {
 		t.Fatal("faltan los botones de guardar o el acceso a Leer")
 	}
 	form := url.Values{"dia": {today()}, "enlace": {rain}, "titulo": {"Título del navegador"}}
@@ -304,7 +307,7 @@ func TestSaveToLeer(t *testing.T) {
 	if got := leer.saved[rain]; got != "Lluvias torrenciales en Valencia" {
 		t.Fatalf("título: %q", got)
 	}
-	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, "✓ Guardada</a>") != 1 || strings.Count(body, ">Guardar</button>") != 2 {
+	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardada en Leer después"`) != 1 || strings.Count(body, `aria-label="Guardar en Leer después"`) != 2 {
 		t.Fatal("no sale como guardada")
 	}
 	if resp, body := h.do(t, "POST", "/guardar", form, "Accept", asScript); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"estado":"ya"}` {

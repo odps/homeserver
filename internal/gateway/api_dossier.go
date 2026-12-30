@@ -33,6 +33,7 @@ const (
 	esperaDossier   = 20 * time.Second
 	esperaPDF       = 90 * time.Second // lo imprime un Chromium, que puede estar arrancando
 	maxListaDossier = 100              // lo más que da list_applications
+	esperaCola      = 8 * time.Second  // con la lista, dentro de los 30 segundos que espera la app
 	maxALaVez       = 8                // Dossier imprime de dos en dos
 )
 
@@ -74,7 +75,8 @@ type (
 	inicioDossier struct {
 		Applications []candidaturaLista `json:"applications"`
 		More         bool               `json:"more"`
-		Offers       []ofertaDossier    `json:"offers"` // null: este Dossier aún no las da
+		Offers       []ofertaDossier    `json:"offers"`                  // null: este Dossier aún no las da
+		OffersFailed bool               `json:"offers_failed,omitempty"` // las da, pero esta vez ha fallado
 	}
 	requisitoDossier struct {
 		Text   string `json:"text"`
@@ -136,24 +138,28 @@ func (g *gateway) apiDossier(w http.ResponseWriter, r *http.Request, op string) 
 	case errors.Is(err, errDossierNoEsta):
 		g.fallaAPI(w, r, http.StatusNotFound, "")
 	default:
-		// La dirección, no: lleva el id. Y lo que diga Dossier tampoco sale de aquí: si falla
-		// algo por dentro, su MCP contesta con el error de la base, y net/http cita lo que no
-		// entiende.
-		if de := (*url.Error)(nil); errors.As(err, &de) {
-			red := (*net.OpError)(nil)
-			switch {
-			case errors.As(err, &red):
-				err = red
-			case de.Timeout():
-				err = context.DeadlineExceeded
-			default:
-				err = errors.New("corta, o no contesta en HTTP")
-			}
-		}
-		if !errors.Is(context.Cause(r.Context()), context.Canceled) { // si se ha ido quien preguntaba, Dossier no tiene la culpa
-			g.log.Error("dossier", "op", op, "err", err)
-		}
+		g.apuntaDossier(r, op, err)
 		g.fallaAPI(w, r, http.StatusServiceUnavailable, "")
+	}
+}
+
+// apuntaDossier deja el fallo en el registro. La dirección, no: lleva el id. Y lo que diga Dossier
+// tampoco sale de aquí: si falla algo por dentro, su MCP contesta con el error de la base, y
+// net/http cita lo que no entiende.
+func (g *gateway) apuntaDossier(r *http.Request, op string, err error) {
+	if de := (*url.Error)(nil); errors.As(err, &de) {
+		red := (*net.OpError)(nil)
+		switch {
+		case errors.As(err, &red):
+			err = red
+		case de.Timeout():
+			err = context.DeadlineExceeded
+		default:
+			err = errors.New("corta, o no contesta en HTTP")
+		}
+	}
+	if !errors.Is(context.Cause(r.Context()), context.Canceled) { // si se ha ido quien preguntaba, Dossier no tiene la culpa
+		g.log.Error("dossier", "op", op, "err", err)
 	}
 }
 
@@ -185,7 +191,9 @@ func (g *gateway) dossierInicio(w http.ResponseWriter, r *http.Request) error {
 			Questions     int      `json:"questions"`
 		} `json:"items"`
 	}
-	switch err := g.herramienta(r, "dossier_queue_list", map[string]any{}, &cola); {
+	ctx, cancel := context.WithTimeout(r.Context(), esperaCola)
+	defer cancel()
+	switch err := g.herramienta(r.WithContext(ctx), "dossier_queue_list", map[string]any{}, &cola); {
 	case err == nil:
 		out.Offers = make([]ofertaDossier, 0, len(cola.Items))
 		for _, o := range cola.Items {
@@ -193,7 +201,9 @@ func (g *gateway) dossierInicio(w http.ResponseWriter, r *http.Request) error {
 				Warnings: append([]string{}, o.Warnings...), Stage: o.Stage, Closed: o.Closed, Deadline: o.Deadline, ApplyURL: soloWeb(o.OpenURL), Questions: o.Questions})
 		}
 	case !errors.Is(err, errDossierSinTool):
-		return err
+		// Las candidaturas ya están: no se pierden porque falle lo demás.
+		out.OffersFailed = true
+		g.apuntaDossier(r, "home.get, por validar", err)
 	}
 	daDossier(w, r, out)
 	return nil

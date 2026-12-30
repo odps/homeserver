@@ -293,9 +293,26 @@ func (b calBackend) QueryCalendarObjects(ctx context.Context, p string, q *calda
 	if err != nil {
 		return nil, err
 	}
-	out, err := caldav.Filter(q, all)
-	return out, b.d.httpErr(err)
+	out, bad := []caldav.CalendarObject{}, 0
+	for i := range all {
+		// De uno en uno: el que tiene una fecha que no se entiende se queda fuera él solo, y no
+		// deja sin sincronizar el calendario entero.
+		l, err := caldav.Filter(q, all[i:i+1])
+		if err != nil {
+			bad++
+			continue
+		}
+		out = append(out, l...)
+	}
+	if bad > 0 {
+		b.d.log.Warn("dav: elementos con una fecha que no se entiende", "cuantos", bad)
+	}
+	return out, nil
 }
+
+// notOurs contesta al móvil que cambia o borra un vencimiento de Papeles. Un 412, como cuando algo
+// ha cambiado aquí: el móvil no reintenta, lo vuelve a leer y se queda como estaba.
+func notOurs() error { return webdav.NewHTTPError(http.StatusPreconditionFailed, errPapeles) }
 
 func (b calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.Calendar, opts *caldav.PutCalendarObjectOptions) (*caldav.CalendarObject, error) {
 	slug, name, err := split(ctx, calHome, p)
@@ -308,6 +325,13 @@ func (b calBackend) PutCalendarObject(ctx context.Context, p string, cal *ical.C
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
 		return nil, b.d.httpErr(err)
+	}
+	if isDeadline(slug, name) {
+		if o, err := b.d.store.objectByName(ctx, c.ID, name); err == nil {
+			if old, err := decodeCal(o.Data); err == nil && !sameDeadline(old, cal) {
+				return nil, notOurs()
+			}
+		}
 	}
 	ifMatch, _ := etagParam(opts.IfMatch)
 	_, noneWildcard := etagParam(opts.IfNoneMatch)
@@ -331,6 +355,11 @@ func (b calBackend) DeleteCalendarObject(ctx context.Context, p string) error {
 	c, err := b.d.store.collection(ctx, davFrom(ctx).user, "cal", slug)
 	if err != nil {
 		return b.d.httpErr(err)
+	}
+	if isDeadline(slug, name) {
+		if _, err := b.d.store.objectByName(ctx, c.ID, name); err == nil {
+			return notOurs()
+		}
 	}
 	return b.d.httpErr(b.d.store.deleteObject(ctx, c.ID, name, deleteTag(ctx)))
 }

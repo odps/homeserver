@@ -1,0 +1,19 @@
+{{define "lectura.html"}}{{template "head" .}}
+{{$x := .Reading}}{{$m := .Meter}}{{$f := .RForm}}
+<header class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/lecturas?c={{$m.Key}}">Lecturas de {{$m.Label}}</a></p>
+  <h1 class="vh">{{.Title}}</h1>
+  <p class="manda tnum">{{$x.Value}} {{$m.Unit}}</p>
+  <p class="hero-meta tnum"><span>{{$x.Day}}</span>{{if $x.Reset}}<span>La lectura baja: ¿contador nuevo?</span>{{else if $x.Used}}<span>{{$x.Used}} {{$m.Unit}} en {{$x.Days}} ({{$x.PerDay}} al día)</span>{{end}}</p>
+</header>
+
+<form class="panel" method="post" action="{{.Base}}/lecturas/nueva">
+  <input type="hidden" name="contador" value="{{$f.Meter}}"><input type="hidden" name="fecha" value="{{$f.Day}}">
+  <input type="hidden" name="conforme" value="{{.Doubt.Key}}"><input type="hidden" name="nota-vista" value="1">
+  <label class="field">Lo que marcaba, en {{$m.Unit}}<input name="valor" value="{{$f.Value}}" inputmode="decimal" autocomplete="off" required></label>
+  <label class="field">Nota<input name="nota" value="{{$f.Note}}" maxlength="200"></label>
+  <div class="actions"><button class="btn primary">Guardar</button></div>
+</form>
+
+{{template "confirm" (confirm . (printf "/lectura/%d" $x.ID) "¿Está mal o sobra?" (printf "¿Borrar la lectura de %s %s?" $x.Value $m.Unit) "Cambia lo gastado entre la de antes y la de después. No se puede deshacer." "Sí, borrarla")}}
+{{template "foot" .}}{{end}}

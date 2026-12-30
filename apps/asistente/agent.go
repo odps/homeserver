@@ -393,6 +393,15 @@ func (a *agent) handle(ctx context.Context, tg telegram, c config, m *tgMessage)
 	}
 	reenviado := len(m.ForwardOrigin) > 0 // lo escribió otro: ni es una orden ni es de fiar
 	if !reenviado {
+		if id := m.idCliente(); id != "" && ordenEscribe(text) {
+			// Se da por recibida antes de hacerla: si se corta en medio, que no se apunte dos veces.
+			if !a.primeraVez(id) {
+				return
+			}
+			if seen, ok := ctx.Value(guardadoKey{}).(func()); ok {
+				seen()
+			}
+		}
 		if r, ok := a.orden(ctx, c, viaTelegram, text); ok {
 			if err := tg.sendAviso(ctx, chat, r); err != nil {
 				a.log.Warn("enviar", "err", err)
@@ -421,7 +430,7 @@ func (a *agent) stranger(ctx context.Context, tg telegram, c config, m *tgMessag
 	a.log.Info("mensaje de alguien no autorizado", "telegram_id", m.From.ID)
 	msg := "Este asistente es privado."
 	if c.TelegramUser == 0 {
-		msg = fmt.Sprintf("Este asistente aún no tiene dueño. Tu ID de Telegram es %d: ponlo en el panel del homeserver (sección Asistente) para vincularlo.", m.From.ID)
+		msg = fmt.Sprintf("Este asistente aún no tiene dueño. Tu ID de Telegram es %d: ponlo en el panel del homeserver (sección Talia) para vincularlo.", m.From.ID)
 	}
 	tg.send(ctx, m.Chat.ID, msg)
 }
@@ -482,7 +491,7 @@ func (a *agent) aparta(ctx context.Context, c config, cuanto int64) (*reserva, e
 		return nil, err
 	}
 	if m.Micros+g.micros >= c.topeMes() {
-		return nil, errTope{said(fmt.Sprintf("he llegado al tope de %s de este mes, así que no puedo usar la IA hasta el %s. Mientras, siguen funcionando las órdenes (/ayuda, /notas, /memoria…), tus apps, los avisos y todo lo que no usa IA. El tope se cambia en Administración, Asistente", euros(c.topeMes()), mesQueViene()))}
+		return nil, errTope{said(fmt.Sprintf("he llegado al tope de %s de este mes, así que no puedo usar la IA hasta el %s. Mientras, siguen funcionando las órdenes (/ayuda, /notas, /memoria…), tus apps, los avisos y todo lo que no usa IA. El tope se cambia en Administración, Talia", euros(c.topeMes()), mesQueViene()))}
 	}
 	g.micros += cuanto
 	return &reserva{a, cuanto}, nil
@@ -536,7 +545,7 @@ func (a *agent) avisaTope(ctx context.Context, c config) (texto, mes string) {
 	if mes = hoyMadrid()[:len("2006-01")]; a.store.avisoTope(ctx) == mes {
 		return "", ""
 	}
-	return fmt.Sprintf("Este mes llevo gastados %s de los %s que tengo para la IA. Si se acaban, hasta el %s solo atenderé las órdenes. Se cambia en Administración, Asistente.", euros(m.Micros), euros(c.topeMes()), mesQueViene()), mes
+	return fmt.Sprintf("Este mes llevo gastados %s de los %s que tengo para la IA. Si se acaban, hasta el %s solo atenderé las órdenes. Se cambia en Administración, Talia.", euros(m.Micros), euros(c.topeMes()), mesQueViene()), mes
 }
 
 // overBudget dice si hoy ya no se puede preguntar más al modelo. Si no se
@@ -547,9 +556,9 @@ func (a *agent) overBudget(ctx context.Context, c config) error {
 	case err != nil:
 		return err
 	case u.Requests >= c.DailyLimit:
-		return errTope{said(fmt.Sprintf("he llegado al límite de %d peticiones de hoy (se puede cambiar en Administración, Asistente); mañana sigo", c.DailyLimit))}
+		return errTope{said(fmt.Sprintf("he llegado al límite de %d peticiones de hoy (se puede cambiar en Administración, Talia); mañana sigo", c.DailyLimit))}
 	case c.DailyTokens > 0 && u.tokens() >= int64(c.DailyTokens):
-		return errTope{said(fmt.Sprintf("he llegado al límite de %s tokens de hoy (se puede cambiar en Administración, Asistente); mañana sigo", thousands(int64(c.DailyTokens))))}
+		return errTope{said(fmt.Sprintf("he llegado al límite de %s tokens de hoy (se puede cambiar en Administración, Talia); mañana sigo", thousands(int64(c.DailyTokens))))}
 	}
 	return nil
 }

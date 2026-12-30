@@ -33,6 +33,8 @@ const paths = {
   check: 'M20 6 9 17l-5-5',
   trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z',
+  sort: 'M3 6h12M3 12h8M3 18h4M18 5v14M14.5 15.5 18 19l3.5-3.5',
+  people: 'M16 20a6 6 0 0 0-12 0M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20.5 18.5a5 5 0 0 0-4-4.9M15.5 4.3a3.5 3.5 0 0 1 0 6.4',
   lock: 'M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z',
   globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
   user: 'M20 21a8 8 0 0 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
@@ -78,7 +80,7 @@ export function ago(date) {
 }
 
 export const pct = f => `${Math.round((f ?? 0) * 100)} %`
-export const formatSize = n => n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`
+export const formatSize = n => n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1).replace('.', ',')} MB` : `${Math.ceil(n / 1024)} KB`
 
 // Identidad del dispositivo: un id aleatorio y un nombre que se puede cambiar.
 export function device() {
@@ -104,6 +106,10 @@ function guessDevice() {
 // api llama al servidor. Si la sesión de la pasarela ha caducado (401),
 // muestra el aviso para volver a entrar.
 export class Offline extends Error {}
+// said: el texto está escrito para la persona. Los demás fallos son del programa, en
+// inglés y con detalles suyos: se dice GENERIC (toast).
+const GENERIC = 'No se ha podido hacer. Prueba otra vez.'
+const fail = msg => Object.assign(new Error(msg[0].toUpperCase() + msg.slice(1)), { said: true })
 export async function api(path, opts = {}) {
   let resp
   // Las consultas no esperan más de 12 s (con cobertura a medias la red no
@@ -114,7 +120,7 @@ export async function api(path, opts = {}) {
   try {
     resp = await fetch(path, { signal: ctl.signal, ...opts, headers: { Accept: 'application/json', ...asMe(path), ...(opts.headers ?? {}) } })
   } catch {
-    throw new Offline('sin conexión')
+    throw new Offline('Sin conexión')
   } finally {
     clearTimeout(timer)
   }
@@ -122,13 +128,13 @@ export async function api(path, opts = {}) {
   window.dispatchEvent(new Event(resp.headers.get('X-Libros-Copia') ? 'libros:sinservidor' : 'libros:conservidor'))
   if (resp.status === 401) {
     sessionExpired()
-    throw new Error('sesión caducada')
+    throw fail('La sesión ha caducado')
   }
   if (resp.status === 412) window.dispatchEvent(new Event('libros:otrapersona'))
   if (!resp.ok) {
-    let msg = `error ${resp.status}`
-    try { msg = (await resp.json()).error ?? msg } catch {}
-    throw new Error(msg)
+    let msg
+    if (resp.status !== 500) try { msg = (await resp.json()).error } catch {} // «error interno» no dice nada
+    throw fail(msg || GENERIC)
   }
   return resp.status === 204 ? null : resp.json()
 }
@@ -157,10 +163,10 @@ export function banner(content) {
 let toastTimer
 export function toast(msg) {
   const t = $('#toast')
-  t.textContent = msg
+  t.textContent = !(msg instanceof Error) ? msg : msg.said || msg instanceof Offline ? msg.message : GENERIC
   t.hidden = false
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { t.hidden = true }, 3500)
+  toastTimer = setTimeout(() => { t.hidden = true }, document.body.classList.contains('reading') ? 2500 : 3500)
 }
 
 // Reduce una portada a 600 px de alto como máximo, en JPEG.

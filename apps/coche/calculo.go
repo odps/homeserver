@@ -340,6 +340,36 @@ func dueText(t taskState, today time.Time) string {
 	return strings.Join(parts, " o ")
 }
 
+// dueShort es lo mismo en una línea, para las listas: solo la forma de vencer que aprieta.
+// «Venció hace 5 días», «En 9 días», «Tocaba hace 1.950 km», «Faltan ≈16.266 km».
+func dueShort(t taskState) string {
+	day := t.hasDay()
+	if day && t.hasKm() { // manda la fecha, salvo que por km toque antes
+		byKm := float64(t.KmLeft) / 40
+		if !t.EstDay.IsZero() {
+			byKm = t.EstDay.Sub(t.DueDay).Hours()/24 + float64(t.DaysLeft)
+		}
+		day = float64(t.DaysLeft) <= byKm
+	}
+	switch {
+	case day && t.DaysLeft < 0:
+		return "Venció " + fmtes.InDays(t.DaysLeft)
+	case day && t.DaysLeft <= 1:
+		return "Vence " + fmtes.InDays(t.DaysLeft)
+	case day && t.DaysLeft > 60:
+		return "En " + fmtes.Num(math.Round(float64(t.DaysLeft)/30.44), 0) + " meses"
+	case day:
+		return "En " + fmtes.Plural(t.DaysLeft, "día", "días")
+	case t.hasKm() && t.KmLeft == 0:
+		return "Toca ya"
+	case t.hasKm() && t.KmLeft < 0:
+		return "Tocaba hace ≈" + kmStr(-t.KmLeft)
+	case t.hasKm():
+		return "Faltan ≈" + kmStr(t.KmLeft)
+	}
+	return "Sin fecha ni km"
+}
+
 // everyText es «cada 15.000 km o 12 meses».
 func everyText(t taskData) string {
 	var parts []string

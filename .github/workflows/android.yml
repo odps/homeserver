@@ -12,10 +12,11 @@ on:
       - api/fixtures/**
       - platform/ui/tokens.json
       - internal/gateway/hub/hub.go
-      - internal/gateway/hub/web/static/icon.svg
+      - internal/gateway/hub/web/static/*.svg
       - apps/*/web.go
       - apps/asistente/app.go
       - apps/libros/web/assets/app.css
+      - apps/libros/web/assets/disarm.js
       - apps/libros/web/vendor/foliate/**
       - apps/*/web/*/icon.svg
       - .github/workflows/android.yml
@@ -25,10 +26,11 @@ on:
       - api/fixtures/**
       - platform/ui/tokens.json
       - internal/gateway/hub/hub.go
-      - internal/gateway/hub/web/static/icon.svg
+      - internal/gateway/hub/web/static/*.svg
       - apps/*/web.go
       - apps/asistente/app.go
       - apps/libros/web/assets/app.css
+      - apps/libros/web/assets/disarm.js
       - apps/libros/web/vendor/foliate/**
       - apps/*/web/*/icon.svg
       - .github/workflows/android.yml

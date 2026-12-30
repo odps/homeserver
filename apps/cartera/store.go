@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"homeserver/platform/app"
+	"homeserver/platform/avisos"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
@@ -20,10 +21,9 @@ import (
 var errFull = app.Bad("has llegado al máximo")
 
 const (
-	maxAssets  = 300
-	maxOps     = 20000
-	maxAlerts  = 100
-	keepNotice = 7 * 24 * time.Hour
+	maxAssets = 300
+	maxOps    = 20000
+	maxAlerts = 100
 )
 
 // store guarda lo de cada persona cifrado (platform/seal). Todas las
@@ -290,7 +290,7 @@ type opData struct {
 	Platform string  `json:"plataforma,omitempty"`
 	To       string  `json:"destino,omitempty"` // traspaso: plataforma de destino
 	Note     string  `json:"nota,omitempty"`
-	Origin   string  `json:"origen,omitempty"` // web o asistente (fase 2: importada)
+	Origin   string  `json:"origen,omitempty"` // web, app o asistente (fase 2: importada)
 }
 
 type operation struct {
@@ -716,33 +716,13 @@ type notice struct {
 // día ya no se mandan: el precio ya será otro) y los marca como entregados.
 // De paso borra los de más de 7 días.
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
-	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
-		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $2::timestamptz - interval '1 day'
-		RETURNING id, sealed`, owner, now)
-	type row struct {
-		id   int64
-		text string
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var x row
-		var sealed []byte
-		if err := r.Scan(&x.id, &sealed); err != nil {
-			return x, err
-		}
-		var err error
-		x.text, err = s.box.OpenString(sealNotice, sealed)
-		return x, err
-	})
+	list, err := avisos.Caja{DB: s.db, Box: s.box, Use: sealNotice, Fresh: 24 * time.Hour}.Take(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1`, now.Add(-keepNotice)); err != nil {
-		return nil, err
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
 	out := []notice{}
 	for _, x := range list {
-		out = append(out, notice{Kind: "cartera", Text: x.text})
+		out = append(out, notice{Kind: "cartera", Text: x.Text})
 	}
 	return out, nil
 }

@@ -30,6 +30,22 @@ func private(err error) error {
 }
 
 // logErr registra un error interno (op dice dónde).
+// try es la comprobación de un solo campo de un formulario.
+type try struct {
+	field string
+	err   error
+}
+
+// badField es el primer campo que no pasa la suya («» si es cosa de varios).
+func badField(tries ...try) string {
+	for _, t := range tries {
+		if t.err != nil {
+			return t.field
+		}
+	}
+	return ""
+}
+
 func (s *service) logErr(op string, err error) {
 	s.log.Error("entreno", "op", op, "err", app.Cause(private(err)))
 }

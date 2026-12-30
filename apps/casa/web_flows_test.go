@@ -3,9 +3,12 @@ package casa
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,12 +32,16 @@ func TestWebFlows(t *testing.T) {
 		}
 	}
 
+	if _, css := e.get("/static/app.css", "ana"); !strings.Contains(css, ".tira") {
+		t.Fatal("la hoja de Casa ha salido vacía")
+	}
+
 	// Con los precios de hoy: los pide la propia página.
 	e.f.set(func(f *fakeREE) { f.fail = 0 })
 	e.c.Add(gapToday)
 	code, body := e.get("/", "ana")
-	if code != 200 || !strings.Contains(body, "0,203 €/kWh") || !strings.Contains(body, "de 13 a 16 h") || !strings.Contains(body, `class="b barata`) ||
-		!strings.Contains(body, "se publican hacia las 20:30") {
+	if code != 200 || !strings.Contains(body, "0,203 €/kWh") || !strings.Contains(body, "Mejor, de 13 a 16 h") || !strings.Contains(body, `class="barata"`) ||
+		!strings.Contains(body, "salen hacia las 20:30") {
 		t.Fatalf("luz: %d", code)
 	}
 
@@ -57,7 +64,7 @@ func TestWebFlows(t *testing.T) {
 		t.Fatalf("nueva: %d %q", code, loc)
 	}
 	_, body = e.get("/mantenimiento?ok=anadida", "ana")
-	if !strings.Contains(body, "Revisión de la caldera") || !strings.Contains(body, "Toca hoy") || !strings.Contains(body, "toca en 11 días (20 nov)") ||
+	if !strings.Contains(body, "Revisión de la caldera") || !strings.Contains(body, "Toca hoy") || !strings.Contains(body, "Toca el 20 nov") ||
 		strings.Contains(body, `name="clave" value="caldera"`) || !strings.Contains(body, "Tarea añadida.") {
 		t.Fatal("lista de tareas")
 	}
@@ -68,10 +75,10 @@ func TestWebFlows(t *testing.T) {
 	caldera, aire := idStr(list[0].ID), idStr(list[1].ID)
 
 	// Hecha desde la lista y desde la ficha.
-	if _, loc, _ := e.post("/tarea/"+caldera+"/hecho", "ana", url.Values{"desde": {"lista"}}); loc != "/mantenimiento?ok=hecho" {
+	if _, loc, _ := e.post("/tarea/"+caldera+"/hecho", "ana", url.Values{"desde": {"lista"}}); loc != "/mantenimiento?ok=hecho#tareas" {
 		t.Fatalf("hecha: %q", loc)
 	}
-	if code, body = e.get("/tarea/"+caldera, "ana"); code != 200 || !strings.Contains(body, "Al día") || !strings.Contains(body, "lunes, 9 de noviembre de 2026") {
+	if code, body = e.get("/tarea/"+caldera, "ana"); code != 200 || !strings.Contains(body, "Toca el 9 nov 2027") || !strings.Contains(body, "lunes, 9 de noviembre de 2026") {
 		t.Fatalf("ficha: %d", code)
 	}
 	if code, _, body = e.post("/tarea/"+aire+"/hecho", "ana", url.Values{"fecha": {"2026-12-01"}}); code != 200 || !strings.Contains(body, "en el futuro") {
@@ -102,20 +109,107 @@ func TestWebFlows(t *testing.T) {
 	}
 	rd.Set("fecha", "2026-11-09")
 	rd.Set("valor", "12.645,6")
+	rd.Set("nota", "de la factura")
 	e.post("/lecturas/nueva", "ana", rd)
+	rd.Del("nota")
+
+	// Otra del mismo día, o una que baja, no se guarda sin preguntar.
+	saved := func(want ...float64) {
+		t.Helper()
+		rs, _ := e.svc.store.readings(ctx, "ana")
+		var got []float64
+		for _, x := range rs {
+			got = append(got, x.Value)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("lecturas: %v, y no %v", got, want)
+		}
+	}
+	key := regexp.MustCompile(`name="conforme" value="([^"]+)"`)
+	ask := func(form url.Values, want string) string {
+		t.Helper()
+		code, _, body := e.post("/lecturas/nueva", "ana", form)
+		m := key.FindStringSubmatch(body)
+		if code != 200 || m == nil || !strings.Contains(body, want) {
+			t.Fatalf("no pregunta %q: %d", want, code)
+		}
+		return html.UnescapeString(m[1])
+	}
+	if _, loc, _ := e.post("/lecturas/nueva", "ana", rd); loc != "/lecturas?c=luz&ok=sustituida" {
+		t.Fatalf("la misma otra vez no pierde nada: %q", loc)
+	}
+	rd.Set("valor", "1")
+	old := ask(rd, "Sustituir 12.645,6 por 1")
+	saved(12345.6, 12645.6)
+	rd.Set("conforme", "cualquier cosa")
+	ask(rd, "Sustituir 12.645,6 por 1")
+	// Entretanto la cambia el móvil: lo contestado ya no vale.
+	if _, _, err := e.svc.addReading(ctx, "ana", readingInput{Meter: meterPower, Day: day0("2026-11-09"), Value: 12650, Note: "de la factura"}); err != nil {
+		t.Fatal(err)
+	}
+	rd.Set("conforme", old)
+	rd.Set("valor", "12.645,6")
+	rd.Set("conforme", ask(rd, "Sustituir 12.650 por 12.645,6"))
 	if _, loc, _ := e.post("/lecturas/nueva", "ana", rd); loc != "/lecturas?c=luz&ok=sustituida" {
 		t.Fatalf("la del mismo día: %q", loc)
 	}
+	saved(12345.6, 12645.6)
+	rd.Del("conforme")
+	menos := url.Values{"contador": {"luz"}, "fecha": {"2026-11-01"}, "valor": {"99"}}
+	menos.Set("conforme", ask(menos, "Apuntar 99 de todos modos"))
+	if _, loc, _ := e.post("/lecturas/nueva", "ana", menos); loc != "/lecturas?c=luz&ok=apuntada" {
+		t.Fatalf("contador nuevo: %q", loc)
+	}
+	saved(12345.6, 99, 12645.6)
+
+	// Desde su ficha se corrige o se borra, y borrar pregunta antes.
+	rs, _ := e.svc.store.readings(ctx, "ana")
+	mid, last := idStr(rs[1].ID), idStr(rs[2].ID)
+	if rs[2].Note != "de la factura" {
+		t.Fatalf("se ha perdido la nota: %q", rs[2].Note)
+	}
+	if code, body = e.get("/lectura/"+last, "ana"); code != 200 || !strings.Contains(body, `value="12.645,6"`) || strings.Contains(body, "/borrar") {
+		t.Fatalf("ficha: %d", code)
+	}
+	if _, loc, _ := e.post("/lectura/"+mid+"/borrar", "ana", nil); loc != "/lectura/"+mid+"?borrar=1#borrar" {
+		t.Fatalf("borra sin preguntar: %q", loc)
+	}
+	saved(12345.6, 99, 12645.6)
+	if _, loc, _ := e.post("/lectura/"+mid+"/borrar", "ana", url.Values{"confirmar": {"1"}}); loc != "/lecturas?c=luz&ok=lectura-borrada" {
+		t.Fatalf("borrar: %q", loc)
+	}
+	fix := url.Values{"contador": {"luz"}, "fecha": {"2026-11-09"}, "valor": {"12.646"}, "nota": {""}, "nota-vista": {"1"},
+		"conforme": {html.UnescapeString(key.FindStringSubmatch(body)[1])}}
+	if _, loc, _ := e.post("/lecturas/nueva", "ana", fix); loc != "/lecturas?c=luz&ok=sustituida" {
+		t.Fatalf("corregir: %q", loc)
+	}
+	if rs, _ = e.svc.store.readings(ctx, "ana"); rs[1].Value != 12646 || rs[1].Note != "" {
+		t.Fatalf("corregida: %+v", rs[1])
+	}
+	// Ponerle una nota no pregunta: no se pierde nada. Quitarla desde la ficha a la vez que la
+	// cifra baja sí, y al contestar no vuelve.
+	fix = url.Values{"contador": {"luz"}, "fecha": {"2026-11-09"}, "valor": {"12.646"}, "nota": {"leída por Ana"}}
+	if _, loc, _ := e.post("/lecturas/nueva", "ana", fix); loc != "/lecturas?c=luz&ok=sustituida" {
+		t.Fatalf("poner una nota: %q", loc)
+	}
+	fix = url.Values{"contador": {"luz"}, "fecha": {"2026-11-09"}, "valor": {"7"}, "nota": {""}, "nota-vista": {"1"}}
+	fix.Set("conforme", ask(fix, `name="nota-vista" value="1"`))
+	if _, loc, _ := e.post("/lecturas/nueva", "ana", fix); loc != "/lecturas?c=luz&ok=sustituida" {
+		t.Fatalf("quitar la nota: %q", loc)
+	}
+	if rs, _ = e.svc.store.readings(ctx, "ana"); rs[1].Value != 7 || rs[1].Note != "" {
+		t.Fatalf("sin nota: %+v", rs[1])
+	}
+	e.svc.addReading(ctx, "ana", readingInput{Meter: meterPower, Day: day0("2026-11-09"), Value: 12645.6})
 	rd.Set("valor", "doce")
 	if code, _, body = e.post("/lecturas/nueva", "ana", rd); code != 200 || !strings.Contains(body, "La lectura es un número") || !strings.Contains(body, `value="doce"`) {
 		t.Fatalf("lectura mala: %d", code)
 	}
 	_, body = e.get("/lecturas?c=luz", "ana")
-	if !strings.Contains(body, "12.645,6 kWh") || !strings.Contains(body, "&#43;300 kWh (10 al día)") || !strings.Contains(body, `<rect class="b use"`) {
+	if !strings.Contains(body, "12.645,6 kWh") || !strings.Contains(body, "&#43;300 kWh (10 al día)") || !strings.Contains(body, `<rect class="uso"`) {
 		t.Fatal("consumo")
 	}
-	rs, _ := e.svc.store.readings(ctx, "ana")
-	if len(rs) != 2 {
+	if rs, _ = e.svc.store.readings(ctx, "ana"); len(rs) != 2 {
 		t.Fatalf("lecturas: %d", len(rs))
 	}
 	rid := strconv.FormatInt(rs[0].ID, 10)
@@ -126,6 +220,9 @@ func TestWebFlows(t *testing.T) {
 	}
 	if code, _, body = e.post("/ajustes", "ana", url.Values{"barata": {"1"}, "barata_hasta": {"0,3"}, "cara_desde": {"0,2"}, "unidad_gas": {"m³"}}); code != 200 || !strings.Contains(body, "tiene que ser menor") {
 		t.Fatalf("umbrales al revés: %d", code)
+	}
+	if _, _, body = e.post("/ajustes", "ana", url.Values{"barata_hasta": {"0,1"}, "cara_desde": {"mucho"}, "unidad_gas": {"m³"}}); !strings.Contains(body, `id="mal-cara_desde"`) {
+		t.Fatal("el error no sale en su campo")
 	}
 	if _, loc, _ := e.post("/ajustes", "ana", url.Values{"barata": {"1"}, "barata_hasta": {"0,07"}, "cara_desde": {"0,30"}, "unidad_gas": {"kWh"}}); loc != "/ajustes?ok=guardado" {
 		t.Fatalf("ajustes: %q", loc)
@@ -144,6 +241,9 @@ func TestWebFlows(t *testing.T) {
 	if code, _ = e.get("/tarea/"+caldera, "bob"); code != 404 {
 		t.Errorf("bob: GET tarea = %d", code)
 	}
+	if code, _ = e.get("/lectura/"+rid, "bob"); code != 404 {
+		t.Errorf("bob: GET lectura = %d", code)
+	}
 	for _, p := range []struct {
 		path string
 		form url.Values
@@ -152,7 +252,7 @@ func TestWebFlows(t *testing.T) {
 		{"/tarea/" + caldera + "/hecho", nil},
 		{"/tarea/" + caldera + "/borrar", nil},
 		{"/tarea/" + caldera + "/borrar", url.Values{"confirmar": {"1"}}},
-		{"/lectura/" + rid + "/borrar", nil},
+		{"/lectura/" + rid + "/borrar", url.Values{"confirmar": {"1"}}},
 	} {
 		if code, _, _ := e.post(p.path, "bob", p.form); code != 404 {
 			t.Errorf("bob: POST %s = %d", p.path, code)
@@ -176,7 +276,7 @@ func TestWebFlows(t *testing.T) {
 	if _, _, body = e.post("/api/avisos", "ana", nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("avisos repetidos: %s", body)
 	}
-	if _, body = e.get("/", "ana"); !strings.Contains(body, "Mañana · martes, 10 de noviembre") || !strings.Contains(body, "de 12 a 15 h") {
+	if _, body = e.get("/", "ana"); !strings.Contains(body, "Mañana, de 12 a 15 h") {
 		t.Fatal("no salen los precios de mañana")
 	}
 	call := func(gateway bool) *httptest.ResponseRecorder {
@@ -203,7 +303,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Borrar una lectura y una tarea (con confirmación).
-	if _, loc, _ := e.post("/lectura/"+rid+"/borrar", "ana", url.Values{"contador": {"luz"}}); loc != "/lecturas?c=luz&ok=borrada" {
+	if _, loc, _ := e.post("/lectura/"+rid+"/borrar", "ana", url.Values{"confirmar": {"1"}}); loc != "/lecturas?c=luz&ok=lectura-borrada" {
 		t.Fatalf("borrar lectura: %q", loc)
 	}
 	if _, loc, _ := e.post("/tarea/"+caldera+"/borrar", "ana", nil); loc != "/tarea/"+caldera+"?borrar=1#borrar" {

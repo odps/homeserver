@@ -12,11 +12,14 @@ a { color: inherit; text-underline-offset: 3px; }
 .skip { position: absolute; left: -999px; top: calc(.5rem + env(safe-area-inset-top)); background: var(--ink); color: var(--paper); padding: .7rem 1rem; border-radius: 8px; z-index: 20; }
 .skip:focus { left: .5rem; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right)); }
+/* La barra y el pie miden lo mismo en todas; el contenido, --w (con base.css, cada bloque). */
+.foot { max-width: 76rem; }
+main { max-width: var(--w); }
+main, .foot { margin: 0 auto; padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right)); }
 
 /* Barra */
 .bar { position: sticky; top: 0; z-index: 10; padding-top: env(safe-area-inset-top); background: color-mix(in srgb, var(--paper) 86%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--rule-soft); }
-.bar-in { max-width: var(--w); margin: 0 auto; padding: .6rem max(var(--gutter), env(safe-area-inset-right)) .6rem max(var(--gutter), env(safe-area-inset-left)); display: flex; align-items: center; gap: 1rem; }
+.bar-in { max-width: 76rem; margin: 0 auto; padding: .6rem max(var(--gutter), env(safe-area-inset-right)) .6rem max(var(--gutter), env(safe-area-inset-left)); display: flex; align-items: center; gap: 1rem; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; margin-right: auto; min-width: 0; min-height: var(--tap); font: 700 min(1.2rem, 7vw)/1.1 var(--serif); letter-spacing: -.012em; overflow-wrap: anywhere; text-decoration: none; }
 .brand img { flex: none; width: 1.85rem; height: 1.85rem; }
 /* El botón de todas las apps, pegado a la marca, que lleva al inicio de esta. */
@@ -41,20 +44,21 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
 .cuenta > summary:hover .cuenta-yo, .cuenta[open] .cuenta-yo { border-color: var(--accent); color: var(--accent); }
 .bar:has(.cuenta[open]) { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); z-index: 12; }
 .cuenta[open] > summary::before { content: ""; position: fixed; inset: 0; cursor: default; }
-.cuenta-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1; width: max-content; min-width: 13rem; max-width: min(18rem, 100vw - 2rem); padding: .35rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: var(--e2); }
+.cuenta-menu { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 1; width: max-content; min-width: min(13rem, 100vw - 2rem); max-width: min(18rem, 100vw - 2rem); padding: .35rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: var(--e2); }
 .cuenta-quien { margin: 0 0 .3rem; padding: .55rem .8rem .65rem; border-bottom: 1px solid var(--rule-soft); font: 600 1.05rem/1.3 var(--serif); overflow-wrap: anywhere; }
 .cuenta-menu form { margin: 0; }
 .cuenta-menu a, .cuenta-menu button { display: flex; align-items: center; width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .8rem; border: 0; border-radius: 9px; background: none; color: var(--ink); font: 550 .95rem/1.2 var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
 .cuenta-menu a:hover, .cuenta-menu button:hover { background: var(--rule-soft); }
 
-.foot { padding-top: 3.5rem; padding-bottom: calc(2.5rem + max(var(--tabbar), env(safe-area-inset-bottom))); color: var(--muted); font-size: .8rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; }
+.foot { padding-top: 3.5rem; padding-bottom: calc(2.5rem + max(var(--tabbar), env(safe-area-inset-bottom))); color: var(--muted); font-size: .8rem; display: flex; justify-content: space-between; gap: .5rem 1.5rem; }
 .foot p { margin: 0; max-width: 36rem; }
-.ver { font-family: var(--mono); }
+.foot .version { flex: none; }
+.version { font-family: var(--mono); }
 
 /* Página de error */
 .fallo { padding: clamp(2.6rem, 13vh, 7rem) 0 2rem; max-width: 34rem; }
-.fallo-que { margin: 0 0 .7rem; font: 650 .74rem/1.2 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
-.fallo h1 { margin: 0; font: 600 clamp(2.3rem, 9vw, 3.8rem)/1.02 var(--serif); letter-spacing: -.03em; text-wrap: balance; }
+.fallo-que { margin: 0 0 .7rem; font: 650 var(--t-label)/1.2 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
+.fallo h1 { margin: 0; font: 600 clamp(min(2.2rem, 11vw), 9vw, 3.1rem)/1.02 var(--serif); letter-spacing: -.03em; text-wrap: balance; }
 .fallo-texto { margin: 1.1rem 0 0; color: var(--ink-2); font-size: 1.05rem; text-wrap: pretty; }
 .fallo-ir { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 2rem; }
 .fallo-ir a { display: inline-flex; align-items: center; min-height: 3rem; padding: .6rem 1.2rem; border: 1px solid var(--field); border-radius: var(--r-s); font: 600 .95rem/1.1 var(--sans); text-decoration: none; }
@@ -69,7 +73,7 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
   .bar { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } /* si no, las pestañas fijas quedarían dentro de la barra */
   .bar-in { padding-block: .3rem; }
   .tabs { position: fixed; inset: auto 0 0; z-index: 10; display: flex; gap: 0; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-radius: 0; border-top: 1px solid var(--rule); background: var(--card); }
-  .tabs a { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: .18rem; min-width: 0; min-height: min(4.1rem, 80px); padding: .3rem 0; border-radius: 0; font-size: min(.7rem, max(11px, 3.6vw)); line-height: 1.3; color: var(--muted); }
+  .tabs a { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: .18rem; min-width: 0; min-height: min(4.1rem, 80px); padding: .3rem 0; border-radius: 0; font-size: min(var(--t-label), max(12px, 3.6vw)); line-height: 1.3; color: var(--muted); }
   .tabs svg { display: block; box-sizing: content-box; width: min(1.45rem, 8vw); height: min(1.45rem, 8vw); padding: .16rem min(.85rem, 3.8vw); border-radius: 999px; transition: background .2s var(--ease); }
   .tabs span { max-width: 100%; text-align: center; hyphens: auto; overflow-wrap: anywhere; }
   .tabs a[aria-current] { background: none; box-shadow: none; color: var(--accent); font-weight: 700; }
@@ -77,7 +81,15 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
   .tabs a:focus-visible { outline-offset: -3px; }
 }
 
+/* Un móvil tumbado: poco alto, así que las pestañas van en una línea. */
+@media (max-width: 47.99rem) and (max-height: 30rem) and (orientation: landscape) {
+  body:has(.tabs) { --tabbar: calc(var(--tap) + env(safe-area-inset-bottom)); }
+  .tabs a { flex-direction: row; min-height: var(--tap); padding-block: 0; }
+  .tabs svg { padding-inline: .3rem; }
+}
+
 /* Con la letra al doble en un móvil no caben el logo y un nombre largo. */
+@media (max-width: 22em) { .foot { flex-direction: column; } }
 @media (max-width: 15em) { .hub ~ .brand img { display: none; } }
 
 /* Al pasar de una página a otra solo cambia el contenido: la barra y las pestañas
@@ -97,5 +109,6 @@ main, .foot { max-width: var(--w); margin: 0 auto; padding-inline: max(var(--gut
 }
 @media print {
   .bar, .tabs, .cuenta, .skip, .foot, .fallo-ir { display: none; }
-  main { max-width: none; padding: 0; }
+  main, main > * { max-width: none; }
+  main { padding: 0; }
 }

@@ -270,7 +270,7 @@ func TestPublicarApp(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(w.assets, jsonApp))
 	sum, size, _ := huella(filepath.Join(w.assets, apkApp))
 	head := w.git(w.dir, "rev-parse", "HEAD")
-	if err := json.Unmarshal(b, &n); err != nil || n.VersionCode != 2 || !strings.HasSuffix(n.VersionName, "-"+head[:7]) || n.SHA256 != sum || n.Size != size || n.PublishedAt.IsZero() || len(n.Changes) != 1 {
+	if err := json.Unmarshal(b, &n); err != nil || n.VersionCode != 2 || !strings.HasSuffix(n.VersionName, "-"+head[:7]) || n.SHA256 != sum || n.Size != size || n.PublishedAt.IsZero() {
 		t.Fatalf("app.json: %v\n%s", err, b)
 	}
 
@@ -296,8 +296,8 @@ func TestPublicarApp(t *testing.T) {
 		}
 	}
 	b, _ = os.ReadFile(filepath.Join(w.assets, jsonApp))
-	if json.Unmarshal(b, &n); !slices.Equal(n.Changes, []string{"avisos más claros"}) {
-		t.Errorf("cambios: %q", n.Changes)
+	if !strings.Contains(string(b), `"changes": []`) { // los commits, solo para quien publica
+		t.Errorf("app.json: %s", b)
 	}
 
 	// Gradle con otra versión, la release mal marcada y una publicada con otra clave.
@@ -384,24 +384,24 @@ func TestPublicarTrasUnCorte(t *testing.T) {
 		}
 		return sum
 	}
-	termina := func(sum, cambio string, code int64) {
+	termina := func(sum, dice string, code int64) {
 		t.Helper()
 		if s, err := w.publicar(true, nil); err != nil || !strings.Contains(s, "a medias") || slices.ContainsFunc(w.ordenes, func(o string) bool { return strings.HasPrefix(o, "upload") }) {
 			t.Fatalf("solo mirar: %v\n%s", err, s)
 		}
 		s, err := w.publicar(false, []string{fraseApp}, "sí")
-		if err != nil || w.ordenes[len(w.ordenes)-1] != "upload app.json" || slices.Contains(w.ordenes, "upload homeserver.apk") {
+		if err != nil || w.ordenes[len(w.ordenes)-1] != "upload app.json" || slices.Contains(w.ordenes, "upload homeserver.apk") || !strings.Contains(s, dice) {
 			t.Fatalf("%v %q\n%s", err, w.ordenes, s)
 		}
 		var n novedad
 		b, _ := os.ReadFile(filepath.Join(w.assets, jsonApp))
-		if json.Unmarshal(b, &n); n.SHA256 != sum || n.VersionCode != code || !slices.Equal(n.Changes, []string{cambio}) {
+		if json.Unmarshal(b, &n); n.SHA256 != sum || n.VersionCode != code || len(n.Changes) != 0 {
 			t.Fatalf("%s", b)
 		}
 		_, err = w.publicar(true, nil) // y ya está entera
 		w.quiere(err, "Android no baja de versión")
 	}
-	termina(corta(), "Primera versión.", 1)
+	termina(corta(), "", 1)
 	w.verdes = []string{w.commit("android/app/a.kt", "avisos más claros")}
 	termina(corta(), "avisos más claros", 2)
 

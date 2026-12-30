@@ -124,8 +124,7 @@ export async function loadFile(book, { keep = false, onProgress } = {}) {
     } catch {
       throw new Offline('Este libro no está guardado en el dispositivo y no hay conexión.')
     }
-    if (resp.status === 401) throw new Error('sesión caducada')
-    if (!resp.ok) throw new Error(`No se pudo descargar (${resp.status})`)
+    if (!resp.ok) throw Object.assign(new Error(resp.status === 401 ? 'La sesión ha caducado' : 'No se ha podido descargar el libro'), { said: true })
     const total = Number(resp.headers.get('Content-Length')) || book.size
     const reader = resp.body.getReader()
     const chunks = []

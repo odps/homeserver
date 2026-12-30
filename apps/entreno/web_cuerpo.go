@@ -265,20 +265,22 @@ func (w *web) weightPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	wf := weightForm{Date: strings.TrimSpace(r.PostForm.Get("fecha")), Kg: strings.TrimSpace(r.PostForm.Get("peso"))}
 	pf := photoForm{Date: w.now().Format("2006-01-02"), Pose: "frente"}
-	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, wf, pf) }
+	bad := func(field, msg string) {
+		w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg), Field: field}}, wf, pf)
+	}
 	day, err := w.dayFor(wf.Date)
 	if err != nil {
-		bad(sentence(err))
+		bad("fecha", sentence(err))
 		return
 	}
 	kg, err := parseNumber(wf.Kg)
 	if err != nil || wf.Kg == "" {
-		bad("Escribe el peso en kg, por ejemplo 78,4.")
+		bad("peso", "Escribe el peso en kg, por ejemplo 78,4.")
 		return
 	}
 	upd := bodyLog{Kg: &kg}
 	if err := upd.check(); err != nil {
-		bad(sentence(err))
+		bad("peso", sentence(err))
 		return
 	}
 	if _, err := w.svc.store.saveBody(r.Context(), who.User, day, upd, true); err != nil {
@@ -340,22 +342,22 @@ func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	f := w.dayFormOf(day, bodyLog{}, false)
 	f.Kg, f.Fat, f.Note = get("peso"), get("grasa"), get("nota")
 	upd := bodyLog{Note: f.Note}
-	ok := true
-	num := func(s string) *float64 {
+	field := ""
+	num := func(name, s string) *float64 {
 		if s == "" {
 			return nil
 		}
 		v, err := parseNumber(s)
 		if err != nil {
-			ok = false
+			field = orText(field, name)
 			return nil
 		}
 		return &v
 	}
-	upd.Kg, upd.Fat = num(f.Kg), num(f.Fat)
+	upd.Kg, upd.Fat = num("peso", f.Kg), num("grasa", f.Fat)
 	for i, s := range f.Sites {
 		f.Sites[i].Value = get("m_" + s.Key)
-		if v := num(f.Sites[i].Value); v != nil {
+		if v := num("m_"+s.Key, f.Sites[i].Value); v != nil {
 			if upd.Measures == nil {
 				upd.Measures = map[string]float64{}
 			}
@@ -363,14 +365,20 @@ func (w *web) bodyDayPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		}
 	}
 	msg := ""
-	if !ok {
+	if field != "" {
 		msg = "Revisa los números: usa cifras, con coma o punto."
 	} else if err := upd.check(); err != nil {
-		msg = sentence(err)
+		tries := []try{{"peso", (&bodyLog{Kg: upd.Kg}).check()}, {"grasa", (&bodyLog{Fat: upd.Fat}).check()}, {"nota", (&bodyLog{Note: upd.Note}).check()}}
+		for _, s := range f.Sites {
+			if v, ok := upd.Measures[s.Key]; ok {
+				tries = append(tries, try{"m_" + s.Key, (&bodyLog{Measures: map[string]float64{s.Key: v}}).check()})
+			}
+		}
+		msg, field = sentence(err), badField(tries...)
 	}
 	if msg != "" {
 		_, f.Exists, _ = w.svc.store.bodyOn(ctx, who.User, day)
-		w.render(rw, r, "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo", Error: app.Bad(msg)}, Day: f})
+		w.render(rw, r, "cuerpo_dia.html", pageData{Page: ui.Page{Tab: "cuerpo", Error: app.Bad(msg), Field: field}, Day: f})
 		return
 	}
 	if _, err := w.svc.store.saveBody(ctx, who.User, day, upd, false); err != nil {
@@ -476,19 +484,21 @@ func (w *web) photoUpload(rw http.ResponseWriter, r *http.Request, who app.Ident
 		f.Pose = "otra"
 	}
 	wf := weightForm{Date: w.now().Format("2006-01-02")}
-	bad := func(msg string) { w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, wf, f) }
+	bad := func(field string, err error) { // «foto-…»: el peso también tiene fecha, en la misma página
+		w.renderBody(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(sentence(err)), Field: field}}, wf, f)
+	}
 	if err != nil {
-		bad(sentence(err))
+		bad("foto", err)
 		return
 	}
 	day, err := w.dayFor(f.Date)
 	if err != nil {
-		bad(sentence(err))
+		bad("foto-fecha", err)
 		return
 	}
 	if _, err := w.svc.savePhoto(r.Context(), who.User, day, f.Pose, f.Note, raw); err != nil {
 		if app.IsBad(err) {
-			bad(sentence(err))
+			bad("foto", err)
 			return
 		}
 		w.fail(rw, r, "foto subir", err)

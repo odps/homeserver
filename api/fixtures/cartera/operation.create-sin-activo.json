@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "Ese activo ya no está en tu cartera.",
+    "field": "asset_id",
+    "request_id": "prueba-cartera"
+  }
+}

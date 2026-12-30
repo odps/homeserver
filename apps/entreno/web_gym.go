@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"math"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,23 +28,26 @@ import (
 
 const maxSetBody = 4 << 10
 
-// todayCard es la tarjeta «Hoy toca» del inicio.
+// todayCard es «Hoy toca», en el inicio.
 type todayCard struct {
-	ID      int64
-	Name    string
-	Count   int
-	Stalled []string
-	None    bool // aún no hay rutinas
+	ID          int64
+	Name        string
+	Count       int
+	Done, Total int // series
+	Minutes     int // lo que suele llevar, a ojo
+	Stalled     []string
+	None        bool // aún no hay rutinas
 }
 
 type gymView struct {
-	Empty     bool // no hay rutinas
-	RoutineID int64
-	Name      string
-	Days      string
-	Chosen    bool // elegida a mano, no la de hoy
-	Others    []routineLink
-	Items     []gymItem
+	Empty       bool // no hay rutinas
+	RoutineID   int64
+	Name        string
+	Days        string
+	Chosen      bool // elegida a mano, no la de hoy
+	Done, Total int  // series
+	Others      []routineLink
+	Items       []gymItem
 }
 
 type routineLink struct {
@@ -58,19 +63,56 @@ type gymItem struct {
 	Stalled      bool
 	RestSec      int
 	Rest         string
-	Field, Unit  string // reps/seg/m y su etiqueta
-	Step         string // del campo de cantidad
 	Done, Total  int
+	Open         bool // el que toca: uno, como mucho
 	Sets         []gymSet
 }
 
-// gymSet es una fila: hecha (Text) o pendiente (formulario con lo propuesto).
+// gymSet es una serie: pendiente (con lo propuesto) o hecha, que se corrige o se quita.
 type gymSet struct {
 	N               int
 	Done            bool
-	Text            string
+	Text            string // «8 × 80 kg · RIR 2»
+	Field, Unit     string // reps, seg o m, y su etiqueta
 	Amount, Kg, RIR string
-	ID              string
+	ID, Key         string
+	Seen            string // cómo estaba, por si cambia en otro sitio (setLog.seen)
+	Open            bool   // corrigiéndose
+	Fixed           bool   // es de hace demasiado para tocarla
+	Bad             string // el campo que está mal
+	Routine         int64  // adónde se vuelve: al gimnasio…
+	Session         int64  // …o a la sesión
+}
+
+// setCtx es una serie y la página en la que sale, para sus plantillas.
+type setCtx struct {
+	S gymSet
+	P *pageData
+}
+
+func (c setCtx) Invalid(field string) template.HTMLAttr {
+	if c.S.Bad != field {
+		return ""
+	}
+	return c.P.Invalid(field)
+}
+
+// badSet es una serie que no vale, para volver a enseñarla como se escribió.
+type badSet struct {
+	setInput
+	Field           string
+	Err             error
+	Amount, Kg, RIR string
+	Edit            bool   // era una corrección
+	Seen            string // lo que se veía entonces, no lo que hay ahora
+}
+
+// paint pone en la serie lo que se escribió y dónde está el error.
+func (b *badSet) paint(s *gymSet) {
+	s.Amount, s.Kg, s.RIR, s.Bad, s.Open = b.Amount, b.Kg, b.RIR, b.Field, true
+	if b.Seen != "" {
+		s.Seen = b.Seen
+	}
 }
 
 // newSetID es el id aleatorio de una fila: si la web reenvía la serie, el
@@ -96,29 +138,40 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &todayCard{ID: r.ID, Name: r.Name, Count: len(r.Items)}
+	c := &todayCard{ID: r.ID, Name: r.Name, Count: len(r.Items), Minutes: r.Minutes}
+	secs := 0
 	for _, p := range plan {
+		c.Total += p.Sets
+		c.Done += min(len(p.DoneToday), p.Sets)
+		secs += p.Sets * (setSecs + p.RestSec)
 		if p.Stalled {
 			c.Stalled = append(c.Stalled, p.Name)
 		}
 	}
+	if c.Minutes == 0 {
+		c.Minutes = max(5, (secs+150)/300*5)
+	}
 	return c, nil
 }
+
+// setSecs es lo que se tarda en hacer una serie, para calcular lo que lleva una rutina.
+const setSecs = 40
 
 // ---- Página ----
 
 func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	w.renderGym(rw, r, who, r.URL.Query().Get("rutina"), nil)
+}
+
+// renderGym es la página de la rutina q («»: la de hoy); bad, la serie que no ha valido.
+func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identity, q string, bad *badSet) {
 	ctx := r.Context()
 	d := pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, User: who.User, Gym: &gymView{}}
-	if r.URL.Query().Get("error") == "serie" {
-		d.Error = app.Bad("Revisa la serie: los números no son válidos.")
-	}
 	list, err := w.svc.store.routines(ctx, who.User)
 	if err != nil {
 		w.fail(rw, r, "gimnasio", err)
 		return
 	}
-	q := r.URL.Query().Get("rutina")
 	if len(list) == 0 && q == "" {
 		d.Gym.Empty = true
 		w.render(rw, r, "gimnasio.html", d)
@@ -158,47 +211,94 @@ func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		g.Others = append(g.Others, routineLink{ID: x.ID, Name: x.Name, Current: x.ID == cur.ID})
 	}
 	for _, p := range plan {
-		g.Items = append(g.Items, w.gymItemOf(p))
+		it := w.gymItemOf(p)
+		g.Done, g.Total = g.Done+min(it.Done, it.Total), g.Total+it.Total
+		for i := range it.Sets {
+			it.Sets[i].Routine = cur.ID
+			it.Sets[i].Open = it.Sets[i].Done && it.Sets[i].ID == r.URL.Query().Get("serie")
+		}
+		g.Items = append(g.Items, it)
+	}
+	if bad != nil {
+		d.Error, d.Field = bad.Err, bad.Field
+		for _, it := range g.Items {
+			for i := range it.Sets {
+				if s := &it.Sets[i]; s.Key == bad.Key && s.Done == bad.Edit && (!s.Done || s.ID == bad.ID) {
+					bad.paint(s)
+					break
+				}
+			}
+		}
+		g.open(bad.Key, true)
+	} else if ver := r.URL.Query().Get("ver"); ver != "" {
+		g.open(ver, true)
+	} else {
+		g.open(r.URL.Query().Get("en"), false)
 	}
 	w.render(rw, r, "gimnasio.html", d)
 }
 
-func (w *web) gymItemOf(p planItem) gymItem {
-	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec),
-		Field: "reps", Unit: "Reps", Step: "1", Total: p.Sets}
-	switch p.Kind {
-	case "time":
-		it.Field, it.Unit = "seg", "Seg"
-	case "distance":
-		it.Field, it.Unit, it.Step = "m", "Metros", "any"
+// open abre un ejercicio y deja los demás cerrados: key si le quedan series (o si se pide ese
+// justo) y, si no, el siguiente sin acabar. Sin key, el que se dejó a medias.
+func (g *gymView) open(key string, just bool) {
+	at := slices.IndexFunc(g.Items, func(it gymItem) bool { return it.Key == key })
+	if at < 0 {
+		just = false
+		at = max(0, slices.IndexFunc(g.Items, func(it gymItem) bool { return it.Done > 0 && it.Done < it.Total }))
 	}
+	for i := range g.Items {
+		if it := &g.Items[(at+i)%len(g.Items)]; just || it.Done < it.Total {
+			it.Open = true
+			return
+		}
+	}
+}
+
+func (w *web) gymItemOf(p planItem) gymItem {
+	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec), Total: p.Sets}
 	if p.Last != nil {
 		it.Last = w.shortDate(p.Last.Day) + ": " + summarize(p.Last.Entry)
 	} else {
 		it.Last = p.LastText
 	}
 	for i, st := range p.DoneToday {
-		it.Sets = append(it.Sets, gymSet{N: i + 1, Done: true, Text: doneText(st)})
+		it.Sets = append(it.Sets, doneSet(p.Key, i+1, st))
 	}
 	it.Done = len(p.DoneToday)
-	t := p.Target
 	for n := it.Done; n < p.Sets; n++ {
-		s := gymSet{N: n + 1, ID: newSetID()}
-		switch it.Field {
-		case "seg":
-			s.Amount = posInt(t.Seconds)
-		case "m":
-			s.Amount = posNum(t.Meters)
-		default:
-			s.Amount = posInt(t.Reps)
-		}
-		s.Kg = posNum(t.Kg)
-		if t.RIR != nil {
-			s.RIR = strconv.Itoa(*t.RIR)
-		}
+		s := setOf(p.Key, p.Kind, n+1, p.Target)
+		s.ID = newSetID()
 		it.Sets = append(it.Sets, s)
 	}
 	return it
+}
+
+// setOf es una serie con sus campos llenos.
+func setOf(key, kind string, n int, st setLog) gymSet {
+	s := gymSet{N: n, Key: key, Text: doneText(st), Field: "reps", Unit: "Reps", Amount: posInt(st.Reps), Kg: posNum(st.Kg)}
+	switch kind {
+	case "time":
+		s.Field, s.Unit, s.Amount = "seg", "Segundos", posInt(st.Seconds)
+	case "distance":
+		s.Field, s.Unit, s.Amount = "m", "Metros", posNum(st.Meters)
+	}
+	if st.RIR != nil {
+		s.RIR = strconv.Itoa(*st.RIR)
+	}
+	return s
+}
+
+// doneSet es una serie ya apuntada, con su id.
+func doneSet(key string, n int, st setLog) gymSet {
+	kind := "reps"
+	if st.Seconds > 0 {
+		kind = "time"
+	} else if st.Meters > 0 {
+		kind = "distance"
+	}
+	s := setOf(key, kind, n, st)
+	s.Done, s.ID, s.Seen = true, st.ID, st.seen()
+	return s
 }
 
 func posInt(v int) string {
@@ -215,7 +315,7 @@ func posNum(v float64) string {
 	return trimNum(v)
 }
 
-// doneText es una serie hecha: «10 reps · 50 kg · RIR 2», «45 s», «20 m».
+// doneText es una serie: «10 × 50 kg · RIR 2», «8 reps», «45 s · 10 kg», «20 m».
 func doneText(st setLog) string {
 	var parts []string
 	switch {
@@ -223,10 +323,12 @@ func doneText(st setLog) string {
 		parts = append(parts, fmt.Sprintf("%d s", st.Seconds))
 	case st.Meters > 0:
 		parts = append(parts, trimNum(st.Meters)+" m")
+	case st.Reps > 0 && st.Kg > 0:
+		parts = append(parts, fmt.Sprintf("%d × %s kg", st.Reps, trimNum(st.Kg)))
 	case st.Reps > 0:
 		parts = append(parts, fmt.Sprintf("%d reps", st.Reps))
 	}
-	if st.Kg > 0 {
+	if st.Kg > 0 && (st.Seconds > 0 || st.Meters > 0 || st.Reps == 0) {
 		parts = append(parts, trimNum(st.Kg)+" kg")
 	}
 	if st.RIR != nil {
@@ -257,13 +359,31 @@ type setErr string
 
 func (e setErr) Error() string { return string(e) }
 
-const errSet = setErr("Serie no válida: revisa los números.")
+const (
+	errSet        = setErr("Serie no válida: revisa los números.")
+	errNoExercise = setErr("Ese ejercicio no existe.")
+)
+
+// field es el campo que no vale de una serie que no ha pasado checkSet.
+func (in setInput) field() string {
+	switch {
+	case in.RIR != nil && (*in.RIR < 0 || *in.RIR > 10):
+		return "rir"
+	case in.Kg != nil && badNum(*in.Kg, 1000):
+		return "kg"
+	case in.Seg != nil:
+		return "seg"
+	case in.M != nil:
+		return "m"
+	}
+	return "reps"
+}
 
 // checkSet valida la serie y comprueba que el ejercicio es del catálogo o de
 // la persona. El error es para enseñarlo.
 func (s *service) checkSet(ctx context.Context, owner string, in setInput) (setLog, error) {
 	if !reKey().MatchString(in.Key) {
-		return setLog{}, setErr("Ese ejercicio no existe.")
+		return setLog{}, errNoExercise
 	}
 	if _, ok := lookup(in.Key); !ok {
 		custom, err := s.store.customNames(ctx, owner)
@@ -271,9 +391,14 @@ func (s *service) checkSet(ctx context.Context, owner string, in setInput) (setL
 			return setLog{}, err
 		}
 		if custom[in.Key] == "" {
-			return setLog{}, setErr("Ese ejercicio no existe.")
+			return setLog{}, errNoExercise
 		}
 	}
+	return in.set()
+}
+
+// set valida los números.
+func (in setInput) set() (setLog, error) {
 	if in.ID != "" && !reSetID().MatchString(in.ID) {
 		return setLog{}, errSet
 	}
@@ -310,11 +435,10 @@ func (s *service) checkSet(ctx context.Context, owner string, in setInput) (setL
 
 func badNum(v, hi float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > hi }
 
-// formSet lee la serie de un formulario.
-func formSet(r *http.Request) (setInput, bool) {
+// formSet lee la serie de un formulario; field es el campo que no es un número.
+func formSet(r *http.Request) (in setInput, field string) {
 	f := r.PostForm
-	in := setInput{Key: f.Get("key"), ID: f.Get("id")}
-	ok := true
+	in = setInput{Key: f.Get("key"), ID: f.Get("id")}
 	intP := func(name string) *int {
 		s := strings.TrimSpace(f.Get(name))
 		if s == "" {
@@ -322,7 +446,7 @@ func formSet(r *http.Request) (setInput, bool) {
 		}
 		v, err := strconv.Atoi(s)
 		if err != nil {
-			ok = false
+			field = name
 		}
 		return &v
 	}
@@ -333,12 +457,44 @@ func formSet(r *http.Request) (setInput, bool) {
 		}
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			ok = false
+			field = name
 		}
 		return &v
 	}
-	in.Reps, in.Seg, in.M, in.Kg, in.RIR = intP("reps"), intP("seg"), numP("m"), numP("kg"), intP("rir")
-	return in, ok
+	in.RIR, in.Kg, in.Reps, in.Seg, in.M = intP("rir"), numP("kg"), intP("reps"), intP("seg"), numP("m")
+	return in, field
+}
+
+// setMsgs dice qué va en cada campo.
+var setMsgs = map[string]string{"rir": "El RIR va de 0 a 10.", "kg": "Los kg, de 0 a 1.000.", "reps": "Pon cuántas has hecho, en número.",
+	"seg": "Pon los segundos, en número.", "m": "Pon los metros, en número."}
+
+// badForm prepara la serie que no vale para volver a enseñarla.
+func badForm(r *http.Request, in setInput, field string) *badSet {
+	b := &badSet{setInput: in, Field: field, Kg: formGet(r, "kg"), RIR: formGet(r, "rir")}
+	for _, n := range []string{"reps", "seg", "m"} {
+		if r.PostForm.Has(n) {
+			b.Amount = formGet(r, n)
+			if field == "" {
+				in.Reps, in.Seg, in.M = nil, nil, nil
+				if b.Field = in.field(); b.Field == "reps" {
+					b.Field = n
+				}
+			}
+		}
+	}
+	b.Err = app.Bad(setMsgs[b.Field])
+	return b
+}
+
+// gymPath es el gimnasio con la rutina del formulario.
+func gymPath(r *http.Request) (path, routine string) {
+	id, err := strconv.ParseInt(r.PostForm.Get("rutina"), 10, 64)
+	if err != nil || id <= 0 {
+		return "/gimnasio?", ""
+	}
+	routine = strconv.FormatInt(id, 10)
+	return "/gimnasio?rutina=" + routine + "&", routine
 }
 
 // gymSetPost es la serie desde el formulario (sin JavaScript).
@@ -346,20 +502,13 @@ func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	if !httpx.Form(rw, r, maxSetBody) {
 		return
 	}
-	to := "/gimnasio"
-	if id, err := strconv.ParseInt(r.PostForm.Get("rutina"), 10, 64); err == nil && id > 0 {
-		to += "?rutina=" + strconv.FormatInt(id, 10)
-	}
-	in, ok := formSet(r)
+	to, routine := gymPath(r)
+	in, field := formSet(r)
 	st, err := w.svc.checkSet(r.Context(), who.User, in)
 	var se setErr
 	switch {
-	case !ok || (errors.As(err, &se) && reKey().MatchString(in.Key)):
-		sep := "?"
-		if strings.Contains(to, "?") {
-			sep = "&"
-		}
-		http.Redirect(rw, r, to+sep+"error=serie#ex-"+in.Key, http.StatusSeeOther)
+	case reKey().MatchString(in.Key) && (field != "" || errors.As(err, &se) && se != errNoExercise):
+		w.renderGym(rw, r, who, routine, badForm(r, in, field))
 		return
 	case errors.As(err, &se):
 		http.Error(rw, se.Error(), http.StatusBadRequest)
@@ -372,7 +521,65 @@ func (w *web) gymSetPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		w.fail(rw, r, "serie", err)
 		return
 	}
-	http.Redirect(rw, r, to+"#ex-"+in.Key, http.StatusSeeOther)
+	http.Redirect(rw, r, to+"en="+in.Key+"#toca", http.StatusSeeOther)
+}
+
+// setPost corrige o quita una serie ya apuntada, desde el gimnasio o desde su sesión, y
+// vuelve a donde estaba.
+func (w *web) setPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	if !httpx.Form(rw, r, maxSetBody) {
+		return
+	}
+	ctx := r.Context()
+	in, field := formSet(r)
+	in.ID = r.PathValue("serie")
+	if !reSetID().MatchString(in.ID) || (in.Key != "" && !reKey().MatchString(in.Key)) {
+		w.NotFound(rw, r)
+		return
+	}
+	session, _ := strconv.ParseInt(r.PostForm.Get("sesion"), 10, 64)
+	to, routine := gymPath(r)
+	to += "ver=" + in.Key
+	if session > 0 {
+		to = fmt.Sprintf("/sesion/%d", session)
+	}
+	var st *setLog
+	flash := "serie-quitada"
+	if r.PostForm.Get("accion") != "quitar" {
+		v, err := in.set()
+		if field != "" || err != nil {
+			bad := badForm(r, in, field)
+			bad.Edit, bad.Seen = true, r.PostForm.Get("antes")
+			if session > 0 {
+				w.renderSession(rw, r, who, session, bad)
+			} else {
+				w.renderGym(rw, r, who, routine, bad)
+			}
+			return
+		}
+		st, flash = &v, "serie-corregida"
+	}
+	_, found, err := w.svc.store.editSet(ctx, who.User, in.ID, r.PostForm.Get("antes"), st, w.now())
+	switch {
+	case errors.Is(err, errSetChanged): // sin ancla: el aviso sale arriba
+		httpx.Back(rw, r, to, "serie-cambiada")
+		return
+	case err != nil:
+		w.fail(rw, r, "serie corregir", err)
+		return
+	case !found:
+		flash = "serie-no"
+	}
+	if session > 0 && (st == nil || !found) { // al quitar la última, la sesión se va con ella
+		if _, err := w.svc.store.session(ctx, who.User, session); errors.Is(err, errNotFound) {
+			httpx.Back(rw, r, "/", flash)
+			return
+		}
+	}
+	if found && in.Key != "" {
+		to += "#ex-" + in.Key
+	}
+	httpx.Back(rw, r, to, flash)
 }
 
 // apiSet es la serie desde gimnasio.js. Solo JSON del mismo origen.

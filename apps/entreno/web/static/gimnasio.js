@@ -154,10 +154,11 @@
 
   function textoSerie(p) {
     var partes = [];
+    var kg = p.kg ? String(p.kg).replace(".", ",") + " kg" : "";
     if (p.seg) partes.push(p.seg + " s");
     else if (p.m) partes.push(String(p.m).replace(".", ",") + " m");
-    else if (p.reps) partes.push(p.reps + " reps");
-    if (p.kg) partes.push(String(p.kg).replace(".", ",") + " kg");
+    else if (p.reps) partes.push(kg ? p.reps + " × " + kg : p.reps + " reps");
+    if (kg && !p.reps) partes.push(kg);
     if (p.rir != null) partes.push("RIR " + p.rir);
     return partes.join(" · ") || "Hecha";
   }
@@ -174,8 +175,28 @@
     if (!c) return;
     var n = (parseInt(c.textContent, 10) || 0) + delta;
     c.textContent = String(n);
-    var tag = c.parentNode, total = parseInt(tag.textContent.split("/")[1], 10);
-    tag.classList.toggle("ok", n >= total);
+    art.classList.toggle("hecho", n >= total(art));
+    var van = $("gym-hechas");
+    if (van) van.textContent = String((parseInt(van.textContent, 10) || 0) + delta);
+  }
+
+  function total(art) { return parseInt(art.querySelector(".gym-n").textContent.split("/")[1], 10) || 0; }
+
+  // seguir pasa a la serie siguiente: la de este ejercicio (la enseña el CSS) o, si era la
+  // última, la del siguiente sin acabar.
+  function seguir(art) {
+    if (!art) return;
+    if (art.classList.contains("hecho")) {
+      var arts = [].slice.call(document.querySelectorAll(".gym-ex")), i = arts.indexOf(art);
+      var otro = arts.slice(i + 1).concat(arts.slice(0, i)).filter(function (a) { return !a.classList.contains("hecho"); })[0];
+      art.open = false;
+      $("gym-fin").hidden = !!otro;
+      art = otro || $("gym-fin");
+      if (otro) otro.open = true;
+      art.scrollIntoView({ block: otro ? "start" : "center" });
+    }
+    var b = art.querySelector(".pend .serie-btn");
+    if (b) b.focus({ preventScroll: true });
   }
 
   // marcar pone la fila como hecha; estado: "" (enviada), "enviando" o "cola".
@@ -183,20 +204,27 @@
     var f = li.querySelector("form");
     if (f) f.hidden = true;
     var hecha = li.querySelector(".serie-done");
+    li.classList.remove("pend");
     if (!hecha) {
-      hecha = document.createElement("span");
-      hecha.className = "serie-done";
+      hecha = document.createElement("p");
+      hecha.className = "serie-linea serie-done";
       hecha.appendChild(span("serie-n", li.getAttribute("data-n") || ""));
       hecha.appendChild(span("serie-val", textoSerie(p)));
-      hecha.appendChild(span("serie-ok", ""));
       li.appendChild(hecha);
       contar(li.closest(".gym-ex"), 1);
     }
     li.classList.add("hecha");
     li.classList.toggle("en-cola", estado === "cola");
     li.setAttribute("data-id", p.id);
-    hecha.querySelector(".serie-ok").textContent =
-      estado === "cola" ? "Pendiente" : estado === "enviando" ? "Hecha…" : "Hecha";
+    // Corregirla es cosa del servidor: la página vuelve con esa serie abierta.
+    var ok = hecha.querySelector(".serie-ok"), nueva = span("serie-ok", estado === "cola" ? "Pendiente" : "Enviando…");
+    if (!estado) {
+      nueva = document.createElement("a");
+      nueva.className = "serie-ok link";
+      nueva.textContent = "Corregir";
+      nueva.href = raiz.getAttribute("data-corregir") + "&ver=" + p.key + "&serie=" + p.id + "#ex-" + p.key;
+    }
+    if (ok) hecha.replaceChild(nueva, ok); else hecha.appendChild(nueva);
   }
 
   function desmarcar(li) {
@@ -206,6 +234,9 @@
       contar(li.closest(".gym-ex"), -1);
     }
     li.classList.remove("hecha", "en-cola");
+    li.classList.add("pend");
+    $("gym-fin").hidden = true;
+    li.closest(".gym-ex").open = true;
     var f = li.querySelector("form");
     if (f) f.hidden = false;
   }
@@ -219,6 +250,7 @@
     var p = leerForm(f);
     prepararAudio();
     marcar(li, p, "enviando");
+    seguir(art);
     var seg = parseInt(art && art.getAttribute("data-rest"), 10) || 90;
     descanso(seg, art ? art.getAttribute("data-name") : "");
     enviar(p).then(function (res) {
@@ -241,8 +273,9 @@
     leerCola().forEach(function (p) {
       for (var i = 0; i < arts.length; i++) {
         if (arts[i].getAttribute("data-key") !== p.key) continue;
-        var li = arts[i].querySelector("li.serie:not(.hecha)");
+        var li = arts[i].querySelector("li.pend");
         if (li) marcar(li, p, "cola");
+        if (li && arts[i].open) seguir(arts[i]);
         return;
       }
     });
@@ -262,6 +295,7 @@
     if (!barra) return;
     nombre = quien || "";
     fin = Date.now() + seg * 1000;
+    recordar();
     clearTimeout(cierre);
     barra.classList.remove("acabado");
     barra.hidden = false;
@@ -269,6 +303,22 @@
     clearInterval(tic);
     tic = setInterval(paso, 250);
     paso();
+  }
+
+  // El descanso sigue aunque se recargue la página, al corregir una serie.
+  function recordar() {
+    try {
+      if (fin > Date.now()) sessionStorage.setItem("entreno-descanso", JSON.stringify([fin, nombre]));
+      else sessionStorage.removeItem("entreno-descanso");
+    } catch (e) { /* sin almacenamiento */ }
+  }
+
+  function retomar() {
+    try {
+      var v = JSON.parse(sessionStorage.getItem("entreno-descanso") || "[]");
+      var seg = Math.ceil((v[0] - Date.now()) / 1000);
+      if (seg > 0) descanso(seg, v[1]);
+    } catch (e) { /* nada que retomar */ }
   }
 
   function paso() {
@@ -296,6 +346,8 @@
   function parar() {
     clearInterval(tic);
     tic = null;
+    fin = 0;
+    recordar();
     cerrar();
   }
 
@@ -308,6 +360,7 @@
     $("descanso-mas").addEventListener("click", function () {
       if (!tic) { descanso(15, nombre); return; }
       fin += 15000;
+      recordar();
       paso();
     });
     $("descanso-saltar").addEventListener("click", parar);
@@ -364,6 +417,7 @@
 
   marcarCola();
   pintarCola();
+  retomar();
   pedirPantalla();
   vaciar();
 })();

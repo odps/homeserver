@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-ical"
@@ -13,8 +14,8 @@ import (
 	"homeserver/platform/ops"
 )
 
-// Lo que usa la app del móvil (platform/ops): los próximos días, un mes, las tareas y un evento
-// rápido. Lo que se repite solo se enseña; se cambia en la web. Sin tools: el asistente tiene
+// Lo que usa la app del móvil (platform/ops): los próximos días, un mes, las tareas y los
+// eventos. Lo que se repite solo se enseña; se cambia en la web. Sin tools: el asistente tiene
 // las suyas (mcp.go). Del correo no sale nada más que los envíos, y de ellos ni el número, ni
 // el pedido, ni el asunto.
 
@@ -30,6 +31,7 @@ const (
 type (
 	entryDTO struct {
 		ID       string `json:"id" jsonschema:"el mismo en todas las veces de lo que se repite, y en todos sus días"`
+		Rev      int64  `json:"rev,omitzero" jsonschema:"para event.update y event.delete; falta en lo que solo se cambia en la web: lo que se repite"`
 		Kind     string `json:"kind" jsonschema:"event, o task (una vez de una tarea que se repite: solo se enseña)"`
 		Title    string `json:"title"`
 		Day      string `json:"day" jsonschema:"el día en que empieza; los días y las horas son los de Madrid"`
@@ -41,6 +43,7 @@ type (
 		NotesCut bool   `json:"notes_cut,omitzero" jsonschema:"hay más: están en la web"`
 		Repeats  string `json:"repeats,omitempty" jsonschema:"cada cuánto, en palabras; falta si no se repite"`
 		Routine  bool   `json:"routine,omitzero" jsonschema:"es de su calendario de rutinas"`
+		Source   string `json:"source,omitempty" jsonschema:"papeles: lo pone Papeles y se cambia allí, así que va sin rev; falta en lo demás"`
 		Path     string `json:"path" jsonschema:"su página, para web.open"`
 	}
 	taskDTO struct {
@@ -53,6 +56,7 @@ type (
 		Notes    string `json:"notes,omitempty" jsonschema:"1000 letras como mucho"`
 		NotesCut bool   `json:"notes_cut,omitzero" jsonschema:"hay más: están en la web, y aquí no se pueden cambiar"`
 		Done     bool   `json:"done"`
+		Source   string `json:"source,omitempty" jsonschema:"como en un evento; con él, rev es 0"`
 		Path     string `json:"path" jsonschema:"su página, para web.open"`
 	}
 	birthdayDTO struct {
@@ -100,11 +104,28 @@ type (
 		Month string `json:"month" jsonschema:"AAAA-MM"`
 	}
 	eventCreateIn struct {
-		Title string `json:"title"`
-		Day   string `json:"day" jsonschema:"AAAA-MM-DD"`
-		Start string `json:"start,omitempty" jsonschema:"HH:MM; sin ella, todo el día"`
-		End   string `json:"end,omitempty" jsonschema:"HH:MM; si no es posterior a start, del día siguiente; sin ella, una hora"`
-		Place string `json:"place,omitempty"`
+		Title   string `json:"title"`
+		Day     string `json:"day" jsonschema:"AAAA-MM-DD"`
+		LastDay string `json:"last_day,omitempty" jsonschema:"AAAA-MM-DD, el último día; sin él, uno solo"`
+		Start   string `json:"start,omitempty" jsonschema:"HH:MM; sin ella, todo el día"`
+		End     string `json:"end,omitempty" jsonschema:"HH:MM; sin last_day y si no es posterior a start, del día siguiente; sin ella, una hora"`
+		Place   string `json:"place,omitempty"`
+		Notes   string `json:"notes,omitempty"`
+	}
+	eventUpdateIn struct {
+		ID string `json:"id"`
+		ops.IfRev
+		Title   string  `json:"title"`
+		Day     string  `json:"day" jsonschema:"AAAA-MM-DD"`
+		LastDay string  `json:"last_day,omitempty" jsonschema:"AAAA-MM-DD, el último día; sin él, uno solo"`
+		Start   string  `json:"start,omitempty" jsonschema:"HH:MM; sin ella, todo el día"`
+		End     string  `json:"end,omitempty" jsonschema:"HH:MM; sin last_day y si no es posterior a start, del día siguiente; sin ella, no dura nada"`
+		Place   string  `json:"place,omitempty" jsonschema:"sin él, se queda sin lugar"`
+		Notes   *string `json:"notes,omitempty" jsonschema:"si falta, se quedan como están; vacías, se borran"`
+	}
+	eventDeleteIn struct {
+		ID string `json:"id"`
+		ops.IfRev
 	}
 	taskCreateIn struct {
 		Title string `json:"title"`
@@ -148,9 +169,11 @@ func cutNotes(s string) (string, bool) {
 }
 
 func entryOf(e entry) entryDTO {
-	d := entryDTO{ID: e.APIID, Kind: "event", Title: e.Title, Day: e.Start.Format(time.DateOnly), Place: e.Location, Routine: e.Routine, Path: pathOf(e)}
+	d := entryDTO{ID: e.APIID, Kind: "event", Title: e.Title, Day: e.Start.Format(time.DateOnly), Place: e.Location, Routine: e.Routine, Source: e.Source, Path: pathOf(e)}
 	if e.Kind == "tarea" {
 		d.Kind = "task"
+	} else if !e.Series && e.Source == "" {
+		d.Rev = e.Rev
 	}
 	d.Notes, d.NotesCut = cutNotes(e.Notes)
 	if e.Series {
@@ -177,7 +200,10 @@ func entryOf(e entry) entryDTO {
 }
 
 func taskOf(e entry) taskDTO {
-	d := taskDTO{ID: e.APIID, Rev: e.Rev, Title: e.Title, Place: e.Location, Done: e.Done, Path: pathOf(e)}
+	d := taskDTO{ID: e.APIID, Rev: e.Rev, Title: e.Title, Place: e.Location, Done: e.Done, Source: e.Source, Path: pathOf(e)}
+	if d.Source != "" {
+		d.Rev = 0
+	}
 	d.Notes, d.NotesCut = cutNotes(e.Notes)
 	if e.Start != nil {
 		d.Day = e.Start.Format(time.DateOnly)
@@ -208,7 +234,12 @@ func newOps(env *app.Env, svc *service) *ops.Registry {
 		Doc: "Los eventos, los cumpleaños y lo que se repite de un mes, día a día", Example: monthIn{"2026-01"}, Handle: o.month})
 	addOp(r, ops.Op[eventCreateIn, eventOut]{ID: "event.create", Title: "Crear un evento", Kind: ops.Command,
 		Doc:     "Crea un evento en su primer calendario, con el aviso de sus ajustes",
-		Example: eventCreateIn{"Dentista de ejemplo", "2026-01-15", "17:00", "17:45", "Calle de Ejemplo 3"}, Handle: o.eventCreate})
+		Example: eventCreateIn{Title: "Dentista de ejemplo", Day: "2026-01-15", Start: "17:00", End: "17:45", Place: "Calle de Ejemplo 3"}, Handle: o.eventCreate})
+	addOp(r, ops.Op[eventUpdateIn, eventOut]{ID: "event.update", Title: "Cambiar un evento", Kind: ops.Command,
+		Doc:     "Cambia un evento que no se repite. Va entero, salvo las notas: si faltan, se quedan como están. Los avisos se conservan",
+		Example: eventUpdateIn{ID: exampleID, Title: "Dentista de ejemplo", Day: "2026-01-16", Start: "09:00", End: "09:45", Notes: new("Llevar la radiografía")}, Handle: o.eventUpdate})
+	addOp(r, ops.Op[eventDeleteIn, ops.Empty]{ID: "event.delete", Title: "Borrar un evento", Kind: ops.Destructive,
+		Doc: "Borra un evento que no se repite. Que ya no esté no es un error", Example: eventDeleteIn{ID: exampleID}, Handle: o.eventDelete})
 	addOp(r, ops.Op[taskCreateIn, taskOut]{ID: "task.create", Title: "Crear una tarea", Kind: ops.Command,
 		Doc: "Crea una tarea", Example: taskCreateIn{"Llamar al taller de ejemplo", "2026-01-15", "10:00", "Preguntar por las ruedas"}, Handle: o.taskCreate})
 	addOp(r, ops.Op[taskUpdateIn, taskOut]{ID: "task.update", Title: "Cambiar una tarea", Kind: ops.Command,
@@ -335,29 +366,160 @@ func (o *operations) eventCreate(ctx context.Context, c *ops.Call, in eventCreat
 	if cleanText(in.Title) == "" {
 		return out, errNoTitle()
 	}
-	start, allDay, err := parseDay(in.Day, "start", in.Start)
+	start, end, allDay, err := eventTimes(in.Day, in.LastDay, in.Start, in.End)
 	if err != nil {
 		return out, err
 	}
-	ev := eventInput{Title: &in.Title, Location: &in.Place, Start: &start, AllDay: &allDay}
-	if in.End != "" {
-		if allDay {
-			return out, ops.Invalid("start", "Falta la hora a la que empieza.")
-		}
-		end, _, err := parseDay(in.Day, "end", in.End)
-		if err != nil {
-			return out, err
-		}
-		if !end.After(start) {
-			end = end.AddDate(0, 0, 1)
-		}
-		ev.End = &end
+	ev := eventInput{Title: &in.Title, Location: &in.Place, Notes: &in.Notes, Start: &start, End: &end, AllDay: &allDay}
+	if in.Start != "" && in.End == "" {
+		ev.End = nil // una hora
 	}
 	e, err := o.in(c).create(ctx, c.Owner(), "", ical.CompEvent, ev)
 	if err != nil {
 		return out, err
 	}
 	return eventOut{entryOf(e)}, nil
+}
+
+// eventTimes es de cuándo a cuándo va un evento, con lo que da entryOf o se escribe en una hoja.
+// El de todo el día acaba al empezar el siguiente; sin end, no dura nada.
+func eventTimes(day, lastDay, startHM, endHM string) (start, end time.Time, allDay bool, err error) {
+	if start, allDay, err = parseDay(day, "start", startHM); err != nil {
+		return
+	}
+	last := dayStart(start)
+	if lastDay != "" {
+		if last, err = time.ParseInLocation(time.DateOnly, lastDay, madrid); err != nil {
+			return start, end, allDay, ops.Invalid("last_day", "La fecha va como AAAA-MM-DD.")
+		}
+		if !inYears(last) {
+			return start, end, allDay, ops.Invalid("last_day", badYear)
+		}
+	}
+	switch {
+	case last.Before(dayStart(start)):
+		err = ops.Invalid("last_day", "Acaba antes de empezar.")
+	case allDay && endHM != "":
+		err = ops.Invalid("start", "Falta la hora a la que empieza.")
+	case allDay:
+		end = last.AddDate(0, 0, 1)
+	case endHM == "" && lastDay != "":
+		err = ops.Invalid("end", "Falta la hora a la que acaba.")
+	case endHM == "":
+		end = start
+	default:
+		if end, _, err = parseDay(last.Format(time.DateOnly), "end", endHM); err != nil {
+			return
+		}
+		// A las 00:00 es del día siguiente al último; sin último día, lo que no va detrás también.
+		if end.Equal(dayStart(end)) || lastDay == "" && !end.After(start) {
+			end = end.AddDate(0, 0, 1)
+		}
+		if !end.After(start) {
+			err = ops.Invalid("end", "Acaba antes de empezar.")
+		}
+	}
+	return start, end, allDay, err
+}
+
+// event es el evento que se va a tocar. El de Papeles, no: se cambia allí. El que se repite,
+// tampoco: se cambiaría la serie entera. Ni el que son varios días sueltos de la serie de otro:
+// van en un solo objeto, y aquí se ve uno.
+func (o *operations) event(ctx context.Context, c *ops.Call, s *service, id string) (entry, error) {
+	obj, err := s.store.object(ctx, `c.owner = $1 AND o.api_id = $2 AND o.comp = 'VEVENT'`, c.Owner(), id)
+	if err != nil {
+		return entry{}, err
+	}
+	if obj.source() != "" {
+		return entry{}, ops.Invalid("id", errPapeles.Error())
+	}
+	cal, err := decodeCal(obj.Data)
+	if err != nil {
+		return entry{}, err
+	}
+	if len(cal.Events()) > 1 {
+		return entry{}, errRepeats()
+	}
+	e, err := s.entry(ctx, c.Owner(), obj.ID)
+	if err == nil && e.Series {
+		err = errRepeats()
+	}
+	return e, err
+}
+
+func errRepeats() error { return ops.Invalid("id", "Este evento se repite: se cambia en la web.") }
+
+// oneText es el texto de un campo de una línea: el del móvil no trae los saltos que hubiera.
+func oneText(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func (o *operations) eventUpdate(ctx context.Context, c *ops.Call, in eventUpdateIn) (out eventOut, err error) {
+	s := o.in(c)
+	cur, err := o.event(ctx, c, s, in.ID)
+	if err != nil {
+		return out, err
+	}
+	now := entryOf(cur)
+	if err := in.Check(now.Rev, now); err != nil {
+		return out, err
+	}
+	if cleanText(in.Title) == "" {
+		return out, errNoTitle()
+	}
+	// Solo lo que cambia, como en la web (onlyChanges).
+	var ev eventInput
+	if oneText(in.Title) != oneText(now.Title) {
+		ev.Title = &in.Title
+	}
+	if oneText(in.Place) != oneText(now.Place) {
+		ev.Location = &in.Place
+	}
+	if in.Notes != nil && cleanText(*in.Notes) != now.Notes { // las cortadas que vuelven igual no borran el resto
+		ev.Notes = in.Notes
+	}
+	// Las mismas fechas no se miran: a uno del móvil con un año imposible se le cambia lo demás.
+	allDay, wasAllDay := in.Start == "", now.Start == ""
+	if [4]string{in.Day, in.LastDay, in.Start, in.End} != [4]string{now.Day, now.LastDay, now.Start, now.End} {
+		start, end, _, err := eventTimes(in.Day, in.LastDay, in.Start, in.End)
+		if err != nil {
+			return out, err
+		}
+		was, wasEnd, _, err := eventTimes(now.Day, now.LastDay, now.Start, now.End)
+		if err != nil || !start.Equal(was) || !end.Equal(wasEnd) || allDay != wasAllDay {
+			ev.Start, ev.End, ev.AllDay = &start, &end, &allDay
+		}
+	}
+	if allDay != wasAllDay { // el aviso de los ajustes va con la hora: sin ella, sonaría de noche
+		p, _ := s.store.prefs(ctx, c.Owner())
+		switch {
+		case !allDay && p.DefaultMin > 0 && len(cur.Alarms)+len(cur.Others) == 0:
+			ev.Alarms = &[]int{p.DefaultMin}
+		case allDay && slices.Equal(cur.Alarms, []int{p.DefaultMin}):
+			ev.Alarms = &[]int{}
+		}
+	}
+	if ev != (eventInput{}) {
+		if cur, err = s.update(ctx, c.Owner(), cur.ID, ev); err != nil {
+			return out, err
+		}
+	}
+	return eventOut{entryOf(cur)}, nil
+}
+
+func (o *operations) eventDelete(ctx context.Context, c *ops.Call, in eventDeleteIn) (out ops.Empty, err error) {
+	s := o.in(c)
+	cur, err := o.event(ctx, c, s, in.ID)
+	if errors.Is(err, errNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	now := entryOf(cur)
+	if err := in.Check(now.Rev, now); err != nil {
+		return out, err
+	}
+	_, err = s.remove(ctx, c.Owner(), cur.ID)
+	return out, err
 }
 
 func errNoTitle() error { return ops.Invalid("title", "Falta el título.") }
@@ -369,6 +531,9 @@ func parseDay(day, field, hm string) (at time.Time, allDay bool, err error) {
 	}
 	if at, err = time.ParseInLocation(time.DateOnly, day, madrid); err != nil {
 		return at, false, ops.Invalid("day", "La fecha va como AAAA-MM-DD.")
+	}
+	if !inYears(at) {
+		return at, false, ops.Invalid("day", badYear)
 	}
 	if hm == "" {
 		return at, true, nil

@@ -1,3 +1,6 @@
-{{define "ratingfield"}}<label class="field">Valoración<select name="valoracion">{{range .Ratings}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+{{define "ratingfield"}}<label class="field">Valoración<select name="valoracion" {{.Invalid "valoracion"}}>{{range .Ratings}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{.FieldError "valoracion"}}</label>{{end}}
 
-{{define "statefield"}}<label class="field">Estado<select name="estado">{{range .States}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+{{define "statefield"}}<label class="field">Estado<select name="estado" {{.Invalid "estado"}}>{{range .States}}<option value="{{.Key}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{.FieldError "estado"}}</label>{{end}}
+
+{{- /* Lo que no tiene cartel: una portada de color con el título. Recibe algo con ID y Name. */ -}}
+{{define "portada"}}<span class="poster none t{{tono .ID}}" aria-hidden="true"><span>{{.Name}}</span></span>{{end}}

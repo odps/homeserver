@@ -116,6 +116,9 @@ func (s *service) createRoutine(ctx context.Context, owner string, in routineInp
 	}
 	rule := "FREQ=WEEKLY;BYDAY=" + strings.Join(days, ",")
 	if in.Until != nil {
+		if !inYears(*in.Until) {
+			return entry{}, userErr(badYear)
+		}
 		last := dayStart(*in.Until).AddDate(0, 0, 1).Add(-time.Second)
 		if last.Before(start) {
 			return entry{}, userErr("la rutina acabaría antes de empezar")

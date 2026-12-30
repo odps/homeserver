@@ -1,35 +1,33 @@
 {{define "series.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Series y pelis</p>
-  <h1 class="date">Series</h1>
-</section>
+<header class="hero"><h1>Series</h1></header>
 
-<form class="search" method="post" action="{{.Base}}/buscar">
+<form method="post" action="{{.Base}}/buscar">
   <label class="vh" for="q">Buscar una serie</label>
-  <div class="add-row">
-    <input id="q" name="q" value="{{.Query}}" maxlength="80" placeholder="Nombre de la serie" autocomplete="off" spellcheck="false" enterkeyhint="search" required>
-    <button class="btn primary">Buscar</button>
+  <div class="add-row buscar">
+    <input id="q" name="q" value="{{.Query}}" maxlength="80" placeholder="Buscar una serie nueva" autocomplete="off" spellcheck="false" enterkeyhint="search" required {{.Invalid "q"}}>
+    <button class="btn{{if not .Groups}} primary{{end}}">Buscar</button>
   </div>
+  {{.FieldError "q"}}
   <p class="help">Se busca en TVmaze: solo se le manda lo que escribes.</p>
 </form>
-{{with .Source}}<p class="note warn">{{.}}</p>{{end}}
+{{if not .Error}}{{with .Source}}<p class="note warn">{{.}}</p>{{end}}{{end}}
 
 {{if .Searched}}
 <section class="group" id="resultados">
   <h2 class="label">Resultados para «{{.Query}}»</h2>
   {{if .Results}}
-  <ul class="rows results">
+  <ul class="rows">
     {{range .Results}}
     <li class="row">
       <div class="row-body">
         <span class="row-main"><span class="row-title">{{.Name}}</span>{{with .Year}} <span class="muted">({{.}})</span>{{end}}</span>
-        <span class="row-meta">{{with .Status}}{{.}}{{end}}{{with .Network}} · {{.}}{{end}}{{with .Genres}} · {{.}}{{end}}{{with .Language}} · {{.}}{{end}}</span>
+        <span class="row-meta">{{.Status}}{{with .Network}} · {{.}}{{end}}{{with .Genres}} · {{.}}{{end}}{{with .Language}} · {{.}}{{end}}</span>
       </div>
       <div class="row-actions">
-        {{if .HaveID}}<a class="btn small" href="{{$.Base}}/serie/{{.HaveID}}">Ya la sigues</a>{{else}}
+        {{if .HaveID}}<a class="btn ghost" href="{{$.Base}}/serie/{{.HaveID}}">Ya la sigues</a>{{else}}
         <form method="post" action="{{$.Base}}/seguir">
           <input type="hidden" name="tvmaze" value="{{.TVmazeID}}">
-          <button class="btn small primary" aria-label="Seguir {{.Name}}">Seguir</button>
+          <button class="btn" aria-label="Seguir {{.Name}}">Seguir</button>
         </form>{{end}}
       </div>
     </li>
@@ -42,29 +40,24 @@
 {{end}}
 
 {{range .Groups}}
-<section class="group">
+<section class="group entero">
   <h2 class="label">{{.Label}}</h2>
-  <ul class="rows">
+  <ul class="cartelera">
     {{range .Rows}}
-    <li class="row">
-      <a class="row-link with-poster" href="{{$.Base}}/serie/{{.ID}}">
-        {{if .HasPoster}}<img class="poster" src="{{$.Base}}/cartel/{{.ID}}" alt="" width="46" height="66" loading="lazy">{{else}}<span class="poster none" aria-hidden="true"></span>{{end}}
-        <span class="row-text">
-          <span class="row-main"><span class="row-title">{{.Name}}</span>{{with .Stars}} <span class="stars" aria-label="valoración">{{.}}</span>{{end}}</span>
-          <span class="row-meta">{{.Progress}}{{with .Status}} · {{.}}{{end}}</span>
-          {{with .Next}}<span class="row-meta next">{{.}}</span>{{end}}
-        </span>
-      </a>
-    </li>
+    <li><a href="{{$.Base}}/serie/{{.ID}}">
+      {{if .HasPoster}}<img class="poster" src="{{$.Base}}/cartel/{{.ID}}" alt="" width="150" height="216" loading="lazy">{{else}}{{template "portada" .}}{{end}}
+      <span class="cartel-que">
+        <svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect class="fill" width="{{.Pct}}" height="4"/></svg>
+        <span class="row-title">{{.Name}}</span>
+        <span class="row-meta">{{.Progress}}{{with .Status}} · {{.}}{{end}}</span>
+        {{with .Next}}<span class="cartel-toca">{{.}}</span>{{end}}
+        {{with .Stars}}<span class="stars" role="img" aria-label="Valoración: {{.}}">{{.}}</span>{{end}}
+      </span>
+    </a></li>
     {{end}}
   </ul>
 </section>
 {{else}}
-{{if not .Searched}}
-<section class="empty">
-  <p class="big">No sigues ninguna serie.</p>
-  <p>Búscala arriba y pulsa «Seguir». Luego marca lo que ya has visto y te diremos qué te toca y cuándo sale lo nuevo.</p>
-</section>
-{{end}}
+{{if and (not .Searched) (not .Error)}}{{template "empty" "Busca la primera serie que quieras seguir."}}{{end}}
 {{end}}
 {{template "foot" .}}{{end}}

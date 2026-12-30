@@ -3,6 +3,7 @@ package casa
 import (
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"homeserver/platform/fmtes"
@@ -26,11 +27,6 @@ type chartBar struct {
 	Title      string
 }
 
-type chartRect struct {
-	X, Y, W, H string
-	Title      string
-}
-
 type barChart struct {
 	W, H   int
 	Label  string
@@ -38,9 +34,7 @@ type barChart struct {
 	YTicks []chartTick
 	XTicks []chartTick
 	X0, X1 int
-	Base   int        // y de la línea de cero
-	Band   *chartRect // el bloque más barato, de fondo
-	NowX   string     // la hora en curso ("" si no es hoy)
+	Base   int // y de la línea de cero
 }
 
 func fx1(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }
@@ -60,12 +54,12 @@ func niceStep(raw float64) float64 {
 }
 
 const (
-	chartW    = 720
-	chartH    = 260
+	chartW    = 480
+	chartH    = 180
 	padLeft   = 46
 	padRight  = 8
-	padTop    = 14
-	padBottom = 30
+	padTop    = 10
+	padBottom = 26
 )
 
 // yScale da la escala de 0 a un máximo redondo con 4 o 5 marcas.
@@ -83,44 +77,67 @@ func yScale(hi float64, label func(float64) string) (top float64, ticks []chartT
 	return top, ticks, y
 }
 
-// priceChart son las barras de los precios de un día, coloreadas por tramo
-// (barata, media, cara), con la hora en curso y el bloque más barato de 3 h
-// marcados.
-func priceChart(l *luzDay, now time.Time) *barChart {
-	if l == nil || len(l.Hours) == 0 {
-		return nil
+// strip es la tira de las horas de un día: la altura es el precio, y el color, su tramo. Detrás,
+// la franja que se recomienda, con sus horas escritas.
+type strip struct {
+	W, H         int
+	Label        string
+	Bars         []chartBar
+	Ticks        []chartTick
+	TickY, BandH int
+	Band         *stripBand
+}
+
+type stripBand struct{ X, W, TextX, Anchor, Label string }
+
+const (
+	stripW    = 480
+	stripTop  = 26 // el hueco de las horas de la franja
+	stripBase = 136
+	stripH    = 158
+)
+
+func stripOf(l *luzDay) *strip {
+	s := &strip{W: stripW, H: stripH, TickY: stripH - 3, BandH: stripBase,
+		Label: "Precio de la luz por horas, " + longDate(l.Day) + ": de " + price(l.Lo) + " a " + kwh(l.Hi)}
+	best, ok := l.Block3, l.Has3
+	if l.HasNow {
+		// Si ya no va a haber ninguna hora barata, no se señala nada: diría lo contrario que answer.
+		best, ok = l.Rest3, l.HasRest3 && (l.Rest3.Start.After(l.Now.T) || l.hasCheap(l.Rest3))
 	}
-	c := &barChart{W: chartW, H: chartH, X0: padLeft, X1: chartW - padRight, Base: chartH - padBottom,
-		Label: "Precio de la luz por horas, " + longDate(l.Day) + ", en euros por kWh"}
-	hi := math.Max(l.Hi, 0.01)
-	_, ticks, y := yScale(hi, kwhShort)
-	c.YTicks = ticks
-	n := len(l.Hours)
-	slot := float64(c.X1-c.X0) / float64(n)
-	bw := slot * 0.74
-	xOf := func(i int) float64 { return float64(c.X0) + float64(i)*slot }
-	index := map[time.Time]int{}
+	slot := float64(stripW) / float64(len(l.Hours))
+	x0, x1 := -1.0, 0.0
 	for i, h := range l.Hours {
-		index[h.T] = i
-		v := math.Max(h.P, 0)
-		top := y(v)
-		cls := level(h.P, l.CheapMax, l.DearMin)
+		x := float64(i) * slot
+		high := math.Max(math.Max(h.P, 0)/math.Max(l.Hi, 0.01)*(stripBase-stripTop), 4)
+		b := chartBar{X: fx1(x + 1), Y: fx1(stripBase - high), W: fx1(slot - 2), H: fx1(high), Class: level(h.P, l.CheapMax, l.DearMin)}
+		b.Title = spanLabel(h.T, h.T.Add(time.Hour)) + ": " + kwh(h.P) + ", " + b.Class
 		if l.HasNow && h.T.Equal(l.Now.T) {
-			cls += " now"
-			c.NowX = fx1(xOf(i) + slot/2)
+			b.Class += " ahora"
+			b.Title = "Ahora, " + b.Title
 		}
-		c.Bars = append(c.Bars, chartBar{X: fx1(xOf(i) + (slot-bw)/2), Y: fx1(top), W: fx1(bw), H: fx1(math.Max(float64(c.Base)-top, 1)),
-			Class: cls, Title: hourLabel(h.T) + ": " + kwh(h.P)})
+		s.Bars = append(s.Bars, b)
 		if hourOf(h.T)%3 == 0 && (i == 0 || hourOf(l.Hours[i-1].T) != hourOf(h.T)) {
-			c.XTicks = append(c.XTicks, chartTick{X: fx1(xOf(i) + slot/2), Y: strconv.Itoa(chartH - 10), Label: strconv.Itoa(hourOf(h.T)), Anchor: "middle"})
+			s.Ticks = append(s.Ticks, chartTick{X: fx1(x + slot/2), Label: strconv.Itoa(hourOf(h.T))})
+		}
+		if ok && !h.T.Before(best.Start) && h.T.Before(best.End) {
+			if x0 < 0 {
+				x0 = x
+			}
+			x1 = x + slot
 		}
 	}
-	if l.Has3 {
-		i, j := index[l.Block3.Start], index[l.Block3.End.Add(-time.Hour)]
-		c.Band = &chartRect{X: fx1(xOf(i)), Y: strconv.Itoa(padTop - 6), W: fx1(float64(j-i+1) * slot), H: strconv.Itoa(c.Base - padTop + 6),
-			Title: "Bloque más barato de 3 h: de " + l.Block3.label()}
+	if ok && x0 >= 0 {
+		s.Band = &stripBand{X: fx1(x0), W: fx1(x1 - x0), TextX: fx1((x0 + x1) / 2), Anchor: "middle", Label: strings.Replace(strings.TrimSuffix(best.label(), " h"), " a ", "–", 1)}
+		// Pegada a un borde, sus horas no caben centradas.
+		if x0 < slot {
+			s.Band.TextX, s.Band.Anchor = "2", "start"
+		} else if x1 > stripW-slot {
+			s.Band.TextX, s.Band.Anchor = strconv.Itoa(stripW-2), "end"
+		}
+		s.Label += ". Lo mejor, de " + best.label()
 	}
-	return c
+	return s
 }
 
 // usageChart son las barras de lo gastado al día entre lecturas del último
@@ -180,11 +197,11 @@ func usageChart(m meterView, today time.Time) *barChart {
 	step := max(1, (len(monthsIn)+5)/6)
 	for i := 0; i < len(monthsIn); i += step {
 		d := monthsIn[i]
-		c.XTicks = append(c.XTicks, chartTick{X: fx1(xOf(d)), Y: strconv.Itoa(chartH - 10), Label: fmtes.MonthShort(d), Anchor: "middle"})
+		c.XTicks = append(c.XTicks, chartTick{X: fx1(xOf(d)), Y: strconv.Itoa(chartH - 8), Label: fmtes.MonthShort(d), Anchor: "middle"})
 	}
 	if len(c.XTicks) == 0 {
-		c.XTicks = []chartTick{{X: fx1(xOf(start)), Y: strconv.Itoa(chartH - 10), Label: fmtes.ShortDate(start, today), Anchor: "start"},
-			{X: fx1(xOf(end)), Y: strconv.Itoa(chartH - 10), Label: fmtes.ShortDate(end, today), Anchor: "end"}}
+		c.XTicks = []chartTick{{X: fx1(xOf(start)), Y: strconv.Itoa(chartH - 8), Label: fmtes.ShortDate(start, today), Anchor: "start"},
+			{X: fx1(xOf(end)), Y: strconv.Itoa(chartH - 8), Label: fmtes.ShortDate(end, today), Anchor: "end"}}
 	}
 	return c
 }

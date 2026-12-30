@@ -98,6 +98,7 @@ func (g *gateway) siteProxy(w http.ResponseWriter, r *http.Request) {
 	if !g.limitarCuerpo(w, r, limiteCuerpo(a, r.Method, r.URL.Path)) {
 		return
 	}
+	g.apuntaApertura(r, name)
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
 	rp := &httputil.ReverseProxy{
 		// Next.js envía las páginas por partes (streaming): sin búfer.

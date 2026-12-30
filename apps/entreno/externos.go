@@ -191,7 +191,9 @@ func details(e exercise) exDetail {
 		if w.EN != nil {
 			d.English = w.EN.Name
 		}
-		d.Equipment = w.Equipment
+		for _, g := range w.Equipment {
+			d.Equipment = append(d.Equipment, gearES(g))
+		}
 		for _, im := range w.Images {
 			credit := "wger.de"
 			if im.Author != "" {
@@ -214,12 +216,21 @@ func details(e exercise) exDetail {
 			}
 		}
 		if len(d.Equipment) == 0 && f.Equipment != "" {
-			d.Equipment = []string{f.Equipment}
+			d.Equipment = []string{gearES(f.Equipment)}
 		}
 		d.Sources = append(d.Sources, "free-exercise-db: "+f.ID+" (dominio público)")
 	}
 	return d
 }
+
+// gear es el material de los dos catálogos, que vienen en inglés.
+var gear = map[string]string{"none (bodyweight exercise)": "sin material", "body only": "sin material", "barbell": "barra", "dumbbell": "mancuernas",
+	"cable machine": "polea", "cable": "polea", "machine": "máquina", "kettlebell": "pesa rusa", "kettlebells": "pesa rusa", "bench": "banco",
+	"incline bench": "banco inclinado", "pull-up bar": "barra de dominadas", "resistance band": "banda elástica", "bands": "banda elástica",
+	"sz-bar": "barra Z", "e-z curl bar": "barra Z", "medicine ball": "balón medicinal", "gym mat": "esterilla", "exercise ball": "pelota de pilates",
+	"swiss ball": "pelota de pilates", "foam roll": "rodillo", "other": "otro"}
+
+func gearES(s string) string { return orText(gear[strings.ToLower(s)], s) }
 
 func orText(s, def string) string {
 	if s == "" {

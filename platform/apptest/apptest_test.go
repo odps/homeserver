@@ -99,7 +99,7 @@ type args struct {
 
 // tiny es una app mínima. leak dice qué hace mal.
 func tiny(pool *pgxpool.Pool, logs *Log, leak string) (page string, server *mcp.Server, done func()) {
-	log := slog.New(slog.NewTextHandler(logs, nil))
+	log := logs.Logger()
 	server = mcp.NewServer(&mcp.Implementation{Name: "mini", Version: "test"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "mini_guardar"}, func(ctx context.Context, r *mcp.CallToolRequest, a args) (*mcp.CallToolResult, map[string]string, error) {
 		user := app.UserFrom(r.Extra.Header).User
@@ -202,5 +202,17 @@ func TestDo(t *testing.T) {
 	}
 	if _, _, body := Do(t, "GET", srv.URL, "", nil); body != "GET |||" {
 		t.Errorf("sin cuenta: %q", body)
+	}
+}
+
+// La hora no cuenta como algo que haya registrado la app.
+func TestLogWithoutTime(t *testing.T) {
+	logs := &Log{}
+	h := logs.Logger().Handler()
+	if err := h.Handle(t.Context(), slog.NewRecord(time.Date(2026, 12, 30, 15, 50, 45, 671e6, time.UTC), slog.LevelInfo, "hola", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if s := logs.String(); !strings.Contains(s, "hola") || strings.Contains(s, "45.67") {
+		t.Error(s)
 	}
 }

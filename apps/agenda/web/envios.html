@@ -1,24 +1,23 @@
 {{define "envios.html"}}{{template "head" .}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/correo">Correo</a></p>
-  <h1 class="date">Envíos</h1>
-  <div class="hero-meta">
-    <span>{{with .Shipments}}{{len .}} en la lista{{else}}Ninguno en la lista{{end}}</span>
-    <span>Sacados del correo, sin IA</span>
-    {{if .Delivered}}<a href="{{.Base}}/envios">Solo los pendientes</a>{{else}}<a href="{{.Base}}/envios?entregados=1">Ver también los entregados</a>{{end}}
-  </div>
+  <h1>Envíos</h1>
+  <div class="hero-meta">{{if .Delivered}}<a href="{{.Base}}/envios">Solo los pendientes</a>{{else}}<a href="{{.Base}}/envios?entregados=1">Ver también los entregados</a>{{end}}</div>
 </section>
 
 {{with .Shipments}}
-<ul class="list">{{range .}}
-  <li class="row{{if eq .Status "incidencia"}} overdue{{end}}">
-    <div class="row-main">
-      <span class="title">{{with .Merchant}}{{.}}{{else}}{{with .Carrier}}{{.}}{{else}}Paquete{{end}}{{end}}</span>
-      <span class="meta"><span class="tag{{if eq .Status "incidencia"}} danger{{else if or (eq .Status "reparto") (eq .Status "recogida")}} accent{{end}}">{{.State}}</span>{{with .When}}<span>Llega el {{.}}</span>{{end}}{{if and .Merchant .Carrier}}<span>{{.Carrier}}</span>{{end}}{{with .Number}}<span class="tnum">{{.}}</span>{{end}}{{if .Link}}<span>Seguimiento en {{.Host}}</span>{{else if .Host}}<span>Enlace sin comprobar en el correo: {{.Host}}</span>{{end}}<span>{{ago .Updated}}</span></span>
-      {{with .Text}}<span class="notes">{{.}}</span>{{end}}
+<ul class="rows">{{range .}}
+  <li class="row">
+    <div class="row-body">
+      <span class="row-main row-title">{{with .Merchant}}{{.}}{{else}}{{with .Carrier}}{{.}}{{else}}Paquete{{end}}{{end}}</span>
+      <span class="row-side muted">{{ago .Updated}}</span>
+      <span class="row-meta">{{if eq .Status "incidencia"}}<strong class="danger">{{.State}}</strong>{{else}}<strong>{{.State}}</strong>{{end}}{{with .When}} · Llega el {{.}}{{end}}{{if and .Merchant .Carrier}} · {{.Carrier}}{{end}}{{with .Number}} · <span class="tnum">{{.}}</span>{{end}}{{if .Link}} · Seguimiento en {{.Host}}{{else if .Host}} · Enlace sin comprobar en el correo: {{.Host}}{{end}}</span>
+      {{with .Text}}<span class="row-meta">{{.}}</span>{{end}}
     </div>
-    {{with .Link}}<a class="btn small" href="{{.}}" rel="noopener noreferrer" target="_blank">Seguimiento</a>{{end}}
-    <form method="post" action="{{$.Base}}/envios/{{.ID}}/quitar"><button class="btn small ghost" aria-label="Quitar de la lista">Quitar</button></form>
+    <form class="row-actions" method="post" action="{{$.Base}}/envios/{{.ID}}/quitar">
+      {{with .Link}}<a class="btn small" href="{{.}}" rel="noopener noreferrer" target="_blank">Seguimiento</a>{{end}}
+      <button class="btn small ghost" aria-label="Quitar de la lista">Quitar</button>
+    </form>
   </li>{{end}}
 </ul>
 <p class="help">El estado sale de los correos de la tienda y del transportista: no se consulta su web. Solo hay botón de seguimiento si el enlace es de la web de un transportista conocido; los demás pueden ser una estafa. Se guardan cifrados; los entregados se borran a los 30 días y los demás a los 90.</p>

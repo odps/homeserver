@@ -4,9 +4,11 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +50,7 @@ type pageData struct {
 
 	// Mantenimiento
 	Tasks     []taskRow
+	Over      []taskRow // las vencidas, que van aparte y delante
 	TForm     *taskForm
 	TaskKinds []ui.Option
 	Task      *taskRow
@@ -77,11 +80,19 @@ type vehRow struct {
 	Current     bool
 }
 
+// wheel es una rueda del cuentakilómetros. Las de la izquierda que no cuentan van apagadas.
+type wheel struct {
+	Digit string
+	Off   bool
+}
+
 type vehView struct {
+	Wheels                   []wheel
+	KmFrom                   string // de dónde salen los km de hoy
 	ID                       int64
 	Name, Model, Plate, Fuel string
 	Unit                     string
-	EstKm, LastKm, LastKmDay string
+	EstKm, LastKm            string // LastKm, los últimos apuntados; vacío si ninguno
 	Estimated                bool
 	StartKm                  string
 	Refuels, Tasks, Expenses int
@@ -103,6 +114,7 @@ type taskRow struct {
 	Name, Kind  string
 	Every       string
 	Due         string
+	Short       string // Due en una línea
 	Status      string
 	StatusLabel string
 	Last        string
@@ -180,6 +192,7 @@ type gasPage struct {
 type gasRow struct {
 	Brand, Address, Town, Hours string
 	Price, Diff                 string
+	Map                         template.URL // geo:, que abre los mapas del móvil
 	Best                        bool
 }
 
@@ -200,7 +213,7 @@ func tabs(vehicleID int64) []ui.Tab {
 		{Key: "resumen", Label: "Resumen", Path: home, Icon: `<path d="M4.5 15.5l1.6-5.2A2 2 0 0 1 8 9h8a2 2 0 0 1 1.9 1.3l1.6 5.2"/><rect x="3.5" y="15.5" width="17" height="4" rx="1.5"/><circle cx="7.5" cy="17.5" r=".6"/><circle cx="16.5" cy="17.5" r=".6"/>`},
 		{Key: "repostajes", Label: "Repostajes", Path: base + "/repostajes", Icon: `<path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h6A1.5 1.5 0 0 1 14 5.5V20"/><path d="M4 20h11"/><path d="M7 8h5"/><path d="M14 10h2a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 0 3 0V8l-2.5-2.5"/>`},
 		{Key: "mantenimiento", Label: "Mantenimiento", Path: base + "/mantenimiento", Icon: `<path d="M14.5 5.5a4 4 0 0 0-5 5L4.5 15.5a2 2 0 0 0 3 3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z"/>`},
-		{Key: "gastos", Label: "Gastos", Path: base + "/gastos", Icon: `<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M3.5 10h17"/><path d="M7 14.5h3"/>`},
+		{Key: "gastos", Label: "Otros gastos", Path: base + "/gastos", Icon: `<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M3.5 10h17"/><path d="M7 14.5h3"/>`},
 		{Key: "gasolineras", Label: "Gasolineras", Path: "/gasolineras", Icon: `<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>`},
 	}
 }
@@ -210,7 +223,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Title: "Coche", Accent: ui.Accent{Light: "#1f6b66", Dark: "#7fd1c6"},
 		Tabs: tabs(0),
 		Foot: "Tu coche, cifrado en tu servidor. Precios de carburantes: Ministerio para la Transición Ecológica (datos públicos).", Web: webFS,
-		Flashes: flashes, ShellOnly: true,
+		Flashes: flashes, Funcs: template.FuncMap{"hasPrefix": strings.HasPrefix, "mayuscula": func(s string) string { return strings.ToUpper(s[:1]) + s[1:] }},
 	})
 	if err != nil {
 		return nil, err
@@ -254,9 +267,33 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 // render pinta una página, o la de error si no se puede.
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
 	d.Tabs = tabs(d.VID)
+	if d.Error != nil && d.Field == "" {
+		d.Field = fieldOf(d.Error.Error())
+	}
 	if err := w.Render(rw, r, name, &d); err != nil {
 		w.Fail(rw, r, name, err)
 	}
+}
+
+// errorFields es el campo del que habla cada error, por cómo empieza: el servicio no sabe de
+// formularios.
+var errorFields = []struct{ start, field string }{
+	{"Ponle un nombre", "nombre"}, {"Los km iniciales", "km"}, {"La próxima vez tiene que ser con", "proximo_km"}, {"Los km de la próxima", "proximo_km"},
+	{"Los km", "km"}, {"Faltan los km", "km"}, {"Son menos km", "km"}, {"Los litros", "litros"}, {"Los kWh", "litros"}, {"Faltan los", "litros"},
+	{"Son demasiados", "litros"}, {"El precio", "precio"}, {"Falta el precio", "total"}, {"Ese precio", "total"}, {"El total", "total"},
+	{"La fecha de la próxima", "proxima_fecha"}, {"La próxima vez", "proxima_fecha"}, {"La última vez", "ultima_fecha"},
+	{"La fecha", "fecha"}, {"Falta la fecha", "fecha"}, {"Esa fecha", "fecha"},
+	{"El importe", "importe"}, {"Falta el importe", "importe"}, {"Ese importe", "importe"}, {"El coste", "coste"},
+	{"Los meses", "cada_meses"}, {"Di cada cuánto", "cada_km"},
+}
+
+func fieldOf(msg string) string {
+	for _, x := range errorFields {
+		if strings.HasPrefix(msg, x.start) {
+			return x.field
+		}
+	}
+	return ""
 }
 
 func pathID(r *http.Request) (int64, bool) {
@@ -294,11 +331,30 @@ func (w *web) vehRows(list []vehicle, cur int64) []vehRow {
 	return out
 }
 
+// wheelsOf son las seis ruedas de unos km.
+func wheelsOf(km int) []wheel {
+	digits := strconv.Itoa(km)
+	var out []wheel
+	for range 6 - len(digits) {
+		out = append(out, wheel{"0", true})
+	}
+	for _, d := range digits {
+		out = append(out, wheel{string(d), false})
+	}
+	return out
+}
+
 func vehViewOf(st *vstats, today time.Time) *vehView {
 	v := st.Vehicle
 	vv := &vehView{ID: v.ID, Name: v.Name, Model: v.Model, Plate: v.Plate, Fuel: fuelLabel(v.Fuel), Unit: v.unit(),
-		EstKm: kmStr(st.EstKm), LastKm: kmStr(st.LastKm), LastKmDay: fmtes.ShortDate(st.LastKmDay, today), Estimated: st.EstKm != st.LastKm,
+		Wheels: wheelsOf(st.EstKm), EstKm: kmStr(st.EstKm), Estimated: st.EstKm != st.LastKm,
 		Refuels: len(st.Refuels), Tasks: len(st.Tasks), Expenses: len(st.Expenses)}
+	if st.LastKm > 0 {
+		vv.LastKm = kmStr(st.LastKm)
+	}
+	if vv.Estimated {
+		vv.KmFrom = "Estimados desde los " + kmStr(st.LastKm) + " del " + fmtes.ShortDate(st.LastKmDay, today)
+	}
 	if v.StartKm > 0 {
 		vv.StartKm = kmStr(v.StartKm)
 	}
@@ -420,7 +476,7 @@ func sumOf(st *vstats) *sumView {
 var statusLabels = map[string]string{dueOver: "Vencida", dueSoon: "Pronto", dueOK: "Al día", dueNone: "Sin datos"}
 
 func taskRowOf(t taskState, today time.Time) taskRow {
-	row := taskRow{ID: t.ID, Name: t.Name, Kind: t.Kind, Every: everyText(t.taskData), Due: dueText(t, today), Status: t.Status,
+	row := taskRow{ID: t.ID, Name: t.Name, Kind: t.Kind, Every: everyText(t.taskData), Due: dueText(t, today), Short: dueShort(t), Status: t.Status,
 		StatusLabel: statusLabels[t.Status], Note: t.Note}
 	var last []string
 	if !t.LastDay.IsZero() {
@@ -433,15 +489,18 @@ func taskRowOf(t taskState, today time.Time) taskRow {
 	return row
 }
 
-func taskRows(st *vstats, today time.Time, n int) []taskRow {
-	var out []taskRow
+// taskRows son las tareas, por lo que urgen: las vencidas, todas, y de las demás, n como mucho
+// (0, todas).
+func taskRows(st *vstats, today time.Time, n int) (over, rest []taskRow) {
 	for _, t := range st.Tasks {
-		if n > 0 && len(out) >= n {
-			break
+		switch {
+		case t.Status == dueOver:
+			over = append(over, taskRowOf(t, today))
+		case n == 0 || len(rest) < n:
+			rest = append(rest, taskRowOf(t, today))
 		}
-		out = append(out, taskRowOf(t, today))
 	}
-	return out
+	return over, rest
 }
 
 func consChart(st *vstats, today time.Time) *lineChart {
@@ -459,7 +518,8 @@ func (w *web) summaryData(r *http.Request, who app.Identity, st *vstats) (pageDa
 	if err != nil {
 		return d, err
 	}
-	d.Sum, d.Tasks = sumOf(st), taskRows(st, today, 4)
+	d.Sum = sumOf(st)
+	d.Over, d.Tasks = taskRows(st, today, 4)
 	d.ConsChart = consChart(st, today)
 	d.CostChart = buildBars(st.Months, "Gasto de cada mes en euros: combustible y lo demás")
 	return d, nil
@@ -869,7 +929,7 @@ func (w *web) renderTasks(rw http.ResponseWriter, r *http.Request, who app.Ident
 		fm = &taskForm{Kind: "aceite"}
 	}
 	d.TForm, d.TaskKinds, d.Error = fm, taskKindOptions(fm.Kind), app.Bad(msg)
-	d.Tasks = taskRows(st, w.svc.today(), 0)
+	d.Over, d.Tasks = taskRows(st, w.svc.today(), 0)
 	w.render(rw, r, "mantenimiento.html", d)
 }
 
@@ -956,6 +1016,9 @@ func (w *web) renderTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 		return
 	}
 	row := taskRowOf(ts, today)
+	if df != nil && msg != "" { // los dos formularios de la página tienen campos que se llaman igual
+		d.Field = "hecho-" + fieldOf(msg)
+	}
 	if tf == nil {
 		tf = taskFormOf(ts.task)
 	}
@@ -1125,7 +1188,7 @@ func byKind(st *vstats, today time.Time) []kindTotal {
 
 func (w *web) renderExpenses(rw http.ResponseWriter, r *http.Request, who app.Identity, st *vstats, fm *expenseForm, msg string) {
 	today := w.svc.today()
-	d, err := w.vehicleData(r, who, st, "gastos", "Gastos")
+	d, err := w.vehicleData(r, who, st, "gastos", "Otros gastos")
 	if err != nil {
 		w.Fail(rw, r, "gastos", err)
 		return
@@ -1266,10 +1329,11 @@ func (w *web) gasPageOf(g *gasView) *gasPage {
 		p.Avg = perLiter(g.Avg, "l")
 	}
 	for i, s := range g.Best {
-		row := gasRow{Brand: s.Brand, Address: s.Address, Town: s.Town, Hours: s.Hours, Price: perLiter(s.Price, "l"), Best: i == 0}
+		row := gasRow{Brand: s.Brand, Address: s.Address, Town: s.Town, Hours: s.Hours, Price: fmtes.Num(s.Price, 3), Best: i == 0}
 		if g.sameTown(s.Town) {
 			row.Town = ""
 		}
+		row.Map = template.URL("geo:0,0?q=" + strings.ReplaceAll(url.QueryEscape(s.Brand+", "+s.Address+", "+s.Town), "+", "%20"))
 		if d := (g.Avg - s.Price) * 100; d >= 0.05 {
 			row.Diff = fmtes.Num(d, 1) + " cts menos que la media"
 		}

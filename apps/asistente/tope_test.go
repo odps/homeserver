@@ -41,7 +41,7 @@ func TestTopeDelMes(t *testing.T) {
 	s.play("Hola.")
 	a.handle(ctx, a.tg(c), c, msg(42, "hola"))
 	got := tgf.last()
-	for _, want := range []string{"tope de 4,00 € de este mes", "hasta el 1 de ", "siguen funcionando las órdenes", "Administración, Asistente"} {
+	for _, want := range []string{"tope de 4,00 € de este mes", "hasta el 1 de ", "siguen funcionando las órdenes", "Administración, Talia"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("falta %q: %q", want, got)
 		}

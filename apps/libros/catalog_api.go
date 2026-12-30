@@ -52,7 +52,7 @@ func (a *api) catalogSearch(w http.ResponseWriter, r *http.Request, who app.Iden
 		it.BookID = have[keys[i]]
 		items[i] = it
 	}
-	writeJSON(w, http.StatusOK, catalogPage{Items: items, More: p.More})
+	writeJSON(w, http.StatusOK, catalogPage{Items: items, More: p.More, Failed: p.Failed})
 }
 
 // catalogCover sirve la portada a través del servidor: la CSP de la app no

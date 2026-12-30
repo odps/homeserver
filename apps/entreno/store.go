@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -534,9 +535,22 @@ func (e *exerciseLog) nameSets() {
 // (maxLate) y otro tanto para corregirla.
 const editDays = 2 * maxLate
 
+// errSetChanged: la serie ya no es la que vio quien la corrige; se cambió en otro sitio.
+var errSetChanged = errors.New("la serie ha cambiado")
+
+// seen es lo que se ve de una serie, para saber si sigue igual cuando llega la corrección.
+func (st setLog) seen() string {
+	rir := ""
+	if st.RIR != nil {
+		rir = strconv.Itoa(*st.RIR)
+	}
+	return fmt.Sprint(st.Reps, " ", st.Seconds, " ", st.Meters, " ", st.Kg, " ", rir)
+}
+
 // editSet busca la serie con ese id y la cambia por st, o la quita si es nil. found dice si
 // estaba. Mira todos los ejercicios: el suyo puede haber cambiado de clave (moveExercise).
-func (s store) editSet(ctx context.Context, owner, id string, st *setLog, now time.Time) (day time.Time, found bool, err error) {
+// was es lo que se veía al corregirla («» si da igual): si ya no es eso, errSetChanged.
+func (s store) editSet(ctx context.Context, owner, id, was string, st *setLog, now time.Time) (day time.Time, found bool, err error) {
 	err = s.change(ctx, owner, func(tx pgx.Tx) error {
 		type row struct {
 			sid int64
@@ -563,6 +577,9 @@ func (s store) editSet(ctx context.Context, owner, id string, st *setLog, now ti
 				continue
 			}
 			day, found = x.day, true
+			if was != "" && was != x.e.Sets[i].seen() {
+				return errSetChanged
+			}
 			if st != nil {
 				x.e.Sets[i] = *st
 			} else if x.e.Sets = slices.Delete(x.e.Sets, i, i+1); len(x.e.Sets) == 0 && x.e.Note == "" {

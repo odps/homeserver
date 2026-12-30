@@ -1,70 +1,74 @@
+{{- /* El día anterior y el siguiente: recibe lo que da la función «dias». */ -}}
+{{define "dias"}}<nav class="dias" aria-label="Cambiar de día">
+  <a class="mnav" href="{{.Prev}}" rel="prev" aria-label="Día anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+  {{with .Next}}<a class="mnav" href="{{.}}" rel="next" aria-label="Día siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>{{end}}
+</nav>
+{{with .Today}}<a class="link volver" href="{{.}}">Volver a hoy</a>{{end}}{{end}}
+
+{{- /* El mes que se ve, dentro de una página que ya tiene su título: recibe un *monthNav. */ -}}
+{{define "meses"}}<nav class="months" aria-label="Mes">
+  <h2 class="titulo">{{.Label}}</h2>
+  <div>
+    <a class="mnav" href="{{.Prev}}" rel="prev" aria-label="Mes anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    {{with .Next}}<a class="mnav" href="{{.}}" rel="next" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>{{end}}
+  </div>
+</nav>{{end}}
+
+{{- /* El cuadro que se marca. La marca solo sale cuando está hecho. */ -}}
+{{define "marca"}}<form method="post" action="{{.Base}}/marcar">
+  <input type="hidden" name="habito" value="{{.ID}}"><input type="hidden" name="dia" value="{{.DayISO}}">{{with .From}}<input type="hidden" name="desde" value="{{.}}">{{end}}
+  {{if .Amount}}<input type="hidden" name="accion" value="sumar"><input type="hidden" name="cantidad" value="{{.Step}}">
+  <button class="cuadro{{if .Done}} on{{end}}" aria-label="Sumar {{.Step}} a {{.Name}}">{{.StepLabel}}</button>
+  {{- else}}<input type="hidden" name="accion" value="{{if .Done}}deshacer{{else}}hecho{{end}}">
+  <button class="cuadro{{if .Done}} on{{end}}" aria-pressed="{{if .Done}}true{{else}}false{{end}}" aria-label="{{.Name}}, hecho">{{if .Done}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}</button>{{end}}
+</form>{{end}}
+
 {{define "item"}}<li class="habit{{if .Done}} is-done{{end}}" id="h{{.ID}}">
-  <span class="habit-emoji" aria-hidden="true">{{with .Emoji}}{{.}}{{else}}·{{end}}</span>
-  <div class="habit-body">
-    <a class="habit-name" href="{{.Base}}/habito/{{.ID}}">{{.Name}}</a>
-    <span class="habit-meta">{{if .Amount}}<span class="count tnum">{{.Value}} de {{.Goal}}</span> · {{end}}{{if .Weekly}}{{.Week}}{{else}}{{.Freq}}{{end}}{{with .Streak}} · <span class="fire">racha de {{.}}</span>{{end}}</span>
-  </div>
-  <div class="habit-act">
-    {{if .Amount}}
-    <form method="post" action="{{.Base}}/marcar">
-      <input type="hidden" name="habito" value="{{.ID}}"><input type="hidden" name="dia" value="{{.DayISO}}">
-      <input type="hidden" name="accion" value="sumar"><input type="hidden" name="cantidad" value="{{.Step}}">
-      <button class="check{{if .Done}} on{{end}}" aria-label="Sumar {{.StepLabel}} a {{.Name}}">{{if .Done}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}<span>{{.StepLabel}}</span></button>
-    </form>
-    {{else}}
-    <form method="post" action="{{.Base}}/marcar">
-      <input type="hidden" name="habito" value="{{.ID}}"><input type="hidden" name="dia" value="{{.DayISO}}">
-      <input type="hidden" name="accion" value="{{if .Done}}deshacer{{else}}hecho{{end}}">
-      <button class="check{{if .Done}} on{{end}}" aria-pressed="{{if .Done}}true{{else}}false{{end}}" aria-label="{{.Name}}: {{if .Done}}hecho (pulsa para desmarcar){{else}}marcar como hecho{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>{{if .Done}}Hecho{{else}}Marcar{{end}}</span></button>
-    </form>
-    {{end}}
-  </div>
-  {{if .Amount}}
-  <div class="amount">
-    <svg class="progress" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="6" rx="3"/><rect class="fill" width="{{.Progress}}" height="6" rx="3"/></svg>
-    <form class="set-form" method="post" action="{{.Base}}/marcar">
-      <input type="hidden" name="habito" value="{{.ID}}"><input type="hidden" name="dia" value="{{.DayISO}}"><input type="hidden" name="accion" value="fijar">
-      <label class="vh" for="c{{.ID}}">Cantidad de {{.Name}}</label>
-      <input id="c{{.ID}}" name="cantidad" value="{{.Value}}" inputmode="decimal" autocomplete="off">
-      <button class="btn small">Poner</button>
-    </form>
-  </div>
-  {{end}}
+  <span class="emoji" aria-hidden="true">{{with .Emoji}}{{.}}{{else}}<b>{{.Letter}}</b>{{end}}</span>
+  <a class="que" href="{{.Base}}/habito/{{.ID}}">
+    <span class="nombre">{{.Name}}</span>
+    <span class="semana">{{with .Squares}}<svg viewBox="0 0 126 12" role="img" aria-label="{{.Label}}">{{range .Cells}}{{if eq .Class "libre"}}<circle class="libre" cx="{{.X}}" cy="6" r="2" transform="translate(6)"/>{{else}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="12" height="12" rx="3"/>{{end}}{{end}}</svg>{{end}}
+    {{if .Amount}}<span class="tnum">{{.Value}} de {{.Goal}}</span>{{else if .Weekly}}<span class="tnum">{{.Week}}</span>{{end}}</span>
+  </a>
+  {{template "marca" .}}
 </li>{{end}}
 
 {{define "heatmap"}}<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
-      {{range .Months}}<text class="lbl" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
-      {{range .Days}}<text class="lbl" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
-      {{range .Cells}}{{if .Day}}<a href="?dia={{.Day}}#dia"><rect class="{{.Class}}{{if .On}} on{{end}}" x="{{.X}}" y="{{.Y}}" width="13" height="13" rx="3"><title>{{.Title}}</title></rect></a>{{else}}<rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="13" height="13" rx="3"/>{{end}}{{end}}
-    </svg>{{end}}
+  {{range .Months}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+  {{range .Days}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+  {{range .Cells}}<rect class="{{.Class}}{{if .On}} on{{end}}" x="{{.X}}" y="{{.Y}}" width="13" height="13" rx="3">{{with .Title}}<title>{{.}}</title>{{end}}</rect>{{end}}
+</svg>{{end}}
 
-{{define "habitform"}}{{$f := .Form}}<form class="panel form" method="post" action="{{.Base}}/habito/{{if $f.ID}}{{$f.ID}}{{else}}nuevo{{end}}">
+{{- /* Una escala de 1 a 5. Sin JavaScript, lo elegido se quita con su «Quitar». */ -}}
+{{define "escala"}}<fieldset class="escala">
+  <legend>{{.Legend}}</legend>
+  {{$n := .Name}}{{range .Options}}<label><input type="radio" name="{{$n}}" value="{{.Value}}"{{if .On}} checked{{end}}><b>{{.Icon}}</b> {{.Label}}</label>{{end}}
+  <label class="quitar"><input type="radio" name="{{$n}}" value="0">Quitar</label>
+</fieldset>{{end}}
+
+{{define "habitform"}}{{$f := .Form}}<form class="panel" method="post" action="{{.Base}}/habito/{{if $f.ID}}{{$f.ID}}{{else}}nuevo{{end}}">
   <div class="form-grid">
-    <label class="field">Nombre<input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Beber agua"></label>
-    <label class="field">Emoji <span class="help">opcional</span><input name="emoji" value="{{$f.Emoji}}" maxlength="16" autocomplete="off" placeholder="💧"></label>
+    <label class="field">Nombre<input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Beber agua" {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
+    <label class="field">Emoji <span class="help">opcional</span><input name="emoji" value="{{$f.Emoji}}" maxlength="16" autocomplete="off" placeholder="💧" {{.Invalid "emoji"}}>{{.FieldError "emoji"}}</label>
   </div>
-  <fieldset class="choice">
+  <fieldset class="choice columna">
     <legend>Tipo</legend>
     <label><input type="radio" name="tipo" value="si_no"{{if ne $f.Kind "cantidad"}} checked{{end}}> Sí o no <span class="help">meditar, estirar, no fumar…</span></label>
     <label><input type="radio" name="tipo" value="cantidad"{{if eq $f.Kind "cantidad"}} checked{{end}}> Cantidad con objetivo <span class="help">8 vasos de agua, 20 min de lectura…</span></label>
   </fieldset>
   <div class="form-grid">
-    <label class="field">Objetivo de cada día <span class="help">si es de cantidad</span><input name="objetivo" value="{{$f.Target}}" inputmode="decimal" autocomplete="off" placeholder="8"></label>
+    <label class="field">Objetivo de cada día <span class="help">si es de cantidad</span><input name="objetivo" value="{{$f.Target}}" inputmode="decimal" autocomplete="off" placeholder="8" {{.Invalid "objetivo"}}>{{.FieldError "objetivo"}}</label>
     <label class="field">Unidad <span class="help">vasos, min, páginas…</span><input name="unidad" value="{{$f.Unit}}" maxlength="20" autocomplete="off" placeholder="vasos"></label>
   </div>
-  <fieldset class="choice">
+  <fieldset class="choice columna">
     <legend>Cuándo</legend>
-    <div class="freq-opt"><label><input type="radio" name="frecuencia" value="diaria"{{if or (eq $f.FreqKind "diaria") (eq $f.FreqKind "")}} checked{{end}}> Cada día</label></div>
-    <div class="freq-opt">
-      <label><input type="radio" name="frecuencia" value="dias"{{if eq $f.FreqKind "dias"}} checked{{end}}> Unos días de la semana</label>
-      <fieldset class="days"><legend class="vh">Qué días</legend>{{range $f.Days}}<label><input type="checkbox" name="dias" value="{{.Value}}"{{if .On}} checked{{end}}><span aria-hidden="true">{{.Short}}</span><span class="vh">{{.Day}}</span></label>{{end}}</fieldset>
-    </div>
-    <div class="freq-opt">
-      <label><input type="radio" name="frecuencia" value="semana"{{if eq $f.FreqKind "semana"}} checked{{end}}> Unas veces por semana, el día que sea</label>
-      <label class="inline"><input name="veces" value="{{$f.Times}}" inputmode="numeric" maxlength="1" autocomplete="off"> veces por semana</label>
-    </div>
+    <label><input type="radio" name="frecuencia" value="diaria"{{if or (eq $f.FreqKind "diaria") (eq $f.FreqKind "")}} checked{{end}}> Cada día</label>
+    <label><input type="radio" name="frecuencia" value="dias"{{if eq $f.FreqKind "dias"}} checked{{end}}> Unos días de la semana</label>
+    <fieldset class="days"><legend class="vh">Qué días</legend>{{range $f.Days}}<label><input type="checkbox" name="dias" value="{{.Value}}"{{if .On}} checked{{end}}><span aria-hidden="true">{{.Short}}</span><span class="vh">{{.Day}}</span></label>{{end}}{{.FieldError "dias"}}</fieldset>
+    <label><input type="radio" name="frecuencia" value="semana"{{if eq $f.FreqKind "semana"}} checked{{end}}> Unas veces por semana, el día que sea</label>
+    <label class="veces"><input name="veces" value="{{$f.Times}}" inputmode="numeric" maxlength="1" autocomplete="off" {{.Invalid "veces"}}> veces por semana{{.FieldError "veces"}}</label>
   </fieldset>
-  <label class="field">Recordatorio <span class="help">opcional: te avisa por Telegram a esa hora si aún no está hecho</span><input type="time" name="recordatorio" value="{{$f.Remind}}"></label>
+  <label class="field">Recordatorio <span class="help">opcional: te avisa a esa hora si aún no está hecho</span><input type="time" name="recordatorio" value="{{$f.Remind}}" {{.Invalid "recordatorio"}}>{{.FieldError "recordatorio"}}</label>
   <div class="actions">
     <button class="btn primary big">{{if $f.ID}}Guardar{{else}}Crear hábito{{end}}</button>
     <a class="btn ghost" href="{{.Base}}/{{if $f.ID}}habito/{{$f.ID}}{{else}}habitos{{end}}">Cancelar</a>

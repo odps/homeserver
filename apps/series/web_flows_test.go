@@ -86,12 +86,20 @@ func TestWebFlows(t *testing.T) {
 	if code, loc, _ = e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"hasta:50003"}}); code != http.StatusSeeOther || loc != "/serie/"+id+"?ok=visto#t1" {
 		t.Fatalf("hasta aquí: %d %q", code, loc)
 	}
-	if _, body = e.get("/", "ana"); !strings.Contains(body, "Te toca ver") || !strings.Contains(body, `value="uno:50101"`) {
+	if _, body = e.get("/", "ana"); !strings.Contains(body, `<h1 class="manda">2×01</h1>`) || !strings.Contains(body, `value="uno:50101"`) {
 		t.Fatal("ahora no dice lo que toca")
 	}
 	if _, loc, _ = e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"uno:50101"}, "desde": {"ahora"}}); loc != "/?ok=visto" {
 		t.Fatalf("visto desde ahora: %q", loc)
 	}
+	// Desde la lista se vuelve a su fila o, si ya no le queda nada, a la lista.
+	if _, loc, _ = e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"quitar:50101"}, "desde": {"lista"}}); loc != "/?ok=no-visto#s"+id {
+		t.Fatalf("a su fila: %q", loc)
+	}
+	if _, loc, _ = e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"hasta:50102"}, "desde": {"lista"}}); loc != "/?ok=visto#toca" {
+		t.Fatalf("a la lista: %q", loc)
+	}
+	e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"quitar:50102"}})
 	if _, loc, _ = e.post("/serie/"+id+"/visto", "ana", url.Values{"accion": {"sin-temporada:1"}}); loc != "/serie/"+id+"?ok=no-visto#t1" {
 		t.Fatalf("desmarcar temporada: %q", loc)
 	}

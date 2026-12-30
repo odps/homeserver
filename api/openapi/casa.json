@@ -160,7 +160,7 @@
       "post": {
         "operationId": "reading.set",
         "summary": "Apuntar una lectura",
-        "description": "Apunta lo que marca un contador un día. Si ya había una lectura de ese día, la sustituye",
+        "description": "Apunta lo que marca un contador un día. Si ya había una lectura de ese día, la sustituye; con seen, solo si es una de esas",
         "x-kind": "command",
         "parameters": [
           {
@@ -185,6 +185,13 @@
                   "value": {
                     "type": "number",
                     "description": "lo que marca el contador, no lo gastado"
+                  },
+                  "seen": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "description": "las lecturas de ese día que la persona ha visto y quiere perder, o ninguna: si hay otra, no se toca y es un conflicto. Sin este campo, se sustituye"
                   }
                 },
                 "required": [
@@ -271,11 +278,31 @@
                             "used",
                             "per_day"
                           ]
+                        },
+                        "readings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "value"
+                            ]
+                          },
+                          "description": "las 60 últimas, de la más antigua a la más nueva: para preguntar antes de pisar una. Si está, reading.set admite seen"
                         }
                       },
                       "required": [
                         "meter",
-                        "unit"
+                        "unit",
+                        "readings"
                       ]
                     }
                   },
@@ -588,11 +615,31 @@
                               "used",
                               "per_day"
                             ]
+                          },
+                          "readings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "day": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "day",
+                                "value"
+                              ]
+                            },
+                            "description": "las 60 últimas, de la más antigua a la más nueva: para preguntar antes de pisar una. Si está, reading.set admite seen"
                           }
                         },
                         "required": [
                           "meter",
-                          "unit"
+                          "unit",
+                          "readings"
                         ]
                       },
                       "description": "los tres contadores, tengan lecturas o no"

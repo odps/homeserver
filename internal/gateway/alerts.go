@@ -231,35 +231,49 @@ const alertsSeal = "gateway/avisos"
 // state lee el estado. Un error es que lo pendiente no se puede descifrar: el
 // resto vale. Con a.mu tomado.
 func (a *alerter) state() (alertsState, error) {
+	var s alertsState
 	if a.sinGuardar != nil {
-		return *a.sinGuardar, nil
+		s = *a.sinGuardar
+	} else {
+		s = a.readState()
 	}
-	s := a.readState()
 	if len(s.Sealed) == 0 {
 		return s, nil
 	}
 	box, err := a.caja.abre()
-	if err == nil {
-		err = box.OpenJSON(alertsSeal, s.Sealed, &s.pend)
+	if err != nil {
+		return s, err
 	}
+	// Si la clave no se ha podido abrir hasta ahora, a lo del fichero se le suma lo de mientras tanto.
+	var antes alertsPending
+	err = box.OpenJSON(alertsSeal, s.Sealed, &antes)
+	s.pend = alertsPending{Chapters: slices.Concat(antes.Chapters, s.pend.Chapters), Outbox: slices.Concat(antes.Outbox, s.pend.Outbox),
+		Bandeja: slices.Concat(antes.Bandeja, s.pend.Bandeja)}
+	s.Sealed = nil
 	return s, err
 }
 
 // saveState guarda el estado con lo pendiente cifrado. Si no se puede cifrar,
-// se guarda sin ello: mejor perder un aviso que dejarlo escrito en claro. Lo que no se
+// se guarda sin ello: mejor perder un aviso que dejarlo escrito en claro. Con la clave sin
+// poder abrirse, lo que ya estaba cifrado se deja como está. Lo que no se
 // guarda sigue en memoria: con el disco lleno, partir en cada ronda del fichero de antes
 // sería avisar cada minuto de lo mismo.
 func (a *alerter) saveState(s alertsState) error {
-	s.Sealed = nil
 	var errSeal error
-	if len(s.pend.Chapters)+len(s.pend.Outbox)+len(s.pend.Bandeja) > 0 {
+	hay := len(s.pend.Chapters)+len(s.pend.Outbox)+len(s.pend.Bandeja) > 0
+	if hay || len(s.Sealed) > 0 {
 		var box *seal.Box
 		if box, errSeal = a.caja.abre(); errSeal == nil {
-			s.Sealed, errSeal = box.SealJSON(alertsSeal, s.pend)
+			if s.Sealed = nil; hay {
+				s.Sealed, errSeal = box.SealJSON(alertsSeal, s.pend)
+			}
 		}
 	}
 	err := errors.Join(errSeal, writeJSONFile(a.statePath, s))
 	if a.sinGuardar = nil; err != nil {
+		if errSeal == nil {
+			s.Sealed = nil // lo mismo está en pend: state lo sumaría dos veces
+		}
 		a.sinGuardar = &s
 	}
 	return err
@@ -392,6 +406,14 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		down := g.alertApps(ctx, c, &s, now, add)
 		g.alertCopias(c, &s, now, add)
 		g.alertUpdater(c, &s, now, add)
+		// Sin la clave no hay dónde guardar lo de las apps, y ellas lo darían por entregado:
+		// que lo guarden ellas hasta que se pueda abrir.
+		if _, err := a.caja.abre(); err != nil {
+			g.log.Error("clave de los avisos: no se recogen los de las apps", "err", err)
+			for name := range g.apps {
+				down[name] = true
+			}
+		}
 		if !down["agenda"] {
 			g.alertAgenda(ctx, c, deApp)
 		}
@@ -447,9 +469,10 @@ func (g *gateway) checkAlerts(ctx context.Context, now time.Time) {
 		guarda()
 	}
 	g.vuelvenPospuestos(now)
-	if len(s.pend.Bandeja) > 0 && g.guardaEnBandeja(s.pend.Bandeja, now) {
-		s.pend.Bandeja = nil
-		guarda()
+	if hay := len(s.pend.Bandeja); hay > 0 {
+		if s.pend.Bandeja = g.guardaEnBandeja(s.pend.Bandeja, now); len(s.pend.Bandeja) < hay {
+			guarda()
+		}
 	}
 	// El push y Telegram salen a la vez: ninguno espera a que el otro conteste.
 	var push sync.WaitGroup
@@ -765,7 +788,7 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		return
 	}
 	u, ok := g.users.get(c.User)
-	if !ok || !u.allows(name) {
+	if !ok || u.Disabled || !u.allows(name) { // desactivada no tiene bandeja: los guarda la app
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -786,8 +809,13 @@ func (g *gateway) alertApp(ctx context.Context, c alertsConfig, name string, tex
 		// atrás): no ha entregado nada, así que se le pide en la ronda siguiente.
 		return
 	}
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	// Para la app ya están entregados: el tope es alto, y si aun así no se entienden, se dice.
 	var list []appNotice
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&list) != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&list); err != nil {
+		g.log.Error("avisos de una app que no se entienden", "app", name)
 		return
 	}
 	for _, n := range list {
@@ -830,6 +858,7 @@ func (g *gateway) daPorHecho(ctx context.Context, user string, u appUser, a avis
 	resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusNotFound:
+		g.hoy.olvida(user, name)
 		return http.StatusOK
 	}
 	g.log.Warn("aviso hecho", "app", name, "estado", resp.StatusCode)
@@ -905,7 +934,7 @@ func (g *gateway) alertChapters(ctx context.Context, c alertsConfig, s *alertsSt
 		return
 	}
 	u, ok := g.users.get(c.User)
-	if !ok || !u.allows("libros") {
+	if !ok || u.Disabled || !u.allows("libros") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -1000,7 +1029,7 @@ func quiet(c alertsConfig, now time.Time) bool {
 var madrid = hora.Madrid
 
 var (
-	errNoBot        = errors.New("el bot no está configurado (sección Asistente)")
+	errNoBot        = errors.New("el bot no está configurado (sección Talia)")
 	errTelegramMudo = errors.New("Telegram no responde")
 )
 

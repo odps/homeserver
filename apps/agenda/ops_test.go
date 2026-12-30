@@ -147,8 +147,10 @@ func TestFixtures(t *testing.T) {
 	}
 	fixture("today.get-vacio", p.call("ana", "today.get", obj{}, 200))
 
-	fixture("event.create", p.call("ana", "event.create", obj{"title": "Dentista", "day": "2026-11-02", "start": "17:00", "end": "17:45", "place": "Calle de Ejemplo 3, Madrid"}, 200))
-	call := p.call("ana", "task.create", obj{"title": "Llamar al taller", "day": "2026-11-02", "time": "10:00", "notes": "Preguntar por las ruedas"}, 200)
+	call := p.call("ana", "event.create", obj{"title": "Dentista", "day": "2026-11-02", "start": "17:00", "end": "17:45", "place": "Calle de Ejemplo 3, Madrid"}, 200)
+	fixture("event.create", call)
+	dentista := reUUID.FindString(call)
+	call = p.call("ana", "task.create", obj{"title": "Llamar al taller", "day": "2026-11-02", "time": "10:00", "notes": "Preguntar por las ruedas"}, 200)
 	fixture("task.create", call)
 	taller := reUUID.FindString(call)
 	p.task("task.create", obj{"title": "Pagar el seguro", "day": "2026-10-30"})
@@ -199,11 +201,54 @@ func TestFixtures(t *testing.T) {
 
 	fixture("task.update", p.call("ana", "task.update", obj{"id": taller, "title": "Llamar al otro taller", "day": "2026-11-03"}, 200))
 	fixture("task.move", p.call("ana", "task.move", obj{"id": taller, "day": "2026-11-04", "time": "09:30"}, 200))
-	fixture("task.update-conflicto", regexp.MustCompile(`"request_id":"[^"]*"`).ReplaceAllString(
-		p.call("ana", "task.update", obj{"id": taller, "if_rev": 1, "title": "Otra cosa"}, 409), `"request_id":"ejemplo"`))
+	conflict := func(name, op string, in obj) {
+		t.Helper()
+		fixture(name, regexp.MustCompile(`"request_id":"[^"]*"`).ReplaceAllString(p.call("ana", op, in, 409), `"request_id":"ejemplo"`))
+	}
+	conflict("task.update-conflicto", "task.update", obj{"id": taller, "if_rev": 1, "title": "Otra cosa"})
 	fixture("task.done", p.call("ana", "task.done", obj{"id": taller, "done": true}, 200))
 	fixture("task.delete", p.call("ana", "task.delete", obj{"id": taller}, 200))
 	fixture("task.done-ya-no-esta", p.call("ana", "task.done", obj{"id": taller, "done": true}, 200))
+
+	fixture("event.update", p.call("ana", "event.update", obj{"id": dentista, "title": "Dentista", "day": "2026-11-05", "start": "09:00", "end": "09:30", "notes": "Llevar la radiografía"}, 200))
+	conflict("event.update-conflicto", "event.update", obj{"id": dentista, "if_rev": 1, "title": "Otra cosa", "day": "2026-11-05"})
+	fixture("event.delete", p.call("ana", "event.delete", obj{"id": dentista}, 200))
+
+	// Lo de Papeles va marcado y sin rev, y no se toca desde aquí.
+	if _, _, err := p.svc.syncDeadlines(t.Context(), "ana", []deadline{{ID: 3, Title: "Caduca: ITV", Date: "2027-02-10", Alarms: []int{30}}}); err != nil {
+		t.Fatal(err)
+	}
+	fixture("month.get-papeles", p.call("ana", "month.get", obj{"month": "2027-02"}, 200))
+	itv := p.monthEntry("2027-02", "Caduca: ITV")
+	if itv.Source != "papeles" || itv.Rev != 0 {
+		t.Errorf("%+v", itv)
+	}
+	refused := func(op string, in obj) string {
+		t.Helper()
+		return regexp.MustCompile(`"request_id":"[^"]*"`).ReplaceAllString(p.call("ana", op, in, 400), `"request_id":"ejemplo"`)
+	}
+	fixture("event.update-papeles", refused("event.update", obj{"id": itv.ID, "title": "Caduca: ITV", "day": "2028-02-10"}))
+	if body := refused("event.delete", obj{"id": itv.ID, "if_rev": 1}); !strings.Contains(body, "Se cambia en Papeles.") {
+		t.Error(body)
+	}
+	if again := p.monthEntry("2027-02", "Caduca: ITV"); again != itv {
+		t.Errorf("%+v", again)
+	}
+}
+
+func (p *phone) monthEntry(month, title string) entryDTO {
+	p.Helper()
+	var out monthOut
+	p.do("month.get", obj{"month": month}, &out)
+	for _, d := range out.Days {
+		for _, e := range d.Entries {
+			if e.Title == title {
+				return e
+			}
+		}
+	}
+	p.Fatalf("%s: no está %q", month, title)
+	return entryDTO{}
 }
 
 func (p *phone) ship(owner string, d shipmentInfo) {
@@ -378,6 +423,131 @@ func TestTaskWrites(t *testing.T) {
 	p.call("ana", "event.create", obj{"title": "x", "day": "2026-11-03", "end": "10:00"}, 400)
 }
 
+// Un evento se cambia como en la web: solo lo tocado, y lo del móvil sigue.
+func TestEventWrites(t *testing.T) {
+	p := newPhone(t, "2026-11-02 08:30")
+	event := func(op string, in obj) entryDTO {
+		t.Helper()
+		var out eventOut
+		p.do(op, in, &out)
+		return out.Event
+	}
+	alarms := func(id string) int { _, _, text := p.file(id); return strings.Count(text, "BEGIN:VALARM") }
+	p.put("cita.ics", vevent("cita", "Cita", "DTSTART;TZID=America/New_York:20261103T040000", "DTEND;TZID=America/New_York:20261103T050000",
+		`LOCATION:Calle de Ejemplo 3\nMadrid`, "DESCRIPTION:"+strings.Repeat("Traer papeles. ", 100), "X-COLOR:rojo", "ATTENDEE:mailto:x@example.com")...)
+	cita := p.today().Days[1].Entries[0]
+	same := obj{"id": cita.ID, "if_rev": cita.Rev, "title": "Cita ", "day": "2026-11-03", "start": "10:00", "end": "11:00", "place": "Calle de Ejemplo 3 Madrid", "notes": cita.Notes}
+	_, etag, _ := p.file(cita.ID)
+	if got := event("event.update", same); got.Rev != cita.Rev {
+		t.Errorf("guardarlo igual lo cambia: %+v", got)
+	}
+	if _, now, _ := p.file(cita.ID); now != etag {
+		t.Error("cambia la etag sin cambiar nada")
+	}
+	same["title"], same["start"], same["end"] = "Cita con Eva", "12:00", "13:30"
+	got := event("event.update", same)
+	if got.Title != "Cita con Eva" || got.Start != "12:00" || got.End != "13:30" || got.Rev <= cita.Rev || !got.NotesCut {
+		t.Errorf("cambiado: %+v", got)
+	}
+	_, _, text := p.file(cita.ID)
+	for _, want := range []string{"X-COLOR:rojo", "ATTENDEE:", "DTSTART;TZID=America/New_York:20261103T060000", `LOCATION:Calle de Ejemplo 3\nMadrid`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("falta %q:\n%s", want, text)
+		}
+	}
+	if e, _ := p.svc.searchEntries(t.Context(), "ana", "Eva"); len(e) != 1 || len(e[0].Notes) < 1400 {
+		t.Error("se ha perdido el final de las notas")
+	}
+	// Con lo que se veía antes, no; ni para cambiarlo ni para borrarlo.
+	if body := p.call("ana", "event.update", obj{"id": cita.ID, "if_rev": cita.Rev, "title": "Mía", "day": "2026-11-03"}, 409); !strings.Contains(body, "Cita con Eva") {
+		t.Errorf("el conflicto no dice cómo está: %s", body)
+	}
+	p.call("ana", "event.delete", obj{"id": cita.ID, "if_rev": cita.Rev}, 409)
+
+	// Lo que se lee vale para escribirlo: cada forma de durar, tal cual y movida un día.
+	for _, x := range [][4]string{
+		{"2026-11-10", "", "", ""}, {"2026-11-10", "2026-11-12", "", ""}, {"2026-11-10", "", "10:00", "11:00"}, {"2026-11-10", "", "22:00", "00:00"},
+		{"2026-11-10", "2026-11-11", "22:00", "06:00"}, {"2026-11-10", "2026-11-12", "10:00", "00:00"}, {"2026-11-10", "2026-11-12", "10:00", "09:00"},
+		{"2026-10-24", "2026-10-26", "", ""}, {"2026-10-24", "2026-10-25", "22:00", "06:00"},
+	} {
+		in := obj{"title": "x", "day": x[0]}
+		for i, k := range []string{"last_day", "start", "end"} {
+			if x[i+1] != "" {
+				in[k] = x[i+1]
+			}
+		}
+		one := event("event.create", in)
+		if one.Day != x[0] || one.LastDay != x[1] || one.Start != x[2] || one.End != x[3] {
+			t.Errorf("%v: %+v", x, one)
+		}
+		in["id"] = one.ID
+		if again := event("event.update", in); again != one {
+			t.Errorf("%v: igual lo cambia: %+v", x, again)
+		}
+		in["day"] = "2026-10-20"
+		if x[1] == "" {
+			in["last_day"] = ""
+		}
+		if moved := event("event.update", in); moved.Day != "2026-10-20" || moved.LastDay != x[1] || moved.Start != x[2] || moved.End != x[3] {
+			t.Errorf("%v, movido: %+v", x, moved)
+		}
+		p.do("event.delete", obj{"id": one.ID}, &obj{})
+		p.do("event.delete", obj{"id": one.ID}, &obj{}) // ya no está, y no es un error
+	}
+
+	// El aviso de los ajustes va con la hora; uno suyo, no se toca.
+	free := event("event.create", obj{"title": "Libre", "day": "2026-11-20"})
+	if alarms(free.ID) != 0 {
+		t.Error("el de todo el día avisa")
+	}
+	timed := obj{"id": free.ID, "title": "Libre", "day": "2026-11-20", "start": "10:00", "end": "11:00"}
+	if event("event.update", timed); alarms(free.ID) != 1 {
+		t.Error("con hora, no avisa")
+	}
+	if event("event.update", obj{"id": free.ID, "title": "Libre", "day": "2026-11-20"}); alarms(free.ID) != 0 {
+		t.Error("sin hora, sigue el aviso")
+	}
+	if e := event("event.update", obj{"id": free.ID, "title": "Libre", "day": "2026-11-20", "start": "10:00"}); e.End != "" || e.LastDay != "" {
+		t.Errorf("sin fin: %+v", e)
+	}
+	if e := event("event.update", obj{"id": free.ID, "title": "Libre", "day": "2026-11-20", "notes": "Algo"}); e.Notes != "Algo" || event("event.update", obj{"id": free.ID, "title": "Libre", "day": "2026-11-20", "notes": ""}).Notes != "" {
+		t.Errorf("las notas: %+v", e)
+	}
+	for in, field := range map[string]string{
+		`"title":"x","day":"9999-12-31"`: "day", `"title":"x","day":"1969-12-31"`: "day", `"title":"x","day":"2026-11-20","last_day":"9999-12-31"`: "last_day",
+		`"title":" ","day":"2026-11-20"`: "title", `"title":"x"`: "day", `"title":"x","day":"2026-11-20","end":"10:00"`: "start",
+		`"title":"x","day":"2026-11-20","last_day":"2026-11-19"`: "last_day", `"title":"x","day":"2026-11-20","last_day":"20/11"`: "last_day",
+		`"title":"x","day":"2026-11-20","last_day":"2026-11-21","start":"10:00"`:              "end",
+		`"title":"x","day":"2026-11-20","last_day":"2026-11-20","start":"10:00","end":"9:00"`: "end",
+	} {
+		if body := p.call("ana", "event.update", json.RawMessage(`{"id":"`+free.ID+`",`+in+`}`), 400); !strings.Contains(body, `"field":"`+field+`"`) {
+			t.Errorf("%s: %s", in, body)
+		}
+	}
+
+	// A uno del móvil con un año imposible se le puede cambiar lo demás, y arreglar la fecha.
+	p.put("lejos.ics", vevent("lejos", "Lejos", "DTSTART;VALUE=DATE:22000101", "DTEND;VALUE=DATE:22000102")...)
+	found, err := p.svc.searchEntries(t.Context(), "ana", "Lejos")
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	far := event("event.update", obj{"id": found[0].APIID, "title": "Muy lejos", "day": "2200-01-01"})
+	if far.Title != "Muy lejos" || far.Day != "2200-01-01" {
+		t.Errorf("%+v", far)
+	}
+	if far = event("event.update", obj{"id": far.ID, "title": "Muy lejos", "day": "2100-12-31"}); far.Day != "2100-12-31" || far.LastDay != "" {
+		t.Errorf("%+v", far)
+	}
+
+	// Varios días sueltos de la serie de otro van en un solo objeto: a la web.
+	p.put("suelta.ics", append(vevent("suelta", "Reunión", "RECURRENCE-ID:20261112T090000Z", "DTSTART:20261112T090000Z", "DTEND:20261112T100000Z"),
+		vevent("suelta", "Reunión", "RECURRENCE-ID:20261113T090000Z", "DTSTART:20261113T090000Z", "DTEND:20261113T100000Z")...)...)
+	loose := p.today().Days[10].Entries[0]
+	if body := p.call("ana", "event.delete", obj{"id": loose.ID}, 400); !strings.Contains(body, "se repite") {
+		t.Errorf("%+v: %s", loose, body)
+	}
+}
+
 // La misma petición dos veces es una sola cosa.
 func TestRepeatOnce(t *testing.T) {
 	p := newPhone(t, "2026-11-02 08:30")
@@ -429,6 +599,11 @@ func TestOnlyYours(t *testing.T) {
 			t.Errorf("%s %s: %s %s", x.who, x.id, done, gone)
 		}
 	}
+	// Ni una tarea es un evento.
+	for _, x := range []struct{ who, id string }{{"luis", event}, {"ana", invented}, {"ana", mine.ID}} {
+		p.call(x.who, "event.update", obj{"id": x.id, "title": "Robado", "day": "2026-12-01"}, 404)
+		p.call(x.who, "event.delete", obj{"id": x.id}, 200)
+	}
 	if after := p.call("ana", "today.get", obj{}, 200); after != before {
 		t.Errorf("ha cambiado lo de Ana:\n%s\n%s", before, after)
 	}
@@ -447,7 +622,7 @@ func TestSeries(t *testing.T) {
 	for _, d := range month.Days {
 		for _, e := range d.Entries {
 			got = append(got, d.Day[8:]+" "+e.Title+" "+e.Start)
-			if e.Repeats != "cada semana" || d.Day != e.Day {
+			if e.Repeats != "cada semana" || d.Day != e.Day || e.Rev != 0 {
 				t.Errorf("%+v", e)
 			}
 		}
@@ -468,6 +643,12 @@ func TestSeries(t *testing.T) {
 	}
 	if _, now, _ := p.file(id); now != etag {
 		t.Error("ha cambiado la serie")
+	}
+	for op, in := range map[string]obj{"event.delete": {}, "event.update": {"title": "x", "day": "2026-11-20"}} {
+		in["id"] = month.Days[1].Entries[0].ID
+		if body := p.call("ana", op, in, 400); !strings.Contains(body, "se repite") {
+			t.Errorf("%s: %s", op, body)
+		}
 	}
 }
 

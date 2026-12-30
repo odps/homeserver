@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 )
 
@@ -36,18 +35,18 @@ func validAlertKind(k string, portfolio bool) bool {
 // checkAlert valida una alerta nueva.
 func checkAlert(a *alert) error {
 	if a.Kind == alertDrop && a.AssetID == 0 {
-		return app.Bad("la caída desde el máximo solo vale para un activo")
+		return badField("tipo", "la caída desde el máximo solo vale para un activo")
 	}
 	if !validAlertKind(a.Kind, a.AssetID == 0) {
-		return app.Bad("tipo de alerta no válido")
+		return badField("tipo", "tipo de alerta no válido")
 	}
 	if a.Threshold <= 0 || math.IsInf(a.Threshold, 0) {
-		return app.Bad("pon un umbral mayor que cero")
+		return badField("umbral", "pon un umbral mayor que cero")
 	}
 	switch a.Kind {
 	case alertDay, alertDrop:
 		if a.Threshold >= 100 && a.Kind == alertDrop || a.Threshold > 1000 {
-			return app.Bad("ese porcentaje no tiene sentido")
+			return badField("umbral", "ese porcentaje no tiene sentido")
 		}
 	}
 	if a.Kind == alertDrop {
@@ -55,13 +54,16 @@ func checkAlert(a *alert) error {
 			a.Days = 30
 		}
 		if a.Days < 2 || a.Days > maxDropDay {
-			return app.Bad("los días van de 2 a 3650")
+			return badField("dias", "los días van de 2 a 3650")
 		}
 	} else {
 		a.Days = 0
 	}
 	return nil
 }
+
+// threshold es el precio que se puso, con todas sus cifras: price haría «1.235 €» de «1.234,56 €».
+func threshold(v float64, cur string) string { return fmtes.Trim(v, 8) + " " + curSymbol(cur) }
 
 // alertDesc describe una alerta: «BTC por encima de 70.000 €».
 func alertDesc(a alert, symbol, cur string) string {
@@ -76,9 +78,9 @@ func alertDesc(a alert, symbol, cur string) string {
 	}
 	switch a.Kind {
 	case alertAbove:
-		return who + " por encima de " + price(a.Threshold, cur) + rep
+		return who + " por encima de " + threshold(a.Threshold, cur) + rep
 	case alertBelow:
-		return who + " por debajo de " + price(a.Threshold, cur) + rep
+		return who + " por debajo de " + threshold(a.Threshold, cur) + rep
 	case alertDay:
 		return who + ": se mueve un " + fmtes.Trim(a.Threshold, 2) + " % o más en el día" + rep
 	case alertDrop:

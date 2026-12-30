@@ -1,33 +1,31 @@
 {{define "recuerdos.html"}}{{template "head" .}}
 <section class="hero">
-  <p class="eyebrow">Asistente</p>
   <h1>Lo que recuerdo de ti</h1>
-  <p class="lead">Lo tengo en cuenta en cada conversación, por la web y por Telegram. También puedes decírmelo: «recuerda que prefiero entrenar por la tarde».</p>
-  {{if .Hay}}<p class="hero-meta tnum"><span>{{.Hay}} de {{.Maxim}}</span></p>{{end}}
+  <p class="lead">Lo tengo en cuenta siempre que hablamos. También puedes decírmelo: «recuerda que prefiero entrenar por la tarde».</p>
 </section>
 
+<div class="reparto">
+<div>
+{{if .Grupos}}<ul class="rows">
+  {{range .Grupos}}{{$de := .Nombre}}{{range .Filas}}<li class="row"><a class="row-link" href="{{$.Base}}/recuerdos/{{.ID}}">
+    <span class="row-main">{{.Texto}}</span>
+    <span class="row-meta">{{$de}} · desde el {{.Desde}}{{if .Delicado}} · solo si viene a cuento{{end}}</span>
+  </a></li>
+  {{end}}{{end}}</ul>
+<p class="quiet">{{.Hay}} de {{.Maxim}}. Toca uno para cambiarlo u olvidarlo.</p>
+{{else}}{{template "empty" "Todavía no recuerdo nada."}}{{end}}
+</div>
+<div class="lado">
 <details class="panel fold" id="nuevo"{{if or .Form.Texto (not .Hay)}} open{{end}}>
   <summary>Añadir un recuerdo</summary>
   <form method="post" action="{{.Base}}/recuerdos/nuevo">
     {{template "camposrecuerdo" .Form}}
-    <div class="actions"><button class="btn primary">Guardar</button></div>
+    <div class="actions"><button class="btn acento">Guardar</button></div>
   </form>
 </details>
-{{range .Grupos}}
-<section class="group">
-  <h2 class="label">{{.Nombre}}</h2>
-  <ul class="rows">
-    {{range .Filas}}<li class="row"><a class="row-link" href="{{$.Base}}/recuerdos/{{.ID}}">
-      <span class="row-main">{{.Texto}}</span>
-      <span class="row-meta">Desde el {{.Desde}}{{if .Delicado}} · Solo si viene a cuento{{end}} · Cambiar u olvidar</span>
-    </a></li>
-    {{end}}
-  </ul>
-</section>
-{{else}}{{template "empty" "Todavía no recuerdo nada."}}{{end}}
-
 <p class="quiet">Está cifrado en tu servidor. Al modelo de IA le llega solo lo que viene al caso, y los teléfonos, correos y números de documentos que reconozco, nunca. Si olvidas algo, lo que se habló de ello puede seguir en la conversación hasta 30 días; con /nuevo dejo de tenerlo en cuenta.</p>
 {{if .Hay}}{{template "confirm" (confirm . "/recuerdos" "¿Prefieres empezar de cero?" "¿Olvidar todo?" "Se borran todos los recuerdos. No se puede deshacer." "Sí, olvidar todo")}}{{end}}
+</div></div>
 {{template "foot" .}}{{end}}
 
 {{define "recuerdo.html"}}{{template "head" .}}
@@ -40,7 +38,7 @@
 <form class="panel" method="post" action="{{.Base}}/recuerdos/{{.ID}}">
   {{template "camposrecuerdo" .Form}}
   <div class="actions">
-    <button class="btn primary big">Guardar</button>
+    <button class="btn acento">Guardar</button>
     <a class="btn ghost" href="{{.Base}}/recuerdos">Cancelar</a>
   </div>
 </form>

@@ -3,6 +3,13 @@
 .con-chat .foot { display: none; }
 body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, que da el pie */
 .con-chat main { display: flex; flex-direction: column; min-height: calc(100vh - 4rem); min-height: calc(100dvh - 4rem - var(--tabbar)); }
+.charla, .conversacion { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.recuerda { display: none; }
+@media (min-width: 64rem) {
+  /* Lo que recuerda, al lado. En un móvil es la otra pestaña. */
+  .charla { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 0 3rem; align-items: stretch; }
+  .recuerda { display: block; position: sticky; top: 4rem; align-self: start; max-height: calc(100vh - 5rem); overflow-y: auto; padding: 1.4rem .3rem 1rem; }
+}
 .hilo { flex: 1; display: flex; flex-direction: column; gap: .7rem; padding: 1rem 0 1.2rem; }
 .mas { margin: 1rem 0 0; text-align: center; }
 .raya { display: flex; align-items: center; gap: .8rem; margin: .8rem 0 .2rem; color: var(--muted); font-size: var(--t-small); }
@@ -12,6 +19,11 @@ body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, q
 .msj { display: flex; flex-direction: column; align-items: flex-start; max-width: min(100%, 38rem); }
 .msj.persona { align-self: flex-end; align-items: flex-end; max-width: min(88%, 34rem); }
 .burbuja { max-width: 100%; padding: .65rem .95rem; border: 1px solid var(--rule-soft); border-radius: var(--r-l) var(--r-l) var(--r-l) 5px; background: var(--card); overflow-wrap: anywhere; }
+/* Lo de Talia se lee como una carta: sin globo, en serif y con su cara al margen. Lo tuyo sí lo lleva. */
+.talia { position: relative; padding-left: 2.2rem; }
+.talia::before { content: ""; position: absolute; left: 0; top: .1rem; width: 1.5rem; height: 1.5rem; background: url(icon.svg) center / contain no-repeat; }
+.talia .burbuja { padding: 0; border: 0; border-radius: 0; background: none; font: 400 1.06rem/1.55 var(--serif); }
+.talia .pie { margin-left: 0; }
 .persona .burbuja { border-color: transparent; border-radius: var(--r-l) var(--r-l) 5px; background: var(--accent-soft); }
 :is(.burbuja, .aviso) :is(p, ul) { margin: 0; white-space: pre-line; }
 :is(.burbuja, .aviso) :is(p, ul) + :is(p, ul) { margin-top: .55rem; }
@@ -33,22 +45,27 @@ body.con-chat { padding-bottom: var(--tabbar); } /* el sitio de las pestañas, q
 .pregunta.borra { border-color: color-mix(in srgb, var(--danger) 45%, var(--rule)); }
 .pregunta p { margin: 0; }
 .pregunta .que { font-weight: 700; }
+.pregunta .texto { white-space: pre-line; } /* se lee entera antes de decir que sí, por larga que sea */
 .pregunta .porque { margin-top: .35rem; color: var(--muted); font-size: var(--t-small); }
 .pregunta .fin { color: var(--ink-2); }
 .fallido { background: var(--danger-soft); }
 .fallido p, .pensando p { margin: 0; }
-.pensando { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; color: var(--ink-2); }
+.fallido p + p { margin-top: .35rem; }
+.pensando { padding-left: 2.2rem; background: none; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; color: var(--ink-2); }
 .pensando form { margin: 0; }
 .botones { display: flex; flex-wrap: wrap; gap: .45rem; margin: .55rem 0 0; }
 .botones form { margin: 0; }
-.ejemplos { margin: .8rem 0 0; padding-left: 1.15rem; }
+.pregunta .botones { gap: .75rem; } /* que no se borre por tocar al lado */
+.ejemplos { display: grid; justify-items: start; gap: .6rem; margin: 1rem 0 0; }
+.ejemplos .btn { justify-content: flex-start; text-align: left; font-weight: 500; }
 
 .pide-abajo { position: sticky; bottom: var(--tabbar); margin-inline: calc(-1 * var(--gutter)); padding: .5rem var(--gutter) max(.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule-soft); background: var(--paper); }
 .fin-hilo { scroll-margin-bottom: 12rem; } /* sin JavaScript se vuelve aquí, y la barra tapa eso */
 html:has(> .con-chat) { scroll-behavior: auto; } /* si no, recorre la conversación entera en cada recarga */
 .escribe { display: flex; align-items: flex-end; gap: .5rem; margin: 0; }
 .escribe textarea { flex: 1; min-height: var(--tap); max-height: 40vh; resize: none; border-radius: 1.35rem; padding: .7rem 1rem; background: var(--card); }
-.redondo { flex: none; width: var(--tap); padding: 0; border-radius: 50%; }
+.btn.redondo { flex: none; width: var(--tap); min-height: var(--tap); padding: 0; border-radius: 50%; }
+.btn.small.acento { min-height: var(--tap); padding: .4rem .8rem; font-size: var(--t-small); }
 .redondo svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .enviar.voz .flecha, .enviar:not(.voz) .micro { display: none; }
 .adjuntar { position: relative; flex: none; }
@@ -66,6 +83,14 @@ html:has(> .con-chat) { scroll-behavior: auto; } /* si no, recorre la conversaci
 @media (scripting: none) { [data-en-marcha] :is(.escribe, .suelto) { display: none; } }
 .estado { margin: 0; color: var(--ink-2); font-size: var(--t-small); }
 .estado:not(:empty) { margin-bottom: .4rem; }
-.pide-abajo .help { margin: .35rem .3rem 0; font-size: .75rem; }
 @media (max-width: 47.99rem) { .pide-abajo { padding-bottom: .5rem; } }
-@media print { .pide-abajo, .mas, .botones { display: none; } }
+@media (min-width: 64rem) { .pide-abajo { margin-inline: 0; padding-inline: 0; } }
+/* La letra al doble en un móvil: la caja a todo lo ancho y los botones debajo */
+@media (max-width: 22em) {
+  .escribe { flex-wrap: wrap; }
+  .escribe textarea { flex: 1 1 100%; order: -1; }
+  .enviar { margin-left: auto; }
+  .talia, .pensando { padding-left: 0; }
+  .talia { padding-top: 1.9rem; }
+}
+@media print { .pide-abajo, .mas, .botones, .recuerda { display: none; } }

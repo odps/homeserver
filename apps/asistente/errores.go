@@ -14,6 +14,15 @@ type said string
 
 func (e said) Error() string { return string(e) }
 
+// quePaso es lo que dice la web de un turno que no ha acabado, sin repetir que no ha podido si el
+// mensaje ya lo dice. En directo lo hace pintaError (chat.js).
+func quePaso(codigo, mensaje string) string {
+	if codigo == codCancelado || strings.Contains(strings.ToLower(mensaje), "no he podido") {
+		return mensaje
+	}
+	return "No he podido terminar. " + mensaje
+}
+
 // chatErr es lo que se le cuenta a la persona de un error.
 func chatErr(err error) string {
 	var own said
@@ -26,7 +35,7 @@ func chatErr(err error) string {
 	case errors.As(err, &pe):
 		switch {
 		case strings.HasPrefix(pe.status, "401"), strings.HasPrefix(pe.status, "403"):
-			return "el proveedor del modelo no acepta la clave; revísala en Administración, Asistente"
+			return "el proveedor del modelo no acepta la clave; revísala en Administración, Talia"
 		case strings.HasPrefix(pe.status, "5"):
 			return "el proveedor del modelo está fallando; prueba en un rato"
 		}

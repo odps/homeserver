@@ -50,6 +50,13 @@ func TestSettingsSync(t *testing.T) {
 	if resp := h.do(t, "PUT", "/api/settings", map[string]any{"reader": bad}); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("ajustes no válidos: %d", resp.StatusCode)
 	}
+	// «Como la app» se guarda como un tema claro con su marca, que quien no la tiene ignora.
+	app := defaultReader
+	app.ThemeApp = true
+	d = decode[settingsDoc](t, h.do(t, "PUT", "/api/settings", map[string]any{"reader": app, "updated_at": now.Add(time.Second)}))
+	if d.Reader != app {
+		t.Fatalf("tema de la app: %+v", d)
+	}
 	// Son de cada persona.
 	h.as("luis", "usuario")
 	if d := decode[settingsDoc](t, h.do(t, "GET", "/api/settings", nil)); d.Reader != defaultReader {

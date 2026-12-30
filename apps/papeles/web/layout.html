@@ -1,1 +1,8 @@
-{{define "bar-extra"}}<a class="btn primary small add" href="{{.Base}}/doc/nuevo"><span aria-hidden="true">+</span> Añadir</a>{{end}}
+{{define "bar-extra"}}{{if eq .Class "ficha"}}<a class="btn small linea mas" href="{{.Base}}/doc/nuevo" aria-label="Añadir un papel">+<span class="con-letra"> Añadir</span></a>{{end}}{{end}}
+
+{{define "cuenta-extra"}}<form method="post" action="{{.Shell.Base}}/agenda"><button>Poner al día los avisos</button></form>{{end}}
+
+{{- /* La hoja de calendario con los días: recibe un docRow. */ -}}
+{{define "hoja"}}<span class="hoja {{.State}}"><span class="hoja-cab">{{.Lead}}</span> <b class="hoja-n">{{.Big}}</b>{{with .Unit}} <span class="hoja-u">{{.}}</span>{{end}}</span>{{end}}
+
+{{define "cuando"}}{{if eq .State "caducado"}}Caducó{{else}}Caduca{{end}} el {{.ExpiresTx}}{{end}}

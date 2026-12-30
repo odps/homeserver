@@ -1,40 +1,65 @@
 /* Lo propio del inicio, de entrar y de Mi cuenta. Lo demás es de platform/ui. */
 
-/* El inicio: cada app, su icono y su nombre, sin cajas. Tres por fila en un móvil, y dos
-   con la letra al doble: la columna nunca pasa de la mitad del ancho. */
-.hola { padding: clamp(1.4rem, 5vw, 2.6rem) 0 .4rem; }
-.hola h1 { margin: 0; font: 600 clamp(1.9rem, 6.6vw, 2.8rem)/1.06 var(--serif); letter-spacing: -.028em; text-wrap: balance; overflow-wrap: anywhere; }
-/* La entrada a los avisos, a la derecha del saludo: así no baja las apps. */
-.hola:has(.hola-avisos) { display: flex; align-items: center; justify-content: space-between; gap: .4rem 1rem; }
-.hola:has(.hola-avisos) h1 { min-width: 0; }
-.hola-avisos { flex: none; display: inline-flex; align-items: center; gap: .4rem; min-height: var(--tap); margin: -.5rem -.3rem -.5rem 0; padding: 0 .3rem; font-size: var(--t-body); font-weight: 600; color: var(--ink-2); text-decoration: none; }
+/* El inicio: el saludo, lo de hoy, la caja de Talia y las apps. En un móvil, uno detrás de
+   otro; en un escritorio, lo que se lee a la izquierda y las apps en su columna. */
+.hola { display: flex; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: 1.1rem 0 .5rem; }
+.hola h1 { min-width: 0; margin: 0; font: 600 var(--t-title)/1.08 var(--serif); letter-spacing: -.028em; text-wrap: balance; hyphens: auto; overflow-wrap: break-word; }
+.hola-avisos { flex: none; display: inline-flex; align-items: center; gap: .4rem; min-height: var(--tap); margin-right: -.3rem; padding: 0 .3rem; font-size: var(--t-body); font-weight: 600; color: var(--ink-2); text-decoration: none; }
 .hola-avisos:hover { color: var(--ink); }
-.hola-avisos svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hola-avisos svg, .talia svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .cuantos { min-width: 1.45rem; padding: 0 .4rem; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: .8rem; font-weight: 700; line-height: 1.45rem; text-align: center; font-variant-numeric: tabular-nums; }
-@media (max-width: 15em) { .hola:has(.hola-avisos) { flex-wrap: wrap; } } /* la letra al doble en un móvil */
-.apps { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(5.5rem, 50% - .3rem), 1fr)); gap: .25rem .6rem; margin: 1.1rem 0 0; margin-inline: -.35rem; padding: 0; }
-.app { display: grid; justify-items: center; align-content: start; gap: .1rem; height: 100%; padding: .7rem .25rem; border-radius: var(--r); text-align: center; text-decoration: none; transition: background .15s; }
+
+.hoy { container-type: inline-size; list-style: none; margin: .5rem 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.hoy li { border-bottom: 1px solid var(--rule); }
+.hoy a { display: grid; grid-template-columns: minmax(3.5rem, auto) minmax(0, 1fr) auto; align-items: baseline; align-content: center; gap: 0 .7rem; min-height: 3.5rem; padding: .7rem 0; text-decoration: none; }
+.hoy-cuando { color: var(--ink-2); font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hoy .vencido { color: var(--danger); }
+.hoy-texto { font: 600 1.15rem/1.25 var(--serif); letter-spacing: -.01em; overflow-wrap: break-word; }
+.hoy-texto:first-child { grid-column: 1 / 3; }
+.hoy-app { color: var(--muted); font-size: var(--t-small); }
+@media (hover: hover) { .hoy a:hover .hoy-texto { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; } }
+.talia { margin: 1rem 0 0; }
+.talia input { background: var(--card); }
+.talia .btn { width: var(--tap); padding: 0; }
+
+/* Cada app, su icono y su nombre, sin cajas. */
+.apps { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(4.7rem, 50% - .2rem), 1fr)); gap: .1rem .3rem; margin: 1rem -.35rem 0; padding: 0; }
+.app { display: grid; justify-items: center; align-content: start; gap: .1rem; height: 100%; padding: .55rem .1rem; border-radius: var(--r); text-align: center; text-decoration: none; transition: background .15s; }
 .app:active { background: var(--rule-soft); }
 .app:focus-visible { outline-offset: -2px; border-radius: var(--r); }
-.app-icono { position: relative; display: grid; place-items: center; width: 4rem; height: 4rem; margin-bottom: .45rem; border-radius: 22%; background: var(--accent-soft); color: var(--accent); overflow: hidden; }
-.app-icono b { font: 600 1.7rem/1 var(--serif); }
+.app-icono { position: relative; display: grid; place-items: center; width: 3.5rem; height: 3.5rem; margin-bottom: .35rem; border-radius: 22%; background: var(--accent-soft); color: var(--accent); overflow: hidden; }
+.app-icono b { font: 600 1.6rem/1 var(--serif); }
+.app-icono svg { width: 60%; height: 60%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .app-icono img { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Solo se pinta si el icono no llega: tapa el dibujo de imagen rota con la letra. */
-.app-icono img::after { content: attr(data-letra); position: absolute; inset: 0; display: grid; place-items: center; background: var(--accent-soft); font: 600 1.7rem/1 var(--serif); }
-.app-nombre { max-width: 100%; font-size: .9rem; font-weight: 600; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
-.app-nota { color: var(--muted); font-size: .78rem; line-height: 1.3; }
+.app-icono img::after { content: attr(data-letra); position: absolute; inset: 0; display: grid; place-items: center; background: var(--accent-soft); font: 600 1.6rem/1 var(--serif); }
+.app-nombre { max-width: 100%; font-size: .84rem; font-weight: 600; line-height: 1.25; text-wrap: balance; overflow-wrap: break-word; }
+.app-nota { color: var(--muted); font-size: .75rem; line-height: 1.3; }
 @media (hover: hover) { .app:hover { background: var(--rule-soft); } }
 @media (min-width: 40rem) {
-  .apps { grid-template-columns: repeat(auto-fill, minmax(min(7.4rem, 50% - .3rem), 1fr)); gap: .9rem .6rem; margin-top: 1.6rem; }
-  .app { padding-block: 1rem; }
-  .app-icono { width: 4.6rem; height: 4.6rem; }
+  .apps { grid-template-columns: repeat(auto-fill, minmax(min(8.2rem, 50% - .3rem), 1fr)); gap: .5rem .6rem; }
+  .app-icono { width: 4rem; height: 4rem; }
+  .app-nombre { font-size: .9rem; }
+}
+/* El saludo llega hasta donde lo de debajo. */
+.hola:has(~ .inicio) { max-width: none; }
+@media (min-width: 64rem) {
+  :is(.hola, .note, .protege):has(~ .inicio) { max-width: calc(100% - 25rem); }
+  .inicio .apps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .2rem; margin-top: 0; }
+  .inicio .app-icono { width: 3rem; height: 3rem; }
+  .inicio .app-nombre { font-size: .84rem; }
+}
+@media (max-width: 22em) { /* la letra al doble en un móvil */
+  .hola { flex-wrap: wrap; }
+}
+@container (max-width: 18.5rem) { /* lo mismo, medido en rem: vale también si solo crece la letra */
+  .hoy a { grid-template-columns: minmax(0, 1fr) auto; }
+  .hoy .hoy-texto { grid-area: 2 / 1 / auto / -1; }
 }
 .protege { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .9rem 1.4rem; padding-block: 1.1rem; }
 .protege > div { flex: 1 1 15rem; }
 .protege h2 { margin: 0; font: 600 1.15rem/1.2 var(--serif); }
 .protege p { margin: .3rem 0 0; color: var(--ink-2); font-size: var(--t-body); }
-.sigue { margin-top: 2.2rem; }
-.descargar { margin: 1.6rem 0 0; }
 
 /* Filas que llevan a otra página. */
 .ir { color: var(--accent); font-size: var(--t-small); font-weight: 600; text-align: right; }
@@ -46,7 +71,6 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .puerta-app { display: flex; align-items: center; gap: .8rem; margin-bottom: 1.6rem; }
 .puerta-app img { flex: none; width: 3.25rem; height: 3.25rem; border-radius: 22%; }
 .puerta-app p { margin: 0; min-width: 0; font: 600 1.25rem/1.15 var(--serif); letter-spacing: -.012em; overflow-wrap: anywhere; }
-.toast + .puerta { margin-top: 1.8rem; }
 .puerta h1 { margin: 0; font: 600 clamp(min(2.1rem, 11vw), 8vw, 2.6rem)/1.05 var(--serif); letter-spacing: -.03em; text-wrap: balance; overflow-wrap: break-word; }
 .puerta form { margin-top: 1.4rem; }
 .puerta .btn { width: 100%; margin-top: 1.5rem; }
@@ -80,6 +104,7 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 
 /* Mi cuenta */
 .estrecho { max-width: 30rem; }
+.alcance { display: grid; gap: .4rem; max-width: 36rem; margin: .6rem 0 0; padding-left: 1.1rem; color: var(--ink-2); }
 .usuario { font-family: var(--mono); font-size: .95em; color: var(--ink-2); }
 .nombre { margin-top: .6rem; }
 .panel > [hidden] + .field { margin-top: 0; }
@@ -90,7 +115,7 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .salir { margin-top: 2.2rem; }
 .salir .help { max-width: 30rem; margin: .7rem 0 0; }
 .pasos { list-style: none; counter-reset: paso; margin: 0; padding: 0; }
-.note + .pasos { margin-top: 1.6rem; }
+.lleva { margin: 0 0 1.8rem; }
 .pasos > li { counter-increment: paso; padding: 1.4rem 0 1.6rem; border-top: 1px solid var(--rule); }
 .pasos h2 { margin: 0 0 1rem; font: 600 1.25rem/1.2 var(--serif); letter-spacing: -.012em; }
 .pasos h2::before { content: counter(paso) ". "; color: var(--accent); }
@@ -118,6 +143,7 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 }
 
 /* Avisos */
+#push { margin-top: 2.2rem; }
 #push > summary { flex-wrap: wrap; overflow-wrap: break-word; }
 #push .rows { margin-top: 1rem; }
 #push .btn.primary { margin-top: .9rem; }
@@ -149,18 +175,28 @@ body:has(.puerta) main { max-width: 25rem; padding-block: max(clamp(1.6rem, 11vh
 .aviso-alto:has(.mas[open]) { padding-bottom: 3.4rem; }
 .mas-ops { scroll-margin-block: 1rem; position: absolute; left: 4.05rem; bottom: .65rem; display: flex; gap: .5rem; }
 .mas-ops form { margin: 0; }
+/* Lo que se puede hacer sin salir de aquí: «Hecho» y, detrás de «Posponer», hasta cuándo. */
+.avisos .row-title { hyphens: auto; }
+.aviso-hace { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; padding: 0 1rem .8rem 4.05rem; }
+.aviso-hace form { margin: 0; }
+.aviso-hace summary { list-style: none; }
+.aviso-hace summary::-webkit-details-marker { display: none; }
+.aviso-hace details { flex: 1 1 9rem; min-width: 0; }
+.aviso-hace summary { width: max-content; max-width: 100%; }
+.aviso-hace details[open] > summary { margin-bottom: .5rem; background: var(--rule-soft); border-color: transparent; }
+.aviso-hace details form { display: flex; flex-wrap: wrap; gap: .5rem; }
 /* Uno largo: el principio y, al pedirlo, el texto entero en su lugar. */
 .entero { padding: 0 1rem .3rem 4.05rem; }
 .entero > summary { display: flex; align-items: center; width: fit-content; min-height: var(--tap); color: var(--accent); font-weight: 650; font-size: var(--t-body); cursor: pointer; list-style: none; }
 .entero > summary::-webkit-details-marker { display: none; }
-.entero:not([open]) .menos, .entero[open] .ver { display: none; }
+.entero:not([open]) .menos, .entero[open] .ver-mas { display: none; }
 .entero .aviso-cuerpo { margin: 0 0 .8rem; }
 .avisos .row:has(.entero[open]) .aviso-alto .aviso-cuerpo { display: none; }
 @media (max-width: 15em) { /* la letra al doble en un móvil: el sitio, para el texto */
   .avisos .app-icono { display: none; }
   .aviso-alto:has(.mas[open]) { padding-bottom: 6.6rem; }
   .row:not(.nuevo) > .aviso-alto:has(.mas[open]) { padding-bottom: 3.4rem; }
-  .entero { padding-left: .8rem; }
+  .entero, .aviso-hace { padding-left: .8rem; }
   .mas-ops { left: .8rem; flex-wrap: wrap; }
 }
 .bandeja-pie { margin: 1.6rem 0 .4rem; }

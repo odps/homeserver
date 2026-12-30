@@ -1,9 +1,11 @@
 {{define "categorias.html"}}{{template "head" .}}
-<section class="hero">
-  <p class="eyebrow">Gastos</p>
+<header class="hero">
   <h1>Categorías</h1>
-  <p class="lead">Cada categoría puede tener un presupuesto al mes: si te pasas, te avisa una vez por Telegram. Lo que apuntes sin categoría lo clasifican las reglas.</p>
-</section>
+  <p class="lead">Si te pasas del presupuesto de una, te avisa una vez.</p>
+</header>
+
+<div class="reparto">
+<div>
 
 <section class="group" id="presupuestos">
   <h2 class="label">Presupuesto al mes</h2>
@@ -15,7 +17,7 @@
           <span class="row-main row-title">{{.Name}}</span>
           <span class="row-meta tnum">{{if .Spent}}{{euros .Spent}} este mes{{end}}{{if and .Spent .Rules}} · {{end}}{{with len .Rules}}{{plural . "regla" "reglas"}}{{end}}</span>
         </a>
-        <label class="euros"><span class="vh">Presupuesto de {{.Name}}</span><input name="p{{.ID}}" value="{{input .Budget}}" inputmode="decimal" autocomplete="off" placeholder="sin límite"><span aria-hidden="true">€</span></label>
+        <label class="euros"><span class="vh">Presupuesto de {{.Name}}</span><input name="p{{.ID}}" value="{{.Typed}}" inputmode="decimal" autocomplete="off" placeholder="sin límite" {{$.Invalid (printf "p%d" .ID)}}><span aria-hidden="true">€</span>{{$.FieldError (printf "p%d" .ID)}}</label>
       </li>
       {{end}}
     </ul>
@@ -23,27 +25,30 @@
   </form>
 </section>
 
-<details class="panel fold" id="nueva"{{if .Form.Name}} open{{end}}>
+</div>
+
+<div class="lado largo">
+<details class="panel fold" id="nueva"{{if or .Form.Name .Form.Budget}} open{{end}}>
   <summary>Nueva categoría</summary>
   <form method="post" action="{{.Base}}/categorias/nueva">
     <div class="form-grid">
-      <label class="field">Nombre<input name="nombre" value="{{.Form.Name}}" maxlength="40" autocomplete="off" required></label>
-      <label class="field">Presupuesto al mes <span class="help">opcional</span><input name="presupuesto" value="{{.Form.Budget}}" inputmode="decimal" autocomplete="off"></label>
+      <label class="field">Nombre<input name="nombre" value="{{.Form.Name}}" maxlength="40" autocomplete="off" required {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
+      <label class="field">Presupuesto al mes <span class="help">opcional</span><input name="presupuesto" value="{{.Form.Budget}}" inputmode="decimal" autocomplete="off" {{.Invalid "presupuesto"}}>{{.FieldError "presupuesto"}}</label>
     </div>
-    <div class="actions"><button class="btn primary">Crear</button></div>
+    <div class="actions"><button class="btn">Crear</button></div>
   </form>
 </details>
 
 <section class="group" id="reglas">
   <h2 class="label">Reglas</h2>
-  <p class="quiet">Si el concepto contiene el texto (sin mayúsculas ni tildes, también como comienzo de palabra: «farmacia» encaja en «Farmacias del centro»), va a esa categoría. Si encajan varias, gana la más larga. Toca una para borrarla.</p>
+  <p class="quiet">Clasifican lo que apuntes sin categoría. Si el concepto contiene el texto (sin mayúsculas ni tildes, también como comienzo de palabra: «farmacia» encaja en «Farmacias del centro»), va a esa categoría. Si encajan varias, gana la más larga. Toca una para borrarla.</p>
   <form class="panel" method="post" action="{{.Base}}/reglas/nueva">
     <div class="form-grid">
-      <label class="field">Si el concepto contiene<input name="texto" value="{{.Rule.Text}}" maxlength="60" autocomplete="off" placeholder="mercadona" required></label>
+      <label class="field">Si el concepto contiene<input name="texto" value="{{.Rule.Text}}" maxlength="60" autocomplete="off" placeholder="mercadona" required {{.Invalid "texto"}}>{{.FieldError "texto"}}</label>
       <label class="field">Va a<select name="categoria">{{template "options" .Rule.Cats}}</select></label>
     </div>
     <label class="check-line"><input type="checkbox" name="aplicar" value="1"{{if .Rule.Apply}} checked{{end}}> Aplicarla también a lo ya apuntado en Otros o sin categoría</label>
-    <div class="actions"><button class="btn primary">Añadir regla</button></div>
+    <div class="actions"><button class="btn">Añadir regla</button></div>
   </form>
   {{range .Cats}}{{if .Rules}}
   <details class="fold rule">
@@ -52,4 +57,6 @@
   </details>
   {{end}}{{end}}
 </section>
+</div>
+</div>
 {{template "foot" .}}{{end}}

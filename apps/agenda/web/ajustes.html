@@ -1,23 +1,19 @@
 {{define "ajustes.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Ajustes</p>
-  <h1 class="date">Tu agenda</h1>
-  <div class="hero-meta"><span>Avisos, correo y conexión con el móvil</span></div>
-</section>
+<section class="hero"><h1>Ajustes</h1></section>
 
-<nav class="toc" aria-label="Partes de los ajustes">
-  <a href="#resumen">Resumen y avisos</a><a href="#correo">Correo</a><a href="#clasificacion">Clasificación</a><a href="#movil">En el móvil</a><a href="#asistente">Con el asistente</a>
+<nav class="chips" aria-label="Partes de los ajustes">
+  <a class="chip" href="#resumen">Avisos</a><a class="chip" href="#correo">Correo</a><a class="chip" href="#clasificacion">Clasificación</a><a class="chip" href="#movil">En el móvil</a><a class="chip" href="#asistente">Con Talia</a>
 </nav>
 
 <form id="resumen" class="panel" method="post" action="{{.Base}}/ajustes">
-  <header class="panel-head"><h2>Resumen y avisos</h2>
+  <header class="panel-head"><h2 class="titulo">Resumen y avisos</h2>
     <p>Te llegan a <a href="/avisos/">Avisos</a>, a los navegadores donde los actives y, si no lo has apagado, también por Telegram. Para recibirlos, los de Agenda tienen que estar encendidos en Administración.</p></header>
   <label class="switch"><input type="checkbox" name="resumen" value="1"{{if .Prefs.SummaryOn}} checked{{end}}><span class="switch-name">«Buenos días», el resumen de la mañana</span><span class="meta">Eventos y tareas del día, el correo y lo que elijas aquí debajo</span></label>
   <label class="switch"><input type="checkbox" name="resumen_ia" value="1"{{if .Prefs.SummaryAI}} checked{{end}}><span class="switch-name">Con lo importante del correo resumido por la IA</span><span class="meta">Si no, solo remitentes y asuntos</span></label>
   <label class="switch"><input type="checkbox" name="resumen_cartera" value="1"{{if not .Prefs.NoWallet}} checked{{end}}><span class="switch-name">Con los precios de tu cartera</span><span class="meta">El precio de lo que sigues y cuánto ha cambiado hoy, si usas la app Cartera</span></label>
   {{range .Extras}}<label class="switch"><input type="checkbox" name="resumen_app_{{.Name}}" value="1"{{if .On}} checked{{end}}><span class="switch-name">{{.Label}}</span><span class="meta">{{.Meta}}</span></label>
   {{end}}  <label class="switch"><input type="checkbox" name="avisos" value="1"{{if .Prefs.RemindersOn}} checked{{end}}><span class="switch-name">Avisos de eventos y tareas</span><span class="meta">Con la antelación de cada uno</span></label>
-  <div class="pair">
+  <div class="form-grid">
     <label class="field">Hora del resumen
       <input type="time" name="resumen_hora" value="{{.Prefs.SummaryAt}}"></label>
     <label class="field">Aviso por defecto al crear un evento
@@ -41,7 +37,7 @@
 </form>
 
 <form id="clasificacion" class="panel" method="post" action="{{.Base}}/ajustes/correo">
-  <header class="panel-head"><h2>Clasificación del correo</h2>
+  <header class="panel-head"><h2 class="titulo">Clasificación del correo</h2>
     <p>Cada correo se clasifica sin IA, por sus cabeceras, el remitente y el asunto: <strong>personal</strong> (lo escribe una persona), <strong>importante</strong> (de un servicio, pero sobre seguridad, condiciones, pagos, citas, tu cuenta o trámites), <strong>notificación</strong> y <strong>comercial</strong>. Solo los personales e importantes pasan por la IA sin que lo pidas.</p></header>
   <label class="field">Siempre importantes <span class="help">Una dirección o un dominio por línea (p. ej. banco.es).</span>
     <textarea name="importantes" rows="3" autocomplete="off">{{range .Prefs.MailImportant}}{{.}}
@@ -53,8 +49,8 @@
 </form>
 
 <section id="correo" class="panel" aria-labelledby="correo-h">
-  <header class="panel-head"><h2 id="correo-h">Correo</h2>
-    <p>Se lee por IMAP. El asistente puede buscar y resumir, y deja las respuestas como borrador en tu buzón: nunca envía.</p></header>
+  <header class="panel-head"><h2 class="titulo" id="correo-h">Correo</h2>
+    <p>Se lee por IMAP. Talia puede buscar y resumir, y deja las respuestas como borrador en tu buzón: nunca envía.</p></header>
 
   {{with .Flow}}
   <div class="flow{{if .Done}} ok{{else if .Err}} bad{{end}}" role="status">
@@ -79,10 +75,10 @@
     {{range .}}
     <li class="account">
       <div class="account-main">
-        <p class="addr"><strong>{{.Address}}</strong> <span class="tag">{{if eq .Kind "gmail"}}Gmail{{else if eq .Kind "outlook"}}Outlook{{else}}IMAP{{end}}</span></p>
+        <p class="addr"><strong>{{.Address}}</strong> · {{if eq .Kind "gmail"}}Gmail{{else if eq .Kind "outlook"}}Outlook{{else}}IMAP{{end}}</p>
         <p class="meta">{{if .Error}}<span class="danger">Error: {{.Error}}</span>{{else if .Synced}}<span>Sincronizado {{.Synced}}</span>{{else}}<span>Pendiente de la primera sincronización</span>{{end}}{{with .Drafts}}<span>Borradores en «{{.}}»</span>{{end}}</p>
       </div>
-      <form method="post" action="{{$.Base}}/cuentas/{{.ID}}/borrar"><button class="btn small ghost" aria-label="Desconectar {{.Address}}">Desconectar</button></form>
+      <form method="post" action="{{$.Base}}/cuentas/{{.ID}}/borrar"><button class="btn small" aria-label="Desconectar {{.Address}}">Desconectar</button></form>
     </li>
     {{end}}
   </ul>
@@ -91,15 +87,15 @@
   <p class="quiet">Aún no hay ninguna cuenta conectada.</p>
   {{end}}
 
-  <form class="sub" method="post" action="{{.Base}}/cuentas">
-    <h3 class="label">Añadir Gmail</h3>
+  <form class="otra" method="post" action="{{.Base}}/cuentas">
+    <h3 class="sub">Añadir Gmail</h3>
     <ol class="steps">
       <li>Activa la verificación en dos pasos de tu cuenta de Google.</li>
       <li>Crea una contraseña de aplicación en <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (llámala, por ejemplo, «Agenda»).</li>
       <li>Pégala aquí; los espacios dan igual.</li>
     </ol>
     <input type="hidden" name="tipo" value="gmail">
-    <div class="pair">
+    <div class="form-grid">
       <label class="field">Dirección de Gmail
         <input type="email" name="direccion" required autocomplete="email" placeholder="tu@gmail.com" spellcheck="false"></label>
       <label class="field">Contraseña de aplicación
@@ -108,9 +104,9 @@
     <div class="actions"><button class="btn primary">Conectar Gmail</button></div>
   </form>
 
-  <details class="topic"{{if .Flow}} open{{end}}>
-    <summary><span class="topic-name">Outlook o Hotmail</span><span class="meta">Con una app de Azure</span><span class="chev" aria-hidden="true"></span></summary>
-    <div class="topic-body">
+  <details class="fold"{{if .Flow}} open{{end}}>
+    <summary>Outlook o Hotmail</summary>
+    <div>
       <ol class="steps">
         <li>En <a href="https://portal.azure.com" target="_blank" rel="noopener">portal.azure.com</a> → «App registrations» → «New registration».</li>
         <li>En los tipos de cuenta, elige uno que incluya las cuentas personales de Microsoft. No pongas «Redirect URI».</li>
@@ -126,11 +122,11 @@
     </div>
   </details>
 
-  <details class="topic">
-    <summary><span class="topic-name">Otro correo (IMAP)</span><span class="meta">iCloud, Yahoo, tu dominio…</span><span class="chev" aria-hidden="true"></span></summary>
-    <form class="topic-body" method="post" action="{{.Base}}/cuentas">
+  <details class="fold">
+    <summary>Otro correo: iCloud, Yahoo, tu dominio…</summary>
+    <form method="post" action="{{.Base}}/cuentas">
       <input type="hidden" name="tipo" value="imap">
-      <div class="pair">
+      <div class="form-grid">
         <label class="field">Dirección
           <input type="email" name="direccion" required autocomplete="email" spellcheck="false"></label>
         <label class="field">Usuario <span class="help">si no es la dirección</span>
@@ -146,9 +142,9 @@
 </section>
 
 <section id="movil" class="panel" aria-labelledby="movil-h">
-  <header class="panel-head"><h2 id="movil-h">Calendario y contactos en el móvil</h2>
+  <header class="panel-head"><h2 class="titulo" id="movil-h">Calendario y contactos en el móvil</h2>
     <p>Por CalDAV y CardDAV: lo que cambies en el móvil aparece aquí, y al revés.</p></header>
-  <h3 class="label">Android, con DAVx⁵</h3>
+  <h3 class="sub">Android, con DAVx⁵</h3>
   <ol class="steps">
     <li>Instala DAVx⁵: gratis en F-Droid o unos 5 € en Google Play.</li>
     <li>En el panel del homeserver, crea un token en Seguridad → Tokens: nombre, por ejemplo, «movil-agenda»; «en nombre de» tu usuario; app «agenda»; sin caducidad. Será la contraseña.</li>
@@ -160,13 +156,13 @@
       </dl></li>
     <li>DAVx⁵ encontrará el calendario «Personal» (eventos y tareas) y la libreta «Contactos»: márcalos. Para ver las tareas en el móvil, instala jtx Board o Tasks.org.</li>
   </ol>
-  <h3 class="label">iPhone</h3>
+  <h3 class="sub">iPhone</h3>
   <p class="plain">Ajustes → Calendario → Cuentas → Añadir cuenta → Otra → Añadir cuenta CalDAV (y otra CardDAV para los contactos), con la misma URL, usuario y token.</p>
 </section>
 
 <section id="asistente" class="panel" aria-labelledby="asis-h">
-  <header class="panel-head"><h2 id="asis-h">Con el asistente</h2>
-    <p>Lo más rápido es pedírselo por Telegram, con tus palabras. Por ejemplo:</p></header>
+  <header class="panel-head"><h2 class="titulo" id="asis-h">Con Talia</h2>
+    <p>Lo más rápido es <a href="/asistente/">pedírselo</a> con tus palabras. Por ejemplo:</p></header>
   <ul class="asks">
     <li>¿Qué tengo mañana?</li>
     <li>Apunta dentista el jueves a las 17:30 en Calle Mayor 3</li>
@@ -174,6 +170,6 @@
     <li>¿Tengo algún correo de la gestoría?</li>
     <li>Prepara un borrador respondiendo a…</li>
   </ul>
-  <p class="help">Los borradores quedan en tu buzón para que los revises: el asistente nunca envía correo.</p>
+  <p class="help">Los borradores quedan en tu buzón para que los revises: Talia nunca envía correo.</p>
 </section>
 {{template "foot" .}}{{end}}

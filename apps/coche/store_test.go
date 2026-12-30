@@ -125,6 +125,9 @@ func TestFlowAndPrivacy(t *testing.T) {
 	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), NextDay: day("2026-11-01")}); !app.IsBad(err) {
 		t.Fatal("la próxima antes que esta")
 	}
+	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), NextDay: day("9999-12-31")}); !app.IsBad(err) {
+		t.Fatal("la próxima, en un año imposible:", err)
+	}
 	if _, _, err := svc.taskDone(ctx, "ana", itv.ID, doneInput{Day: day("2026-11-05"), Cost: 45.5, NextDay: day("2028-11-05")}); err != nil {
 		t.Fatal(err)
 	}

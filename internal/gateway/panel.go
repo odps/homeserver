@@ -34,6 +34,8 @@ type panelData struct {
 	Apps      []appStatus
 	Services  []serviceStatus
 	Apart     []unitStatus // unidades que no van agrupadas
+	Aperturas []aperturasVista
+	Desde     string // desde qué día se cuentan; vacío, aún no hay ninguna
 	Phone     phoneStatus
 	NetEvents []netEvent
 	Deploys   deployStatus
@@ -48,6 +50,7 @@ type panelData struct {
 	Vinculada string                 // la cuenta que abre Administración; vacía, ninguna
 	Problema  string                 // lo que hay que arreglar en las cuentas
 	Reparable bool                   // y lo arregla «Reparar las cuentas»
+	Abre      string                 // la sección que sale desplegada: la del formulario que no ha valido
 	Alta      altaForm               // lo escrito en «Crear cuenta», si no ha valido
 	Uso       []usoVista             // cómo le llega a cada app quién pide (identidad.go)
 	UsoListas int
@@ -82,6 +85,7 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		d.Deploys = g.deploys()
 		d.Apart = g.separadas()
 		d.Backups = g.backupView()
+		d.Vinculada, d.Problema, d.Reparable = g.estadoCuentas()
 	},
 	"apps": func(g *gateway, r *http.Request, d *panelData) {
 		if d.Apps == nil {
@@ -89,6 +93,9 @@ var sections = map[string]func(g *gateway, r *http.Request, d *panelData){
 		}
 		d.Services = g.services(r.Context())
 		d.Apart = g.separadas()
+		if g.aperturas != nil {
+			d.Aperturas, d.Desde = g.aperturas.vista(g.appNames(), g.clock())
+		}
 	},
 	"phone": func(g *gateway, r *http.Request, d *panelData) {
 		d.Phone = g.phone(r.Context())
@@ -372,7 +379,7 @@ func (g *gateway) userAction(w http.ResponseWriter, r *http.Request) {
 		g.audit.add("usuario_fallido", ip, map[string]string{"usuario": username, "accion": action, "error": err.Error()})
 		// Dice qué ha pasado, y al crear una cuenta no se pierde lo escrito.
 		g.panelEntero(w, r, http.StatusBadRequest, func(d *panelData) {
-			d.Error = err
+			d.Error, d.Abre = err, "users"
 			if action == "create" {
 				d.Alta = altaForm{username, r.FormValue("name"), r.FormValue("role"), apps, r.FormValue("misma") == "1"}
 			}
@@ -408,7 +415,7 @@ func (g *gateway) reparar(w http.ResponseWriter, r *http.Request) {
 	sin, err := g.reparaCuentas()
 	if err != nil {
 		g.audit.add("usuario_fallido", clientIP(r), map[string]string{"accion": "reparar", "error": err.Error()})
-		g.panelEntero(w, r, http.StatusInternalServerError, func(d *panelData) { d.Error = err })
+		g.panelEntero(w, r, http.StatusInternalServerError, func(d *panelData) { d.Error, d.Abre = err, "security" })
 		return
 	}
 	g.panelEntero(w, r, http.StatusOK, func(d *panelData) {

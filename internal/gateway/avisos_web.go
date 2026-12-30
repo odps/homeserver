@@ -36,6 +36,8 @@ func (g *gateway) rutasAvisos(mux *http.ServeMux) {
 	ve(rutaAvisos+"api/estado", g.estadoAvisos)
 	hace(rutaAvisos+"leidos", g.leeAvisos)
 	hace(rutaAvisos+"borrar", g.borraAvisos)
+	hace(rutaAvisos+"hecho", g.haceAviso)
+	hace(rutaAvisos+"posponer", g.posponAviso)
 	hace(rutaAvisos+"api/push", g.altaPush)
 	hace(rutaAvisos+"push/quitar", g.bajaPush)
 	hace(rutaAvisos+"push/prueba", g.pruebaPush)
@@ -126,10 +128,14 @@ func (g *gateway) verAvisos(w http.ResponseWriter, r *http.Request) {
 			d.Dias = append(d.Dias, hub.DiaAvisos{Titulo: titulo})
 		}
 		dia := &d.Dias[len(d.Dias)-1]
-		letra, _ := utf8.DecodeRuneInString(a.Titulo)
+		app, letra := appDeTipo(a.Tipo), ""
+		if g.apps[app].Name != "" {
+			l, _ := utf8.DecodeRuneInString(g.appTitle(app))
+			letra = strings.ToUpper(string(l))
+		}
 		corto, largo := recorta(a.Cuerpo)
 		dia.Avisos = append(dia.Avisos, hub.AvisoBandeja{ID: a.ID, Titulo: a.Titulo, Cuerpo: corto, Entero: largo, Enlace: a.Enlace, Leido: a.Leido,
-			Hora: a.Hora.In(madrid).Format("15:04"), Icono: g.iconoSuyo(appDeTipo(a.Tipo)), Letra: strings.ToUpper(string(letra)), Vuelve: vuelveCuando(a.Vuelve, now)})
+			Hora: a.Hora.In(madrid).Format("15:04"), Icono: g.iconoSuyo(app), Letra: letra, Hecho: a.Ref != "", Posponer: a.Posponer, Vuelve: vuelveCuando(a.Vuelve, now)})
 		if !a.Leido {
 			d.SinLeer++
 		}
@@ -352,8 +358,77 @@ func (g *gateway) leeAvisos(w http.ResponseWriter, r *http.Request) {
 		g.bandejaRota(w, r, err)
 	case !hay:
 		g.avisoQueNoEsta(w, r)
-	default:
+	case todos:
 		hecho(w, r, "")
+	default:
+		hecho(w, r, "#a-"+id)
+	}
+}
+
+// haceAviso es «Hecho»: se lo dice a su app, como desde el móvil (hubHecho).
+func (g *gateway) haceAviso(w http.ResponseWriter, r *http.Request) {
+	v, _ := g.visitaDe(r)
+	a, ok, err := g.alerts.bandeja.uno(duenoDeVisita(v), r.PostFormValue("id"))
+	switch {
+	case err != nil:
+		g.bandejaRota(w, r, err)
+		return
+	case !ok:
+		g.avisoQueNoEsta(w, r)
+		return
+	case a.Hecho: // en otro sitio, con esta página abierta
+		hecho(w, r, "#a-"+a.ID)
+		return
+	case a.Ref == "":
+		g.falla(w, r, http.StatusConflict, "Ese aviso no se puede dar por hecho.", fallo{
+			Avisos: true, What: "Eso no se puede dar por hecho", Text: "Ese aviso solo cuenta algo: no hay nada que marcar en su app."})
+		return
+	}
+	switch g.daPorHecho(r.Context(), v.User, v.usuario, a) {
+	case http.StatusOK:
+		if err := g.alerts.bandeja.hecho(duenoDeVisita(v), a.ID); err != nil {
+			g.bandejaRota(w, r, err)
+			return
+		}
+		hecho(w, r, "#a-"+a.ID)
+	case http.StatusServiceUnavailable:
+		g.falla(w, r, http.StatusServiceUnavailable, "La app de ese aviso no responde. Prueba otra vez en un momento.", fallo{
+			Avisos: true, What: "La app de ese aviso no responde", Text: "No se ha marcado nada. Prueba otra vez en un momento."})
+	default:
+		g.falla(w, r, http.StatusBadGateway, "La app de ese aviso no lo ha podido dar por hecho.", fallo{
+			Avisos: true, What: "No se ha podido dar por hecho", Text: "Su app ha dicho que no. Ábrela y márcalo allí."})
+	}
+}
+
+// posponAviso lo deja leído hasta la hora elegida, contada desde que se pulsa.
+func (g *gateway) posponAviso(w http.ResponseWriter, r *http.Request) {
+	now := g.clock()
+	var hasta time.Time
+	switch r.PostFormValue("cuando") {
+	case "15min":
+		hasta = now.Add(15 * time.Minute)
+	case "1h":
+		hasta = now.Add(time.Hour)
+	case "manana":
+		l := now.In(madrid)
+		hasta = time.Date(l.Year(), l.Month(), l.Day()+1, 9, 0, 0, 0, madrid)
+	default:
+		http.Error(w, "falta hasta cuándo", http.StatusBadRequest)
+		return
+	}
+	v, _ := g.visitaDe(r)
+	id := r.PostFormValue("id")
+	hay, puede, err := g.alerts.bandeja.pospon(duenoDeVisita(v), id, hasta)
+	switch {
+	case err != nil:
+		g.bandejaRota(w, r, err)
+	case !hay:
+		g.avisoQueNoEsta(w, r)
+	case !puede:
+		g.falla(w, r, http.StatusConflict, "Ese aviso no se puede posponer.", fallo{
+			Avisos: true, What: "Eso no se puede posponer", Text: "Puede que ya esté hecho en otro sitio."})
+	default:
+		hecho(w, r, "#a-"+id)
 	}
 }
 

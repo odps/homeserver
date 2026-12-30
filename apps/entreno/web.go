@@ -118,6 +118,7 @@ type sessionCard struct {
 	Date   string
 	Source string
 	Lines  []exLine
+	Sets   int
 	Notes  []string
 	Cardio string // si no está vacío, es una sesión de cardio: «Correr — 5.2 km en 28:30 · …»
 
@@ -135,6 +136,7 @@ type sessionDetail struct {
 	Time      string
 	Source    string
 	Notes     []string
+	Sets      int
 	Exercises []exerciseDetail
 }
 
@@ -142,18 +144,10 @@ type exerciseDetail struct {
 	Key     string
 	Name    string
 	Summary string
-	Unit    string // Reps, Segundos o Metros
 	PerSide bool
-	HasKg   bool
-	HasRIR  bool
-	Sets    []setRow
+	Sets    []gymSet
 	Note    string
 	Best    string // 1RM estimado
-}
-
-type setRow struct {
-	N             int
-	Amount, Kg, R string
 }
 
 // unknownRow es un nombre sin reconocer, con lo elegido para él.
@@ -232,7 +226,6 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			{Key: "inicio", Label: "Inicio", Path: "/", Icon: `<path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9.5 20v-5.5h5V20"/>`},
 			{Key: "gimnasio", Label: "Gimnasio", Path: "/gimnasio", Icon: `<path d="M7 12h10"/><rect x="3.5" y="8" width="3.5" height="8" rx="1"/><rect x="17" y="8" width="3.5" height="8" rx="1"/><path d="M2 11v2M22 11v2"/>`},
 			{Key: "rutinas", Label: "Rutinas", Path: "/rutinas", Icon: `<rect x="4.5" y="5.5" width="15" height="14.5" rx="2"/><path d="M8.5 3.5v4M15.5 3.5v4M4.5 10.5h15M8.5 14h3M8.5 17h6"/>`},
-			{Key: "ejercicios", Label: "Ejercicios", Path: "/ejercicios", Icon: `<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1.25"/><circle cx="4.75" cy="12" r="1.25"/><circle cx="4.75" cy="17.5" r="1.25"/>`},
 			{Key: "cuerpo", Label: "Cuerpo", Path: "/cuerpo", Icon: `<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.25 10.5a5 5 0 0 1 7.5 0"/><path d="M12 12.5l1.6-3"/>`},
 			{Key: "comida", Label: "Comida", Path: "/nutricion", Icon: `<circle cx="14.5" cy="12" r="6.5"/><circle cx="14.5" cy="12" r="3.25"/><path d="M3.5 3.5v4.75a1.75 1.75 0 0 0 3.5 0V3.5M5.25 3.5V20.5"/>`},
 		},
@@ -241,6 +234,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Funcs: template.FuncMap{
 			"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
 			"join":   strings.Join,
+			"serie":  func(p *pageData, s gymSet) setCtx { return setCtx{s, p} },
 			"add":    func(a, b int) int { return a + b },
 			"lines": func(s string) []string { // un párrafo por línea
 				var out []string
@@ -253,7 +247,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			},
 		},
 		Flashes: map[string]string{
-			"apuntado": "Apuntado.", "borrada": "Sesión borrada.", "nada": "No se ha apuntado nada.",
+			"serie-corregida": "Serie corregida.", "serie-quitada": "Serie quitada.", "serie-no": "Esa serie ya no estaba.",
+			"serie-cambiada": "Esa serie se ha cambiado en otro sitio: no se ha tocado. Aquí está como ha quedado.",
+			"apuntado":       "Apuntado.", "borrada": "Sesión borrada.", "nada": "No se ha apuntado nada.",
 			"guardada": "Rutina guardada.", "rutina-borrada": "Rutina borrada.",
 			"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
 			"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
@@ -265,7 +261,6 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"agenda-error": "La Agenda no responde ahora; se intentará otra vez al guardar una rutina.",
 			"ya-habitual":  "Ya estaba en tus alimentos.", "alimento-borrado": "Alimento borrado.", "objetivos": "Objetivos guardados.",
 		},
-		ShellOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -301,6 +296,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("GET /gimnasio", w.User(w.gymPage))
 	w.HandleFunc("POST /gimnasio/serie", w.User(w.gymSetPost))
 	w.HandleFunc("POST /api/serie", w.User(w.apiSet))
+	w.HandleFunc("POST /serie/{serie}", w.User(w.setPost))
 	w.HandleFunc("GET /cuerpo", w.User(w.bodyPage))
 	w.HandleFunc("POST /cuerpo/peso", w.User(w.weightPost))
 	w.HandleFunc("GET /cuerpo/dia", w.User(w.bodyDayPage))
@@ -348,8 +344,11 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	if d.Title == "" {
 		d.Title = tabTitles[d.Tab]
 	}
-	if d.Tab == "apuntar" || d.Tab == "importar" { // no tienen pestaña: se llega desde el inicio
+	switch d.Tab { // no tienen pestaña: cuelgan de otra
+	case "apuntar", "importar":
 		d.Tab = "inicio"
+	case "ejercicios":
+		d.Tab = "rutinas"
 	}
 	if err := w.Render(rw, r, name, &d); err != nil {
 		w.fail(rw, r, name, err)
@@ -378,7 +377,7 @@ func (w *web) longDate(t time.Time) string {
 	return s
 }
 
-var sources = map[string]string{"web": "Apuntada en la web", "asistente": "Apuntada con el asistente", "whatsapp": "Importada de WhatsApp"}
+var sources = map[string]string{"web": "Apuntada en la web", "asistente": "Apuntada con Talia", "whatsapp": "Importada de WhatsApp"}
 
 // ---- Inicio ----
 
@@ -405,6 +404,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	for _, x := range list {
 		c := sessionCard{ID: x.ID, Date: w.shortDate(x.Day), Source: x.Source, Notes: x.Notes, day: x.Day.Format("2006-01-02"), at: x.Started}
 		for _, e := range x.Exercises {
+			c.Sets += len(e.Sets)
 			c.Lines = append(c.Lines, exLine{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e)})
 		}
 		d.Sessions = append(d.Sessions, c)
@@ -512,11 +512,11 @@ func (w *web) recordInput(rw http.ResponseWriter, r *http.Request, d *pageData) 
 	at, err := w.atFor(d.Date)
 	switch {
 	case err != nil:
-		d.Error = app.Bad(formErr(err))
+		d.Error, d.Field = app.Bad(formErr(err)), "fecha"
 	case d.Text == "":
-		d.Error = app.Bad("Escribe lo que has hecho, un ejercicio por línea.")
+		d.Error, d.Field = app.Bad("Escribe lo que has hecho, un ejercicio por línea."), "texto"
 	case utf8.RuneCountInString(d.Text) > maxText:
-		d.Error = errLongText
+		d.Error, d.Field = errLongText, "texto"
 	default:
 		if d.Date == "" {
 			d.Date = at.Format("2006-01-02")
@@ -562,7 +562,7 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 			w.fail(rw, r, "apuntar", err)
 			return
 		}
-		d.Error = app.Bad(msg)
+		d.Error, d.Field = app.Bad(msg), "texto"
 	}
 	w.render(rw, r, "apuntar.html", d)
 }
@@ -803,8 +803,12 @@ func pathID(r *http.Request) int64 {
 }
 
 func (w *web) sessionPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	w.renderSession(rw, r, who, pathID(r), nil)
+}
+
+// renderSession es la página de una sesión; bad, la serie que no ha valido al corregirla.
+func (w *web) renderSession(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, bad *badSet) {
 	ctx := r.Context()
-	id := pathID(r)
 	if id <= 0 {
 		w.NotFound(rw, r)
 		return
@@ -821,41 +825,30 @@ func (w *web) sessionPage(rw http.ResponseWriter, r *http.Request, who app.Ident
 	custom, _ := w.svc.store.customNames(ctx, who.User)
 	d := pageData{Page: ui.Page{Tab: "inicio", Confirm: r.URL.Query().Get("borrar") == "1"},
 		Session: sessionDetail{ID: x.ID, Date: w.longDate(x.Day), Time: x.Started.In(madrid).Format("15:04"), Source: sources[x.Source], Notes: x.Notes}}
+	if bad != nil {
+		d.Error, d.Field = bad.Err, bad.Field
+	}
+	old := x.Day.Before(dayOf(w.now()).AddDate(0, 0, -editDays))
 	for _, e := range x.Exercises {
-		d.Session.Exercises = append(d.Session.Exercises, detail(e, custom))
+		ed := detail(e, custom)
+		for i := range ed.Sets {
+			s := &ed.Sets[i]
+			s.Session, s.Fixed, s.Open = x.ID, old, s.ID == r.URL.Query().Get("serie")
+			if bad != nil && s.ID == bad.ID {
+				bad.paint(s)
+			}
+		}
+		d.Session.Exercises = append(d.Session.Exercises, ed)
+		d.Session.Sets += len(ed.Sets)
 	}
 	w.render(rw, r, "sesion.html", d)
 }
 
 func detail(e exerciseLog, custom map[string]string) exerciseDetail {
-	ed := exerciseDetail{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e), PerSide: e.PerSide, Note: e.Note, Unit: "Reps"}
-	for _, st := range e.Sets {
-		switch {
-		case st.Seconds > 0:
-			ed.Unit = "Segundos"
-		case st.Meters > 0 && ed.Unit != "Segundos":
-			ed.Unit = "Metros"
-		}
-		ed.HasKg = ed.HasKg || st.Kg > 0
-		ed.HasRIR = ed.HasRIR || st.RIR != nil
-	}
+	e.nameSets()
+	ed := exerciseDetail{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e), PerSide: e.PerSide, Note: e.Note}
 	for i, st := range e.Sets {
-		row := setRow{N: i + 1, Amount: "—", Kg: "—", R: "—"}
-		switch {
-		case st.Seconds > 0:
-			row.Amount = strconv.Itoa(st.Seconds)
-		case st.Meters > 0:
-			row.Amount = trimNum(st.Meters)
-		case st.Reps > 0:
-			row.Amount = strconv.Itoa(st.Reps)
-		}
-		if st.Kg > 0 {
-			row.Kg = trimNum(st.Kg)
-		}
-		if st.RIR != nil {
-			row.R = strconv.Itoa(*st.RIR)
-		}
-		ed.Sets = append(ed.Sets, row)
+		ed.Sets = append(ed.Sets, doneSet(e.Key, i+1, st))
 	}
 	if _, v := best(e); v > 0 {
 		ed.Best = trimNum(v) + " kg"
@@ -1061,6 +1054,9 @@ type chartTick struct {
 	Label  string
 	Anchor string
 }
+
+// perWeek es una media con un decimal, para leerla: f1, con punto, es para el SVG.
+func perWeek(v float64) string { return trimNum(math.Round(v*10) / 10) }
 
 func f1(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }
 
@@ -1298,4 +1294,14 @@ func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Ide
 		return
 	}
 	http.Redirect(rw, r, fmt.Sprintf("/importar?hechas=%d&ya=%d", saved, skipped), http.StatusSeeOther)
+}
+
+// FormErrs es el error de los números de una fila de la rutina, que van juntos.
+func (d *pageData) FormErrs(i int) (out []template.HTML) {
+	for _, p := range []string{"s", "mn", "mx", "r", "d", "n"} {
+		if e := d.FieldError(fmt.Sprintf("%s_%d", p, i)); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }

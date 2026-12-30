@@ -58,6 +58,13 @@ func (s store) docs(ctx context.Context, owner string) ([]doc, error) {
 	return pgx.CollectRows(rows, s.scanDoc)
 }
 
+// owners son quienes tienen documentos, o los han borrado hace poco: para la tarea que manda
+// las caducidades a la Agenda, que también tiene que saber que ya no hay ninguna.
+func (s store) owners(ctx context.Context) ([]string, error) {
+	rows, _ := s.db.Query(ctx, `SELECT owner FROM docs UNION SELECT owner FROM changes ORDER BY 1`)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // doc es un documento de la persona (app.ErrNotFound si no es suyo).
 func (s store) doc(ctx context.Context, owner string, id int64) (doc, error) {
 	rows, _ := s.db.Query(ctx, selectDocs+` AND d.id = $2`, owner, id)

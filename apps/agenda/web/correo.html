@@ -1,59 +1,45 @@
 {{define "correo.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Correo</p>
-  <h1 class="date">{{if .Query}}«{{.Query}}»{{else if .UnreadOnly}}Sin leer{{else}}Bandeja{{end}}</h1>
-  <div class="hero-meta">
-    {{if .Accounts}}<span>{{len .Mails}} mensaje{{if ne (len .Mails) 1}}s{{end}}</span>
-    <a href="{{.Base}}/envios">Envíos{{with .Shipments}} pendientes: {{len .}}{{end}}</a>{{end}}
-    <span>Solo lectura: el asistente deja borradores, nunca envía</span>
+<section class="hero">
+  <div class="hero-top">
+    <h1>Correo</h1>
+    {{if .Accounts}}<form class="botones" method="post" action="{{.Base}}/correo/sincronizar">
+      <a class="btn" href="{{.Base}}/envios">Envíos{{with .Shipments}} ({{len .}}){{end}}</a>
+      <button class="btn">Comprobar</button>
+    </form>{{end}}
   </div>
 </section>
 
 {{if not .Accounts}}
 <section class="empty">
   <p class="big">Conecta tu correo.</p>
-  <p>Gmail, Outlook o cualquier buzón IMAP. Se lee aquí y con el asistente («¿Tengo algún correo de la gestoría?»); las respuestas quedan como borrador en tu buzón.</p>
+  <p>Gmail, Outlook o cualquier buzón IMAP. Se lee aquí y con Talia («¿Tengo algún correo de la gestoría?»); las respuestas quedan como borrador en tu buzón.</p>
   <p><a class="btn primary" href="{{.Base}}/ajustes#correo">Conectar una cuenta</a></p>
 </section>
 {{else}}
-<div class="toolbar">
-  <form class="search" role="search" method="get" action="{{.Base}}/correo">
-    <label class="vh" for="q">Buscar en el correo</label>
-    <input id="q" type="search" name="q" value="{{.Query}}" placeholder="Remitente, asunto o texto" autocomplete="off">
-    <label class="chk"><input type="checkbox" name="no_leidos" value="1"{{if .UnreadOnly}} checked{{end}}> Sin leer</label>
-    <button class="btn">Buscar</button>
-  </form>
-  <form class="quick" method="post" action="{{.Base}}/correo/sincronizar">
-    {{if or .Query .UnreadOnly}}<a class="btn ghost" href="{{.Base}}/correo">Todo</a>{{end}}
-    <button class="btn">Comprobar ahora</button>
-  </form>
-</div>
-
-<nav class="cats" aria-label="Categorías del correo">
+<form class="add-row" role="search" method="get" action="{{.Base}}/correo">
+  <input type="search" name="q" value="{{.Query}}" aria-label="Buscar en el correo" placeholder="Remitente, asunto o texto" autocomplete="off">
+  <button class="btn">Buscar</button>
+  {{if .UnreadOnly}}<input type="hidden" name="no_leidos" value="1">{{end}}{{with .Category}}<input type="hidden" name="cat" value="{{.}}">{{end}}
+</form>
+<nav class="chips tira" aria-label="Qué correo se ve">
   {{$q := .Query}}{{$u := .UnreadOnly}}
-  <a href="{{.Base}}/correo?q={{$q}}{{if $u}}&amp;no_leidos=1{{end}}"{{if not .Category}} aria-current="page"{{end}}>Todo</a>
+  <a class="chip" href="{{.Base}}/correo?cat={{.Category}}&amp;q={{$q}}{{if not $u}}&amp;no_leidos=1{{end}}"{{if $u}} aria-current="true" aria-label="Sin leer, quitar el filtro"{{end}}>Sin leer{{if $u}}&nbsp;<span aria-hidden="true">×</span>{{end}}</a>
+  <a class="chip" href="{{.Base}}/correo?q={{$q}}{{if $u}}&amp;no_leidos=1{{end}}"{{if not .Category}} aria-current="page"{{end}}>Todo</a>
   {{range $c := cats}}
-  <a href="{{$.Base}}/correo?cat={{$c}}&amp;q={{$q}}{{if $u}}&amp;no_leidos=1{{end}}"{{if eq $.Category $c}} aria-current="page"{{end}}>{{catName $c}} <span class="n">{{index $.Counts $c}}</span></a>
+  <a class="chip" href="{{$.Base}}/correo?cat={{$c}}&amp;q={{$q}}{{if $u}}&amp;no_leidos=1{{end}}"{{if eq $.Category $c}} aria-current="page"{{end}}>{{catName $c}}&nbsp;<span class="n">{{index $.Counts $c}}</span></a>
   {{end}}
 </nav>
-<p class="help">Clasificado sin IA, por las cabeceras, el remitente y el asunto. A la IA solo van, sin pedirlo, los personales e importantes.</p>
-
-<ul class="accts" aria-label="Estado de las cuentas">
-  {{range .Accounts}}
-  <li{{if .Error}} class="bad"{{end}}><span class="addr">{{.Address}}</span>
-    {{if .Error}}<span class="danger">Error: {{.Error}}</span>{{else if .Synced}}<span>Al día {{.Synced}}</span>{{else}}<span>Primera sincronización en curso</span>{{end}}</li>
-  {{end}}
-</ul>
+{{range .Accounts}}{{if .Error}}<p class="note warn"><strong>{{.Address}}</strong>: {{.Error}} <a href="{{$.Base}}/ajustes#correo">Revisar la cuenta</a></p>{{end}}{{end}}
 
 {{with .Mails}}
-<ul class="list mails">
+<ul class="mails">
   {{range .}}
   <li class="mail{{if not .Seen}} unread{{end}}"><a href="{{$.Base}}/correo/{{.ID}}">
     <span class="dot" aria-hidden="true"></span>
     <span class="from">{{if not .Seen}}<span class="vh">Sin leer. </span>{{end}}{{if .FromName}}{{.FromName}}{{else}}{{.FromAddr}}{{end}}</span>
     <span class="ago">{{ago .Date}}</span>
     <span class="subj">{{with .Subject}}{{.}}{{else}}(sin asunto){{end}}</span>
-    <span class="info"><span class="tag cat-{{.Category}}"{{with .Reason}} title="{{.}}"{{end}}>{{catName .Category}}{{if and (eq .Category "importante") .Reason}} · {{.Reason}}{{end}}</span>{{if .Flagged}}<span class="tag accent">★ Destacado</span>{{end}}{{with .Attachments}}<span class="tag">{{len .}} adjunto{{if gt (len .) 1}}s{{end}}</span>{{end}}<span class="acct">{{.Account}}</span></span>
+    <span class="info">{{if and (eq .Category "importante") .Reason}}<span class="chip accent">{{.Reason}}</span>{{else}}<span>{{catName .Category}}</span>{{end}}{{if .Flagged}}<span>★ Destacado</span>{{end}}{{with .Attachments}}<span>{{len .}} {{if eq (len .) 1}}adjunto{{else}}adjuntos{{end}}</span>{{end}}{{if gt (len $.Accounts) 1}}<span>{{.Account}}</span>{{end}}</span>
   </a></li>
   {{end}}
 </ul>
@@ -64,9 +50,14 @@
   <p>No hay mensajes {{if .UnreadOnly}}sin leer {{end}}{{with .Query}}que coincidan con «{{.}}»{{end}}. <a href="{{.Base}}/correo">Ver todo el correo</a>.</p>
   {{else}}
   <p class="big">Aún no ha llegado nada.</p>
-  <p>La primera sincronización puede tardar unos minutos. Pulsa «Comprobar ahora» para forzarla.</p>
+  <p>La primera sincronización puede tardar unos minutos. Pulsa «Comprobar» para no esperar.</p>
   {{end}}
 </section>
 {{end}}
+<details class="fold pie">
+  <summary>Cómo se ordena y cuándo se ha leído</summary>
+  <p class="quiet">Se clasifica sin IA, por las cabeceras, el remitente y el asunto. A la IA solo van, sin pedirlo, los personales e importantes. Talia deja borradores: nunca envía.</p>
+  <ul class="cuentas">{{range .Accounts}}<li><strong>{{.Address}}</strong> {{if .Error}}<span class="danger">con error</span>{{else if .Synced}}al día {{.Synced}}{{else}}primera lectura en curso{{end}}</li>{{end}}</ul>
+</details>
 {{end}}
 {{template "foot" .}}{{end}}

@@ -486,7 +486,7 @@ func (g *gateway) cuentaFallo(clave, user, ip string, now time.Time) {
 // haciaAdministracion dice si se confirma para volver a Administración.
 func haciaAdministracion(r *http.Request, next string) bool {
 	p := rutaDe(next)
-	return baseDe(r) == "" && (p == "/administracion" || strings.HasPrefix(p, rutaAdministracion) || strings.HasPrefix(p, "/panel/") || p == rutaPaginaFlujo)
+	return baseDe(r) == "" && (p == "/administracion" || strings.HasPrefix(p, rutaAdministracion) || strings.HasPrefix(p, "/panel/"))
 }
 
 // confirmar es GET y POST <base>/_confirmar: pide solo el código, o una llave de acceso, y
@@ -522,6 +522,9 @@ func (g *gateway) confirmar(w http.ResponseWriter, r *http.Request) {
 			Llaves: g.confirmaConLlave(r, v, admin)}
 		if !admin {
 			d.Cancelar = baseDe(r) + "/_cuenta"
+		}
+		if d.Abre = g.abreConfirmada(next); d.Abre != "" {
+			d.Cancelar = inicioDe(r)
 		}
 		d.Error = errDe(mal)
 		g.pinta(w, r, status, kitHub(), "codigo", d)

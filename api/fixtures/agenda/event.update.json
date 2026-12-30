@@ -1,0 +1,13 @@
+{
+  "event": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "rev": 18,
+    "kind": "event",
+    "title": "Dentista",
+    "day": "2026-11-05",
+    "start": "09:00",
+    "end": "09:30",
+    "notes": "Llevar la radiografía",
+    "path": "/agenda/evento/1"
+  }
+}

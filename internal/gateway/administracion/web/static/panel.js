@@ -30,27 +30,47 @@ const cerrada = () => {
   para("Tu sesión se ha cerrado. Antes de irte, copia lo que solo se enseña una vez. ", "Entrar", "/_login");
 };
 
-// Una sección con [data-soon] espera un cambio inminente: se mira cada 3 s.
+// Una sección con [data-soon] espera un cambio inminente: se mira cada 3 s. Una plegada no
+// pide nada hasta que se abre.
 for (const el of document.querySelectorAll("[data-refresh]")) {
   const every = (Number(el.dataset.interval) || 30) * 1000;
+  const plegada = el.closest("details");
   const next = () => setTimeout(tick, el.querySelector("[data-soon]") ? 3000 : every);
-  const tick = async () => {
+  const enUso = () => el.contains(document.activeElement) || el.querySelector("details[open]");
+  const trae = async () => {
     // No pisar lo que el usuario está escribiendo ni gastar en segundo plano.
     if (parado) return;
-    if (!(document.hidden || el.contains(document.activeElement) || el.querySelector("details[open]"))) {
+    if (!(document.hidden || (plegada && !plegada.open) || enUso())) {
       try {
         const r = await fetch(el.dataset.refresh, { headers: { Accept: "text/html" } });
         if (r.status === 401) return cerrada();
         if (r.status === 403) return caduca();
-        if (r.ok) el.innerHTML = await r.text();
+        const html = await r.text();
+        if (r.ok && !enUso()) el.innerHTML = html; // puede haber empezado a escribir mientras llegaba
       } catch {
         // Sin red: se reintenta en el siguiente ciclo.
       }
     }
-    next();
   };
+  const tick = () => trae().then(next);
+  plegada?.addEventListener("toggle", trae);
   next();
 }
+
+// El ancla está dentro del plegable. Los navegadores de ahora lo abren solos; los demás, así.
+const abre = (hash) => {
+  const d = hash.length > 1 && document.getElementById(hash.slice(1))?.closest("details.plegada");
+  if (d && !d.open) {
+    d.open = true;
+    d.scrollIntoView();
+  }
+};
+window.addEventListener?.("hashchange", () => abre(location.hash));
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.('a[href^="#"]');
+  if (a) abre(a.hash);
+});
+abre(location.hash);
 
 document.addEventListener("submit", (e) => {
   const msg = e.target.dataset.confirm;
@@ -83,6 +103,7 @@ const nav = document.querySelector(".nav");
 if (nav && "IntersectionObserver" in window) {
   const links = new Map([...nav.querySelectorAll('a[href^="#"]')].map((a) => [a.hash.slice(1), a]));
   const visible = new Set();
+  const cual = new Map(); // el plegable de cada una: cerrado, lo de dentro no se ve nunca
   const mark = (id) => {
     for (const [key, a] of links) {
       if (key === id) a.setAttribute("aria-current", "true");
@@ -100,23 +121,31 @@ if (nav && "IntersectionObserver" in window) {
   };
   const io = new IntersectionObserver((entries) => {
     for (const en of entries) {
-      if (en.isIntersecting) visible.add(en.target.id);
-      else visible.delete(en.target.id);
+      const id = cual.get(en.target);
+      if (en.isIntersecting) visible.add(id);
+      else visible.delete(id);
     }
     // La primera sección (en orden de la página) que cruza la franja superior.
     const first = [...links.keys()].find((id) => visible.has(id));
     if (first) mark(first);
   }, { rootMargin: "-28% 0px -71% 0px" });
   for (const id of links.keys()) {
-    const sec = document.getElementById(id);
-    if (sec) io.observe(sec);
+    const dentro = document.getElementById(id);
+    const sec = dentro?.closest("details") ?? dentro;
+    if (!sec) continue;
+    cual.set(sec, id);
+    io.observe(sec);
   }
   mark(location.hash.slice(1) && links.has(location.hash.slice(1)) ? location.hash.slice(1) : "resumen");
 }
 
-// El aviso flotante se va solo al rato, salvo si dice que algo ha fallado.
-const flash = document.querySelector(".toast:not(.error)");
-if (flash) {
+// El aviso flotante se va solo al rato, salvo si dice que algo ha fallado. El que ha salido
+// en su sitio se queda en él: al tocar el menú hay un ancla, y se pondría a flotar encima de
+// lo que se abre.
+const flash = document.querySelector(".toast");
+if (flash && getComputedStyle(flash).position !== "fixed") {
+  flash.classList.add("quieto");
+} else if (flash && !flash.classList.contains("error")) {
   setTimeout(() => {
     flash.classList.add("is-leaving");
     setTimeout(() => flash.remove(), 350);

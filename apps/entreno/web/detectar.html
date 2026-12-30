@@ -1,25 +1,25 @@
 {{define "detectar.html"}}{{template "head" .}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
-  <h1 class="date">{{with .Suggest}}{{if eq (len .) 1}}Una rutina{{else}}{{len .}} rutinas{{end}} en tu historial{{else}}Nada que proponer{{end}}</h1>
+  <h1 class="titular">{{with .Suggest}}{{if eq (len .) 1}}Una rutina{{else}}{{len .}} rutinas{{end}} en tu historial{{else}}Nada que proponer{{end}}</h1>
   <div class="hero-meta"><span>De las sesiones de los últimos 4 meses</span></div>
 </section>
 
 {{with .Suggest}}
 <p class="lead">Son los grupos de ejercicios que repites. Guarda las que te sirvan y ajústalas después: series, rango, RIR y descanso salen de lo que sueles hacer.</p>
-<div class="exercises">
+<div class="rutinas">
   {{range .}}
-  <article class="ex rutina">
-    <header class="ex-head">
+  <article class="rutina">
+    <div class="rutina-top">
       <h2>{{.Name}}</h2>
-      <span class="tag">{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}</span>
-    </header>
-    <ol class="exlist rutina-items">{{range .Items}}
-      <li><span class="ex-name">{{.Name}}</span> <span class="ex-sum">{{.Text}}</span></li>{{end}}
+      <p class="muted">{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}</p>
+    </div>
+    <ol class="rutina-items">{{range .Items}}
+      <li><strong>{{.Name}}</strong> <span>{{.Text}}</span></li>{{end}}
     </ol>
     <form class="actions" method="post" action="{{$.Base}}/rutinas/detectar">
       <input type="hidden" name="n" value="{{.Index}}">
-      <button class="btn primary small">Guardar esta</button>
+      <button class="btn linea">Guardar esta</button>
     </form>
   </article>
   {{end}}
@@ -27,7 +27,7 @@
 {{if gt (len .) 1}}
 <form class="actions" method="post" action="{{$.Base}}/rutinas/detectar">
   <input type="hidden" name="todas" value="1">
-  <button class="btn big">Guardar las {{len .}}</button>
+  <button class="btn acento">Guardar las {{len .}}</button>
   <a class="btn ghost" href="{{$.Base}}/rutinas">Cancelar</a>
 </form>
 {{end}}

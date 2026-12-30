@@ -2,7 +2,7 @@
   "apps": [
     { "name": "hola", "port": 8101, "title": "Hola", "hidden": true, "retired": true },
     { "name": "libros", "port": 8102, "max_upload_mb": 250, "memory_mb": 192, "title": "Libros" },
-    { "name": "asistente", "port": 8103, "memory_mb": 128, "title": "Asistente" },
+    { "name": "asistente", "port": 8103, "memory_mb": 128, "title": "Talia" },
     { "name": "noticias", "port": 8104, "title": "Noticias" },
     { "name": "agenda", "port": 8105, "title": "Agenda" },
     { "name": "entreno", "port": 8106, "max_upload_mb": 16, "title": "Entreno" },

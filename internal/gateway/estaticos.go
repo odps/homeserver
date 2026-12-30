@@ -51,7 +51,7 @@ var estaticos = sync.OnceValue(func() map[string]estatico {
 
 // urlEstatico es la dirección de un fichero con su hash; un nombre que no
 // existe es un fallo de la plantilla, y lo ven los tests. app.css es la hoja de
-// Administración entera, con la carcasa: la usa la página de la prueba de flujo.
+// Administración entera, con la carcasa.
 func urlEstatico(base, name string) string {
 	if name == "app.css" {
 		p := kitPanel().Prepare(&ui.Page{Raiz: true}, "", "")

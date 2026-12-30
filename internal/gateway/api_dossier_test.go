@@ -27,6 +27,7 @@ type dossierFalso struct {
 	estados  map[string]string // id → estado, por su nombre
 	fallo    string            // lo que contestan sus herramientas, si no va
 	conCola  bool              // sabe dar lo que hay por validar
+	colaMal  bool              // y falla al darlo
 	pedidos  []string          // herramienta y argumentos, o la ruta del PDF
 	cab      http.Header       // de la última
 	apagado  bool              // el conector, en sus ajustes
@@ -107,6 +108,9 @@ func (d *dossierFalso) herramienta(nombre string, args json.RawMessage) string {
 		d.estados[in.ID] = strings.ReplaceAll(in.Status[:1]+strings.ToLower(in.Status[1:]), "_", " ")
 		return da(`{"id":"`+in.ID+`","status":"`+d.estados[in.ID]+`","changed":true}`, false)
 	case "dossier_queue_list":
+		if d.colaMal {
+			return da("secreto de la base", true)
+		}
 		if d.conCola {
 			return da(`{"items":[
  {"application_id":"cmtres","role":"Ilustradora","company":"Otra S. A.","odds":7,"verdict":"Encaja casi todo, salvo el idioma.","warnings":["Es una agencia"],"stage":"needs-you","closed":false,"deadline":"2027-01-10","open_url":"https://empleo.example/3","questions":2},
@@ -156,6 +160,9 @@ func TestDossierEjemplos(t *testing.T) {
 	ejemplo("home.get-sin-ofertas", c.dossier("home.get", campos{}))
 	d.cambia(func() { d.conCola = true })
 	ejemplo("home.get", c.dossier("home.get", campos{}))
+	// Si solo fallan las ofertas, las candidaturas llegan igual.
+	d.cambia(func() { d.colaMal = true })
+	ejemplo("home.get-fallan-las-ofertas", c.dossier("home.get", campos{}))
 	ejemplo("application.get", c.dossier("application.get", campos{"id": "cmuno"}))
 	ejemplo("application.get-minima", c.dossier("application.get", campos{"id": "cmdos"}))
 	ejemplo("application.mark", c.dossier("application.mark", campos{"id": "cmuno", "from": "interview", "status": "offer"}))

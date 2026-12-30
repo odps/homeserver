@@ -67,9 +67,11 @@
 {{define "descargas"}}{{template "head" .}}
 <header class="hero">
   <h1>La app para Android</h1>
-  <p class="lead">Tus apps, Noticias y tus avisos, sin escribir la contraseña cada vez. Para Android 10 o posterior.</p>
+  <p class="lead">Tus apps, tus avisos y Talia en el móvil, sin escribir la contraseña cada vez. Para Android 10 o posterior.</p>
 </header>
-{{if not .EnMovil}}<p class="note">Abre esta página en el móvil donde la quieras: <span class="usuario">{{.Origen}}/descargas/</span></p>
+{{with .QR}}<div class="qr lleva"><img src="{{.}}" alt="Código QR con la dirección de esta página" width="220" height="220">
+  <div><p>Abre esta página en el móvil donde la quieras: apunta con su cámara al código, o escribe <span class="usuario">{{$.Origen}}/descargas/</span></p></div>
+</div>
 {{end}}<ol class="pasos">
   <li><h2>Descargar</h2>
     <p>Descárgala y ábrela para instalarla. La primera vez, Android dirá que tu navegador no puede instalar apps: toca <strong>Ajustes</strong>, activa <strong>Permitir desde esta fuente</strong> (o «Autorizar descargas de esta fuente») y vuelve atrás.</p>

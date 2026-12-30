@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1331,7 +1330,7 @@ func (c *contract) broken() {
 	c.create(who, c.anyEntity(), 0) // para que «changes» tenga algo que leer
 	sess := Session(c, c.env.MCP, who)
 	logs := &Log{}
-	c.env.Log = slog.New(slog.NewTextHandler(logs, nil))
+	c.env.Log = logs.Logger()
 	const engine = `'changes', 'sync_floor', 'idempotency', 'confirmations'`
 	for _, round := range []struct {
 		name   string

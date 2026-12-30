@@ -87,6 +87,10 @@ const stack = [location.hash || '#/']
 const scrolls = new Map()
 let currentHash = location.hash || '#/'
 
+// stale: ha llegado una versión nueva mientras se leía. Se aplica al salir del lector:
+// seguir mezclaría los módulos ya cargados con los nuevos.
+let stale = false
+
 async function route({ back = false } = {}) {
   const r = parse(location.hash || '#/')
   if (r.hash !== (location.hash || '#/') && r.hash !== location.hash) {
@@ -97,7 +101,11 @@ async function route({ back = false } = {}) {
   document.body.classList.toggle('reading', reading)
   if (!reading) {
     const { closeReader } = await import('./reader.js')
-    closeReader()
+    const saved = closeReader()
+    if (stale) {
+      await Promise.race([saved, new Promise(res => setTimeout(res, 1500))])
+      return location.reload()
+    }
     applyTheme()
   }
   markNav(r.section)
@@ -108,7 +116,7 @@ async function route({ back = false } = {}) {
   let rendering
   const render = () => (rendering ??= Promise.resolve(reading ? mod.showReader(view, Number(r.id)) : mod.show(view, r, { back })).catch(e => {
     console.error(e)
-    toast(e.message)
+    toast(e)
   }))
   const sleep = ms => new Promise(res => setTimeout(res, ms))
   if (document.startViewTransition && !reading && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -166,7 +174,7 @@ async function connectivity() {
 window.addEventListener('online', () => {
   if (!me.user) return location.reload() // se abrió sin saber de quién es
   connectivity()
-  toast('Conexión recuperada: progreso sincronizado')
+  toast('Conexión recuperada')
 })
 window.addEventListener('offline', connectivity)
 // Reintento periódico por si la red vuelve sin avisar (redes móviles).
@@ -182,7 +190,7 @@ if ('serviceWorker' in navigator) {
   // Versión nueva activada: se recarga para usarla, salvo a mitad de lectura.
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return
-    if (location.hash.startsWith('#/leer/')) toast('Hay una versión nueva: se aplicará al salir del lector')
+    if (location.hash.startsWith('#/leer/')) stale = true
     else location.reload()
   })
 }
@@ -259,6 +267,11 @@ if (me.user) {
 
 applyTheme()
 renderNav()
+// Las rutas van en el hash: un salto a «#view» cambiaría de página.
+document.querySelector('.skip')?.addEventListener('click', e => {
+  e.preventDefault()
+  view.focus()
+})
 window.addEventListener('libros:me', renderNav)
 // Lo pendiente no se envía hasta saber que la sesión es de esa persona. Si ahora no
 // se puede saber, lo hará el reintento de cada minuto o la vuelta de la red.

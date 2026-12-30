@@ -1,0 +1,143 @@
+{
+  "exercises": [
+    {
+      "exercise": "bench_press",
+      "name": "Press de banca con barra",
+      "kind": "reps",
+      "about": "Pecho · barra",
+      "aliases": [
+        "bench press",
+        "bench",
+        "banca",
+        "banca pecho",
+        "press banca",
+        "press de banca",
+        "barbell bench press",
+        "bb bench",
+        "flat bench",
+        "panca piana",
+        "distensioni su panca"
+      ],
+      "start": {
+        "reps": 8,
+        "kg": 60
+      },
+      "last": {
+        "day": "2026-10-27",
+        "summary": "3×8 · 60 kg · RIR 2"
+      }
+    },
+    {
+      "exercise": "dumbbell_bench_press",
+      "name": "Press de banca con mancuernas",
+      "kind": "reps",
+      "about": "Pecho · mancuerna",
+      "aliases": [
+        "dumbbell bench press",
+        "dumbell bench press",
+        "db bench",
+        "db bench press",
+        "dumbbell press",
+        "flat dumbbell press",
+        "press banca mancuernas",
+        "press con mancuernas",
+        "panca piana manubri"
+      ]
+    },
+    {
+      "exercise": "incline_dumbbell_press",
+      "name": "Press inclinado con mancuernas",
+      "kind": "reps",
+      "about": "Pecho · mancuerna",
+      "aliases": [
+        "incline press",
+        "incline dumbell",
+        "incline dunbell",
+        "incline dumbbell",
+        "incline bench press",
+        "incline bench press 30°",
+        "incline dumbbell press",
+        "incline dumbell press",
+        "incline db press",
+        "press inclinado",
+        "press inclinado mancuernas",
+        "panca inclinata",
+        "panca inclinata manubri"
+      ]
+    },
+    {
+      "exercise": "back_squat",
+      "name": "Sentadilla trasera con barra",
+      "kind": "reps",
+      "about": "Cuádriceps · barra",
+      "aliases": [
+        "squat",
+        "squats",
+        "back squat",
+        "sentadilla",
+        "sentadillas",
+        "sentadilla trasera",
+        "sentadilla con barra",
+        "high bar squat",
+        "low bar squat",
+        "barbell squat",
+        "squat bilanciere",
+        "accosciata"
+      ]
+    },
+    {
+      "exercise": "farmer_carry",
+      "name": "Paseo del granjero",
+      "kind": "distance",
+      "about": "Antebrazo · mancuerna",
+      "aliases": [
+        "farmers carry",
+        "farmer carry",
+        "farmer's carry",
+        "farmers walk",
+        "farmer walk",
+        "farmer",
+        "paseo granjero",
+        "camminata del contadino"
+      ],
+      "start": {
+        "meters": 20,
+        "kg": 22
+      },
+      "last": {
+        "day": "2026-10-27",
+        "summary": "3×20 m · 22 kg por lado"
+      }
+    },
+    {
+      "exercise": "hollow_hold",
+      "name": "Hollow hold",
+      "kind": "time",
+      "about": "Abdomen · peso corporal",
+      "aliases": [
+        "hollow",
+        "hollow body",
+        "hollow body hold",
+        "posicion hueca"
+      ],
+      "start": {
+        "seconds": 35
+      },
+      "last": {
+        "day": "2026-10-27",
+        "summary": "3×35 s"
+      }
+    },
+    {
+      "exercise": "w132",
+      "name": "Burpees",
+      "kind": "reps"
+    },
+    {
+      "exercise": "u1",
+      "name": "Máquina de press inclinado convergente con agarre neutro y apoyo en el pecho",
+      "kind": "reps",
+      "about": "Tuyo"
+    }
+  ]
+}

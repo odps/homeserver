@@ -1,7 +1,6 @@
 {{/* La hoja de componentes: todo lo de base.css y layout.html, con datos inventados. */}}
 {{define "muestra.html"}}{{template "head" .}}
 <section class="hero">
-  <p class="eyebrow">Movimientos</p>
   {{template "monthnav" .Month}}
   <div class="hero-meta"><span>23 movimientos</span><span>Quedan 9 días</span><a href="{{.Base}}/vacia">Ver el presupuesto</a></div>
 </section>
@@ -20,7 +19,7 @@
       <label><input type="radio" name="tipo" value="ingreso"> Ingreso</label>
     </fieldset>
     <div class="form-grid">
-      <label class="field">Importe <span class="help">en euros</span><input name="importe" inputmode="decimal" placeholder="12,50" required></label>
+      <label class="field">Importe <span class="help">en euros</span><input name="importe" inputmode="decimal" placeholder="12,50" required {{.Invalid "importe"}}>{{.FieldError "importe"}}</label>
       <label class="field">Fecha<input type="date" name="fecha" value="2026-11-21" required></label>
     </div>
     <label class="field">Concepto<input name="texto" value="{{.Text}}" maxlength="120" placeholder="Supermercado, gasolina, cena…"></label>
@@ -83,7 +82,7 @@
 {{define "nota.html"}}{{template "head" .}}
 <section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/">Notas</a></p>
-  <h1>{{.Text}}</h1>
+  <div class="hero-top"><h1>{{.Text}}</h1><a class="btn" href="{{.Base}}/">Compartir</a></div>
   <p class="lead">Una página con lo justo: el título, lo que se edita y cómo borrarlo.</p>
 </section>
 <form class="panel" method="post" action="{{.Base}}/nota/{{.ID}}">
@@ -94,11 +93,28 @@
 {{template "foot" .}}{{end}}
 
 {{define "vacia.html"}}{{template "head" .}}
-<section class="hero"><p class="eyebrow">Presupuesto</p><h1>Noviembre</h1></section>
-<section class="empty">
-  <p class="big">Sin movimientos en noviembre.</p>
-  <p>Apunta cada gasto con su importe y su concepto: la categoría la pone una regla y la puedes cambiar en <a href="{{.Base}}/">Categorías</a>.</p>
-</section>
+<header class="hero"><h1 class="vh">Presupuesto</h1><p class="manda">Quedan 282 €</p><div class="hero-meta">para 9 días</div></header>
+<div class="reparto">
+  <div>
+    <section class="group"><h2 class="titulo">Lo que se lee</h2>
+      <ul class="rows plain">
+        <li class="row"><div class="row-body"><span class="row-main row-title">Supermercado de la esquina</span><span class="row-side tnum">1.054,20 €</span><span class="row-meta">Comida · Tarjeta</span></div>
+          <div class="row-actions"><form method="post" action="{{.Base}}/nota/1"><button class="btn small primary">Hecho</button></form></div></li>
+        <li class="row"><a class="row-link" href="{{.Base}}/nota/2"><span class="row-main row-title">Cena</span><span class="row-side tnum">31,00 €</span></a></li>
+      </ul>
+      <ul class="chips"><li><a class="chip" href="{{.Base}}/vacia" aria-current="true">Todo</a></li><li><a class="chip" href="{{.Base}}/vacia">Hasta 5 min</a></li><li><a class="chip" href="{{.Base}}/vacia">Hasta 15 min</a></li></ul>
+    </section>
+    <section class="empty"><p class="big">Sin movimientos en noviembre.</p><a class="btn" href="{{.Base}}/">Ver octubre</a></section>
+  </div>
+  <div class="lado">
+    <form class="panel" method="post" action="{{.Base}}/nota/1">
+      <label class="field">Importe<input name="texto" inputmode="decimal"></label>
+      <div class="actions"><button class="btn acento">Apuntar gasto</button></div>
+    </form>
+    <p class="manda num">1.234,5 kg</p>
+    <button class="btn linea">Otra serie</button>
+  </div>
+</div>
 {{template "foot" .}}{{end}}
 
 {{define "rota.html"}}{{template "head" .}}<p>a medias{{.NoExiste}}</p>{{template "foot" .}}{{end}}

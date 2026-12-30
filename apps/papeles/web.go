@@ -1,6 +1,7 @@
 package papeles
 
 import (
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -8,7 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,9 +20,9 @@ import (
 	"homeserver/platform/ui"
 )
 
-// Páginas servidas desde el servidor, sin JavaScript: el inicio (lo caducado,
-// lo que caduca pronto y todo por tipo, con buscador), la ficha de cada
-// documento con sus archivos, el formulario y la subida de archivos.
+// Páginas servidas desde el servidor, sin JavaScript: el inicio (en hojas de
+// calendario, lo que caduca pronto y lo caducado; lo demás, por fecha, con buscador),
+// la ficha de cada documento, que empieza por sus fotos, y el alta, que también.
 
 //go:embed web
 var webFS embed.FS
@@ -34,11 +35,12 @@ type pageData struct {
 	Today string
 
 	// Inicio
-	Query   string
-	Total   int // documentos de la persona (sin filtrar)
-	Expired []docRow
-	Soon    []docRow
-	Groups  []docGroup
+	Query  string
+	Total  int      // documentos de la persona (sin filtrar)
+	First  *docRow  // el que manda: lo próximo que caduca o, si nada urge, lo último caducado
+	Fine   bool     // nada caduca pronto ni está caducado: First es lo primero en caducar
+	Sheets []docRow // los demás que caducan pronto y los caducados
+	Docs   []docRow // el resto o, al buscar, lo encontrado; por fecha
 
 	// Ficha
 	Doc         *docView
@@ -55,39 +57,34 @@ type docRow struct {
 	ID        int64
 	Title     string
 	Holder    string
+	Again     bool // el título ya dice el titular
 	Type      string
-	TypeLabel string
+	TypeLabel string // vacío si el título ya lo dice
 	Issuer    string
 	Expires   string // «1 mar 2027»
+	ExpiresTx string // «1 de marzo de 2027»
 	State     string // caducado, caduca_pronto, vigente, sin_caducidad
 	Days      int
 	Big       string // «23», «Hoy»
 	Unit      string // «días»
-	Lead      string // «Faltan», «Hace»
-	When      string // «faltan 23 días», «caducó hace 5 días»
+	Lead      string // «Faltan», «Hace», «Caduca»
 	Files     int
 
 	expiresISO string
 }
 
-type docGroup struct {
-	Label string
-	Docs  []docRow
-}
-
 // docView es la ficha de un documento.
 type docView struct {
 	docRow
-	Number    string
-	Issued    string // «12 ene 2022»
-	Months    int
-	Every     string // «cada año», «cada 6 meses»
-	Alerts    string // «60, 30 y 7 días antes»
-	Amount    string
-	Notes     string
-	Next      string // caducidad si se renueva por periodo («1 mar 2028»)
-	CanRenew  bool
-	ExpiresTx string // fecha larga
+	Number   string
+	Issued   string // «12 ene 2022»
+	Months   int
+	Every    string // «cada año», «cada 6 meses»
+	Alerts   string // «60, 30 y 7 días antes»
+	Amount   string
+	Notes    string
+	Next     string // caducidad si se renueva por periodo («1 mar 2028»)
+	CanRenew bool
 }
 
 type fileView struct {
@@ -97,7 +94,21 @@ type fileView struct {
 	Size  string
 	Mini  bool
 	W, H  int
-	Added string
+	MiniW int  // lo que mide de ancho la miniatura
+	Big   bool // se enseña entera y a su tamaño; las demás, con la miniatura
+}
+
+// Photos y PDFs reparten los archivos de la ficha.
+func (d pageData) Photos() []fileView { return pick(d.Files, true) }
+func (d pageData) PDFs() []fileView   { return pick(d.Files, false) }
+
+func pick(list []fileView, mini bool) (out []fileView) {
+	for _, f := range list {
+		if f.Mini == mini {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // docForm son los campos del formulario tal como se escribieron.
@@ -134,7 +145,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
 		Title: "Papeles", Accent: ui.Accent{Light: "#22568c", Dark: "#8db8f2"},
 		Foot: "Tus papeles, cifrados en tu servidor.", Web: webFS,
-		Funcs: template.FuncMap{"lines": lines}, Flashes: flashes, ShellOnly: true,
+		Funcs: template.FuncMap{"lines": lines}, Flashes: flashes,
 	})
 	if err != nil {
 		return nil, err
@@ -145,7 +156,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("GET /doc/{id}", w.User(w.docPage))
 	w.HandleFunc("GET /doc/{id}/editar", w.User(w.editDoc))
 	w.HandleFunc("POST /doc/{id}", w.User(w.saveDoc))
-	w.HandleFunc("POST /doc/{id}/borrar", w.User(w.deleteDoc))
+	w.Delete("/doc/{id}", w.deleteDoc)
 	w.HandleFunc("POST /doc/{id}/renovar", w.User(w.renewDoc))
 	w.HandleFunc("POST /doc/{id}/archivo", w.User(w.uploadFiles))
 	w.HandleFunc("GET /archivo/{id}", w.User(w.serveFile(false)))
@@ -225,21 +236,6 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// whenText es «faltan 23 días», «caduca hoy», «caducó hace 5 días».
-func whenText(days int) string {
-	switch {
-	case days == 0:
-		return "caduca hoy"
-	case days == 1:
-		return "caduca mañana"
-	case days == -1:
-		return "caducó ayer"
-	case days < 0:
-		return fmt.Sprintf("caducó hace %d días", -days)
-	}
-	return fmt.Sprintf("faltan %d días", days)
-}
-
 func everyText(m int) string {
 	switch {
 	case m == 0:
@@ -283,12 +279,15 @@ func sizeText(n int) string {
 func (w *web) row(d doc) docRow {
 	state, days := d.status(w.svc.today())
 	r := docRow{ID: d.ID, Title: d.Title, Holder: d.Holder, Type: d.Type, TypeLabel: typeLabel(d.Type), Issuer: d.Issuer,
-		Expires: shortDate(d.Expires), State: state, Days: days, Files: d.Files, expiresISO: d.Expires}
+		Expires: shortDate(d.Expires), ExpiresTx: longDate(d.Expires), State: state, Days: days, Files: d.Files, expiresISO: d.Expires}
+	if strings.HasPrefix(textx.Fold(r.Title), textx.Fold(r.TypeLabel)) {
+		r.TypeLabel = "" // «DNI», «DNI de Leo»: no se dice dos veces
+	}
+	r.Again = r.Holder != "" && strings.Contains(textx.Fold(r.Title), textx.Fold(r.Holder))
 	if state != stNone {
-		r.When = whenText(days)
 		switch {
 		case days == 0:
-			r.Big = "Hoy"
+			r.Lead, r.Big = "Caduca", "Hoy"
 		case days < 0:
 			r.Lead, r.Big, r.Unit = "Hace", strconv.Itoa(-days), plural(days, "día", "días")
 		default:
@@ -314,53 +313,45 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	w.render(rw, r, "inicio.html", d)
 }
 
-// homeData monta el inicio: lo caducado y lo que caduca pronto (sin
-// búsqueda) y todo, o lo encontrado, agrupado por tipo.
+// homeData monta el inicio: las hojas de lo caducado y de lo que caduca pronto, y lo
+// demás por fecha. Al buscar, todo lo encontrado va en la lista.
 func (w *web) homeData(list []doc, q string) pageData {
 	d := pageData{Query: q, Total: len(list)}
 	words := textx.Words(q)
-	var rows []docRow
 	for _, x := range list {
-		if len(words) > 0 && !x.matches(words) {
-			continue
+		if len(words) == 0 || x.matches(words) {
+			d.Docs = append(d.Docs, w.row(x))
 		}
-		rows = append(rows, w.row(x))
 	}
-	// Por tipo; dentro, primero lo que caduca antes y luego por título.
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if ti, tj := typeIndex(a.Type), typeIndex(b.Type); ti != tj {
-			return ti < tj
-		}
+	// Primero lo que caduca antes; al final, lo que no caduca.
+	slices.SortStableFunc(d.Docs, func(a, b docRow) int {
 		if (a.expiresISO == "") != (b.expiresISO == "") {
-			return b.expiresISO == ""
+			return strings.Compare(b.expiresISO, a.expiresISO)
 		}
-		if a.expiresISO != b.expiresISO {
-			return a.expiresISO < b.expiresISO
-		}
-		return textx.Fold(a.Title) < textx.Fold(b.Title)
+		return cmp.Or(strings.Compare(a.expiresISO, b.expiresISO), strings.Compare(textx.Fold(a.Title), textx.Fold(b.Title)))
 	})
-	for _, x := range rows {
-		if n := len(d.Groups); n == 0 || d.Groups[n-1].Label != x.TypeLabel {
-			d.Groups = append(d.Groups, docGroup{Label: x.TypeLabel})
-		}
-		g := &d.Groups[len(d.Groups)-1]
-		g.Docs = append(g.Docs, x)
-		if q == "" {
-			switch x.State {
-			case stExpired:
-				d.Expired = append(d.Expired, x)
-			case stSoon:
-				d.Soon = append(d.Soon, x)
-			}
-		}
-	}
-	// Lo caducado, de lo más reciente a lo más antiguo; lo que caduca
-	// pronto, de lo más cercano a lo más lejano.
-	sort.SliceStable(d.Expired, func(i, j int) bool { return d.Expired[i].Days > d.Expired[j].Days })
-	sort.SliceStable(d.Soon, func(i, j int) bool { return d.Soon[i].Days < d.Soon[j].Days })
 	if q != "" {
 		d.Title = "Buscar"
+		return d
+	}
+	var expired, soon, rest []docRow
+	for _, x := range d.Docs {
+		switch x.State {
+		case stExpired:
+			expired = append(expired, x)
+		case stSoon:
+			soon = append(soon, x)
+		default:
+			rest = append(rest, x)
+		}
+	}
+	slices.Reverse(expired) // lo que acaba de caducar, antes que lo viejo
+	d.Sheets, d.Docs = append(expired, soon...), rest
+	switch {
+	case len(d.Sheets) > 0:
+		d.First, d.Sheets = &d.Sheets[0], d.Sheets[1:]
+	case len(rest) > 0 && rest[0].State == stValid:
+		d.First, d.Fine = &rest[0], true
 	}
 	return d
 }
@@ -369,7 +360,7 @@ func (w *web) homeData(list []doc, q string) pageData {
 
 func (w *web) view(d doc) *docView {
 	v := &docView{docRow: w.row(d), Number: d.Number, Issued: shortDate(d.Issued), Months: d.Months, Every: everyText(d.Months),
-		Alerts: alertsLong(d.Alerts), Notes: d.Notes, ExpiresTx: longDate(d.Expires)}
+		Alerts: alertsLong(d.Alerts), Notes: d.Notes}
 	if d.Amount != nil {
 		v.Amount = euros(*d.Amount)
 	}
@@ -381,13 +372,18 @@ func (w *web) view(d doc) *docView {
 }
 
 func fileViews(list []fileMeta) []fileView {
-	out := make([]fileView, len(list))
+	const whole = 2 // las dos caras de un carné
+	out, photos := make([]fileView, len(list)), 0
 	for i, f := range list {
 		kind := "Imagen"
 		if f.Type == typePDF {
 			kind = "PDF"
 		}
-		out[i] = fileView{ID: f.ID, Name: f.Name, Kind: kind, Size: sizeText(f.Size), Mini: f.Mini, W: f.W, H: f.H, Added: shortDate(f.Created)}
+		out[i] = fileView{ID: f.ID, Name: f.Name, Kind: kind, Size: sizeText(f.Size), Mini: f.Mini, W: f.W, H: f.H}
+		if f.Mini && f.W > 0 && f.H > 0 {
+			photos++
+			out[i].MiniW, out[i].Big = min(thumbSide, thumbSide*f.W/f.H, f.W), photos <= whole
+		}
 	}
 	return out
 }
@@ -402,7 +398,7 @@ func (w *web) docData(r *http.Request, who app.Identity, id int64) (pageData, er
 	if err != nil {
 		return pageData{}, err
 	}
-	return pageData{Page: ui.Page{Title: x.Title}, Doc: w.view(x), Files: fileViews(files)}, nil
+	return pageData{Page: ui.Page{Title: x.Title, Class: "ficha"}, Doc: w.view(x), Files: fileViews(files)}, nil
 }
 
 func (w *web) docPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -421,6 +417,9 @@ func (w *web) docPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		return
 	}
 	q := r.URL.Query()
+	if q.Get("falta") == "archivo" {
+		d.Field, d.Error = "archivo", app.Bad("El papel está guardado, pero sin alguno de sus archivos: añádelo otra vez aquí.")
+	}
 	if fid, err := strconv.ParseInt(q.Get("quitar"), 10, 64); err == nil {
 		for i := range d.Files {
 			if d.Files[i].ID == fid {
@@ -431,8 +430,8 @@ func (w *web) docPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	w.render(rw, r, "doc.html", d)
 }
 
-// renderDoc vuelve a la ficha con un error (de la subida o de renovar).
-func (w *web) renderDoc(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, msg string) {
+// renderDoc vuelve a la ficha con un error en field: «archivo» o «fecha», la de renovar.
+func (w *web) renderDoc(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, field, msg string) {
 	d, err := w.docData(r, who, id)
 	if errors.Is(err, app.ErrNotFound) {
 		w.NotFound(rw, r)
@@ -442,7 +441,7 @@ func (w *web) renderDoc(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.Fail(rw, r, "ficha", err)
 		return
 	}
-	d.Error = app.Bad(msg)
+	d.Error, d.Field = app.Bad(msg), field
 	w.render(rw, r, "doc.html", d)
 }
 
@@ -460,12 +459,44 @@ func formOf(d doc) *docForm {
 	return f
 }
 
-func (w *web) renderForm(rw http.ResponseWriter, r *http.Request, who app.Identity, f *docForm, msg string) {
-	title := "Nuevo documento"
+// renderForm pinta el formulario, con lo que haya que corregir. files: traía archivos.
+func (w *web) renderForm(rw http.ResponseWriter, r *http.Request, f *docForm, problem error, files bool) {
+	title := "Un papel nuevo"
 	if f.ID > 0 {
 		title = "Editar"
 	}
-	w.render(rw, r, "form.html", pageData{Page: ui.Page{Title: title, Error: app.Bad(msg)}, Form: f, Types: typeOpts()})
+	d := pageData{Page: ui.Page{Title: title, Error: problem, Field: fieldOf(problem)}, Form: f, Types: typeOpts()}
+	if files {
+		d.Error = app.Bad(problem.Error() + " Y elige otra vez los archivos: el navegador no los guarda.")
+	}
+	w.render(rw, r, "form.html", d)
+}
+
+// fields: por qué palabra se sabe de qué campo es un error de doc.clean. Van en orden: el
+// de «la caducidad no puede ser anterior a la emisión» es de la caducidad.
+var fields = [][2]string{
+	{"título", "titulo"}, {"titular", "titular"}, {"número", "numero"}, {"emisor", "emisor"}, {"notas", "notas"}, {"caducidad", "caducidad"},
+	{"emisión", "emision"}, {"renovación", "cada_meses"}, {"importe", "importe"}, {"aviso", "avisos"}, {"tipo de documento", "tipo"},
+}
+
+func fieldOf(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case strings.Contains(err.Error(), "archivo"), strings.Contains(err.Error(), "foto"), strings.Contains(err.Error(), "20 MB"):
+		return "archivo"
+	}
+	for _, f := range fields {
+		if strings.Contains(strings.ToLower(err.Error()), f[0]) {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// InMore dice si el campo que está mal es de los de «Más datos», que entonces sale abierto.
+func (d pageData) InMore() bool {
+	return d.Error != nil && !slices.Contains([]string{"", "archivo", "tipo", "caducidad"}, d.Field)
 }
 
 func (w *web) newDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -475,7 +506,7 @@ func (w *web) newDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 			f.Type = t
 		}
 	}
-	w.renderForm(rw, r, who, f, "")
+	w.renderForm(rw, r, f, nil, false)
 }
 
 func (w *web) editDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -493,7 +524,7 @@ func (w *web) editDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 		w.Fail(rw, r, "editar", err)
 		return
 	}
-	w.renderForm(rw, r, who, formOf(x), "")
+	w.renderForm(rw, r, formOf(x), nil, false)
 }
 
 // docFromForm lee el formulario (sin validar lo que valida doc.clean).
@@ -520,6 +551,12 @@ func docFromForm(f *docForm) (doc, error) {
 	return d, nil
 }
 
+// formFrom es lo escrito en el formulario; get da el valor de un campo.
+func formFrom(id int64, get func(string) string) *docForm {
+	return &docForm{ID: id, Type: get("tipo"), Title: get("titulo"), Holder: get("titular"), Number: get("numero"), Issuer: get("emisor"),
+		Issued: get("emision"), Expires: get("caducidad"), Months: get("cada_meses"), Alerts: get("avisos"), Amount: get("importe"), Note: get("notas")}
+}
+
 func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
 	if id < 0 {
@@ -529,10 +566,6 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	if !httpx.Form(rw, r, maxForm) {
 		return
 	}
-	p := r.PostForm
-	f := &docForm{ID: id, Type: p.Get("tipo"), Title: p.Get("titulo"), Holder: p.Get("titular"), Number: p.Get("numero"),
-		Issuer: p.Get("emisor"), Issued: p.Get("emision"), Expires: p.Get("caducidad"), Months: p.Get("cada_meses"),
-		Alerts: p.Get("avisos"), Amount: p.Get("importe"), Note: p.Get("notas")}
 	if id > 0 {
 		if _, err := w.svc.store.doc(r.Context(), who.User, id); errors.Is(err, app.ErrNotFound) {
 			w.NotFound(rw, r)
@@ -542,38 +575,83 @@ func (w *web) saveDoc(rw http.ResponseWriter, r *http.Request, who app.Identity)
 			return
 		}
 	}
+	w.save(rw, r, who, formFrom(id, r.PostForm.Get), nil)
+}
+
+// addDoc es el alta, con sus archivos: POST /doc/0/archivo, porque la pasarela solo deja
+// pasar más de 1 MB en /doc/<id>/archivo.
+func (w *web) addDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	r.Body = http.MaxBytesReader(rw, r.Body, maxUpload+1<<20)
+	files, values, err := readUploads(r, "archivo")
+	f := formFrom(0, func(name string) string { return values[name] })
+	if err == errNoFile {
+		err = nil // los archivos son opcionales
+	}
+	for i := 0; err == nil && i < len(files); i++ {
+		// Lo que se ve sin abrirlo, antes de guardar nada: aún está a tiempo de cambiarlo.
+		if _, err = sniff(files[i].raw); len(files[i].raw) == 0 {
+			err = errEmptyFile
+		}
+		if app.IsBad(err) && len(files) > 1 { // cuál, que hay varios
+			err = app.Bad("«" + oneLine(files[i].name) + "»: " + err.Error())
+		}
+	}
+	if err != nil {
+		w.renderForm(rw, r, f, err, len(files) > 1)
+		return
+	}
+	w.save(rw, r, who, f, files)
+}
+
+// save guarda el papel y, si es nuevo, los archivos que traiga.
+func (w *web) save(rw http.ResponseWriter, r *http.Request, who app.Identity, f *docForm, files []upload) {
 	d, err := docFromForm(f)
+	if err == nil && f.ID == 0 && oneLine(d.Title) == "" && d.Type != "otro" {
+		d.Title = typeLabel(d.Type) // «DNI de Leo», y no otro «DNI» a secas
+		if h := oneLine(d.Holder); h != "" {
+			d.Title = textx.Clip(d.Title+" de "+h, maxTitle)
+		}
+	}
+	if err == nil && oneLine(d.Title) == "" {
+		err = app.Bad("Falta el título.")
+	}
+	id := f.ID
 	if err == nil {
 		id, err = w.svc.saveDoc(r.Context(), who.User, d)
 	}
 	switch {
 	case app.IsBad(err):
-		w.renderForm(rw, r, who, f, err.Error())
+		w.renderForm(rw, r, f, err, len(files) > 0)
+		return
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)
+		return
 	case err != nil:
 		w.Fail(rw, r, "guardar", err)
-	default:
-		back(rw, r, fmt.Sprintf("/doc/%d", id), "guardado")
+		return
 	}
+	lost := false
+	for i, u := range files {
+		files[i].raw = nil // ya guardado, no hace falta en memoria
+		if _, err := w.svc.addFile(r.Context(), who.User, id, "", u.name, u.raw); err != nil {
+			lost = true
+			if !app.IsBad(err) {
+				w.svc.log.Error("guardar un archivo del alta", "err", app.Cause(err))
+			}
+		}
+	}
+	if lost { // el papel ya está: se dice en su ficha, y recargar no lo guarda dos veces. Sin ancla: taparía el aviso
+		http.Redirect(rw, r, fmt.Sprintf("/doc/%d?falta=archivo", id), http.StatusSeeOther)
+		return
+	}
+	back(rw, r, fmt.Sprintf("/doc/%d", id), "guardado")
 }
 
-func (w *web) deleteDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	id := pathID(r)
-	if id <= 0 {
-		w.NotFound(rw, r)
-		return
+func (w *web) deleteDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
+	if err := w.svc.deleteDoc(r.Context(), who.User, httpx.ID(r)); err != nil {
+		return err
 	}
-	err := w.svc.deleteDoc(r.Context(), who.User, id)
-	if errors.Is(err, app.ErrNotFound) {
-		w.NotFound(rw, r)
-		return
-	}
-	if err != nil {
-		w.Fail(rw, r, "borrar", err)
-		return
-	}
-	back(rw, r, "/", "borrado")
+	return httpx.Back(rw, r, "/", "borrado")
 }
 
 func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -590,7 +668,7 @@ func (w *web) renewDoc(rw http.ResponseWriter, r *http.Request, who app.Identity
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)
 	case app.IsBad(err):
-		w.renderDoc(rw, r, who, id, err.Error())
+		w.renderDoc(rw, r, who, id, "fecha", err.Error())
 	case err != nil:
 		w.Fail(rw, r, "renovar", err)
 	default:
@@ -610,7 +688,7 @@ type upload struct {
 // varios, y de más de un campo «field» (el de elegir y el de la cámara, por
 // ejemplo), que si están vacíos no cuentan. Nada pasa por el disco en claro. Se
 // leen todos antes de guardar ninguno: una subida cortada no deja nada. Los demás
-// campos, que son ids, van en values.
+// campos van en values, también con un error.
 func readUploads(r *http.Request, field string) (list []upload, values map[string]string, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -627,31 +705,37 @@ func readUploads(r *http.Request, field string) (list []upload, values map[strin
 		}
 		return errTooBigAll
 	}
-	for n := 0; ; n++ {
+	const maxParts, maxField = 30, 32 << 10 // el campo más largo, las notas, son 4.000 letras
+	tooBig := false
+	for n, files := 0, 0; ; n++ {
 		part, err := mr.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, nil, readErr(err)
+			return nil, values, readErr(err)
 		}
-		if n >= maxDocFiles+4 {
-			return nil, nil, app.Bad("Como mucho 10 archivos a la vez.")
+		if n >= maxDocFiles+maxParts {
+			return nil, values, app.Bad("Como mucho 10 archivos a la vez.")
 		}
 		if name := part.FormName(); name != field {
-			b, err := io.ReadAll(io.LimitReader(part, 64))
+			b, err := io.ReadAll(io.LimitReader(part, maxField))
 			if err != nil {
-				return nil, nil, readErr(err)
+				return nil, values, readErr(err)
 			}
 			values[name] = string(b)
 			continue
 		}
+		if files++; files > maxDocFiles+4 {
+			return nil, values, app.Bad("Como mucho 10 archivos a la vez.")
+		}
 		b, err := io.ReadAll(io.LimitReader(part, maxFile+1))
 		if err != nil {
-			return nil, nil, readErr(err)
+			return nil, values, readErr(err)
 		}
 		if len(b) > maxFile {
-			return nil, nil, errTooBig
+			tooBig = true // se sigue leyendo: lo escrito va detrás
+			continue
 		}
 		name := part.FileName()
 		part.Close()
@@ -659,8 +743,11 @@ func readUploads(r *http.Request, field string) (list []upload, values map[strin
 			list = append(list, upload{name, b})
 		}
 	}
+	if tooBig {
+		return nil, values, errTooBig
+	}
 	if len(list) == 0 {
-		return nil, nil, errNoFile
+		return nil, values, errNoFile
 	}
 	return list, values, nil
 }
@@ -669,7 +756,11 @@ func readUploads(r *http.Request, field string) (list []upload, values map[strin
 // cuáles faltan y por qué.
 func (w *web) uploadFiles(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	id := pathID(r)
-	if id <= 0 {
+	if id == 0 {
+		w.addDoc(rw, r, who)
+		return
+	}
+	if id < 0 {
 		w.NotFound(rw, r)
 		return
 	}
@@ -689,11 +780,11 @@ func (w *web) uploadFiles(rw http.ResponseWriter, r *http.Request, who app.Ident
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)
 	case app.IsBad(err):
-		w.renderDoc(rw, r, who, id, err.Error())
+		w.renderDoc(rw, r, who, id, "archivo", err.Error())
 	case err != nil:
 		w.Fail(rw, r, "subir", err)
 	case len(failed) > 0:
-		w.renderDoc(rw, r, who, id, fmt.Sprintf("Guardados %d de %d. No se ha podido con %s",
+		w.renderDoc(rw, r, who, id, "archivo", fmt.Sprintf("Guardados %d de %d. No se ha podido con %s",
 			len(list)-len(failed), len(list), strings.Join(failed, " ")))
 	case len(list) > 1:
 		http.Redirect(rw, r, fmt.Sprintf("/doc/%d?ok=archivos#archivos", id), http.StatusSeeOther)

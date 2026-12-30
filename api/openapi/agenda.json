@@ -39,15 +39,22 @@
                     "type": "string",
                     "description": "AAAA-MM-DD"
                   },
+                  "last_day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, el último día; sin él, uno solo"
+                  },
                   "start": {
                     "type": "string",
                     "description": "HH:MM; sin ella, todo el día"
                   },
                   "end": {
                     "type": "string",
-                    "description": "HH:MM; si no es posterior a start, del día siguiente; sin ella, una hora"
+                    "description": "HH:MM; sin last_day y si no es posterior a start, del día siguiente; sin ella, una hora"
                   },
                   "place": {
+                    "type": "string"
+                  },
+                  "notes": {
                     "type": "string"
                   }
                 },
@@ -86,6 +93,10 @@
                         "id": {
                           "type": "string",
                           "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
+                        },
+                        "rev": {
+                          "type": "integer",
+                          "description": "para event.update y event.delete; falta en lo que solo se cambia en la web: lo que se repite"
                         },
                         "kind": {
                           "type": "string",
@@ -128,6 +139,295 @@
                         "routine": {
                           "type": "boolean",
                           "description": "es de su calendario de rutinas"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "papeles: lo pone Papeles y se cambia allí, así que va sin rev; falta en lo demás"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "su página, para web.open"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "title",
+                        "day",
+                        "path"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "event"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/event.delete": {
+      "post": {
+        "operationId": "event.delete",
+        "summary": "Borrar un evento",
+        "description": "Borra un evento que no se repite. Que ya no esté no es un error",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/agenda/event.update": {
+      "post": {
+        "operationId": "event.update",
+        "summary": "Cambiar un evento",
+        "description": "Cambia un evento que no se repite. Va entero, salvo las notas: si faltan, se quedan como están. Los avisos se conservan",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD"
+                  },
+                  "last_day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, el último día; sin él, uno solo"
+                  },
+                  "start": {
+                    "type": "string",
+                    "description": "HH:MM; sin ella, todo el día"
+                  },
+                  "end": {
+                    "type": "string",
+                    "description": "HH:MM; sin last_day y si no es posterior a start, del día siguiente; sin ella, no dura nada"
+                  },
+                  "place": {
+                    "type": "string",
+                    "description": "sin él, se queda sin lugar"
+                  },
+                  "notes": {
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "si falta, se quedan como están; vacías, se borran"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "title": "Dentista de ejemplo",
+                "day": "2026-01-16",
+                "start": "09:00",
+                "end": "09:45",
+                "notes": "Llevar la radiografía"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "event": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
+                        },
+                        "rev": {
+                          "type": "integer",
+                          "description": "para event.update y event.delete; falta en lo que solo se cambia en la web: lo que se repite"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "el día en que empieza; los días y las horas son los de Madrid"
+                        },
+                        "last_day": {
+                          "type": "string",
+                          "description": "el último, si no es el mismo"
+                        },
+                        "start": {
+                          "type": "string",
+                          "description": "HH:MM; falta si es de todo el día"
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "HH:MM; falta si no dura nada"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string",
+                          "description": "1000 letras como mucho"
+                        },
+                        "notes_cut": {
+                          "type": "boolean",
+                          "description": "hay más: están en la web"
+                        },
+                        "repeats": {
+                          "type": "string",
+                          "description": "cada cuánto, en palabras; falta si no se repite"
+                        },
+                        "routine": {
+                          "type": "boolean",
+                          "description": "es de su calendario de rutinas"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "papeles: lo pone Papeles y se cambia allí, así que va sin rev; falta en lo demás"
                         },
                         "path": {
                           "type": "string",
@@ -271,6 +571,10 @@
                                   "type": "string",
                                   "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
                                 },
+                                "rev": {
+                                  "type": "integer",
+                                  "description": "para event.update y event.delete; falta en lo que solo se cambia en la web: lo que se repite"
+                                },
                                 "kind": {
                                   "type": "string",
                                   "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
@@ -312,6 +616,10 @@
                                 "routine": {
                                   "type": "boolean",
                                   "description": "es de su calendario de rutinas"
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "papeles: lo pone Papeles y se cambia allí, así que va sin rev; falta en lo demás"
                                 },
                                 "path": {
                                   "type": "string",
@@ -469,6 +777,10 @@
                         },
                         "done": {
                           "type": "boolean"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "como en un evento; con él, rev es 0"
                         },
                         "path": {
                           "type": "string",
@@ -705,6 +1017,10 @@
                         "done": {
                           "type": "boolean"
                         },
+                        "source": {
+                          "type": "string",
+                          "description": "como en un evento; con él, rev es 0"
+                        },
                         "path": {
                           "type": "string",
                           "description": "su página, para web.open"
@@ -847,6 +1163,10 @@
                         },
                         "done": {
                           "type": "boolean"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "como en un evento; con él, rev es 0"
                         },
                         "path": {
                           "type": "string",
@@ -1008,6 +1328,10 @@
                         "done": {
                           "type": "boolean"
                         },
+                        "source": {
+                          "type": "string",
+                          "description": "como en un evento; con él, rev es 0"
+                        },
                         "path": {
                           "type": "string",
                           "description": "su página, para web.open"
@@ -1140,6 +1464,10 @@
                                   "type": "string",
                                   "description": "el mismo en todas las veces de lo que se repite, y en todos sus días"
                                 },
+                                "rev": {
+                                  "type": "integer",
+                                  "description": "para event.update y event.delete; falta en lo que solo se cambia en la web: lo que se repite"
+                                },
                                 "kind": {
                                   "type": "string",
                                   "description": "event, o task (una vez de una tarea que se repite: solo se enseña)"
@@ -1181,6 +1509,10 @@
                                 "routine": {
                                   "type": "boolean",
                                   "description": "es de su calendario de rutinas"
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "papeles: lo pone Papeles y se cambia allí, así que va sin rev; falta en lo demás"
                                 },
                                 "path": {
                                   "type": "string",
@@ -1241,6 +1573,10 @@
                           },
                           "done": {
                             "type": "boolean"
+                          },
+                          "source": {
+                            "type": "string",
+                            "description": "como en un evento; con él, rev es 0"
                           },
                           "path": {
                             "type": "string",

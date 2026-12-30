@@ -3,14 +3,17 @@ package agenda
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/emersion/go-ical"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/net/html"
 )
@@ -141,6 +144,20 @@ func (p *phoneAndWeb) save(page, action string, changes map[string]string) {
 		}
 	}
 	p.do("POST", action, "application/x-www-form-urlencoded", form.Encode())
+}
+
+// tools es Talia llamando a las tools de ana: lo que contesta, y si es un error.
+func tools(t *testing.T, svc *service) func(name string, args map[string]any) (string, bool) {
+	sess := toolSession(t, svc, "ana")
+	return func(name string, args map[string]any) (string, bool) {
+		t.Helper()
+		res, err := sess.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		b, _ := json.Marshal(res)
+		return string(b), res.IsError
+	}
 }
 
 func (p *phoneAndWeb) saveEvent(id int64, changes map[string]string) {
@@ -283,46 +300,88 @@ func TestWebSavePreservesEverything(t *testing.T) {
 	}
 }
 
-// El caso de la auditoría: retocar un vencimiento de Papeles en la web.
-func TestWebSaveKeepsDocumentReminders(t *testing.T) {
+// Un vencimiento de Papeles solo se cambia en Papeles. En el calendario del móvil se le puede
+// poner algo de uno (un aviso, un lugar), y se conserva cuando Papeles lo rehace.
+func TestDeadlineIsPapeles(t *testing.T) {
 	p := newPhoneAndWeb(t, "2027-01-01 12:00")
 	ctx := context.Background()
-	list := []deadline{{ID: 1, Title: "Caduca: DNI", Date: "2027-03-15", Alarms: []int{60, 7}}}
+	list := []deadline{{ID: 7, Title: "Caduca: DNI", Date: "2027-03-28", Alarms: []int{60, 7}}} // un día de 23 horas
 	if _, _, err := p.svc.syncDeadlines(ctx, "ana", list); err != nil {
 		t.Fatal(err)
 	}
-	l, _ := p.svc.agenda(ctx, "ana", at("2027-03-15 00:00"), at("2027-03-16 00:00"))
-	id := l[0].ID
-	alarmsOf := func() string {
-		o, err := p.svc.store.objectByID(ctx, "ana", id)
-		if err != nil {
-			t.Fatal(err)
+	l, _ := p.svc.agenda(ctx, "ana", at("2027-03-28 00:00"), at("2027-03-29 00:00"))
+	id, page := l[0].ID, "/evento/"+itoa(int(l[0].ID))
+	const file = "/dav/ana/calendarios/vencimientos/papeles-7.ics"
+	send := func(method, path, ctype, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("X-Auth-User", "ana")
+		r.Header.Set("X-Auth-Role", "usuario")
+		r.Header.Set("Content-Type", ctype)
+		rec := httptest.NewRecorder()
+		p.mux.ServeHTTP(rec, r)
+		return rec
+	}
+	stored := func() string { t.Helper(); return p.do("GET", file, "", "") }
+	first := stored()
+
+	// En la web se ve, y lleva a Papeles. Ni con el formulario de antes se cambia o se borra.
+	if got := p.do("GET", page, "", ""); !strings.Contains(got, `href="/papeles/doc/7"`) || !strings.Contains(got, "28 de marzo de 2027") ||
+		!strings.Contains(got, "el 21/03/2027 a las 09:00") || strings.Contains(got, `action="`+page) || strings.Contains(got, `name="titulo"`) {
+		t.Errorf("la ficha:\n%s", got)
+	}
+	for path, form := range map[string]string{page: "titulo=Otro&fecha=2028-03-28&fecha_fin=2028-03-28&todo_el_dia=1", page + "/borrar": "confirmar=1"} {
+		if rec := send("POST", path, "application/x-www-form-urlencoded", form); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Se cambia en Papeles.") {
+			t.Errorf("%s: %d\n%s", path, rec.Code, rec.Body)
 		}
-		m, _ := master(mustCal(t, o.Data))
-		return strings.Join(otherAlarms(m), "; ")
 	}
-	p.saveEvent(id, map[string]string{"lugar": "Comisaría"})
-	if got := alarmsOf(); got != "el 08/03/2027 a las 09:00; el 14/01/2027 a las 09:00" {
-		t.Fatalf("tras retocarlo: %s", got)
+	// Talia, tampoco.
+	call := tools(t, p.svc)
+	for name, args := range map[string]map[string]any{"agenda_modificar": {"id": id, "inicio": "2028-03-28"}, "agenda_borrar": {"id": id}, "tareas_completar": {"id": id}} {
+		if text, isErr := call(name, args); !isErr || !strings.Contains(text, "Se cambia en Papeles.") {
+			t.Errorf("%s: %s", name, text)
+		}
 	}
-	// Con un aviso más desde la web, siguen los de Papeles.
-	p.saveEvent(id, map[string]string{"aviso": "1440"})
-	if got := alarmsOf(); got != "el 08/03/2027 a las 09:00; el 14/01/2027 a las 09:00" {
-		t.Fatalf("tras añadir un aviso: %s", got)
+	if text, isErr := call("agenda_ver", map[string]any{"desde": "2027-03-28"}); isErr || !strings.Contains(text, `"origen":"papeles"`) {
+		t.Errorf("no dice de dónde es: %s", text)
+	}
+	// Ni el móvil: un 412, que le hace volver a leerlo.
+	for what, body := range map[string]string{
+		"el título": strings.Replace(first, "SUMMARY:Caduca: DNI", "SUMMARY:Otro", 1),
+		"la fecha":  strings.NewReplacer("DATE:20270328", "DATE:20280328", "DATE:20270329", "DATE:20280329").Replace(first),
+		"el fin":    strings.Replace(first, "DATE:20270329", "DATE:20270330", 1),
+		"las notas": strings.Replace(first, "DESCRIPTION:Vencimiento de Papeles.", "DESCRIPTION:Mío.", 1),
+		"repetirlo": strings.Replace(first, "END:VEVENT", "RRULE:FREQ=YEARLY\r\nEND:VEVENT", 1),
+	} {
+		if body == first {
+			t.Fatalf("%s: igual", what)
+		}
+		if rec := send("PUT", file, "text/calendar", body); rec.Code != http.StatusPreconditionFailed {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	if rec := send("DELETE", file, "", ""); rec.Code != http.StatusPreconditionFailed {
+		t.Errorf("borrarlo: %d", rec.Code)
+	}
+	if stored() != first {
+		t.Error("ha cambiado")
+	}
+
+	// Lo suyo, sí. Como lo manda otro calendario: con DURATION en vez de DTEND.
+	mine := strings.Replace(first, "END:VEVENT", "LOCATION:Comisaría\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-P1D\r\nEND:VALARM\r\nEND:VEVENT", 1)
+	mine = strings.Replace(mine, "DTEND;VALUE=DATE:20270329", "DURATION:P1D", 1)
+	if rec := send("PUT", file, "text/calendar", mine); rec.Code >= 300 {
+		t.Fatalf("un aviso más: %d %s", rec.Code, rec.Body)
+	}
+	if got := p.do("GET", page, "", ""); !strings.Contains(got, "1 día antes") || !strings.Contains(got, "Comisaría") {
+		t.Errorf("no se ve lo suyo:\n%s", got)
 	}
 	// Suena a su hora por el camino de siempre.
-	p.svc.now = func() time.Time { return at("2027-01-14 09:00") }
+	p.svc.now = func() time.Time { return at("2027-01-27 09:00") }
 	p.svc.fireAlarms(ctx)
 	if got, _ := p.svc.store.takeNotices(ctx, "ana", p.svc.now()); len(got) != 1 || !strings.Contains(got[0].Text, "Caduca: DNI") {
 		t.Fatalf("no avisa: %+v", got)
 	}
-	// Dos semanas más tarde, ya en horario de verano: los avisos fijos se
-	// mueven con él y siguen siendo a las 9:00.
-	p.saveEvent(id, map[string]string{"fecha": "2027-04-05", "fecha_fin": "2027-04-05"})
-	if got := alarmsOf(); got != "el 29/03/2027 a las 09:00; el 04/02/2027 a las 09:00" {
-		t.Fatalf("tras cambiar la fecha: %s", got)
-	}
-
 	// Si Papeles lo rehace (renovado), se conserva lo que puso la persona.
 	list[0].Date = "2037-03-15"
 	if n, _, err := p.svc.syncDeadlines(ctx, "ana", list); err != nil || n != 1 {
@@ -331,6 +390,179 @@ func TestWebSaveKeepsDocumentReminders(t *testing.T) {
 	e, _ := p.svc.entry(ctx, "ana", id)
 	if e.Location != "Comisaría" || len(e.Alarms) != 1 || e.Alarms[0] != 1440 || strings.Join(e.Others, "; ") != "el 08/03/2037 a las 09:00; el 14/01/2037 a las 09:00" {
 		t.Fatalf("renovado: %+v", e)
+	}
+	// Y lo que quita Papeles se quita.
+	if _, n, err := p.svc.syncDeadlines(ctx, "ana", nil); err != nil || n != 1 {
+		t.Fatalf("quitado: %d %v", n, err)
+	}
+	if rec := send("DELETE", file, "", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("borrar lo que no está: %d", rec.Code)
+	}
+}
+
+// Un vencimiento cambiado desde el móvil cuando aún se dejaba ya no se puede corregir en la agenda:
+// lo rehace la siguiente lista de Papeles, aunque allí no haya cambiado nada.
+func TestDeadlineRepaired(t *testing.T) {
+	p := newPhoneAndWeb(t, "2027-01-01 12:00")
+	ctx := context.Background()
+	list := []deadline{{ID: 7, Title: `Caduca: DNI, el de "Ana"; \ 1`, Date: "2027-03-28", Alarms: []int{60, 7}}}
+	sync := func() int {
+		t.Helper()
+		n, removed, err := p.svc.syncDeadlines(ctx, "ana", list)
+		if err != nil || removed != 0 {
+			t.Fatal(n, removed, err)
+		}
+		return n
+	}
+	sync()
+	c, err := p.svc.store.collection(ctx, "ana", "cal", deadlinesSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func() object {
+		t.Helper()
+		o, err := p.svc.store.objectByName(ctx, c.ID, "papeles-7.ics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	put := func(data string) {
+		t.Helper()
+		if _, err := p.svc.store.putObject(ctx, c.ID, "papeles-7.ics", mustCal(t, data), "", false, p.svc.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := stored()
+	own := "LOCATION:Comisaría\r\nCOLOR:red\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-P1D\r\nEND:VALARM\r\nEND:VEVENT"
+	mine := strings.Replace(first.Data, "END:VEVENT", own, 1)
+	put(mine)
+	if n := sync(); n != 0 || stored().Data != mustEncode(t, mine) {
+		t.Fatalf("rehace uno que solo tiene cosas de la persona: %d\n%s", n, stored().Data)
+	}
+	want, _ := p.svc.entry(ctx, "ana", first.ID)
+	for what, r := range map[string]*strings.Replacer{
+		"el título":  strings.NewReplacer("SUMMARY:Caduca: DNI", "SUMMARY:Otro"),
+		"la fecha":   strings.NewReplacer("DATE:20270328", "DATE:20280328", "DATE:20270329", "DATE:20280329"),
+		"el fin":     strings.NewReplacer("DATE:20270329", "DATE:20270330"),
+		"con hora":   strings.NewReplacer(";VALUE=DATE:20270328", ":20270328T100000Z", ";VALUE=DATE:20270329", ":20270328T110000Z"),
+		"las notas":  strings.NewReplacer("DESCRIPTION:Vencimiento de Papeles.", "DESCRIPTION:Mío."),
+		"se repite":  strings.NewReplacer("LOCATION:", "RRULE:FREQ=YEARLY\r\nLOCATION:"),
+		"sin título": strings.NewReplacer("SUMMARY:", "X-OTRO:"),
+	} {
+		bad := r.Replace(mine)
+		if bad == mine {
+			t.Fatalf("%s: igual", what)
+		}
+		put(bad)
+		if n := sync(); n != 1 {
+			t.Errorf("%s: no lo corrige (%d)", what, n)
+			continue
+		}
+		got, _ := p.svc.entry(ctx, "ana", first.ID)
+		if got.Rev <= want.Rev { // quien lo tuviera a la vista se entera
+			t.Errorf("%s: revisión %d", what, got.Rev)
+		}
+		got.Rev = want.Rev
+		if !reflect.DeepEqual(got, want) || !strings.Contains(stored().Data, "COLOR:red") {
+			t.Errorf("%s:\n%+v\nse esperaba\n%+v\n%s", what, got, want, stored().Data)
+		}
+		if n := sync(); n != 0 {
+			t.Errorf("%s: lo rehace otra vez", what)
+		}
+	}
+
+	// Si el móvil lo cambia mientras tanto, no se pisa: Papeles lo vuelve a intentar.
+	put(strings.Replace(mine, "DATE:20270329", "DATE:20270330", 1))
+	theirs := strings.Replace(mine, "Comisaría", "Otra", 1)
+	d := list[0]
+	if err := d.check(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = p.svc.syncExternal(ctx, c.ID, deadlinesPrefix, deadlinesMark, map[string]extEvent{"papeles-7.ics": {mark: d.mark(), same: sameDeadline,
+		build: func(now time.Time) (*ical.Calendar, error) { put(theirs); return deadlineEvent(d, now) }}})
+	if !errors.Is(err, errConflict) || !strings.Contains(stored().Data, "LOCATION:Otra") {
+		t.Errorf("pisa lo del móvil: %v\n%s", err, stored().Data)
+	}
+}
+
+// mustEncode es data tal como la guarda la agenda.
+func mustEncode(t *testing.T, data string) string {
+	t.Helper()
+	s, err := encodeCal(mustCal(t, data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// El fin del último día de 9999 cae en el año 10000, que en iCalendar no cabe: la consulta por
+// fechas del móvil fallaba entera.
+func TestYearsOutOfRange(t *testing.T) {
+	p := newPhoneAndWeb(t, "2026-11-01 12:00")
+	ctx := context.Background()
+	p.putEvent("BEGIN:VEVENT", "UID:m", "DTSTAMP:20261101T000000Z", "SUMMARY:Dentista", "DTSTART:20261105T090000Z", "DTEND:20261105T100000Z", "END:VEVENT")
+	for name, lines := range map[string][]string{ // lo que ya hubiera guardado
+		"a.ics": {"BEGIN:VEVENT", "UID:a", "DTSTAMP:20261101T000000Z", "SUMMARY:Lejano", "DTSTART;VALUE=DATE:99991231", "DTEND;VALUE=DATE:100000101", "END:VEVENT"},
+		"t.ics": {"BEGIN:VTODO", "UID:t", "DTSTAMP:20261101T000000Z", "SUMMARY:Tarea", "DTSTART;VALUE=DATE:100000101", "RRULE:FREQ=YEARLY", "END:VTODO"},
+	} {
+		p.do("PUT", "/dav/ana/calendarios/personal/"+name, "text/calendar", ics(lines...))
+	}
+	for comp, want := range map[string]string{"VEVENT": "Dentista", "VTODO": ""} {
+		body := p.do("REPORT", "/dav/ana/calendarios/personal/", "application/xml", `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+			<d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="`+comp+`">
+			<c:time-range start="20261101T000000Z" end="20261201T000000Z"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`)
+		if !strings.Contains(body, "multistatus") || !strings.Contains(body, want) || strings.Contains(body, "Lejano") {
+			t.Errorf("%s: %s", comp, body)
+		}
+	}
+
+	call := tools(t, p.svc)
+	if text, isErr := call("agenda_buscar", map[string]any{"texto": "Lejano"}); isErr || !strings.Contains(text, "9999-12-31") {
+		t.Errorf("no se puede buscar: %s", text)
+	}
+	const bad = "El año tiene que estar entre 1970 y 2100."
+	for i, x := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"agenda_crear_evento", map[string]any{"titulo": "x", "inicio": "9999-12-31"}},
+		{"agenda_crear_evento", map[string]any{"titulo": "x", "inicio": "2026-11-05", "fin": "9999-12-31"}},
+		{"agenda_crear_evento", map[string]any{"titulo": "x", "inicio": "0001-01-01 10:00"}},
+		{"tareas_crear", map[string]any{"titulo": "x", "vence": "9999-12-31"}},
+		{"rutinas_crear", map[string]any{"titulo": "x", "dias": []string{"lunes"}, "inicio": "10:00", "fin": "11:00", "desde": "9999-12-01"}},
+		{"rutinas_crear", map[string]any{"titulo": "x", "dias": []string{"lunes"}, "inicio": "10:00", "fin": "11:00", "hasta": "9999-12-31"}},
+	} {
+		if text, isErr := call(x.tool, x.args); !isErr || !strings.Contains(text, bad) {
+			t.Errorf("%d %s: %s", i, x.tool, text)
+		}
+	}
+	form := func(path, body string) (int, string) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("X-Auth-User", "ana")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		p.mux.ServeHTTP(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+	for _, body := range []string{"titulo=x&todo_el_dia=1&fecha=9999-12-31&fecha_fin=9999-12-31", "titulo=x&todo_el_dia=1&fecha=2026-11-05&fecha_fin=2101-01-01",
+		"tipo=tarea&titulo=x&fecha=1969-12-31"} {
+		if code, page := form("/evento", body); code != http.StatusOK || !strings.Contains(page, bad) || !strings.Contains(page, `aria-invalid="true"`) {
+			t.Errorf("%s: %d", body, code)
+		}
+	}
+	// El último día que vale, y arreglar el que ya estaba.
+	if code, _ := form("/evento", "titulo=Ultimo&todo_el_dia=1&fecha=2100-12-31&fecha_fin=2100-12-31"); code != http.StatusSeeOther {
+		t.Errorf("31-12-2100: %d", code)
+	}
+	l, err := p.svc.searchEntries(ctx, "ana", "Lejano")
+	if err != nil || len(l) != 1 {
+		t.Fatal(l, err)
+	}
+	p.saveEvent(l[0].ID, map[string]string{"titulo": "Lejano de verdad"})
+	p.saveEvent(l[0].ID, map[string]string{"fecha": "2027-01-01", "fecha_fin": "2027-01-01"})
+	if e, _ := p.svc.entry(ctx, "ana", l[0].ID); e.Title != "Lejano de verdad" || e.When != "vie 1 ene, todo el día" {
+		t.Errorf("no se arregla: %+v", e)
 	}
 }
 

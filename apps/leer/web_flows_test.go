@@ -71,6 +71,16 @@ func TestWebFlows(t *testing.T) {
 		!strings.Contains(body, "No se ha podido leer la página") || !strings.Contains(body, `name="etiqueta" value="huerto"`) {
 		t.Fatalf("pendientes: %d", code)
 	}
+	// Los minutos mandan, y se puede pedir lo que cabe en un rato; lo que no se ha leído, no.
+	if !strings.Contains(body, " min de lectura</p>") || !strings.Contains(body, `aria-current="true">Todo</a>`) {
+		t.Error("la portada no dice cuánto queda por leer")
+	}
+	if _, body := e.get("/?hasta=15", "ana"); !strings.Contains(body, "Cómo cultivar tomates") || strings.Contains(body, "No se ha podido leer") || !strings.Contains(body, `name="hasta" value="15"`) {
+		t.Error("el filtro de 15 minutos")
+	}
+	if _, body := e.get("/?hasta=7", "ana"); !strings.Contains(body, "No se ha podido leer") {
+		t.Error("un rato que no existe debería enseñar todo")
+	}
 	list, _, _ := e.svc.store.list(ctx, "ana", filter{List: listAll})
 	var tom, bad article
 	for _, a := range list {
@@ -84,7 +94,7 @@ func TestWebFlows(t *testing.T) {
 
 	// Leer.
 	code, body = e.get("/articulo/"+id, "ana")
-	if code != 200 || !strings.Contains(body, "<h1 class=\"reader-title\" lang=\"es\">Cómo cultivar tomates en el balcón</h1>") || !strings.Contains(body, "Lo básico de los tomates") ||
+	if code != 200 || !strings.Contains(body, "<h1 class=\"titular\" lang=\"es\">Cómo cultivar tomates en el balcón</h1>") || !strings.Contains(body, "Lo básico de los tomates") ||
 		strings.Contains(body, "<script") || strings.Contains(body, "rastreo") {
 		t.Fatalf("lector: %d", code)
 	}
@@ -97,11 +107,11 @@ func TestWebFlows(t *testing.T) {
 
 	// Marcar.
 	for _, c := range []struct{ campo, valor, volver, want string }{
-		{"leido", "1", "articulo", "/articulo/" + id + "?ok=leido"},
-		{"favorito", "1", "favoritos", "/favoritos?ok=favorito"},
-		{"archivado", "1", "pendientes", "/?ok=archivado"},
-		{"archivado", "0", "archivo", "/archivo?ok=devuelto"},
-		{"leido", "0", "https://otro.ejemplo.es/", "/?ok=no-leido"},
+		{"leido", "1", "articulo", "/articulo/" + id + "?ok=leido#hacer"},
+		{"favorito", "1", "favoritos", "/favoritos?ok=favorito#a" + id},
+		{"archivado", "1", "pendientes", "/?ok=archivado#a" + id},
+		{"archivado", "0", "archivo", "/archivo?ok=devuelto#a" + id},
+		{"leido", "0", "https://otro.ejemplo.es/", "/?ok=no-leido#a" + id},
 	} {
 		code, loc, _ := e.post("/articulo/"+id+"/marcar", "ana", url.Values{"campo": {c.campo}, "valor": {c.valor}, "volver": {c.volver}})
 		if code != http.StatusSeeOther || loc != c.want {
@@ -132,11 +142,16 @@ func TestWebFlows(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "Resultados") || !strings.Contains(body, "Cómo cultivar tomates") || !strings.Contains(body, `aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v4H4z"/>`) {
 		t.Fatalf("buscar: %d", code)
 	}
-	if _, _, body := e.post("/buscar", "ana", url.Values{"etiqueta": {"JARDÍN"}}); !strings.Contains(body, "Cómo cultivar tomates") || !strings.Contains(body, `class="chip on"`) {
+	if _, _, body := e.post("/buscar", "ana", url.Values{"etiqueta": {"JARDÍN"}}); !strings.Contains(body, "Cómo cultivar tomates") || !strings.Contains(body, `value="jardín" aria-pressed="true"`) {
 		t.Fatal("por etiqueta")
 	}
 	if _, _, body := e.post("/buscar", "ana", url.Values{"q": {"inexistente"}}); !strings.Contains(body, "No ha salido nada") {
 		t.Fatal("sin resultados")
+	}
+	// Poner la estrella desde una búsqueda no la pierde.
+	if code, _, body := e.post("/articulo/"+id+"/marcar", "ana", url.Values{"campo": {"favorito"}, "valor": {"1"}, "lista": {"archivo"}, "q": {"tomates"}}); code != 200 ||
+		!strings.Contains(body, "«tomates»") || !strings.Contains(body, `/marcar#a`+id+`"`) || !strings.Contains(body, "Quitar de favoritos: Cómo cultivar") {
+		t.Fatalf("marcar desde la búsqueda: %d", code)
 	}
 
 	// Tamaño de letra y ajustes.

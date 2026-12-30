@@ -44,7 +44,7 @@ func (s store) addTurns(ctx context.Context, chat int64, turns ...turn) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		for _, t := range turns {
 			c := cutClean(t.Content, maxTurn)
-			if _, err := tx.Exec(ctx, `INSERT INTO messages (chat_id, role, sealed, said_at) VALUES ($1, $2, $3, now())`, chat, t.Role, s.box.SealString(sealTurn, c)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO messages (chat_id, role, sealed, said_at, created_at) VALUES ($1, $2, $3, now(), `+trasElCorte+`)`, chat, t.Role, s.box.SealString(sealTurn, c)); err != nil {
 				return err
 			}
 		}

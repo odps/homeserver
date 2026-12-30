@@ -1,25 +1,20 @@
 {{define "hoy.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Hábitos</p>
-  <h1 class="date">{{.Day.Label}}</h1>
-  <nav class="day-nav" aria-label="Cambiar de día">
-    <a href="{{.Base}}/?dia={{.Day.Prev}}">← Día anterior</a>
-    {{with .Day.Next}}<a href="{{$.Base}}/?dia={{.}}">Día siguiente →</a>{{end}}
-    {{if not .Day.IsToday}}<a class="now" href="{{.Base}}/">Volver a hoy</a>{{end}}
-  </nav>
+<div class="hoy">
+<div>
+<section class="hero">
+  <h1>{{.Day.Label}}</h1>
+  {{template "dias" (dias . "/" "")}}
+  {{if .Items}}<p class="titulo cuenta">{{.DoneN}} de {{len .Items}} hechos</p>{{end}}
 </section>
 
 {{if .Items}}
-<section class="group">
-  <h2 class="label">{{if .Day.IsToday}}Para hoy{{else}}Ese día tocaba{{end}}</h2>
-  <ul class="habits">{{range .Items}}{{template "item" .}}{{end}}</ul>
-</section>
+<h2 class="vh">{{if .Day.IsToday}}Para hoy{{else}}Ese día tocaba{{end}}</h2>
+<ul class="habits">{{range .Items}}{{template "item" .}}{{end}}</ul>
 {{end}}
 
 {{if .Others}}
-<section class="group others">
-  <h2 class="label">{{if .Day.IsToday}}Hoy no toca{{else}}Ese día no tocaba{{end}}</h2>
-  <p class="quiet">Los de otros días de la semana y los semanales ya cumplidos. Si lo has hecho igualmente, márcalo.</p>
+<section class="group">
+  <h2 class="titulo">{{if .Day.IsToday}}Hoy no toca{{else}}Ese día no tocaba{{end}}</h2>
   <ul class="habits">{{range .Others}}{{template "item" .}}{{end}}</ul>
 </section>
 {{end}}
@@ -27,19 +22,31 @@
 {{if and (not .Items) (not .Others)}}
 <section class="empty">
   <p class="big">Aún no tienes hábitos.</p>
-  <p>Empieza con uno pequeño: beber agua, leer 20 minutos, estirar… <a href="{{.Base}}/habito/nuevo">Crear un hábito</a>.</p>
+  <a class="btn primary" href="{{.Base}}/habito/nuevo">Crear un hábito</a>
 </section>
 {{end}}
 
 {{with .Journal}}
-<section class="journal-cta">
+<section class="diario-cta">
   {{if .Written}}
-  <p>📓 Diario de {{if .Today}}hoy{{else}}ese día{{end}}: escrito.</p>
-  <a class="btn small" href="{{$.Base}}/diario?dia={{$.Day.ISO}}">Verlo</a>
+  <p>Diario de {{if .Today}}hoy{{else}}ese día{{end}}: escrito.</p>
+  <a class="btn" href="{{$.Base}}/diario?dia={{$.Day.ISO}}">Verlo</a>
   {{else}}
-  <p>📓 ¿Qué tal {{if .Today}}el día{{else}}fue ese día{{end}}? Apunta tu ánimo, tu energía y cómo has dormido.</p>
-  <a class="btn small primary" href="{{$.Base}}/diario?dia={{$.Day.ISO}}">Escribir</a>
+  <p>¿Qué tal {{if .Today}}el día{{else}}fue ese día{{end}}?</p>
+  <a class="btn linea" href="{{$.Base}}/diario?dia={{$.Day.ISO}}">Escribir</a>
   {{end}}
 </section>
 {{end}}
+</div>
+
+{{if .Matrix}}
+<section class="matriz" aria-labelledby="matriz">
+  <h2 class="titulo" id="matriz">Los últimos 30 días</h2>
+  <ul>{{range .Matrix}}
+    <li><a class="link" href="{{$.Base}}/habito/{{.ID}}">{{.Name}}</a>{{with .Squares}}<svg viewBox="0 0 {{.W}} 16" role="img" aria-label="{{.Label}}">{{range .Cells}}{{if eq .Class "libre"}}<circle class="libre" cx="{{.X}}" cy="8" r="2" transform="translate(8)"/>{{else}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="15" height="15" rx="4"/>{{end}}{{end}}</svg>{{end}}</li>{{end}}
+  </ul>
+  <p class="ejes" aria-hidden="true"><span>hace 30 días</span><span>hoy</span></p>
+</section>
+{{end}}
+</div>
 {{template "foot" .}}{{end}}

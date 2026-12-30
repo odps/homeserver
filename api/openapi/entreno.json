@@ -14,6 +14,164 @@
     }
   ],
   "paths": {
+    "/api/v1/entreno/exercises.get": {
+      "post": {
+        "operationId": "exercises.get",
+        "summary": "Ver los ejercicios que hay",
+        "description": "Todos los que se pueden apuntar, con lo de la última vez: para buscarlos sin red",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "exercises": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "exercise": {
+                            "type": "string",
+                            "description": "su clave, la que se manda al apuntar"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "description": "reps, time (seconds) o distance (meters)"
+                          },
+                          "about": {
+                            "type": "string",
+                            "description": "«Pecho · barra»"
+                          },
+                          "aliases": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "otros nombres, para buscarlo"
+                          },
+                          "start": {
+                            "type": [
+                              "null",
+                              "object"
+                            ],
+                            "properties": {
+                              "reps": {
+                                "type": "integer"
+                              },
+                              "seconds": {
+                                "type": "integer"
+                              },
+                              "meters": {
+                                "type": "number"
+                              },
+                              "kg": {
+                                "type": "number"
+                              },
+                              "rir": {
+                                "type": [
+                                  "null",
+                                  "integer"
+                                ],
+                                "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                              }
+                            },
+                            "description": "una serie de la última vez, para empezar por ahí"
+                          },
+                          "last": {
+                            "type": [
+                              "null",
+                              "object"
+                            ],
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string",
+                                "description": "«3×10 · 50 kg · RIR 2»"
+                              }
+                            },
+                            "description": "la última vez antes de hoy; falta si es la primera",
+                            "required": [
+                              "day",
+                              "summary"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "exercise",
+                          "name",
+                          "kind"
+                        ]
+                      },
+                      "description": "todos: los del catálogo y los de la persona"
+                    }
+                  },
+                  "required": [
+                    "exercises"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/entreno/progress.get": {
       "post": {
         "operationId": "progress.get",
@@ -647,6 +805,10 @@
                               "type": "integer"
                             },
                             "description": "0 domingo … 6 sábado; vacío, sin día fijo"
+                          },
+                          "minutes": {
+                            "type": "integer",
+                            "description": "lo que dura, si la persona lo ha dicho"
                           },
                           "items": {
                             "type": "array",

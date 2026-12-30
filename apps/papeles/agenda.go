@@ -11,12 +11,15 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"homeserver/platform/textx"
 )
 
 // Agenda: los avisos de vencimiento los manda la Agenda, como eventos de todo
 // el día en su calendario «Vencimientos» con recordatorios. Tras cada cambio
 // (y con el botón de la web) se le manda la lista completa de caducidades de
-// la persona. Las dos apps hablan por 127.0.0.1, sin pasar por la pasarela.
+// la persona, y una vez al día la de todos, por si la Agenda no estaba. Las dos
+// apps hablan por 127.0.0.1, sin pasar por la pasarela.
 // Solo sale el título y el titular: nunca el número ni las notas.
 
 type agendaClient struct {
@@ -83,11 +86,18 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []expiry) (a
 	return res, nil
 }
 
+// La Agenda no admite un título más largo ni una fecha anterior, y rechaza la lista entera: por
+// un documento se quedarían todos sin aviso.
+const (
+	maxExpiryTitle = 160
+	firstExpiry    = "2000-01-01"
+)
+
 // expiries son los documentos con caducidad, por fecha.
 func expiries(list []doc) []expiry {
 	out := []expiry{}
 	for _, d := range list {
-		if d.Expires == "" {
+		if d.Expires < firstExpiry { // o sin ella
 			continue
 		}
 		title := "Caduca: " + d.Title
@@ -98,7 +108,7 @@ func expiries(list []doc) []expiry {
 		if alerts == nil {
 			alerts = []int{}
 		}
-		out = append(out, expiry{ID: d.ID, Title: title, Date: d.Expires, Alerts: alerts})
+		out = append(out, expiry{ID: d.ID, Title: textx.Line(title, maxExpiryTitle), Date: d.Expires, Alerts: alerts})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Date != out[j].Date {
@@ -128,7 +138,7 @@ func (s *service) syncAgenda(ctx context.Context, owner string) (agendaResult, e
 }
 
 // syncAgendaQuiet es syncAgenda tras un cambio: si la Agenda falla, queda en
-// el log (sin datos) y se arregla con el botón de la web.
+// el log (sin datos) y se repite en un rato (syncAll).
 func (s *service) syncAgendaQuiet(ctx context.Context, owner string) {
 	if s.agenda == nil {
 		return
@@ -137,5 +147,22 @@ func (s *service) syncAgendaQuiet(ctx context.Context, owner string) {
 	defer cancel()
 	if _, err := s.syncAgenda(ctx, owner); err != nil {
 		s.log.Warn("vencimientos a la agenda", "err", err)
+		s.agendaJob.Soon(agendaRetry)
 	}
+}
+
+const agendaRetry = 10 * time.Minute
+
+// syncAll manda a la Agenda las caducidades de todos. Que falle lo de uno no deja a los demás
+// sin lo suyo.
+func (s *service) syncAll(ctx context.Context) error {
+	if s.agenda == nil {
+		return nil
+	}
+	owners, err := s.store.owners(ctx)
+	for _, owner := range owners {
+		_, oerr := s.syncAgenda(ctx, owner)
+		err = errors.Join(err, oerr)
+	}
+	return err
 }

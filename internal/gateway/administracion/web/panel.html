@@ -1,5 +1,6 @@
-{{- /* La página de Administración: todas las secciones, una tras otra. Cada una es una
-plantilla «sec-…» que también se pide suelta (/panel/frag/…), para refrescarla. */ -}}
+{{- /* La página de Administración: el resumen, con lo que falla, y las demás secciones
+plegadas. Cada una es una plantilla «sec-…» que también se pide suelta (/panel/frag/…), para
+refrescarla. El ancla va dentro del plegable: así el navegador lo abre al ir a ella. */ -}}
 
 {{template "head" .}}
 <div class="shell">
@@ -12,7 +13,7 @@ plantilla «sec-…» que también se pide suelta (/panel/frag/…), para refres
     <a href="#copias"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><span>Copias</span></a>
     <p class="nav-label">Gestión</p>
     <a href="#users"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.2 14.2A6.5 6.5 0 0 1 21.5 20"/></svg><span>Cuentas</span></a>
-    <a href="#asistente"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v7.5a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.3A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 9.8h7"/></svg><span>Asistente</span></a>
+    <a href="#asistente"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v7.5a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.3A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 9.8h7"/></svg><span>Talia</span></a>
     <a href="#avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>Avisos</span></a>
     <a href="#security"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/></svg><span>Seguridad</span></a>
   </nav>
@@ -45,14 +46,30 @@ plantilla «sec-…» que también se pide suelta (/panel/frag/…), para refres
     {{end}}
 
     <section id="resumen" class="section overview" aria-label="Resumen" data-refresh="/panel/frag/resumen" data-interval="30">{{template "sec-resumen" .}}</section>
+    <details class="plegada"{{if eq .Abre "apps"}} open{{end}}><summary class="sec-head"><h2 id="h-apps">Apps</h2><span class="sec-que">Abrirlas, reiniciarlas y sus servicios</span></summary>
     <section id="apps" class="section" aria-labelledby="h-apps" data-refresh="/panel/frag/apps" data-interval="20">{{template "sec-apps" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "phone"}} open{{end}}><summary class="sec-head"><h2 id="h-phone">Móvil</h2><span class="sec-que">Energía, temperatura, disco y red</span></summary>
     <section id="phone" class="section" aria-labelledby="h-phone" data-refresh="/panel/frag/phone" data-interval="30">{{template "sec-phone" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "deploys"}} open{{end}}><summary class="sec-head"><h2 id="h-deploys">Despliegues</h2><span class="sec-que">La versión que hay y las de antes</span></summary>
     <section id="deploys" class="section" aria-labelledby="h-deploys" data-refresh="/panel/frag/deploys" data-interval="60">{{template "sec-deploys" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "copias"}} open{{end}}><summary class="sec-head"><h2 id="h-copias">Copias de seguridad</h2><span class="sec-que">Cuándo se hacen, cuántas y su clave</span></summary>
     <section id="copias" class="section" aria-labelledby="h-copias" data-refresh="/panel/frag/copias" data-interval="60">{{template "sec-copias" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "users"}} open{{end}}><summary class="sec-head"><h2 id="h-users">Cuentas</h2><span class="sec-que">Quién entra, y en qué apps</span></summary>
     <section id="users" class="section" aria-labelledby="h-users" data-refresh="/panel/frag/users" data-interval="60">{{template "sec-users" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "asistente"}} open{{end}}><summary class="sec-head"><h2 id="h-asistente">Talia</h2><span class="sec-que">Sus claves, su modelo y lo que gasta</span></summary>
     <section id="asistente" class="section" aria-labelledby="h-asistente" data-refresh="/panel/frag/asistente" data-interval="60">{{template "sec-asistente" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "avisos"}} open{{end}}><summary class="sec-head"><h2 id="h-avisos">Avisos</h2><span class="sec-que">De qué avisa y a qué hora</span></summary>
     <section id="avisos" class="section" aria-labelledby="h-avisos" data-refresh="/panel/frag/avisos" data-interval="60">{{template "sec-avisos" .}}</section>
+    </details>
+    <details class="plegada"{{if eq .Abre "security"}} open{{end}}><summary class="sec-head"><h2 id="h-security">Seguridad</h2><span class="sec-que">Sesiones, tokens y lo que ha pasado</span></summary>
     <section id="security" class="section" aria-labelledby="h-security" data-refresh="/panel/frag/security" data-interval="60">{{template "sec-security" .}}</section>
+    </details>
   </div>
 </div>
 {{template "foot" .}}
@@ -66,14 +83,38 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{$down := false}}{{range .Apps}}{{if not (or .OK .Off)}}{{$down = true}}{{end}}{{end}}
 {{$deployBad := false}}{{with $d.Events}}{{with index . 0}}{{if and (ne .Event "desplegada") (ne .Event "separada")}}{{$deployBad = true}}{{end}}{{end}}{{end}}
 {{$apart := false}}{{range .Apart}}{{if .Reason}}{{$apart = true}}{{end}}{{end}}
+{{$low := and $p.HasBattery (or (le $p.BatteryPct 15) (and (le $p.BatteryPct 30) (not $p.Plugged)))}}
 {{$noDisk := and (eq $p.DiskUsedPct 0) (eq $p.DiskFreeGB 0.0)}}
 <div class="hero">
   <div>
     <p class="eyebrow">Tu servidor</p>
-    <h1>{{if or $down $b.Problem $b.Status.Error $deployBad $d.Problem $apart}}Hay algo que revisar{{else}}Todo en orden{{end}}</h1>
+    <h1>{{/* Lo primero que haya que mirar; lo demás está debajo, en rojo. */}}
+      {{- if $down}}{{$n := 0}}{{range .Apps}}{{if not (or .OK .Off)}}{{$n = inc $n}}{{end}}{{end}}{{if gt $n 3}}Hay {{$n}} apps caídas{{else}}No responde{{if gt $n 1}}n{{end}}{{$c := " "}}{{range .Apps}}{{if not (or .OK .Off)}}{{$c}}{{.Name}}{{$c = ", "}}{{end}}{{end}}{{end}}
+      {{- else if .Problema}}Hay que mirar las cuentas
+      {{- else if $b.Status.Error}}La última copia falló
+      {{- else if $b.Problem}}Hay un problema con las copias
+      {{- else if $d.Problem}}No llegan las versiones nuevas
+      {{- else if $deployBad}}El último despliegue falló
+      {{- else if $apart}}Una unidad va separada
+      {{- else if $low}}El móvil se queda sin batería
+      {{- else if ge $p.DiskUsedPct 90}}Queda poco disco
+      {{- else}}Todo en orden{{end}}</h1>
   </div>
   <p class="hero-meta"><span class="live" aria-hidden="true"></span>Actualizado {{date $p.Updated}}</p>
 </div>
+{{if or $down .Problema $b.Status.Error $b.Problem $d.Problem $deployBad $apart $low (ge $p.DiskUsedPct 90)}}
+<ul class="list fallos" aria-label="Lo que falla">
+  {{range .Apps}}{{if not (or .OK .Off)}}<li><a class="grow" href="#apps"><strong>{{.Name}} no responde</strong>{{with .Error}}<span class="small muted">{{.}}</span>{{end}}</a></li>{{end}}{{end}}
+  {{with .Problema}}<li><a class="grow" href="#{{if $.Reparable}}security{{else}}users{{end}}"><strong>Las cuentas</strong><span class="small muted">{{.}}</span></a></li>{{end}}
+  {{with $b.Status.Error}}<li><a class="grow" href="#copias"><strong>La última copia falló</strong><span class="small muted">{{.}}</span></a></li>{{end}}
+  {{with $b.Problem}}<li><a class="grow" href="#copias"><strong>Las copias</strong><span class="small muted">{{.}}</span></a></li>{{end}}
+  {{with $d.Problem}}<li><a class="grow" href="#deploys"><strong>No llegan las versiones nuevas</strong><span class="small muted">{{.}}</span></a></li>
+  {{else}}{{if $deployBad}}<li><a class="grow" href="#deploys"><strong>El último despliegue falló</strong></a></li>{{end}}{{end}}
+  {{range .Apart}}{{if .Reason}}<li><a class="grow" href="#apps"><strong>{{.Name}} va separada</strong><span class="small muted">{{.Reason}}</span></a></li>{{end}}{{end}}
+  {{if $low}}<li><a class="grow" href="#phone"><strong>Batería al {{$p.BatteryPct}} %</strong>{{if not $p.Plugged}}<span class="small muted">Está sin enchufar.</span>{{end}}</a></li>{{end}}
+  {{if ge $p.DiskUsedPct 90}}<li><a class="grow" href="#phone"><strong>Disco al {{$p.DiskUsedPct}} %</strong><span class="small muted">Quedan {{printf "%.1f" $p.DiskFreeGB}} GB.</span></a></li>{{end}}
+</ul>
+{{end}}
 <div class="stats">
   <a class="stat" href="#apps" data-state="{{if not .Apps}}off{{else if $down}}bad{{else}}ok{{end}}">
     <span class="stat-label"><span class="dot" aria-hidden="true"></span>Apps</span>
@@ -131,9 +172,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{define "restart-ask"}}{{if .Unit}}¿Reiniciar la unidad {{.Unit}} entera? Son {{len .With}} apps en un solo proceso: {{join .With ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}{{end}}
 
 {{define "sec-apps"}}
-<header class="sec-head">
-  <div><h2 id="h-apps">Apps</h2><p class="sec-desc">Las apps desplegadas y los servicios de runit que las mantienen en marcha.</p></div>
-</header>
+<p class="sec-desc">Las apps desplegadas y los servicios de runit que las mantienen en marcha.</p>
 {{$hidden := false}}
 <div class="grid apps">
   {{range .Apps}}{{if .Hidden}}{{$hidden = true}}{{else}}
@@ -146,7 +185,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
     {{if .Other}}<p class="small muted">{{template "app-version" .}}</p>{{end}}
     {{if .Off}}<p class="small muted">Apagada a propósito en el servidor.</p>{{else if not .OK}}<p class="app-error">{{.Error}}</p>{{end}}
     {{if not .Off}}<div class="actions">
-      <a class="button primary small" href="/{{.Name}}/">Abrir<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8.5 7H17v8.5"/></svg></a>
+      <a class="abrir" href="/{{.Name}}/">Abrir</a>
       <form method="post" action="/panel/restart" data-confirm="{{template "restart-ask" .}}">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}">
         <button class="ghost small">Reiniciar{{with .Unit}} la {{.}}{{end}}</button>
@@ -185,8 +224,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
   {{range .Services}}
   <li>
     <span class="dot {{if .Up}}ok{{else}}off{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{.Name}}</span>
-    <span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{else if .Off}}apagado a propósito{{else}}parado{{end}}</span>
+    <span class="grow"><span>{{.Name}}</span><br><span class="muted small">{{if .Up}}en marcha · {{.Uptime}}{{with .Memory}} · {{.}}{{end}}{{else if .Off}}apagado a propósito{{else}}parado{{end}}</span></span>
     {{if and .Up (not .Off)}}
     <form method="post" action="/panel/restart" data-confirm="{{if .Apps}}¿Reiniciar la unidad {{.Name}} entera? Se reinician {{join .Apps ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Service}}">
@@ -199,12 +237,18 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
   <li class="empty-row">Sin datos de runit.</li>
   {{end}}
 </ul>
+{{if .Aperturas}}
+<h3 class="sub">Cuánto se abren</h3>
+<p class="hint">{{if .Desde}}Contado desde el {{dia .Desde}}, entre todas las cuentas.{{else}}Aún no se ha abierto ninguna desde que se cuenta.{{end}} Solo se guarda el número de cada día, durante 180 días. De la app de Android cuenta lo que se apunta, no lo que se mira.</p>
+<ul class="list compact">
+  {{range .Aperturas}}<li><span class="grow">{{.App}}<br><span class="muted small">{{if .Mes}}{{if .Hoy}}hoy {{.Hoy}} · {{end}}7 días {{.Semana}} · 30 días {{.Mes}} (en {{.Dias}} {{if eq .Dias 1}}día{{else}}días{{end}}){{else if .Ultima}}la última vez, el {{dia .Ultima}}{{else}}ninguna vez{{end}}</span></span></li>
+  {{end}}
+</ul>
+{{end}}
 {{end}}
 
 {{define "sec-phone"}}
-<header class="sec-head">
-  <div><h2 id="h-phone">Móvil</h2><p class="sec-desc">El Xperia que hace de servidor: energía, temperatura, memoria, disco y red.</p></div>
-</header>
+<p class="sec-desc">El Xperia que hace de servidor: energía, temperatura, memoria, disco y red.</p>
 {{with .Phone}}
 <div class="grid tiles">
   <div class="tile">
@@ -254,9 +298,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{end}}
 
 {{define "sec-deploys"}}
-<header class="sec-head">
-  <div><h2 id="h-deploys">Despliegues</h2><p class="sec-desc">Versión activa: <span class="chip mono">{{with .Deploys.Current}}{{.}}{{else}}ninguna{{end}}</span></p></div>
-</header>
+<p class="sec-desc">Versión activa: <span class="chip mono">{{with .Deploys.Current}}{{.}}{{else}}ninguna{{end}}</span></p>
 {{with .Deploys.Problem}}<p class="alert"><strong>{{.}}</strong></p>{{end}}
 <ol class="list timeline">
   {{range .Deploys.Events}}
@@ -284,9 +326,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{end}}
 
 {{define "sec-security"}}
-<header class="sec-head">
-  <div><h2 id="h-security">Seguridad</h2><p class="sec-desc">Quién tiene la puerta abierta: sesiones de administración, tokens de acceso y el registro de lo que ha pasado.</p></div>
-</header>
+<p class="sec-desc">Quién tiene la puerta abierta: sesiones de administración, tokens de acceso y el registro de lo que ha pasado.</p>
 {{with .Problema}}{{if not $.Reparable}}<p class="alert"><strong>{{.}}</strong></p>{{else}}<div class="alert"><div class="grow"><strong>{{.}}</strong>
   <p class="small">Mientras tanto, las sesiones abiertas siguen en sus apps, y aquí se entra con la contraseña de administración. «Reparar» aparta el fichero dañado y rehace las cuentas: quien tenga su propio código de verificación se queda sin él y tendrá que activarlo otra vez.</p></div>
   <form method="post" action="/panel/users" data-confirm="¿Reparar las cuentas? Quien tenga su propio código de verificación tendrá que activarlo otra vez.">
@@ -378,9 +418,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 
 {{define "sec-asistente"}}
 {{$a := .Assistant}}
-<header class="sec-head">
-  <div><h2 id="h-asistente">Asistente</h2><p class="sec-desc">Bot de Telegram que consulta tus apps, busca en internet y guarda notas. Solo responde a tu ID de Telegram. Las claves se guardan en el móvil y no se vuelven a mostrar: solo sus 4 últimos caracteres.</p></div>
-</header>
+<p class="sec-desc">Bot de Telegram que consulta tus apps, busca en internet y guarda notas. Solo responde a tu ID de Telegram. Las claves se guardan en el móvil y no se vuelven a mostrar: solo sus 4 últimos caracteres.</p>
 {{if not $a.Installed}}<p class="callout">La app <code>asistente</code> aún no está desplegada; puedes dejar la configuración preparada.</p>{{end}}
 {{if $a.Pending}}
 <ul class="list" data-soon>
@@ -463,12 +501,10 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 
 {{define "sec-avisos"}}
 {{$v := .Alerts}}{{$c := $v.Config}}
-<header class="sec-head">
-  <div><h2 id="h-avisos">Avisos</h2><p class="sec-desc">Mensajes automáticos, sin IA, que se guardan en tu <a href="/avisos/">bandeja de avisos</a>, aparte del chat. Cada situación avisa una vez al empezar (y, si importa, al acabar); en las horas de silencio llegan sin sonido.</p></div>
-</header>
+<p class="sec-desc">Mensajes automáticos, sin IA, que se guardan en tu <a href="/avisos/">bandeja de avisos</a>, aparte del chat. Cada situación avisa una vez al empezar (y, si importa, al acabar); en las horas de silencio llegan sin sonido.</p>
 <ul class="list">
   <li class="status-row"><span class="dot {{if $c.Enabled}}ok{{else}}warn{{end}}" aria-hidden="true"></span>
-    <span class="grow">{{if $c.Enabled}}<strong>Activados</strong>{{else}}<strong>Desactivados</strong>{{end}}{{if not $v.Bot}}<br><span class="muted small">Falta configurar el bot y tu ID de Telegram en la sección <a href="#asistente">Asistente</a> para recibirlos también allí.</span>{{end}}</span>
+    <span class="grow">{{if $c.Enabled}}<strong>Activados</strong>{{else}}<strong>Desactivados</strong>{{end}}{{if not $v.Bot}}<br><span class="muted small">Falta configurar el bot y tu ID de Telegram en la sección <a href="#asistente">Talia</a> para recibirlos también allí.</span>{{end}}</span>
     {{if $v.Bot}}<form method="post" action="/panel/avisos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="test"><button class="ghost small">Probar Telegram</button></form>{{end}}</li>
   {{range $v.Recent}}<li><span class="dot {{if .Error}}bad{{else}}ok{{end}}" aria-hidden="true"></span><span class="grow small">{{.What}}{{with .Error}}<br><span class="muted">No se pudo enviar: {{.}}</span>{{end}}</span><span class="muted small nowrap">{{date .Time}}</span></li>{{end}}
 </ul>
@@ -554,9 +590,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 
 {{define "sec-copias"}}
 {{$b := .Backups}}
-<header class="sec-head">
-  <div><h2 id="h-copias">Copias de seguridad</h2><p class="sec-desc">Cada noche el móvil guarda una copia completa cifrada (base de datos, libros, configuración y estado) y el PC la recoge y la comprueba por Tailscale cuando está encendido. Solo tu clave privada puede abrirlas; en el móvil está únicamente la pública.</p></div>
-</header>
+<p class="sec-desc">Cada noche el móvil guarda una copia completa cifrada (base de datos, libros, configuración y estado) y el PC la recoge y la comprueba por Tailscale cuando está encendido. Solo tu clave privada puede abrirlas; en el móvil está únicamente la pública.</p>
 {{with $b.Problem}}<p class="alert"><strong>{{.}}</strong></p>{{end}}
 {{if not $b.Config.Keys}}
 <div class="empty setup">
@@ -618,9 +652,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{end}}
 
 {{define "sec-users"}}
-<header class="sec-head">
-  <div><h2 id="h-users">Cuentas</h2><p class="sec-desc">Quién entra, y en qué apps. Cada persona cambia su contraseña y su código de verificación en Mi cuenta. Solo una cuenta abre Administración.</p></div>
-</header>
+<p class="sec-desc">Quién entra, y en qué apps. Cada persona cambia su contraseña y su código de verificación en Mi cuenta. Solo una cuenta abre Administración.</p>
 {{if .Problema}}<p class="alert"><span>{{.Problema}}</span></p>
 {{else if not .Vinculada}}<p class="callout">Ninguna cuenta abre Administración: solo se entra con su contraseña. Para que la abra la tuya, en el móvil: <code>gateway cuenta vincular &lt;usuario&gt;</code>.</p>{{end}}
 <ul class="list users">
@@ -668,7 +700,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
   <form method="post" action="/panel/users" class="form">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">
     <div class="row">
-      <label class="field"><span class="field-label">Usuario (para entrar)</span><input name="username" value="{{$a.Usuario}}"{{if $a.Usuario}} autofocus{{end}} required maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{1,31}" autocapitalize="none" spellcheck="false" placeholder="maria"><span class="hint">Minúsculas, números, punto o guion.</span></label>
+      <label class="field"><span class="field-label">Usuario (para entrar)</span><input name="username" value="{{$a.Usuario}}"{{if $a.Usuario}} autofocus{{if .Error}} aria-describedby="mal-alta"{{end}}{{end}} required maxlength="32" pattern="[a-z0-9][a-z0-9._\-]{1,31}" autocapitalize="none" spellcheck="false" placeholder="maria">{{if and $a.Usuario .Error}}<span class="app-error" id="mal-alta">{{.Error}}</span>{{end}}<span class="hint">Minúsculas, números, punto o guion.</span></label>
       <label class="field"><span class="field-label">Nombre visible</span><input name="name" value="{{$a.Nombre}}" maxlength="60" placeholder="María"></label>
     </div>
     <fieldset class="group"><legend>Apps</legend>

@@ -94,8 +94,7 @@ func TestWriteTogether(t *testing.T) {
 	for i := range 4 {
 		wg.Go(func() {
 			for range 25 {
-				// Windows no deja cambiarle el nombre a un fichero que otro está leyendo.
-				if err := Write(path, bytes.Repeat([]byte{'a' + byte(i)}, 10_000)); err != nil && runtime.GOOS != "windows" {
+				if err := Write(path, bytes.Repeat([]byte{'a' + byte(i)}, 10_000)); err != nil {
 					t.Error(err)
 				}
 			}

@@ -16,6 +16,14 @@ import (
 	"homeserver/platform/ui"
 )
 
+// bad es el error de una página; sin texto, ninguno.
+func bad(msg string) error {
+	if msg == "" {
+		return nil
+	}
+	return app.Bad(msg)
+}
+
 // sample son hábitos y un diario de ejemplo (genéricos: el repositorio es
 // público) para ver las páginas sin base de datos.
 func sample() ([]habit, map[int64]marks, []entry) {
@@ -109,6 +117,7 @@ func TestWebRender(t *testing.T) {
 				d.Others = append(d.Others, row)
 			}
 		}
+		d.count(habits, all, today)
 		return d
 	}
 	list := pageData{Page: ui.Page{Tab: "habitos", Title: "Hábitos"}}
@@ -122,7 +131,8 @@ func TestWebRender(t *testing.T) {
 	ficha := func(h habit, day time.Time, confirm bool, msg string) pageData {
 		m := all[h.ID]
 		row := rowOf(h, m, today, day)
-		return pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Confirm: confirm, Error: app.Bad(msg)}, Habit: &row, Form: formOf(h), Heat: buildHeatmap(h, m, today, day, 26),
+		row.Base, row.DayISO, row.From = "/habitos", fmtes.ISODay(day), "ficha"
+		return pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Confirm: confirm, Error: bad(msg)}, Day: navOf(day, today), Habit: &row, Form: formOf(h), Heat: buildHeatmap(h, m, today, day, 26),
 			Edit: &dayEdit{ISO: fmtes.ISODay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[fmtes.ISODay(day)], 3)}}
 	}
 	diario := func(day time.Time, list []entry, month time.Time, confirm bool, msg string) pageData {
@@ -142,9 +152,9 @@ func TestWebRender(t *testing.T) {
 				mine = append(mine, x)
 			}
 		}
-		d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Confirm: confirm, Error: app.Bad(msg)}, Entry: entryFormOf(e, exists, today), Chart: buildMoodChart(mine, month),
-			MonthAvg: monthAverages(mine), Nudge: settingsData{Nudge: true}, NudgeTime: defaultNudge,
-			Month: &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: month.AddDate(0, -1, 0).Format("2006-01")}}
+		d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Confirm: confirm, Error: bad(msg), Field: "sueno"}, Day: navOf(day, today), Entry: entryFormOf(e, exists, today),
+			Nudge: settingsData{Nudge: true}, NudgeTime: defaultNudge,
+			Month: &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: "/habitos/diario?mes=" + month.AddDate(0, -1, 0).Format("2006-01")}}
 		for i := len(mine) - 1; i >= 0; i-- {
 			d.Entries = append(d.Entries, entryRowOf(mine[i], today))
 		}
@@ -158,9 +168,8 @@ func TestWebRender(t *testing.T) {
 			datos.Stats = append(datos.Stats, rowOf(h, all[h.ID], today, today))
 		}
 	}
-	for _, c := range correlations(active, all, entries, ago(89), today) {
-		datos.Corrs = append(datos.Corrs, corrRowOf(c))
-	}
+	datos.relate(correlations(active, all, entries, ago(89), today))
+	datos.Month, datos.MonthAvg, datos.Chart = &monthNav{Label: monthName(today), Prev: "/habitos/datos?mes=2026-10"}, monthAverages(entries[30:]), buildMoodChart(entries, fmtes.MonthOf(today))
 	datos.SleepCorr = sleepCorrText(entries, ago(89))
 	errForm := formOf(habits[4])
 	errForm.Times = "9"
@@ -195,30 +204,31 @@ func TestWebRender(t *testing.T) {
 
 	wants := map[string][]string{
 		"hoy": {"Hoy, jueves 12 de noviembre", "Para hoy", "Beber agua", "3 de 8 vasos", `action="/habitos/marcar"`, `name="accion" value="sumar"`,
-			`name="accion" value="hecho"`, `name="accion" value="deshacer"`, "racha de", "is-done", "Hoy no toca", "¿Qué tal el día?", "Escribir", `id="h1"`},
+			`name="accion" value="hecho"`, `name="accion" value="deshacer"`, "2 de ", "Los últimos 30 días", `<rect class="si"`, `<rect class="no"`, `<circle class="libre"`, "is-done", "Hoy no toca", "¿Qué tal el día?", "Escribir", `id="h1"`},
 		"hoy-otro-dia":       {"Lunes 9 de noviembre", "Ese día tocaba", `name="dia" value="2026-11-09"`, "Volver a hoy", "Día siguiente", "escrito"},
 		"hoy-vacio":          {"Aún no tienes hábitos", `href="/habitos/habito/nuevo"`},
 		"habitos":            {"Nuevo hábito", "💧 Beber agua", "en 30 días", "Archivados (1)", "Sin azúcar", "aviso a las 10:00", "L, X y V", "3 veces por semana"},
 		"habitos-vacio":      {"Aún no tienes hábitos"},
-		"habito":             {"Beber agua", "8 vasos al día", "Aviso a las 10:00", "Mejor racha", "Calendario", `class="c-done"`, `class="c-part on"`, `class="c-done"`, `href="?dia=`, "A medias", "Cambiar el hábito", `value="Beber agua"`, "Archivar", "Borrar…"},
+		"habito":             {"Beber agua", "8 vasos al día", "Aviso a las 10:00", "Mejor racha", "Calendario", `class="c-done"`, `class="c-part on"`, `href="/habitos/habito/1?dia=2026-11-11#dia"`, `name="accion" value="fijar"`, "desde el 15 jul", "A medias", "Cambiar el hábito", `value="Beber agua"`, "Archivar", "Borrar…"},
 		"habito-dias":        {"L, X y V", `class="c-miss"`, `class="c-off"`, "Tocaba y no", "¿Borrar «Estirar", `name="confirmar" value="1"`, `name="dias" value="1" checked`, "martes"},
 		"habito-semanal":     {"Correr", "semanas cumplidas", "esta semana", "Las veces por semana van de 1 a 7", `value="9"`, " open", `value="semana" checked`},
 		"habito-archivado":   {"Archivado", "Recuperar", `name="on" value="0"`},
 		"habito-nuevo":       {"Nuevo hábito", "Crear hábito", `value="si_no" checked`, `value="diaria" checked`, `type="time"`},
 		"habito-nuevo-error": {"Pon el objetivo", `value="Beber agua"`, `value="cantidad" checked`, `value="dias" checked`, `name="dias" value="2" checked`},
-		"diario": {"Hoy", "Ánimo", "Energía", `name="animo"`, "checked", "Horas de sueño", "noviembre de 2026", "Ánimo medio", `class="mood"`, `class="sleep"`,
+		"diario": {"Hoy", "Ánimo", "Energía", `name="animo"`, "checked", "Horas de sueño", "noviembre de 2026",
 			"Una nota de ejemplo", "trabajo", "Aviso de la tarde", `name="aviso" value="1" checked`, `value="21:30"`, "Borrar…", "Mes anterior"},
 		"diario-mes-anterior": {"octubre de 2026", "¿Borrar lo de este día?", "Día siguiente"},
-		"diario-vacio":        {"Nada escrito este mes", "Las horas de sueño, con un número", `name="animo" value="0" checked`},
-		"datos":               {"Cumplimiento", "Con tu diario", "cuando lo haces", "Correr", "Este mes", "duermes 7 h o más"},
+		"diario-vacio":        {"Nada escrito este mes", "Las horas de sueño, con un número", `id="mal-sueno"`, "Muy mal"},
+		"datos":               {"Cumplimiento", "Con tu diario", "cuando lo haces", "Correr", "Este mes", "duermes 7 h o más", "Ánimo medio", `class="mood"`, `class="sleep"`, "Mes anterior"},
 		"datos-vacio":         {"Aún no hay datos"},
 	}
 	nots := map[string][]string{
-		"hoy-vacio":      {"Para hoy"},
+		"hoy-vacio":      {"Para hoy", "de 0"},
+		"hoy":            {"Marcar", "Poner", "Telegram"},
 		"habitos":        {"Para hoy"},
 		"habito":         {"¿Borrar «"},
 		"habito-nuevo":   {"Borrar"},
-		"diario-vacio":   {"Borrar…", `class="mood"`},
+		"diario-vacio":   {"Borrar…", " checked><b>", "Telegram"},
 		"habito-semanal": {"Tocaba y no"},
 	}
 

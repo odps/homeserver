@@ -28,6 +28,8 @@ var Accent = ui.Accent{Light: "#4a55cc", Dark: "#8c9bff"}
 type Marco struct {
 	ui.Page
 	CSRF string
+	// Lo que lleva además el menú de la cuenta (cuenta-extra). En el puerto de una app, nada.
+	Descargas, Administra bool
 }
 
 // Entrar es «entrar»: usuario y contraseña; con DelPanel, la contraseña del panel y el
@@ -44,14 +46,18 @@ type Entrar struct {
 type Campo struct{ Nombre, Valor string }
 
 // Codigo es «codigo»: el segundo paso de entrar, confirmar que es él, y volver a mandar
-// un formulario que ha llegado sin un código reciente (Ocultos).
+// un formulario que ha llegado sin un código reciente (Repite).
 type Codigo struct {
 	Marco
 	Accion, Next, Cancelar string
 	Recuperacion           bool
-	Ocultos                []Campo
+	Repite                 bool    // vuelve a mandar un formulario, que puede no tener campos
+	Ocultos                []Campo // los suyos
+	Multiparte             bool    // y se manda como multipart, que es como lo espera la app
 	// Llaves: la cuenta tiene alguna llave de acceso y puede confirmar con ella.
 	Llaves bool
+	// Abre es la app para la que se pide, si es una de las que lo piden.
+	Abre string
 }
 
 // Cuenta es «cuenta», Mi cuenta.
@@ -59,9 +65,11 @@ type Cuenta struct {
 	Marco
 	Usuario, Nombre             string
 	Factor, Vinculada, Completa bool
-	Quedan                      int // códigos de recuperación sin usar
-	Llaves                      int // llaves de acceso que tiene
-	Moviles                     int // móviles con la app unidos
+	Quedan                      int    // códigos de recuperación sin usar
+	Llaves                      int    // llaves de acceso que tiene
+	Moviles                     int    // móviles con la app unidos
+	Confirma                    string // las apps que pueden pedir confirmación, «Cartera y Papeles»; vacío, no tiene ninguna
+	Confirmar                   bool   // y si lo piden
 	Sesiones                    []Sesion
 	// Volver es la app en la que se está y VolverA, su dirección. Vacío en el inicio.
 	Volver, VolverA string
@@ -129,6 +137,17 @@ type Moviles struct {
 // MovilVer es uno.
 type MovilVer struct{ ID, Nombre, SO, Alta, Uso string }
 
+// Exportar es «cuenta-exportar»: llevarse lo de cada app en un ZIP.
+type Exportar struct {
+	Marco
+	SinCodigo bool // hay que activar antes el código de verificación
+	Apps      []AppExportar
+	Dossier   bool // la tiene, y va aparte
+}
+
+// AppExportar es una de las que se pueden llevar.
+type AppExportar struct{ Nombre, Titulo string }
+
 // Vincular es «app-vincular»: la pregunta antes de unir un móvil. Con Vuelve, ya se ha dicho
 // que sí, y es el enlace para volver a la app.
 type Vincular struct {
@@ -144,12 +163,19 @@ type CambiaCuenta struct {
 	De, A, Codigo string
 }
 
+// Confirmar es «cuenta-confirmar»: si esas apps piden confirmar en la web.
+type Confirmar struct {
+	Marco
+	Apps           string // «Cartera y Papeles»
+	Puesto, Factor bool
+}
+
 // Descargas es «descargas»: la app de Android, en dos pasos.
 type Descargas struct {
 	Marco
 	APK, Origen string
 	Abrir       template.URL
-	EnMovil     bool
+	QR          template.URL // esta misma página, para abrirla en el móvil; vacío si ya se está en él
 }
 
 // Aviso es «aviso»: una página que explica por qué no se puede seguir y qué hacer.
@@ -158,16 +184,25 @@ type Aviso struct {
 	Que, Texto, Href, Boton string
 }
 
-// Inicio es «inicio»: todas las apps de la persona.
+// Inicio es «inicio»: lo de hoy y todas las apps de la persona.
 type Inicio struct {
 	Marco
-	Nombre                 string
-	Apps                   []Tarjeta
-	Administra, Recomienda bool
-	Notas                  []string // solo lo que hay que arreglar
+	Saludo, Nombre string
+	Hoy            []LineaHoy
+	Charla         string // el id_cliente de lo que le pregunte a Talia; vacío, el chat no es suyo
+	Apps           []Tarjeta
+	Recomienda     bool
+	Notas          []string // solo lo que hay que arreglar
 	// Avisos: hay bandeja y se enseña su entrada; AvisosSinLeer, los que no ha leído.
 	Avisos        bool
 	AvisosSinLeer int
+}
+
+// LineaHoy es una de la franja «Hoy». Cuando va delante y es corto: «17:00», «2 de 6»;
+// vacío, el texto ya lo dice todo: «2 tareas vencidas».
+type LineaHoy struct {
+	App, Cuando, Texto, Href string
+	Mal                      bool // vencido
 }
 
 // Tarjeta es una app del inicio. App es su nombre en las rutas. Letra es lo que se ve si no hay icono o no llega.
@@ -192,12 +227,12 @@ type DiaAvisos struct {
 	Avisos []AvisoBandeja
 }
 
-// AvisoBandeja es uno. Letra es lo que se ve si no hay icono o no llega. Entero, si no está
-// vacío, es todo el texto de uno largo, y Cuerpo solo el principio.
+// AvisoBandeja es uno. Letra es la de su app, por si no tiene icono o no llega; vacía, no es de
+// ninguna. Entero, si no está vacío, es todo el texto de uno largo, y Cuerpo solo el principio.
 type AvisoBandeja struct {
 	Entero                                         string
 	ID, Titulo, Cuerpo, Enlace, Hora, Icono, Letra string
-	Leido                                          bool
+	Leido, Hecho, Posponer                         bool   // Hecho y Posponer: se puede
 	Vuelve                                         string // «Vuelve a las 18:30», si está pospuesto
 }
 

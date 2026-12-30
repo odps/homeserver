@@ -213,7 +213,7 @@ func muscleBars(sets map[string]int, weeks float64) *muscleChart {
 	for i, r := range rows {
 		y0 := float64(padT + i*rowH)
 		name := muscleLabel(r.key)
-		val := f1(r.avg)
+		val := perWeek(r.avg)
 		c.Rows = append(c.Rows, muscleBar{Name: name, NX: strconv.Itoa(padL - 8), NY: f1(y0 + rowH/2 + 4),
 			X: strconv.Itoa(padL), Y: f1(y0 + (rowH-barH)/2), W: f1(x(r.avg) - padL), H: strconv.Itoa(barH),
 			Value: val, VX: f1(x(r.avg) + 6),
@@ -327,7 +327,7 @@ func (w *web) progressOf(now time.Time, list []session, logs []bodyLog, meals []
 		}
 		c.Label = fmt.Sprintf("Sesiones de gimnasio por semana, de la semana del %s a esta: %s", p.From, strings.Join(nums, ", "))
 		p.Gym = c
-		p.GymAvg = f1(float64(sum) / float64(progressWeeks-1))
+		p.GymAvg = perWeek(float64(sum) / float64(progressWeeks-1))
 	}
 
 	// Series por grupo: los últimos 28 días, entre 4.

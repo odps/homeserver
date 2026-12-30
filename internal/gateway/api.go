@@ -197,6 +197,7 @@ func (g *gateway) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if app == appDossier { // no tiene operaciones: las hace la pasarela
+		g.apuntaApertura(r, app)
 		g.apiDossier(w, r, op)
 		return
 	}
@@ -229,6 +230,8 @@ func (g *gateway) pasaAPI(w http.ResponseWriter, r *http.Request, app string) (*
 		g.fallaAPI(w, r, http.StatusForbidden, "")
 	case sinPermiso:
 		g.fallaAPI(w, r, http.StatusForbidden, "Tu cuenta no tiene esta app.")
+	case sinConfirmar:
+		g.fallaAPI(w, r, http.StatusForbidden, confirmaAntes)
 	default:
 		g.fallaAPI(w, r, http.StatusUnauthorized, "")
 	}

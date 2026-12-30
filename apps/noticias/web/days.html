@@ -1,10 +1,11 @@
 {{define "days.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Archivo</p>
-  <h1 class="date">Días anteriores</h1>
-  <div class="hero-meta"><span>Se guardan los dos últimos meses</span></div>
-</section>
-<ul class="days">
-  {{range .Days}}<li><a href="{{$.Base}}/dia/{{.}}"><span>{{longDay .}}</span><span class="arrow" aria-hidden="true">→</span></a></li>{{else}}<li class="meta">Aún no hay ninguno.</li>{{end}}
+<header class="hero">
+  <h1>Días anteriores</h1>
+  <div class="hero-meta">Se guardan los dos últimos meses</div>
+</header>
+{{if .Days}}
+<ul class="dias entero">
+  {{range .Days}}<li><a href="{{$.Base}}/dia/{{.}}">{{longDay .}}</a></li>{{end}}
 </ul>
+{{else}}{{template "empty" "Aún no hay ninguno: cada mañana se guarda aquí el de ese día."}}{{end}}
 {{template "foot" .}}{{end}}

@@ -49,7 +49,7 @@ func TestBodyLogsTrendAndPrivacy(t *testing.T) {
 	if len(rows) != 2 || rows[0].Key != "cintura" || rows[0].Last != 84.5 || rows[0].First != 88 || rows[1].Key != "brazo" {
 		t.Fatalf("medidas: %+v", rows)
 	}
-	if got := bodyText(b); got != "77.5 kg · cintura 84.5 cm" {
+	if got := bodyText(b); got != "77,5 kg · cintura 84,5 cm" {
 		t.Fatalf("texto: %s", got)
 	}
 	// El formulario del día sustituye; vacío, se borra.
@@ -85,7 +85,7 @@ func TestCardio(t *testing.T) {
 	}
 	svc.store.addCardio(ctx, "ana", cardioLog{Start: at.AddDate(0, 0, -8), Type: "remo", Seconds: 600, Meters: 2400})
 	c, err := svc.store.cardioOne(ctx, "ana", id)
-	if err != nil || cardioText(c) != "Correr — 5.2 km en 28:30 · 5:29 min/km · 152 ppm" {
+	if err != nil || cardioText(c) != "Correr — 5,2 km en 28:30 · 5:29 min/km · 152 ppm" {
 		t.Fatalf("texto: %q %v", cardioText(c), err)
 	}
 	if _, err := svc.store.cardioOne(ctx, "luis", id); !errors.Is(err, errNotFound) {

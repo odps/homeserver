@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ type routineForm struct {
 	Minutes string
 	Agenda  bool // ponerla en la agenda (si tiene días)
 	Rows    []itemRow
-	Confirm bool // pide confirmar el borrado
+	Field   string // el campo que está mal
 }
 
 type dayBox struct {
@@ -60,9 +61,9 @@ type dayBox struct {
 
 // itemRow es una fila del formulario, tal como se escribió.
 type itemRow struct {
-	I                              int
-	Key, Sets, Min, Max, RIR, Rest string
-	Note                           string
+	I                                    int
+	Key, Name, Sets, Min, Max, RIR, Rest string
+	Note                                 string
 }
 
 // weekLabels va de lunes a domingo, con su valor (0 domingo … 6 sábado).
@@ -264,7 +265,6 @@ func (w *web) routineEdit(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	f := formOf(x)
-	f.Confirm = r.URL.Query().Get("borrar") == "1"
 	w.renderRoutineForm(rw, r, who, pageData{Page: ui.Page{Tab: "rutinas"}}, f)
 }
 
@@ -286,19 +286,25 @@ func formOf(x routine) routineForm {
 }
 
 func (w *web) renderRoutineForm(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, f routineForm) {
-	for range emptyRows {
-		f.Rows = append(f.Rows, itemRow{})
-	}
-	for i := range f.Rows {
-		f.Rows[i].I = i
-	}
 	custom, err := w.svc.store.customNames(r.Context(), who.User)
 	if err != nil {
 		w.fail(rw, r, "rutina", err)
 		return
 	}
+	f.fill(custom)
 	d.Form, d.Groups = &f, append(customGroup(custom), catalogGroups()...)
 	w.render(rw, r, "rutina.html", d)
+}
+
+// fill numera las filas, les pone el nombre y añade las vacías.
+func (f *routineForm) fill(custom map[string]string) {
+	f.Rows = append(slices.Clone(f.Rows), make([]itemRow, emptyRows)...)
+	for i := range f.Rows {
+		row := &f.Rows[i]
+		if row.I = i; row.Name == "" && row.Key != "" {
+			row.Name = exerciseName(row.Key, "", custom)
+		}
+	}
 }
 
 // routineSave guarda el formulario (id 0 = nueva).
@@ -326,7 +332,12 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 		w.fail(rw, r, "rutina", err)
 		return
 	}
-	x, f, msg := readRoutineForm(r, id, custom)
+	names, err := w.svc.store.matcherFor(ctx, who.User)
+	if err != nil {
+		w.fail(rw, r, "rutina", err)
+		return
+	}
+	x, f, msg := readRoutineForm(r, id, custom, names)
 	d := pageData{Page: ui.Page{Tab: "rutinas"}}
 	if msg == "" {
 		id, err = w.svc.store.saveRoutine(ctx, who.User, x)
@@ -349,28 +360,53 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 			return
 		}
 	}
-	d.Error = app.Bad(msg)
+	d.Error, d.Field = app.Bad(msg), f.Field
 	w.renderRoutineForm(rw, r, who, d, f)
+}
+
+// keyOfName es el ejercicio que se llama así («» si ninguno): los de la persona, sus nombres
+// y los del catálogo, y los del catálogo ampliado.
+func keyOfName(name string, custom map[string]string, names *matcher) string {
+	for k, n := range custom {
+		if fold(n) == fold(name) {
+			return k
+		}
+	}
+	if k, ok := names.exact(name); ok {
+		return k
+	}
+	for _, e := range allExercises() {
+		if fold(e.Name) == fold(name) {
+			return e.Key
+		}
+	}
+	return ""
 }
 
 // readRoutineForm lee y valida el formulario. Devuelve la rutina, el
 // formulario tal como vino (para volver a enseñarlo) y el error para la
 // persona («» si está bien).
-func readRoutineForm(r *http.Request, id int64, custom map[string]string) (routine, routineForm, string) {
+func readRoutineForm(r *http.Request, id int64, custom map[string]string, names *matcher) (routine, routineForm, string) {
 	pf := r.PostForm
 	x := routine{ID: id, Name: strings.TrimSpace(pf.Get("nombre")), Hour: strings.TrimSpace(pf.Get("hora")), NoAgenda: pf.Get("agenda") != "1"}
 	f := routineForm{ID: id, Name: x.Name, Hour: x.Hour, Minutes: strings.TrimSpace(pf.Get("minutos")), Agenda: !x.NoAgenda}
 	msg := ""
+	// bad se queda con el primer fallo y su campo.
+	bad := func(field, m string) {
+		if msg == "" {
+			msg, f.Field = m, field
+		}
+	}
 	if f.Minutes != "" {
 		m, err := strconv.Atoi(f.Minutes)
 		if err != nil || m < 15 || m > 300 {
-			msg = "La duración va en minutos, de 15 a 300."
+			bad("minutos", "La duración va en minutos, de 15 a 300.")
 		}
 		x.Minutes = m
 	}
 	if x.Hour != "" {
 		if _, err := time.Parse("15:04", x.Hour); err != nil {
-			msg = firstMsg(msg, "La hora va en formato HH:MM, por ejemplo 18:30.")
+			bad("hora", "La hora va en formato HH:MM, por ejemplo 18:30.")
 		}
 	}
 	for _, v := range pf["dia"] {
@@ -387,36 +423,47 @@ func readRoutineForm(r *http.Request, id int64, custom map[string]string) (routi
 	for i := range n {
 		get := func(p string) string { return strings.TrimSpace(pf.Get(fmt.Sprintf("%s_%d", p, i))) }
 		row := itemRow{Key: get("k"), Sets: get("s"), Min: get("mn"), Max: get("mx"), RIR: get("r"), Rest: get("d"), Note: get("n")}
-		if row.Key == "" || get("quitar") == "1" {
+		// Se escribe el nombre; la clave solo dice cuál era, por si dos se llaman igual.
+		if pf.Has(fmt.Sprintf("e_%d", i)) {
+			if row.Name = get("e"); row.Name == "" || row.Name != exerciseName(row.Key, "", custom) {
+				row.Key = keyOfName(row.Name, custom, names)
+			}
+		}
+		if (row.Key == "" && row.Name == "") || get("quitar") == "1" {
 			continue
 		}
 		f.Rows = append(f.Rows, row)
+		at := func(p string) string { return fmt.Sprintf("%s_%d", p, len(f.Rows)-1) } // su sitio al volver a salir
+		if row.Key == "" {
+			bad(at("e"), fmt.Sprintf("No conozco «%s»: elige uno de la lista.", row.Name))
+			continue
+		}
 		if _, ok := lookup(row.Key); !ok && custom[row.Key] == "" {
-			msg = firstMsg(msg, "Ese ejercicio no existe: elige uno de la lista.")
+			bad(at("e"), "Ese ejercicio no existe: elige uno de la lista.")
 			continue
 		}
 		it := routineItem{Key: row.Key, Note: row.Note}
-		ok := true
-		num := func(s string, def int) int {
+		wrong := ""
+		num := func(p, s string, def int) int {
 			if s == "" {
 				return def
 			}
 			v, err := strconv.Atoi(s)
 			if err != nil || v < 0 {
-				ok = false
+				wrong = p
 			}
 			return v
 		}
-		it.Sets = num(row.Sets, 3)
-		it.Min = num(row.Min, 8)
-		it.Max = num(row.Max, max(it.Min, 1)+2)
-		it.RIR = num(row.RIR, 2)
-		it.RestSec = num(row.Rest, 90)
-		if !ok {
-			msg = firstMsg(msg, fmt.Sprintf("Revisa los números de «%s»: series, rango, RIR y descanso van en números enteros.", exerciseName(row.Key, "", custom)))
+		it.Sets = num("s", row.Sets, 3)
+		it.Min = num("mn", row.Min, 8)
+		it.Max = num("mx", row.Max, max(it.Min, 1)+2)
+		it.RIR = num("r", row.RIR, 2)
+		it.RestSec = num("d", row.Rest, 90)
+		if wrong != "" {
+			bad(at(wrong), fmt.Sprintf("Revisa los números de «%s»: series, rango, RIR y descanso van en números enteros.", exerciseName(row.Key, "", custom)))
 		}
 		if utf8.RuneCountInString(it.Note) > maxItemNote {
-			msg = firstMsg(msg, "Las notas de los ejercicios van cortas (200 letras como mucho).")
+			bad(at("n"), "Las notas de los ejercicios van cortas (200 letras como mucho).")
 		}
 		if it.Max < it.Min {
 			it.Min, it.Max = it.Max, it.Min
@@ -426,22 +473,15 @@ func readRoutineForm(r *http.Request, id int64, custom map[string]string) (routi
 	switch {
 	case msg != "":
 	case x.Name == "":
-		msg = "Ponle un nombre a la rutina."
+		bad("nombre", "Ponle un nombre a la rutina.")
 	case utf8.RuneCountInString(x.Name) > 60:
-		msg = "El nombre es demasiado largo (60 letras como mucho)."
+		bad("nombre", "El nombre es demasiado largo (60 letras como mucho).")
 	case len(x.Items) == 0:
-		msg = "Añade al menos un ejercicio."
+		bad("e_0", "Añade al menos un ejercicio.")
 	case len(x.Items) > 20:
-		msg = "Como mucho 20 ejercicios por rutina."
+		bad("", "Como mucho 20 ejercicios por rutina.")
 	}
 	return x, f, msg
-}
-
-func firstMsg(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (w *web) routineDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {

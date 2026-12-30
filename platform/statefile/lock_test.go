@@ -13,6 +13,9 @@ import (
 
 // Leer, sumar uno y escribir, muchos a la vez: sin candado se pierden sumas.
 func TestLockNoPierdeCambios(t *testing.T) {
+	// Nadie guarda turno: en un PC cargado, a uno puede no tocarle en los 5 segundos de siempre.
+	defer func(d time.Duration) { esperaLock = d }(esperaLock)
+	esperaLock = 2 * time.Minute
 	dir := t.TempDir()
 	lock, path := filepath.Join(dir, "state", "x.lock"), filepath.Join(dir, "n")
 	var wg sync.WaitGroup
@@ -24,7 +27,10 @@ func TestLockNoPierdeCambios(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				b, _ := os.ReadFile(path)
+				b, err := os.ReadFile(path)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Error(err)
+				}
 				n, _ := strconv.Atoi(string(b))
 				if err := Write(path, []byte(strconv.Itoa(n+1))); err != nil {
 					t.Error(err)

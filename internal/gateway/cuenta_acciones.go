@@ -36,6 +36,8 @@ var paginaDe = map[string]string{
 	"factor-remove": "/_cuenta/codigo", "recovery-new": "/_cuenta/codigos",
 	"logout-others": "/_cuenta", "logout-all": "/_cuenta", "logout-one": "/_cuenta",
 	"key-add": "/_cuenta/llaves", "key-remove": "/_cuenta/llaves", "device-remove": "/_cuenta/moviles",
+	"ask-on": "/_cuenta/confirmar", "ask-off": "/_cuenta/confirmar",
+	"export": rutaCuentaExportar,
 }
 
 func (g *gateway) avisaRotas(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +83,10 @@ func (g *gateway) postCuenta(w http.ResponseWriter, r *http.Request) {
 		g.quitaMiLlave(w, r, v)
 	case action == "device-remove":
 		g.quitaMiMovil(w, r, v)
+	case action == "ask-on" || action == "ask-off":
+		g.ponConfirmar(w, r, v, action == "ask-on")
+	case action == "export":
+		g.exporta(w, r, v)
 	case action == "factor-start":
 		g.empiezaCodigo(w, r, v)
 	case action == "factor-confirm":
@@ -368,6 +374,9 @@ func (g *gateway) quitaMiCodigo(w http.ResponseWriter, r *http.Request, v visita
 	if len(g.movilesDeCuenta(v)) > 0 {
 		aviso += " Los móviles con la app ya no están unidos."
 	}
+	if apps := g.susConfirmadas(v.usuario); apps != "" && g.cuentas.confirmar.puesto(v.User, v.usuario) {
+		aviso += " " + apps + " ya no pueden pedirte que confirmes."
+	}
 	g.quitaLlaves(v.Cuenta, v.User, "sin código")
 	r, ok := g.sesionPropia(w, r, v, func(s *session) { s.Fac, s.AMR, s.FactorAt, s.Llave, s.Movil = "", amrPwd, time.Time{}, "", "" })
 	g.audit.add("codigo_quitado", clientIP(r), map[string]string{"usuario": v.User})
@@ -524,7 +533,7 @@ func (g *gateway) rutasCuenta(w http.ResponseWriter, r *http.Request, rest strin
 		g.conVisita(http.HandlerFunc(g.postNombre)).ServeHTTP(w, r)
 	case rest == "_cuenta" && !post:
 		g.conVisita(http.HandlerFunc(g.verCuenta)).ServeHTTP(w, r)
-	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos" || rest == "_cuenta/llaves" || rest == "_cuenta/moviles"):
+	case !post && (rest == "_cuenta/clave" || rest == "_cuenta/codigo" || rest == "_cuenta/codigos" || rest == "_cuenta/llaves" || rest == "_cuenta/moviles" || rest == "_cuenta/confirmar" || "/"+rest == rutaCuentaExportar):
 		g.conVisita(g.conReciente(http.HandlerFunc(g.verCuenta))).ServeHTTP(w, r)
 	default:
 		return false

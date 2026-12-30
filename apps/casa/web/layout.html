@@ -1,40 +1,38 @@
-{{define "bars"}}<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
+{{define "uso"}}<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
       {{$x0 := .X0}}{{$x1 := .X1}}
-      {{with .Band}}<rect class="band" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="6"><title>{{.Title}}</title></rect>{{end}}
-      {{range .YTicks}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
-      {{range .Bars}}<rect class="b {{.Class}}" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="2"><title>{{.Title}}</title></rect>{{end}}
-      <line class="base" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Base}}" y2="{{.Base}}"/>
+      {{range .YTicks}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy=".35em" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+      {{range .Bars}}<rect class="uso" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="2"><title>{{.Title}}</title></rect>{{end}}
+      <line class="axis" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Base}}" y2="{{.Base}}"/>
       {{range .XTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
     </svg>{{end}}
 
-{{define "hourlist"}}<ul class="hours">{{range .}}<li class="lv-{{.Level}}{{if .Now}} is-now{{end}}"><span class="h-label">{{.Label}}</span><span class="h-price tnum">{{.Price}}</span></li>{{end}}</ul>{{end}}
-
-{{define "luzday"}}
-<section class="group" id="{{if .IsToday}}hoy{{else}}manana{{end}}">
-  <div class="group-head"><h2 class="label">{{.Title}} · {{.Date}}</h2></div>
-  <section class="stats" aria-label="Precios de {{.Title}}">
-    <div class="stat"><span class="stat-label">Más barata</span><span class="stat-value lv-barata tnum">{{.Lo}}</span><span class="stat-meta">{{.LoAt}}</span></div>
-    <div class="stat"><span class="stat-label">Más cara</span><span class="stat-value lv-cara tnum">{{.Hi}}</span><span class="stat-meta">{{.HiAt}}</span></div>
-    <div class="stat"><span class="stat-label">Media del día</span><span class="stat-value tnum">{{.Avg}}</span><span class="stat-meta">PVPC sin impuestos</span></div>
-  </section>
-  {{with .Chart}}
-  <figure class="chart">
-    <figcaption class="legend"><span class="key k-barata"></span>Barata <span class="key k-media"></span>Media <span class="key k-cara"></span>Cara <span class="key k-band"></span>3 h más baratas{{if $.IsToday}} <span class="key k-now"></span>Ahora{{end}}</figcaption>
-    {{template "bars" .}}
-  </figure>
-  {{end}}
-  <div class="blocks">
-    {{if .Block3}}<div class="block-card"><span class="stat-label">Para la lavadora o el lavavajillas</span><span class="block-main">Bloque de 3 h: <strong>de {{.Block3}}</strong></span><span class="stat-meta tnum">{{.Block3Avg}} de media</span></div>{{end}}
-    {{if .Block2}}<div class="block-card"><span class="stat-label">Algo más corto</span><span class="block-main">Bloque de 2 h: <strong>de {{.Block2}}</strong></span><span class="stat-meta tnum">{{.Block2Avg}} de media</span></div>{{end}}
-    {{if .RestDiffers}}<div class="block-card now-card"><span class="stat-label">{{if .RestPast}}El más barato ya ha pasado; desde ahora{{else}}Lo mejor desde ahora{{end}}</span><span class="block-main"><strong>de {{.Rest}}</strong></span><span class="stat-meta tnum">{{.RestAvg}} de media</span></div>{{end}}
+{{- /* Un día de luz: la tira, sus tres cifras y, plegadas, todas las horas. Recibe un *luzView. */ -}}
+{{define "dia"}}{{with .Strip}}<figure class="chart tira"><svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
+      {{$s := .}}{{with .Band}}<rect class="franja" x="{{.X}}" y="0" width="{{.W}}" height="{{$s.BandH}}" rx="4"/><text class="tick" x="{{.TextX}}" y="16" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+      {{range .Bars}}<rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="2"><title>{{.Title}}</title></rect>{{end}}
+      {{range .Ticks}}<text class="tick" x="{{.X}}" y="{{$s.TickY}}" text-anchor="middle">{{.Label}}</text>{{end}}
+    </svg></figure>{{end}}
+  <div class="cuentas tnum">
+    <dl class="cifras">
+      <div><dt>Más barata</dt><dd>{{.Lo}}</dd><dd>{{.LoAt}}</dd></div>
+      <div><dt>Más cara</dt><dd>{{.Hi}}</dd><dd>{{.HiAt}}</dd></div>
+      <div><dt>De media</dt><dd>{{.Avg}}</dd><dd>€/kWh</dd></div>
+    </dl>
+    {{with .Two}}<p class="quiet">{{.}}</p>{{end}}
   </div>
-  <div class="split">
-    <div><h3 class="sub">Las 3 horas más baratas</h3>{{template "hourlist" .Cheap}}</div>
-    <div><h3 class="sub">Las 3 horas más caras</h3>{{template "hourlist" .Dear}}</div>
-  </div>
-  <details class="panel fold">
+  <details class="fold">
     <summary>Todas las horas</summary>
-    {{template "hourlist" .Hours}}
-  </details>
-</section>
-{{end}}
+    <ol class="horas tnum">{{range .Hours}}<li{{if .Now}} aria-current="time"{{end}}><span>{{.Label}}</span> <b>{{.Price}}</b> <span class="{{.Level}}">{{.Level}}</span></li>{{end}}</ol>
+  </details>{{end}}
+
+{{- /* Una tarea con su «Hecha». Recibe la tarea, la página y desde dónde se marca. */ -}}
+{{define "tarea-fila"}}<li class="row {{.T.State}}">
+      <a class="row-link" href="{{.P.Base}}/tarea/{{.T.ID}}">
+        <span class="row-main row-title">{{.T.Name}}</span>
+        <span class="row-meta"><span class="cuando">{{.T.When}}</span> · {{.T.Every}}</span>
+      </a>
+      {{if ne .T.State "al-dia"}}<form class="row-actions" method="post" action="{{.P.Base}}/tarea/{{.T.ID}}/hecho">
+        <input type="hidden" name="desde" value="{{.From}}">
+        <button class="btn small" aria-label="Hecha hoy: {{.T.Name}}">Hecha</button>
+      </form>{{end}}
+    </li>{{end}}

@@ -39,7 +39,11 @@ func TestPaginaAdjuntos(t *testing.T) {
 		t.Error("sin JavaScript no se puede mandar un fichero")
 	}
 	ids := regexp.MustCompile(`name="id_cliente" value="([^"]+)"`).FindAllStringSubmatch(pag, -1)
-	if len(ids) != 2 || ids[0][1] == ids[1][1] || len(ids[1][1]) > 64 {
+	vistos := map[string]bool{} // el de la caja, el del fichero y el de la ayuda
+	for _, id := range ids {
+		vistos[id[1]] = len(id[1]) <= 64
+	}
+	if len(ids) != 3 || len(vistos) != 3 || !vistos[ids[1][1]] || !vistos[ids[2][1]] {
 		t.Error(ids)
 	}
 	if strings.Contains(pag, "por ahora, por Telegram") || strings.Contains(pag, " style=") || strings.Contains(pag, " onclick") {

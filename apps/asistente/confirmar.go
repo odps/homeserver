@@ -47,6 +47,11 @@ type ask struct {
 	byButton  bool   // no se ha leído nada de fuera: solo se ha contestado con un botón
 	deSuyo    bool   // ni una cosa ni otra: es un recuerdo que no lo ha dicho con esas palabras
 	ops.ConfirmMeta
+
+	// Del freno (freno.go): lo que se hará al pulsar, cómo se dice cada cosa y en qué vuelta se pidió.
+	llamadas []llamada
+	trozos   []string
+	vuelta   int
 }
 
 // asking acompaña a una llamada a una app con operaciones: le dice si se ha leído algo de
@@ -142,13 +147,13 @@ func pendingNote(asked []ask) string {
 	}
 	what := make([]string, len(asked))
 	for i, q := range asked {
-		what[i] = line(q.Title) + ": " + line(q.Text)
+		what[i] = line(q.Title) + ": " + q.resumen()
 	}
 	return "\n(Pendiente de que la persona pulse el botón: " + strings.Join(what, " | ") + ")"
 }
 
 // line deja en una línea un texto de una app. No se recorta: es lo que se va a confirmar.
-func line(s string) string { return textx.Line(s, 2000) }
+func line(s string) string { return textx.Line(s, maxTextoAsk) }
 
 // ---- Los botones ----
 
@@ -190,7 +195,7 @@ func (a *agent) showAsk(ctx context.Context, tg telegram, chat int64, q ask) {
 		a.log.Warn("avisar de que falta un botón", "err", err)
 	}
 	// Sin esto, el modelo seguiría creyendo que hay un botón esperando.
-	saved := newPseudonyms(a.store, chat, false).hideText(ctx, "No se ha hecho, porque el botón no ha llegado: "+line(q.Text)+". Si lo vuelve a pedir, hay que llamar otra vez a la herramienta")
+	saved := newPseudonyms(a.store, chat, false).hideText(ctx, "No se ha hecho, porque el botón no ha llegado: "+q.resumen()+". Si lo vuelve a pedir, hay que llamar otra vez a la herramienta")
 	if err := a.store.addTurns(ctx, chat, turn{"user", buttonLabel + " (no ha llegado)"}, turn{"assistant", saved + askMark(q.why() == whyOutside, "")}); err != nil {
 		a.log.Error("guardar conversación", "err", err)
 	}
@@ -368,6 +373,14 @@ func (a *agent) pulsaSinApuntar(ctx context.Context, c config, m *tgMessage, act
 		p.apuntada = &list[0]
 		return p, nil
 	}
+	if esFreno(app, id) && act == actConfirm {
+		// Sin guardar no se puede apuntar que ya se ha usado, y dos toques lo harían dos veces.
+		espera := err != nil
+		a.enSuelta(app, id, func(s *askSuelta) { espera = espera || s.Estado == "" })
+		if espera {
+			return p, errRetry
+		}
+	}
 	if p.reply, p.outcome, err = a.confirmAny(ctx, c, app, id, act == actCancel); err != nil {
 		return p, err
 	}
@@ -416,6 +429,12 @@ func (a *agent) answeredBefore(id, text string) (string, bool) {
 
 // confirmAny es confirm, también para lo que pregunta el propio asistente.
 func (a *agent) confirmAny(ctx context.Context, c config, app, id string, cancel bool) (ops.ConfirmReply, string, error) {
+	if esFreno(app, id) {
+		if cancel {
+			return a.retiraFrenada(ctx, c, id)
+		}
+		return ops.ConfirmReply{}, saidGone, nil // la que se puede hacer pasa por resuelveAsk
+	}
 	if app == appPropia {
 		return a.confirmaRecuerdo(ctx, c, id, cancel)
 	}
@@ -444,6 +463,8 @@ type askGuardada struct {
 	Porque string `json:"porque,omitempty"`
 	Borra  bool   `json:"borra,omitempty"`
 	Fin    string `json:"fin,omitempty"` // cómo ha acabado, para enseñarlo
+
+	Llamadas []llamada `json:"llamadas,omitempty"` // lo que se hará al pulsar, mientras no se pulse (freno.go)
 }
 
 // filaAsk es una pregunta apuntada. ID es lo que conoce la página; Codigo no sale de aquí.
@@ -461,7 +482,7 @@ type filaAsk struct {
 func (s store) askKey(app, code string) int64 { return s.box.Token("pregunta", app+"\x00"+code) }
 
 func (q ask) guardada() askGuardada {
-	return askGuardada{App: q.app, Codigo: q.ID, Titulo: line(q.Title), Texto: line(q.Text), Porque: q.why(), Borra: q.Kind == kindDestructive}
+	return askGuardada{App: q.app, Codigo: q.ID, Titulo: line(q.Title), Texto: line(q.Text), Porque: q.why(), Borra: q.Kind == kindDestructive, Llamadas: q.llamadas}
 }
 
 // askSuelta es lo que se sabe de una pregunta que ya se ve en Telegram y que aún no se ha
@@ -524,7 +545,7 @@ func (a *agent) olvidaSueltas(ctx context.Context, chat int64, qs []ask, guardad
 			continue
 		}
 		// El turno se da por fallido, pero lo que se pulsó, pulsado está.
-		text := newPseudonyms(a.store, chat, false).hideText(ctx, contado(s.Fin, cmp.Or(s.Que, line(q.Text)), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
+		text := newPseudonyms(a.store, chat, false).hideText(ctx, contado(s.Fin, acorta(cmp.Or(s.Que, line(q.Text))), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
 		if err := a.store.addTurns(ctx, chat, turn{"user", pulsado(s.Si)}, turn{"assistant", text}); err != nil {
 			a.log.Error("guardar conversación", "err", toolErr(err))
 		}
@@ -549,7 +570,7 @@ func (a *agent) lasSueltas(ctx context.Context, p *pseudonyms, qs []ask) (suelta
 	for _, q := range qs {
 		var s askSuelta
 		if a.enSuelta(q.app, q.ID, func(x *askSuelta) { s = *x }) {
-			s.historia = p.hideText(ctx, contado(s.Fin, cmp.Or(s.Que, line(q.Text)), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
+			s.historia = p.hideText(ctx, contado(s.Fin, acorta(cmp.Or(s.Que, line(q.Text))), s.Estado == askHecha)) + marcaAsk(q.why() == whyOutside, s.Tool)
 			sueltas[a.store.askKey(q.app, q.ID)] = s
 		}
 		if s.Estado == "" {
@@ -571,8 +592,8 @@ func (a *agent) ponSuelta(ctx context.Context, tx pgx.Tx, t turno, q ask, s askS
 		return nil
 	}
 	g := q.guardada()
-	g.Fin = cmp.Or(s.Que, g.Texto) + " — " + s.Fin
-	if g.App == appPropia { // como en resuelveAsk: de un recuerdo no queda copia
+	g.Llamadas, g.Fin = nil, cmp.Or(s.Que, g.Texto)+" — "+s.Fin
+	if g.deRecuerdo() { // como en resuelveAsk: de un recuerdo no queda copia
 		g.Texto, g.Fin = "", s.Fin
 	}
 	sealed, err := a.store.box.SealJSON(sealAsk, g)
@@ -648,7 +669,13 @@ func (a *agent) resuelveAsk(ctx context.Context, c config, q filaAsk, si bool, p
 	if q = list[0]; q.Estado != askPendiente {
 		return q, nil
 	}
-	reply, outcome, err := a.confirmAny(ctx, c, q.App, q.Codigo, !si)
+	var reply ops.ConfirmReply
+	var outcome string
+	if esFreno(q.App, q.Codigo) {
+		reply, outcome, err = a.haceFrenadas(ctx, c, q, si)
+	} else {
+		reply, outcome, err = a.confirmAny(ctx, c, q.App, q.Codigo, !si)
+	}
 	if err != nil {
 		a.log.Warn("confirmar", "app", q.App, "err", toolErr(err))
 		return q, errRetry
@@ -662,10 +689,15 @@ func (a *agent) resuelveAsk(ctx context.Context, c config, q filaAsk, si bool, p
 	if reply.Done {
 		tool = reply.Tool
 	}
-	guardado := newPseudonyms(a.store, q.Chat, false).hideText(ctx, contado(outcome, what, reply.Done)) + marcaAsk(fuera, tool)
+	corto := what
+	if esFreno(q.App, q.Codigo) {
+		corto = acorta(q.Titulo + ". " + what)
+	}
+	guardado := newPseudonyms(a.store, q.Chat, false).hideText(ctx, contado(outcome, corto, reply.Done)) + marcaAsk(fuera, tool)
 	q.Fin = what + " — " + outcome
 	alGuardar := q.askGuardada
-	if q.App == appPropia { // lo que se recuerda está en memories: aquí, y olvidado, ya no
+	alGuardar.Llamadas = nil
+	if q.deRecuerdo() { // lo que se recuerda está en memories: aquí, y olvidado, ya no
 		alGuardar.Texto, alGuardar.Fin = "", outcome
 	}
 	sealed, err := a.store.box.SealJSON(sealAsk, alGuardar)
@@ -720,8 +752,8 @@ func (a *agent) retiraAsk(ctx context.Context, chat int64, q ask) error {
 		return err
 	}
 	f := list[0]
-	f.Fin = f.Texto + " — " + saidNotDone
-	if f.App == appPropia { // como en resuelveAsk: de un recuerdo no queda copia
+	f.Llamadas, f.Fin = nil, f.Texto+" — "+saidNotDone
+	if f.deRecuerdo() { // como en resuelveAsk: de un recuerdo no queda copia
 		f.Texto, f.Fin = "", saidNotDone
 	}
 	sealed, err := a.store.box.SealJSON(sealAsk, f.askGuardada)
@@ -729,7 +761,7 @@ func (a *agent) retiraAsk(ctx context.Context, chat int64, q ask) error {
 		return err
 	}
 	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE asks SET state = 'caducada', sealed = $2, resolved_at = now() WHERE id = $1`, f.ID, sealed); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE asks SET state = 'caducada', sealed = $2, resolved_at = now() WHERE id = $1 AND state = 'pendiente'`, f.ID, sealed); err != nil {
 			return err
 		}
 		_, err := a.store.publica(ctx, tx, chat, f.Dueno, f.Turno, evResuelta, evAsk{f.ID})

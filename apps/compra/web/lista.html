@@ -1,24 +1,23 @@
 {{define "lista.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Compra</p>
-  <h1 class="date">La lista</h1>
-  <div class="hero-meta">
-    {{if .Total}}<span><span id="quedan" class="tnum">{{.Left}}</span> por comprar</span>{{else}}<span>Vacía</span>{{end}}
-    <a href="{{.Base}}/secciones">Orden de las secciones</a>
-  </div>
-</section>
+<header class="hero"><div class="hero-top">
+  <h1>La lista</h1>
+  {{if .Total}}<p class="cuenta-lista"><span id="quedan" class="tnum">{{.Left}}</span> por comprar</p>{{end}}
+</div></header>
 
+<div class="tienda entero">
 <form class="add" id="anadir" method="post" action="{{.Base}}/anadir">
   <label class="vh" for="texto">Qué hay que comprar</label>
-  <div class="add-row">
-    <textarea id="texto" name="texto" rows="1" maxlength="2000" placeholder="leche, 2 kg de patatas, huevos y pan" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="send" required>{{.Text}}</textarea>
-    <button class="btn primary add-btn">Añadir</button>
+  <div class="caja">
+    <textarea id="texto" name="texto" rows="1" maxlength="2000" placeholder="leche, 2 kg de patatas" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="send" required {{.Invalid "texto"}}>{{.Text}}</textarea>
+    <button class="btn linea mas" aria-label="Añadir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
-  <p class="help">Separa con comas o con «y». La cantidad, delante o detrás: «2 kg de patatas», «leche x6».</p>
+  {{.FieldError "texto"}}
+  {{if not .Sections}}<p class="help">Todo de una vez, con comas o con «y»: «leche x6, 2 kg de patatas y pan». Cada cosa va a su sección del súper.</p>{{end}}
 </form>
 
+<div class="hoja">
 {{if .Sections}}
-<div class="lista">
+<div class="lista{{if gt (len .Sections) 1}} varias{{end}}">
   {{range .Sections}}
   <section class="sec" id="s-{{.Key}}">
     <h2 class="sec-title"><span>{{.Label}}</span> <span class="sec-n tnum" title="Por comprar">{{.Left}}</span></h2>
@@ -43,58 +42,41 @@
   </section>
   {{end}}
 </div>
-
-<div class="finish" id="terminar">
-  <form method="post" action="{{.Base}}/terminar">
-    <button class="btn primary big finish-btn">He terminado <span class="finish-n">· <span id="tachadas" class="tnum">{{.Done}}</span> en el carro</span></button>
-  </form>
-  <p class="help">Lo tachado sale de la lista y se apunta en tu historial. Lo demás se queda.</p>
-</div>
-
-{{if .ConfirmClear}}
-<form class="dangerzone confirm" id="vaciar" method="post" action="{{.Base}}/vaciar">
-  <input type="hidden" name="confirmar" value="1">
-  <p><strong>¿Vaciar la lista entera?</strong> Se borra todo, también lo tachado, y no pasa al historial.</p>
-  <div class="actions tight">
-    <button class="btn danger">Sí, vaciar la lista</button>
-    <a class="btn ghost" href="{{.Base}}/">Cancelar</a>
-  </div>
+<form class="finish" id="terminar" method="post" action="{{.Base}}/terminar">
+  <button class="btn acento" aria-describedby="que-pasa"><span>He terminado · <span id="tachadas" class="tnum">{{.Done}}</span> en el carro</span></button>
 </form>
-{{else}}
-<div class="dangerzone" id="vaciar">
-  <p>¿Empezar de cero?</p>
-  <a class="btn danger small" href="{{.Base}}/?vaciar=1#vaciar">Vaciar la lista…</a>
+<p class="help que-pasa" id="que-pasa">Lo tachado sale de la lista y pasa a tu historial; lo demás se queda.</p>
+{{else}}{{template "empty" "La lista está vacía."}}{{end}}
 </div>
-{{end}}
-{{else}}
-<section class="empty">
-  <p class="big">La lista está vacía.</p>
-  <p>Escribe arriba lo que haga falta, todo de una vez: «leche, 2 kg de patatas, huevos y pan». Cada cosa va a su sección del súper, y puedes cambiarla.</p>
-  <p>También se lo puedes pedir a Talia.</p>
-</section>
-{{end}}
 
 {{if or .Running .Usual}}
-<section class="sugs" id="sugerencias">
-  {{with .Running}}
-  <h2 class="label">Se te estará acabando</h2>
-  <ul class="freq">
-    {{range .}}<li><form method="post" action="{{$.Base}}/anadir"><input type="hidden" name="nombre" value="{{.Name}}"><button class="btn freq-btn"><span class="plus" aria-hidden="true">+</span><span class="freq-text"><span class="freq-name">{{.Name}}</span><span class="freq-meta">{{.Meta}}</span></span></button></form></li>
-    {{end}}
-  </ul>
-  {{end}}
-  {{with .Usual}}
-  <h2 class="label">Lo de siempre</h2>
-  <ul class="freq">
-    {{range .}}<li><form method="post" action="{{$.Base}}/anadir"><input type="hidden" name="nombre" value="{{.Name}}"><button class="btn freq-btn"><span class="plus" aria-hidden="true">+</span><span class="freq-text"><span class="freq-name">{{.Name}}</span><span class="freq-meta">{{.Meta}}</span></span></button></form></li>
-    {{end}}
-  </ul>
-  {{end}}
-</section>
+<div class="sugs" id="sugerencias">
+  {{with .Running}}<h2 class="titulo">Se te estará acabando</h2>
+  <ul class="chips">{{range .}}<li>{{template "sug" (sug $ .)}}</li>{{end}}</ul>{{end}}
+  {{with .Usual}}<h2 class="titulo">Lo de siempre</h2>
+  <ul class="chips">{{range .}}<li>{{template "sug" (sug $ .)}}</li>{{end}}</ul>{{end}}
+</div>
 {{end}}
+
+{{if .Sections}}
+{{if .ConfirmClear}}
+<form class="dangerzone confirm vaciar" id="vaciar" method="post" action="{{.Base}}/vaciar">
+  <input type="hidden" name="confirmar" value="1">
+  <p><strong>¿Vaciar la lista entera?</strong> Se borra todo, también lo tachado, y no pasa al historial.</p>
+  <div class="actions">
+    <a class="btn" href="{{.Base}}/">No</a>
+    <button class="btn danger">Sí, vaciar la lista</button>
+  </div>
+</form>
+{{else}}<p class="vaciar" id="vaciar"><a href="{{.Base}}/?vaciar=1#vaciar">Vaciar la lista…</a></p>{{end}}
+{{end}}
+</div>
 
 <div class="dock" data-api="{{.Base}}/api/marcar">
   <p class="dock-msg" id="cola" role="status" hidden></p>
   <p class="dock-msg error" id="lista-error" role="alert" hidden></p>
 </div>
 {{template "foot" .}}{{end}}
+
+{{- /* Una sugerencia: se toca y va a la lista. */ -}}
+{{define "sug"}}<form method="post" action="{{.Base}}/anadir"><input type="hidden" name="nombre" value="{{.Name}}"><button class="chip sug"><span><b aria-hidden="true">+</b> <span class="sug-name">{{.Name}}</span></span><span class="sug-meta">{{.Meta}}</span></button></form>{{end}}

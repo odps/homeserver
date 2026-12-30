@@ -178,10 +178,14 @@ func (r contesta) va() string { return r.Header.Get("Location") }
 
 func (n *persona) pide(method, ruta string, form url.Values) contesta {
 	n.t.Helper()
-	var cuerpo io.Reader
-	if form != nil {
-		cuerpo = strings.NewReader(form.Encode())
+	if form == nil {
+		return n.crudo(method, ruta, "", nil)
 	}
+	return n.crudo(method, ruta, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+}
+
+func (n *persona) crudo(method, ruta, tipo string, cuerpo io.Reader) contesta {
+	n.t.Helper()
 	req, err := http.NewRequest(method, n.base+ruta, cuerpo)
 	if err != nil {
 		n.t.Fatal(err)
@@ -189,8 +193,8 @@ func (n *persona) pide(method, ruta string, form url.Values) contesta {
 	req.Header.Set("Accept", "text/html")
 	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	req.Header.Set("X-Forwarded-For", n.ip)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if tipo != "" {
+		req.Header.Set("Content-Type", tipo)
 		req.Header.Set("Origin", n.base)
 	}
 	for k, v := range n.cab {

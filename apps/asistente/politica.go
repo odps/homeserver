@@ -119,6 +119,7 @@ var reviewed = map[string]trait{
 	"dossier_settings_get": safe, "dossier_settings_update": safe, "dossier_settings_ai_update": redirects,
 	"dossier_settings_secret_set": deletes, // pone una clave o la quita; las claves, en la web
 	"dossier_settings_test":       safe, "dossier_settings_job_search_update": safe, "dossier_backup_run": safe,
+	"dossier_queue_list":          untrusted, // los puestos y las empresas los escribe quien publica la oferta
 	"dossier_agent_searches_list": safe, "dossier_agent_search_save": safe, "dossier_agent_search_delete": deletes,
 	"dossier_notifications_list": safe, "dossier_notification_channel_save": redirects, "dossier_notification_channel_delete": deletes,
 	"dossier_notification_channel_test": safe,

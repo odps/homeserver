@@ -1,6 +1,6 @@
 {{define "inicio"}}{{template "head" .}}
 <header class="hola">
-  <h1>Hola{{with .Nombre}}, {{.}}{{end}}</h1>
+  <h1>{{or .Saludo "Hola"}}{{with .Nombre}}, {{.}}{{end}}</h1>
   {{if .Avisos}}<a class="hola-avisos" href="/avisos/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Avisos{{if .AvisosSinLeer}} <span class="cuantos" aria-hidden="true">{{if gt .AvisosSinLeer 99}}99+{{else}}{{.AvisosSinLeer}}{{end}}</span><span class="vh">: {{.AvisosSinLeer}} sin leer</span>{{end}}</a>{{end}}
 </header>
 {{range .Notas}}<p class="note warn">{{.}}</p>
@@ -13,7 +13,27 @@
   <a class="btn primary" href="{{.Base}}/_cuenta/codigo">Activar</a>
 </section>
 {{end}}
-{{- if .Apps}}<nav aria-label="Apps">
+{{- /* Con algo que leer o que preguntar, en un escritorio las apps van a la derecha. */ -}}
+{{- $dos := and .Apps (or .Hoy .Charla)}}{{if $dos}}<div class="reparto inicio">
+<div>{{end}}
+{{- with .Hoy}}<section aria-labelledby="h-hoy">
+  <h2 class="vh" id="h-hoy">Hoy</h2>
+  <ul class="hoy">
+    {{range .}}<li><a href="{{.Href}}">{{if .Cuando}}<span class="hoy-cuando{{if .Mal}} vencido{{end}}">{{.Cuando}}</span> {{end}}<span class="hoy-texto{{if and .Mal (not .Cuando)}} vencido{{end}}">{{.Texto}}</span> <span class="hoy-app">{{.App}}</span></a></li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{- with .Charla}}<form class="add-row talia" method="post" action="/asistente/">
+  <input type="hidden" name="id_cliente" value="{{.}}">
+  <input type="hidden" name="directo" value="1">
+  <label><span class="vh">Pregúntale a Talia</span><input name="texto" placeholder="Pregúntale a Talia" maxlength="8000" autocomplete="off" enterkeyhint="send" required></label>
+  <button class="btn" aria-label="Enviar a Talia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6"/></svg></button>
+</form>
+{{end}}
+{{- if $dos}}</div>
+{{end}}
+{{- if .Apps}}<nav class="lado" aria-label="Apps">
   <ul class="apps">
     {{range $a := .Apps}}<li><a class="app" href="{{.Href}}">
       <span class="app-icono" aria-hidden="true"><b>{{.Letra}}</b>{{with .Icono}}<img src="{{.}}" alt="" width="64" height="64" decoding="async" data-letra="{{$a.Letra}}">{{end}}</span>
@@ -23,14 +43,13 @@
     {{end}}
   </ul>
 </nav>
-{{else}}<section class="empty">
+{{if $dos}}</div>
+{{end}}{{else}}<section class="empty">
   <p class="big">Todavía no tienes ninguna app.</p>
   <p>Quien lleva el servidor puede dártelas en Administración.</p>
 </section>
 {{end}}
-{{- if .Administra}}<ul class="rows plain sigue">
-  <li class="row"><a class="row-link" href="/administracion/"><span class="row-main row-title">Administración</span><span class="ir" aria-hidden="true"></span>
-    <span class="row-meta">El móvil, las copias, las cuentas y los avisos</span></a></li>
-</ul>
-{{end}}<p class="help descargar"><a class="link" href="/descargas/">La app para Android</a></p>
 {{template "foot" .}}{{end}}
+
+{{define "cuenta-extra"}}{{if .Descargas}}<a href="/descargas/">La app para Android</a>{{end}}{{if .Administra}}
+        <a href="/administracion/">Administración</a>{{end}}{{end}}

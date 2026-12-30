@@ -48,7 +48,7 @@ func addWeb(env *app.Env, o *operations) error {
 		Foot: "Tus gastos, cifrados en tu servidor. Solo datos: ni mueve dinero ni aconseja.",
 		Web:  webFS,
 		Funcs: template.FuncMap{
-			"euros": euros, "mean": meanEuros, "signed": signedEuros, "input": inputEuros, "neg": func(c int64) int64 { return -c },
+			"euros": euros, "mean": meanEuros, "signed": signedEuros, "neg": func(c int64) int64 { return -c },
 			"pct": fmtes.Pct, "signedpct": fmtes.SignedPct, "plural": fmtes.Plural, "meter": newMeter, "chips": newChips,
 		},
 		Flashes: map[string]string{
@@ -170,13 +170,96 @@ func newMeter(spent, budget, most int64) meter {
 	return meter{W: width(spent, max(most, 1)), Plain: true}
 }
 
+// monthBar es la barra de lo gastado con la marca de «hoy»: si la marca va por delante del
+// relleno, se va bien. Las medidas son partes del ancho («47.5%»).
+type monthBar struct {
+	Fill, Today, Anchor, Label string // Today vacío: no es el mes de ahora, o ya se ha pasado
+	Over                       bool
+}
+
+func newMonthBar(sum *summary, m monthView, today time.Time) *monthBar {
+	if sum.Budget <= 0 {
+		return nil
+	}
+	of100 := func(v float64) string { return strconv.FormatFloat(min(v, 100), 'f', 1, 64) + "%" }
+	b := &monthBar{Fill: of100(sum.Used()), Label: "Gastado el " + fmtes.Pct(sum.Used()) + " del presupuesto", Over: sum.BudgetSpent > sum.Budget, Anchor: "middle"}
+	if !m.Current || b.Over {
+		return b
+	}
+	gone := percent(int64(today.Day()), int64(today.Day()+m.DaysLeft))
+	b.Today, b.Label = of100(gone), b.Label+"; el mes va por el "+fmtes.Pct(gone)
+	switch {
+	case gone < 6:
+		b.Anchor = "start"
+	case gone > 94:
+		b.Anchor = "end"
+	}
+	return b
+}
+
+// lead es la frase con la que abre el mes: lo que queda del presupuesto o, sin él, lo gastado.
+func lead(sum *summary, m monthView) (text, sub string) {
+	left := sum.Budget - sum.BudgetSpent
+	switch {
+	case sum.Budget <= 0 && m.Current:
+		return "Llevas " + shortEuros(sum.Expenses), "este mes"
+	case sum.Budget <= 0:
+		return "Gastaste " + shortEuros(sum.Expenses), ""
+	case left < 0 && m.Current:
+		return "Te has pasado " + shortEuros(-left), "y quedan " + fmtes.Plural(m.DaysLeft, "día", "días")
+	case left < 0:
+		return "Te pasaste " + shortEuros(-left), ""
+	case !m.Current:
+		return "Sobraron " + shortEuros(left), ""
+	case m.DaysLeft == 0:
+		return "Quedan " + shortEuros(left), "para hoy, que acaba el mes"
+	}
+	return "Quedan " + shortEuros(left), "para " + fmtes.Plural(m.DaysLeft, "día", "días")
+}
+
+// shortEuros quita los céntimos desde 10 €, sin redondear hacia arriba: no quedan 283 € si
+// son 282,90.
+func shortEuros(c int64) string {
+	if c < 1000 {
+		return euros(c)
+	}
+	return fmtes.Num(float64(c/100), 0) + " €"
+}
+
+// ---- El campo que está mal ----
+
+// fields son los nombres en los formularios de los campos de las operaciones.
+var fields = map[string]string{"amount_cents": "importe", "day": "fecha", "concept": "concepto", "category": "categoria", "kind": "tipo", "account": "cuenta", "note": "nota",
+	"name": "nombre", "period": "periodicidad", "next": "proximo", "notice_days": "aviso", "budget_cents": "presupuesto", "text": "texto"}
+
+// fieldOf es el campo del formulario del que habla un error, si lo dice.
+func fieldOf(err error) string {
+	var e *ops.Error
+	if !errors.As(err, &e) {
+		return ""
+	}
+	return cmp.Or(fields[e.Field], e.Field)
+}
+
+// amountOf lee un importe; si no lo es, el error dice de qué campo.
+func amountOf(field, s, bad string) (int64, error) {
+	c, err := amount(s, bad)
+	if err != nil {
+		return 0, ops.Invalid(field, bad)
+	}
+	return c, nil
+}
+
 // ---- Movimientos ----
 
 type listData struct {
 	ui.Page
 	Month monthView
 	Sum   *summary
-	Trend trend
+	Lead  string // «Quedan 282 €»
+	Until string // «para 9 días»
+	Bar   *monthBar
+	Trend string
 	Form  movForm
 	Days  []dayGroup
 	Cats  []ui.Option // el filtro
@@ -190,6 +273,7 @@ type dayGroup struct {
 	Day   time.Time
 	Label string
 	Spent int64
+	Paid  int // cuántos gastos: con uno solo, su total ya se lee en la fila
 	Rows  []movRow
 }
 
@@ -205,31 +289,30 @@ type movForm struct {
 	CatID                      int64
 	Account, Note, Origin      string
 	Open                       bool // el formulario de la lista, desplegado
+	More                       bool // «Más datos», también
 	Cats                       []ui.Option
 	Accounts                   []string
+	P                          *ui.Page // la página, por el campo que está mal
 }
 
-// trend es lo gastado frente al mes anterior: «+12 % frente a octubre». Class es su
-// color: gastar más, en rojo.
-type trend struct{ Text, Class string }
+// setMore despliega «Más datos» si hay algo que ver ahí.
+func (f *movForm) setMore(bad string, today time.Time) {
+	f.More = f.ID != 0 || f.Kind == kindIncome || f.CatID != 0 || f.Account != "" || f.Note != "" || f.Day != fmtes.ISODay(today) ||
+		slices.Contains([]string{"tipo", "fecha", "categoria", "cuenta", "nota"}, bad)
+}
 
-func trendOf(sum *summary) trend {
+// trendOf es lo gastado frente al mes anterior: «+12 % en gastos frente a octubre». Con el
+// mes a medias no se compara con uno entero: solo dice lo que se gastó en él. Sin color:
+// gastar no es un error.
+func trendOf(sum *summary, half bool) string {
 	if sum.PrevExpenses <= 0 || sum.Expenses <= 0 {
-		return trend{}
+		return ""
 	}
-	d := percent(sum.Expenses-sum.PrevExpenses, sum.PrevExpenses)
-	return trend{fmtes.SignedPct(d) + " en gastos frente a " + fmtes.Month(sum.Month.AddDate(0, -1, 0)), spendClass(d, 0.5)}
-}
-
-// spendClass es el color de una diferencia de gasto que llegue a least.
-func spendClass(d, least float64) string {
-	switch {
-	case d >= least:
-		return "out"
-	case d <= -least:
-		return "in"
+	prev := fmtes.Month(sum.Month.AddDate(0, -1, 0))
+	if half {
+		return "En todo " + prev + ", " + euros(sum.PrevExpenses)
 	}
-	return "muted"
+	return fmtes.SignedPct(percent(sum.Expenses-sum.PrevExpenses, sum.PrevExpenses)) + " en gastos frente a " + prev
 }
 
 // byDay agrupa los movimientos por día (ya vienen del más reciente al más antiguo), con
@@ -247,6 +330,7 @@ func byDay(c cats, list []movement, today time.Time) []dayGroup {
 		g := &out[len(out)-1]
 		if m.Kind == kindExpense {
 			g.Spent += m.Cents
+			g.Paid++
 		}
 		g.Rows = append(g.Rows, movRow{m, c.name(m.CatID)})
 	}
@@ -272,7 +356,10 @@ func (w *web) renderList(rw http.ResponseWriter, r *http.Request, who app.Identi
 	}
 	f.Open = bad != nil || len(sum.Movs) == 0 && view.Current
 	f.Cats, f.Accounts = catOptions(c, f.CatID), accounts(sum.Movs, subs)
-	d := &listData{Page: ui.Page{Tab: "movimientos", Error: bad}, Month: view, Sum: sum, Trend: trendOf(sum), Form: f}
+	f.setMore(fieldOf(bad), today)
+	d := &listData{Page: ui.Page{Tab: "movimientos", Error: bad, Field: fieldOf(bad)}, Month: view, Sum: sum, Trend: trendOf(sum, view.Current && view.DaysLeft > 0), Form: f, Bar: newMonthBar(sum, view, today)}
+	d.Form.P = &d.Page
+	d.Lead, d.Until = lead(sum, view)
 	if !view.Current {
 		d.Title = monthLabel(month)
 	}
@@ -299,13 +386,13 @@ func readMov(r *http.Request) (movForm, movementCreateIn, error) {
 	in := movementCreateIn{Kind: apiName(kindNames, f.Kind), Concept: f.Concept, Account: f.Account, Note: f.Note}
 	day, err := fmtes.ParseDay(f.Day)
 	if err != nil {
-		return f, in, app.Bad("La fecha no es válida.")
+		return f, in, ops.Invalid("day", "La fecha no es válida.")
 	}
 	in.Day = fmtes.ISODay(day)
 	if strings.TrimSpace(f.Amount) == "" {
-		return f, in, app.Bad("Falta el importe.")
+		return f, in, ops.Invalid("amount_cents", "Falta el importe.")
 	}
-	in.AmountCents, err = amount(f.Amount, "El importe no es un número.")
+	in.AmountCents, err = amountOf("importe", f.Amount, "El importe no es un número.")
 	return f, in, err
 }
 
@@ -365,11 +452,14 @@ func (w *web) renderMov(rw http.ResponseWriter, r *http.Request, who app.Identit
 	f.ID, f.Cats, f.Accounts = httpx.ID(r), catOptions(c, f.CatID), accounts(movs, nil)
 	day, _ := fmtes.ParseDay(f.Day)
 	_, month := viewMonth(isoMonth(day), today)
-	return w.Render(rw, r, "movimiento.html", &struct {
+	f.setMore("", today)
+	d := &struct {
 		ui.Page
 		Month monthView
 		Form  movForm
-	}{ui.Page{Tab: "movimientos", Title: "Editar movimiento", Error: bad}, month, f})
+	}{ui.Page{Tab: "movimientos", Title: "Editar movimiento", Error: bad, Field: fieldOf(bad)}, month, f}
+	d.Form.P = &d.Page
+	return w.Render(rw, r, "movimiento.html", d)
 }
 
 func (w *web) movPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
@@ -409,6 +499,7 @@ type budgetData struct {
 	ui.Page
 	Month        monthView
 	Sum          *summary
+	Bar          *monthBar
 	Left         int64  // lo que queda; negativo, lo que se ha pasado
 	Loose        int64  // lo gastado en categorías sin presupuesto
 	Most         int64  // lo que más se ha gastado en una categoría
@@ -417,7 +508,7 @@ type budgetData struct {
 	Chart        *ui.BarChart
 }
 
-func budgetOf(sum *summary) *budgetData {
+func budgetOf(sum *summary, m monthView) *budgetData {
 	d := &budgetData{Page: ui.Page{Tab: "presupuesto", Title: "Presupuesto"}, Sum: sum, Left: sum.Budget - sum.BudgetSpent,
 		Loose: sum.Expenses - sum.BudgetSpent, Prev: fmtes.Month(sum.Month.AddDate(0, -1, 0))}
 	for _, cs := range sum.ByCat {
@@ -429,8 +520,8 @@ func budgetOf(sum *summary) *budgetData {
 			d.Versus = append(d.Versus, cs)
 		}
 	}
-	chart := ui.Bars{Label: "Gastos e ingresos de los últimos meses, en euros", Note: trendOf(sum).Text,
-		Series: []ui.Series{{Name: "Gastos", Class: "out"}, {Name: "Ingresos", Class: "in"}}, Tick: tickLabel, Value: fmtes.Euros}
+	chart := ui.Bars{Label: "Gastos e ingresos de los últimos meses, en euros", Note: trendOf(sum, m.Current && m.DaysLeft > 0),
+		Series: []ui.Series{{Name: "Gastos", Class: "accent"}, {Name: "Ingresos", Class: "in"}}, Tick: tickLabel, Value: fmtes.Euros}
 	for _, h := range sum.History {
 		chart.Groups = append(chart.Groups, ui.BarGroup{Label: fmtes.MonthShort(h.Month), Title: monthLabel(h.Month), Now: h.Month.Equal(sum.Month),
 			Values: []float64{toEuros(h.Expenses), toEuros(h.Income)}})
@@ -451,13 +542,14 @@ func tickLabel(v float64) string {
 }
 
 func (w *web) budgetPage(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	month, view := viewMonth(r.URL.Query().Get("mes"), w.svc.today())
+	today := w.svc.today()
+	month, view := viewMonth(r.URL.Query().Get("mes"), today)
 	sum, _, err := w.svc.monthSummary(r.Context(), who.User, month)
 	if err != nil {
 		return err
 	}
-	d := budgetOf(sum)
-	d.Month = view
+	d := budgetOf(sum, view)
+	d.Month, d.Bar = view, newMonthBar(sum, view, today)
 	return w.Render(rw, r, "presupuesto.html", d)
 }
 
@@ -485,6 +577,7 @@ type subForm struct {
 	Monthly, After                     string // lo que cuesta al mes y el cobro de después
 	Cats, Periods                      []ui.Option
 	Accounts                           []string
+	P                                  *ui.Page // la página, por el campo que está mal
 }
 
 // fill pone las listas de los campos.
@@ -532,7 +625,8 @@ func (w *web) renderSubs(rw http.ResponseWriter, r *http.Request, who app.Identi
 		f = &subForm{Period: "mensual", Next: fmtes.ISODay(today), Notice: "3", CatID: c.byKey[keySubs].ID}
 	}
 	f.fill(c, list)
-	d := &subsData{Page: ui.Page{Tab: "suscripciones", Title: "Suscripciones", Error: bad}, Subs: subRows(c, list, today), Form: *f}
+	d := &subsData{Page: ui.Page{Tab: "suscripciones", Title: "Suscripciones", Error: bad, Field: fieldOf(bad)}, Subs: subRows(c, list, today), Form: *f}
+	d.Form.P = &d.Page
 	d.Month, d.Year = subsCost(list)
 	return w.Render(rw, r, "suscripciones.html", d)
 }
@@ -544,15 +638,15 @@ func readSub(r *http.Request) (*subForm, subscriptionCreateIn, error) {
 	in := subscriptionCreateIn{Name: f.Name, Period: apiName(periodNames, f.Period), Account: f.Account, Note: f.Note, NoticeDays: new(noNotice)}
 	next, err := fmtes.ParseDay(f.Next)
 	if err != nil {
-		return f, in, app.Bad("La fecha del próximo cobro no es válida.")
+		return f, in, ops.Invalid("next", "La fecha del próximo cobro no es válida.")
 	}
 	in.Next = fmtes.ISODay(next)
-	if in.AmountCents, err = amount(f.Amount, "El importe no es un número."); err != nil {
+	if in.AmountCents, err = amountOf("importe", f.Amount, "El importe no es un número."); err != nil {
 		return f, in, err
 	}
 	if f.Notice != "" {
 		if *in.NoticeDays, err = strconv.Atoi(f.Notice); err != nil {
-			return f, in, app.Bad("Los días de aviso son un número (vacío: sin aviso).")
+			return f, in, ops.Invalid("notice_days", "Los días de aviso son un número (vacío: sin aviso).")
 		}
 	}
 	return f, in, nil
@@ -596,7 +690,9 @@ func (w *web) renderSub(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	f.ID = httpx.ID(r)
 	f.fill(c, list)
-	return w.Render(rw, r, "suscripcion.html", &subsData{Page: ui.Page{Tab: "suscripciones", Title: "Editar suscripción", Error: bad}, Form: *f})
+	d := &subsData{Page: ui.Page{Tab: "suscripciones", Title: "Editar suscripción", Error: bad, Field: fieldOf(bad)}, Form: *f}
+	d.Form.P = &d.Page
+	return w.Render(rw, r, "suscripcion.html", d)
 }
 
 func (w *web) subPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
@@ -658,6 +754,7 @@ type catRow struct {
 	category
 	Spent int64 // este mes
 	Rules []rule
+	Typed string // su presupuesto en el formulario: lo escrito, si vuelve de un error
 }
 
 type catForm struct{ Name, Budget string }
@@ -696,9 +793,12 @@ func (w *web) renderCats(rw http.ResponseWriter, r *http.Request, who app.Identi
 		rf.CatID = c.byKey[keyOther].ID
 	}
 	rf.Cats = catOptions(c, rf.CatID)
-	d := &catsData{Page: ui.Page{Tab: "categorias", Title: "Categorías", Flash: ruleFlash(r), Error: bad}, Form: cf, Rule: rf}
+	d := &catsData{Page: ui.Page{Tab: "categorias", Title: "Categorías", Flash: ruleFlash(r), Error: bad, Field: fieldOf(bad)}, Form: cf, Rule: rf}
 	for _, x := range c.list {
-		row := catRow{category: x, Rules: rulesOf(rules, x.ID)}
+		row := catRow{category: x, Rules: rulesOf(rules, x.ID), Typed: inputEuros(x.Budget)}
+		if k := "p" + strconv.FormatInt(x.ID, 10); r.PostForm.Has(k) {
+			row.Typed = r.PostForm.Get(k)
+		}
 		for _, cs := range sum.ByCat {
 			if cs.ID == x.ID {
 				row.Spent = cs.Spent
@@ -733,7 +833,7 @@ func ruleFlash(r *http.Request) string {
 
 func (w *web) catNew(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f := catForm{r.PostForm.Get("nombre"), r.PostForm.Get("presupuesto")}
-	budget, err := amount(f.Budget, "El presupuesto no es un número.")
+	budget, err := amountOf("presupuesto", f.Budget, "El presupuesto no es un número.")
 	if err == nil {
 		_, err = w.ops.catCreate.Do(r.Context(), who, categoryCreateIn{f.Name, budget})
 	}
@@ -752,7 +852,7 @@ func (w *web) budgetsPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		if !strings.HasPrefix(k, "p") || bad != nil || id <= 0 {
 			continue
 		}
-		if budgets[id], err = amount(r.PostForm.Get(k), "Algún presupuesto no es un número."); err != nil {
+		if budgets[id], err = amountOf(k, r.PostForm.Get(k), "Ese presupuesto no es un número."); err != nil {
 			break
 		}
 	}
@@ -812,12 +912,12 @@ func (w *web) renderCat(rw http.ResponseWriter, r *http.Request, who app.Identit
 		catRow
 		Form  catForm
 		Count int
-	}{ui.Page{Tab: "categorias", Title: x.Name, Flash: ruleFlash(r), Error: bad}, catRow{category: x, Rules: rulesOf(rules, id)}, *f, n})
+	}{ui.Page{Tab: "categorias", Title: x.Name, Flash: ruleFlash(r), Error: bad, Field: fieldOf(bad)}, catRow{category: x, Rules: rulesOf(rules, id)}, *f, n})
 }
 
 func (w *web) catPost(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	f := &catForm{r.PostForm.Get("nombre"), r.PostForm.Get("presupuesto")}
-	budget, err := amount(f.Budget, "El presupuesto no es un número.")
+	budget, err := amountOf("presupuesto", f.Budget, "El presupuesto no es un número.")
 	var uid string
 	if err == nil {
 		uid, err = w.svc.store.uidOf(r.Context(), "categories", who.User, httpx.ID(r))

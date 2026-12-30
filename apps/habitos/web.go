@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io"
 	"math"
 	"mime"
@@ -38,6 +39,8 @@ type pageData struct {
 	Day      *dayNav
 	Items    []habitRow
 	Others   []habitRow // hoy: los que no tocan ese día
+	DoneN    int        // hoy: de Items, los hechos
+	Matrix   []habitRow // hoy: los últimos 30 días de cada uno
 	Archived []habitRow
 	Journal  *journalState
 
@@ -59,6 +62,7 @@ type pageData struct {
 	// Datos
 	Stats     []habitRow
 	Corrs     []corrRow
+	Missing   string // de cuáles aún no se puede decir nada
 	SleepCorr string
 	Range     string
 }
@@ -78,7 +82,6 @@ type habitRow struct {
 	Value              string // cantidad del día que se mira
 	Step               string // lo que suma el botón rápido
 	StepLabel          string
-	Progress           string // ancho de la barra (0–100)
 	Streak, Best       string
 	StreakN            int
 	Week               string
@@ -88,7 +91,21 @@ type habitRow struct {
 	Weekly             bool
 	Scheduled          bool
 	Created            string
-	Base, DayISO       string // para los formularios de marcar
+	Base, DayISO, From string // para los formularios de marcar; From, si vuelve a la ficha
+	Letter             string // la inicial, si no tiene emoji
+	Squares            *squares
+}
+
+// square es un día de un hábito: si (hecho), medio, no (tocaba), hoy (aún puede) o libre.
+type square struct {
+	X     int
+	Class string
+}
+
+type squares struct {
+	W     int
+	Cells []square
+	Label string
 }
 
 type journalState struct {
@@ -117,16 +134,20 @@ type habitForm struct {
 }
 
 type option struct {
-	Value, Label string
-	On           bool
+	Value, Icon, Label string
+	On                 bool
+}
+
+// scale es una escala de 1 a 5 del diario. Sin nada elegido no hay nada marcado.
+type scale struct {
+	Name, Legend string
+	Options      []option
 }
 
 type entryForm struct {
 	ISO, Label   string
-	Prev, Next   string
-	IsToday      bool
 	Exists       bool
-	Mood, Energy []option
+	Mood, Energy scale
 	Sleep        string
 	Note         string
 	Tags         string
@@ -161,10 +182,9 @@ type corrRow struct {
 	Sleep         string
 	DoneN, OtherN int
 	Up            bool
-	Enough        bool
-	Missing       string
 }
 
+var moodNames = []string{"", "Muy mal", "Mal", "Normal", "Bien", "Muy bien"}
 var moodLabels = []string{"", "😣 Muy mal", "🙁 Mal", "😐 Normal", "🙂 Bien", "😄 Muy bien"}
 var moodIcons = []string{"", "😣", "🙁", "😐", "🙂", "😄"}
 var energyLabels = []string{"", "Agotado", "Baja", "Normal", "Alta", "A tope"}
@@ -184,14 +204,14 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			{Key: "diario", Label: "Diario", Path: "/diario", Icon: `<path d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z"/><path d="M6 3.5v17"/><path d="M10 8h5M10 11.5h5"/>`},
 			{Key: "datos", Label: "Datos", Path: "/datos", Icon: `<path d="M4 19.5h16"/><path d="M7 16v-5M12 16V7M17 16v-8"/>`},
 		},
-		Foot: "Tus hábitos y tu diario, cifrados en tu servidor.",
-		Web:  webFS,
+		Foot:  "Tus hábitos y tu diario, cifrados en tu servidor.",
+		Web:   webFS,
+		Funcs: template.FuncMap{"dias": dayLinksOf},
 		Flashes: map[string]string{
 			"creado": "Hábito creado.", "guardado": "Guardado.", "borrado": "Borrado.", "archivado": "Archivado: ya no sale en Hoy.",
 			"recuperado": "Vuelve a salir en Hoy.", "diario": "Apuntado en el diario.", "diario-borrado": "Día del diario borrado.",
 			"ajustes": "Aviso guardado.",
 		},
-		ShellOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -232,9 +252,31 @@ func back(rw http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(rw, r, to, http.StatusSeeOther)
 }
 
-// problems son los errores que llegan en ?mal= tras una redirección.
-var problems = map[string]app.Bad{
-	"numero": "Esa cantidad no es válida.", "dia": "Ese día aún no ha llegado.", "hora": "La hora del aviso va como 21:30.",
+// problems son los errores que llegan en ?mal= tras una redirección, con su campo.
+var problems = map[string]struct {
+	Text  app.Bad
+	Field string
+}{
+	"numero": {"Esa cantidad no es válida.", "cantidad"}, "dia": {"Ese día aún no ha llegado.", "dia"}, "hora": {"La hora del aviso va como 21:30.", "hora"},
+}
+
+func problemOf(r *http.Request) (field string, err error) {
+	p, ok := problems[r.URL.Query().Get("mal")]
+	if !ok {
+		return "", nil
+	}
+	return p.Field, p.Text
+}
+
+// fieldOf es el campo del que habla un error, por lo que dice: así sale a su lado.
+func fieldOf(err error) string {
+	for _, x := range [][2]string{{"nombre", "nombre"}, {"se llama", "nombre"}, {"emoji", "emoji"}, {"objetivo", "objetivo"}, {"veces", "veces"},
+		{"días de la semana", "dias"}, {"recordatorio", "recordatorio"}, {"sueño", "sueno"}, {"etiquetas", "etiquetas"}, {"nota", "nota"}} {
+		if strings.Contains(err.Error(), x[0]) {
+			return x[1]
+		}
+	}
+	return ""
 }
 
 func idStr(id int64) string { return strconv.FormatInt(id, 10) }
@@ -256,6 +298,21 @@ func capFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
+// dayLinks son los enlaces al día de antes, al de después y a hoy, si no se está en él.
+type dayLinks struct{ Prev, Next, Today string }
+
+func dayLinksOf(d *pageData, path, hash string) dayLinks {
+	link := func(day string) string { return d.Base + path + "?dia=" + day + hash }
+	l := dayLinks{Prev: link(d.Day.Prev)}
+	if d.Day.Next != "" {
+		l.Next = link(d.Day.Next)
+	}
+	if !d.Day.IsToday {
+		l.Today = d.Base + path + hash
+	}
+	return l
 }
 
 func navOf(d, today time.Time) *dayNav {
@@ -293,9 +350,11 @@ func pctOr(r ratio) string {
 // rowOf calcula la fila de un hábito, con lo hecho el día day.
 func rowOf(h habit, m marks, today, day time.Time) habitRow {
 	st := statsOf(h, m, today)
-	row := habitRow{ID: h.ID, Label: h.label(), Name: h.Name, Emoji: h.Emoji, Freq: freqText(h.Freq), Goal: h.goalText(), Unit: h.Unit,
+	monday := weekStart(day)
+	row := habitRow{Letter: initialOf(h.Name), Squares: squaresOf(h, m, today, monday, monday.Add(6*dayUnit), 18),
+		ID: h.ID, Label: h.label(), Name: h.Name, Emoji: h.Emoji, Freq: freqText(h.Freq), Goal: h.goalText(), Unit: h.Unit,
 		Amount: h.Kind == kindAmount, Done: h.done(m, day), Remind: h.Remind, Archived: h.Archived, Weekly: h.weekly(),
-		StreakN: st.Current, Month: pctOr(st.Month), Last30: pctOr(st.Last30), Created: fmtes.ShortDate(fmtes.Day(h.Created), today)}
+		StreakN: st.Current, Month: pctOr(st.Month), Last30: pctOr(st.Last30), Created: fmtes.ShortDate(h.startDay(m), today)}
 	if st.Current > 0 {
 		row.Streak = h.streakUnit(st.Current)
 	}
@@ -317,10 +376,49 @@ func rowOf(h habit, m marks, today, day time.Time) habitRow {
 		row.Value = trimNum(v, 2)
 		step := quickStep(h.target())
 		row.Step = trimNum(step, 2)
-		row.StepLabel = strings.TrimSpace("+" + row.Step + " " + h.Unit)
-		row.Progress = fx1(math.Min(v/h.target(), 1) * 100)
+		row.StepLabel = "+" + row.Step
 	}
 	return row
+}
+
+func initialOf(name string) string {
+	for _, c := range name {
+		return strings.ToUpper(string(c))
+	}
+	return ""
+}
+
+// squaresOf son los días de from a to, a step de distancia. En los semanales ningún día
+// suelto está sin hacer: solo se ven los hechos.
+func squaresOf(h habit, m marks, today, from, to time.Time, step int) *squares {
+	q := &squares{}
+	start := h.startDay(m)
+	done, total := 0, 0
+	for d := from; !d.After(to); d = d.Add(dayUnit) {
+		c := square{X: len(q.Cells) * step, Class: "libre"}
+		total++
+		switch v := m[fmtes.ISODay(d)]; {
+		case d.After(today):
+			total--
+		case h.done(m, d):
+			c.Class = "si"
+			done++
+		case v > 0:
+			c.Class = "medio"
+		case h.weekly() || d.Before(start) || !h.scheduled(d):
+		case d.Equal(today):
+			c.Class = "hoy"
+		default:
+			c.Class = "no"
+		}
+		q.Cells = append(q.Cells, c)
+	}
+	q.W = len(q.Cells) * step
+	q.Label = strconv.Itoa(done) + " de los últimos " + fmtes.Plural(total, "día", "días")
+	if to.Sub(from) < 7*dayUnit {
+		q.Label = "Esa semana, " + fmtes.Plural(done, "día hecho", "días hechos")
+	}
+	return q
 }
 
 // ---- Hoy ----
@@ -336,7 +434,7 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 	if !d.Day.IsToday {
 		d.Title = d.Day.Label
 	}
-	d.Error = problems[r.URL.Query().Get("mal")]
+	d.Field, d.Error = problemOf(r)
 	for _, h := range v.active() {
 		if day.Before(fmtes.Day(h.Created)) && len(v.m(h)) == 0 {
 			continue
@@ -349,6 +447,7 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 			d.Others = append(d.Others, row)
 		}
 	}
+	d.count(v.habits, v.marks, v.today)
 	written, err := w.svc.store.hasEntry(r.Context(), who.User, day)
 	if err != nil {
 		w.Fail(rw, r, "hoy", err)
@@ -356,6 +455,23 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	d.Journal = &journalState{Written: written, Today: d.Day.IsToday}
 	w.render(rw, r, "hoy.html", d)
+}
+
+// count pone cuántos van hechos y el mes de cada uno, en el orden de la lista.
+func (d *pageData) count(habits []habit, all map[int64]marks, today time.Time) {
+	byID := map[int64]habit{}
+	for _, h := range habits {
+		byID[h.ID] = h
+	}
+	for _, row := range d.Items {
+		if row.Done {
+			d.DoneN++
+		}
+	}
+	for _, row := range slices.Concat(d.Items, d.Others) {
+		row.Squares = squaresOf(byID[row.ID], all[row.ID], today, today.Add(-29*dayUnit), today, 18)
+		d.Matrix = append(d.Matrix, row)
+	}
 }
 
 // markPost es pulsar un botón de un hábito: hecho, deshacer, sumar o fijar
@@ -529,7 +645,7 @@ func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		h, err = w.svc.createHabit(r.Context(), who.User, in)
 	}
 	if app.IsBad(err) {
-		w.render(rw, r, "habito-form.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito", Error: err}, Form: f})
+		w.render(rw, r, "habito-form.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito", Error: err, Field: fieldOf(err)}, Form: f})
 		return
 	} else if err != nil {
 		w.Fail(rw, r, "crear hábito", err)
@@ -544,10 +660,11 @@ func (w *web) habitPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.NotFound(rw, r)
 		return
 	}
-	w.renderHabit(rw, r, who, id, nil, problems[r.URL.Query().Get("mal")])
+	field, err := problemOf(r)
+	w.renderHabit(rw, r, who, id, nil, err, field)
 }
 
-func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, f *habitForm, problem error) {
+func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, f *habitForm, problem error, field string) {
 	h, err := w.svc.store.habit(r.Context(), who.User, id)
 	if errors.Is(err, app.ErrNotFound) {
 		w.NotFound(rw, r)
@@ -564,12 +681,13 @@ func (w *web) renderHabit(rw http.ResponseWriter, r *http.Request, who app.Ident
 	today := w.svc.today()
 	day := w.pickDay(r.URL.Query().Get("dia"))
 	row := rowOf(h, m, today, day)
+	row.Base, row.DayISO, row.From = httpx.Base(r), fmtes.ISODay(day), "ficha"
 	if f == nil {
 		f = formOf(h)
 	}
-	d := pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Error: problem}, Habit: &row, Form: f,
+	d := pageData{Page: ui.Page{Tab: "habitos", Title: h.Name, Error: problem, Field: field}, Habit: &row, Form: f,
 		Heat: buildHeatmap(h, m, today, day, 26),
-		Edit: &dayEdit{ISO: fmtes.ISODay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[fmtes.ISODay(day)], 3)}}
+		Day:  navOf(day, today), Edit: &dayEdit{ISO: fmtes.ISODay(day), Label: relDay(day, today), Done: h.done(m, day), Value: trimNum(m[fmtes.ISODay(day)], 3)}}
 	w.render(rw, r, "habito.html", d)
 }
 
@@ -590,7 +708,7 @@ func (w *web) habitPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)
 	case app.IsBad(err):
-		w.renderHabit(rw, r, who, id, f, err)
+		w.renderHabit(rw, r, who, id, f, err, fieldOf(err))
 	case err != nil:
 		w.Fail(rw, r, "editar hábito", err)
 	default:
@@ -649,20 +767,23 @@ func (w *web) deletePost(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 // ---- Diario ----
 
-func options(labels []string, sel int) []option {
-	out := []option{{Value: "0", Label: "Sin apuntar", On: sel == 0}}
+func moodScale(sel int) scale { return scaleOf("animo", "Ánimo", moodIcons, moodNames, sel) }
+
+func energyScale(sel int) scale {
+	return scaleOf("energia", "Energía", []string{"", "1", "2", "3", "4", "5"}, energyLabels, sel)
+}
+
+func scaleOf(name, legend string, icons, labels []string, sel int) scale {
+	c := scale{Name: name, Legend: legend}
 	for i := 1; i < len(labels); i++ {
-		out = append(out, option{Value: strconv.Itoa(i), Label: strconv.Itoa(i) + " · " + labels[i], On: sel == i})
+		c.Options = append(c.Options, option{Value: strconv.Itoa(i), Icon: icons[i], Label: labels[i], On: sel == i})
 	}
-	return out
+	return c
 }
 
 func entryFormOf(e entry, exists bool, today time.Time) *entryForm {
-	f := &entryForm{ISO: fmtes.ISODay(e.Day), Label: capFirst(relDay(e.Day, today)), Prev: fmtes.ISODay(e.Day.Add(-dayUnit)), IsToday: e.Day.Equal(today), Exists: exists,
-		Mood: options(moodLabels, e.Mood), Energy: options(energyLabels, e.Energy), Note: e.Note, Tags: strings.Join(e.Tags, ", "), Origin: e.Origin}
-	if e.Day.Before(today) {
-		f.Next = fmtes.ISODay(e.Day.Add(dayUnit))
-	}
+	f := &entryForm{ISO: fmtes.ISODay(e.Day), Label: capFirst(relDay(e.Day, today)), Exists: exists,
+		Mood: moodScale(e.Mood), Energy: energyScale(e.Energy), Note: e.Note, Tags: strings.Join(e.Tags, ", "), Origin: e.Origin}
 	if e.Sleep != nil {
 		f.Sleep = trimNum(*e.Sleep, 2)
 	}
@@ -687,17 +808,14 @@ func (w *web) journalPage(rw http.ResponseWriter, r *http.Request, who app.Ident
 		w.Fail(rw, r, "diario", err)
 		return
 	}
-	w.renderJournal(rw, r, who, entryFormOf(e, exists, w.svc.today()), problems[r.URL.Query().Get("mal")])
+	field, problem := problemOf(r)
+	w.renderJournal(rw, r, who, entryFormOf(e, exists, w.svc.today()), problem, field)
 }
 
-func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Identity, f *entryForm, problem error) {
+func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Identity, f *entryForm, problem error, field string) {
 	today := w.svc.today()
 	day, _ := fmtes.ParseDay(f.ISO)
-	month := pickMonth(r.URL.Query().Get("mes"), day)
-	if month.After(fmtes.MonthOf(today)) {
-		month = fmtes.MonthOf(today)
-	}
-	list, err := w.svc.store.entries(r.Context(), who.User, month, month.AddDate(0, 1, -1))
+	list, nav, _, err := w.month(r, who, day, "/diario?dia="+f.ISO+"&mes=")
 	if err != nil {
 		w.Fail(rw, r, "diario", err)
 		return
@@ -707,17 +825,29 @@ func (w *web) renderJournal(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.Fail(rw, r, "diario", err)
 		return
 	}
-	d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Error: problem}, Entry: f, Chart: buildMoodChart(list, month),
-		Nudge: prefs, NudgeTime: prefs.nudgeTime(), MonthAvg: monthAverages(list)}
-	nav := &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: month.AddDate(0, -1, 0).Format("2006-01")}
-	if month.Before(fmtes.MonthOf(today)) {
-		nav.Next = month.AddDate(0, 1, 0).Format("2006-01")
-	}
-	d.Month = nav
+	d := pageData{Page: ui.Page{Tab: "diario", Title: "Diario", Error: problem, Field: field}, Day: navOf(day, today), Entry: f, Month: nav,
+		Nudge: prefs, NudgeTime: prefs.nudgeTime()}
 	for i := len(list) - 1; i >= 0; i-- {
 		d.Entries = append(d.Entries, entryRowOf(list[i], today))
 	}
 	w.render(rw, r, "diario.html", d)
+}
+
+// month es lo escrito en el mes de ?mes= (por defecto, el de day; nunca uno por llegar), y
+// los enlaces a los de al lado, que son path y el mes.
+func (w *web) month(r *http.Request, who app.Identity, day time.Time, path string) ([]entry, *monthNav, time.Time, error) {
+	last := fmtes.MonthOf(w.svc.today())
+	month := pickMonth(r.URL.Query().Get("mes"), day)
+	if month.After(last) {
+		month = last
+	}
+	link := func(n int) string { return httpx.Base(r) + path + month.AddDate(0, n, 0).Format("2006-01") + "#mes" }
+	nav := &monthNav{Key: month.Format("2006-01"), Label: monthName(month), Prev: link(-1)}
+	if month.Before(last) {
+		nav.Next = link(1)
+	}
+	list, err := w.svc.store.entries(r.Context(), who.User, month, month.AddDate(0, 1, -1))
+	return list, nav, month, err
 }
 
 func entryRowOf(e entry, today time.Time) entryRow {
@@ -726,7 +856,7 @@ func entryRowOf(e entry, today time.Time) entryRow {
 		row.Mood, row.MoodIcon = moodLabels[e.Mood], moodIcons[e.Mood]
 	}
 	if e.Energy > 0 {
-		row.Energy = "energía " + strings.ToLower(energyLabels[e.Energy])
+		row.Energy = "energía: " + strings.ToLower(energyLabels[e.Energy])
 	}
 	if e.Sleep != nil {
 		row.Sleep = trimNum(*e.Sleep, 2) + " h de sueño"
@@ -789,7 +919,7 @@ func readEntry(r *http.Request) (*entryForm, entryData, error) {
 	d.Note = p.Get("nota")
 	d.Tags = []string{p.Get("etiquetas")}
 	d.Origin = "web"
-	f := &entryForm{ISO: p.Get("dia"), Mood: options(moodLabels, d.Mood), Energy: options(energyLabels, d.Energy), Sleep: p.Get("sueno"),
+	f := &entryForm{ISO: p.Get("dia"), Mood: moodScale(d.Mood), Energy: energyScale(d.Energy), Sleep: p.Get("sueno"),
 		Note: d.Note, Tags: p.Get("etiquetas"), Exists: true}
 	if s := strings.TrimSpace(f.Sleep); s != "" {
 		v, err := fmtes.ParseNum(strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(s, "h")), " "))
@@ -815,12 +945,8 @@ func (w *web) journalPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		err = w.svc.saveEntry(r.Context(), who.User, day, d)
 	}
 	if app.IsBad(err) {
-		today := w.svc.today()
-		f.Label, f.IsToday, f.Prev = capFirst(relDay(day, today)), day.Equal(today), fmtes.ISODay(day.Add(-dayUnit))
-		if day.Before(today) {
-			f.Next = fmtes.ISODay(day.Add(dayUnit))
-		}
-		w.renderJournal(rw, r, who, f, err)
+		f.Label = capFirst(relDay(day, w.svc.today()))
+		w.renderJournal(rw, r, who, f, err, fieldOf(err))
 		return
 	} else if err != nil {
 		w.Fail(rw, r, "diario", err)
@@ -878,11 +1004,7 @@ func (w *web) settingsPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 const corrDays = 90
 
 func corrRowOf(c corr) corrRow {
-	row := corrRow{Label: c.Habit.label(), DoneN: c.MoodDone.N, OtherN: c.MoodOther.N, Enough: c.enough()}
-	if !row.Enough {
-		row.Missing = "Faltan días con el ánimo apuntado (hacen falta " + strconv.Itoa(minCorrDays) + " de cada)."
-		return row
-	}
+	row := corrRow{Label: c.Habit.label(), DoneN: c.MoodDone.N, OtherN: c.MoodOther.N}
 	pair := func(a, b avg, dec int, unit string) string {
 		x, ok1 := a.value()
 		y, ok2 := b.value()
@@ -916,11 +1038,30 @@ func (w *web) dataPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	for _, h := range v.active() {
 		d.Stats = append(d.Stats, rowOf(h, v.m(h), v.today, v.today))
 	}
-	for _, c := range correlations(v.active(), v.marks, list, from, v.today) {
-		d.Corrs = append(d.Corrs, corrRowOf(c))
-	}
+	d.relate(correlations(v.active(), v.marks, list, from, v.today))
 	d.SleepCorr = sleepCorrText(list, from)
+	month, nav, first, err := w.month(r, who, v.today, "/datos?mes=")
+	if err != nil {
+		w.Fail(rw, r, "datos", err)
+		return
+	}
+	d.Month, d.MonthAvg, d.Chart = nav, monthAverages(month), buildMoodChart(month, first)
 	w.render(rw, r, "datos.html", d)
+}
+
+// relate pone lo que se puede decir de cada hábito con el diario, y los demás en una frase.
+func (d *pageData) relate(list []corr) {
+	var few []string
+	for _, c := range list {
+		if c.enough() {
+			d.Corrs = append(d.Corrs, corrRowOf(c))
+		} else {
+			few = append(few, c.Habit.Name)
+		}
+	}
+	if len(few) > 0 {
+		d.Missing = "Faltan días con el ánimo apuntado (al menos " + strconv.Itoa(minCorrDays) + " haciéndolo y " + strconv.Itoa(minCorrDays) + " sin hacerlo) para: " + strings.Join(few, ", ") + "."
+	}
 }
 
 // sleepCorrText compara el ánimo de los días tras dormir 7 h o más con el

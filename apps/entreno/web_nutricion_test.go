@@ -145,17 +145,17 @@ func nutriRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) 
 		{"inicio-comida", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Hoy: &todayCard{None: true}, FoodCard: card}},
 	}
 	wants := map[string][]string{
-		"nutricion": {"<title>Comida · Entreno</title>", "Hoy, martes, 3 de noviembre", "lun 2 nov", "2.400 kcal", "te pasas", `class="meter-row over"`, `preserveAspectRatio="none"`,
-			`width="100"`, "faltan", "Hidratos", rice.Name, "2 yogures Yogur de prueba", `<span class="tag">aprox.</span>`, "Pizza de prueba", "/nutricion?dia=2026-11-03&amp;borrar=300",
-			`formaction="/entreno/nutricion/rapido"`, `name="item" value="a:7:2:yogures"`, `value="g:` + rice.Key + `:200:` + rice.base() + `"`, `value="cena" selected`,
+		"nutricion": {"<title>Comida · Entreno</title>", "Hoy, martes, 3 de noviembre", "lun 2 nov", "2.400 kcal", "te pasas", `class="total over"`, `preserveAspectRatio="none"`,
+			`width="100"`, "faltan", "Hidratos", rice.Name, "2 yogures Yogur de prueba", `<span class="chip">aprox.</span>`, "Pizza de prueba", "/nutricion?dia=2026-11-03&amp;borrar=300",
+			`action="/entreno/nutricion/rapido"`, `name="item" value="a:7:2:yogures"`, `value="g:` + rice.Key + `:200:` + rice.base() + `"`, `value="cena" selected`,
 			"Guardar como habitual", `action="/entreno/nutricion/guardar-comida"`, "Últimos 7 días", "6 de 7", `class="goal"`, "objetivo, 2.400", `class="bar now"`,
-			"Proteína cumplida", "Parte de lo apuntado son valores aproximados", `placeholder="200 g de arroz, 2 huevos"`},
-		"nutricion-vacio": {"Nada apuntado hoy", "Repetir ayer", `name="desde" value="2026-11-02"`, "Sin objetivos", "/entreno/nutricion/objetivos", "No encuentro:",
+			"Proteína cumplida", "parte es aproximado", `placeholder="200 g de arroz, 2 huevos"`},
+		"nutricion-vacio": {"Nada apuntado hoy", "Repetir todo lo de ayer", `name="desde" value="2026-11-02"`, "Sin objetivos", "/entreno/nutricion/objetivos", "No encuentro «",
 			"/entreno/nutricion/buscar?q=blorpitos&amp;dia=2026-11-03&amp;comida=comida", "/entreno/nutricion/alimento/nuevo?nombre=blorpitos", "200 g de arroz, 100 g de blorpitos</textarea>",
 			`value="comida" selected`},
 		"nutricion-otro-dia": {"domingo, 1 de noviembre", "¿Borrar esto?", `action="/entreno/nutricion/apunte/95/borrar"`, "Copiar a hoy", `name="desde" value="2026-11-01"`,
-			">Hoy</a>", "/entreno/nutricion?dia=2026-11-02", `value="comida" selected`},
-		"nutricion-buscar": {"<title>Buscar alimento · Entreno</title>", "Yogur de prueba", `<span class="tag accent">habitual</span>`, rice.Name, "por 100 " + rice.base(),
+			">Volver a hoy</a>", "/entreno/nutricion?dia=2026-11-02", `value="comida" selected`},
+		"nutricion-buscar": {"<title>Buscar alimento · Entreno</title>", "Yogur de prueba", `<span class="chip accent">habitual</span>`, rice.Name, "por 100 " + rice.base(),
 			`name="generico" value="` + rice.Key + `"`, `name="alimento" value="7"`, `action="/entreno/nutricion/anadir"`, `action="/entreno/nutricion/alimentos/generico"`,
 			"Se consulta Open Food Facts (datos ODbL); solo se envía lo que buscas.", `name="codigo"`, `action="/entreno/nutricion/off"`, "Se apunta hoy, en cena", `value="cena" selected`},
 		"nutricion-buscar-nada": {"No encuentro «blorpitos»", "/entreno/nutricion/alimento/nuevo?nombre=blorpitos"},
@@ -170,7 +170,7 @@ func nutriRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) 
 		"nutricion-objetivos": {"<title>Objetivos · Entreno</title>", `name="kcal" value="2400"`, "Con 78 kg, lo habitual para quien entrena son 125–172 g de proteína al día.",
 			"Las kcal dependen de tu gasto; si no lo sabes, apunta unas semanas y mira cómo cambia tu peso."},
 		"nutricion-objetivos-sin-peso": {"Con tu peso apuntado", "/entreno/cuerpo"},
-		"inicio-comida":                {"Comida de hoy", "2.400", "150", "g proteína", `href="/entreno/nutricion"`},
+		"inicio-comida":                {`class="cifras"`, "de 2.400 kcal", "de 150 de proteína", `href="/entreno/nutricion"`},
 	}
 	return cases, wants
 }
@@ -230,7 +230,7 @@ func TestWebNutrition(t *testing.T) {
 
 	// Apuntar con texto.
 	form := url.Values{"dia": {"2026-11-03"}, "comida": {"comida"}, "texto": {"200 g de arroz"}}
-	if code, loc, _ := e.post("/nutricion/apuntar", "ana", form); code != http.StatusSeeOther || loc != "/nutricion?ok=apuntado" {
+	if code, loc, _ := e.post("/nutricion/apuntar", "ana", form); code != http.StatusSeeOther || loc != "/nutricion?comida=comida&ok=apuntado" {
 		t.Fatalf("apuntar: %d %q", code, loc)
 	}
 	list := e.mealsOn("ana", 0)
@@ -242,7 +242,7 @@ func TestWebNutrition(t *testing.T) {
 	// Lo que no se encuentra: no se apunta nada y se ofrece buscarlo.
 	form.Set("texto", "200 g de arroz, 100 g de blorpitos")
 	code, _, body = e.post("/nutricion/apuntar", "ana", form)
-	if code != 200 || !strings.Contains(body, "No encuentro blorpitos") || !strings.Contains(body, "/nutricion/buscar?q=blorpitos&amp;dia=2026-11-03&amp;comida=comida") ||
+	if code != 200 || !strings.Contains(body, "No encuentro «blorpitos»") || !strings.Contains(body, "/nutricion/buscar?q=blorpitos&amp;dia=2026-11-03&amp;comida=comida") ||
 		!strings.Contains(body, "/nutricion/alimento/nuevo?nombre=blorpitos") || !strings.Contains(body, "100 g de blorpitos</textarea>") || !strings.Contains(body, `class="toast error"`) {
 		t.Fatalf("no encontrado: %d\n%s", code, body)
 	}
@@ -278,7 +278,7 @@ func TestWebNutrition(t *testing.T) {
 		t.Fatalf("frecuente = %q, quiero %q", item, want)
 	}
 	quick := url.Values{"dia": {"2026-11-03"}, "comida": {"cena"}, "item": {item}, "kcal": {"1"}}
-	if code, loc, _ := e.post("/nutricion/rapido", "ana", quick); code != http.StatusSeeOther || loc != "/nutricion?ok=apuntado" {
+	if code, loc, _ := e.post("/nutricion/rapido", "ana", quick); code != http.StatusSeeOther || loc != "/nutricion?ok=apuntado#frecuentes" {
 		t.Fatalf("rápido: %d %q", code, loc)
 	}
 	if list = e.mealsOn("ana", 0); len(list) != 2 || list[1].Meal != "cena" || list[1].Kcal != list[0].Kcal || list[1].Kcal <= 1 {
@@ -323,7 +323,7 @@ func TestWebNutrition(t *testing.T) {
 	}
 
 	// Guardar la comida como habitual y apuntarla con un toque.
-	if code, loc, _ := e.post("/nutricion/guardar-comida", "ana", url.Values{"dia": {"2026-11-03"}, "comida": {"comida"}, "nombre": {"Plato de prueba"}}); code != http.StatusSeeOther || loc != "/nutricion?ok=habitual" {
+	if code, loc, _ := e.post("/nutricion/guardar-comida", "ana", url.Values{"dia": {"2026-11-03"}, "comida": {"comida"}, "nombre": {"Plato de prueba"}}); code != http.StatusSeeOther || loc != "/nutricion?ok=habitual#comidas" {
 		t.Fatalf("guardar comida: %d %q", code, loc)
 	}
 	own, _ := e.svc.store.foods(ctx, "ana")
@@ -345,7 +345,7 @@ func TestWebNutrition(t *testing.T) {
 	}
 
 	// Copiar a hoy una comida de otro día.
-	if _, body = e.get("/nutricion?dia=2026-11-02", "ana"); !strings.Contains(body, "Copiar a hoy") || strings.Contains(body, "Repetir ayer") {
+	if _, body = e.get("/nutricion?dia=2026-11-02", "ana"); !strings.Contains(body, "Copiar a hoy") || strings.Contains(body, "Repetir todo lo de ayer") {
 		t.Fatal("falta «Copiar a hoy»")
 	}
 	if code, loc, _ := e.post("/nutricion/copiar", "ana", url.Values{"desde": {"2026-11-02"}, "comida": {"merienda"}}); code != http.StatusSeeOther || loc != "/nutricion?ok=copiado" {
@@ -367,7 +367,7 @@ func TestWebNutrition(t *testing.T) {
 	if _, _, err := e.svc.logText(ctx, "cris", "200 g de arroz", "comida", time.Date(2026, 11, 2, 14, 0, 0, 0, madrid), "web"); err != nil {
 		t.Fatal(err)
 	}
-	if _, body = e.get("/nutricion", "cris"); !strings.Contains(body, "Repetir ayer") {
+	if _, body = e.get("/nutricion", "cris"); !strings.Contains(body, "Repetir todo lo de ayer") {
 		t.Fatal("falta «Repetir ayer»")
 	}
 	if code, loc, _ := e.post("/nutricion/copiar", "cris", url.Values{"desde": {"2026-11-02"}}); code != http.StatusSeeOther || loc != "/nutricion?ok=copiado" {
@@ -376,7 +376,7 @@ func TestWebNutrition(t *testing.T) {
 	if l := e.mealsOn("cris", 0); len(l) != 1 {
 		t.Fatalf("repetido: %+v", l)
 	}
-	if _, body = e.get("/nutricion", "cris"); strings.Contains(body, "Repetir ayer") {
+	if _, body = e.get("/nutricion", "cris"); strings.Contains(body, "Repetir todo lo de ayer") {
 		t.Error("«Repetir ayer» con algo apuntado hoy")
 	}
 
@@ -391,7 +391,7 @@ func TestWebNutrition(t *testing.T) {
 	if code, _, _ := e.post(fmt.Sprintf("/nutricion/apunte/%d/borrar", id), "bob", nil); code != 404 {
 		t.Errorf("bob borra lo de ana: %d", code)
 	}
-	if code, loc, _ := e.post(fmt.Sprintf("/nutricion/apunte/%d/borrar", id), "ana", nil); code != http.StatusSeeOther || loc != "/nutricion?ok=comida-borrada" {
+	if code, loc, _ := e.post(fmt.Sprintf("/nutricion/apunte/%d/borrar", id), "ana", nil); code != http.StatusSeeOther || loc != "/nutricion?ok=comida-borrada#comidas" {
 		t.Fatalf("borrar: %d %q", code, loc)
 	}
 	if l := e.mealsOn("ana", 0); len(l) != 3 {
@@ -459,14 +459,14 @@ func TestWebNutrition(t *testing.T) {
 	}
 
 	// El inicio: la tarjeta de hoy, solo para ana.
-	if _, body = e.get("/", "ana"); !strings.Contains(body, "Comida de hoy") || !strings.Contains(body, " / 2.400") || !strings.Contains(body, `href="/nutricion"`) {
+	if _, body = e.get("/", "ana"); !strings.Contains(body, "proteína</span>") || !strings.Contains(body, "de 2.400 kcal") || !strings.Contains(body, `href="/nutricion"`) {
 		t.Fatalf("inicio:\n%s", body)
 	}
-	if _, body = e.get("/", "bob"); strings.Contains(body, "Comida de hoy") {
+	if _, body = e.get("/", "bob"); strings.Contains(body, "proteína</span>") {
 		t.Fatal("bob ve la tarjeta de ana")
 	}
 	// Sin objetivos y sin nada en 14 días, no sale.
-	if _, body = e.get("/", "dani"); strings.Contains(body, "Comida de hoy") {
+	if _, body = e.get("/", "dani"); strings.Contains(body, "proteína</span>") {
 		t.Fatal("tarjeta sin nada")
 	}
 }
@@ -499,7 +499,7 @@ func TestWebFoods(t *testing.T) {
 		t.Fatalf("creado: %+v %v", f, err)
 	}
 	apptest.NoPlain(t, e.env.DB, "foods", "Batido de prueba", "Nota de prueba")
-	if code, body = e.get(loc, "ana"); code != 200 || !strings.Contains(body, "Guardado.") || !strings.Contains(body, `name="proteina" value="30.5"`) || !strings.Contains(body, "Borrar…") {
+	if code, body = e.get(loc, "ana"); code != 200 || !strings.Contains(body, "Guardado.") || !strings.Contains(body, `name="proteina" value="30,5"`) || !strings.Contains(body, "Borrar…") {
 		t.Fatalf("editar: %d\n%s", code, body)
 	}
 

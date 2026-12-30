@@ -138,6 +138,7 @@
     const que = form.getAttribute('action');
     const datos = new URLSearchParams(new FormData(form));
     datos.delete('csrf');
+    if (e.submitter?.name) datos.set(e.submitter.name, e.submitter.value); // «Posponer»: hasta cuándo
     const cual = que + '?' + datos;
     if (esperan.has(cual)) return;
     esperan.add(cual);
@@ -162,7 +163,7 @@
         } else if (que.endsWith('/prueba')) {
           dice('Enviada. Tarda unos segundos en salir.');
         } else {
-          quieta(que.endsWith('/borrar') ? 'Borrado.' : 'Marcado como leído.');
+          quieta({ borrar: 'Borrado.', hecho: 'Hecho.', posponer: 'Pospuesto.' }[que.split('/').pop()] || 'Marcado como leído.');
         }
       }
     } catch {

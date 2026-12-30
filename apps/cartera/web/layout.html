@@ -1,8 +1,8 @@
-{{define "ranges"}}<nav class="ranges" aria-label="Periodo">{{range .Ranges}}<a href="?r={{.Key}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
+{{define "ranges"}}<nav class="chips ranges" aria-label="Periodo">{{range .Ranges}}<a class="chip" href="?r={{.Key}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
 
-{{define "chart"}}<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}"{{if .Down}} class="down"{{end}}>
-      {{$x0 := .X0}}{{$x1 := .X1}}
-      {{range .YTicks}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+{{define "chart"}}<svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
+      {{$x1 := .X1}}
+      {{range .YTicks}}<line class="grid" x1="0" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy="-.4em" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
       {{range .XTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
       <polygon class="area" points="{{.Area}}"/>
       {{with .Cost}}<polyline class="cost" points="{{.}}"/>{{end}}
@@ -11,14 +11,28 @@
       {{range .Marks}}<path class="mark {{if .Buy}}buy{{else}}sell{{end}}" d="{{.Path}}"><title>{{.Title}}</title></path>{{end}}
     </svg>{{end}}
 
-{{define "shares"}}<ul class="shares">{{range .}}<li><span class="share-name">{{.Name}}</span><span class="share-pct tnum">{{.Pct}}</span><svg class="share-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4" rx="2"/><rect class="fill" width="{{.W}}" height="4" rx="2"/></svg><span class="share-val tnum">{{.Value}}</span></li>{{end}}</ul>{{end}}
+{{- /* Un reparto en una sola barra: recibe las []shareRow. */ -}}
+{{define "shares"}}<svg class="apilada" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">{{range .}}<rect class="t{{.Tone}}" x="{{.X}}" width="{{.W}}" height="12"/>{{end}}</svg>
+<ul class="shares tnum">{{range .}}<li><svg viewBox="0 0 12 12" aria-hidden="true"><rect class="t{{.Tone}}" width="12" height="12" rx="3"/></svg><span class="share-name">{{.Name}}</span><b>{{.Pct}}</b><span class="share-val">{{.Value}}</span></li>{{end}}</ul>{{end}}
+
+{{- /* Lo que se tiene: recibe la página (.Positions y .Base). El enlace cubre la fila. */ -}}
+{{define "positions"}}<table class="data pos">
+  <thead><tr><th scope="col">Activo</th><th scope="col">Cantidad</th><th scope="col">Precio</th><th scope="col">Hoy</th><th scope="col">Valor</th><th scope="col">Ganancia</th></tr></thead>
+  <tbody>{{range .Positions}}
+    <tr><th scope="row"><a href="{{$.Base}}/activo/{{.ID}}">{{.Symbol}}</a>{{with .Name}}<span class="nom">{{.}}</span>{{end}}</th>
+      <td class="cant">{{.Qty}}</td><td class="precio">{{.Price}}</td>
+      <td class="hoy {{.DayClass}}">{{.DayPct}}</td>
+      <td class="val">{{if .NoPrice}}sin precio{{else}}{{.Value}}{{end}}</td>
+      <td class="gan {{.GPClass}}">{{if .GP}}{{.GP}} <span>({{.GPPct}})</span>{{end}}</td></tr>{{end}}
+  </tbody>
+</table>{{end}}
 
 {{define "oprows"}}<ul class="rows ops">
-  {{- /* recibe la página entera: usa .Ops y .Base */ -}}
+  {{- /* recibe la página entera: usa .Ops, .Asset y .Base */ -}}
   {{range .Ops}}
   <li class="row">
     <a class="row-link" href="{{$.Base}}/operacion/{{.ID}}">
-      <span class="row-main"><span class="op-kind k-{{.KindKey}}">{{.Kind}}</span> <span class="row-title">{{.Symbol}}</span>{{with .Qty}} <span class="tnum">{{.}}</span>{{end}}{{with .Price}} <span class="muted">a</span> <span class="tnum">{{.}}</span>{{end}}</span>
+      <span class="row-main"><span class="row-title">{{.Kind}}</span>{{if not $.Asset}} {{.Symbol}}{{end}}{{with .Qty}} <span class="tnum">{{.}}</span>{{end}}{{with .Price}} <span class="muted">a</span> <span class="tnum">{{.}}</span>{{end}}</span>
       <span class="row-side tnum">{{.Amount}}</span>
       <span class="row-meta">{{.Day}}{{with .Platform}} · {{.}}{{end}}{{with .Extra}} · {{.}}{{end}}{{if .Talia}} · <span class="by">Talia</span>{{end}}{{with .Note}} · {{.}}{{end}}</span>
     </a>
@@ -26,26 +40,25 @@
   {{end}}
 </ul>{{end}}
 
+{{define "fuentes"}}{{with .Sources}}<details class="fold"><summary>Fuentes de precios</summary>
+      <ul class="fuentes">{{range .}}<li><b>{{.Name}}</b> <span>{{if .Pending}}Aún no se ha consultado{{else if .OK}}Al día: {{.Last}}{{else}}Falla: {{.Error}}{{with .Retry}}; {{.}}{{end}}. Última buena: {{.Last}}{{end}}</span></li>{{end}}</ul>
+    </details>{{end}}{{end}}
+
+{{define "alertstate"}}{{if .Active}}{{if .Crossed}}Saltó {{.Fired}}: espera a que vuelva al otro lado{{else}}Activa{{end}}{{else}}Apagada{{with .Fired}} · saltó {{.}}{{end}}{{end}}{{end}}
+
 {{define "alertrows"}}<ul class="rows alerts">
-  {{- /* recibe la página entera: usa .Alerts, .Asset y .Base */ -}}
+  {{- /* recibe la página entera: usa .Alerts, .Asset y .Base. Borrar, en su ficha. */ -}}
   {{range .Alerts}}
-  <li class="row alert-row{{if not .Active}} off{{end}}">
-    <div class="row-body">
-      <span class="row-main">{{.Desc}}</span>
-      <span class="row-meta">{{if .Active}}{{if .Crossed}}Saltó {{.Fired}}: espera a que vuelva al otro lado{{else}}Activa{{end}}{{else}}Apagada{{with .Fired}} · saltó {{.}}{{end}}{{end}}</span>
-      {{with .Last}}<span class="row-meta last">{{.}}</span>{{end}}
-    </div>
-    <div class="row-actions">
-      <form method="post" action="{{$.Base}}/alerta/{{.ID}}/activar">
-        <input type="hidden" name="on" value="{{if .Active}}0{{else}}1{{end}}">
-        {{if $.Asset}}<input type="hidden" name="desde" value="ficha"><input type="hidden" name="activo" value="{{.AssetID}}">{{end}}
-        <button class="btn small">{{if .Active}}Apagar{{else}}Activar{{end}}</button>
-      </form>
-      <form method="post" action="{{$.Base}}/alerta/{{.ID}}/borrar">
-        {{if $.Asset}}<input type="hidden" name="desde" value="ficha"><input type="hidden" name="activo" value="{{.AssetID}}">{{end}}
-        <button class="btn small danger" aria-label="Borrar la alerta: {{.Desc}}">Borrar</button>
-      </form>
-    </div>
+  <li class="row">
+    <a class="row-link" href="{{$.Base}}/alerta/{{.ID}}">
+      <span class="row-main{{if not .Active}} muted{{end}}">{{.Desc}}</span>
+      <span class="row-meta">{{template "alertstate" .}}</span>
+    </a>
+    <form class="row-actions" method="post" action="{{$.Base}}/alerta/{{.ID}}/activar">
+      <input type="hidden" name="on" value="{{if .Active}}0{{else}}1{{end}}">
+      {{if $.Asset}}<input type="hidden" name="desde" value="ficha"><input type="hidden" name="activo" value="{{.AssetID}}">{{end}}
+      <button class="btn small">{{if .Active}}Apagar{{else}}Activar{{end}}</button>
+    </form>
   </li>
   {{end}}
 </ul>{{end}}

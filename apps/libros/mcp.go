@@ -389,6 +389,8 @@ func addSettingsTools(server *mcp.Server, s store, log *slog.Logger) {
 				set(&r.Margin, in.Margenes), set(&r.Justify, in.Justificar), set(&r.Flow, in.Modo), set(&r.Font, in.Letra)} {
 				reader = reader || ch
 			}
+			// Si no se dice el tema, quien no ha elegido ninguno sigue «Como la app».
+			r.ThemeApp = in.TemaLector == nil && (r.ThemeApp || d.UpdatedAt == nil)
 			prefs := false
 			for _, ch := range []bool{set(&p.SearchLang, in.IdiomaBusqueda), set(&p.ComicSource, in.FuenteComics),
 				set(&p.Visibility, in.Visibilidad), set(&p.Theme, in.TemaApp)} {

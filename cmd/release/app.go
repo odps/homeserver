@@ -32,15 +32,13 @@ const (
 	jsonApp    = "app.json"
 	flujoApp   = "android.yml"
 	apkSinFirm = "app/build/outputs/apk/release/app-release-unsigned.apk"
-
-	maxCambios = 20
 )
 
 // loDeAndroid es lo que mira su CI, que además de android/ es lo que Gradle lee de fuera (los
 // colores, los iconos, el lector de libros y los ejemplos de la API): si no ha cambiado, lo que probó vale.
 var loDeAndroid = []string{
-	"android", "api/fixtures", "platform/ui/tokens.json", "internal/gateway/hub/hub.go", "internal/gateway/hub/web/static/icon.svg",
-	"apps/*/web.go", "apps/asistente/app.go", "apps/libros/web/assets/app.css", "apps/libros/web/vendor/foliate", "apps/*/web/*/icon.svg", ".github/workflows/" + flujoApp,
+	"android", "api/fixtures", "platform/ui/tokens.json", "internal/gateway/hub/hub.go", "internal/gateway/hub/web/static/*.svg",
+	"apps/*/web.go", "apps/asistente/app.go", "apps/libros/web/assets/app.css", "apps/libros/web/assets/disarm.js", "apps/libros/web/vendor/foliate", "apps/*/web/*/icon.svg", ".github/workflows/" + flujoApp,
 }
 
 // novedad es app.json: lo que lee la app para saber si hay una versión más nueva.
@@ -50,7 +48,8 @@ type novedad struct {
 	Size        int64     `json:"size"`
 	SHA256      string    `json:"sha256"`
 	PublishedAt time.Time `json:"published_at"`
-	Changes     []string  `json:"changes"`
+	// Changes lo lee la app ya publicada. Va vacío: los commits no dicen nada a quien la usa.
+	Changes []string `json:"changes"`
 }
 
 // java es un programa del JDK: el de JAVA_HOME o el que haya en el PATH.
@@ -140,7 +139,6 @@ type publicacion struct {
 	publicada *apk     // lo que lleva; nil, nada
 	anterior  *novedad // su app.json; nil, no está o no se entiende
 	nueva     *apk
-	cambios   []string
 }
 
 // apk es lo que se sabe de uno.
@@ -389,10 +387,10 @@ func (p *publicacion) terminar(almacen string, soloComprobar bool) error {
 		return err
 	}
 	p.nueva = p.publicada
-	if p.anterior == nil {
-		p.cambios = []string{primeraVersion}
-	} else if err := p.verCambios(p.anterior.VersionName); err != nil {
-		return err
+	if p.anterior != nil {
+		if err := p.verCambios(p.anterior.VersionName); err != nil {
+			return err
+		}
 	}
 	if err := p.confirmar(); err != nil {
 		return err
@@ -528,15 +526,12 @@ func (p *publicacion) resumenApp() error {
 		}
 	}
 	if p.publicada == nil {
-		p.cambios = []string{primeraVersion}
 		return nil
 	}
 	return p.verCambios(p.publicada.nombre)
 }
 
-const primeraVersion = "Primera versión."
-
-// verCambios enseña y se queda con lo que ha cambiado desde una versión publicada.
+// verCambios enseña a quien publica lo que ha cambiado desde una versión publicada.
 func (p *publicacion) verCambios(version string) error {
 	c, desde := p.c, ""
 	if i := strings.LastIndexByte(version, '-'); regexp.MustCompile(`^[0-9a-f]{7}$`).MatchString(version[i+1:]) {
@@ -544,7 +539,6 @@ func (p *publicacion) verCambios(version string) error {
 	}
 	if desde == "" {
 		c.printf("\nEl commit de la publicada no está en este PC: no puedo decir qué cambia.\n")
-		p.cambios = []string{"Mejoras y arreglos."}
 		return nil
 	}
 	out, err := p.git("log", "--no-merges", "--format=%h %s", desde+"..HEAD", "--", "android")
@@ -552,17 +546,11 @@ func (p *publicacion) verCambios(version string) error {
 		return err
 	}
 	c.printf("\nCommits de android/ desde ella:\n")
-	for l := range strings.Lines(limpio(out)) {
-		l = strings.TrimSpace(l)
-		c.printf("  %s\n", l)
-		if _, texto, ok := strings.Cut(l, " "); ok && len(p.cambios) < maxCambios {
-			r := []rune(texto)
-			p.cambios = append(p.cambios, string(r[:min(len(r), 200)]))
-		}
+	if out = strings.TrimSpace(limpio(out)); out == "" {
+		out = "ninguno: la app sería la misma"
 	}
-	if len(p.cambios) == 0 {
-		c.printf("  ninguno: la app sería la misma\n")
-		p.cambios = []string{"Sin cambios en la app."}
+	for l := range strings.Lines(out) {
+		c.printf("  %s\n", strings.TrimSpace(l))
 	}
 	return nil
 }
@@ -644,7 +632,7 @@ func (p *publicacion) subirNovedad() error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(novedad{p.nueva.codigo, p.nueva.nombre, size, sum, p.now().UTC().Truncate(time.Second), p.cambios}, "", "  ")
+	b, err := json.MarshalIndent(novedad{p.nueva.codigo, p.nueva.nombre, size, sum, p.now().UTC().Truncate(time.Second), []string{}}, "", "  ")
 	if err != nil {
 		return err
 	}

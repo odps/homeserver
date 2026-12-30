@@ -1,74 +1,56 @@
 {{define "rutina.html"}}{{template "head" .}}
 {{$f := .Form}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
-  <h1 class="date">{{if $f.ID}}{{with $f.Name}}{{.}}{{else}}Rutina{{end}}{{else}}Nueva rutina{{end}}</h1>
-  {{if $f.ID}}<div class="hero-meta"><a href="{{.Base}}/gimnasio?rutina={{$f.ID}}">Empezar en el gimnasio</a></div>{{end}}
+  <div class="hero-top"><h1 class="titular">{{if $f.ID}}{{with $f.Name}}{{.}}{{else}}Rutina{{end}}{{else}}Nueva rutina{{end}}</h1>
+  {{if $f.ID}}<a class="btn linea" href="{{.Base}}/gimnasio?rutina={{$f.ID}}">Empezar</a>{{end}}</div>
 </section>
 
-{{if $f.Confirm}}
-<form class="dangerzone confirm" method="post" action="{{.Base}}/rutina/{{$f.ID}}/borrar">
-  <p><strong>¿Borrar esta rutina?</strong> Tus sesiones apuntadas no se tocan.</p>
-  <div class="actions tight">
-    <button class="btn danger">Sí, borrar la rutina</button>
-    <a class="btn ghost" href="{{.Base}}/rutina/{{$f.ID}}">Cancelar</a>
-  </div>
-</form>
-{{end}}
-
-<form class="panel form rutina-form" method="post" action="{{.Base}}/rutina/{{$f.ID}}">
+<form class="rutina-form" method="post" action="{{.Base}}/rutina/{{$f.ID}}">
+{{/* El primer botón es el que pulsa Intro. */}}<button class="vh" name="accion" value="guardar" tabindex="-1" aria-hidden="true">Guardar</button>
+<div class="reparto">
+<div>
   <label class="field">Nombre
-    <input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Empuje, Pierna, Torso A…"></label>
-
-  <fieldset class="days">
-    <legend>Días <span class="help">si no marcas ninguno, van en rotación</span></legend>
-    {{range $f.Days}}<label class="day"><input type="checkbox" name="dia" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
-  </fieldset>
-
-  <fieldset class="agenda-set">
-    <legend>Agenda <span class="help">con días fijos</span></legend>
-    <label class="check"><input type="checkbox" name="agenda" value="1"{{if $f.Agenda}} checked{{end}}> Ponerla en el calendario «Rutinas» de la Agenda</label>
-    <div class="item-nums">
-      <label class="num">Hora<input type="time" name="hora" value="{{$f.Hour}}" step="300"></label>
-      <label class="num">Duración (min)<input name="minutos" value="{{$f.Minutes}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="75"></label>
-    </div>
-    <p class="help">Sin hora sale como de todo el día y no ocupa al buscar huecos. Si un día no vas, sáltalo en la Agenda o díselo a Talia.</p>
-  </fieldset>
-
+    <input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Empuje, Pierna, Torso A…" {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
   <input type="hidden" name="filas" value="{{len $f.Rows}}">
-  <h2 class="label rows-title">Ejercicios</h2>
-  <p class="help">Rango: repeticiones (o segundos, o metros) mínimas y máximas. Al llegar arriba con el RIR objetivo se sube la carga. Las filas sin ejercicio no se guardan.</p>
-  {{range $f.Rows}}{{$k := .Key}}
-  <fieldset class="item-row{{if not .Key}} empty-row{{end}}">
-    <legend>{{if .Key}}Ejercicio {{add .I 1}}{{else}}Añadir ejercicio{{end}}</legend>
-    <label class="field item-ex"><span class="vh">Ejercicio</span>
-      <select name="k_{{.I}}">
-        <option value=""{{if not $k}} selected{{end}}>— Elige un ejercicio —</option>
-        {{range $.Groups}}<optgroup label="{{.Label}}">{{range .Options}}<option value="{{.Key}}"{{if eq .Key $k}} selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
-      </select></label>
-    <div class="item-nums">
-      <label class="num">Series<input name="s_{{.I}}" value="{{.Sets}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="3"></label>
-      <label class="num">Mín<input name="mn_{{.I}}" value="{{.Min}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="8"></label>
-      <label class="num">Máx<input name="mx_{{.I}}" value="{{.Max}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="10"></label>
-      <label class="num">RIR<input name="r_{{.I}}" value="{{.RIR}}" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="2"></label>
-      <label class="num">Descanso (s)<input name="d_{{.I}}" value="{{.Rest}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="90"></label>
+  <h2 class="label">Ejercicios</h2>
+  <p class="help">Escribe el nombre y elígelo de la lista. Al llegar al máximo con el RIR puesto, sube la carga.</p>
+  <datalist id="ejercicios">{{range .Groups}}{{range .Options}}<option value="{{.Name}}">{{end}}{{end}}</datalist>
+  {{range $f.Rows}}{{$i := .I}}
+  <fieldset class="item">
+    <legend class="vh">{{if .Name}}Ejercicio {{add .I 1}}{{else}}Añadir ejercicio{{end}}</legend>
+    {{with .Key}}<input type="hidden" name="k_{{$i}}" value="{{.}}">{{end}}
+    <label class="field">{{if .Name}}Ejercicio {{add .I 1}}{{else}}Otro más{{end}}
+      <input name="e_{{.I}}" value="{{.Name}}" list="ejercicios" maxlength="120" autocomplete="off" placeholder="Press de banca, remo…" {{$.Invalid (printf "e_%d" .I)}}>{{$.FieldError (printf "e_%d" .I)}}</label>
+    <div class="nums cinco">
+      <label class="num">Series<input name="s_{{.I}}" value="{{.Sets}}" inputmode="numeric" maxlength="3" placeholder="3" {{$.Invalid (printf "s_%d" .I)}}></label>
+      <label class="num">Mín.<input name="mn_{{.I}}" value="{{.Min}}" inputmode="numeric" maxlength="3" placeholder="8" {{$.Invalid (printf "mn_%d" .I)}}></label>
+      <label class="num">Máx.<input name="mx_{{.I}}" value="{{.Max}}" inputmode="numeric" maxlength="3" placeholder="10" {{$.Invalid (printf "mx_%d" .I)}}></label>
+      <label class="num">RIR<input name="r_{{.I}}" value="{{.RIR}}" inputmode="numeric" maxlength="2" placeholder="2" {{$.Invalid (printf "r_%d" .I)}}></label>
+      <label class="num">Pausa, s<input name="d_{{.I}}" value="{{.Rest}}" inputmode="numeric" maxlength="3" placeholder="90" {{$.Invalid (printf "d_%d" .I)}}></label>
     </div>
-    <label class="field">Nota <span class="help">opcional</span>
-      <input name="n_{{.I}}" value="{{.Note}}" maxlength="200" autocomplete="off" placeholder="Agarre neutro, pausa abajo…"></label>
-    {{if .Key}}<label class="quitar"><input type="checkbox" name="quitar_{{.I}}" value="1"> Quitar</label>{{end}}
+    {{range $.FormErrs $i}}{{.}}{{end}}
+    {{if .Name}}<div class="item-pie"><label class="field"><span class="vh">Nota</span><input name="n_{{.I}}" value="{{.Note}}" maxlength="200" autocomplete="off" placeholder="Nota: agarre neutro, pausa abajo…"></label>
+    <label class="check-line"><input type="checkbox" name="quitar_{{.I}}" value="1"> Quitar</label></div>{{end}}
   </fieldset>
   {{end}}
-  <div class="actions">
-    <button class="btn primary big" name="accion" value="guardar">Guardar</button>
-    <button class="btn" name="accion" value="filas">Guardar y añadir filas</button>
-    <a class="btn ghost" href="{{.Base}}/rutinas">Cancelar</a>
-  </div>
-</form>
-
-{{if and $f.ID (not $f.Confirm)}}
-<div class="dangerzone">
-  <p>¿Ya no la usas? Al borrarla, tus sesiones siguen ahí.</p>
-  <a class="btn danger small" href="{{.Base}}/rutina/{{$f.ID}}?borrar=1">Borrar la rutina…</a>
+  <button class="btn" name="accion" value="filas">Guardar y añadir filas</button>
 </div>
-{{end}}
+<div class="lado">
+  <fieldset class="dias">
+    <legend class="label">Días</legend>
+    <div class="chips">{{range $f.Days}}<label class="chip"><input class="vh" type="checkbox" name="dia" value="{{.Value}}"{{if .Checked}} checked{{end}}>{{.Label}}</label>{{end}}</div>
+    <p class="help">Si no marcas ninguno, van en rotación.</p>
+  </fieldset>
+  <div class="form-grid">
+    <label class="field">Hora<input type="time" name="hora" value="{{$f.Hour}}" step="300" {{.Invalid "hora"}}>{{.FieldError "hora"}}</label>
+    <label class="field">Dura, min<input name="minutos" value="{{$f.Minutes}}" inputmode="numeric" maxlength="3" placeholder="75" {{.Invalid "minutos"}}>{{.FieldError "minutos"}}</label>
+  </div>
+  <label class="check-line"><input type="checkbox" name="agenda" value="1"{{if $f.Agenda}} checked{{end}}> Ponerla en la Agenda los días fijos</label>
+  <p class="help">Sin hora sale como de todo el día. Si un día no vas, sáltalo en la Agenda o díselo a Talia.</p>
+  <div class="actions"><button class="btn acento" name="accion" value="guardar">Guardar</button></div>
+</div>
+</div>
+</form>
+{{if $f.ID}}{{template "confirm" (confirm . (printf "/rutina/%d" $f.ID) "¿Ya no la usas? Al borrarla, tus sesiones siguen ahí." "¿Borrar esta rutina?" "Tus sesiones apuntadas no se tocan." "Sí, borrar la rutina")}}{{end}}
 {{template "foot" .}}{{end}}

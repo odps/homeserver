@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -40,7 +39,7 @@ func nuevoChat(t *testing.T) *chatDePrueba {
 	t.Helper()
 	x := &chatDePrueba{t: t, parar: make(chan struct{}), llegado: make(chan turno, 50), logs: &apptest.Log{}}
 	x.agent, x.tg, x.conf = newTestAgent(t)
-	x.log = slog.New(slog.NewTextHandler(x.logs, nil))
+	x.log = x.logs.Logger()
 	x.contes = func(_ context.Context, t turno) (cierre, []ask) {
 		return cierre{Estado: turnoHecho, Texto: "Contesto a " + t.Oculto}, nil
 	}
@@ -717,7 +716,7 @@ func TestVerChat(t *testing.T) {
 		f := cierre{Estado: turnoHecho, Texto: "Mañana tienes **dos cosas**:\n\n- 10:00, dentista\n- 18:30, entreno\n\nLo tienes en [[web:libros]] y en [la guía](https://ejemplo.es/una/direccion/muy/larga/que/no/cabe/en/una/linea/de/un/movil/pequeno)."}
 		switch {
 		case strings.Contains(t.Texto, "falla"):
-			return cierre{Estado: turnoFallido, Codigo: codProveedor, Texto: textoDeCodigo(codProveedor), Hecho: []string{"agenda: crear evento"}}, nil
+			return cierre{Estado: turnoFallido, Codigo: codProveedor, Texto: "No he podido responder: " + chatErr(context.DeadlineExceeded) + ".", Hecho: []string{"agenda: crear evento"}}, nil
 		case strings.Contains(t.Texto, "borra"):
 			f.Texto = "Lo borro en cuanto lo confirmes."
 			return f, []ask{{app: "libros", ConfirmMeta: ops.ConfirmMeta{ID: nuevoUUID(), Title: "Borrar un libro", Text: "La colmena · Camilo José Cela", Kind: kindDestructive, ExpiresAt: time.Now().Add(10 * time.Minute)}}}

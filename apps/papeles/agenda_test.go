@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"homeserver/platform/apptest"
 )
 
 // fakeAgenda hace de Agenda y guarda lo que recibe.
@@ -181,5 +184,67 @@ func TestAgendaSync(t *testing.T) {
 	}
 	if _, loc, _ := e.post("/agenda", "ana", url.Values{}); loc != "/?ok=agenda-error" {
 		t.Fatalf("agenda caída: %s", loc)
+	}
+}
+
+// Con la Agenda caída al guardar, se repite sola; y cada día se le manda la lista de todos,
+// también la vacía de quien ha borrado el último.
+func TestAgendaDownWhenSaving(t *testing.T) {
+	e := newTestApp(t)
+	svc, ctx := e.svc, t.Context()
+	c := apptest.NewClock(testNow)
+	svc.now = c.Now
+	fa := newFakeAgenda(t)
+	svc.agenda = fa.client()
+	tasks := svc.newTasks()
+	pass := func(d time.Duration) []string {
+		before := len(fa.sent())
+		c.Add(d)
+		tasks.Pass(ctx)
+		return fa.sent()[before:]
+	}
+	if got := pass(0); len(got) != 0 {
+		t.Fatalf("sin nadie: %v", got)
+	}
+	fa.set(http.StatusServiceUnavailable, `{}`)
+	id, err := svc.saveDoc(ctx, "ana", sampleDNI())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pass(9 * time.Minute); len(got) != 0 {
+		t.Fatalf("insiste demasiado pronto: %v", got)
+	}
+	if got := pass(time.Minute); len(got) != 1 { // y sigue caída
+		t.Fatalf("a los diez minutos: %v", got)
+	}
+	fa.set(0, "")
+	if got := pass(10 * time.Minute); len(got) != 1 || !strings.Contains(got[0], "DNI de Ana") {
+		t.Fatalf("al volver: %v", got)
+	}
+	if got := pass(10 * time.Minute); len(got) != 0 {
+		t.Fatalf("se repite sin motivo: %v", got)
+	}
+
+	svc.saveDoc(ctx, "luis", doc{Type: "pasaporte", Title: "Pasaporte de Luis", Expires: "2030-01-01"})
+	fa.set(http.StatusServiceUnavailable, `{}`)
+	if err := svc.deleteDoc(ctx, "ana", id); err != nil {
+		t.Fatal(err)
+	}
+	fa.set(0, "")
+	got := strings.Join(pass(24*time.Hour), "\n")
+	if strings.Count(got, `"usuario"`) != 2 || !strings.Contains(got, `"usuario":"ana","vencimientos":[]`) || !strings.Contains(got, "Pasaporte de Luis") {
+		t.Fatalf("al día siguiente: %s", got)
+	}
+}
+
+// Un documento que la Agenda no admitiría no deja a los demás sin aviso.
+func TestExpiriesFitTheAgenda(t *testing.T) {
+	got := expiries([]doc{
+		{ID: 1, Title: strings.Repeat("ñ", maxTitle), Holder: strings.Repeat("x", maxHolder), Expires: "2027-03-01"},
+		{ID: 2, Title: "Título antiguo", Expires: "1999-12-31"},
+		{ID: 3, Title: "DNI", Expires: "2027-03-01"},
+	})
+	if len(got) != 2 || len([]rune(got[0].Title)) != maxExpiryTitle || got[1].Title != "Caduca: DNI" {
+		t.Fatalf("%+v", got)
 	}
 }

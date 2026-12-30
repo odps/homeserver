@@ -504,20 +504,25 @@ func (b *bandeja) tomaApartada() bool {
 	return si
 }
 
-// guardaEnBandeja mete lo pendiente y lo pone en la cola del push. Da true si ya está en el
-// disco: si no, se vuelve a intentar en la ronda siguiente.
-func (g *gateway) guardaEnBandeja(list []porGuardar, now time.Time) bool {
+// guardaEnBandeja mete lo pendiente y lo pone en la cola del push. Da lo que falta, para volver
+// a intentarlo en la ronda siguiente: todo si no está en el disco y, si lo que no se ha podido
+// abrir son las suscripciones, lo que aún está a tiempo de salir. Repetirlo no duplica.
+func (g *gateway) guardaEnBandeja(list []porGuardar, now time.Time) []porGuardar {
 	a := g.alerts
 	// Antes la cola: si la pasarela muere entre las dos cosas, al volver se repiten las dos,
 	// y ninguna duplica.
-	if err := a.push.encola(list, now); err != nil {
+	enCola, err := a.push.encola(list, now)
+	if err != nil {
 		g.log.Error("suscripciones de avisos", "err", err)
 	}
-	_, err := a.bandeja.mete(list)
-	if err != nil {
+	if _, err = a.bandeja.mete(list); err != nil {
 		g.log.Error("bandeja de avisos", "err", err)
+		return list
 	}
-	return err == nil
+	if enCola {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(p porGuardar) bool { return now.Sub(p.Aviso.Hora) > maxReintento })
 }
 
 // vuelvenPospuestos devuelve a la bandeja, y a la cola del push, los que ya tocan.
@@ -526,8 +531,12 @@ func (g *gateway) vuelvenPospuestos(now time.Time) {
 	list, err := a.bandeja.porVolver(now)
 	if err == nil && len(list) > 0 {
 		// Antes la cola, como en guardaEnBandeja: si se para en medio, vuelve a pasar por aquí.
-		if err := a.push.reencola(list, now); err != nil {
-			g.log.Error("suscripciones de avisos", "err", err)
+		enCola, perr := a.push.reencola(list, now)
+		if perr != nil {
+			g.log.Error("suscripciones de avisos", "err", perr)
+		}
+		if !enCola { // solo a la bandeja no suena: esperan, un rato, a que se pueda
+			list = slices.DeleteFunc(list, func(p porGuardar) bool { return now.Sub(p.Aviso.Vuelve) <= maxReintento })
 		}
 		err = a.bandeja.vuelve(list, now)
 	}

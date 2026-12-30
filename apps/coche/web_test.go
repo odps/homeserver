@@ -126,7 +126,8 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		return pageData{Tab: tab, Title: title, VID: 1, Veh: vehViewOf(st, today), Vehicles: w.vehRows(vehicles, 1)}
 	}
 	summary := page("resumen", "")
-	summary.Sum, summary.Tasks, summary.ConsChart = sumOf(st), taskRows(st, today, 4), consChart(st, today)
+	summary.Over, summary.Tasks = taskRows(st, today, 4)
+	summary.Sum, summary.ConsChart = sumOf(st), consChart(st, today)
 	summary.CostChart = buildBars(st.Months, "Gasto de cada mes")
 	summary.Flash = "Repostaje apuntado."
 
@@ -144,7 +145,8 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 	refuelEdit.RForm, refuelEdit.Stations, refuelEdit.Confirm = &refuelForm{ID: 31, Day: fmtes.ISODay(today), Km: "101000", Liters: "38,2", Price: "1,579", Total: "60,32", Full: true, Unit: "l"}, w.stations(st), true
 
 	tasks := page("mantenimiento", "Mantenimiento")
-	tasks.Tasks, tasks.TForm, tasks.TaskKinds = taskRows(st, today, 0), &taskForm{Kind: "aceite"}, taskKindOptions("aceite")
+	tasks.Over, tasks.Tasks = taskRows(st, today, 0)
+	tasks.TForm, tasks.TaskKinds = &taskForm{Kind: "aceite"}, taskKindOptions("aceite")
 	tasksEmpty := page("mantenimiento", "Mantenimiento")
 	tasksEmpty.TForm, tasksEmpty.TaskKinds = &taskForm{Kind: "otro", Name: "Algo"}, taskKindOptions("otro")
 	tasksEmpty.Error = app.Bad("Di cada cuánto toca (km o meses) o cuándo es la próxima vez.")
@@ -163,7 +165,7 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		return d
 	}
 
-	expenses := page("gastos", "Gastos")
+	expenses := page("gastos", "Otros gastos")
 	expenses.EForm, expenses.ExpenseKinds, expenses.Expenses, expenses.ByKind, expenses.Sum = &expenseForm{Kind: "parking", Day: fmtes.ISODay(today)},
 		expenseKindOptions("parking"), expenseRows(st.Expenses, today), byKind(st, today), sumOf(st)
 	expenseEdit := page("gastos", "Editar gasto")
@@ -212,23 +214,23 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 	}
 	wants = map[string][]string{
 		"resumen": {"Coche de prueba", "0000TST", "Modelo Ejemplo", "≈", "Consumo medio", "l/100 km", "€/km", `class="chart"`, `<polyline class="line"`, `class="avg"`,
-			`class="fuel"`, `class="other"`, "Vencida", "Pronto", "ITV", `href="/coche/tarea/2"`, `href="/coche/v/2"`, `aria-current="true">Coche de prueba`,
+			`class="fuel"`, `class="other"`, `class="vence"`, `href="/coche/tarea/3#hecho"`, `class="row-side pronto"`, "ITV", `href="/coche/tarea/2"`, `href="/coche/v/2"`, `aria-current="true">Coche de prueba`,
 			`href="/coche/v/1/repostajes#nuevo"`, `href="/coche/v/1/editar"`, "Repostaje apuntado."},
-		"resumen-nuevo":       {"hacen falta dos llenados", "Sin tareas", "Aún no hay gastos", "1.200 km"},
+		"resumen-nuevo":       {`<b class="off">0</b>`, "hacen falta dos llenados", "Sin tareas", "Aún no hay gastos", "1.200 km"},
 		"resumen-vacio":       {"Añade tu vehículo", `action="/coche/vehiculos"`, `<option value="gasolina" selected>`, "Eléctrico", `href="/coche/repostajes"`},
 		"vehiculos":           {"Moto", `href="/coche/v/2"`, "Añadir otro"},
 		"vehiculo":            {"Editar vehículo", `value="0000TST"`, "¿Borrar Coche de prueba?", `name="confirmar" value="1"`, `action="/coche/v/1/borrar"`},
 		"repostajes":          {"Apuntar repostaje", `name="lleno" value="1" checked`, `<option value="Gasolinera de la esquina">`, "a medias", "Talia", "viaje de prueba", "/100 km", `href="/coche/repostaje/32"`},
-		"repostajes-error":    {"Falta el precio por litro", `value="40,5"`, `value="101200"`},
+		"repostajes-error":    {"Falta el precio por litro", `id="mal-total"`, `value="40,5"`, `value="101200"`},
 		"repostaje":           {"Editar repostaje", "¿Borrar este repostaje?", `action="/coche/repostaje/31/borrar"`, `value="1,579"`},
-		"mantenimiento":       {"Correa de distribución", "Sin datos", "Al día", "Añadir una tarea", "Aceite y filtro (cada 15.000 km o 1 año)"},
-		"mantenimiento-vacio": {"Sin tareas todavía", " open", "Di cada cuánto", `<option value="otro" selected>`},
-		"tarea":               {"Aceite y filtro", "Marcar como hecha", `action="/coche/tarea/1/hecho"`, "Veces que se ha hecho", "taller de prueba", "Próxima vez:", "Última vez:"},
+		"mantenimiento":       {"Correa de distribución", "Sin fecha ni km", "Faltan ≈", "Añadir una tarea", "Aceite y filtro (cada 15.000 km o 1 año)"},
+		"mantenimiento-vacio": {"Aún no hay tareas", " open", "Di cada cuánto", `<option value="otro" selected>`},
+		"tarea":               {"Aceite y filtro", "¿Ya está hecha?", `action="/coche/tarea/1/hecho"`, "Veces que se ha hecho", "taller de prueba", "Próxima vez:", "Última vez:"},
 		"tarea-itv":           {"ITV", "Pronto", "¿Borrar la tarea ITV?", "Estación de ITV de ejemplo"},
 		"tarea-sin-datos":     {"Sin fecha ni km", "Sin datos"},
 		"gastos":              {"Apuntar gasto", "Últimos 12 meses", "Combustible", "Seguro", "Multa", "Parking del centro", "Total", `href="/coche/gasto/99"`},
 		"gasto":               {"Editar gasto", "Viene de una tarea", `<option value="mantenimiento" selected>`},
-		"gasolineras": {"Gasolina 95 E5 en Valencia", "BAJOCOSTE EJEMPLO", "1,399 €/l", "cts menos que la media", "Media: 1,46", "hace 55 min",
+		"gasolineras": {"Gasolina 95 E5 en Valencia", "BAJOCOSTE EJEMPLO", `1,399<small> €/l</small>`, `href="geo:0,0?q=BAJOCOSTE%20EJEMPLO%2C%20`, "cts menos que la media", "Media, 1,46", "hace 55 min",
 			"Pueblo de Ejemplo", `name="resumen" value="1" checked`, `<option value="g95" selected>`, `action="/coche/gasolineras/buscar#municipio"`, "Municipio cambiado."},
 		"gasolineras-busqueda":       {`name="municipio" value="7214"`, "Valencia de Ejemplo", "Elegir", `value="valencia"`},
 		"gasolineras-sin-resultados": {"No ha salido ningún municipio con «zzz»"},
@@ -241,7 +243,7 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		"gasolineras":      {"COOPERATIVA", "Valencia, Valencia"},
 		"tarea":            {"¿Borrar la tarea"},
 		"mantenimiento":    {" open"},
-		"repostajes-error": {"Repostaje apuntado."},
+		"repostajes-error": {"Repostaje apuntado.", "Telegram"},
 	}
 	return w, cases, wants, nots
 }

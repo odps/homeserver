@@ -263,6 +263,12 @@ func TestAlertSteps(t *testing.T) {
 	if d := alertDesc(ok, "BTC", "EUR"); d != "BTC: cae un 10 % o más desde el máximo de 30 días (una vez)" {
 		t.Fatalf("descripción: %q", d)
 	}
+	for v, want := range map[float64]string{70000: "70.000 €", 1234.56: "1.234,56 €", 1.5: "1,5 €", 0.25: "0,25 €", 0.123456: "0,123456 €"} {
+		a := alert{AssetID: 1, alertData: alertData{Kind: alertAbove, Threshold: v}}
+		if d := alertDesc(a, "BTC", "EUR"); d != "BTC por encima de "+want+" (una vez)" {
+			t.Errorf("%v: %q", v, d)
+		}
+	}
 }
 
 func TestChart(t *testing.T) {

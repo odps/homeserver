@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"homeserver/internal/gateway/hub"
@@ -13,8 +14,8 @@ import (
 	"homeserver/platform/ui"
 )
 
-// El inicio: todas las apps de la persona. Solo con lo que ya sabe la pasarela, sin
-// preguntar a ninguna app: tiene que abrirse aunque estén todas paradas.
+// El inicio: lo de hoy y todas las apps de la persona. Las apps, solo con lo que ya sabe la
+// pasarela: tiene que abrirse aunque estén todas paradas. Lo de hoy, si contestan a tiempo (hoy.go).
 
 // kitHub es el aspecto del inicio, de entrar y de Mi cuenta. Si una plantilla está mal, la
 // pasarela no arranca, y el updater vuelve a la versión anterior.
@@ -27,13 +28,18 @@ var kitHub = sync.OnceValue(func() *ui.Kit {
 })
 
 // ordenInicio son las que más se usan, por delante (medido el 24-12-2026). Las demás van
-// por su nombre. No se guarda qué abre cada uno para ordenarlas.
-var ordenInicio = []string{"libros", "dossier", "agenda", "entreno", "noticias", "cartera", "casa"}
+// por su nombre: «asistente» está para que Talia siga donde salía cuando se llamaba así. No se
+// guarda qué abre cada uno para ordenarlas.
+var ordenInicio = []string{"libros", "dossier", "agenda", "entreno", "noticias", "cartera", "casa", "asistente"}
 
 func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	v, _ := g.visitaDe(r)
 	u, _ := g.users.get(v.User)
-	d := &hub.Inicio{Marco: g.marco(r, ""), Nombre: v.Name, Apps: g.tarjetas(r, v.User, u, v.administra()), Administra: v.administra(), Recomienda: !v.Factor}
+	d := &hub.Inicio{Marco: g.marco(r, ""), Saludo: saludoDe(g.clock()), Nombre: v.Name, Hoy: g.franjaHoy(r, v), Apps: g.tarjetas(r, v.User, u, v.administra()), Recomienda: !v.Factor}
+	// Con «Por Telegram», la tarjeta es de quien lleva el servidor y el chat, de otra cuenta.
+	if slices.ContainsFunc(d.Apps, func(t hub.Tarjeta) bool { return t.App == assistantApp && t.Nota == "" }) {
+		d.Charla = randomToken(16)
+	}
 	_, problema, _ := g.estadoCuentas()
 	if problema != "" && (v.administra() || v.Role == "admin") {
 		d.Notas = append(d.Notas, problema)
@@ -49,9 +55,23 @@ func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	g.pinta(w, r, http.StatusOK, kitHub(), "inicio", d)
 }
 
-// iconoSuyo es el icono de una app, si tiene uno que se pueda pedir desde aquí.
+func saludoDe(now time.Time) string {
+	switch h := now.In(madrid).Hour(); {
+	case h >= 6 && h < 14:
+		return "Buenos días"
+	case h >= 14 && h < 21:
+		return "Buenas tardes"
+	}
+	return "Buenas noches"
+}
+
+// iconoSuyo es el icono de una app, si tiene uno que se pueda pedir desde aquí. El de Dossier se
+// sirve desde aquí: el suyo está en otro origen, y la CSP no lo deja pintar.
 func (g *gateway) iconoSuyo(app string) string {
 	a, ok := g.apps[app]
+	if ok && app == "dossier" {
+		return "/static/dossier.svg"
+	}
 	if icon := appIcon(app); ok && a.Site == nil && strings.HasPrefix(icon, "/"+app+"/") {
 		return icon
 	}

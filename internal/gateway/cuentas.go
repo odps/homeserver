@@ -69,6 +69,8 @@ type cuentaStore struct {
 	llaves  *llaveStore // las llaves de acceso, en su fichero (llaves.go)
 	moviles *movilStore // y los móviles con la app (moviles.go)
 
+	confirmar *confirmaStore // quién pide confirmar para abrir unas apps (confirmar_apps.go)
+
 	op      sync.Mutex // operaciones de varios ficheros y el repaso, de una en una
 	avisada bool       // ya se ha dicho que están rotas; con op
 
@@ -85,7 +87,7 @@ func newCuentaStore(state, env, secreto string) *cuentaStore {
 	return &cuentaStore{
 		path: filepath.Join(state, "gateway-accounts.json"), clave: filepath.Join(env, claveCuentas),
 		panel: nuevoFactorPanel(filepath.Join(env, "gateway.env"), secreto), pasos: map[string]pasoUsado{},
-		llaves: newLlaveStore(state, env), moviles: newMovilStore(state, env),
+		llaves: newLlaveStore(state, env), moviles: newMovilStore(state, env), confirmar: newConfirmaStore(state),
 	}
 }
 
@@ -361,6 +363,7 @@ func (g *gateway) repaso(now time.Time) {
 	g.repasoCuentas(now)
 	g.repasoLlaves()
 	g.repasoMoviles(now)
+	g.repasoConfirmar()
 	g.repasoSesiones(now)
 	g.repasoAvisos(now)
 	if err := g.cuentas.guardaPasos(); err != nil && !errors.Is(err, errCuentasRotas) {
@@ -369,6 +372,7 @@ func (g *gateway) repaso(now time.Time) {
 	g.sessions.reintenta(now)
 	g.appSessions.reintenta(now)
 	g.audit.repaso(now)
+	g.guardaAperturas(now)
 }
 
 // repasoSesiones completa las que vienen de 2c y quita del fichero las que ya no valen:

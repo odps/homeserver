@@ -167,6 +167,64 @@ func TestOpsOwnExercise(t *testing.T) {
 	}
 }
 
+// El catálogo entero, y en lo que la persona ha hecho, por dónde empezar.
+func TestOpsExercises(t *testing.T) {
+	e := newWebEnv(t)
+	ctx := t.Context()
+	e.op("", "exercises.get", obj{}, 401, nil)
+	own, err := e.svc.store.addCustom(ctx, "ana", "Aparato raro", "reps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for day, text := range map[string]string{
+		"2026-10-20": "Bench press 3x8 55kg",
+		"2026-10-27": "Bench press 3x6 60kg rir 0\nAparato raro 2x40s",
+		"2026-11-03": "Bench press 3x1 90kg", // hoy no es «la última vez»
+	} {
+		if _, err := e.svc.record(ctx, "ana", text, apptest.Day(day).Add(18*time.Hour), "web"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(user string) map[string]knownDTO {
+		var out exercisesOut
+		e.op(user, "exercises.get", obj{}, 200, &out)
+		by, names := map[string]knownDTO{}, map[string]bool{}
+		for _, x := range out.Exercises {
+			if by[x.Exercise].Name != "" || names[fold(x.Name)] || x.Name == "" || !slices.Contains([]string{"reps", "time", "distance"}, x.Kind) {
+				t.Errorf("repetido o a medias: %+v", x)
+			}
+			by[x.Exercise], names[fold(x.Name)] = x, true
+		}
+		return by
+	}
+	ana := get("ana")
+	if len(ana) < 800 {
+		t.Errorf("solo hay %d", len(ana))
+	}
+	bench := ana["bench_press"]
+	if bench.Name != "Press de banca con barra" || bench.About != "Pecho · barra" || !slices.Contains(bench.Aliases, "bench press") ||
+		bench.Last == nil || bench.Last.Day != "2026-10-27" || bench.Start == nil || *bench.Start != (amountDTO{Reps: 6, Kg: 60}) {
+		t.Errorf("press: %+v %+v", bench, bench.Last)
+	}
+	if x := ana[own]; x.Name != "Aparato raro" || x.Kind != "time" || x.Start == nil || x.Start.Seconds != 40 {
+		t.Errorf("el suyo: %+v", x)
+	}
+	if x := ana["hollow_hold"]; x.Kind != "time" || x.Last != nil || x.Start != nil {
+		t.Errorf("uno sin hacer: %+v", x)
+	}
+	luis := get("luis")
+	if luis[own].Name != "" || luis["bench_press"].Last != nil {
+		t.Error("luis ve lo de ana")
+	}
+	// Todo lo que sale se puede apuntar.
+	for _, key := range []string{own, "w9", "farmer_carry"} {
+		if ana[key].Name == "" {
+			t.Errorf("falta %s", key)
+		}
+		e.op("ana", "set.save", saveIn(newSetID(), key, atNow, 8, 20), 200, nil)
+	}
+}
+
 // A media sesión, la rutina de hoy sigue siendo la de hoy aunque vaya por rotación.
 func TestOpsRotation(t *testing.T) {
 	e := newWebEnv(t)
@@ -199,7 +257,7 @@ func TestOpsSet(t *testing.T) {
 	if out.Day != "2026-11-03" || out.Set.Kg != 62.5 {
 		t.Fatalf("corregir: %+v", out)
 	}
-	e.wantDone("ana", "bench_press: 6×62.5 8×60")
+	e.wantDone("ana", "bench_press: 6×62,5 8×60")
 	e.op("ana", "set.save", obj{"exercise": "bench_press", "at": atNow, "set": obj{"id": setA, "reps": 5}}, 200, nil)
 	if x := e.today("ana").Session.Exercises[0].Sets[0]; x.RIR != nil || x.Kg != 0 || x.Reps != 5 {
 		t.Fatalf("lo que no se manda se vacía: %+v", x)
@@ -454,7 +512,7 @@ func TestOpsETag(t *testing.T) {
 		if err := x.do(); err != nil {
 			t.Fatalf("%s: %v", x.name, err)
 		}
-		for _, op := range []string{"today.get", "progress.get"} {
+		for _, op := range []string{"today.get", "progress.get", "exercises.get"} {
 			code, tag := ask(op, tags[op])
 			if code != 200 || tag == tags[op] || tag == "" {
 				t.Errorf("%s, tras %s: %d con la misma huella", op, x.name, code)
@@ -777,4 +835,15 @@ func TestFixtures(t *testing.T) {
 	save("set.delete", "set.delete", obj{"set_id": setB}, 200)
 	save("session.finish", "session.finish", obj{"day": "2026-11-03", "at": "2026-11-03T19:25:00+01:00"}, 200)
 	save("progress.get", "progress.get", obj{}, 200)
+
+	// El catálogo, con unos pocos: entero son cientos, y cambia con cada uno que se añade.
+	var all exercisesOut
+	e.op("ana", "exercises.get", obj{}, 200, &all)
+	few := []string{"bench_press", "dumbbell_bench_press", "incline_dumbbell_press", "back_squat", "hollow_hold", "farmer_carry", "w132", custom}
+	all.Exercises = slices.DeleteFunc(all.Exercises, func(x knownDTO) bool { return !slices.Contains(few, x.Exercise) })
+	body, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apptest.Fixture(t, "entreno", "exercises.get", body)
 }

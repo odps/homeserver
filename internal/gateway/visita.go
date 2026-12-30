@@ -242,7 +242,7 @@ const (
 func (g *gateway) conAdministracion(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v, ok := g.visitaDe(r)
-		trozo := strings.HasPrefix(r.URL.Path, "/panel/frag/") || r.URL.Path == rutaFlujo
+		trozo := strings.HasPrefix(r.URL.Path, "/panel/frag/")
 		if !ok && !trozo {
 			g.alLogin(w, r)
 			return
@@ -286,7 +286,7 @@ func (g *gateway) conAdministracion(next http.Handler) http.Handler {
 				g.aConfirmar(w, r, r.URL.RequestURI())
 				return
 			}
-			if r, ok = g.repiteConCodigo(w, r, v); !ok {
+			if r, ok = g.repiteConCodigo(w, r, v, true, rutaAdministracion); !ok {
 				return
 			}
 		}
@@ -306,26 +306,27 @@ func (g *gateway) faltaCodigo(w http.ResponseWriter, r *http.Request) {
 
 // repiteConCodigo pide el código sin perder lo que se acaba de enviar: la página lleva
 // ocultos todos los campos y va a la misma dirección. No se guarda nada en el servidor.
-// Con el código bueno, el envío sigue adelante.
-func (g *gateway) repiteConCodigo(w http.ResponseWriter, r *http.Request, v visita) (*http.Request, bool) {
+// Con el código bueno, el envío sigue adelante. admin: el de quien abre Administración.
+func (g *gateway) repiteConCodigo(w http.ResponseWriter, r *http.Request, v visita, admin bool, cancelar string) (*http.Request, bool) {
 	recupera := r.PostFormValue(campoCon) == conRecupera
 	status, mal := http.StatusOK, ""
 	if firmada := r.PostFormValue(campoLlave); firmada != "" || r.PostFormValue(campoCodigo) != "" {
 		var v2 visita
-		v2, status, mal = g.confirmaCon(w, r, v, true, firmada)
+		v2, status, mal = g.confirmaCon(w, r, v, admin, firmada)
 		if status == http.StatusOK {
 			for _, k := range []string{campoCodigo, campoCon, campoLlave} {
 				r.Form.Del(k)
 				r.PostForm.Del(k)
 			}
 			abre := v2.Panel
-			if v2.Vinculada {
+			if v2.Vinculada || !admin {
 				abre = v2.Ses
 			}
 			return ponVisita(r, v2, abre), true
 		}
 	}
-	d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Accion: r.URL.Path, Cancelar: rutaAdministracion, Recuperacion: recupera, Llaves: g.confirmaConLlave(r, v, true)}
+	d := &hub.Codigo{Marco: g.marco(r, "Confirma que eres tú"), Repite: true, Multiparte: esMultiparte(r), Accion: r.URL.RequestURI(), Cancelar: cancelar, Recuperacion: recupera, Llaves: g.confirmaConLlave(r, v, admin)}
+	d.Abre = g.abreConfirmada(r.URL.Path)
 	d.Error = errDe(mal)
 	for _, k := range clavesDe(r.PostForm) {
 		if k == campoCodigo || k == campoCon || k == campoLlave {
@@ -362,6 +363,10 @@ func (g *gateway) marco(r *http.Request, titulo string) hub.Marco {
 	}
 	if s := sessionFrom(r); s != nil {
 		m.CSRF = taparCSRF(s.CSRF)
+	}
+	// Solo si esta página ya ha mirado quién es: aquí no se vuelve a leer la sesión.
+	if v, ok := r.Context().Value(visitaKey).(visita); ok && v.Ses != nil && m.Hub != "" && !isSite(r) && r.PathValue("app") == "" {
+		m.Descargas, m.Administra = true, v.administra()
 	}
 	return m
 }

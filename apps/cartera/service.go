@@ -235,14 +235,14 @@ func (s *service) addManual(ctx context.Context, owner, symbol, name, kind, cur 
 	}
 	switch {
 	case symbol == "" && name == "":
-		return asset{}, false, app.Bad("Ponle al menos un nombre o un símbolo.")
+		return asset{}, false, badField("simbolo", "Ponle al menos un nombre o un símbolo.")
 	case !reCurrency.MatchString(cur):
-		return asset{}, false, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
+		return asset{}, false, badField("moneda", "La moneda va con su código de tres letras: EUR, USD…")
 	case !validKind(kind):
 		kind = "otro"
 	}
 	if px < 0 || math.IsInf(px, 0) {
-		return asset{}, false, app.Bad("El precio no es válido.")
+		return asset{}, false, badField("precio", "El precio no es válido.")
 	}
 	if symbol == "" {
 		symbol = strings.ToUpper(textx.Clip(name, 12))
@@ -383,21 +383,21 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 	today := fmtes.Day(s.clock())
 	switch {
 	case o.Day.IsZero():
-		return o, app.Bad("Falta la fecha.")
+		return o, badField("fecha", "Falta la fecha.")
 	case o.Day.After(today):
-		return o, app.Bad("La fecha no puede ser futura.")
+		return o, badField("fecha", "La fecha no puede ser futura.")
 	case o.Day.Year() < 1990:
-		return o, app.Bad("Esa fecha es demasiado antigua.")
+		return o, badField("fecha", "Esa fecha es demasiado antigua.")
 	}
 	if t := strings.TrimSpace(in.Time); t != "" {
 		if !reClock.MatchString(t) {
-			return o, app.Bad("La hora va como 09:30.")
+			return o, badField("hora", "La hora va como 09:30.")
 		}
 		o.Time = t
 	}
-	for _, x := range []float64{in.Qty, in.Price, in.Total, in.Fee} {
+	for i, x := range []float64{in.Qty, in.Price, in.Total, in.Fee} {
 		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) || x > 1e12 {
-			return o, app.Bad("Los números no pueden ser negativos.")
+			return o, badField([]string{"cantidad", "precio", "total", "comision"}[i], "El número no puede ser negativo ni pasar de un billón.")
 		}
 	}
 	o.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
@@ -408,28 +408,28 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 		}
 	}
 	if !reCurrency.MatchString(o.Currency) {
-		return o, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
+		return o, badField("moneda", "La moneda va con su código de tres letras: EUR, USD…")
 	}
 	known := platforms(v.ops)
 	o.Platform, o.To = canonPlatform(in.Platform, known), canonPlatform(in.To, known)
 	o.Qty, o.Price, o.Fee = in.Qty, in.Price, in.Fee
 	if in.AssetID == 0 && o.Kind != opFee {
-		return o, app.Bad("Elige el activo.")
+		return o, badField("activo", "Elige el activo.")
 	}
 	switch o.Kind {
 	case opBuy, opSell:
 		if o.Qty <= 0 {
-			return o, app.Bad("Falta la cantidad.")
+			return o, badField("cantidad", "Falta la cantidad.")
 		}
 		if o.Price <= 0 && in.Total > 0 {
 			o.Price = in.Total / o.Qty
 		}
 		if o.Price <= 0 {
-			return o, app.Bad("Falta el precio (por unidad o el total).")
+			return o, badField("precio", "Falta el precio (por unidad o el total).")
 		}
 	case opReward:
 		if o.Qty <= 0 {
-			return o, app.Bad("Falta la cantidad recibida.")
+			return o, badField("cantidad", "Falta la cantidad recibida.")
 		}
 		if o.Price <= 0 && in.Total > 0 {
 			o.Price = in.Total / o.Qty
@@ -445,7 +445,7 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 				}
 			}
 			if !ok || px <= 0 {
-				return o, app.Bad("No sé lo que valía ese día: pon el precio por unidad.")
+				return o, badField("precio", "No sé lo que valía ese día: pon el precio por unidad.")
 			}
 			o.Price, o.Currency = px, a.Currency
 		}
@@ -455,7 +455,7 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 			o.Amount = o.Qty * o.Price
 		}
 		if o.Amount <= 0 {
-			return o, app.Bad("Falta el importe bruto del dividendo.")
+			return o, badField("total", "Falta el importe bruto del dividendo.")
 		}
 	case opFee:
 		o.Amount, o.Price = in.Total+in.Fee, 0
@@ -464,14 +464,14 @@ func (s *service) buildOp(ctx context.Context, owner string, v *view, in opInput
 			o.Qty = 0
 		}
 		if o.Amount <= 0 && o.Qty <= 0 {
-			return o, app.Bad("Falta el importe de la comisión (o las unidades que se cobró).")
+			return o, badField("total", "Falta el importe de la comisión (o las unidades que se cobró).")
 		}
 	case opTransfer:
 		if o.Qty <= 0 {
-			return o, app.Bad("Falta la cantidad traspasada.")
+			return o, badField("cantidad", "Falta la cantidad traspasada.")
 		}
 		if o.Platform == "" || o.To == "" || strings.EqualFold(o.Platform, o.To) {
-			return o, app.Bad("Un traspaso va de una plataforma a otra distinta.")
+			return o, badField("destino", "Un traspaso va de una plataforma a otra distinta.")
 		}
 		o.Price = 0
 	default:
@@ -493,12 +493,19 @@ func (s *service) addOp(ctx context.Context, owner string, in opInput) (operatio
 		return o, err
 	}
 	o.ID, err = s.store.addOp(ctx, owner, o)
-	if err == nil && (v.fx.first().IsZero() || o.Day.Before(v.fx.first())) {
+	if err == nil {
+		s.added(v, o.Day)
+	}
+	return o, err
+}
+
+// added avisa a la tarea de que hay una operación de ese día. v es lo que había antes.
+func (s *service) added(v *view, day time.Time) {
+	if v.fx.first().IsZero() || day.Before(v.fx.first()) {
 		s.kick() // faltan los cambios de esas fechas
 	} else {
 		s.nudge() // puede que ahora lo tenga
 	}
-	return o, err
 }
 
 func (s *service) updateOp(ctx context.Context, owner string, id int64, in opInput) (operation, error) {

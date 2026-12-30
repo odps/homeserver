@@ -1,8 +1,8 @@
 {{define "nutricion_buscar.html"}}{{template "head" .}}
 {{$s := .Search}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/nutricion?dia={{$s.ISO}}">Comida</a></p>
-  <h1 class="date">Buscar alimento</h1>
+  <h1 class="titular">Buscar alimento</h1>
   <div class="hero-meta"><span>Se apunta {{$s.DayText}}, en {{$s.MealLabel}}</span><a href="{{.Base}}/nutricion/alimentos">Tus alimentos</a></div>
 </section>
 
@@ -12,7 +12,7 @@
   <input type="search" id="q" name="q" value="{{$s.Query}}" maxlength="80" placeholder="arroz, yogur griego…" autocomplete="off" required>
   <label class="vh" for="comida">Comida en la que se apunta</label>
   <select id="comida" name="comida">{{range $s.Slots}}<option value="{{.Key}}"{{if eq .Key $s.Meal}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-  <button class="btn primary">Buscar</button>
+  <button class="btn acento">Buscar</button>
 </form>
 
 {{if $s.Searched}}
@@ -22,7 +22,7 @@
   <ul class="results">{{range .}}
     <li class="result">
       <div class="result-head">
-        <p class="result-name">{{.Name}}{{if .Own}} <span class="tag accent">habitual</span>{{end}}</p>
+        <p class="result-name">{{.Name}}{{if .Own}} <span class="chip accent">habitual</span>{{end}}</p>
         <p class="meta tnum"><span>{{.Per}}: {{.Values}}</span>{{with .UnitInfo}}<span>{{.}}</span>{{end}}</p>
         {{with .Items}}<p class="meta">{{join . " · "}}</p>{{end}}
       </div>
@@ -36,7 +36,7 @@
         <label class="num">Unidad
           <select name="unidad">{{range .Units}}<option value="{{.Key}}"{{if eq .Key $unit}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
         <input type="hidden" name="comida" value="{{$s.Meal}}">
-        <button class="btn primary">Apuntar</button>
+        <button class="btn linea">Apuntar</button>
       </form>
       {{if not .Own}}{{if .Saved}}<p class="help">Ya está en tus alimentos.</p>{{else}}
       <form class="save-generic" method="post" action="{{$.Base}}/nutricion/alimentos/generico">
@@ -52,10 +52,8 @@
 {{end}}
 
 <section class="panel off-box">
-  <div class="panel-head">
-    <h2>¿No está?</h2>
-    <p>Busca en Open Food Facts (productos envasados), por nombre o por el código de barras.</p>
-  </div>
+  <h2 class="titulo">¿No está?</h2>
+  <p class="help">Busca en Open Food Facts (productos envasados), por nombre o por el código de barras.</p>
   <form class="search" method="get" action="{{.Base}}/nutricion/off" role="search">
     <input type="hidden" name="dia" value="{{$s.ISO}}">
     <input type="hidden" name="comida" value="{{$s.Meal}}">

@@ -1,17 +1,17 @@
 {{define "foto.html"}}{{template "head" .}}
 {{$p := .Photo}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/cuerpo#fotos">Fotos</a></p>
-  <h1 class="date">{{$p.Date}}</h1>
+  <h1 class="titular">{{$p.Date}}</h1>
   <div class="hero-meta"><span>{{$p.Pose}}</span></div>
 </section>
 
 {{if $p.Confirm}}
 <form class="dangerzone confirm" method="post" action="{{.Base}}/fotos/{{$p.ID}}/borrar">
   <p><strong>¿Borrar esta foto?</strong> Se borra de tu servidor y no se puede deshacer.</p>
-  <div class="actions tight">
+  <div class="actions">
+    <a class="btn" href="{{.Base}}/fotos/{{$p.ID}}">No</a>
     <button class="btn danger">Sí, borrar la foto</button>
-    <a class="btn ghost" href="{{.Base}}/fotos/{{$p.ID}}">Cancelar</a>
   </div>
 </form>
 {{end}}

@@ -21,7 +21,7 @@ func Spec() app.App {
 	// Cuatro conexiones: la estantería pide muchas portadas a la vez, y además hay
 	// dos tareas de fondo. Con la clave solo se cifra lo de la API (idempotency); los libros y
 	// por dónde va cada uno siguen como estaban.
-	return app.App{Name: "libros", Title: "Libros", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe, MaxConns: 4}
+	return app.App{Name: "libros", Title: "Libros", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, Exports: exports, API: describe, MaxConns: 4}
 }
 
 func setup(env *app.Env) error {

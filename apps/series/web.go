@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ import (
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
-// Ahora (lo que toca ver y lo que sale esta semana), Series (con su ficha y
+// Ahora (el capítulo que toca, los demás y lo que sale esta semana), Series (con su ficha y
 // sus capítulos), Pelis y Juegos. La búsqueda va por POST: lo que busca la
 // persona no queda en ninguna URL. Los carteles los sirve la propia app: el
 // navegador no se conecta a TVmaze.
@@ -36,8 +37,10 @@ type pageData struct {
 	Source string // TVmaze no responde, si es el caso
 
 	// Ahora
-	Next   []nextRow
-	Caught []nextRow
+	First  *nextRow  // el capítulo que toca
+	Next   []nextRow // los de las demás series
+	Coming string    // si no toca nada, lo próximo que sale
+	Idle   bool      // no está viendo ninguna serie
 	Days   []dayGroup
 	Busy   []itemRow
 	Empty  bool
@@ -74,7 +77,6 @@ type nextRow struct {
 	Code      string
 	EpName    string
 	EpID      int64
-	When      string
 	Meta      string
 	NewSeason bool
 }
@@ -114,6 +116,7 @@ type showRow struct {
 	HasPoster bool
 	Status    string
 	Progress  string
+	Pct       int // lo visto de lo emitido
 	Next      string
 	Stars     string
 }
@@ -130,6 +133,7 @@ type showPage struct {
 	Note                             string
 	Watched, Aired, Total, Pct       int
 	Next                             string
+	NextCode                         string
 	NextEpID                         int64
 	Upcoming                         string
 }
@@ -147,7 +151,7 @@ type epRow struct {
 	ID                   int64
 	Code, Name, When     string
 	Aired, Watched, Next bool
-	Premiere             bool
+	UpTo                 bool // quedan anteriores por ver: se pueden marcar hasta este
 }
 
 type itemGroup struct {
@@ -189,14 +193,13 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Foot: `Lo que ves, cifrado en tu servidor. Datos de series: <a href="https://www.tvmaze.com/" rel="noopener noreferrer">TVmaze</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noopener noreferrer">CC BY-SA</a>).`,
 		Web:  webFS,
 		Funcs: template.FuncMap{
-			"add": func(a, b int) int { return a + b },
+			"tono": func(id int64) int64 { return id % 4 }, // el de la portada de lo que no tiene cartel
 		},
 		Flashes: map[string]string{
 			"siguiendo": "Ya la sigues.", "ya-la-seguias": "Ya la seguías: aquí está.", "guardado": "Guardado.", "borrada": "Ya no la sigues.",
 			"visto": "Marcado como visto.", "no-visto": "Desmarcado.", "anadido": "Apuntado.", "actualizado": "Ya lo tenías: puesto al día.",
 			"borrado": "Borrado.",
 		},
-		ShellOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -285,44 +288,64 @@ func ratingOptions(sel int) []option {
 	return out
 }
 
+// webCode es «3×04»: en la página, con el signo de verdad.
+func webCode(e episode) string { return strings.Replace(epCode(e), "x", "×", 1) }
+
+// enEspanol son los géneros y los idiomas de TVmaze, que los da en inglés. Lo que no esté
+// se queda como viene.
+var enEspanol = map[string]string{
+	"Action": "Acción", "Adult": "Adultos", "Adventure": "Aventuras", "Children": "Infantil", "Comedy": "Comedia", "Crime": "Policíaca",
+	"DIY": "Bricolaje", "Espionage": "Espionaje", "Family": "Familiar", "Fantasy": "Fantasía", "Food": "Cocina", "History": "Historia",
+	"Horror": "Terror", "Legal": "Abogados", "Medical": "Médicos", "Music": "Música", "Mystery": "Misterio", "Nature": "Naturaleza",
+	"Romance": "Romance", "Science-Fiction": "Ciencia ficción", "Sports": "Deportes", "Supernatural": "Sobrenatural", "Thriller": "Suspense",
+	"Travel": "Viajes", "War": "Bélica", "Western": "Del Oeste",
+	"English": "Inglés", "Spanish": "Español", "French": "Francés", "German": "Alemán", "Italian": "Italiano", "Portuguese": "Portugués",
+	"Japanese": "Japonés", "Korean": "Coreano", "Chinese": "Chino", "Danish": "Danés", "Swedish": "Sueco", "Norwegian": "Noruego",
+	"Dutch": "Neerlandés", "Polish": "Polaco", "Turkish": "Turco", "Catalan": "Catalán", "Basque": "Euskera", "Galician": "Gallego",
+}
+
+func traducir(s string) string {
+	if t, ok := enEspanol[s]; ok {
+		return t
+	}
+	return s
+}
+
+func generos(list []string) string {
+	out := make([]string, len(list))
+	for i, g := range list {
+		out[i] = traducir(g)
+	}
+	return strings.Join(out, ", ")
+}
+
 // ---- Ahora ----
 
+// nextOf es el capítulo que toca de una serie que tiene alguno sin ver.
 func nextOf(sv showView, today time.Time) nextRow {
-	row := nextRow{ID: sv.ID, Name: sv.Show.Name, HasPoster: sv.HasPoster}
 	p := sv.Prog
-	if p.Next != nil {
-		row.Code, row.EpName, row.EpID, row.NewSeason = epCode(*p.Next), p.Next.Name, p.Next.ID, p.NextIsNew
-		row.Meta = "Te quedan " + fmtes.Plural(p.Left, "capítulo", "capítulos")
-		if p.Left == 1 {
-			row.Meta = "Es el último que ha salido"
-		}
-		row.When = "salió " + whenText(*p.Next, today)
-		return row
+	row := nextRow{ID: sv.ID, Name: sv.Show.Name, HasPoster: sv.HasPoster, Code: webCode(*p.Next), EpName: p.Next.Name, EpID: p.Next.ID,
+		NewSeason: p.NextIsNew, Meta: "Quedan " + strconv.Itoa(p.Left)}
+	if p.Left == 1 {
+		row.Meta = "Queda 1"
 	}
-	if p.Upcoming != nil {
-		row.Code, row.EpName = epCode(*p.Upcoming), p.Upcoming.Name
-		row.When = "sale " + whenText(*p.Upcoming, today)
-		row.Meta = "Vas al día"
-	} else {
-		row.Meta = "Vas al día; aún no hay fecha del siguiente"
-		if sv.Show.Status == "Ended" {
-			row.Meta = "Vista entera"
-		}
+	if d := p.Next.day(); !d.IsZero() {
+		row.Meta += " · " + dayName(d, today)
 	}
 	return row
 }
 
 func (w *web) nowData(v *view, busy []item) pageData {
-	d := pageData{Page: ui.Page{Tab: "ahora"}}
+	d := pageData{Page: ui.Page{Tab: "ahora"}, Idle: !slices.ContainsFunc(v.shows, func(sv showView) bool { return sv.State == stateWatching })}
 	var next []showView
-	for _, sv := range v.shows {
-		if sv.State != stateWatching {
-			continue
-		}
-		if sv.Prog.Next != nil {
+	var coming *showView // la que va al día y saca antes el siguiente
+	for i, sv := range v.shows {
+		switch {
+		case sv.State != stateWatching:
+		case sv.Prog.Next != nil:
 			next = append(next, sv)
-		} else {
-			d.Caught = append(d.Caught, nextOf(sv, v.today))
+		case sv.Prog.Upcoming != nil && (coming == nil || airKey(*sv.Prog.Upcoming).Before(airKey(*coming.Prog.Upcoming))):
+			coming = &v.shows[i]
 		}
 	}
 	// Lo que acaba de salir, arriba.
@@ -332,6 +355,12 @@ func (w *web) nowData(v *view, busy []item) pageData {
 	})
 	for _, sv := range next {
 		d.Next = append(d.Next, nextOf(sv, v.today))
+	}
+	if len(d.Next) > 0 {
+		d.First, d.Next = &d.Next[0], d.Next[1:]
+	} else if coming != nil {
+		e := *coming.Prog.Upcoming
+		d.Coming = "Lo próximo: " + coming.Show.Name + " " + webCode(e) + ", " + whenText(e, v.today) + "."
 	}
 	var cur *dayGroup
 	for _, a := range v.week(v.today, v.today.Add(6*dayUnit)) {
@@ -348,7 +377,7 @@ func (w *web) nowData(v *view, busy []item) pageData {
 			d.Days = append(d.Days, dayGroup{Label: label, Today: day.Equal(v.today)})
 			cur = &d.Days[len(d.Days)-1]
 		}
-		row := airRow{ID: a.View.ID, Name: a.View.Show.Name, Code: epCode(a.Episode), EpName: a.Episode.Name, Premiere: premiereNote(a.Episode),
+		row := airRow{ID: a.View.ID, Name: a.View.Show.Name, Code: webCode(a.Episode), EpName: a.Episode.Name, Premiere: premiereNote(a.Episode),
 			Watched: a.View.watched[a.Episode.ID], Aired: a.Episode.aired(v.now)}
 		if a.Episode.hasTime() {
 			row.Time = a.Episode.At.In(madrid).Format("15:04")
@@ -390,6 +419,9 @@ func (w *web) nowPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 func showRowOf(sv showView, today time.Time) showRow {
 	p := sv.Prog
 	row := showRow{ID: sv.ID, Name: sv.Show.Name, HasPoster: sv.HasPoster, Status: showStatus(sv.Show.Status), Stars: stars(sv.Rating)}
+	if p.Aired > 0 {
+		row.Pct = p.Watched * 100 / max(p.Aired, p.Watched)
+	}
 	switch {
 	case p.Total == 0:
 		row.Progress = "Aún sin capítulos"
@@ -400,9 +432,9 @@ func showRowOf(sv showView, today time.Time) showRow {
 	}
 	switch {
 	case p.Next != nil && p.Watched > 0:
-		row.Next = "Te toca el " + epCode(*p.Next)
+		row.Next = "Te toca el " + webCode(*p.Next)
 	case p.Upcoming != nil:
-		row.Next = "El " + epCode(*p.Upcoming) + " sale " + whenText(*p.Upcoming, today)
+		row.Next = "El " + webCode(*p.Upcoming) + " sale " + whenText(*p.Upcoming, today)
 	}
 	return row
 }
@@ -450,16 +482,16 @@ func (w *web) searchPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	list, err := w.svc.search(r.Context(), d.Query)
 	switch {
 	case sourceDown(err):
-		d.Error = errDown
+		d.Error, d.Searched = errDown, false
 	case app.IsBad(err):
-		d.Error, d.Searched = err, false
+		d.Error, d.Field, d.Searched = err, "q", false
 	case err != nil:
 		w.Fail(rw, r, "buscar", err)
 		return
 	}
 	for _, f := range list {
 		row := resultRow{TVmazeID: f.TVmazeID, Name: f.Name, Year: f.Year, Status: showStatus(f.Status), Network: f.Network,
-			Genres: strings.Join(f.Genres, ", "), Language: f.Language}
+			Genres: generos(f.Genres), Language: traducir(f.Language)}
 		if sv, ok := v.byTVmaze(f.TVmazeID); ok {
 			row.HaveID = sv.ID
 		}
@@ -512,8 +544,8 @@ func (w *web) followPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 
 func (w *web) showPageData(v *view, sv showView) pageData {
 	sh, p := sv.Show, sv.Prog
-	sp := &showPage{ID: sv.ID, Name: sh.Name, URL: sh.URL, Status: showStatus(sh.Status), Network: sh.Network, Genres: strings.Join(sh.Genres, ", "),
-		Language: sh.Language, Summary: sh.Summary, HasPoster: sv.HasPoster, State: sv.State, StateLabel: stateLabel(kindShow, sv.State),
+	sp := &showPage{ID: sv.ID, Name: sh.Name, URL: sh.URL, Status: showStatus(sh.Status), Network: sh.Network, Genres: generos(sh.Genres),
+		Language: traducir(sh.Language), Summary: sh.Summary, HasPoster: sv.HasPoster, State: sv.State, StateLabel: stateLabel(kindShow, sv.State),
 		Rating: sv.Rating, Stars: stars(sv.Rating), Note: sv.Note, Watched: p.Watched, Aired: p.Aired, Total: p.Total}
 	if sh.Premiered != "" {
 		sp.Years = sh.Premiered[:4]
@@ -531,10 +563,10 @@ func (w *web) showPageData(v *view, sv showView) pageData {
 		sp.Pct = p.Watched * 100 / max(p.Aired, p.Watched)
 	}
 	if p.Next != nil {
-		sp.Next, sp.NextEpID = epCode(*p.Next)+label(p.Next.Name), p.Next.ID
+		sp.Next, sp.NextCode, sp.NextEpID = webCode(*p.Next)+label(p.Next.Name), webCode(*p.Next), p.Next.ID
 	}
 	if p.Upcoming != nil {
-		sp.Upcoming = "El " + epCode(*p.Upcoming) + " sale " + whenText(*p.Upcoming, v.today)
+		sp.Upcoming = "El " + webCode(*p.Upcoming) + " sale " + whenText(*p.Upcoming, v.today)
 		if n := premiereNote(*p.Upcoming); n != "" {
 			sp.Upcoming += " (" + n + ")"
 		}
@@ -560,8 +592,9 @@ func (w *web) showPageData(v *view, sv showView) pageData {
 		if seen {
 			sr.Watched++
 		}
-		row := epRow{ID: e.ID, Code: epCode(e), Name: e.Name, When: whenText(e, v.today), Aired: aired, Watched: seen,
-			Next: p.Next != nil && p.Next.ID == e.ID, Premiere: e.premiere()}
+		row := epRow{ID: e.ID, Code: webCode(e), Name: e.Name, When: whenText(e, v.today), Aired: aired, Watched: seen,
+			Next: p.Next != nil && p.Next.ID == e.ID}
+		row.UpTo = aired && !seen && !row.Next
 		if row.When == "sin fecha" {
 			row.When = "sin fecha aún"
 		}
@@ -609,7 +642,7 @@ func (w *web) renderShow(rw http.ResponseWriter, r *http.Request, who app.Identi
 		return
 	}
 	d := w.showPageData(v, sv)
-	d.Error = problem
+	d.Error, d.Field = problem, itemField(problem)
 	w.render(rw, r, "serie.html", d)
 }
 
@@ -682,7 +715,7 @@ func (w *web) watchedPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 		http.Error(rw, "Petición no válida.", http.StatusBadRequest)
 		return
 	}
-	_, _, err := w.svc.markWatched(r.Context(), who.User, id, mode, epID, season, on)
+	f, _, err := w.svc.markWatched(r.Context(), who.User, id, mode, epID, season, on)
 	switch {
 	case errors.Is(err, app.ErrNotFound):
 		w.NotFound(rw, r)
@@ -698,8 +731,17 @@ func (w *web) watchedPost(rw http.ResponseWriter, r *http.Request, who app.Ident
 	if !on {
 		okKey = "no-visto"
 	}
-	if r.PostForm.Get("desde") == "ahora" {
+	switch r.PostForm.Get("desde") {
+	case "ahora":
 		back(rw, r, "/?ok="+okKey)
+		return
+	case "lista": // a su sitio; si ya no le queda nada, a la lista
+		to := "/?ok=" + okKey + "#toca"
+		if got, err := w.svc.showsFor(r.Context(), []int64{f.ShowID}); err == nil && got[f.ShowID] != nil && f.State == stateWatching &&
+			progressOf(got[f.ShowID], setOf(f.Watched), w.svc.now()).Next != nil {
+			to = "/?ok=" + okKey + "#s" + idStr(id)
+		}
+		back(rw, r, to)
 		return
 	}
 	anchor := ""
@@ -861,6 +903,16 @@ func readItem(r *http.Request) (itemForm, itemInput, error) {
 	return fm, in, nil
 }
 
+// itemField dice de qué campo es un error de una peli o un juego.
+func itemField(err error) string {
+	for _, f := range [][2]string{{"año", "anio"}, {"título", "titulo"}, {"fecha", "fecha"}, {"valoración", "valoracion"}, {"estado", "estado"}} {
+		if err != nil && strings.Contains(err.Error(), f[0]) {
+			return f[1]
+		}
+	}
+	return ""
+}
+
 func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.Identity) {
 	return func(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		if !httpx.Form(rw, r, maxForm) {
@@ -883,7 +935,7 @@ func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.
 			w.Fail(rw, r, "apuntar", lerr)
 			return
 		}
-		d.Error = err
+		d.Error, d.Field = err, itemField(err)
 		if errors.Is(err, errFull) {
 			d.Error = app.Bad("Has llegado al máximo.")
 		}
@@ -896,7 +948,7 @@ func (w *web) itemAdd(kind string) func(http.ResponseWriter, *http.Request, app.
 
 func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, kind string, it item, fm *itemForm, problem error) {
 	d := itemPageData(kind, it, fm)
-	d.Error = problem
+	d.Error, d.Field = problem, itemField(problem)
 	w.render(rw, r, "item.html", d)
 }
 

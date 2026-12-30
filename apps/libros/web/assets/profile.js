@@ -5,6 +5,7 @@ import { $, h, icon, api, toast, me, device, plural, Offline } from './util.js'
 import { cachedLibrary, downloadedIds, pendingCount, flushQueue, forgetAccount } from './local.js'
 import { prefs, savePrefs } from './prefs.js'
 import { readerSettings, saveReaderSettings, syncSettings } from './settings.js'
+import { THEMES, themeOf, withTheme, colorsOf } from './read-theme.js'
 import { installed, installHelp } from './install.js'
 import { LANGS } from './discover.js'
 import { phase } from './comics.js'
@@ -17,7 +18,7 @@ export async function show(view) {
   try {
     ;[books, series] = await Promise.all([api('api/books?sort=recent'), api('api/series').catch(() => []), syncSettings()])
   } catch (e) {
-    if (!(e instanceof Offline)) toast(e.message)
+    if (!(e instanceof Offline)) toast(e)
   }
   paint({ downloaded: (await downloadedIds()).size, pending: await pendingCount() })
 }
@@ -65,14 +66,14 @@ function accountCard(view) {
         const resp = await fetch('_cuenta/nombre', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ name: input.value }) })
         const out = await resp.json().catch(() => ({}))
-        if (!resp.ok) throw new Error(out.error ?? `error ${resp.status}`)
+        if (!resp.ok) throw Object.assign(new Error(out.error), { said: !!out.error })
         me.name = out.name
         try { localStorage.setItem('libros.me', JSON.stringify(me)) } catch {}
         window.dispatchEvent(new Event('libros:me'))
         toast('Nombre cambiado')
         view.querySelector('.profile-card .avatar').textContent = me.name.trim()[0].toUpperCase()
         paintName()
-      } catch (err) { toast(err.message) }
+      } catch (err) { toast(err) }
     }
     nameBox.replaceChildren(h('form', { class: 'actions', onsubmit: save }, input,
       h('button', { class: 'btn primary small' }, 'Guardar'),
@@ -104,7 +105,7 @@ async function signOut(e) {
     if (books === null) return
     await Promise.race([flushQueue().catch(() => {}), new Promise(done => setTimeout(done, 4000))])
     const resp = await fetch('_logout', { method: 'POST', redirect: 'manual' }) // contesta con el salto al login
-    if (resp.type !== 'opaqueredirect' && !resp.ok) throw new Error(`error ${resp.status}`)
+    if (resp.type !== 'opaqueredirect' && !resp.ok) throw new Error('salir')
     await forgetAccount({ books }).catch(err => console.warn('borrar la copia local', err))
     location.href = './'
   } catch (err) {
@@ -141,7 +142,7 @@ function askBooks(n) {
 function prefsCard(rerender) {
   const p = prefs()
   const set = async patch => {
-    try { await savePrefs(patch); toast('Preferencia guardada') } catch (e) { toast(e.message) }
+    try { await savePrefs(patch); toast('Preferencia guardada') } catch (e) { toast(e) }
     rerender()
   }
   return h('div', { class: 'card' },
@@ -157,7 +158,6 @@ function prefsCard(rerender) {
 
 // --- Ajustes de lectura ---
 
-const READER_THEMES = { light: ['#ffffff', '#1d1c1a'], sepia: ['#f4ecd8', '#5b4636'], dark: ['#121212', '#d7d4cd'] }
 const FONTS = { original: 'var(--serif)', serif: 'Georgia, "Iowan Old Style", serif', sans: 'system-ui, sans-serif' }
 
 function readerCard() {
@@ -165,12 +165,12 @@ function readerCard() {
   const paint = () => {
     const s = readerSettings()
     const set = (k, v) => { saveReaderSettings({ ...s, [k]: v }); paint() }
-    const [bg, fg] = READER_THEMES[s.theme] ?? READER_THEMES.light
+    const { bg, fg } = colorsOf(themeOf(s))
     const pad = { narrow: '.8rem', normal: '1.2rem', wide: '1.8rem' }[s.margin]
     card.replaceChildren(
       h('h2', {}, 'Lectura'),
       h('p', { class: 'meta' }, 'Se aplican a todos tus libros en cualquier dispositivo (en PDF y cómics, solo el tema).'),
-      setting('Tema del lector', null, seg(s.theme, [['light', 'Claro'], ['sepia', 'Sepia'], ['dark', 'Oscuro']], v => set('theme', v))),
+      setting('Tema del lector', null, seg(themeOf(s), THEMES, v => { saveReaderSettings({ ...s, ...withTheme(v) }); paint() })),
       setting(`Tamaño · ${s.size} %`, null, h('div', { class: 'seg' },
         h('button', { type: 'button', 'aria-label': 'Más pequeño', onclick: () => set('size', Math.max(70, s.size - 10)) }, 'A−'),
         h('button', { type: 'button', 'aria-label': 'Más grande', onclick: () => set('size', Math.min(200, s.size + 10)) }, 'A+'))),
@@ -178,7 +178,7 @@ function readerCard() {
       setting('Interlineado', null, seg(s.spacing, [[1.3, 'Compacto'], [1.5, 'Normal'], [1.8, 'Amplio']], v => set('spacing', v))),
       setting('Márgenes', null, seg(s.margin, [['narrow', 'Estrechos'], ['normal', 'Normales'], ['wide', 'Amplios']], v => set('margin', v))),
       setting('Alineación', null, seg(s.justify, [[true, 'Justificada'], [false, 'Izquierda']], v => set('justify', v))),
-      setting('Modo', null, seg(s.flow, [['paginated', 'Páginas'], ['scrolled', 'Desplazamiento']], v => set('flow', v))),
+      setting('Modo', null, seg(s.flow, [['paginated', 'Páginas'], ['scrolled', 'Seguido']], v => set('flow', v))),
       h('div', { class: 'sample', style: `background:${bg};color:${fg};font-family:${FONTS[s.font]};font-size:${s.size}%;line-height:${s.spacing};text-align:${s.justify ? 'justify' : 'left'};padding:1rem ${pad};hyphens:auto` },
         h('p', { lang: 'es' }, 'En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.')))
   }

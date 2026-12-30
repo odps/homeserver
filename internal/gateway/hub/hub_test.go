@@ -39,7 +39,7 @@ func imagenQR(t testing.TB) template.URL {
 
 func muestras(t testing.TB) []muestra {
 	marco := func(titulo string) Marco {
-		return Marco{Page: ui.Page{Title: titulo, Raiz: true, Manifest: "-"}, CSRF: "csrf-de-muestra"}
+		return Marco{Page: ui.Page{Title: titulo, Raiz: true, Manifest: "-"}, CSRF: "csrf-de-muestra", Descargas: true, Administra: true}
 	}
 	mal := func(m Marco, texto string) Marco { m.Error = errors.New(texto); return m }
 	bien := func(m Marco, texto string) Marco { m.Flash = texto; return m }
@@ -47,7 +47,7 @@ func muestras(t testing.TB) []muestra {
 	apps := func(n int) (out []Tarjeta) {
 		for _, a := range []string{"Libros", "Dossier", "Agenda", "Entreno", "Noticias", "Cartera", "Casa", "Coche", "Compra", "Gastos", "Hábitos", "Leer después", "Papeles", "Series y pelis"} {
 			c := Tarjeta{Titulo: a, Href: "/" + strings.ToLower(a) + "/", Letra: a[:1]}
-			if a != "Dossier" {
+			if c.Icono = "/static/dossier.svg"; a != "Dossier" {
 				c.Icono = "/iconos/" + strings.ToLower(strings.Fields(strings.ReplaceAll(a, "á", "a"))[0]) + ".svg"
 			}
 			out = append(out, c)
@@ -63,7 +63,7 @@ func muestras(t testing.TB) []muestra {
 	cuenta := func(f func(*Cuenta)) func() ui.Data {
 		return func() ui.Data {
 			c := &Cuenta{Marco: marco("Mi cuenta"), Usuario: "ana", Nombre: "Ana", Factor: true, Vinculada: true, Completa: true,
-				Quedan: 6, Llaves: 2, Sesiones: sesiones, Caduca: now.Add(80 * 24 * time.Hour), Dias: 90}
+				Quedan: 6, Llaves: 2, Confirma: "Cartera y Papeles", Sesiones: sesiones, Caduca: now.Add(80 * 24 * time.Hour), Dias: 90}
 			f(c)
 			return c
 		}
@@ -73,10 +73,11 @@ func muestras(t testing.TB) []muestra {
 			a := &Avisos{Marco: marco("Avisos"), SinLeer: 2, Ultimo: "a1", Telegram: true, Push: []Aparato{{ID: "p1", Nombre: "Chrome en Android", Desde: "26/12/2026", Este: true}, {ID: "p2", Nombre: "Firefox en Windows", Desde: "20/11/2026"}, {ID: "p3", Nombre: "App en Pixel 9", Desde: "28/12/2026"}},
 				Dias: []DiaAvisos{
 					{"Hoy", []AvisoBandeja{
+						{ID: "a0", Titulo: "Recordatorio: Llamar al taller", Hora: "11:00", Enlace: "/agenda/tareas", Icono: "/iconos/agenda.svg", Letra: "A", Hecho: true, Posponer: true},
 						{ID: "a1", Titulo: "Libros: 2 capítulos nuevos", Cuerpo: "La isla del faro: 14\nEl último tren: 7 <b>y 8</b>", Enlace: "/libros/", Hora: "10:42", Icono: "/iconos/libros.svg", Letra: "L"},
-						{ID: "a2", Titulo: "Dentista dentro de una hora", Cuerpo: "17:30, calle Mayor, 4", Enlace: "/agenda/", Hora: "9:15", Icono: "/iconos/agenda.svg", Letra: "A", Leido: true, Vuelve: "Vuelve a las 18:30"},
-						{ID: "a4", Titulo: "Copia hecha", Hora: "8:00", Letra: "S", Leido: true}}},
-					{"sáb 26 dic", []AvisoBandeja{{ID: "a3", Titulo: "La copia de esta noche ha fallado", Hora: "4:10", Letra: "S"}}},
+						{ID: "a2", Titulo: "Dentista dentro de una hora", Cuerpo: "17:30, calle Mayor, 4", Enlace: "/agenda/", Hora: "9:15", Icono: "/iconos/agenda.svg", Letra: "A", Leido: true, Posponer: true, Vuelve: "Vuelve a las 18:30"},
+						{ID: "a4", Titulo: "Copia hecha", Hora: "8:00", Leido: true}}},
+					{"sáb 26 dic", []AvisoBandeja{{ID: "a3", Titulo: "La copia de esta noche ha fallado", Hora: "4:10"}}},
 				}}
 			f(a)
 			return a
@@ -86,11 +87,22 @@ func muestras(t testing.TB) []muestra {
 		{"avisos", "avisos", "", "Ana", avisos(func(*Avisos) {})},
 		{"avisos-vacio", "avisos", "", "Ana", avisos(func(a *Avisos) { a.Dias, a.Push, a.SinLeer, a.Ultimo, a.Telegram = nil, nil, 0, "", false })},
 		{"inicio", "inicio", "", "Ana", func() ui.Data {
-			return &Inicio{Marco: marco(""), Nombre: "Ana", Apps: apps(15), Administra: true, Avisos: true, AvisosSinLeer: 3}
+			return &Inicio{Marco: marco(""), Saludo: "Buenas noches", Nombre: "Ana", Apps: apps(15), Avisos: true, AvisosSinLeer: 3, Charla: "id-de-muestra", Hoy: []LineaHoy{
+				{App: "Agenda", Cuando: "17:00", Texto: "Dentista", Href: "/agenda/evento/1"}, {App: "Agenda", Texto: "2 tareas vencidas", Href: "/agenda/", Mal: true},
+				{App: "Entreno", Cuando: "hoy", Texto: "Toca Torso", Href: "/entreno/gimnasio"}}}
+		}},
+		{"inicio-largo", "inicio", "", "Ana", func() ui.Data {
+			return &Inicio{Marco: marco(""), Saludo: "Buenos días", Nombre: "Ana", Apps: apps(14), Avisos: true, Charla: "id-de-muestra", Hoy: []LineaHoy{
+				{App: "Agenda", Cuando: "mañana", Texto: "Reunión con quien lleva la reforma del cuarto de baño, a las 9:30", Href: "/agenda/evento/1"},
+				{App: "Hábitos", Cuando: "2 de 12", Texto: "Faltan Beber agua, Meditar y 8 más", Href: "/habitos/"},
+				{App: "Libros", Cuando: "42 %", Texto: "Relación verdadera de los sucesos <b>que</b> acontecieron en la muy noble villa", Href: "/libros/#/libros/2"}}}
+		}},
+		{"inicio-sin-hoy", "inicio", "", "Ana", func() ui.Data {
+			return &Inicio{Marco: marco(""), Saludo: "Buenas tardes", Nombre: "Ana", Apps: apps(14), Avisos: true}
 		}},
 		{"inicio-recomienda", "inicio", "", "Luis", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Luis", Apps: apps(4), Recomienda: true} }},
 		{"inicio-notas", "inicio", "", largo, func() ui.Data {
-			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Administra: true, Recomienda: true, Avisos: true, AvisosSinLeer: 120,
+			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Recomienda: true, Avisos: true, AvisosSinLeer: 120,
 				Notas: []string{"Las cuentas necesitan una reparación: mira Administración, Seguridad."}}
 		}},
 		{"inicio-vacio", "inicio", "", "Eva", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Eva"} }},
@@ -115,19 +127,28 @@ func muestras(t testing.TB) []muestra {
 		{"codigo-recuperacion", "codigo", "", "", func() ui.Data {
 			return &Codigo{Marco: marco("Código de recuperación"), Accion: "/_codigo", Cancelar: "/_login", Recuperacion: true}
 		}},
+		{"exportar", "cuenta-exportar", "", "Ana", func() ui.Data {
+			return &Exportar{Marco: marco("Exportar mis datos"), Dossier: true, Apps: []AppExportar{{"agenda", "Agenda"}, {"casa", "Casa"}, {"gastos", "Gastos"}, {"leer", "Leer después"}, {"asistente", "Talia"}}}
+		}},
+		{"exportar-mal", "cuenta-exportar", "", "Ana", func() ui.Data {
+			return &Exportar{Marco: mal(marco("Exportar mis datos"), "Ya se está preparando otra descarga. Espera a que acabe y vuelve a probar."), Apps: []AppExportar{{"casa", "Casa"}}}
+		}},
+		{"exportar-sin-codigo", "cuenta-exportar", "", "Ana", func() ui.Data {
+			return &Exportar{Marco: marco("Exportar mis datos"), SinCodigo: true}
+		}},
 		{"confirmar", "codigo", "", "Ana", func() ui.Data {
 			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/_confirmar", Next: "/administracion/", Cancelar: "/"}
 		}},
 		{"confirmar-post", "codigo", "", "Ana", func() ui.Data {
 			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/panel/avisos", Cancelar: "/administracion/",
-				Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"apps", "gastos"}, {"nota", `<b>"hola"</b>`}}}
+				Repite: true, Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"apps", "gastos"}, {"nota", `<b>"hola"</b>`}}}
 		}},
 		{"cuenta", "cuenta", "", "Ana", cuenta(func(c *Cuenta) {})},
 		{"cuenta-libros", "cuenta", "/libros", largo, cuenta(func(c *Cuenta) {
 			c.Volver, c.VolverA, c.Nombre, c.Factor, c.Vinculada, c.Usuario = "Libros", "/libros/", largo, false, false, "maria.de.los.angeles.fernandez-v"
 			c.Marco = bien(c.Marco, "Contraseña cambiada. Se han cerrado las sesiones de los demás dispositivos.")
 		})},
-		{"cuenta-a-medias", "cuenta", "", "Ana", cuenta(func(c *Cuenta) { c.Completa, c.Sesiones, c.Quedan = false, nil, 1 })},
+		{"cuenta-a-medias", "cuenta", "", "Ana", cuenta(func(c *Cuenta) { c.Completa, c.Sesiones, c.Quedan, c.Confirmar = false, nil, 1, true })},
 		{"entrar-llave", "entrar", "/libros", "", func() ui.Data {
 			return &Entrar{Marco: marco("Entrar"), Titulo: "Libros", Icono: "/iconos/libros.svg", Next: "/libros/", Llaves: true}
 		}},
@@ -139,7 +160,7 @@ func muestras(t testing.TB) []muestra {
 		}},
 		{"confirmar-llave-post", "codigo", "", "Ana", func() ui.Data {
 			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/panel/avisos", Cancelar: "/administracion/", Llaves: true,
-				Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"llave", "de la app"}}}
+				Repite: true, Ocultos: []Campo{{"csrf", "x"}, {"apps", "agenda"}, {"llave", "de la app"}}}
 		}},
 		{"confirmar-llave-recuperacion", "codigo", "", "Ana", func() ui.Data {
 			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/_confirmar", Next: "/_cuenta", Cancelar: "/_cuenta", Llaves: true, Recuperacion: true}
@@ -154,6 +175,18 @@ func muestras(t testing.TB) []muestra {
 		{"llaves-sin-codigo", "cuenta-llaves", "", "Luis", func() ui.Data { return &Llaves{Marco: marco("Llaves de acceso"), SinCodigo: true} }},
 		{"llaves-llena", "cuenta-llaves", "", "Ana", func() ui.Data {
 			return &Llaves{Marco: marco("Llaves de acceso"), Llena: true, Lista: []LlaveVer{{ID: "k1", Nombre: "iCloud, Safari en iPhone", Alta: "28/12/2026"}}}
+		}},
+		{"cuenta-confirmar", "cuenta-confirmar", "", "Ana", func() ui.Data {
+			return &Confirmar{Marco: marco("Confirmar para abrir Cartera y Papeles"), Apps: "Cartera y Papeles", Factor: true}
+		}},
+		{"cuenta-confirmar-puesto", "cuenta-confirmar", "/papeles", "Ana", func() ui.Data {
+			return &Confirmar{Marco: marco("Confirmar para abrir Papeles"), Apps: "Papeles", Factor: true, Puesto: true}
+		}},
+		{"cuenta-confirmar-sin", "cuenta-confirmar", "", "Luis", func() ui.Data {
+			return &Confirmar{Marco: marco("Confirmar para abrir Papeles"), Apps: "Papeles"}
+		}},
+		{"confirmar-llave-papeles", "codigo", "/papeles", "Ana", func() ui.Data {
+			return &Codigo{Marco: marco("Confirma que eres tú"), Accion: "/papeles/_confirmar", Next: "/papeles/doc/1", Cancelar: "/", Llaves: true, Abre: "Papeles"}
 		}},
 		{"cuenta-clave", "cuenta-clave", "", "Ana", func() ui.Data {
 			return &Clave{Marco: mal(marco("Cambiar la contraseña"), "La contraseña actual no es correcta."), Minimo: 12, Usuario: "ana"}
@@ -184,7 +217,7 @@ func muestras(t testing.TB) []muestra {
 			return &CambiaCuenta{Marco: marco("Cambiar de cuenta"), De: "Ana", A: "Un nombre bastante largo de verdad", Codigo: "c"}
 		}},
 		{"descargas", "descargas", "", "Ana", func() ui.Data {
-			return &Descargas{Marco: marco("La app para Android"), APK: "https://prueba.example/homeserver.apk", Origen: "https://prueba.example", Abrir: "app.prueba://servidor?u=x"}
+			return &Descargas{Marco: marco("La app para Android"), APK: "https://prueba.example/homeserver.apk", Origen: "https://prueba.example", Abrir: "app.prueba://servidor?u=x", QR: imagenQR(t)}
 		}},
 		{"aviso", "aviso", "", "Luis", func() ui.Data {
 			return &Aviso{Marco: marco("Administración"), Que: "Tu cuenta no abre Administración", Texto: "Solo la abre la cuenta de quien lleva el servidor. También se puede entrar con su contraseña de administración.",
@@ -231,7 +264,7 @@ func TestPaginas(t *testing.T) {
 				t.Errorf("%s: un formulario que no es POST: %.80s", m.nombre, f)
 			}
 			// Entrar y salir no tienen sesión que proteger; los demás, su testigo.
-			if m.persona != "" && !strings.Contains(f, `name="csrf"`) && !strings.Contains(f, `/_logout"`) {
+			if m.persona != "" && !strings.Contains(f, `name="csrf"`) && !strings.Contains(f, `/_logout"`) && !strings.Contains(f, `action="/asistente/"`) { // el del chat no lo mira la pasarela
 				t.Errorf("%s: un formulario sin csrf: %.120s", m.nombre, f)
 			}
 		}
@@ -276,12 +309,13 @@ func TestLlaves(t *testing.T) {
 	}
 	const caja = `(?s)<form method="post" action="%s">.{0,400}data-llave="%s" data-reto="%s/_reto"[^>]* hidden>.{0,120}name="%s" data-llave-campo`
 	con := map[string]string{
-		"entrar-llave":         fmt.Sprintf(caja, "/libros/_login", "entrar", "/libros", "llave"),
-		"confirmar-llave":      fmt.Sprintf(caja, "/libros/_confirmar", "confirmar", "/libros", "llave"),
-		"confirmar-llave-mal":  fmt.Sprintf(caja, "/_confirmar", "confirmar", "", "llave"),
-		"confirmar-llave-post": fmt.Sprintf(caja, "/panel/avisos", "confirmar", "", "_llave"),
-		"llaves":               `(?s)action="/_cuenta">.{0,200}value="key-add".{0,60}data-llave="alta" data-reto="/_reto"[^>]* hidden>.{0,120}name="llave" data-llave-campo`,
-		"llaves-vacia":         `data-llave="alta" data-reto="/libros/_reto"`,
+		"entrar-llave":            fmt.Sprintf(caja, "/libros/_login", "entrar", "/libros", "llave"),
+		"confirmar-llave":         fmt.Sprintf(caja, "/libros/_confirmar", "confirmar", "/libros", "llave"),
+		"confirmar-llave-papeles": fmt.Sprintf(caja, "/papeles/_confirmar", "confirmar", "/papeles", "llave"),
+		"confirmar-llave-mal":     fmt.Sprintf(caja, "/_confirmar", "confirmar", "", "llave"),
+		"confirmar-llave-post":    fmt.Sprintf(caja, "/panel/avisos", "confirmar", "", "_llave"),
+		"llaves":                  `(?s)action="/_cuenta">.{0,200}value="key-add".{0,60}data-llave="alta" data-reto="/_reto"[^>]* hidden>.{0,120}name="llave" data-llave-campo`,
+		"llaves-vacia":            `data-llave="alta" data-reto="/libros/_reto"`,
 	}
 	for _, m := range muestras(t) {
 		page := pintar(t, k, m)
@@ -321,13 +355,14 @@ func TestBandeja(t *testing.T) {
 	if strings.Contains(page, "<b>y 8</b>") || !strings.Contains(page, "14\nEl último tren: 7 &lt;b&gt;y 8&lt;/b&gt;") {
 		t.Error("el cuerpo no va escapado, o pierde el salto de línea")
 	}
-	if n := strings.Count(page, "Sin leer: "); n != 2 {
+	if n := strings.Count(page, "Sin leer: "); n != 3 {
 		t.Errorf("%d avisos dicen que están sin leer", n)
 	}
 	for _, f := range []string{`(?s)action="/avisos/leidos".{0,200}name="todos" value="1".{0,60}name="hasta" value="a1"`,
 		`(?s)action="/avisos/leidos"[^/]{0,200}name="id" value="a3"`, `(?s)action="/avisos/borrar"[^/]{0,200}name="id" value="a2"`,
 		`(?s)action="/avisos/borrar"[^/]{0,200}name="leidos" value="1"`, `(?s)action="/avisos/push/prueba"[^/]{0,200}name="id" value="p1"`,
-		`(?s)action="/avisos/push/quitar"[^/]{0,200}name="id" value="p2"`} {
+		`(?s)action="/avisos/push/quitar"[^/]{0,200}name="id" value="p2"`,
+		`(?s)action="/avisos/hecho"[^/]{0,200}name="id" value="a0"`, `(?s)action="/avisos/posponer"[^/]{0,200}name="id" value="a2".{0,80}name="cuando" value="15min"`} {
 		if !regexp.MustCompile(f).MatchString(page) {
 			t.Errorf("no está %s", f)
 		}

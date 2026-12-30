@@ -38,7 +38,6 @@ type lineChart struct {
 	YBottom int
 	LastX   string
 	LastY   string
-	Down    bool // acaba por debajo de donde empezó
 	From    string
 	Change  string // «+12,3 % en el periodo»
 }
@@ -140,13 +139,12 @@ func buildChart(points, cost []pt, marks []markIn, label string, today time.Time
 	}
 	last := points[len(points)-1]
 	c.LastX, c.LastY = fx2(x(last.T)), fx2(y(last.V))
-	c.Down = last.V < points[0].V
 	if points[0].V > 0 {
 		c.Change = pct((last.V/points[0].V-1)*100) + " en el periodo"
 	}
 	c.From = fmtes.ShortDate(t0, today)
 	for v := lo; v <= hi+step/2; v += step {
-		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(padL - 6), Y: fx2(y(v)), Label: tickLabel(v, step), Anchor: "end"})
+		c.YTicks = append(c.YTicks, chartTick{X: "0", Y: fx2(y(v)), Label: tickLabel(v, step), Anchor: "start"})
 	}
 	days := t1.Sub(t0).Hours() / 24
 	n := 4
@@ -191,17 +189,21 @@ func buildChart(points, cost []pt, marks []markIn, label string, today time.Time
 
 // ---- Reparto ----
 
+// shareRow es una parte del reparto y su trozo de la barra, que es una sola.
 type shareRow struct {
-	Name  string
-	Pct   string
-	Value string
-	W     string // ancho de la barra sobre 100
+	Name, Pct, Value string
+	X, W             string // su sitio en la barra, sobre 100
+	Tone             int    // de más a menos acento
 }
+
+const shareTones = 6
 
 func shareRows(list []share) []shareRow {
 	var out []shareRow
-	for _, s := range list {
-		out = append(out, shareRow{Name: s.Key, Pct: fmtes.Num(s.Pct, 1) + " %", Value: fmtes.Euros(s.Value), W: fx2(math.Max(s.Pct, 0.5))})
+	x := 0.0
+	for i, s := range list {
+		out = append(out, shareRow{Name: s.Key, Pct: fmtes.Num(s.Pct, 1) + " %", Value: fmtes.Euros(s.Value), X: fx2(x), W: fx2(s.Pct), Tone: min(i, shareTones-1)})
+		x += s.Pct
 	}
 	return out
 }

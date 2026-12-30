@@ -17,6 +17,10 @@ En Telegram se ven en la misma conversación que el asistente, aunque él no los
 
 En la bandeja caben 16.000 caracteres de cada aviso y en Telegram, 4.000. Lo que no cabe se quita por el final, con las líneas enteras, y Telegram dice que el resto está en Avisos.
 
+Una app da un aviso por entregado solo si ha podido leerlos y marcarlos todos (`platform/avisos`): si algo falla, o la pasarela deja de esperar, salen en la ronda siguiente. Y la pasarela no los recoge mientras no pueda abrir la clave con la que los guarda. Queda un hueco: si se para justo entre que la app contesta y que ella los guarda, los de esa ronda se pierden.
+
+Con el servidor parado, los recordatorios de Agenda salen tarde si aún sirven: una cita, hasta que empieza; lo de todo el día o un papel, hasta que acaba el día; una tarea, hasta un día después de vencer. Uno de Hábitos vale 2 horas desde la suya.
+
 Lo que no sale se reintenta 2 horas. Ninguno espera a los otros, y sin bot van todos menos Telegram.
 
 ## El «Buenos días»
@@ -72,7 +76,7 @@ Una app dice qué se puede hacer con cada aviso, con dos campos de `POST /api/av
 - Repetir la misma petición, con la misma hora, no cambia nada, tampoco cuando ya ha vuelto: la app pudo quedarse sin la respuesta.
 - Con el reloj del servidor atrasado esperan: vuelven cuando se corrige, si ya es su hora.
 - Darlo por hecho o borrarlo lo cancela. «Marcar todos» y «Borrar los leídos», no. Mientras espera no se borra por la fecha ni por el tope.
-- En la web aún no hay botones: `/avisos/` solo dice cuándo vuelve.
+- En la web, los mismos en `/avisos/`: «Hecho» y «Posponer» (15 minutos, 1 hora o mañana a las 9:00). Las notificaciones del navegador no los llevan.
 
 ## Lo que se guarda
 

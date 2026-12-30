@@ -21,10 +21,11 @@ const salidaCookie = "hs_salida"
 type entrada int
 
 const (
-	noEntra     entrada = iota // ni sesión ni token, o no valen
-	entraToken                 // con un token
-	entraSesion                // con la cookie de una cuenta
-	sinPermiso                 // ha entrado, pero su cuenta no tiene la app
+	noEntra      entrada = iota // ni sesión ni token, o no valen
+	entraToken                  // con un token
+	entraSesion                 // con la cookie de una cuenta
+	sinPermiso                  // ha entrado, pero su cuenta no tiene la app
+	sinConfirmar                // y le falta confirmar que es quien dice (confirmar_apps.go)
 )
 
 type pase struct {
@@ -83,6 +84,10 @@ func (g *gateway) quienEntra(r *http.Request, app string) (*http.Request, pase) 
 					p.como = sinPermiso
 					return r, p
 				}
+				if g.faltaConfirmar(app, v) {
+					p.como = sinConfirmar
+					return r, p
+				}
 				return conQuien(r.WithContext(context.WithValue(r.Context(), sessionKey, sess)), v.quien), p
 			}
 		}
@@ -118,6 +123,8 @@ func (g *gateway) appAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r2)
 		case sinPermiso:
 			g.sinEstaApp(w, r)
+		case sinConfirmar:
+			g.pideConfirmar(w, r, app, next)
 		default:
 			g.appDenied(w, r, app)
 		}

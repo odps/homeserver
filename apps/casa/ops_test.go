@@ -229,6 +229,19 @@ func TestReadingSet(t *testing.T) {
 	if len(gas) != 1 || gas[0].Value != 89.7 || gas[0].Note != "la de la factura" {
 		t.Errorf("corregida: %+v", gas)
 	}
+	// Con lo que se ha visto, una que no se conocía no se pisa.
+	seen := func(want int, v float64, old ...float64) string {
+		return e.api("ana", "reading.set", obj{"meter": "gas", "day": "2026-11-08", "value": v, "seen": append([]float64{}, old...)}, nil, want)
+	}
+	if body := seen(409, 90); !strings.Contains(body, `"current":{"day":"2026-11-08","value":89.7}`) {
+		t.Errorf("no dice cuál hay: %s", body)
+	}
+	seen(409, 90, 98.7)
+	seen(200, 89.7) // la misma
+	seen(200, 90, 98.7, 89.7)
+	if m := e.today("ana").Meters; len(m[1].Readings) != 3 || m[1].Readings[1] != (lastDTO{"2026-10-20", 303}) || m[2].Readings[0].Value != 90 {
+		t.Errorf("las últimas: %+v", m)
+	}
 	for field, bad := range map[string]obj{
 		`"field":"meter"`: {"meter": "luz", "day": "2026-11-09", "value": 1},
 		`"field":"day"`:   {"meter": "gas", "day": "9/11", "value": 1},

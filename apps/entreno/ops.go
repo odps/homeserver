@@ -3,7 +3,9 @@ package entreno
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"homeserver/platform/app"
@@ -11,8 +13,8 @@ import (
 	"homeserver/platform/ops"
 )
 
-// Lo que usa la app del móvil (platform/ops): lo que toca hoy y el modo gimnasio, también sin
-// cobertura. Apunta lo que hace la persona y lo manda cuando puede, quizá días después. Sin
+// Lo que usa la app del móvil (platform/ops): lo que toca hoy, el modo gimnasio y los ejercicios
+// que hay, también sin cobertura. Apunta lo que hace la persona y lo manda cuando puede, quizá días después. Sin
 // tools: el asistente tiene las suyas (mcp.go).
 //
 // El id de una serie lo pone quien la apunta, como en el modo gimnasio de la web: mandarla
@@ -50,10 +52,11 @@ type (
 		Last     *lastDTO  `json:"last,omitempty" jsonschema:"la última vez antes de hoy; falta si es la primera"`
 	}
 	routineDTO struct {
-		ID    string    `json:"id"`
-		Name  string    `json:"name"`
-		Days  []int     `json:"days" jsonschema:"0 domingo … 6 sábado; vacío, sin día fijo"`
-		Items []planDTO `json:"items"`
+		ID      string    `json:"id"`
+		Name    string    `json:"name"`
+		Days    []int     `json:"days" jsonschema:"0 domingo … 6 sábado; vacío, sin día fijo"`
+		Minutes int       `json:"minutes,omitzero" jsonschema:"lo que dura, si la persona lo ha dicho"`
+		Items   []planDTO `json:"items"`
 	}
 	dayDTO struct {
 		Day       string `json:"day"`
@@ -112,6 +115,18 @@ type (
 	saveWeightOut struct {
 		Weight *weightDTO `json:"weight" jsonschema:"el último, que puede ser de otro día"`
 	}
+	knownDTO struct {
+		Exercise string     `json:"exercise" jsonschema:"su clave, la que se manda al apuntar"`
+		Name     string     `json:"name"`
+		Kind     string     `json:"kind" jsonschema:"reps, time (seconds) o distance (meters)"`
+		About    string     `json:"about,omitempty" jsonschema:"«Pecho · barra»"`
+		Aliases  []string   `json:"aliases,omitempty" jsonschema:"otros nombres, para buscarlo"`
+		Start    *amountDTO `json:"start,omitempty" jsonschema:"una serie de la última vez, para empezar por ahí"`
+		Last     *lastDTO   `json:"last,omitempty" jsonschema:"la última vez antes de hoy; falta si es la primera"`
+	}
+	exercisesOut struct {
+		Exercises []knownDTO `json:"exercises" jsonschema:"todos: los del catálogo y los de la persona"`
+	}
 	weekDTO struct {
 		Start    string `json:"start" jsonschema:"el lunes"`
 		Sessions int    `json:"sessions"`
@@ -152,6 +167,8 @@ func newOps(env *app.Env, svc *service) *ops.Registry {
 		Example: finishIn{"2026-11-03", "2026-11-03T20:45:00+01:00"}, Handle: o.finish})
 	ops.Add(r, ops.Op[saveWeightIn, saveWeightOut]{ID: "weight.save", Title: "Apuntar el peso", Kind: ops.Command,
 		Doc: "Pone el peso de un día, en lugar del que hubiera", Example: saveWeightIn{"2026-11-03", 78.4}, Handle: o.saveWeight})
+	ops.Add(r, ops.Op[ops.Empty, exercisesOut]{ID: "exercises.get", Title: "Ver los ejercicios que hay", Kind: ops.Query,
+		Doc: "Todos los que se pueden apuntar, con lo de la última vez: para buscarlos sin red", Handle: o.exercises})
 	ops.Add(r, ops.Op[ops.Empty, progressOut]{ID: "progress.get", Title: "Ver el progreso", Kind: ops.Query,
 		Doc: "Las sesiones de cada semana y los récords recientes", Handle: o.progress})
 	return r
@@ -173,12 +190,19 @@ func loggedKind(e exerciseLog) string {
 		return x.Kind
 	}
 	for _, st := range e.Sets {
-		switch {
-		case st.Seconds > 0:
-			return "time"
-		case st.Meters > 0:
-			return "distance"
+		if k := measured(st); k != "reps" {
+			return k
 		}
+	}
+	return "reps"
+}
+
+func measured(st setLog) string {
+	switch {
+	case st.Seconds > 0:
+		return "time"
+	case st.Meters > 0:
+		return "distance"
 	}
 	return "reps"
 }
@@ -194,8 +218,13 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 	}
 	for i := range 7 {
 		day := now.AddDate(0, 0, i)
-		// Hasta la víspera: con lo de hoy, a media sesión la rotación pasaría a la siguiente.
-		r, _, err := svc.pickOn(ctx, owner, list, day, day.AddDate(0, 0, -1))
+		pick := svc.pickToday
+		if i > 0 {
+			pick = func(ctx context.Context, owner string, list []routine, day time.Time) (routine, bool, error) {
+				return svc.pickOn(ctx, owner, list, day, day.AddDate(0, 0, -1))
+			}
+		}
+		r, _, err := pick(ctx, owner, list, day)
 		if err != nil {
 			return out, err
 		}
@@ -206,7 +235,7 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 		if err != nil {
 			return out, err
 		}
-		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days}
+		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days, Minutes: r.Minutes}
 		for _, p := range plan {
 			it := planDTO{Exercise: p.Key, Name: p.Name, Kind: p.Kind, Sets: p.Sets, Target: doneDTO(p.Target), Goal: p.Goal,
 				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note}
@@ -265,6 +294,64 @@ func (s *service) weightOf(ctx context.Context, owner string, now time.Time) (*w
 		return nil, nil
 	}
 	return &weightDTO{fmtes.ISODay(t.LastDay), t.Last, t.Avg7, t.Week, t.Month}, nil
+}
+
+// exercises es el catálogo entero, para el móvil. De los de fuera (wger), sin los que se llaman
+// igual que otro: en una lista no se distinguen.
+func (o *operations) exercises(ctx context.Context, c *ops.Call, _ ops.Empty) (out exercisesOut, err error) {
+	svc := o.in(c)
+	list, err := svc.store.sessions(ctx, c.Owner(), time.Time{}, dayOf(c.Now).AddDate(0, 0, -1), 0)
+	if err != nil {
+		return out, err
+	}
+	custom, err := svc.store.customNames(ctx, c.Owner())
+	if err != nil {
+		return out, err
+	}
+	last := map[string]done{}
+	for _, x := range list { // de la más reciente a la más antigua
+		for _, e := range x.Exercises {
+			if _, ok := last[e.Key]; !ok && len(e.Sets) > 0 {
+				last[e.Key] = done{Day: x.Day, Entry: e}
+			}
+		}
+	}
+	add := func(d knownDTO) {
+		if was, ok := last[d.Exercise]; ok {
+			d.Kind = loggedKind(was.Entry)
+			d.Last = &lastDTO{fmtes.ISODay(was.Day), summarize(was.Entry)}
+			if st := working(was.Entry)[0]; measured(st) == d.Kind {
+				st.RIR = nil // cómo de dura será hoy no se sabe
+				d.Start = new(doneDTO(st))
+			}
+		}
+		out.Exercises = append(out.Exercises, d)
+	}
+	names := map[string]bool{}
+	for _, e := range allExercises() {
+		name := fold(e.Name)
+		if _, his := last[e.Key]; names[name] && !his {
+			continue
+		}
+		names[name] = true
+		d := knownDTO{Exercise: e.Key, Name: e.Name, Kind: e.Kind}
+		for _, a := range e.Aliases {
+			if fold(a) != name {
+				d.Aliases = append(d.Aliases, a)
+			}
+		}
+		if len(e.Muscles) > 0 {
+			d.About = muscleLabel(e.Muscles[0])
+		}
+		if gear := strings.Replace(e.Equipment, "maquina", "máquina", 1); gear != "otro" {
+			d.About = strings.TrimPrefix(d.About+" · "+gear, " · ")
+		}
+		add(d)
+	}
+	for _, key := range slices.Sorted(maps.Keys(custom)) {
+		add(knownDTO{Exercise: key, Name: custom[key], Kind: "reps", About: "Tuyo"})
+	}
+	return out, nil
 }
 
 func (o *operations) progress(ctx context.Context, c *ops.Call, _ ops.Empty) (out progressOut, err error) {
@@ -335,7 +422,7 @@ func (o *operations) saveSet(ctx context.Context, c *ops.Call, in saveSetIn) (ou
 	if err != nil {
 		return out, err
 	}
-	day, found, err := svc.store.editSet(ctx, c.Owner(), st.ID, &st, c.Now)
+	day, found, err := svc.store.editSet(ctx, c.Owner(), st.ID, "", &st, c.Now)
 	if err == nil && !found {
 		day = dayOf(at)
 		_, err = svc.logSet(ctx, c.Owner(), in.Exercise, st, at)
@@ -344,7 +431,7 @@ func (o *operations) saveSet(ctx context.Context, c *ops.Call, in saveSetIn) (ou
 }
 
 func (o *operations) deleteSet(ctx context.Context, c *ops.Call, in deleteSetIn) (ops.Empty, error) {
-	_, _, err := o.in(c).store.editSet(ctx, c.Owner(), in.SetID, nil, c.Now)
+	_, _, err := o.in(c).store.editSet(ctx, c.Owner(), in.SetID, "", nil, c.Now)
 	return ops.Empty{}, err
 }
 

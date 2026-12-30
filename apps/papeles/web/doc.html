@@ -1,102 +1,84 @@
 {{define "doc.html"}}{{template "head" .}}
 {{$d := .Doc}}
-<section class="hero compact">
-  <p class="eyebrow"><a href="{{.Base}}/">Documentos</a></p>
-  <h1 class="date">{{$d.Title}}</h1>
-  <div class="hero-meta"><span>{{$d.TypeLabel}}</span>{{with $d.Holder}}<span>{{.}}</span>{{end}}</div>
-</section>
+<header class="hero entero">
+  <p class="eyebrow"><a href="{{.Base}}/">Papeles</a></p>
+  <div class="hero-top"><h1>{{$d.Title}}</h1><a class="btn small" href="{{.Base}}/doc/{{$d.ID}}/editar">Editar</a></div>
+  {{if or $d.TypeLabel $d.Holder $d.Expires}}<div class="hero-meta">{{with $d.TypeLabel}}<span>{{.}}</span>{{end}}{{if and $d.Holder (not $d.Again)}}<span>{{$d.Holder}}</span>{{end}}
+    {{- /* En el móvil las fotos van antes que los datos: que se vea ya si vale. */ -}}
+    {{if $d.Expires}}<span class="ya {{$d.State}}">{{if eq $d.State "caducado"}}Caducó{{else}}Caduca{{end}} el {{$d.Expires}}</span>{{end}}</div>{{end}}
+</header>
 
-{{if .Confirm}}
-<form class="dangerzone confirm" method="post" action="{{.Base}}/doc/{{$d.ID}}/borrar">
-  <p><strong>¿Borrar este documento?</strong> Se borran también sus {{len .Files}} archivo{{if ne (len .Files) 1}}s{{end}} y su aviso en la Agenda. No se puede deshacer.</p>
-  <div class="actions tight">
-    <button class="btn danger">Sí, borrar el documento</button>
-    <a class="btn ghost" href="{{.Base}}/doc/{{$d.ID}}">Cancelar</a>
-  </div>
-</form>
-{{end}}
+<div class="reparto ficha-papel">
+  <section id="archivos" aria-label="Archivos">
+    {{with .ConfirmFile}}
+    <form class="dangerzone confirm" method="post" action="{{$.Base}}/archivo/{{.ID}}/borrar">
+      <p><strong>¿Quitar «{{.Name}}»?</strong> Se borra de tu servidor y no se puede deshacer.</p>
+      <div class="actions">
+        <a class="btn" href="{{$.Base}}/doc/{{$d.ID}}#archivos">No</a>
+        <button class="btn danger">Quitar</button>
+      </div>
+    </form>{{end}}
+    {{with .Photos}}
+    <ul class="caras">
+      {{range $i, $f := .}}
+      <li><a href="{{$.Base}}/archivo/{{.ID}}"><img src="{{$.Base}}/archivo/{{.ID}}/mini"{{if .Big}} srcset="{{$.Base}}/archivo/{{.ID}}/mini {{.MiniW}}w, {{$.Base}}/archivo/{{.ID}} {{.W}}w" sizes="(min-width: 48rem) 44rem, 92vw"{{end}}{{if .W}} width="{{.W}}" height="{{.H}}"{{end}} alt="{{.Name}}"{{if $i}} loading="lazy"{{end}}></a>
+        <span class="cara-pie"><span>{{.Name}} · {{.Size}}</span><a class="link" href="{{$.Base}}/doc/{{$d.ID}}?quitar={{.ID}}#archivos" aria-label="Quitar {{.Name}}">Quitar…</a></span></li>
+      {{end}}
+    </ul>{{end}}
+    {{with .PDFs}}
+    <ul class="rows">
+      {{range .}}
+      <li class="row">
+        <a class="row-link" href="{{$.Base}}/archivo/{{.ID}}"><span class="row-main"><span class="chip accent">{{.Kind}}</span> {{.Name}}</span><span class="row-meta">{{.Size}} · se descarga</span></a>
+        <div class="row-actions"><a class="btn small ghost" href="{{$.Base}}/doc/{{$d.ID}}?quitar={{.ID}}#archivos" aria-label="Quitar {{.Name}}">Quitar…</a></div>
+      </li>
+      {{end}}
+    </ul>{{end}}
+  </section>
 
-{{if $d.Expires}}
-<section class="status {{$d.State}}">
-  <span class="count"><span class="count-lead">{{$d.Lead}}</span><span class="count-n tnum">{{$d.Big}}</span><span class="count-u">{{$d.Unit}}</span></span>
-  <span class="status-main">
-    <span class="status-word">{{if eq $d.State "caducado"}}Caducado{{else if eq $d.State "caduca_pronto"}}Caduca pronto{{else}}Vigente{{end}}</span>
-    <span class="status-date">{{if eq $d.State "caducado"}}Caducó{{else}}Caduca{{end}} el {{$d.ExpiresTx}}</span>
-  </span>
-</section>
-{{else}}
-<section class="status sin_caducidad"><span class="status-main"><span class="status-word">Sin caducidad</span></span></section>
-{{end}}
-
-<section class="card">
-  <dl class="facts">
-    {{with $d.Number}}<div><dt>Número</dt><dd class="number">{{.}}</dd></div>{{end}}
-    {{with $d.Holder}}<div><dt>Titular</dt><dd>{{.}}</dd></div>{{end}}
-    {{with $d.Issuer}}<div><dt>Emisor</dt><dd>{{.}}</dd></div>{{end}}
-    {{with $d.Issued}}<div><dt>Emisión</dt><dd>{{.}}</dd></div>{{end}}
-    {{with $d.Expires}}<div><dt>Caducidad</dt><dd>{{.}}</dd></div>{{end}}
-    {{with $d.Every}}<div><dt>Renovación</dt><dd>{{.}}</dd></div>{{end}}
-    <div><dt>Avisos</dt><dd>{{$d.Alerts}}</dd></div>
-    {{with $d.Amount}}<div><dt>Importe</dt><dd class="tnum">{{.}}</dd></div>{{end}}
-  </dl>
-  {{with $d.Notes}}<div class="notes"><h2 class="label">Notas</h2>{{range lines .}}<p>{{.}}</p>{{end}}</div>{{end}}
-  <p class="actions"><a class="btn" href="{{.Base}}/doc/{{$d.ID}}/editar">Editar</a></p>
-</section>
-
-{{if $d.CanRenew}}
-<form class="panel renew" method="post" action="{{.Base}}/doc/{{$d.ID}}/renovar">
-  <div class="panel-head">
-    <h2>Renovar</h2>
-    <p>{{if $d.Next}}Se renueva {{$d.Every}}: si lo dejas vacío, la caducidad pasa al {{$d.Next}}.{{else}}Pon la fecha de caducidad del documento nuevo.{{end}}</p>
-  </div>
-  <label class="field">Nueva caducidad <input type="date" name="fecha"{{if not $d.Next}} required{{end}}></label>
-  <p class="actions"><button class="btn primary">Renovar</button></p>
-</form>
-{{end}}
-
-<section class="files" id="archivos" aria-labelledby="h-archivos">
-  <h2 class="section-title" id="h-archivos">Archivos{{with .Files}} <span class="muted">({{len .}})</span>{{end}}</h2>
-  {{with .ConfirmFile}}
-  <form class="dangerzone confirm" method="post" action="{{$.Base}}/archivo/{{.ID}}/borrar">
-    <p><strong>¿Quitar «{{.Name}}»?</strong> Se borra de tu servidor y no se puede deshacer.</p>
-    <div class="actions tight">
-      <button class="btn danger">Sí, quitar el archivo</button>
-      <a class="btn ghost" href="{{$.Base}}/doc/{{$d.ID}}#archivos">Cancelar</a>
-    </div>
-  </form>
-  {{end}}
-  {{if .Files}}
-  <ul class="file-grid">
-    {{range .Files}}
-    <li class="file">
-      <a class="file-open" href="{{$.Base}}/archivo/{{.ID}}">
-        {{if .Mini}}<img src="{{$.Base}}/archivo/{{.ID}}/mini" alt="{{.Name}}" loading="lazy">{{else}}<span class="file-icon" aria-hidden="true">{{.Kind}}</span>{{end}}
-        <span class="file-name">{{.Name}}</span>
-      </a>
-      <span class="file-meta">{{.Kind}} · {{.Size}}{{if not .Mini}} · se descarga{{end}}</span>
-      <a class="file-del" href="{{$.Base}}/doc/{{$d.ID}}?quitar={{.ID}}#archivos">Quitar…</a>
-    </li>
+  <div class="lado">
+    {{with $d.Number}}<p class="numero"><span class="stat-label">Número</span> <strong>{{.}}</strong></p>{{end}}
+    {{if or (eq $d.State "caducado") (eq $d.State "caduca_pronto")}}
+    <p class="con-hoja estado">{{template "hoja" $d}}<span class="papel-que"><span class="titulo">{{if eq $d.State "caducado"}}Caducado{{else}}Caduca pronto{{end}}</span><span class="papel-meta">{{template "cuando" $d}}</span></span></p>
+    {{else}}
+    <p class="papel-que estado"><span class="titulo">{{if $d.Expires}}Vigente{{else}}No caduca{{end}}</span>{{if $d.Expires}}<span class="papel-meta">{{template "cuando" $d}}</span>{{end}}</p>
     {{end}}
-  </ul>
-  {{else}}
-  <p class="quiet">Sin archivos. Puedes guardar el escaneo, una foto de cada cara o el PDF.</p>
-  {{end}}
-  {{if lt (len .Files) 10}}
-  <form class="upload" method="post" action="{{.Base}}/doc/{{$d.ID}}/archivo" enctype="multipart/form-data">
-    <label class="field">Añadir archivos <input type="file" name="archivo" accept="image/*,application/pdf" multiple></label>
-    <label class="field">O hacer una foto <input type="file" name="archivo" accept="image/*" capture="environment"></label>
-    <p class="help">PDF, JPEG, PNG o WebP, hasta 15 MB cada uno y 20 MB entre todos (las fotos, hasta 24 megapíxeles). Las fotos se guardan sin los datos ocultos (lugar, móvil, hora).</p>
-    <p class="actions"><button class="btn primary">Subir</button></p>
-  </form>
-  {{else}}
-  <p class="quiet">Ya tiene 10 archivos, el máximo: quita alguno para añadir otro.</p>
-  {{end}}
-</section>
+    <dl class="datos">
+      {{with $d.Issuer}}<div><dt>Emisor</dt><dd>{{.}}</dd></div>{{end}}
+      {{with $d.Issued}}<div><dt>Emisión</dt><dd>{{.}}</dd></div>{{end}}
+      {{with $d.Every}}<div><dt>Se renueva</dt><dd>{{.}}</dd></div>{{end}}
+      {{if $d.Expires}}<div><dt>Te avisa</dt><dd>{{$d.Alerts}}</dd></div>{{end}}
+      {{with $d.Amount}}<div><dt>Importe</dt><dd class="tnum">{{.}}</dd></div>{{end}}
+    </dl>
+    {{with $d.Notes}}<div class="notas">{{range lines .}}<p>{{.}}</p>{{end}}</div>{{end}}
+    {{if $d.CanRenew}}
+    <details class="panel fold"{{if or (eq .Field "fecha") (eq $d.State "caducado") (eq $d.State "caduca_pronto")}} open{{end}}>
+      <summary>Renovar</summary>
+      <form method="post" action="{{.Base}}/doc/{{$d.ID}}/renovar">
+        <label class="field">Nueva caducidad{{with $d.Next}} <span class="help">vacía, el {{.}}</span>{{end}} <input type="date" name="fecha"{{if not $d.Next}} required{{end}} {{.Invalid "fecha"}}>{{.FieldError "fecha"}}</label>
+        <div class="actions"><button class="btn primary">Renovar</button></div>
+      </form>
+    </details>{{end}}
+  </div>
 
-{{if not .Confirm}}
-<div class="dangerzone">
-  <p>¿Ya no lo necesitas? Al borrarlo desaparece de tu servidor con sus archivos.</p>
-  <a class="btn danger small" href="{{.Base}}/doc/{{$d.ID}}?borrar=1">Borrar el documento…</a>
+  <div class="mas-archivos">
+    {{if lt (len .Files) 10}}
+    <form method="post" action="{{.Base}}/doc/{{$d.ID}}/archivo" enctype="multipart/form-data">
+      {{if .Files}}<h2 class="titulo">Añadir más</h2>{{else}}<h2 class="titulo">Ponle una foto o el PDF</h2>{{end}}
+      {{template "elegir" .}}
+      <div class="actions"><button class="btn linea">Subir</button></div>
+    </form>
+    {{else}}<p class="quiet">Ya tiene 10 archivos, el máximo: quita alguno para añadir otro.</p>{{end}}
+    {{$borra := "Se quita también su aviso de la Agenda. No se puede deshacer."}}{{with .Files}}{{$borra = printf "Se borran también sus archivos (%d) y su aviso en la Agenda. No se puede deshacer." (len .)}}{{end}}
+    {{template "confirm" (confirm . (printf "/doc/%d" $d.ID) "¿Ya no lo necesitas?" "¿Borrar este papel?" $borra "Borrar")}}
+  </div>
 </div>
-{{end}}
 {{template "foot" .}}{{end}}
+
+{{- /* Hacer una foto o elegir archivos. El propio campo dice, sin JavaScript, qué se ha elegido. */ -}}
+{{define "elegir"}}<div class="elegir">
+  <label>Hacer foto <input type="file" name="archivo" accept="image/*" capture="environment"></label>
+  <label>Elegir archivos <input type="file" name="archivo" accept="image/*,application/pdf" multiple {{.Invalid "archivo"}}></label>
+</div>
+{{.FieldError "archivo"}}
+<p class="help">PDF, JPEG, PNG o WebP. Hasta 15 MB cada uno y 20 MB entre todos. A las fotos se les quita el lugar y la hora.</p>{{end}}

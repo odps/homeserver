@@ -1,30 +1,91 @@
 /* Lo propio de Gastos: lo demás está en platform/ui/base.css. */
 
+/* El mes, arriba: qué queda, para cuántos días y la barra con «hoy» */
+.months h1 { font: 600 1.15rem/1.25 var(--serif); letter-spacing: 0; }
+.months + .manda { margin-top: .5rem; }
+.hasta { margin: .25rem 0 0; color: var(--ink-2); font: 500 1.15rem/1.3 var(--serif); }
+.hero-meta b { font-weight: 650; color: var(--ink); white-space: nowrap; }
+.mes { display: block; width: 100%; height: calc(1rem + 1.15rem); margin-top: .8rem; overflow: visible; }
+.mes .track { fill: var(--rule); }
+.mes .fill { fill: var(--accent); }
+.mes:not(:has(.hoy)) { height: 1rem; }
+.mes.over .fill { fill: var(--down); }
+.mes .hoy { fill: var(--ink); }
+.mes text { fill: var(--ink-2); font: 600 .75rem/1 var(--sans); }
+
+/* Apuntar: un botón a todo el ancho que se abre; en escritorio, el formulario está siempre. */
+.apuntar { margin: .4rem 0 0; }
+.apuntar > summary { width: 100%; list-style: none; }
+.apuntar > summary::-webkit-details-marker { display: none; }
+.apuntar[open] > summary.btn { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--accent); justify-content: space-between; font: 600 1.15rem/1.25 var(--serif); }
+.apuntar[open] > summary::after { content: ""; width: .5rem; height: .5rem; margin-right: .3rem; border: solid; border-width: 2px 0 0 2px; transform: rotate(45deg); }
+.apuntar .panel { margin: .4rem 0 0; }
+.apuntar .panel > .titulo, .siempre form > .titulo { display: none; }
+.apuntar .titulo + [type=hidden] + .field { margin-top: 0; }
+.importe input { min-height: 3.5rem; font: 600 1.75rem/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+.pie { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1.2rem; margin-top: 1.1rem; }
+.pie > .btn { flex: 1 1 9rem; }
+.pie > .mas[open] { flex: 1 1 100%; }
+.mas > summary { gap: .9rem; }
+.mas .choice { margin: 0; }
+.panel > .mas { margin-top: .6rem; }
+@supports selector(::details-content) {
+  @media (min-width: 64rem) {
+    .apuntar, .panel.siempre { margin-top: 0; }
+    .apuntar > summary, .siempre > summary { display: none; }
+    :is(.apuntar, .siempre)::details-content { content-visibility: visible; }
+    .apuntar .panel { margin-top: 0; }
+    .apuntar .panel > .titulo, .siempre form > .titulo { display: block; margin-bottom: 1rem; }
+    .panel.siempre { padding-block: 2rem; }
+  }
+}
+.lado.largo { position: static; }
+
 /* Movimientos, como un libro de cuentas: el día a un lado y sus apuntes al otro */
-.day { margin-top: 1.6rem; }
+.day { margin-top: 1.2rem; }
 .day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-.day-head h2 { margin: 0; font: 600 1.15rem/1.25 var(--serif); }
 .day-head h2::first-letter { text-transform: uppercase; }
 .day-head p { margin: 0; color: var(--muted); font-size: var(--t-small); font-weight: 600; }
+.day .rows { margin-top: .3rem; }
+.filtro { margin-top: .4rem; }
+.filtro .add-row { margin-top: 0; }
 @media (min-width: 48rem) {
   .day { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1.4rem; margin-top: 0; }
-  .add-row + .day, .note + .day { margin-top: 1.6rem; }
-  .day-head { display: block; padding-top: .8rem; border-top: 1px solid var(--rule); }
+  .reparto > .lado + div > .day:first-child { margin-top: 1.6rem; }
+  .day-head { display: block; padding-top: .7rem; border-top: 1px solid var(--rule); }
   .day .rows { margin: 0; }
+  .day .row-link { grid-template-columns: minmax(0, 1fr) minmax(0, 11rem) 7rem; min-height: var(--tap); padding-block: .5rem; }
+  .day .row-meta { grid-column: 2; grid-row: 1; }
+  .day .row-side { grid-column: 3; }
+}
+@media (min-width: 48rem) and (max-width: 63.99rem) { /* apuntar y el filtro, en una fila */
+  .lado:has(> .filtro):not(:has(details[open])) { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; align-items: center; gap: 1.5rem; }
+}
+@media (min-width: 64rem) {
+  .hero { max-width: min(var(--w), 100% - 25rem); } /* lo que mide la lista */
+  .reparto > .lado + div > .day:first-child { margin-top: 0; }
+}
+
+/* Un móvil tumbado: el mes, al lado de la cifra */
+@media (max-height: 30rem) and (orientation: landscape) {
+  .hero:has(.manda) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.5rem; }
+  .hero:has(.manda) > * { grid-column: 1 / -1; }
+  .hero > .months { grid-area: 1 / 2; flex-wrap: nowrap; }
+  .hero > .months + .manda { grid-area: 1 / 1; margin: 0; }
+  .mes { margin-top: .4rem; }
+  .apuntar > summary { min-height: var(--tap); }
 }
 
 /* Presupuesto */
-.budget-now .hero-meta { margin: .8rem 0 .3rem; }
-.figure { margin: 0 0 .8rem; font: 600 clamp(2.2rem, 9vw, 3.4rem)/1.05 var(--serif); letter-spacing: -.03em; overflow-wrap: anywhere; }
-.figure span { font: 500 1rem/1.4 var(--sans); letter-spacing: 0; color: var(--muted); }
-.budget-now .meter { height: .7rem; }
 .row-link .meter { grid-column: 1 / -1; margin: .35rem 0 .2rem; }
 .meter.plain .fill { fill: var(--muted); opacity: .55; }
 .meter .limit { fill: var(--ink); }
 
 /* Categorías */
-.euros { display: flex; align-items: center; gap: .5rem; padding-right: 1rem; color: var(--muted); }
-.euros input { width: 7rem; text-align: right; }
+.euros { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; padding: .3rem 1rem .3rem 0; color: var(--muted); }
+.euros input { flex: 1; width: 7rem; text-align: right; }
+.euros .mal { flex: 1 1 100%; contain: inline-size; } /* que no ensanche la fila: partiría el nombre */
 .rule { border-bottom: 1px solid var(--rule-soft); }
 .rule > summary { min-height: 3.2rem; color: inherit; }
 .rule > .chips { margin: 0 0 1rem; }
+@media (max-width: 22em) { .euros { padding-left: 1rem; } }

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -195,9 +196,10 @@ type serviceStatus struct {
 	Uptime  string
 	Apps    []string // las que corren dentro, si es de una unidad
 	Off     bool     // la ha apagado una persona
+	Memory  string   // lo que ocupan sus procesos (memoria.go); vacío, no se sabe
 }
 
-var svLine = regexp.MustCompile(`^(\w+): ([^:]+): (?:\(pid \d+\) )?(\d+)s`)
+var svLine = regexp.MustCompile(`^(\w+): ([^:]+): (?:\(pid (\d+)\) )?(\d+)s`)
 
 // services lee el estado de todos los servicios runit con un solo «sv status». Los de
 // las apps que van en una unidad no salen: están parados porque corren en ella.
@@ -215,14 +217,15 @@ func (g *gateway) services(ctx context.Context) []serviceStatus {
 	// Sale con error si hay alguno parado.
 	out, _ := g.runSV(ctx, append([]string{"status"}, dirs...)...)
 	var list []serviceStatus
-	donde := g.reparto()
+	donde, procs := g.reparto(), procesos(g.procDir())
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		m := svLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
 		name := filepath.Base(m[2])
-		secs, _ := strconv.Atoi(m[3])
+		pid, _ := strconv.Atoi(m[3])
+		secs, _ := strconv.Atoi(m[4])
 		s := serviceStatus{Name: name, Service: name, Up: m[1] == "run", State: m[1], Uptime: humanDuration(time.Duration(secs) * time.Second),
 			Off: g.apagada(name)}
 		if !s.Up && slices.Contains(g.retiradas, name) {
@@ -234,10 +237,15 @@ func (g *gateway) services(ctx context.Context) []serviceStatus {
 			}
 			s.Name, s.Apps = unidad, apps
 		}
+		if kb := memoriaDe(g.procDir(), procs, pid); kb > 0 {
+			s.Memory = fmt.Sprintf("%d MB", (kb+512)/1024)
+		}
 		list = append(list, s)
 	}
 	return list
 }
+
+func (g *gateway) procDir() string { return cmp.Or(g.proc, "/proc") }
 
 type phoneStatus struct {
 	HasBattery    bool // termux-api respondió

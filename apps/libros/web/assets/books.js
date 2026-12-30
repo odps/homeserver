@@ -56,7 +56,7 @@ export function bookCover(b, { downloaded = false } = {}) {
   if (b.format && b.format !== 'epub') c.append(h('span', { class: 'tag' }, b.format))
   const corner = h('div', { class: 'corner' })
   if (b.favorite) corner.append(h('span', { class: 'heart', title: 'Favorito' }, icon('heart')))
-  if (b.visibility === 'privado') corner.append(h('span', { title: 'Privado: solo lo ves tú' }, icon('lock')))
+  if (b.visibility === 'compartido') corner.append(h('span', { title: 'Compartido: lo ven todos' }, icon('people')))
   if (downloaded) corner.append(h('span', { title: 'Guardado en este dispositivo' }, icon('download')))
   if (corner.children.length) c.append(corner)
   if (b.last && b.status !== 'leido') c.append(h('div', { class: 'progress', title: pct(b.last.fraction) }, h('i', { style: `width:${b.last.fraction * 100}%` })))
@@ -114,7 +114,7 @@ async function showList(view) {
     state.books = await api('api/books?sort=recent')
     rememberLibrary(state.books)
   } catch (e) {
-    if (!(e instanceof Offline)) return toast(e.message)
+    if (!(e instanceof Offline)) return toast(e)
     offline = true
   }
   paint(await downloadedIds())
@@ -141,12 +141,12 @@ function renderList(view, downloaded, offline) {
         history.replaceState(null, '', id === 'todos' ? '#/libros' : `#/libros/${id}`)
         rerender()
       } }, label, h('span', { class: 'n' }, counts[id])))),
-    h('div', { class: 'toolbar' },
+    h('div', { class: 'toolbar juntos' },
       h('div', { class: 'search' }, icon('search'), search),
       h('span', { class: 'grow' }),
       h('button', { class: 'chip', 'aria-pressed': String(state.showFilters), 'aria-expanded': String(state.showFilters),
-        onclick: () => { state.showFilters = !state.showFilters; rerender() } }, icon('filter'), 'Filtros', nf ? h('span', { class: 'dot' }, nf) : null),
-      pick('sparkle', 'Ordenar', state.sort, SORTS, v => { state.sort = v; localStorage.setItem('libros.sort', v); rerender() })),
+        onclick: () => { state.showFilters = !state.showFilters; rerender() } }, icon('filter'), h('span', { class: 'label' }, 'Filtros'), nf ? h('span', { class: 'dot' }, nf) : null),
+      pick('sort', 'Ordenar', state.sort, SORTS, v => { state.sort = v; localStorage.setItem('libros.sort', v); rerender() })),
     state.showFilters ? filtersPanel(all, rerender) : null,
     list.length
       ? h('div', { class: 'grid' }, ...list.map(b => bookTile(b, downloaded.has(b.id))))
@@ -227,10 +227,9 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
       if (msg) toast(msg)
       Object.assign(book, b)
       view.replaceChildren(renderDetail(view, book, devices, { local, downloaded, offline }))
-    } catch (e) { toast(e.message) }
+    } catch (e) { toast(e) }
   }
   const cover = bookCover(book, { downloaded })
-  const facts = [book.format.toUpperCase(), formatSize(book.size), book.language, book.published, book.publisher, book.isbn && `ISBN ${book.isbn}`].filter(Boolean)
   const fav = h('button', { class: 'icon-btn fav', 'aria-pressed': String(book.favorite), 'aria-label': book.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos',
     title: book.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos', disabled: offline,
     onclick: () => update('/favorito', { favorite: !book.favorite }, book.favorite ? 'Quitado de favoritos' : 'Añadido a favoritos') }, icon('heart'))
@@ -238,14 +237,14 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
   const hero = h('div', { class: 'detail-hero' },
     cover,
     h('div', {},
-      h('div', { class: 'eyebrow' }, book.series ? `${book.series}${book.series_index != null ? ' · nº ' + book.series_index : ''}` : 'Libro'),
+      book.series ? h('div', { class: 'eyebrow' }, `${book.series}${book.series_index != null ? ' · nº ' + book.series_index : ''}`) : null,
       h('h1', {}, book.title),
       h('p', { class: 'by' }, book.authors.join(', ') || 'Autor desconocido'),
       last && book.status !== 'leido' ? h('div', { class: 'progress-line' },
         h('div', { class: 'row' }, h('span', {}, `${pct(last.fraction)} leído`), h('span', { class: 'meta' }, `${ago(last.updated_at)} · ${last.device_id === device().id ? 'este dispositivo' : last.device_name}`)),
         h('div', { class: 'bar' }, h('i', { style: `width:${last.fraction * 100}%` }))) : null,
       h('div', { class: 'detail-actions' },
-        h('a', { class: 'btn primary big', href: `#/leer/${id}` }, icon('play'), last ? 'Continuar' : book.status === 'leido' ? 'Releer' : 'Empezar a leer'),
+        h('a', { class: 'btn acento', href: `#/leer/${id}` }, icon('play'), last ? 'Continuar' : book.status === 'leido' ? 'Releer' : 'Empezar a leer'),
         fav,
         h('div', { class: 'seg', role: 'group', 'aria-label': 'Estado' }, ...STATUS.map(([v, l]) =>
           h('button', { 'aria-pressed': String(book.status === v), disabled: offline, onclick: () => book.status !== v && update('/status', { status: v }, `Marcado como «${l.toLowerCase()}»`) }, l))),
@@ -255,7 +254,7 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
             ? ['trash', 'Quitar de este dispositivo', async () => { await removeDownload(id); toast('Quitado de este dispositivo'); reshow() }]
             : ['download', 'Guardar para leer sin conexión', async () => {
               toast('Descargando…')
-              try { await loadFile(book, { keep: true }); toast('Guardado para leer sin conexión'); reshow() } catch (e) { toast(e.message) }
+              try { await loadFile(book, { keep: true }); toast('Guardado para leer sin conexión'); reshow() } catch (e) { toast(e) }
             }],
           ['external', 'Descargar el fichero', `api/books/${id}/file`, 'download'],
           book.owner === me.user && !offline ? ['eye', book.visibility === 'privado' ? 'Compartir con todos' : 'Hacer privado', async () => {
@@ -265,7 +264,7 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
               Object.assign(book, b)
               toast(visibility === 'privado' ? 'Ahora es privado' : 'Ahora lo ven todos')
               reshow()
-            } catch (e) { toast(e.message) }
+            } catch (e) { toast(e) }
           }] : null,
           book.can_edit && !offline ? '-' : null,
           book.can_edit && !offline ? ['trash', 'Borrar de la biblioteca', async () => {
@@ -275,10 +274,9 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
               await removeDownload(id)
               toast('Libro borrado')
               location.hash = '#/libros'
-            } catch (e) { toast(e.message) }
+            } catch (e) { toast(e) }
           }, 'danger'] : null,
-        ])),
-      h('div', { class: 'facts' }, ...facts.map(f => h('span', {}, f)))))
+        ]))))
   const img = cover.querySelector('img')
   if (img) ambient(img, hero)
 
@@ -286,7 +284,7 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
   const desc = book.description ? (() => {
     const p = h('div', { class: 'prose clamp' }, book.description)
     const more = h('button', { class: 'linkish', onclick: () => { p.classList.toggle('clamp'); more.textContent = p.classList.contains('clamp') ? 'Leer más' : 'Leer menos' } }, 'Leer más')
-    return h('div', {}, h('h3', {}, 'Sinopsis'), p, book.description.length > 400 ? more : null)
+    return h('div', {}, h('h2', {}, 'Sinopsis'), p, book.description.length > 400 ? more : null)
   })() : h('p', { class: 'meta' }, book.can_edit ? `Sin sinopsis. Puedes añadirla${lookup ? '' : ' o buscarla en internet'} desde «Editar datos y portada».` : 'Sin sinopsis.')
 
   const info = [
@@ -305,8 +303,8 @@ function renderDetail(view, book, devices, { local, downloaded, offline }) {
     h('div', { class: 'detail-body' },
       h('div', {}, lookup, desc),
       h('aside', {},
-        h('div', { class: 'card' }, h('h3', {}, 'Detalles'), h('dl', { class: 'kv' }, ...info.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
-        devices.length ? h('div', { class: 'card' }, h('h3', {}, 'Progreso por dispositivo'),
+        h('div', { class: 'card' }, h('h2', {}, 'Detalles'), h('dl', { class: 'kv' }, ...info.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
+        devices.length ? h('div', { class: 'card' }, h('h2', {}, 'Progreso por dispositivo'),
           h('ul', { class: 'devices' }, ...devices.map(d => h('li', {},
             h('span', {}, d.device_id === device().id ? `${d.device_name} (este)` : d.device_name),
             h('span', {}, pct(d.fraction)),
@@ -335,7 +333,7 @@ function lookupCard(book) {
       // Sin un resultado claro (o que no aporta nada), se enseñan los que haya.
       if (here && (!found || same) && !$('#dialog').open) openEdit(b, { search: true })
     } catch (err) {
-      toast(err.message)
+      toast(err)
       btn.disabled = false
       btn.lastChild.textContent = 'Buscar datos en internet'
     }
@@ -402,7 +400,7 @@ function openEdit(book, { search = false } = {}) {
         h('button', { type: 'button', class: 'btn small', onclick: () => { found.hidden = true } }, 'Cerrar'))
     } catch (err) {
       found.hidden = true
-      toast(err.message)
+      toast(err)
     }
     btn.disabled = false
   }
@@ -452,7 +450,7 @@ function openEdit(book, { search = false } = {}) {
       dlg.close()
       reshow()
     } catch (err) {
-      toast(err.message)
+      toast(err)
       if (btn) btn.disabled = false
     }
   } },

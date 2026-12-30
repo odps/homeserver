@@ -67,7 +67,7 @@ func bodyRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) {
 		{ID: 7, Day: day(-20), Start: at.AddDate(0, 0, -20), Type: "remo", Seconds: 600, Meters: 2400},
 	}
 	cp := w.cardioPageOf(cardio, cardio, now, cardioForm{Type: "correr", Date: "2026-11-03"})
-	if cp.Week.Count != 1 || cp.Week.Time != "28:30" || cp.Week.Km != "5.2" || len(cp.Chart.Bars) != 8 || !cp.Chart.Bars[7].Now || cp.Chart.Bars[7].Alt || !cp.Chart.Bars[6].Alt {
+	if cp.Week.Count != 1 || cp.Week.Time != "28:30" || cp.Week.Km != "5,2" || len(cp.Chart.Bars) != 8 || !cp.Chart.Bars[7].Now || cp.Chart.Bars[7].Alt || !cp.Chart.Bars[6].Alt {
 		t.Fatalf("cardio: %+v", cp)
 	}
 	cpBad := w.cardioPageOf(nil, nil, now, cardioForm{Type: "remo", Date: "2026-11-03", Dur: "abc", Km: "5,2", RPE: "7"})
@@ -104,9 +104,9 @@ func bodyRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) {
 		"foto":              {`src="/entreno/foto/` + id("a") + `"`, `width="1200" height="1600"`, "Borrar la foto…", "Nota de prueba"},
 		"foto-borrar":       {"Sí, borrar la foto", `action="/entreno/fotos/` + id("a") + `/borrar"`},
 		"cardio": {"<title>Cardio · Entreno</title>", "5:29 min/km", "Minutos por semana", `class="bar now"`, `value="correr" selected`, "/entreno/cardio?borrar=9",
-			"Bici estática — 45 min", "esfuerzo 7/10", "28:30", "5.2 km", `class="tick alt"`},
+			"Bici estática — 45 min", "esfuerzo 7/10", "28:30", "5,2 km", `class="tick alt"`},
 		"cardio-vacio":  {"¿Borrar este cardio?", `action="/entreno/cardio/9/borrar"`, `value="abc"`, `value="5,2"`, `value="remo" selected`, `value="7" selected`, "Aún no hay cardio"},
-		"inicio-cardio": {"Correr — 5.2 km en 28:30", `href="/entreno/cardio"`, "Último peso", "Media 7 días", "Esta semana", "Tu cuerpo", "+</span> Cardio"},
+		"inicio-cardio": {"Correr — 5,2 km en 28:30", `href="/entreno/cardio"`, `class="cifras"`, `href="/entreno/cuerpo"`, " kg</strong>"},
 	}
 	return cases, wants
 }
@@ -189,7 +189,7 @@ func TestWebBody(t *testing.T) {
 	}
 	// La media de 7 días incluye el pesaje de hoy.
 	code, body = e.get("/cuerpo?ok=peso", "ana")
-	if code != 200 || !strings.Contains(body, "Peso apuntado.") || !strings.Contains(body, "78.4 kg") || !strings.Contains(body, "78.7 kg") || !strings.Contains(body, "<polyline") {
+	if code != 200 || !strings.Contains(body, "Peso apuntado.") || !strings.Contains(body, "78,4 kg") || !strings.Contains(body, "78,7 kg") || !strings.Contains(body, "<polyline") {
 		t.Fatalf("cuerpo con peso: %d\n%s", code, body)
 	}
 	for _, c := range []struct {
@@ -208,7 +208,7 @@ func TestWebBody(t *testing.T) {
 	}
 
 	// El formulario del día sustituye lo de ese día.
-	if code, body = e.get("/cuerpo/dia?fecha=2026-11-03", "ana"); code != 200 || !strings.Contains(body, `name="peso" value="78.4"`) || !strings.Contains(body, `name="m_cintura"`) {
+	if code, body = e.get("/cuerpo/dia?fecha=2026-11-03", "ana"); code != 200 || !strings.Contains(body, `name="peso" value="78,4"`) || !strings.Contains(body, `name="m_cintura"`) {
 		t.Fatalf("día: %d\n%s", code, body)
 	}
 	day := time.Date(2026, 11, 3, 12, 0, 0, 0, madrid)
@@ -408,7 +408,7 @@ func TestWebCardio(t *testing.T) {
 		t.Fatalf("apuntar: %d %q", code, loc)
 	}
 	code, body = e.get("/cardio?ok=cardio", "ana")
-	if code != 200 || !strings.Contains(body, "Cardio apuntado.") || !strings.Contains(body, "5:29 min/km") || !strings.Contains(body, "Correr — 5.2 km en 28:30") ||
+	if code != 200 || !strings.Contains(body, "Cardio apuntado.") || !strings.Contains(body, "5:29 min/km") || !strings.Contains(body, "Correr — 5,2 km en 28:30") ||
 		!strings.Contains(body, `class="bar now"`) || !strings.Contains(body, "19:30") {
 		t.Fatalf("cardio: %d\n%s", code, body)
 	}
@@ -467,8 +467,8 @@ func TestWebCardio(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body = e.get("/", "ana")
-	run, bench, bike := strings.Index(body, "Correr — 5.2 km"), strings.Index(body, "3×8 · 50 kg"), strings.Index(body, "Bici — 45 min")
-	if code != 200 || run < 0 || bench < 0 || bike < 0 || run > bench || !strings.Contains(body, "Último peso") || !strings.Contains(body, "78.4 kg") ||
+	run, bench, bike := strings.Index(body, "Correr — 5,2 km"), strings.Index(body, "Press de banca"), strings.Index(body, "Bici — 45 min")
+	if code != 200 || run < 0 || bench < 0 || bike < 0 || run > bench || !strings.Contains(body, "78,4 kg") ||
 		!strings.Contains(body, `href="/cardio"`) || !strings.Contains(body, `href="/cuerpo"`) {
 		t.Fatalf("inicio: %d (%d %d %d)\n%s", code, run, bench, bike, body)
 	}
@@ -477,7 +477,7 @@ func TestWebCardio(t *testing.T) {
 		t.Errorf("orden del inicio: bici %d, sesión %d", bike, bench)
 	}
 	noScript(t, "/", body)
-	if _, body = e.get("/", "bob"); strings.Contains(body, "Correr") || strings.Contains(body, "Último peso") {
+	if _, body = e.get("/", "bob"); strings.Contains(body, "Correr") || strings.Contains(body, `class="cifras"`) {
 		t.Fatal("bob ve el cardio o el peso de ana")
 	}
 

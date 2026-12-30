@@ -34,7 +34,7 @@ func TestProgress(t *testing.T) {
 
 	// Arriba del rango con RIR objetivo: sube carga.
 	tg, adv, st := progress(it, bench, pastOf(rep(4, 8, 20, ir(2))))
-	if st || tg.Kg != 22.5 || tg.Reps != 6 || !strings.Contains(adv, "sube a 22.5 kg") {
+	if st || tg.Kg != 22.5 || tg.Reps != 6 || !strings.Contains(adv, "sube a 22,5 kg") {
 		t.Fatalf("subir: %+v %q %v", tg, adv, st)
 	}
 	// En el rango: misma carga, una más.

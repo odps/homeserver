@@ -1,35 +1,35 @@
 {{define "digest.html"}}{{template "head" .}}
 {{$d := .Digest}}
 {{with .Failed}}{{if .ID}}<p class="toast error" role="alert">No se ha guardado «<a href="#{{.ID}}">{{.Title}}</a>»: {{.Err}}</p>{{end}}{{end}}
-<section class="hero">
-  <p class="eyebrow">{{if .Today}}Buenos días{{with .Name}}, {{.}}{{end}}{{else}}Archivo{{end}}</p>
-  <h1 class="date">{{if $d.Day}}{{longDay $d.Day}}{{else}}Hoy{{end}}</h1>
-  {{if not $d.Created.IsZero}}
-  <div class="hero-meta">
-    <span>Preparado {{ago $d.Created}}</span>
-    <span>{{len $d.Sections}} secciones</span>
+<header class="mancheta entero">
+  {{if not .Today}}<p class="eyebrow"><a href="{{.Base}}/dias">Archivo</a></p>{{end}}
+  <p class="cabecera" aria-hidden="true">Noticias</p>
+  <h1 class="fecha">{{if $d.Day}}{{longDay $d.Day}}{{else}}Hoy{{end}}</h1>
+  {{if $d.Sections}}
+  <div class="mancheta-pie">
+    {{if .Today}}<span class="hace">{{ago $d.Created}}</span>{{end}}
     <span id="leidas" data-total="{{.Total}}"{{if not .Read}} hidden{{end}}>{{with .Read}}{{len .}} de {{$.Total}} leídas{{end}}</span>
     {{if .Save}}<a href="/leer/">Leer después</a>{{end}}
-    {{if .Today}}<form class="inline" method="post" action="{{.Base}}/rehacer"><button class="pill">Actualizar</button></form>{{end}}
+    {{if .Today}}<form method="post" action="{{.Base}}/rehacer"><button class="icono" title="Actualizar" aria-label="Actualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v5h-5M18.6 10A7.5 7.5 0 1 0 19.4 13.5"/></svg></button></form>{{end}}
   </div>
   {{end}}
-</section>
+</header>
 
-{{if gt (len $d.Sections) 1}}
-<nav class="toc" aria-label="Ir a una sección">
-  <div class="toc-in">{{range $i, $s := $d.Sections}}<a href="#s{{$i}}">{{$s.Title}}</a>{{end}}</div>
-</nav>
+{{$secs := .Secs}}
+{{if gt (len $secs) 1}}
+<nav class="toc entero" aria-label="Ir a una sección">{{range $secs}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}</nav>
 {{end}}
 
 {{if $d.Blocks}}
-<section class="brief" aria-labelledby="brief-h">
-  <h2 id="brief-h" class="label">En resumen</h2>
-  {{range $d.Blocks}}
-  <div class="brief-block">
-    {{with .Title}}<h3>{{.}}</h3>{{end}}
-    <ul>{{range .Lines}}<li>{{.}}</li>{{end}}</ul>
+<section class="brief entero" aria-labelledby="brief-h">
+  <div class="brief-top">
+    <h2 id="brief-h" class="label">En resumen</h2>
+    {{/* En el móvil, dos líneas por bloque; en lo demás ya sale entero */}}
+    <input class="vh" type="checkbox" id="brief-todo"><label class="link" for="brief-todo">Ver entero</label>
   </div>
-  {{end}}
+  <div class="brief-blocks">
+    {{range $d.Blocks}}<div class="brief-block">{{with .Title}}<h3>{{.}}</h3>{{end}}<ul>{{range .Lines}}<li>{{.}} </li>{{end}}</ul></div>{{end}}
+  </div>
 </section>
 {{else}}{{with $d.Summary}}
 <section class="brief" aria-labelledby="brief-h">
@@ -38,62 +38,47 @@
 </section>
 {{end}}{{end}}
 
-{{range $i, $s := $d.Sections}}
-<section class="sec{{if eq $s.Kind "red"}} sec-red{{end}}{{if eq $i 0}} sec-top{{end}}" id="s{{$i}}" aria-labelledby="h{{$i}}">
-  <header class="sec-head">
-    <h2 id="h{{$i}}">{{$s.Title}}</h2>
-    <span class="count">{{len $s.Items}}</span>
-  </header>
-  {{if eq $s.Kind "red"}}
-  <ol class="ranked">
-    {{range $n, $x := $s.Items}}{{$it := $.Item $i $n $x}}
-    <li id="{{$it.ID}}" class="noticia{{if $it.Read}} leida{{end}}">
-      <span class="rank" aria-hidden="true">{{inc $n}}</span>
-      <div>
-        <a class="hl" id="{{$it.ID}}t" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
-        <p class="meta">{{$it.Source}}{{with $it.Summary}} · {{.}}{{end}}</p>
-        {{template "hacer" $it}}
-      </div>
-    </li>
-    {{end}}
-  </ol>
-  {{else}}
-  <div class="stories">
-    {{range $n, $x := $s.Items}}{{$it := $.Item $i $n $x}}
-    <article id="{{$it.ID}}" class="noticia story{{if eq $n 0}} lead{{end}}{{if $it.Read}} leida{{end}}">
-      <span class="num" aria-hidden="true">{{twodigits (inc $n)}}</span>
-      <div class="story-body">
-        <a class="hl" id="{{$it.ID}}t" href="{{$it.Link}}" target="_blank" rel="noopener noreferrer">{{$it.Title}}</a>
-        {{with $it.Summary}}<p class="dek">{{.}}</p>{{end}}
-        <p class="meta">
-          <span class="src">{{$it.Source}}</span>
-          {{with $it.Others}}<span class="cover" title="También: {{join . ", "}}">{{inc (len .)}} medios</span>{{end}}
-          <span>{{ago $it.Time}}</span>
-        </p>
-        {{template "hacer" $it}}
-      </div>
-    </article>
-    {{end}}
-  </div>
-  {{end}}
-</section>
+{{range $secs}}
+<details open class="sec fold entero{{if .Lead}} sec-top{{end}}" id="{{.ID}}">
+  <summary><h2>{{.Title}}</h2><span class="count" aria-label="{{len .Items}} noticias">{{len .Items}}</span></summary>
+  {{template "noticias" .First}}
+  {{with .Rest}}<details class="mas fold"{{if $.Hides .}} open{{end}}><summary>{{plus (len .)}}</summary>{{template "noticias" .}}</details>{{end}}
+</details>
 {{else}}
 <section class="empty">
   {{if $d.AllRead}}
   <p class="big">Ya has leído todo lo que hay.</p>
-  <p>Pulsa «Actualizar» para ver si ha salido algo nuevo.</p>
+  <form method="post" action="{{.Base}}/rehacer"><button class="btn">Ver si ha salido algo nuevo</button></form>
+  {{else if .Today}}
+  <p class="big">Aún no hay noticias. Se están recogiendo: vuelve en un par de minutos.</p>
+  <form class="actions" method="post" action="{{.Base}}/rehacer"><button class="btn">Recogerlas ahora</button><a class="btn" href="{{.Base}}/ajustes">Elegir secciones</a></form>
   {{else}}
-  <p class="big">Aún no hay noticias.</p>
-  <p>{{if .Today}}Se están recogiendo los medios; vuelve en un par de minutos. Mientras, elige tus secciones en <a href="{{.Base}}/ajustes">Ajustes</a>.{{else}}Este día no tiene digest.{{end}}</p>
+  <p class="big">De este día no se guardó nada.</p>
+  <a class="btn" href="{{.Base}}/dias">Ver otros días</a>
   {{end}}
 </section>
 {{end}}
 {{template "foot" .}}{{end}}
 
-{{/* Lo que se puede hacer con una noticia. noticias.js cambia los mismos textos. */}}
+{{define "noticias"}}<div class="noticias">
+    {{range .}}<article id="{{.ID}}" class="noticia{{if .Rank}} puesto{{end}}{{if .Read}} leida{{end}}">
+      {{with .Rank}}<span class="rank" aria-hidden="true">{{.}}</span>{{end}}
+      <div>
+        <h3><a class="hl" id="{{.ID}}t" href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a></h3>
+        {{if not .Rank}}{{with .Summary}}<p class="dek">{{.}}</p>{{end}}{{end}}
+        {{template "hacer" .}}
+      </div>
+    </article>
+    {{end}}
+  </div>{{end}}
+
+{{/* De quién es y lo que se puede hacer con ella. noticias.js cambia los mismos nombres. */}}
 {{define "hacer"}}<form class="hacer" method="post" action="{{.Page.Base}}/leida">
           <input type="hidden" name="dia" value="{{.Page.Digest.Day}}"><input type="hidden" name="enlace" value="{{.Link}}">
-          <button class="hacer-leida" name="leida" value="{{if .Read}}0{{else}}1{{end}}" aria-describedby="{{.ID}}t"{{if .Read}} aria-label="Leída. Marcar como no leída"{{end}}>{{if .Read}}✓ Leída{{else}}Marcar como leída{{end}}</button>
-          {{if .Saved}}<a href="/leer/" aria-describedby="{{.ID}}t">✓ Guardada</a>{{else if .Page.Save}}<button class="hacer-guardar" formaction="{{.Page.Base}}/guardar" aria-describedby="{{.ID}}t">Guardar</button>{{end}}
+          <p class="meta"><span class="src">{{.Source}}</span>{{if .Rank}}{{with .Summary}} · {{.}}{{end}}{{else}}{{with .Others}} · <span title="También: {{join . ", "}}">{{inc (len .)}} medios</span>{{end}} · {{ago .Time}}{{end}}</p>
+          {{$leida := "Marcar como leída"}}{{if .Read}}{{$leida = "Leída. Marcar como no leída"}}{{end -}}
+          <button class="icono hacer-leida" name="leida" value="{{if .Read}}0{{else}}1{{end}}" title="{{$leida}}" aria-label="{{$leida}}" aria-describedby="{{.ID}}t"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.7 2.7 5-5.6"/></svg></button>
+          {{if .Saved}}<a class="icono guardada" href="/leer/" title="Guardada en Leer después" aria-label="Guardada en Leer después" aria-describedby="{{.ID}}t">{{template "marcador"}}</a>{{else if .Page.Save}}<button class="icono hacer-guardar" formaction="{{.Page.Base}}/guardar" title="Guardar en Leer después" aria-label="Guardar en Leer después" aria-describedby="{{.ID}}t">{{template "marcador"}}</button>{{end}}
           {{if eq .ID .Page.Failed.ID}}<p class="hacer-fallo">{{.Page.Failed.Err}}</p>{{end}}
         </form>{{end}}
+{{define "marcador"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5h11v15.3L12 15.6l-5.5 4.2z"/></svg>{{end}}

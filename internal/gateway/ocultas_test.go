@@ -35,8 +35,8 @@ func TestAppsOcultas(t *testing.T) {
 		administra bool
 		quiere     string
 	}{
-		{"ana", true, "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/asistente/"},
-		{"ana", false, "Libros/libros/ Cartera/cartera/ Álbum/zeta/ Asistente/asistente/"},
+		{"ana", true, "Libros/libros/ Cartera/cartera/ Asistente/asistente/ Álbum/zeta/"},
+		{"ana", false, "Libros/libros/ Cartera/cartera/ Asistente/asistente/ Álbum/zeta/"},
 		{"luis", true, demas + " Asistente/administracion/#asistente"},
 		{"luis", false, demas},
 		{"", false, demas},

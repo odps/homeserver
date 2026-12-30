@@ -1,48 +1,36 @@
 {{define "rutinas.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Rutinas</p>
-  <h1 class="date">{{if .Routines}}Tus rutinas{{else}}Sin rutinas{{end}}</h1>
-  <div class="hero-meta">
-    {{with .Routines}}<span>{{len .}} rutina{{if ne (len .) 1}}s{{end}}</span>{{end}}
-    <a href="{{.Base}}/gimnasio">Modo gimnasio</a>
-  </div>
+{{if .Routines}}
+<section class="hero hero-top">
+  <h1 class="titular">Rutinas</h1>
+  <nav class="enlaces" aria-label="Más de tus rutinas"><a class="link" href="{{.Base}}/ejercicios">Ejercicios</a><a class="link" href="{{.Base}}/rutinas/detectar">Sacar del historial</a></nav>
 </section>
-
-<div class="toolbar">
-  <div class="quick wide two">
-    <a class="btn primary big" href="{{.Base}}/rutinas/nueva"><span aria-hidden="true">+</span> Nueva rutina</a>
-    <a class="btn big" href="{{.Base}}/rutinas/detectar">Detectar desde tu historial</a>
-  </div>
-</div>
-
-{{with .Routines}}
-<div class="exercises">
-  {{range .}}
-  <article class="ex rutina">
-    <header class="ex-head">
+<ul class="rutinas">{{range .Routines}}
+  <li class="rutina">
+    <div class="rutina-top">
       <h2><a href="{{$.Base}}/rutina/{{.ID}}">{{.Name}}</a></h2>
-      <span class="tag">{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}</span>{{if .Agenda}}
-      <span class="tag ok" title="Sale en el calendario «Rutinas» de la Agenda">En la agenda</span>{{end}}
-    </header>
-    <ol class="exlist rutina-items">{{range .Items}}
-      <li><span class="ex-name">{{.Name}}</span> <span class="ex-sum">{{.Text}}</span>{{with .Note}} <span class="muted">— {{.}}</span>{{end}}</li>{{end}}
-    </ol>
-    <p class="actions">
-      <a class="btn primary small" href="{{$.Base}}/gimnasio?rutina={{.ID}}">Empezar</a>
-      <a class="btn small" href="{{$.Base}}/rutina/{{.ID}}">Editar</a>
-    </p>
-  </article>
-  {{end}}
-</div>
+      <p class="muted">{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}{{if .Agenda}} · en la agenda{{end}}</p>
+    </div>
+    <a class="btn linea" href="{{$.Base}}/gimnasio?rutina={{.ID}}">Empezar</a>
+    <details class="fold">
+      <summary>{{len .Items}} ejercicio{{if ne (len .Items) 1}}s{{end}}</summary>
+      <ol class="rutina-items">{{range .Items}}
+        <li><strong>{{.Name}}</strong> <span>{{.Text}}</span>{{with .Note}} <span class="muted">{{.}}</span>{{end}}</li>{{end}}
+      </ol>
+      <a class="link" href="{{$.Base}}/rutina/{{.ID}}">Editar</a>
+    </details>
+  </li>{{end}}
+</ul>
+<div class="actions"><a class="btn acento" href="{{.Base}}/rutinas/nueva">Nueva rutina</a></div>
 <form class="agenda-sync" method="post" action="{{$.Base}}/rutinas/agenda">
-  <p class="help">Las rutinas con días fijos salen en el calendario «Rutinas» de la Agenda y en el resumen de la mañana. Se actualizan solas al guardar.</p>
-  <button class="btn small">Actualizar la Agenda ahora</button>
+  <p class="help">Las que tienen días fijos salen en la Agenda y en el resumen de la mañana. Se actualizan solas al guardar.</p>
+  <button class="btn small">Actualizar la Agenda</button>
 </form>
 {{else}}
 <section class="empty">
   <p class="big">Aún no tienes rutinas.</p>
-  <p>Una rutina es un día fijo (empuje, tirón, pierna…) con sus ejercicios, series, rango de repeticiones, RIR y descanso. Con ella, el modo gimnasio te propone cada serie según la última vez.</p>
-  <p>Si ya has apuntado unas semanas, <a href="{{.Base}}/rutinas/detectar">las saco de tu historial</a>; si no, <a href="{{.Base}}/rutinas/nueva">crea una</a>.</p>
+  <p>Una rutina son tus ejercicios de un día, con sus series y su descanso.</p>
+  <div class="actions"><a class="btn acento" href="{{.Base}}/rutinas/detectar">Sacarlas de tu historial</a><a class="btn" href="{{.Base}}/rutinas/nueva">Nueva rutina</a></div>
+  <a class="link" href="{{.Base}}/ejercicios">Ver los ejercicios</a>
 </section>
 {{end}}
 {{template "foot" .}}{{end}}

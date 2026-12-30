@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,14 +52,17 @@ type pageData struct {
 	Manual    manualForm
 
 	// Ficha de un activo
-	Asset  *assetView
-	Ops    []opRow
-	Alerts []alertRow
-	AForm  alertForm
+	Asset             *assetView
+	Ops               []opRow
+	Alerts            []alertRow
+	Alert             *alertRow // la de su ficha
+	AForm             alertForm
+	EForm             assetForm
+	Editing, Alerting bool // hay algo que corregir en «Editar» o en la alerta nueva
 
 	// Operaciones
 	OpForm    *opForm
-	OpKinds   []ui.Option
+	OpKinds   []opTab
 	AssetOpts []ui.Option
 	Platforms []string
 	Filter    string
@@ -76,11 +80,10 @@ type pageData struct {
 type summaryView struct {
 	Value, Cost                    string
 	DayChange, DayPct, DayClass    string
-	HasDay                         bool
 	Unrealized, UnrealPct, UClass  string
 	Realized, RClass               string
 	Income, Fees                   string
-	Total, TotalClass              string
+	Total, TotalPct, TotalClass    string
 	Held                           int
 	ByKind, ByPlatform, ByCurrency []shareRow
 }
@@ -118,6 +121,7 @@ type sourceView struct {
 type assetView struct {
 	ID                                    int64
 	Symbol, Name, Kind, KindKey           string
+	OtherName                             string // vacío si es el símbolo
 	Source, SourceKey, SourceID, Currency string
 	ISIN, Note, Manual                    string
 	Manualable                            bool
@@ -147,6 +151,10 @@ type opForm struct {
 	Kind, Day, Time, Qty, Price, Total, Fee   string
 	Currency, Platform, To, Note, AssetSymbol string
 	Origin                                    string
+
+	Help       string // lo que hay que saber del tipo
+	Main, More []opField
+	Open       bool // «Más datos», desplegado
 }
 
 type alertRow struct {
@@ -178,6 +186,18 @@ type watchRow struct {
 	Source              string
 }
 
+// assetForm es «Editar» en la ficha de un activo: lo guardado o, tras un error, lo escrito.
+type assetForm struct {
+	Name, ISIN, Manual, Note string
+	Watch                    bool
+}
+
+// fieldView es un campo con su página, que sabe si está mal.
+type fieldView struct {
+	P *ui.Page
+	opField
+}
+
 type web struct {
 	*httpx.Site
 	svc *service
@@ -195,9 +215,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		},
 		Foot: "Tu cartera, cifrada en tu servidor. Solo datos: ni opera ni recomienda.", Web: webFS,
 		Funcs: template.FuncMap{
-			"add": func(a, b int) int { return a + b },
+			"field": func(d *pageData, f opField) fieldView { return fieldView{&d.Page, f} },
 		},
-		Flashes: flashes, ShellOnly: true,
+		Flashes: flashes,
 	})
 	if err != nil {
 		return nil, err
@@ -219,6 +239,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /operacion/{id}/borrar", w.User(w.opDelete))
 	w.HandleFunc("GET /alertas", w.User(w.alertsPage))
 	w.HandleFunc("POST /alertas/nueva", w.User(w.alertNewPost))
+	w.HandleFunc("GET /alerta/{id}", w.User(w.alertPage))
 	w.HandleFunc("POST /alerta/{id}/borrar", w.User(w.alertDelete))
 	w.HandleFunc("POST /alerta/{id}/activar", w.User(w.alertToggle))
 	w.HandleFunc("GET /seguimiento", w.User(w.watchPage))
@@ -257,24 +278,48 @@ func idStr(id int64) string { return strconv.FormatInt(id, 10) }
 func cls(v float64) string {
 	switch {
 	case v > 0.00001:
-		return "up"
+		return "in"
 	case v < -0.00001:
-		return "down"
+		return "out"
 	}
-	return "flat"
+	return ""
 }
 
 // ---- Resumen ----
 
+// delta es una variación en euros, sin céntimos desde 100: «−294 €».
+func delta(v float64) string {
+	if math.Abs(v) >= 100 {
+		return signed(fmtes.Num(v, 0)+" €", v)
+	}
+	return signed(fmtes.Euros(v), v)
+}
+
+// notZero es un importe con su signo, o nada: un cero no dice nada.
+func notZero(v float64) string {
+	if math.Abs(v) < 0.005 {
+		return ""
+	}
+	return signed(fmtes.Euros(v), v)
+}
+
 func summaryOf(pf *portfolio) *summaryView {
 	s := &summaryView{
-		Value: fmtes.Euros(pf.Value), Cost: fmtes.Euros(pf.Cost),
-		DayChange: signed(fmtes.Euros(pf.DayChange), pf.DayChange), DayPct: pct(pf.DayPct), DayClass: cls(pf.DayChange), HasDay: pf.DayChange != 0,
+		Value: fmtes.Euros(pf.Value), Cost: fmtes.Euros(pf.Cost), DayPct: pct(pf.DayPct), DayClass: cls(pf.DayChange),
 		Unrealized: signed(fmtes.Euros(pf.Unrealized), pf.Unrealized), UnrealPct: pct(pf.UnrealPct), UClass: cls(pf.Unrealized),
 		Realized: signed(fmtes.Euros(pf.Realized), pf.Realized), RClass: cls(pf.Realized),
-		Income: fmtes.Euros(pf.Income), Fees: fmtes.Euros(pf.Fees),
-		Total: signed(fmtes.Euros(pf.Total), pf.Total), TotalClass: cls(pf.Total), Held: pf.Held,
+		Income: fmtes.Euros(pf.Income),
+		Total:  delta(pf.Total), TotalClass: cls(pf.Total), Held: pf.Held,
 		ByKind: shareRows(pf.ByKind), ByPlatform: shareRows(pf.ByPlatform), ByCurrency: shareRows(pf.ByCurrency),
+	}
+	if pf.DayChange != 0 {
+		s.DayChange = delta(pf.DayChange)
+	}
+	if pf.Fees >= 0.005 {
+		s.Fees = fmtes.Euros(pf.Fees)
+	}
+	if pf.Cost > eps {
+		s.TotalPct = pct(pf.Total / pf.Cost * 100)
 	}
 	return s
 }
@@ -337,7 +382,7 @@ func valueChart(vs []valuePoint, today time.Time) *lineChart {
 	// variación descuenta el dinero metido o sacado.
 	first, last := vs[0], vs[len(vs)-1]
 	diff := last.Value - first.Value - (last.Flow - first.Flow)
-	c.Down, c.Change = diff < 0, ""
+	c.Change = ""
 	if first.Value > eps {
 		c.Change = pct(diff/first.Value*100) + " en el periodo (sin contar compras ni ventas)"
 	}
@@ -346,12 +391,20 @@ func valueChart(vs []valuePoint, today time.Time) *lineChart {
 
 // ---- Activos ----
 
+// otherName es el nombre, si dice algo más que el símbolo («BTC BTC» no).
+func (a asset) otherName() string {
+	if strings.EqualFold(a.Name, a.Symbol) {
+		return ""
+	}
+	return a.Name
+}
+
 func posRows(pf *portfolio) (held, closed []posRow) {
 	for _, p := range pf.Positions {
 		if p.Ops == 0 {
 			continue // solo en seguimiento
 		}
-		row := posRow{ID: p.Asset.ID, Symbol: p.Asset.Symbol, Name: p.Asset.Name, Kind: kindLabel(p.Asset.Kind), Qty: qty(p.Qty),
+		row := posRow{ID: p.Asset.ID, Symbol: p.Asset.Symbol, Name: p.Asset.otherName(), Kind: kindLabel(p.Asset.Kind), Qty: qty(p.Qty),
 			Realized: signed(fmtes.Euros(p.Realized), p.Realized), Income: fmtes.Euros(p.Income)}
 		if p.Qty <= eps {
 			closed = append(closed, row)
@@ -505,7 +558,7 @@ func (w *web) addManualPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 			return
 		}
 	} else {
-		err = app.Bad("El precio no es un número.")
+		err = badField("precio", "El precio no es un número.")
 	}
 	if !app.IsBad(err) {
 		w.Fail(rw, r, "activo manual", err)
@@ -517,7 +570,7 @@ func (w *web) addManualPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 		return
 	}
 	d := w.assetsData(r, who, v)
-	d.Manual, d.AssetKinds, d.Error = in, kindOptions(in.Kind), err
+	d.Manual, d.AssetKinds, d.Error, d.Field = in, kindOptions(in.Kind), err, fieldOf(err)
 	w.render(rw, r, "activos.html", d)
 }
 
@@ -525,7 +578,7 @@ func (w *web) addManualPost(rw http.ResponseWriter, r *http.Request, who app.Ide
 
 func (w *web) assetViewOf(v *view, p *position) *assetView {
 	a := p.Asset
-	av := &assetView{ID: a.ID, Symbol: a.Symbol, Name: a.Name, Kind: kindLabel(a.Kind), KindKey: a.Kind, Source: sourceName(a.Source),
+	av := &assetView{ID: a.ID, Symbol: a.Symbol, Name: a.Name, OtherName: a.otherName(), Kind: kindLabel(a.Kind), KindKey: a.Kind, Source: sourceName(a.Source),
 		SourceKey: a.Source, SourceID: a.SourceID, Currency: a.Currency, ISIN: a.ISIN, Note: a.Note, Watch: a.Watch,
 		Manualable: true}
 	if a.Manual > 0 {
@@ -550,7 +603,7 @@ func (w *web) assetViewOf(v *view, p *position) *assetView {
 			av.DayPct, av.DayClass = pct(ch), cls(ch)
 		}
 	}
-	av.Realized, av.Income, av.Fees = signed(fmtes.Euros(p.Realized), p.Realized), fmtes.Euros(p.Income), fmtes.Euros(p.Fees)
+	av.Realized, av.Income, av.Fees = notZero(p.Realized), notZero(p.Income), strings.TrimPrefix(notZero(p.Fees), "+")
 	if p.Qty > eps {
 		av.Held = true
 		av.Qty, av.Cost, av.Avg = qty(p.Qty), fmtes.Euros(p.Cost), fmtes.Euros(p.Avg())
@@ -661,10 +714,10 @@ func (w *web) assetPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.NotFound(rw, r)
 		return
 	}
-	w.renderAsset(rw, r, who, id, "", nil)
+	w.renderAsset(rw, r, who, id, nil, nil)
 }
 
-func (w *web) renderAsset(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, msg string, af *alertForm) {
+func (w *web) renderAsset(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, bad error, af *alertForm) {
 	ctx := r.Context()
 	v, err := w.svc.load(ctx, who.User)
 	if err != nil {
@@ -683,8 +736,13 @@ func (w *web) renderAsset(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	today := fmtes.Day(v.now)
 	_, from, opts := pickRange(r.URL.Query().Get("r"), today)
-	d := pageData{Tab: "activos", Title: p.Asset.Symbol, Asset: w.assetViewOf(v, p), Ranges: opts, Error: app.Bad(msg),
-		AssetKinds: kindOptions(p.Asset.Kind), AlertKinds: alertKindOptions("", false)}
+	d := pageData{Tab: "activos", Title: p.Asset.Symbol, Asset: w.assetViewOf(v, p), Ranges: opts, Error: bad, Field: fieldOf(bad),
+		Editing: bad != nil && af == nil, Alerting: bad != nil && af != nil, AssetKinds: kindOptions(p.Asset.Kind), AlertKinds: alertKindOptions("", false)}
+	d.EForm = assetForm{d.Asset.Name, d.Asset.ISIN, d.Asset.Manual, d.Asset.Note, d.Asset.Watch}
+	if f := r.PostForm; d.Editing {
+		d.EForm = assetForm{f.Get("nombre"), f.Get("isin"), f.Get("precio_manual"), f.Get("nota"), f.Get("seguir") == "1"}
+		d.AssetKinds = kindOptions(f.Get("tipo"))
+	}
 	var mine []operation
 	var marks []markIn
 	for _, o := range v.ops {
@@ -756,12 +814,12 @@ func (w *web) assetPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 	if isin := strings.ToUpper(strings.TrimSpace(f.Get("isin"))); isin == "" || looksISIN(isin) {
 		a.ISIN = isin
 	} else {
-		w.renderAsset(rw, r, who, id, "Ese ISIN no es válido (12 caracteres, como ES0000000000).", nil)
+		w.renderAsset(rw, r, who, id, badField("isin", "Ese ISIN no es válido (12 caracteres, como ES0000000000)."), nil)
 		return
 	}
 	px, err := parseOpt(f.Get("precio_manual"), true)
 	if err != nil || px < 0 {
-		w.renderAsset(rw, r, who, id, "El precio a mano no es un número.", nil)
+		w.renderAsset(rw, r, who, id, badField("precio_manual", "El precio a mano no es un número."), nil)
 		return
 	}
 	if px != a.Manual {
@@ -833,8 +891,8 @@ func (w *web) opsPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 }
 
 // opAssetOptions son los activos para el formulario de una operación: sin
-// activo elegido, «Elige…» (para no apuntar en uno por error); al final, la
-// comisión general sin activo.
+// activo elegido, «Elige…» (para no apuntar en uno por error); en las comisiones, al
+// final, la general sin activo.
 func opAssetOptions(list []asset, f *opForm) []ui.Option {
 	general := f.AssetID == 0 && f.Kind == opFee && f.ID != 0
 	var out []ui.Option
@@ -842,6 +900,9 @@ func opAssetOptions(list []asset, f *opForm) []ui.Option {
 		out = append(out, ui.Option{Key: "", Label: "Elige un activo…", Selected: true})
 	}
 	out = append(out, assetOptions(list, f.AssetID, false)...)
+	if f.Kind != opFee {
+		return out
+	}
 	return append(out, ui.Option{Key: "0", Label: "Ninguno (comisión general)", Selected: general})
 }
 
@@ -860,24 +921,24 @@ func assetOptions(list []asset, sel int64, general bool) []ui.Option {
 	return out
 }
 
-func opKindOptions(sel string) []ui.Option {
-	var out []ui.Option
-	for _, k := range opKinds {
-		out = append(out, ui.Option{Key: k.Key, Label: k.Label, Selected: k.Key == sel})
-	}
-	return out
+func (w *web) renderOpForm(rw http.ResponseWriter, r *http.Request, who app.Identity, v *view, f *opForm, bad error) {
+	w.render(rw, r, "operacion.html", opFormData(v, f, bad))
 }
 
-func (w *web) renderOpForm(rw http.ResponseWriter, r *http.Request, who app.Identity, v *view, f *opForm, msg string) {
-	d := pageData{Tab: "operaciones", Title: "Nueva operación", OpForm: f, OpKinds: opKindOptions(f.Kind),
-		AssetOpts: opAssetOptions(v.assets, f), Platforms: platforms(v.ops), Error: app.Bad(msg)}
+func opFormData(v *view, f *opForm, bad error) pageData {
+	if !validOpKind(f.Kind) {
+		f.Kind = opBuy
+	}
+	f.lay(fieldOf(bad), fmtes.ISODay(fmtes.Day(v.now)))
+	d := pageData{Tab: "operaciones", Title: "Nueva operación", OpForm: f, OpKinds: opTabs(f.Kind),
+		AssetOpts: opAssetOptions(v.assets, f), Platforms: platforms(v.ops), Error: bad, Field: fieldOf(bad)}
 	if f.ID != 0 {
 		d.Title = "Editar operación"
 	}
 	if a, ok := v.asset(f.AssetID); ok {
 		f.AssetSymbol = a.Symbol
 	}
-	w.render(rw, r, "operacion.html", d)
+	return d
 }
 
 func (w *web) opNewPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -895,16 +956,14 @@ func (w *web) opNewPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 			}
 		}
 	}
-	for _, k := range opKinds {
-		if k.Key == r.URL.Query().Get("tipo") {
-			f.Kind = k.Key
-		}
+	if k := r.URL.Query().Get("tipo"); validOpKind(k) {
+		f.Kind = k
 	}
 	if len(v.assets) == 0 {
 		back(rw, r, "/activos?ok=")
 		return
 	}
-	w.renderOpForm(rw, r, who, v, f, "")
+	w.renderOpForm(rw, r, who, v, f, nil)
 }
 
 // readOp lee el formulario de una operación.
@@ -917,22 +976,48 @@ func readOp(r *http.Request) (*opForm, opInput, error) {
 	in := opInput{AssetID: fm.AssetID, Kind: fm.Kind, Time: fm.Time, Currency: fm.Currency, Platform: fm.Platform, To: fm.To, Note: fm.Note}
 	day, err := fmtes.ParseDay(fm.Day)
 	if err != nil {
-		return fm, in, app.Bad("La fecha no es válida.")
+		return fm, in, badField("fecha", "La fecha no es válida.")
 	}
 	in.Day = day
 	for _, x := range []struct {
-		s     string
-		dst   *float64
-		label string
-		money bool
-	}{{fm.Qty, &in.Qty, "La cantidad", false}, {fm.Price, &in.Price, "El precio", true}, {fm.Total, &in.Total, "El importe", true}, {fm.Fee, &in.Fee, "La comisión", true}} {
+		s            string
+		dst          *float64
+		field, label string
+		money        bool
+	}{{fm.Qty, &in.Qty, "cantidad", "La cantidad", false}, {fm.Price, &in.Price, "precio", "El precio", true}, {fm.Total, &in.Total, "total", "El importe", true},
+		{fm.Fee, &in.Fee, "comision", "La comisión", true}} {
 		v, err := parseOpt(x.s, x.money)
 		if err != nil {
-			return fm, in, app.Bad(x.label + " no es un número.")
+			return fm, in, badField(x.field, x.label+" no es un número.")
 		}
 		*x.dst = v
 	}
 	return fm, in, nil
+}
+
+// changeKind enseña lo escrito con los campos de otro tipo, sin guardar nada. False si no
+// era eso lo que se pedía.
+func (w *web) changeKind(rw http.ResponseWriter, r *http.Request, who app.Identity, fm *opForm) bool {
+	kind := r.PostForm.Get("cambiar")
+	if !validOpKind(kind) {
+		return false
+	}
+	v, err := w.svc.load(r.Context(), who.User)
+	if err != nil {
+		w.Fail(rw, r, "operación", err)
+		return true
+	}
+	if fm.ID != 0 {
+		i := slices.IndexFunc(v.ops, func(o operation) bool { return o.ID == fm.ID })
+		if i < 0 {
+			w.NotFound(rw, r)
+			return true
+		}
+		fm.Origin = v.ops[i].Origin
+	}
+	fm.Kind = kind
+	w.renderOpForm(rw, r, who, v, fm, nil)
+	return true
 }
 
 func (w *web) opNewPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -940,6 +1025,9 @@ func (w *web) opNewPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	fm, in, err := readOp(r)
+	if w.changeKind(rw, r, who, fm) {
+		return
+	}
 	in.Origin = "web"
 	var o operation
 	if err == nil {
@@ -952,13 +1040,12 @@ func (w *web) opNewPost(rw http.ResponseWriter, r *http.Request, who app.Identit
 			w.Fail(rw, r, "apuntar", lerr)
 			return
 		}
-		msg := err.Error()
 		if errors.Is(err, errFull) {
-			msg = "Has llegado al máximo de operaciones."
+			err = app.Bad("Has llegado al máximo de operaciones.")
 		} else if errors.Is(err, app.ErrNotFound) {
-			msg = "Elige un activo de la lista."
+			err = badField("activo", "Elige un activo de la lista.")
 		}
-		w.renderOpForm(rw, r, who, v, fm, msg)
+		w.renderOpForm(rw, r, who, v, fm, err)
 		return
 	case err != nil:
 		w.Fail(rw, r, "apuntar", err)
@@ -1002,7 +1089,7 @@ func (w *web) opPage(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 			f.Fee = ""
 		}
 	}
-	w.renderOpForm(rw, r, who, v, f, "")
+	w.renderOpForm(rw, r, who, v, f, nil)
 }
 
 func (w *web) opPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -1015,6 +1102,9 @@ func (w *web) opPost(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 	}
 	fm, in, err := readOp(r)
 	fm.ID = id
+	if w.changeKind(rw, r, who, fm) {
+		return
+	}
 	var o operation
 	if err == nil {
 		o, err = w.svc.updateOp(r.Context(), who.User, id, in)
@@ -1029,7 +1119,7 @@ func (w *web) opPost(rw http.ResponseWriter, r *http.Request, who app.Identity) 
 			w.Fail(rw, r, "editar operación", lerr)
 			return
 		}
-		w.renderOpForm(rw, r, who, v, fm, err.Error())
+		w.renderOpForm(rw, r, who, v, fm, err)
 		return
 	case err != nil:
 		w.Fail(rw, r, "editar operación", err)
@@ -1073,10 +1163,10 @@ func (w *web) opDelete(rw http.ResponseWriter, r *http.Request, who app.Identity
 // ---- Alertas ----
 
 func (w *web) alertsPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.renderAlerts(rw, r, who, nil, "")
+	w.renderAlerts(rw, r, who, nil, nil)
 }
 
-func (w *web) renderAlerts(rw http.ResponseWriter, r *http.Request, who app.Identity, af *alertForm, msg string) {
+func (w *web) renderAlerts(rw http.ResponseWriter, r *http.Request, who app.Identity, af *alertForm, bad error) {
 	v, err := w.svc.load(r.Context(), who.User)
 	if err != nil {
 		w.Fail(rw, r, "alertas", err)
@@ -1090,7 +1180,7 @@ func (w *web) renderAlerts(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if af == nil {
 		af = &alertForm{Kind: alertAbove, Days: "30"}
 	}
-	d := pageData{Tab: "alertas", Title: "Alertas", Alerts: w.alertRows(v, list, 0), AForm: *af, Error: app.Bad(msg),
+	d := pageData{Tab: "alertas", Title: "Alertas", Alerts: w.alertRows(v, list, 0), AForm: *af, Error: bad, Field: fieldOf(bad),
 		AlertKinds: alertKindOptions(af.Kind, false)}
 	d.AssetOpts = append([]ui.Option{{Key: "0", Label: "Toda la cartera", Selected: af.AssetID == 0}}, assetOptions(v.assets, af.AssetID, false)...)
 	w.render(rw, r, "alertas.html", d)
@@ -1104,16 +1194,16 @@ func (w *web) alertNewPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 	af := &alertForm{Kind: f.Get("tipo"), Threshold: f.Get("umbral"), Days: f.Get("dias"), Repeat: f.Get("repetir") == "1"}
 	af.AssetID, _ = strconv.ParseInt(f.Get("activo"), 10, 64)
 	fromAsset := f.Get("desde") == "ficha" && af.AssetID > 0
-	again := func(msg string) {
+	again := func(field, msg string) {
 		if fromAsset {
-			w.renderAsset(rw, r, who, af.AssetID, msg, af)
+			w.renderAsset(rw, r, who, af.AssetID, badField(field, msg), af)
 		} else {
-			w.renderAlerts(rw, r, who, af, msg)
+			w.renderAlerts(rw, r, who, af, badField(field, msg))
 		}
 	}
 	th, err := parseMoney(af.Threshold)
 	if err != nil {
-		again("El umbral no es un número.")
+		again("umbral", "El umbral no es un número.")
 		return
 	}
 	a := alert{AssetID: af.AssetID, alertData: alertData{Kind: af.Kind, Threshold: math.Abs(th), Repeat: af.Repeat}}
@@ -1124,7 +1214,7 @@ func (w *web) alertNewPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		}
 	}
 	if err := checkAlert(&a); err != nil {
-		again(strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ".")
+		again(fieldOf(err), strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
 		return
 	}
 	_, err = w.svc.store.addAlert(r.Context(), who.User, a)
@@ -1133,7 +1223,7 @@ func (w *web) alertNewPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		w.NotFound(rw, r)
 		return
 	case errors.Is(err, errFull):
-		again("Has llegado al máximo de alertas.")
+		again("", "Has llegado al máximo de alertas.")
 		return
 	case err != nil:
 		w.Fail(rw, r, "alerta", err)
@@ -1145,6 +1235,32 @@ func (w *web) alertNewPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	}
 	back(rw, r, "/alertas?ok=alerta")
+}
+
+// alertPage es la ficha de una alerta: cómo está, y borrarla.
+func (w *web) alertPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	id, ok := pathID(r)
+	if !ok {
+		w.NotFound(rw, r)
+		return
+	}
+	v, err := w.svc.load(r.Context(), who.User)
+	if err != nil {
+		w.Fail(rw, r, "alerta", err)
+		return
+	}
+	list, err := w.svc.store.alerts(r.Context(), who.User)
+	if err != nil {
+		w.Fail(rw, r, "alerta", err)
+		return
+	}
+	for _, a := range w.alertRows(v, list, 0) {
+		if a.ID == id {
+			w.render(rw, r, "alerta.html", pageData{Tab: "alertas", Title: "Alerta", Alert: &a})
+			return
+		}
+	}
+	w.NotFound(rw, r)
 }
 
 // alertBack vuelve a la ficha si se vino de ella.
@@ -1161,6 +1277,10 @@ func (w *web) alertDelete(rw http.ResponseWriter, r *http.Request, who app.Ident
 		if !ok {
 			w.NotFound(rw, r)
 		}
+		return
+	}
+	if r.PostForm.Get("confirmar") != "1" {
+		back(rw, r, "/alerta/"+idStr(id)+"?borrar=1#borrar")
 		return
 	}
 	err := w.svc.store.deleteAlert(r.Context(), who.User, id)
@@ -1208,7 +1328,7 @@ func (w *web) watchRows(v *view) []watchRow {
 		if !p.Asset.Watch {
 			continue
 		}
-		row := watchRow{ID: p.Asset.ID, Symbol: p.Asset.Symbol, Name: p.Asset.Name, Held: p.Qty > eps, Source: sourceName(p.Asset.Source)}
+		row := watchRow{ID: p.Asset.ID, Symbol: p.Asset.Symbol, Name: p.Asset.otherName(), Held: p.Qty > eps, Source: sourceName(p.Asset.Source)}
 		if p.Price > 0 {
 			row.Price = price(p.Price, p.Quote.Currency)
 			if ch := p.Quote.change(); p.Quote.Prev > 0 && ch != 0 {

@@ -7,9 +7,9 @@
 
 {{define "progreso.html"}}{{template "head" .}}
 {{$p := .Progress}}
-<section class="hero compact">
+<section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/">Inicio</a></p>
-  <h1 class="date">Progreso</h1>
+  <h1 class="titular">Progreso</h1>
   <div class="hero-meta">
     <span>Últimas 12 semanas, de lunes a domingo, desde la del {{$p.From}}</span>
     <a href="{{.Base}}/analisis">Análisis por periodo</a>
@@ -20,7 +20,7 @@
   <h2 class="label">Sesiones de gimnasio por semana</h2>
   {{with $p.Gym}}
   <figure class="chart bars">
-    <figcaption class="label">Sesiones <span class="now-key">— la barra intensa es esta semana</span></figcaption>
+    <figcaption class="chart-t">Sesiones <span class="now-key">— la barra intensa es esta semana</span></figcaption>
     {{template "progreso-bars" .}}
   </figure>
   <p class="chart-note tnum">Media: <strong>{{$p.GymAvg}}</strong> por semana (sin contar esta) · <strong>{{$p.GymTwo}} de 12</strong> semanas con 2 sesiones o más.</p>
@@ -33,7 +33,7 @@
   <h2 class="label">Series por grupo muscular</h2>
   {{with $p.Muscles}}
   <figure class="chart hbars">
-    <figcaption class="label">Series por semana, media de las últimas 4 semanas</figcaption>
+    <figcaption class="chart-t">Series por semana, media de las últimas 4 semanas</figcaption>
     <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
       <rect class="band" x="{{.BandX}}" y="{{.Top}}" width="{{.BandW}}" height="{{.Span}}"/>
       <line class="band-edge" x1="{{.LowX}}" x2="{{.LowX}}" y1="{{.Top}}" y2="{{.Bottom}}"/>
@@ -53,7 +53,7 @@
   <h2 class="label">Peso corporal</h2>
   {{with $p.Weight}}
   <figure class="chart">
-    <figcaption class="label">Media de cada semana (kg)</figcaption>
+    <figcaption class="chart-t">Media de cada semana (kg)</figcaption>
     <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
       {{$x0 := .X0}}{{$x1 := .X1}}
       {{range .YTicks}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
@@ -72,8 +72,8 @@
 <section class="group progress">
   <h2 class="label">Calorías y proteína</h2>
   {{with $p.Kcal}}
-  <figure class="chart bars kcal-chart kcal-weeks">
-    <figcaption class="label">Kcal al día, media de cada semana{{with $p.KcalGoal}} <span class="goal-key">— objetivo, {{.}}</span>{{end}}</figcaption>
+  <figure class="chart bars">
+    <figcaption class="chart-t">Kcal al día, media de cada semana{{with $p.KcalGoal}} <span class="goal-key">— objetivo, {{.}}</span>{{end}}</figcaption>
     {{template "progreso-bars" .}}
   </figure>
   <p class="quiet">Cada media solo cuenta los días con algo apuntado.</p>
@@ -86,10 +86,10 @@
 <section class="group progress">
   <h2 class="label">Récords recientes</h2>
   {{with $p.Records}}
-  <ul class="list records">{{range .}}
-    <li class="row"><a class="row-main" href="{{$.Base}}/ejercicio/{{.Key}}">
-      <span class="title">{{.Name}}</span>
-      <span class="meta">{{.Date}} · antes, {{.Prev}}</span>
+  <ul class="rows">{{range .}}
+    <li class="row"><a class="row-link" href="{{$.Base}}/ejercicio/{{.Key}}">
+      <span class="row-main row-title">{{.Name}}</span>
+      <span class="row-meta">{{.Date}} · antes, {{.Prev}}</span>
       <span class="rec-v tnum">{{.Value}}</span>
     </a></li>{{end}}
   </ul>

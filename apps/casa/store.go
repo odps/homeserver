@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
+	"homeserver/platform/avisos"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
@@ -21,7 +22,6 @@ var errFull = app.Bad("has llegado al máximo")
 const (
 	maxTasks     = 200
 	maxReadings  = 6000
-	keepNotice   = 7 * 24 * time.Hour
 	keepPrices   = 60 * dayUnit
 	keepReadings = 5 // años
 )
@@ -216,6 +216,12 @@ func (s store) tasks(ctx context.Context, owner string) ([]task, error) {
 	return s.scanTasks(rows)
 }
 
+// lateTasks es cuántas tareas de una persona ya tenían que estar hechas.
+func (s store) lateTasks(ctx context.Context, owner string, today time.Time) (n int, err error) {
+	err = s.db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE owner = $1 AND due < $2`, owner, fmtes.ISODay(today)).Scan(&n)
+	return n, err
+}
+
 func (s store) task(ctx context.Context, owner string, id int64) (task, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE owner = $1 AND id = $2`, owner, id)
 	list, err := s.scanTasks(rows)
@@ -313,9 +319,7 @@ const (
 	meterGas   = "gas"
 )
 
-var meters = []struct{ Key, Label, Emoji string }{
-	{meterPower, "Luz", "💡"}, {meterWater, "Agua", "💧"}, {meterGas, "Gas", "🔥"},
-}
+var meters = []struct{ Key, Label string }{{meterPower, "Luz"}, {meterWater, "Agua"}, {meterGas, "Gas"}}
 
 func validMeter(m string) bool {
 	for _, x := range meters {
@@ -372,6 +376,19 @@ func (s store) scanReadings(rows pgx.Rows) ([]reading, error) {
 func (s store) readings(ctx context.Context, owner string) ([]reading, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1`, owner)
 	return s.scanReadings(rows)
+}
+
+// reading es una lectura de una persona.
+func (s store) reading(ctx context.Context, owner string, id int64) (reading, error) {
+	rows, _ := s.db.Query(ctx, `SELECT `+readingCols+` FROM readings WHERE owner = $1 AND id = $2`, owner, id)
+	list, err := s.scanReadings(rows)
+	if err == nil && len(list) == 0 {
+		err = app.ErrNotFound
+	}
+	if err != nil {
+		return reading{}, err
+	}
+	return list[0], nil
 }
 
 // addReading apunta una lectura. Si ya había una de ese contador ese día,
@@ -537,33 +554,13 @@ type notice struct {
 // día ya no se mandan) y los marca como entregados. De paso borra los de
 // más de 7 días.
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
-	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
-		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $2::timestamptz - interval '1 day'
-		RETURNING id, sealed`, owner, now)
-	type row struct {
-		id   int64
-		text string
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var x row
-		var sealed []byte
-		if err := r.Scan(&x.id, &sealed); err != nil {
-			return x, err
-		}
-		var err error
-		x.text, err = s.box.OpenString(sealNotice, sealed)
-		return x, err
-	})
+	list, err := avisos.Caja{DB: s.db, Box: s.box, Use: sealNotice, Fresh: 24 * time.Hour}.Take(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1`, now.Add(-keepNotice)); err != nil {
-		return nil, err
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
 	out := []notice{}
 	for _, x := range list {
-		out = append(out, notice{Kind: "casa", Text: x.text})
+		out = append(out, notice{Kind: "casa", Text: x.Text})
 	}
 	return out, nil
 }

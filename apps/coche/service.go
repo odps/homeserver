@@ -584,6 +584,8 @@ func (s *service) buildDone(st *vstats, t task, in doneInput) (task, expense, er
 		return t, expense{}, app.Bad("Son menos km que los iniciales del vehículo (" + kmStr(st.Vehicle.StartKm) + ").")
 	case !in.NextDay.IsZero() && !in.NextDay.After(in.Day):
 		return t, expense{}, app.Bad("La próxima vez tiene que ser después de esta.")
+	case in.NextDay.Year() > 2200:
+		return t, expense{}, app.Bad("La fecha de la próxima vez no es válida.")
 	}
 	if in.Km == 0 {
 		in.Km = st.EstKm

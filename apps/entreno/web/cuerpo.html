@@ -1,43 +1,40 @@
 {{define "cuerpo.html"}}{{template "head" .}}
 {{$b := .Body}}
-<section class="hero compact">
-  <p class="eyebrow">Cuerpo</p>
-  <h1 class="date">Tu cuerpo</h1>
-  <div class="hero-meta">
-    <a href="{{.Base}}/cuerpo/dia?fecha={{.Today}}">Apuntar medidas</a>
-    <a href="#fotos">Fotos</a>
-    <a href="{{.Base}}/cardio">Cardio</a>
-  </div>
+<section class="hero hero-top">
+  <h1 class="titular">Tu cuerpo</h1>
+  <nav class="enlaces" aria-label="En esta página"><a class="link" href="{{.Base}}/cuerpo/dia?fecha={{.Today}}">Medidas</a><a class="link" href="#fotos">Fotos</a><a class="link" href="{{.Base}}/cardio">Cardio</a></nav>
 </section>
 
+<div class="cuerpo">
 <section class="group">
   <h2 class="label">Peso</h2>
   {{with $b.Trend}}
   <dl class="stats">
-    <div class="stat"><dt class="stat-k">Último</dt><dd class="stat-v tnum">{{.Last}}</dd><dd class="stat-s">{{.LastDate}}</dd></div>
-    <div class="stat"><dt class="stat-k">Media 7 días</dt><dd class="stat-v tnum">{{with .Avg7}}{{.}}{{else}}—{{end}}</dd>{{if not .Avg7}}<dd class="stat-s">sin pesajes esta semana</dd>{{end}}</div>
-    <div class="stat"><dt class="stat-k">Esta semana</dt><dd class="stat-v tnum">{{with .Week}}{{.}}{{else}}—{{end}}</dd><dd class="stat-s">frente a la semana anterior</dd></div>
-    <div class="stat"><dt class="stat-k">En 4 semanas</dt><dd class="stat-v tnum">{{with .Month}}{{.}}{{else}}—{{end}}</dd><dd class="stat-s">frente a hace un mes</dd></div>
+    <div class="stat main"><dt class="stat-label">Último</dt><dd class="stat-value tnum">{{.Last}}</dd><dd class="stat-meta">{{.LastDate}}</dd></div>
+    <div class="stat"><dt class="stat-label">Media 7 días</dt><dd class="stat-value tnum">{{with .Avg7}}{{.}}{{else}}—{{end}}</dd>{{if not .Avg7}}<dd class="stat-meta">sin pesajes esta semana</dd>{{end}}</div>
+    <div class="stat"><dt class="stat-label">Esta semana</dt><dd class="stat-value tnum">{{with .Week}}{{.}}{{else}}—{{end}}</dd><dd class="stat-meta">frente a la semana anterior</dd></div>
+    <div class="stat"><dt class="stat-label">En 4 semanas</dt><dd class="stat-value tnum">{{with .Month}}{{.}}{{else}}—{{end}}</dd><dd class="stat-meta">frente a hace un mes</dd></div>
   </dl>
-  <p class="quiet">El peso sube y baja de un día a otro por el agua, la sal o la comida. Por eso aquí se comparan medias de 7 días y no pesajes sueltos.</p>
+  <p class="quiet">Un día suelto engaña: aquí se comparan medias de 7 días.</p>
   {{else}}
-  <p class="quiet">Aún no hay pesajes. Apunta el primero aquí abajo.</p>
+  <p class="quiet">Aún no hay pesajes. Apunta el primero.</p>
   {{end}}
+</section>
 
-  <form class="panel form quickadd" method="post" action="{{.Base}}/cuerpo/peso">
-    <h3 class="panel-title">Apuntar peso</h3>
-    <div class="quickadd-row">
-      <label class="field">Fecha
-        <input type="date" name="fecha" value="{{$b.Weight.Date}}" max="{{.Tomorrow}}" required></label>
-      <label class="field">Peso <span class="help">kg</span>
-        <input name="peso" value="{{$b.Weight.Kg}}" inputmode="decimal" maxlength="6" placeholder="78,4" autocomplete="off" required></label>
-      <button class="btn primary">Apuntar</button>
-    </div>
-  </form>
+<form class="panel peso-rapido" method="post" action="{{.Base}}/cuerpo/peso">
+  <div class="form-grid">
+    <label class="field">Fecha
+      <input type="date" name="fecha" value="{{$b.Weight.Date}}" max="{{.Tomorrow}}" required {{.Invalid "fecha"}}>{{.FieldError "fecha"}}</label>
+    <label class="field">Peso <span class="help">kg</span>
+      <input name="peso" value="{{$b.Weight.Kg}}" inputmode="decimal" maxlength="6" placeholder="78,4" autocomplete="off" required {{.Invalid "peso"}}>{{.FieldError "peso"}}</label>
+    <button class="btn acento">Apuntar peso</button>
+  </div>
+</form>
 
+<section>
   {{with $b.Chart}}
   <figure class="chart">
-    <figcaption class="label">Peso por día (kg)</figcaption>
+    <figcaption class="chart-t">Peso por día (kg)</figcaption>
     <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Label}}">
       {{$x0 := .X0}}{{$x1 := .X1}}
       {{range .YTicks}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
@@ -52,11 +49,11 @@
 <section class="group" id="medidas">
   <div class="group-head">
     <h2 class="label">Medidas</h2>
-    <a class="more" href="{{.Base}}/cuerpo/dia?fecha={{.Today}}">Apuntar medidas <span aria-hidden="true">→</span></a>
+    <a class="link" href="{{.Base}}/cuerpo/dia?fecha={{.Today}}">Apuntar medidas</a>
   </div>
   {{with $b.Measures}}
   <div class="scroll">
-  <table class="history measures">
+  <table class="data measures">
     <thead><tr><th scope="col">Medida</th><th scope="col">Última</th><th scope="col">Desde la anterior</th><th scope="col">Desde la primera</th></tr></thead>
     <tbody>{{range .}}
       <tr><th scope="row">{{.Label}}</th><td class="nowrap">{{.Last}} <span class="muted">{{.LastDate}}</span></td><td class="tnum nowrap">{{with .Prev}}{{.}}{{else}}—{{end}}</td><td class="tnum">{{if .First}}<span class="nowrap">{{.First}}</span> <span class="muted nowrap">desde el {{.FirstDate}}</span>{{else}}—{{end}}</td></tr>{{end}}
@@ -70,23 +67,21 @@
 
 <section class="group" id="fotos">
   <h2 class="label">Fotos de progreso</h2>
-  <form class="panel form" method="post" action="{{.Base}}/fotos" enctype="multipart/form-data">
-    <div class="panel-head">
-      <h2>Subir una foto</h2>
-      <p>Mejor siempre con la misma luz, a la misma distancia y a la misma hora del día.</p>
-    </div>
+  <form class="panel" method="post" action="{{.Base}}/fotos" enctype="multipart/form-data">
+    <h2 class="titulo">Subir una foto</h2>
+  <p class="help">Mejor siempre con la misma luz, a la misma distancia y a la misma hora del día.</p>
     <div class="form-grid">
       <label class="field">Fecha
-        <input type="date" name="fecha" value="{{$b.Upload.Date}}" max="{{.Tomorrow}}" required></label>
+        <input type="date" name="fecha" value="{{$b.Upload.Date}}" max="{{.Tomorrow}}" required {{$.Invalid "foto-fecha"}}>{{$.FieldError "foto-fecha"}}</label>
       <label class="field">Pose
         <select name="pose">{{range $b.Poses}}<option value="{{.Key}}"{{if eq .Key $b.Upload.Pose}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
     </div>
     <label class="field">Nota <span class="help">opcional</span>
       <input name="nota" value="{{$b.Upload.Note}}" maxlength="200" autocomplete="off"></label>
     <label class="field">Foto <span class="help">JPEG o PNG, hasta 15 MB y 24 megapíxeles</span>
-      <input type="file" name="foto" accept="image/jpeg,image/png" required></label>
+      <input type="file" name="foto" accept="image/jpeg,image/png" required {{$.Invalid "foto"}}>{{$.FieldError "foto"}}</label>
     <div class="actions">
-      <button class="btn primary">Subir foto</button>
+      <button class="btn linea">Subir foto</button>
     </div>
     <p class="help privacy">Las fotos se guardan cifradas en tu servidor, sin datos de ubicación, y nunca pasan por la IA.</p>
   </form>
@@ -115,17 +110,17 @@
   <p class="quiet">Aún no hay fotos. Con una de frente, otra de perfil y otra de espalda cada pocas semanas se ve muy bien el cambio.</p>
   {{end}}
   {{with $b.PhotoMore}}<p class="quiet">Y {{.}} más antiguas, que no se enseñan aquí.</p>{{end}}
-
 </section>
 
 <section class="group">
   <h2 class="label">Últimos 30 días</h2>
   {{with $b.Logs}}
-  <ul class="list">{{range .}}
-    <li class="row"><a class="row-main" href="{{$.Base}}/cuerpo/dia?fecha={{.ISO}}"><span class="title">{{.Date}}</span><span class="meta">{{with .Text}}<span>{{.}}</span>{{end}}{{with .Note}}<span class="muted">{{.}}</span>{{end}}</span></a><span class="arrow" aria-hidden="true">→</span></li>{{end}}
+  <ul class="rows">{{range .}}
+    <li class="row"><a class="row-link" href="{{$.Base}}/cuerpo/dia?fecha={{.ISO}}"><span class="row-main row-title">{{.Date}}</span><span class="row-meta">{{with .Text}}<span>{{.}}</span>{{end}}{{with .Note}}<span class="muted">{{.}}</span>{{end}}</span></a></li>{{end}}
   </ul>
   {{else}}
   <p class="quiet">Nada apuntado en los últimos 30 días.</p>
   {{end}}
 </section>
+</div>
 {{template "foot" .}}{{end}}

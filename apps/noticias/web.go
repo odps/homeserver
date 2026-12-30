@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,16 +46,62 @@ type pageData struct {
 	Saved   map[string]bool // y los que están en Leer después
 	Save    bool            // se puede guardar en Leer después
 	Failed  saveFailure     // lo que no se ha podido guardar
+
+	// En Ajustes: el interés que sale abierto, el que se pregunta si borrar y lo escrito en
+	// el formulario que está mal.
+	Open, Deleting int64
+	typed          url.Values
 }
 
-// Item es una noticia con lo que necesita su plantilla. sec y n dicen dónde está.
-func (d *pageData) Item(sec, n int, it digestItem) itemView {
-	return itemView{it, itemID(sec, n), d.Read[it.Link], d.Saved[it.Link], d}
+// secView es una sección. Tras la quinta noticia, las demás van detrás de «y 7 más».
+type secView struct {
+	digestSection
+	ID          string
+	Lead        bool // la primera, con la noticia principal
+	First, Rest []itemView
+}
+
+// shown son las que se ven de cada sección: en tres columnas, la principal y cuatro al lado.
+const shown = 5
+
+// Secs son las secciones del digest con lo que necesitan sus plantillas.
+func (d *pageData) Secs() []secView {
+	out := make([]secView, 0, len(d.Digest.Sections))
+	for i, s := range d.Digest.Sections {
+		items := make([]itemView, len(s.Items))
+		for n, it := range s.Items {
+			items[n] = itemView{digestItem: it, ID: itemID(i, n), Read: d.Read[it.Link], Saved: d.Saved[it.Link], Page: d}
+			if s.Kind == "red" {
+				items[n].Rank = n + 1
+			}
+		}
+		v := secView{digestSection: s, ID: fmt.Sprintf("s%d", i), Lead: i == 0 && s.Kind != "red", First: items}
+		if len(items) > shown+1 { // por una sola no se pliega
+			v.First, v.Rest = items[:shown], items[shown:]
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// Hides dice si entre estas está la que no se ha podido guardar: entonces no se pliegan.
+func (d *pageData) Hides(items []itemView) bool {
+	return slices.ContainsFunc(items, func(it itemView) bool { return it.ID == d.Failed.ID })
+}
+
+// Typed es lo que se había escrito en ese campo, si su formulario es el que está mal; si
+// no, lo guardado.
+func (d *pageData) Typed(form, name, saved string) string {
+	if d.Error != nil && d.Field == form {
+		return d.typed.Get(name)
+	}
+	return saved
 }
 
 type itemView struct {
 	digestItem
 	ID          string
+	Rank        int // su puesto, en las listas de una red; 0 en las demás
 	Read, Saved bool
 	Page        *pageData
 }
@@ -123,24 +170,21 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Foot: "Cada titular enlaza al medio que lo publica. Selección automática por cobertura, sin algoritmos de enganche.",
 		Web:  webFS,
 		Funcs: template.FuncMap{
-			"ago":       ago,
-			"longDay":   longDay,
-			"plus":      func(n int) string { return fmt.Sprintf("y %d más", n) },
-			"join":      strings.Join,
-			"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
-			"inc":       func(n int) int { return n + 1 },
-			"twodigits": func(n int) string { return fmt.Sprintf("%02d", n) },
+			"ago":     ago,
+			"longDay": longDay,
+			"plus":    func(n int) string { return fmt.Sprintf("y %d más", n) },
+			"join":    strings.Join,
+			"inc":     func(n int) int { return n + 1 },
 		},
 		Flashes: map[string]string{
 			"ajustes":  "Ajustes guardados.",
 			"tema":     "Interés guardado.",
 			"feed":     "Feed añadido.",
 			"borrado":  "Borrado.",
-			"rehecho":  "Digest de hoy preparado de nuevo con lo último.",
+			"rehecho":  "Preparado de nuevo con lo último.",
 			"guardada": "Guardada en Leer después.",
 			"ya":       "Ya la tenías en Leer después.",
 		},
-		ShellOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -334,14 +378,17 @@ func (w *web) daysPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	if err != nil {
 		return err
 	}
-	return w.Render(rw, r, "days.html", &pageData{Page: ui.Page{Tab: "dias"}, Days: days})
+	return w.Render(rw, r, "days.html", &pageData{Page: ui.Page{Title: "Archivo", Tab: "dias"}, Days: days})
 }
 
 func (w *web) settings(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	return w.renderSettings(rw, r, who, nil)
+	return w.renderSettings(rw, r, who, nil, "", nil)
 }
 
-func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Identity, problem error) error {
+// renderSettings pinta los ajustes. Con problem, field es el campo que está mal (o el
+// formulario, en los intereses, que repiten nombres) y tried, los ajustes que se querían
+// guardar: se enseña lo escrito y no lo guardado.
+func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Identity, problem error, field string, tried *prefs) error {
 	ctx := r.Context()
 	p, err1 := w.svc.store.prefs(ctx, who.User)
 	topics, err2 := w.svc.store.topics(ctx, who.User)
@@ -353,7 +400,20 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return err
 	}
-	data := pageData{Page: ui.Page{Tab: "ajustes", Error: problem}, Prefs: p, Topics: topics, Feeds: states}
+	data := pageData{Page: ui.Page{Title: "Ajustes", Tab: "ajustes", Error: problem, Field: field}, Prefs: p, Topics: topics, Feeds: states, typed: r.PostForm}
+	data.Open, _ = strconv.ParseInt(r.URL.Query().Get("tema"), 10, 64)
+	data.Deleting, _ = strconv.ParseInt(r.URL.Query().Get("quitar"), 10, 64)
+	for _, r := range p.Reddit {
+		data.Reddit += "r/" + r + " "
+		data.Subs = append(data.Subs, subView{Name: "r/" + r, State: states[redditFeedURL(r)]})
+	}
+	data.Reddit = strings.TrimSpace(data.Reddit)
+	if tried != nil {
+		p, data.Prefs = *tried, *tried
+	}
+	if field == "reddit" {
+		data.Reddit = r.FormValue("reddit")
+	}
 	for _, g := range generalSources {
 		data.General = append(data.General, generalView{generalSource: g, Enabled: !slices.Contains(p.Disabled, g.Key), State: states[g.URL]})
 	}
@@ -365,23 +425,21 @@ func (w *web) renderSettings(rw http.ResponseWriter, r *http.Request, who app.Id
 			data.Themes = append(data.Themes, v)
 		}
 	}
-	for _, r := range p.Reddit {
-		data.Reddit += "r/" + r + " "
-		data.Subs = append(data.Subs, subView{Name: "r/" + r, State: states[redditFeedURL(r)]})
-	}
-	data.Reddit = strings.TrimSpace(data.Reddit)
 	if problem != nil {
 		data.Status = http.StatusBadRequest
 	}
 	return w.Render(rw, r, "settings.html", &data)
 }
 
-// saved vuelve a los ajustes con el aviso, o enseña ahí lo que hay que corregir.
-func (w *web) saved(rw http.ResponseWriter, r *http.Request, who app.Identity, err error, ok string) error {
+// topicPath son los ajustes con ese interés abierto y delante.
+func topicPath(id int64) string { return fmt.Sprintf("/ajustes?tema=%d#tema-%d", id, id) }
+
+// topicSaved vuelve al interés que se ha tocado, o enseña ahí lo que hay que corregir.
+func (w *web) topicSaved(rw http.ResponseWriter, r *http.Request, who app.Identity, id int64, err error, field, ok string) error {
 	if err != nil {
-		return w.renderSettings(rw, r, who, err)
+		return w.renderSettings(rw, r, who, err, field, nil)
 	}
-	return httpx.Back(rw, r, "/ajustes", ok)
+	return httpx.Back(rw, r, topicPath(id), ok)
 }
 
 func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
@@ -393,6 +451,7 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 	// cada una manda solo sus campos y «part» dice cuál es.
 	switch r.FormValue("part") {
 	case "secciones":
+		p.World = r.FormValue("world") != ""
 		p.Presets = []string{}
 		for _, pr := range presets {
 			if r.FormValue("preset_"+pr.Key) != "" {
@@ -401,10 +460,12 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 		}
 		subs, bad := subreddits(strings.FieldsFunc(r.FormValue("reddit"), func(c rune) bool { return c == ',' || unicode.IsSpace(c) }))
 		if len(bad) > 0 {
-			return w.renderSettings(rw, r, who, app.Bad("Estos subforos no tienen un nombre válido: "+strings.Join(bad, ", ")))
+			return w.renderSettings(rw, r, who, app.Bad("Estos subforos no tienen un nombre válido: "+strings.Join(bad, ", ")), "reddit", &p)
 		}
-		p.Reddit = subs[:min(len(subs), maxSubreddits)]
-		p.World = r.FormValue("world") != ""
+		if len(subs) > maxSubreddits {
+			return w.renderSettings(rw, r, who, app.Bad(fmt.Sprintf("Son %d subforos, y caben %d.", len(subs), maxSubreddits)), "reddit", &p)
+		}
+		p.Reddit = subs
 	case "medios":
 		p.Disabled = []string{}
 		for _, g := range generalSources {
@@ -413,46 +474,61 @@ func (w *web) savePrefs(rw http.ResponseWriter, r *http.Request, who app.Identit
 			}
 		}
 	default:
-		var err1, err2, err3 error
 		p.DigestAt = r.FormValue("digest_at")
-		p.TopCount, err1 = strconv.Atoi(r.FormValue("top_count"))
-		p.WorldCount, err2 = strconv.Atoi(r.FormValue("world_count"))
-		p.TopicCount, err3 = strconv.Atoi(r.FormValue("topic_count"))
 		p.AISummary = r.FormValue("ai_summary") != ""
-		if errors.Join(err1, err2, err3) != nil {
-			return w.renderSettings(rw, r, who, errPrefs)
+		if _, err := time.Parse("15:04", strings.TrimSpace(p.DigestAt)); err != nil {
+			return w.renderSettings(rw, r, who, app.Bad("La hora va como 07:00."), "digest_at", &p)
+		}
+		for _, c := range []struct {
+			field, label string
+			n            *int
+			least, most  int
+		}{{"top_count", "Lo más importante", &p.TopCount, 3, 30}, {"world_count", "En el mundo", &p.WorldCount, 3, 30}, {"topic_count", "Por sección", &p.TopicCount, 1, 15}} {
+			if *c.n, err = strconv.Atoi(strings.TrimSpace(r.FormValue(c.field))); err != nil || *c.n < c.least || *c.n > c.most {
+				return w.renderSettings(rw, r, who, app.Bad(fmt.Sprintf("«%s» va de %d a %d noticias.", c.label, c.least, c.most)), c.field, &p)
+			}
 		}
 	}
 	if err = p.check(); err == nil {
 		err = w.svc.store.savePrefs(r.Context(), who.User, p)
 	}
-	return w.saved(rw, r, who, err, "ajustes")
+	if err != nil {
+		return w.renderSettings(rw, r, who, err, "", &p)
+	}
+	return httpx.Back(rw, r, "/ajustes", "ajustes")
 }
 
 func (w *web) addTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
-	_, err := w.svc.addTopic(r.Context(), who.User, r.FormValue("name"), r.FormValue("query"))
-	return w.saved(rw, r, who, err, "tema")
+	id, err := w.svc.addTopic(r.Context(), who.User, r.FormValue("name"), r.FormValue("query"))
+	return w.topicSaved(rw, r, who, id, err, "nuevo", "tema")
 }
 
 func (w *web) editTopic(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	id := httpx.ID(r)
 	if r.FormValue("action") == "delete" {
-		w.svc.store.deleteTopic(r.Context(), who.User, id)
+		if err := w.svc.store.deleteTopic(r.Context(), who.User, id); err != nil && !errors.Is(err, errNotFound) {
+			return err
+		}
 		return httpx.Back(rw, r, "/ajustes", "borrado")
 	}
 	err := w.svc.updateTopic(r.Context(), who.User, id, r.FormValue("name"), r.FormValue("query"))
-	return w.saved(rw, r, who, err, "tema")
+	return w.topicSaved(rw, r, who, id, err, fmt.Sprintf("tema-%d", id), "tema")
 }
 
 func (w *web) addFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	id := httpx.ID(r)
 	_, err := w.svc.addFeed(r.Context(), who.User, id, r.FormValue("url"))
-	return w.saved(rw, r, who, err, "feed")
+	return w.topicSaved(rw, r, who, id, err, fmt.Sprintf("feed-%d", id), "feed")
 }
 
 func (w *web) deleteFeed(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	id := httpx.ID(r)
-	w.svc.store.deleteOwnFeed(r.Context(), who.User, id)
+	if err := w.svc.store.deleteOwnFeed(r.Context(), who.User, id); err != nil && !errors.Is(err, errNotFound) {
+		return err
+	}
+	if topic, err := strconv.ParseInt(r.PostForm.Get("tema"), 10, 64); err == nil {
+		return httpx.Back(rw, r, topicPath(topic), "borrado")
+	}
 	return httpx.Back(rw, r, "/ajustes", "borrado")
 }
 

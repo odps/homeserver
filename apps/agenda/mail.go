@@ -575,8 +575,11 @@ func (m *mailer) fetchBatch(ctx context.Context, c *imapclient.Client, a *mailAc
 	}
 	saved := 0
 	for _, u := range uids {
+		if err := ctx.Err(); err != nil {
+			return saved, err // lo que falta, en la siguiente: el lote no consta como leído
+		}
 		h, ok := info[u]
-		if !ok || ctx.Err() != nil {
+		if !ok {
 			continue
 		}
 		msg := fromIMAP(a.ID, h, bodies[u])
@@ -591,7 +594,11 @@ func (m *mailer) fetchBatch(ctx context.Context, c *imapclient.Client, a *mailAc
 		saved++
 		if id != 0 {
 			msg.ID = id
-			if err := m.store.trackShipment(ctx, a.Owner, msg); err != nil {
+			// Aunque se acabe el tiempo: el correo ya está guardado y no vuelve a pasar por aquí.
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			err := m.store.trackShipment(tctx, a.Owner, msg)
+			cancel()
+			if err != nil {
 				m.log.Warn("envíos", "cuenta", a.ID, "fallo", errKind(err))
 			}
 		}

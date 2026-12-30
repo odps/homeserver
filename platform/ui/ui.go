@@ -16,6 +16,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -74,6 +75,7 @@ type Page struct {
 	Tabs    []Tab  // si no son las de siempre (llevan a algo que se está viendo)
 	Flash   string // aviso de que algo ha ido bien; sin él, el de ?ok=
 	Error   error  // lo que hay que corregir, de lo que se ha escrito (app.Bad)
+	Field   string // el name del campo que está mal, si es uno: lo usan Invalid y FieldError
 	Status  int    // estado HTTP; 0 es 200
 	Script  string // un fichero de static/ que necesita esta página («lista.js»)
 	Class   string // otra clase para el <body>
@@ -109,6 +111,25 @@ func (p *Page) Static(name string) string {
 		return p.kit.path(name)
 	}
 	return p.Base + p.kit.path(name)
+}
+
+// Invalid son los atributos del campo name si es el que está mal: el navegador va a él, y
+// quien no ve la pantalla oye el texto de FieldError.
+func (p *Page) Invalid(name string) template.HTMLAttr {
+	if p.Error == nil || name != p.Field {
+		return ""
+	}
+	return template.HTMLAttr(`aria-invalid="true" aria-describedby="mal-` + template.HTMLEscapeString(name) + `" autofocus`)
+}
+
+// FieldError es lo que hay que corregir en el campo name, para ponerlo detrás de él:
+//
+//	<label class="field">Título<input name="titulo" value="{{.Text}}" {{.Invalid "titulo"}}>{{.FieldError "titulo"}}</label>
+func (p *Page) FieldError(name string) template.HTML {
+	if p.Error == nil || name != p.Field {
+		return ""
+	}
+	return template.HTML(`<span class="mal" id="mal-` + template.HTMLEscapeString(name) + `">` + template.HTMLEscapeString(p.Error.Error()) + `</span>`)
 }
 
 // Brand es adónde lleva la marca de la barra.
@@ -176,7 +197,7 @@ type Kit struct {
 }
 
 // own son las plantillas que una app no puede cambiar: la carcasa y las piezas.
-// «bar-extra» sí. Con ShellOnly, solo las de la carcasa: la app aún lleva sus piezas, y
+// «bar-extra» y «cuenta-extra» sí. Con ShellOnly, solo las de la carcasa: la app aún lleva sus piezas, y
 // alguna se llama igual.
 var (
 	ownShell  = []string{"head", "foot", "fallo"}
@@ -224,7 +245,62 @@ func New(a App) (*Kit, error) {
 
 // Execute pinta una plantilla de la app. Antes hay que llamar a Prepare.
 func (k *Kit) Execute(w io.Writer, name string, d Data) error {
-	return k.pages.ExecuteTemplate(w, name, d)
+	if d.Shell().Error == nil || k.ShellOnly {
+		return k.pages.ExecuteTemplate(w, name, d)
+	}
+	var b strings.Builder
+	if err := k.pages.ExecuteTemplate(&b, name, d); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, errorBelowTitle(b.String()))
+	return err
+}
+
+var (
+	errorLine = regexp.MustCompile(`<p class="toast error" role="alert">[^<]*</p>\n`) // la de «head»
+	heroOpen  = regexp.MustCompile(`<(header|section|div) class="hero[" ]`)
+)
+
+// errorBelowTitle baja el error de encima del título a debajo, junto al formulario. «head» lo
+// pone antes de saber qué título hay, y así las plantillas no tienen que acordarse. Si el
+// formulario va antes que el título, se queda arriba.
+func errorBelowTitle(page string) string {
+	at := errorLine.FindStringIndex(page)
+	if at == nil {
+		return page
+	}
+	line, rest := page[at[0]:at[1]], page[at[1]:]
+	end := -1
+	form := strings.Index(rest, "<form")
+	if hero := heroOpen.FindStringSubmatchIndex(rest); hero != nil && (form < 0 || hero[0] < form) {
+		end = closing(rest, hero[0], rest[hero[2]:hero[3]])
+	} else if h1 := strings.Index(rest, "</h1>"); h1 >= 0 && (form < 0 || h1 < form) {
+		end = h1 + len("</h1>")
+	}
+	if end < 0 {
+		return page
+	}
+	return page[:at[0]] + rest[:end] + "\n" + line + rest[end:]
+}
+
+// closing es dónde acaba el elemento tag que empieza en from.
+func closing(s string, from int, tag string) int {
+	for i, depth := from, 0; ; {
+		open, shut := strings.Index(s[i:], "<"+tag), strings.Index(s[i:], "</"+tag+">")
+		if shut < 0 {
+			return -1
+		}
+		if open >= 0 && open < shut {
+			depth++
+			i += open + 1
+			continue
+		}
+		depth--
+		i += shut + len("</"+tag+">")
+		if depth == 0 {
+			return i
+		}
+	}
 }
 
 // Prepare completa la Page de d con lo que es igual en todas.
@@ -259,16 +335,17 @@ func initial(name string) string {
 
 // confirmView es lo que recibe la pieza «confirm».
 type confirmView struct {
-	Href, Ask, Title, Text, Yes string
-	On                          bool
+	Href, Ask, Title, Text, Yes, Open string
+	On                                bool
 }
 
 // newConfirm es la función «confirm» de las plantillas:
 //
 //	{{template "confirm" (confirm . (printf "/nota/%d" .ID) "¿Ya no la quieres?" "¿Borrar esta nota?" "No se puede deshacer." "Sí, borrarla")}}
 //
-// path es la página de lo que se borra; el POST va a path + "/borrar".
-func newConfirm(d Data, path, ask, title, text, yes string) confirmView {
+// path es la página de lo que se borra; el POST va a path + "/borrar". El botón que lo abre
+// dice «Borrar…», o lo que se ponga detrás: «Dejar de seguir…».
+func newConfirm(d Data, path, ask, title, text, yes string, open ...string) confirmView {
 	p := d.Shell()
-	return confirmView{p.Base + path, ask, title, text, yes, p.Confirm}
+	return confirmView{p.Base + path, ask, title, text, yes, append(open, "Borrar…")[0], p.Confirm}
 }

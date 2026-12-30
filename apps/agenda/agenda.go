@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,8 @@ type entry struct {
 	Others   []string   `json:"otros_avisos,omitempty"` // a una hora fija, desde el final…: se ven, no se cambian aquí
 	Calendar string     `json:"calendario"`
 	Routine  bool       `json:"rutina,omitempty"` // del calendario de rutinas
+	Source   string     `json:"origen,omitempty"` // papeles: es suyo, y se cambia allí
+	SourceAt string     `json:"-"`                // y su página
 	Done     bool       `json:"hecha,omitempty"`
 	Overdue  bool       `json:"vencida,omitempty"`
 }
@@ -105,7 +108,10 @@ func (s *service) entryFrom(o object, cal *ical.Calendar, occ *occurrence, home 
 		c = occ.Comp
 	}
 	e := entry{ID: o.ID, APIID: o.APIID, Rev: o.Rev, Series: repeats(m), Kind: "evento", Title: text(c, ical.PropSummary), Location: text(c, ical.PropLocation),
-		Notes: text(c, ical.PropDescription), Calendar: o.Calendar, Alarms: alarmMinutes(c), Others: otherAlarms(c), Routine: o.Calendar == routinesSlug}
+		Notes: text(c, ical.PropDescription), Calendar: o.Calendar, Alarms: alarmMinutes(c), Others: otherAlarms(c), Routine: o.Calendar == routinesSlug, Source: o.source()}
+	if e.Source != "" {
+		e.SourceAt = deadlinePath(o.Name)
+	}
 	if m.Name == ical.CompToDo {
 		e.Kind = "tarea"
 		d, _ := derive(cal)
@@ -129,6 +135,9 @@ func (s *service) entryFrom(o object, cal *ical.Calendar, occ *occurrence, home 
 	}
 	if ok {
 		start, end = start.In(madrid), end.In(madrid)
+		if end.Year() > 9999 { // no cabe en el JSON de las tools
+			end = start
+		}
 		e.Start, e.AllDay = &start, allDay
 		if e.Kind == "evento" {
 			e.End = &end
@@ -237,6 +246,9 @@ func (s *service) searchEntries(ctx context.Context, owner, q string) ([]entry, 
 
 // create crea un evento o una tarea en un calendario (por defecto, el primero).
 func (s *service) create(ctx context.Context, owner, calendar, comp string, in eventInput) (entry, error) {
+	if err := in.checkYears(); err != nil {
+		return entry{}, err
+	}
 	c, err := s.pickCalendar(ctx, owner, calendar)
 	if err != nil {
 		return entry{}, err
@@ -280,10 +292,16 @@ func (s *service) update(ctx context.Context, owner string, id int64, in eventIn
 
 // updateIf es update si may, con lo que hay guardado en ese momento, no da un error.
 func (s *service) updateIf(ctx context.Context, owner string, id int64, in eventInput, may func(*ical.Calendar) error) (entry, error) {
+	if err := in.checkYears(); err != nil {
+		return entry{}, err
+	}
 	for try := 0; try < 3; try++ {
 		o, err := s.store.objectByID(ctx, owner, id)
 		if err != nil {
 			return entry{}, err
+		}
+		if o.source() != "" {
+			return entry{}, errPapeles
 		}
 		cal, err := decodeCal(o.Data)
 		if err != nil {
@@ -367,6 +385,9 @@ func (s *service) remove(ctx context.Context, owner string, id int64) (entry, er
 	o, err := s.store.objectByID(ctx, owner, id)
 	if err != nil {
 		return e, err
+	}
+	if o.source() != "" {
+		return e, errPapeles
 	}
 	return e, s.store.deleteObject(ctx, o.CollID, o.Name, "")
 }
@@ -452,9 +473,27 @@ func (s *service) removeContact(ctx context.Context, owner string, id int64) (co
 
 // ---- Avisos ----
 
+// onTime es hasta cuándo un aviso sale a su hora. Pasado, sale tarde: si aún sirve (late).
+const onTime = 30 * time.Minute
+
+// late dice si un aviso que no pudo salir a su hora (la app o el móvil estuvieron parados)
+// todavía sirve: una cita, mientras no haya empezado; lo de todo el día (un cumpleaños, un papel
+// que caduca), hasta que acabe ese día; una tarea, hasta un día después de vencer (o, si no
+// vence, de su aviso).
+func late(f fired, now time.Time) bool {
+	limit := f.Start
+	if limit.IsZero() {
+		limit = f.At
+	}
+	if f.AllDay || f.Comp.Name == ical.CompToDo {
+		limit = limit.In(madrid).AddDate(0, 0, 1)
+	}
+	return now.Before(limit)
+}
+
 // fireAlarms manda (a la cola de avisos) los avisos que han llegado a su
-// hora y calcula el siguiente de cada evento. Los que se pasaron hace más de
-// media hora (la app estuvo parada) se saltan.
+// hora y calcula el siguiente de cada evento. Lo que falle se repite en la
+// vuelta siguiente: un aviso solo se da por dado si ha quedado guardado.
 func (s *service) fireAlarms(ctx context.Context) {
 	now := s.now()
 	due, err := s.store.dueAlarms(ctx, now)
@@ -465,29 +504,43 @@ func (s *service) fireAlarms(ctx context.Context) {
 	for _, a := range due {
 		cal, err := decodeCal(a.Data)
 		if err != nil {
-			s.store.setNextAlarm(ctx, a.ID, a.ETag, time.Time{})
+			// No se puede leer, ni aquí ni en ninguna pantalla: que no se mire cada minuto.
+			s.log.Error("aviso de un evento que no se lee", "fallo", errKind(err))
+			if err := s.store.passAlarm(ctx, a, nil, "", time.Time{}, now); err != nil {
+				s.log.Warn("aviso", "fallo", errKind(err))
+			}
 			continue
 		}
-		p, _ := s.store.prefs(ctx, a.Owner)
-		if p.RemindersOn && now.Sub(a.Next) < 30*time.Minute {
-			for _, occ := range firing(cal, a.Next.Add(-time.Second), now) {
-				e := s.entryFrom(a.object, cal, &occ, p.Home)
-				if err := s.store.addNotice(ctx, a.Owner, "recordatorio", reminderText(e, now), doneRef(a.ID, cal), now); err != nil {
-					s.log.Warn("aviso", "fallo", errKind(err))
+		p, err := s.store.prefs(ctx, a.Owner)
+		if err != nil {
+			s.log.Warn("aviso", "fallo", errKind(err))
+			continue
+		}
+		var texts []string
+		if p.RemindersOn {
+			for _, f := range firing(cal, a.Next.Add(-time.Second), now) {
+				if now.Sub(f.At) < onTime || late(f, now) {
+					texts = append(texts, reminderText(s.entryFrom(a.object, cal, &f.occurrence, p.Home), now))
 				}
 			}
 		}
-		s.store.setNextAlarm(ctx, a.ID, a.ETag, nextAlarm(cal, now))
+		if err := s.store.passAlarm(ctx, a, texts, doneRef(a.ID, cal), nextAlarm(cal, now), now); err != nil {
+			s.log.Warn("aviso", "fallo", errKind(err))
+		}
 	}
 }
 
 func reminderText(e entry, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("Recordatorio: " + e.Title)
-	if e.Start != nil {
+	if e.Start != nil && !e.Start.IsZero() { // una tarea sin fecha puede tener un aviso a su hora
 		start := e.Start.In(madrid)
 		day := ""
-		switch dayStart(start).Sub(dayStart(now)) / (24 * time.Hour) {
+		// Redondeado: el día que cambia la hora no tiene 24.
+		days := int(math.Round(dayStart(start).Sub(dayStart(now)).Hours() / 24))
+		switch days {
+		case -1:
+			day = "ayer"
 		case 0:
 			day = "hoy"
 		case 1:
@@ -495,13 +548,21 @@ func reminderText(e entry, now time.Time) string {
 		default:
 			day = "el " + dayLabel(start)
 		}
+		due := "\nVence "
+		if days < 0 || !e.AllDay && now.Sub(start) >= onTime {
+			due = "\nVencía "
+		}
 		switch {
 		case e.Kind == "tarea" && e.AllDay:
-			b.WriteString("\nVence " + day + ".")
+			b.WriteString(due + day + ".")
 		case e.Kind == "tarea":
-			b.WriteString("\nVence " + day + " a las " + start.Format("15:04") + ".")
+			b.WriteString(due + day + " a las " + start.Format("15:04") + ".")
 		case e.AllDay:
-			b.WriteString("\n" + strings.ToUpper(day[:1]) + day[1:] + ", todo el día.")
+			b.WriteString("\n" + strings.ToUpper(day[:1]) + day[1:] + ", todo el día")
+			if days > 1 {
+				fmt.Fprintf(&b, " (faltan %d días)", days)
+			}
+			b.WriteString(".")
 		default:
 			b.WriteString("\n" + strings.ToUpper(day[:1]) + day[1:] + " a las " + start.Format("15:04") + ".")
 		}
@@ -924,12 +985,18 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 	local := now.In(madrid)
 	day, hm := local.Format("2006-01-02"), local.Format("15:04")
 	p, err := s.store.prefs(ctx, owner)
-	if err != nil || !p.SummaryOn || hm < p.SummaryAt || hm >= "12:00" {
+	if err != nil {
+		s.log.Warn("resumen de la mañana", "fallo", errKind(err))
+		return
+	}
+	if !p.SummaryOn || hm < p.SummaryAt || hm >= "12:00" {
 		return
 	}
 	var last string
-	s.store.db.QueryRow(ctx, `SELECT summary_day FROM users WHERE username = $1`, owner).Scan(&last)
-	if last == day {
+	if err := s.store.db.QueryRow(ctx, `SELECT summary_day FROM users WHERE username = $1`, owner).Scan(&last); err != nil || last == day {
+		if err != nil {
+			s.log.Warn("resumen de la mañana", "fallo", errKind(err))
+		}
 		return
 	}
 	if v, busy := s.summaries.LoadOrStore(owner, day); busy && v == day {
@@ -938,12 +1005,12 @@ func (s *service) dueSummary(ctx context.Context, owner string) {
 	s.once("resumen de la mañana", func(ctx context.Context) {
 		defer s.summaries.Delete(owner)
 		text, err := s.summary(ctx, owner, now, p.SummaryAI)
-		if err != nil {
-			s.log.Warn("resumen de la mañana", "fallo", errKind(err))
-			return
+		if err == nil {
+			err = s.store.addSummary(ctx, owner, day, text, now)
 		}
-		s.store.db.Exec(ctx, `UPDATE users SET summary_day = $2 WHERE username = $1`, owner, day)
-		s.store.addNotice(ctx, owner, "resumen", text, "", now)
+		if err != nil { // en la vuelta siguiente, otra vez
+			s.log.Warn("resumen de la mañana", "fallo", errKind(err))
+		}
 	})
 }
 

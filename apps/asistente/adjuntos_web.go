@@ -459,7 +459,7 @@ func (a *agent) recibeUbicacion(ctx context.Context, c config, id string, in sit
 		return texto, 0, nil
 	}
 	if id != "" {
-		q.apuntaOrden(ordenAtendida{id, seq, texto})
+		q.apuntaOrden(ordenAtendida{id: id, seq: seq, texto: texto})
 	}
 	a.avisaPaginas(chat)
 	return texto, seq, nil

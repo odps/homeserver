@@ -1,51 +1,91 @@
 {{define "datos.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Hábitos</p>
-  <h1 class="date">Datos</h1>
-  <p class="lead">Lo cumplido de cada hábito y cómo se relaciona con tu diario. Son medias simples, calculadas aquí: no prueban causas.</p>
-</section>
+<section class="hero"><h1>Datos</h1></section>
 
 {{if .Stats}}
-<section class="group">
-  <h2 class="label">Cumplimiento</h2>
-  <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th scope="col">Hábito</th><th scope="col">Racha</th><th scope="col">Mejor</th><th scope="col">Este mes</th><th scope="col">30 días</th></tr></thead>
-      <tbody>
-        {{range .Stats}}
-        <tr><th scope="row"><a href="{{$.Base}}/habito/{{.ID}}">{{.Label}}</a><br><span class="help">{{.Week}}</span></th>
-          <td class="tnum">{{with .Streak}}{{.}}{{else}}—{{end}}</td><td class="tnum">{{with .Best}}{{.}}{{else}}—{{end}}</td>
-          <td class="tnum">{{.Month}}</td><td class="tnum">{{.Last30}}</td></tr>
-        {{end}}
-      </tbody>
-    </table>
-  </div>
-  <p class="help">En los diarios y de días concretos, días hechos de los que tocaban; en los semanales, veces hechas de las previstas. Hoy y la semana en curso solo cuentan si ya están cumplidos.</p>
+<div class="reparto">
+<div>
+<section>
+  <h2 class="titulo">Cumplimiento</h2>
+  <table class="data cumple">
+    <thead><tr><th scope="col">Hábito</th><th scope="col">Racha</th><th class="mas" scope="col">Mejor</th><th class="mas" scope="col">Este mes</th><th scope="col">30 días</th></tr></thead>
+    <tbody>
+      {{range .Stats}}
+      <tr><th scope="row"><a href="{{$.Base}}/habito/{{.ID}}">{{.Label}}</a></th>
+        <td>{{with .Streak}}{{.}}{{else}}—{{end}}</td><td class="mas">{{with .Best}}{{.}}{{else}}—{{end}}</td>
+        <td class="mas">{{.Month}}</td><td>{{.Last30}}</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  <p class="help">Días hechos de los que tocaban; en los semanales, veces de las previstas. Hoy y esta semana solo cuentan si ya están cumplidos.</p>
 </section>
 
 <section class="group">
-  <h2 class="label">Con tu diario (últimos {{.Range}} días)</h2>
+  <h2 class="titulo">Con tu diario, en {{.Range}} días</h2>
   <ul class="corrs">
     {{range .Corrs}}
-    <li class="corr">
+    <li>
       <h3>{{.Label}}</h3>
-      {{if .Enough}}
       <p>Ánimo: <strong class="tnum">{{.Mood}}</strong>.</p>
       {{with .Energy}}<p>Energía: <span class="tnum">{{.}}</span>.</p>{{end}}
       {{with .Sleep}}<p>Sueño: <span class="tnum">{{.}}</span>.</p>{{end}}
-      <p class="n">{{.DoneN}} días hecho y {{.OtherN}} sin hacer, con el ánimo apuntado.</p>
-      {{else}}
-      <p class="n">{{.Missing}}</p>
-      {{end}}
+      <p class="help">{{.DoneN}} días hecho y {{.OtherN}} sin hacer.</p>
     </li>
     {{end}}
   </ul>
-  {{with .SleepCorr}}<p class="quiet">😴 {{.}}</p>{{end}}
+  {{with .SleepCorr}}<p>{{.}}</p>{{end}}
+  {{with .Missing}}<p class="quiet">{{.}}</p>{{end}}
+  <p class="help">Son medias simples: no prueban causas.</p>
 </section>
+</div>
+
+{{with .Month}}
+<section class="lado mes" id="mes">
+  {{template "meses" .}}
+  {{with $.MonthAvg}}
+  <div class="stats">
+    {{if .HasMood}}<div class="stat"><span class="stat-label">Ánimo medio</span><span class="stat-value tnum">{{.Mood}}</span><span class="stat-meta">de 5</span></div>{{end}}
+    {{if .HasEnergy}}<div class="stat"><span class="stat-label">Energía media</span><span class="stat-value tnum">{{.Energy}}</span><span class="stat-meta">de 5</span></div>{{end}}
+    {{if .HasSleep}}<div class="stat"><span class="stat-label">Sueño medio</span><span class="stat-value tnum">{{.Sleep}}</span></div>{{end}}
+    <div class="stat"><span class="stat-label">Días escritos</span><span class="stat-value tnum">{{.Days}}</span></div>
+  </div>
+  {{with .BestTag}}<p class="quiet">La etiqueta con mejor ánimo: «{{.}}», {{$.MonthAvg.BestTagMood}} de media.</p>{{end}}
+  {{else}}
+  <p class="quiet">Nada escrito este mes.</p>
+  {{end}}
+  {{if $.MonthAvg}}{{with $.Chart}}
+  <figure class="chart">
+    <figcaption class="legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="mood" d="M0 6h12"/></svg>Ánimo</span>{{if .HasEnergy}}<span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="energy" d="M0 6h12"/></svg>Energía</span>{{end}}<span class="muted">de 1 a 5</span></figcaption>
+    <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Ánimo y energía de cada día del mes">
+      {{$x0 := .X0}}{{$x1 := .X1}}
+      {{range .Grid}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.}}" y2="{{.}}"/>{{end}}
+      {{range .YTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+      {{range .XTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+      {{range .Energy}}<polyline class="energy" points="{{.}}"/>{{end}}
+      {{range .Mood}}<polyline class="mood" points="{{.}}"/>{{end}}
+      {{range .EnergyDots}}<circle class="pt-energy" cx="{{.X}}" cy="{{.Y}}" r="3"><title>{{.Title}}</title></circle>{{end}}
+      {{range .MoodDots}}<circle class="pt-mood" cx="{{.X}}" cy="{{.Y}}" r="4"><title>{{.Title}}</title></circle>{{end}}
+    </svg>
+  </figure>
+  {{if .HasSleep}}
+  <figure class="chart">
+    <figcaption class="legend"><span><svg viewBox="0 0 12 12" aria-hidden="true"><rect class="sleep" width="12" height="12" rx="2"/></svg>Horas de sueño</span></figcaption>
+    <svg viewBox="0 0 {{.W}} {{.SleepH}}" role="img" aria-label="Horas de sueño de cada día del mes">
+      {{$x0 := .X0}}{{$x1 := .X1}}
+      {{range .SleepGrid}}<line class="grid" x1="{{$x0}}" x2="{{$x1}}" y1="{{.}}" y2="{{.}}"/>{{end}}
+      {{range .SleepTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+      {{range .SleepXTicks}}<text class="tick" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Text}}</text>{{end}}
+      {{range .Bars}}<rect class="sleep" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="1.5"><title>{{.Title}}</title></rect>{{end}}
+    </svg>
+  </figure>
+  {{end}}
+  {{end}}{{end}}
+</section>
+{{end}}
+</div>
 {{else}}
 <section class="empty">
   <p class="big">Aún no hay datos.</p>
-  <p>Crea un hábito y márcalo unos días; si además escribes el diario, aquí verás cómo se relacionan. <a href="{{.Base}}/habito/nuevo">Crear un hábito</a>.</p>
+  <a class="btn primary" href="{{.Base}}/habito/nuevo">Crear un hábito</a>
 </section>
 {{end}}
 {{template "foot" .}}{{end}}

@@ -34,6 +34,7 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
       <div class="cuenta-menu">
         <p class="cuenta-quien">{{.}}</p>
         <a href="{{$.Shell.Base}}/_cuenta">Mi cuenta</a>
+        {{template "cuenta-extra" $}}
         <form method="post" action="{{$.Shell.Base}}/_logout"><button type="submit">Salir</button></form>
       </div>
     </details>{{end}}
@@ -47,9 +48,12 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
 {{- /* Un botón de la app en la barra: se define otra vez en su layout.html. */ -}}
 {{define "bar-extra"}}{{end}}
 
+{{- /* Más enlaces en el menú de la cuenta; igual, y recibe la página entera. */ -}}
+{{define "cuenta-extra"}}{{end}}
+
 {{define "foot"}}{{with .Shell}}
 </main>
-<footer class="foot"><p>{{.App.Foot}}</p><p class="ver">{{.Version}}</p></footer>
+<footer class="foot"><p>{{.App.Foot}}</p><p class="version">{{.Version}}</p></footer>
 </body>
 </html>
 {{end}}{{end}}
@@ -87,12 +91,12 @@ del otro lado está httpx.Site.Delete. */ -}}
   <input type="hidden" name="confirmar" value="1">
   <p><strong>{{.Title}}</strong> {{.Text}}</p>
   <div class="actions">
+    <a class="btn" href="{{.Href}}">No</a>
     <button class="btn danger">{{.Yes}}</button>
-    <a class="btn ghost" href="{{.Href}}">Cancelar</a>
   </div>
 </form>{{else}}<div class="dangerzone" id="borrar">
   <p>{{.Ask}}</p>
-  <a class="btn danger small" href="{{.Href}}?borrar=1#borrar">Borrar…</a>
+  <a class="btn danger small" href="{{.Href}}?borrar=1#borrar">{{.Open}}</a>
 </div>{{end}}{{end}}
 
 {{- /* Barras por mes, con su leyenda y sus cifras en una tabla: recibe un *ui.BarChart. */ -}}

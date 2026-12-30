@@ -47,13 +47,13 @@ func (a *agent) quienPide(r *http.Request, via string) (c config, status int, wh
 	c, who := a.cfg(), app.User(r)
 	switch {
 	case !who.IsUser():
-		return c, http.StatusUnauthorized, "Entra con tu cuenta para hablar con el asistente."
+		return c, http.StatusUnauthorized, "Entra con tu cuenta para hablar con Talia."
 	case c.AppsUser == "":
-		return c, http.StatusForbidden, "El asistente todavía no está unido a ninguna cuenta. Se hace en Administración, Asistente."
+		return c, http.StatusForbidden, "Talia todavía no está unida a ninguna cuenta. Se hace en Administración, Talia."
 	case who.User != c.AppsUser:
 		return c, http.StatusForbidden, esDeOtra
 	case who.Via == "": // aún no se tiene la clave con la que firma la pasarela
-		return c, http.StatusServiceUnavailable, "El asistente acaba de arrancar y todavía no puede comprobar quién eres. Vuelve a cargar la página en un momento."
+		return c, http.StatusServiceUnavailable, "Talia acaba de arrancar y todavía no puede comprobar quién eres. Vuelve a cargar la página en un momento."
 	case who.Via != via && via == soloApp:
 		return c, http.StatusForbidden, "Esto solo lo puede pedir la app, en un móvil unido a tu cuenta."
 	case who.Via != via:
@@ -62,7 +62,7 @@ func (a *agent) quienPide(r *http.Request, via string) (c config, status int, wh
 	return c, 0, ""
 }
 
-const esDeOtra = "Este asistente es de otra cuenta, y sus conversaciones solo las ve ella."
+const esDeOtra = "Esta Talia es de otra cuenta, y sus conversaciones solo las ve ella."
 
 // persona es quienPide para la página. Si no es ella, contesta aquí (una página que lo
 // explica, o el error en JSON) y ok es false.
@@ -241,31 +241,23 @@ func (a *agent) ordenWeb(ctx context.Context, c config, id, texto string) (seq i
 	chat, q := conversacion(c), &a.piezas().cola
 	q.entra.Lock()
 	defer q.entra.Unlock()
-	if o, ok := q.ordenDe(id); ok {
-		return o.seq, true, nil
-	}
-	var r aviso
-	if cmd, _ := parteOrden(texto); (cmd == "/nuevo" || cmd == "/new") && a.ocupada(chat) {
-		r, ok = aviso{Texto: "Espera a que conteste, o páralo, y luego empezamos de nuevo."}, true
-	} else {
-		r, ok = a.orden(ctx, c, viaWeb, texto)
-	}
-	if !ok {
-		return 0, false, nil
-	}
-	p := newPseudonyms(a.store, chat, false)
-	g := evOrdenDada{Pide: p.hideText(ctx, cutClean(texto, 200))}
-	if !ordenViva(texto) {
-		if cmd, _ := parteOrden(texto); cmd == "/memoria" { // de lo olvidado no queda copia
-			r.Texto = reCitado().ReplaceAllString(r.Texto, "…")
+	o, ya := q.ordenDe(id)
+	if !ya {
+		g, ok := a.ordenDada(ctx, c, chat, texto)
+		if !ok {
+			return 0, false, nil
 		}
-		g.Aviso = avisoGuardado{Texto: p.hideText(ctx, r.Texto), Botones: r.Botones}
+		o = ordenAtendida{id: id, falta: &g}
+		q.apuntaOrden(o) // antes de guardar nada: si eso falla y la repiten, no se hace dos veces
+	}
+	if o.falta == nil {
+		return o.seq, true, nil
 	}
 	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
 		if err := a.store.ponDueno(ctx, tx, chat, c.AppsUser); err != nil {
 			return err
 		}
-		seq, err = a.store.publica(ctx, tx, chat, c.AppsUser, 0, evOrden, g)
+		seq, err = a.store.publica(ctx, tx, chat, c.AppsUser, 0, evOrden, *o.falta)
 		return err
 	})
 	if err != nil {
@@ -274,6 +266,28 @@ func (a *agent) ordenWeb(ctx context.Context, c config, id, texto string) (seq i
 	q.apuntaOrden(ordenAtendida{id: id, seq: seq})
 	a.avisaPaginas(chat)
 	return seq, true, nil
+}
+
+// ordenDada hace una orden y da lo que se cuenta de ella; false, no es ninguna.
+func (a *agent) ordenDada(ctx context.Context, c config, chat int64, texto string) (g evOrdenDada, ok bool) {
+	var r aviso
+	if cmd, _ := parteOrden(texto); (cmd == "/nuevo" || cmd == "/new") && a.ocupada(chat) {
+		r, ok = aviso{Texto: "Espera a que conteste, o páralo, y luego empezamos de nuevo."}, true
+	} else {
+		r, ok = a.orden(ctx, c, viaWeb, texto)
+	}
+	if !ok {
+		return g, false
+	}
+	p := newPseudonyms(a.store, chat, false)
+	g = evOrdenDada{Pide: p.hideText(ctx, cutClean(texto, 200))}
+	if !ordenViva(texto) {
+		if cmd, _ := parteOrden(texto); cmd == "/memoria" { // de lo olvidado no queda copia
+			r.Texto = reCitado().ReplaceAllString(r.Texto, "…")
+		}
+		g.Aviso = avisoGuardado{Texto: p.hideText(ctx, r.Texto), Botones: r.Botones}
+	}
+	return g, true
 }
 
 var reCitado = lazyRe(`«[^»]*»`)
@@ -347,9 +361,13 @@ func (w chatWeb) formEscribe(rw http.ResponseWriter, r *http.Request) {
 		w.site.Fail(rw, r, "escribir", err)
 		return
 	}
+	espera := time.After(esperaForma)
+	if r.PostForm.Get("directo") != "" { // desde el inicio: se contesta ya en la página del chat
+		espera = time.After(0)
+	}
 	select {
 	case <-rec.Fin:
-	case <-time.After(esperaForma):
+	case <-espera:
 	case <-r.Context().Done():
 	case <-w.a.piezas().directo.parando:
 	}
@@ -967,7 +985,14 @@ type paginaChat struct {
 	IDCliente string
 	Falta     string // qué falta por configurar
 	Vacio     bool
+	Recuerdos []recuerdo // los últimos, al lado en una pantalla ancha
 }
+
+// ejemplos son lo que se puede tocar con la conversación vacía. Se mandan tal cual: solo
+// preguntan, que un toque no apunte nada.
+var ejemplos = []string{"¿Qué tengo mañana por la tarde?", "¿Cómo va el mes de gastos?", "¿Qué me queda por hacer esta semana?"}
+
+const recuerdosAlLado = 12
 
 func (w chatWeb) pagina(rw http.ResponseWriter, r *http.Request) {
 	if c, ok := w.a.persona(rw, r); ok {
@@ -990,6 +1015,14 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 		w.site.Fail(rw, r, "chat", err)
 		return
 	}
+	if list, err := w.a.store.recuerdos(r.Context(), c.AppsUser); err != nil {
+		w.a.log.Error("recuerdos al lado del chat", "err", app.Cause(err)) // el chat sale igual
+	} else {
+		// Los delicados no salen sin buscarlos: la pantalla la puede ver cualquiera.
+		list = slices.DeleteFunc(list, func(m recuerdo) bool { return m.Delicado })
+		slices.Reverse(list)
+		p.Recuerdos = list[:min(len(list), recuerdosAlLado)]
+	}
 	if err := w.site.Render(rw, r, "chat.html", p); err != nil {
 		w.site.Fail(rw, r, "chat", err)
 	}
@@ -998,7 +1031,7 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 // falta es lo que hay que configurar para que se conteste; vacío, nada.
 func (c config) falta() string {
 	if c.BaseURL == "" || c.APIKey == "" {
-		return "Falta elegir el modelo en Administración, Asistente. Hasta entonces no puedo contestar."
+		return "Falta elegir el modelo en Administración, Talia. Hasta entonces no puedo contestar."
 	}
 	return ""
 }

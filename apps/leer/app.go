@@ -19,7 +19,7 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "leer", Title: "Leer después", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup, API: describe}
+	return app.App{Name: "leer", Title: "Leer después", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup, Exports: exports, API: describe}
 }
 
 func setup(env *app.Env) error {

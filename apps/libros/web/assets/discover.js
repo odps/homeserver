@@ -19,6 +19,7 @@ const COMIC_STATUS = [['', 'Estado'], ['ongoing', 'En emisión'], ['completed', 
 
 const books = { source: 'todas', lang: null, visibility: null, q: '', page: 1, items: null, more: false, loading: false, key: '' }
 const comics = { source: null, q: '', sort: 'popular', status: '', page: 1, items: null, more: false, loading: false, notice: '', key: '' }
+// error: por qué no hay resultados ([título, explicación]), si no es que no haya nada.
 let tab = localStorage.getItem('libros.discover') ?? 'libros'
 
 export async function show(view, r) {
@@ -86,7 +87,7 @@ function comicFilters(view) {
   return h('div', { class: 'picks' },
     pick('layers', 'Web', comics.source, [['todas', 'Todas'], ['asura', 'Asura'], ['flame', 'Flame']],
       v => { comics.source = v; reload(view) }),
-    pick('sparkle', 'Ordenar', comics.sort, COMIC_SORTS, v => { comics.sort = v; reload(view) }),
+    pick('sort', 'Ordenar', comics.sort, COMIC_SORTS, v => { comics.sort = v; reload(view) }),
     pick('filter', 'Estado', comics.status, COMIC_STATUS, v => { comics.status = v; reload(view) }))
 }
 
@@ -94,6 +95,7 @@ async function load(view, append = false) {
   const st = tab === 'libros' ? books : comics
   const which = tab
   st.loading = true
+  st.error = null
   renderResults(view)
   let url
   if (which === 'libros') {
@@ -116,11 +118,20 @@ async function load(view, append = false) {
     st.more = res.more && (fresh.length > 0 || !append)
     st.key = keyOf()
     const names = which === 'libros' ? Object.fromEntries(BOOK_SOURCES.map(([id, n]) => [id, n])) : COMIC_SOURCES
+    if (!st.items.length && res.failed?.length) st.error = [`Falta por contestar ${res.failed.map(f => names[f] ?? f).join(' y ')}`, 'Las demás no tienen nada con eso. Suele durar poco.']
     st.notice = res.failed?.length ? `Sin respuesta de ${res.failed.map(f => names[f] ?? f).join(' y ')}${res.notice ? ': ' + res.notice : '.'}` : ''
   } catch (e) {
-    toast(e instanceof Offline ? 'Sin conexión: descubrir necesita internet' : e.message)
-    if (!append) st.items = []
-    st.more = false
+    // Con una página ya en pantalla se queda, y «Cargar más» sigue ahí para repetir.
+    if (append) {
+      st.page--
+      toast('No ha contestado. Prueba otra vez.')
+    } else {
+      st.items = []
+      st.more = false
+      st.notice = ''
+      st.error = e instanceof Offline && !navigator.onLine ? ['Sin conexión', 'Descubrir necesita internet. Tus libros guardados sí se abren.']
+        : [which === 'libros' ? 'La biblioteca no responde' : 'La web de cómics no responde', 'No es por lo que has buscado. Suele durar poco.']
+    }
   }
   st.loading = false
   if (tab === which) renderResults(view)
@@ -134,6 +145,10 @@ function renderResults(view) {
   if (st.loading && !st.items?.length) {
     return box.replaceChildren(h('div', { class: 'grid skeleton' }, ...Array.from({ length: 10 }, () =>
       h('div', { class: 'tile' }, h('div', { class: 'cover' }), h('div', { class: 't' }), h('div', { class: 'a' })))))
+  }
+  if (st.error) {
+    return box.replaceChildren(h('div', { class: 'empty', role: 'status' }, h('h2', {}, st.error[0]), h('p', {}, st.error[1]),
+      h('button', { class: 'btn', onclick: () => reload(view) }, 'Reintentar')))
   }
   if (!st.items?.length) {
     return box.replaceChildren(notice, h('div', { class: 'empty' }, h('h2', {}, 'Sin resultados'),
@@ -158,7 +173,7 @@ function bookResult(item) {
   const action = h('div', { class: 'actions' })
   const added = bookId => action.replaceChildren(h('a', { class: 'btn small', href: `#/libros/${bookId}` }, icon('check'), 'En tu biblioteca'))
   if (item.book_id) added(item.book_id)
-  else action.append(h('button', { class: 'btn small primary', onclick: async e => {
+  else action.append(h('button', { class: 'btn small soft', onclick: async e => {
     const btn = e.currentTarget
     btn.disabled = true
     btn.textContent = 'Añadiendo…'
@@ -170,7 +185,7 @@ function bookResult(item) {
       added(res.book.id)
       toast(res.duplicate ? 'Ya estaba en tu biblioteca' : `Añadido: ${res.book.title}`)
     } catch (err) {
-      toast(err.message)
+      toast(err)
       btn.disabled = false
       btn.replaceChildren(icon('plus'), 'Añadir')
     }
@@ -189,14 +204,14 @@ function comicResult(item) {
   const tile = h('div', { class: 'tile' })
   const paint = () => {
     const cover = seriesCover(item.title, src, item.followed ? h('span', { class: 'pill ok' }, icon('check'), 'Siguiendo') : null)
-    const head = item.followed && item.series_id ? h('a', { href: `#/comics/${item.series_id}`, style: 'color:inherit;text-decoration:none;display:grid;gap:.5rem' }, cover, h('div', { class: 't' }, item.title)) : null
+    const head = item.followed && item.series_id ? h('a', { class: 'link', href: `#/comics/${item.series_id}`, 'aria-label': item.title }, cover) : null
     const facts = [comics.source === 'todas' ? COMIC_SOURCES[item.source] : '', item.kind, item.status, item.chapters ? `${item.chapters} caps.` : ''].filter(Boolean)
     tile.replaceChildren(
-      head ?? cover, head ? '' : h('div', { class: 't', title: item.title }, item.title),
+      head ?? cover, h('div', { class: 't', title: item.title }, item.title),
       h('div', { class: 'meta small' }, facts.join(' · ')),
       h('div', { class: 'actions' }, item.followed
         ? h('a', { class: 'btn small', href: `#/comics/${item.series_id}` }, 'Ver capítulos')
-        : h('button', { class: 'btn small primary', onclick: async e => {
+        : h('button', { class: 'btn small soft', onclick: async e => {
           const btn = e.currentTarget
           btn.disabled = true
           btn.textContent = 'Siguiendo…'
@@ -209,7 +224,7 @@ function comicResult(item) {
             toast(`Sigues «${item.title}»`)
             paint()
           } catch (err) {
-            toast(err.message)
+            toast(err)
             btn.disabled = false
             btn.replaceChildren(icon('plus'), 'Seguir')
           }

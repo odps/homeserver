@@ -191,7 +191,7 @@ func TestTextosDeLaWeb(t *testing.T) {
 	}
 	for _, c := range []config{{}, {BaseURL: "http://127.0.0.1:1", APIKey: "k", DailyLimit: 5}} {
 		v := &vueltas{a: x.agent, c: c}
-		if _, err := v.contesta(t.Context()); err == nil || !strings.Contains(err.Error(), "en Administración, Asistente") {
+		if _, err := v.contesta(t.Context()); err == nil || !strings.Contains(err.Error(), "en Administración, Talia") {
 			t.Error(err)
 		}
 	}

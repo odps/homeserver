@@ -139,7 +139,7 @@ Crea `app.p12` en `%USERPROFILE%\.homeserver`. La frase puede ser la de siempre 
 2. compila la app, en una copia aparte de ese commit;
 3. te enseña la versión, el tamaño, los permisos (los nuevos, marcados) y los commits desde la publicada;
 4. te pide la frase, la firma y comprueba que lleva tu certificado y el mismo que la publicada;
-5. te pide un «sí» y la publica. La app dirá que hay una nueva.
+5. te pide un «sí» y la publica. La app dirá que hay una nueva, sin la lista de commits: esa es solo para ti.
 
 Para mirar sin publicar, `-solo-comprobar`. Mira sobre todo los **permisos**: uno nuevo que no esperabas es motivo para parar. Si la subida se corta a medias, repite la orden: si la app ya está arriba, no la compila otra vez y solo sube `app.json`, que es lo que falta.
 

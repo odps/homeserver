@@ -167,15 +167,18 @@
   "meters": [
     {
       "meter": "electricity",
-      "unit": "kWh"
+      "unit": "kWh",
+      "readings": []
     },
     {
       "meter": "water",
-      "unit": "m³"
+      "unit": "m³",
+      "readings": []
     },
     {
       "meter": "gas",
-      "unit": "m³"
+      "unit": "m³",
+      "readings": []
     }
   ]
 }

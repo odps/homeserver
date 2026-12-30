@@ -143,6 +143,7 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 	}
 	search.Failed = "Kraken no responde ahora; prueba más tarde."
 	manualErr := assetsData()
+	manualErr.Field = "moneda"
 	manualErr.Manual, manualErr.Error = manualForm{Symbol: "X", Currency: "EURO", Price: "12,5"}, app.Bad("La moneda va con su código de tres letras: EUR, USD…")
 	noResults := assetsData()
 	noResults.Query, noResults.Searched = "nada", true
@@ -174,15 +175,9 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		return d
 	}
 	opsData := pageData{Tab: "operaciones", Title: "Operaciones", AssetOpts: assetOptions(v.assets, 0, false), Ops: w.opRows(v, v.ops)}
-	formPage := func(f *opForm, msg string, confirm bool) pageData {
-		d := pageData{Tab: "operaciones", Title: "Nueva operación", OpForm: f, OpKinds: opKindOptions(f.Kind), AssetOpts: opAssetOptions(v.assets, f),
-			Platforms: platforms(v.ops), Error: app.Bad(msg), Confirm: confirm}
-		if f.ID != 0 {
-			d.Title = "Editar operación"
-		}
-		if a, ok := v.asset(f.AssetID); ok {
-			f.AssetSymbol = a.Symbol
-		}
+	formPage := func(f *opForm, bad error, confirm bool) pageData {
+		d := opFormData(v, f, bad)
+		d.Confirm = confirm
 		return d
 	}
 	alertsData := pageData{Tab: "alertas", Title: "Alertas", Alerts: w.alertRows(v, sampleAlerts(), 0), AForm: alertForm{Kind: alertAbove, Days: "30"},
@@ -191,7 +186,7 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 	alertsEmpty := alertsData
 	alertsEmpty.Alerts = nil
 	alertsEmpty.AlertKinds = alertKindOptions(alertDrop, false)
-	alertsEmpty.Error, alertsEmpty.AForm = app.Bad("La caída desde el máximo solo vale para un activo."), alertForm{Kind: alertDrop, Threshold: "10", Days: "30"}
+	alertsEmpty.Error, alertsEmpty.Field, alertsEmpty.AForm = app.Bad("La caída desde el máximo solo vale para un activo."), "tipo", alertForm{Kind: alertDrop, Threshold: "10", Days: "30"}
 	watch := pageData{Tab: "seguimiento", Title: "Seguimiento", Watch: w.watchRows(v), Flash: "En seguimiento."}
 	watchSearch := watch
 	watchSearch.Query, watchSearch.Searched, watchSearch.Results = "ejc", true, search.Results[1:]
@@ -210,22 +205,26 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		{"activo-seguimiento", "activo.html", ficha(6, "30", false)},
 		{"operaciones", "operaciones.html", opsData},
 		{"operaciones-vacio", "operaciones.html", pageData{Tab: "operaciones", Filter: "6", AssetOpts: assetOptions(v.assets, 6, false)}},
-		{"operacion-nueva", "operacion.html", formPage(&opForm{Kind: opBuy, Day: fmtes.ISODay(today), AssetID: 1, Currency: "EUR", Platform: "Kraken"}, "", false)},
-		{"operacion-editar", "operacion.html", formPage(&opForm{ID: 5, AssetID: 1, Kind: opReward, Day: fmtes.ISODay(today.Add(-10 * dayUnit)), Qty: "0,0004", Price: "66000", Origin: "asistente"}, "", true)},
-		{"operacion-error", "operacion.html", formPage(&opForm{Kind: opSell, Day: fmtes.ISODay(today), AssetID: 3, Qty: "5"}, "Falta el precio (por unidad o el total).", false)},
+		{"operacion-nueva", "operacion.html", formPage(&opForm{Kind: opBuy, Day: fmtes.ISODay(today), AssetID: 1, Currency: "EUR", Platform: "Kraken"}, nil, false)},
+		{"operacion-editar", "operacion.html", formPage(&opForm{ID: 5, AssetID: 1, Kind: opReward, Day: fmtes.ISODay(today.Add(-10 * dayUnit)), Qty: "0,0004", Price: "66000", Origin: "asistente"}, nil, true)},
+		{"operacion-error", "operacion.html", formPage(&opForm{Kind: opSell, Day: fmtes.ISODay(today), AssetID: 3, Qty: "5"}, badField("precio", "Falta el precio (por unidad o el total)."), false)},
+		{"operacion-dividendo", "operacion.html", formPage(&opForm{Kind: opDividend, Day: fmtes.ISODay(today), AssetID: 3}, nil, false)},
 		{"alertas", "alertas.html", alertsData},
 		{"alertas-vacio", "alertas.html", alertsEmpty},
+		{"alerta", "alerta.html", pageData{Tab: "alertas", Title: "Alerta", Alert: &alertsData.Alerts[0]}},
+		{"alerta-borrar", "alerta.html", pageData{Tab: "alertas", Title: "Alerta", Alert: &alertsData.Alerts[1], Confirm: true}},
 		{"seguimiento", "seguimiento.html", watch},
 		{"seguimiento-busqueda", "seguimiento.html", watchSearch},
 	}
 	wants = map[string][]string{
 		"resumen": {"Posiciones", "Reparto", "Por plataforma", "DEGIRO", "Kraken", "Realizada (FIFO)", `class="chart`, `<polyline class="line"`, `<polyline class="cost"`,
-			`href="/cartera/activo/1"`, "Fuentes de precios", "Falla: límite de peticiones", "se vuelve a intentar en 20 min", `aria-current="true">90 d`},
-		"resumen-vacio":          {"Aún no hay nada en la cartera", `href="/cartera/activos"`},
+			`href="/cartera/activo/1"`, "Fuentes de precios", "Falla: límite de peticiones", "se vuelve a intentar en 20 min", `aria-current="true">90 d`,
+			"Los precios de Yahoo Finance no llegan ahora", "en total ", `href="/cartera/operacion/nueva">Apuntar</a>`, `class="apilada"`, "comisiones sueltas: 2,50 €"},
+		"resumen-vacio":          {"No tienes nada en la cartera", `href="/cartera/activos"`},
 		"activos":                {"Lo que tienes", "Ya no los tienes", "VIEJA", `action="/cartera/buscar"`, `action="/cartera/activos/manual"`},
-		"activos-busqueda":       {"Resultados para «ejemplo»", "Ya lo tienes", `name="ref" value="coingecko:ejemplo-coin"`, "Kraken no responde ahora", `<button class="btn small primary">Añadir</button>`},
+		"activos-busqueda":       {"Resultados para «ejemplo»", "Ya lo tienes", `name="ref" value="coingecko:ejemplo-coin"`, "Kraken no responde ahora", `<button class="btn small">Añadir</button>`},
 		"activos-sin-resultados": {"No ha salido nada"},
-		"activos-error":          {"La moneda va con su código", `value="EURO"`, " open"},
+		"activos-error":          {`id="mal-moneda">La moneda va con su código`, `value="EURO"`, " open"},
 		"activo": {"BTC", "70.250 €", "&#43;3,1 % hoy", "Kraken: ", `class="mark buy"`, `class="mark sell"`, "Recompensa", "Talia", "staking",
 			`action="/cartera/alertas/nueva"`, `name="desde" value="ficha"`, "BTC por encima de 70.000 € (cada vez)", `href="/cartera/activo/1?borrar=1#borrar"`,
 			`href="/cartera/operacion/nueva?activo=1&amp;tipo=venta"`, "Recompensa</a>"},
@@ -234,19 +233,25 @@ func samplePages(t *testing.T) (w *web, cases []samplePage, wants, nots map[stri
 		"activo-seguimiento":   {"EJC", "solo lo sigues", "0,1234 €"},
 		"operaciones":          {"Operaciones", "Traspaso entre plataformas", "Binance → Kraken", "General", "conexión a bolsa", `href="/cartera/operacion/12"`, "retención o comisión"},
 		"operaciones-vacio":    {"Sin operaciones de ese activo"},
-		"operacion-nueva":      {"Nueva operación", `<option value="compra" selected>`, `<option value="1" selected>`, `list="plataformas"`, `<option value="DEGIRO">`, "Banco de ejemplo", "Apuntar"},
+		"operacion-nueva":      {"Nueva operación", `name="cambiar" value="compra" aria-pressed="true"`, `type="hidden" name="tipo" value="compra"`, `name="comision"`, `<option value="1" selected>`, `list="plataformas"`, `<option value="DEGIRO">`, "Banco de ejemplo", "Apuntar"},
 		"operacion-editar":     {"Editar operación", "Apuntada por Talia", `value="0,0004"`, "¿Borrar esta operación?", `action="/cartera/operacion/5/borrar"`},
-		"operacion-error":      {"Falta el precio", `<option value="venta" selected>`, `<option value="3" selected>`},
-		"alertas":              {"La cartera por debajo de 25.000 € (una vez)", "Apagada", "Saltó", "Toda la cartera", `action="/cartera/alerta/1/borrar"`, `name="on" value="0"`},
+		"operacion-error":      {`id="mal-precio">Falta el precio`, `name="tipo" value="venta"`, `<option value="3" selected>`},
+		"operacion-dividendo":  {"Importe bruto", "Retención", `name="fecha"`},
+		"alerta":               {"BTC por encima de 70.000 € (cada vez)", "BTC ha superado 70.000 €", `name="on" value="0"`, `href="/cartera/alerta/1?borrar=1#borrar"`, `href="/cartera/activo/1"`},
+		"alerta-borrar":        {"¿Borrar esta alerta?", `action="/cartera/alerta/2/borrar"`, `name="confirmar" value="1"`, "Apagada"},
+		"alertas":              {"La cartera por debajo de 25.000 € (una vez)", "Apagada", "Saltó", "Toda la cartera", `href="/cartera/alerta/1"`, `name="on" value="0"`},
 		"alertas-vacio":        {"Sin alertas", "La caída desde el máximo solo vale", `<option value="caida" selected>`},
 		"seguimiento":          {"BTC", "EJC", "lo tienes", "30 d", "Quitar", `name="seguir" value="0"`},
 		"seguimiento-busqueda": {"Resultados para «ejc»", `name="seguir" value="1"`, "Seguir", `name="desde" value="seguimiento"`},
 	}
 	nots = map[string][]string{
-		"resumen-vacio":    {"Posiciones", "Reparto"},
-		"activo-manual":    {"Recompensa</a>"},
-		"activos-busqueda": {`name="seguir"`},
-		"operacion-nueva":  {"¿Borrar esta operación?", "Borrar…"},
+		"resumen-vacio":       {"Posiciones", "Reparto"},
+		"activo-manual":       {"Recompensa</a>"},
+		"activos-busqueda":    {`name="seguir"`},
+		"operacion-dividendo": {`name="cantidad"`, `name="precio"`, `name="destino"`, "Ninguno (comisión general)"},
+		"activo":              {"<span>BTC</span>", "aria-invalid", "comisiones sueltas"},
+		"alertas":             {"/borrar\"", "Telegram"},
+		"operacion-nueva":     {`name="destino"`, "aria-invalid", "¿Borrar esta operación?", "Borrar…"},
 	}
 	return w, cases, wants, nots
 }

@@ -1,0 +1,25 @@
+name: novedades del lector
+
+# Una vez al mes mira si foliate-js o pdf.js, que van copiados en Libros, tienen algo más nuevo,
+# y abre una incidencia.
+on:
+  schedule:
+    - cron: "17 6 3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # solo para abrir la incidencia
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/novedades-lector.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

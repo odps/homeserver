@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "En esa fecha te quedaban 0,015, y has puesto 1,5. Si te falta una compra, apúntala antes.",
+    "field": "quantity",
+    "request_id": "prueba-cartera"
+  }
+}

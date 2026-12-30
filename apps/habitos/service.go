@@ -490,7 +490,9 @@ func remindAt(hhmm string, now time.Time) (time.Time, bool) {
 // que no está hecho (una vez al día) y, a quien lo tenga encendido, el de
 // escribir el diario. Devuelve cuántos ha preparado y dice cuándo toca el
 // siguiente: lo que ya ha llegado a su hora queda visto en esta pasada. Si
-// cambia una hora, se adelanta (Soon).
+// cambia una hora, se adelanta (Soon). Decir que hoy ya se ha avisado y dejar
+// el aviso van juntos: ni sale dos veces ni se pierde. Lo de uno que falla se
+// repite, y no deja a los demás sin lo suyo.
 func (s *service) remind(ctx context.Context) (int, error) {
 	now := s.now()
 	today, minute := fmtes.Day(now), minuteOf(now)
@@ -506,41 +508,49 @@ func (s *service) remind(ctx context.Context) (int, error) {
 	if err != nil {
 		return sent, err
 	}
-	loaded := map[string]map[int64]marks{}
+	var fails []error
+	notify := func(owner string, prepare func(st store) (text, ref string, err error)) {
+		ok := false
+		err := s.store.change(ctx, owner, func(st store) error {
+			ok = false
+			text, ref, err := prepare(st)
+			if err != nil || text == "" {
+				return err
+			}
+			ok = true
+			return st.addNotice(ctx, owner, text, ref, now)
+		})
+		if err != nil {
+			fails = append(fails, err)
+		} else if ok {
+			sent++
+		}
+	}
 	for _, h := range all {
 		sooner(h.Remind)
 		if h.Remind == "" || !inWindow(h.Remind, minute) || h.RemindedOn.Equal(today) {
 			continue
 		}
-		m, ok := loaded[h.Owner]
-		if !ok {
-			if m, err = s.store.marks(ctx, h.Owner); err != nil {
-				return sent, err
+		notify(h.Owner, func(st store) (text, ref string, err error) {
+			claimed, err := st.claimReminder(ctx, h.Owner, h.ID, today)
+			if err != nil || !claimed {
+				return "", "", err
 			}
-			loaded[h.Owner] = m
-		}
-		hm := m[h.ID]
-		if hm == nil {
-			hm = marks{}
-		}
-		// Se reclama el aviso de hoy antes de prepararlo: así no sale dos veces.
-		claimed, err := s.store.claimReminder(ctx, h.Owner, h.ID, today)
-		if err != nil {
-			return sent, err
-		}
-		st := statsOf(h.habit, hm, today)
-		if !claimed || !st.DueToday {
-			continue
-		}
-		if err := s.store.addNotice(ctx, h.Owner, reminderText(h.habit, st), doneRef(h.ID, today), now); err != nil {
-			return sent, err
-		}
-		sent++
+			hm, err := st.habitMarks(ctx, h.Owner, h.ID)
+			if err != nil {
+				return "", "", err
+			}
+			stats := statsOf(h.habit, hm, today)
+			if !stats.DueToday {
+				return "", "", nil
+			}
+			return reminderText(h.habit, stats), doneRef(h.ID, today), nil
+		})
 	}
 
 	prefs, err := s.store.allSettings(ctx)
 	if err != nil {
-		return sent, err
+		return sent, errors.Join(append(fails, err)...)
 	}
 	for _, p := range prefs {
 		if p.Nudge {
@@ -549,27 +559,19 @@ func (s *service) remind(ctx context.Context) (int, error) {
 		if !p.Nudge || !inWindow(p.nudgeTime(), minute) || p.NudgedOn.Equal(today) {
 			continue
 		}
-		claimed, err := s.store.claimNudge(ctx, p.Owner, today)
-		if err != nil {
-			return sent, err
-		}
-		if !claimed {
-			continue
-		}
-		written, err := s.store.hasEntry(ctx, p.Owner, today)
-		if err != nil {
-			return sent, err
-		}
-		if written {
-			continue
-		}
-		if err := s.store.addNotice(ctx, p.Owner, "📓 ¿Qué tal el día? Apunta en el diario tu ánimo, tu energía y cómo has dormido.", "", now); err != nil {
-			return sent, err
-		}
-		sent++
+		notify(p.Owner, func(st store) (text, ref string, err error) {
+			claimed, err := st.claimNudge(ctx, p.Owner, today)
+			if err != nil || !claimed {
+				return "", "", err
+			}
+			if written, err := st.hasEntry(ctx, p.Owner, today); err != nil || written {
+				return "", "", err
+			}
+			return "📓 ¿Qué tal el día? Apunta en el diario tu ánimo, tu energía y cómo has dormido.", "", nil
+		})
 	}
 	s.reminders.At(next)
-	return sent, nil
+	return sent, errors.Join(fails...)
 }
 
 // reminderText es el recordatorio de un hábito sin hacer.

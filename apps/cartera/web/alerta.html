@@ -1,0 +1,16 @@
+{{define "alerta.html"}}{{template "head" .}}
+{{$a := .Alert}}
+<header class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/alertas">Alertas</a></p>
+  <h1 class="frase">{{$a.Desc}}</h1>
+  <p class="hero-meta"><span>{{template "alertstate" $a}}</span>{{if $a.AssetID}}<a href="{{.Base}}/activo/{{$a.AssetID}}">Ver {{$a.Symbol}}</a>{{end}}</p>
+</header>
+{{with $a.Last}}<p class="note">{{.}}</p>{{end}}
+
+<form class="actions" method="post" action="{{.Base}}/alerta/{{$a.ID}}/activar">
+  <input type="hidden" name="on" value="{{if $a.Active}}0{{else}}1{{end}}">
+  <button class="btn primary">{{if $a.Active}}Apagar{{else}}Activar{{end}}</button>
+</form>
+
+{{template "confirm" (confirm . (printf "/alerta/%d" $a.ID) "¿Ya no te hace falta?" "¿Borrar esta alerta?" "No se puede deshacer; si solo quieres que calle, apágala." "Sí, borrarla")}}
+{{template "foot" .}}{{end}}

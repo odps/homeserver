@@ -4,10 +4,12 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +50,8 @@ type pageData struct {
 	Searched bool
 	FormURL  string
 	FormTags string
+	Reading  string // lo que se tarda en leer lo que queda: «1 h 5 min»; vacío, si no se sabe
+	Max      int    // solo los que se leen en estos minutos; 0, todos
 
 	// Lector
 	Art   *artView
@@ -61,6 +65,9 @@ type option struct {
 	Key, Label string
 	Selected   bool
 }
+
+// Spans son los ratos por los que se puede filtrar, en minutos.
+func (pageData) Spans() []int { return []int{5, 15} }
 
 type tagChip struct {
 	Name string
@@ -112,7 +119,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Foot: "Tus lecturas, cifradas en tu servidor. Solo se guarda el texto: sin anuncios, sin rastreadores.",
 		Web:  webFS,
 		Funcs: template.FuncMap{
-			"add": func(a, b int) int { return a + b },
+			"join": strings.Join,
 		},
 		Flashes: map[string]string{
 			"guardado":    "Guardado.",
@@ -130,7 +137,6 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"borrado":     "Borrado.",
 			"ajustes":     "Ajustes guardados.",
 		},
-		ShellOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -161,6 +167,9 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 		d.Size = "m"
 	}
 	d.Class = "size-" + d.Size
+	if d.Art != nil { // al leer, sin pestañas
+		d.Class, d.Tabs = d.Class+" leyendo", []ui.Tab{}
+	}
 	if err := w.Render(rw, r, name, &d); err != nil {
 		w.Fail(rw, r, name, err)
 	}
@@ -180,17 +189,42 @@ func back(rw http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(rw, r, to, http.StatusSeeOther)
 }
 
-// backTo es la página a la que se vuelve tras un botón: solo las de la app.
-func backTo(volver string, id int64) string {
+// backTo es adónde se vuelve tras un botón: solo páginas de la app, a la misma fila y con el
+// filtro de tiempo que hubiera.
+func backTo(volver, max string, id int64) string {
+	row := "#a" + strconv.FormatInt(id, 10)
 	switch volver {
 	case "favoritos":
-		return "/favoritos"
+		return "/favoritos" + row
 	case "archivo":
-		return "/archivo"
+		return "/archivo" + row
 	case "articulo":
-		return "/articulo/" + strconv.FormatInt(id, 10)
+		return "/articulo/" + strconv.FormatInt(id, 10) + "#hacer"
 	}
-	return "/"
+	if n := span(max); n > 0 {
+		return "/?hasta=" + strconv.Itoa(n) + row
+	}
+	return "/" + row
+}
+
+// span son los minutos de un filtro; 0 si no es ninguno de los que hay.
+func span(v string) int {
+	if n, _ := strconv.Atoi(v); slices.Contains(pageData{}.Spans(), n) {
+		return n
+	}
+	return 0
+}
+
+// readingTime es «1 h 5 min», como en la app del móvil.
+func readingTime(minutes int) string {
+	h, m := minutes/60, minutes%60
+	switch {
+	case h == 0:
+		return fmt.Sprintf("%d min", m)
+	case m == 0:
+		return fmt.Sprintf("%d h", h)
+	}
+	return fmt.Sprintf("%d h %d min", h, m)
 }
 
 // ---- Fechas ----
@@ -249,10 +283,19 @@ func (w *web) listData(r *http.Request, who app.Identity, list, query, tag strin
 		return d, err
 	}
 	now := w.svc.clock()
+	left := 0
 	for _, a := range arts {
+		if !a.Read && !a.Archived {
+			left += a.Minutes
+		}
 		d.Rows = append(d.Rows, w.rowOf(a, now))
 	}
 	d.Total = total
+	if left > 0 {
+		if d.Reading = readingTime(left); total > len(arts) {
+			d.Reading = "Más de " + d.Reading
+		}
+	}
 	tags, err := w.svc.allTags(ctx, who.User)
 	if err != nil {
 		return d, err
@@ -279,6 +322,9 @@ func (w *web) listPage(list string) func(http.ResponseWriter, *http.Request, app
 		d, err := w.listData(r, who, list, "", "")
 		if err == nil {
 			err = w.svc.store.enter(r.Context(), who.User)
+		}
+		if d.Max = span(r.URL.Query().Get("hasta")); d.Max > 0 && list == listPending {
+			d.Rows = slices.DeleteFunc(d.Rows, func(x row) bool { return x.Minutes == 0 || x.Minutes > d.Max })
 		}
 		if err != nil {
 			w.Fail(rw, r, "lista", err)
@@ -327,7 +373,10 @@ func (w *web) savePost(rw http.ResponseWriter, r *http.Request, who app.Identity
 			w.Fail(rw, r, "guardar", lerr)
 			return
 		}
-		d.Error, d.Status = err, http.StatusUnprocessableEntity
+		d.Error, d.Status, d.Field = err, http.StatusUnprocessableEntity, "url"
+		if _, terr := cleanTags([]string{tags}); terr != nil && errors.Is(err, terr) {
+			d.Field = "etiquetas"
+		}
 		d.FormURL, d.FormTags = oneLine(raw, maxURL), oneLine(tags, 400)
 		w.render(rw, r, "lista.html", d)
 	case err != nil:
@@ -404,7 +453,7 @@ func (w *web) renderArticle(rw http.ResponseWriter, r *http.Request, who app.Ide
 	}
 	d := pageData{Page: ui.Page{Tab: tab, Title: v.Title, Error: problem}, Art: v, Size: p.Size, Sizes: sizeOptions(p.Size)}
 	if problem != nil {
-		d.Status = http.StatusUnprocessableEntity
+		d.Status, d.Field = http.StatusUnprocessableEntity, "etiquetas"
 	}
 	w.render(rw, r, "articulo.html", d)
 }
@@ -446,8 +495,10 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 		w.NotFound(rw, r)
 	case err != nil:
 		w.Fail(rw, r, "marcar", err)
+	case r.PostForm.Get("q") != "" || r.PostForm.Get("etiqueta") != "":
+		w.searchPost(rw, r, who) // lo buscado no va en la URL: se busca otra vez
 	default:
-		back(rw, r, backTo(r.PostForm.Get("volver"), id)+"?ok="+flash)
+		httpx.Back(rw, r, backTo(r.PostForm.Get("volver"), r.PostForm.Get("hasta"), id), flash)
 	}
 }
 
@@ -622,17 +673,15 @@ func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
 // maxSavedURLs son los enlaces por los que se puede preguntar de una vez.
 const maxSavedURLs = 300
 
-// internalIn lee lo que manda otra app del servidor. Si no puede, ya ha respondido.
-func internalIn(rw http.ResponseWriter, r *http.Request, limit int64, user *string, in any) bool {
+// internalIn lee lo que manda otra app del servidor; si no vale, con qué se responde.
+func internalIn(rw http.ResponseWriter, r *http.Request, limit int64, user *string, in any) (refused int) {
 	if !app.Internal(r) {
-		http.Error(rw, "solo para las apps del servidor", http.StatusForbidden)
-		return false
+		return http.StatusForbidden
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, limit)).Decode(in); err != nil || *user == "" {
-		http.Error(rw, "petición no válida", http.StatusBadRequest)
-		return false
+		return http.StatusBadRequest
 	}
-	return true
+	return 0
 }
 
 // internalSave es POST /interno/guardar, solo para Noticias: guarda un enlace sin esperar
@@ -643,7 +692,8 @@ func (w *web) internalSave(rw http.ResponseWriter, r *http.Request) {
 		URL   string `json:"url"`
 		Title string `json:"titulo"`
 	}
-	if !internalIn(rw, r, maxForm, &in.User, &in) {
+	if refused := internalIn(rw, r, maxForm, &in.User, &in); refused != 0 {
+		http.Error(rw, http.StatusText(refused), refused)
 		return
 	}
 	existed, err := w.svc.saveLater(r.Context(), in.User, in.URL, in.Title, "noticias")
@@ -669,7 +719,8 @@ func (w *web) internalSaved(rw http.ResponseWriter, r *http.Request) {
 		User string   `json:"usuario"`
 		URLs []string `json:"urls"`
 	}
-	if !internalIn(rw, r, 1<<20, &in.User, &in) {
+	if refused := internalIn(rw, r, 1<<20, &in.User, &in); refused != 0 {
+		http.Error(rw, http.StatusText(refused), refused)
 		return
 	}
 	if len(in.URLs) > maxSavedURLs {

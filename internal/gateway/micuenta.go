@@ -29,6 +29,10 @@ func (g *gateway) verCuenta(w http.ResponseWriter, r *http.Request) {
 		g.verLlaves(w, r, http.StatusOK, "", nil)
 	case "/moviles":
 		g.verMoviles(w, r, http.StatusOK, "", nil)
+	case "/confirmar":
+		g.verConfirmar(w, r, http.StatusOK, nil)
+	case "/exportar":
+		g.verExportar(w, r, http.StatusOK, nil)
 	default:
 		g.noEncontrado(w, r)
 	}
@@ -72,6 +76,9 @@ func (g *gateway) paginaCuenta(w http.ResponseWriter, r *http.Request, status in
 		d.Quedan = c.Quedan
 	}
 	d.Llaves, d.Moviles = len(g.llavesDe(v)), len(g.movilesDeCuenta(v))
+	if d.Confirma = g.susConfirmadas(v.usuario); d.Confirma != "" {
+		d.Confirmar = g.cuentas.confirmar.puesto(v.User, v.usuario)
+	}
 	if v.Completa {
 		for _, s := range g.sesionesDe(v) {
 			d.Sesiones = append(d.Sesiones, hub.Sesion{ID: s.ID, Aparato: aparato(s.Agent), IP: s.IP, Vista: s.LastSeen, Como: s.como(),

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"homeserver/platform/apptest"
 	"homeserver/platform/fmtes"
 )
 
@@ -66,4 +67,51 @@ func TestNextReminder(t *testing.T) {
 	svc.reminders.Soon(0)
 	svc.tasks.Pass(ctx)
 	next("con la base rota", c.Now().Add(time.Minute))
+}
+
+// Si el aviso no se puede guardar, hoy no consta como dado: sale a la siguiente, y uno solo.
+func TestReminderFailsOnce(t *testing.T) {
+	e := newTestApp(t)
+	svc, ctx := e.svc, t.Context()
+	d := fmtes.Day(testNow())
+	at := func(h, m int) time.Time { return time.Date(d.Year(), d.Month(), d.Day(), h, m, 0, 0, madrid) }
+	taken := func(want int) {
+		t.Helper()
+		svc.tasks.Pass(ctx)
+		if n, err := svc.store.takeNotices(ctx, "ana", e.c.Now()); err != nil || len(n) != want {
+			t.Fatalf("a las %s: %d avisos y %v, quería %d", e.c.Now().Format("15:04"), len(n), err, want)
+		}
+	}
+	e.c.Set(at(8, 0))
+	broken, err := svc.createHabit(ctx, "ana", habitInput{Name: "Meditar", Remind: "21:30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.createHabit(ctx, "ana", habitInput{Name: "Leer", Remind: "21:30"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.saveSettings(ctx, "ana", settingsData{Nudge: true, NudgeTime: "21:30"}); err != nil {
+		t.Fatal(err)
+	}
+	taken(0)
+	fix := apptest.NoticesFail(t, e.env.DB)
+	e.c.Set(at(21, 30))
+	taken(0)
+	fix()
+	e.c.Set(at(21, 31))
+	taken(3)
+	e.c.Set(at(21, 33))
+	taken(0)
+
+	// Lo que falla en uno no deja a los demás sin su aviso.
+	if err := svc.setAmount(ctx, "ana", broken, svc.today(), 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.db.Exec(ctx, `UPDATE checkins SET sealed = 'roto'`); err != nil {
+		t.Fatal(err)
+	}
+	e.c.Set(at(21, 30).AddDate(0, 0, 1))
+	taken(2)
+	e.c.Add(time.Minute)
+	taken(0)
 }

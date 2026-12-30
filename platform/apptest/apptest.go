@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -49,10 +50,20 @@ func Day(s string) time.Time {
 // Log guarda lo que registra la app, para buscar en ello:
 //
 //	logs := &apptest.Log{}
-//	svc.log = slog.New(slog.NewTextHandler(logs, nil))
+//	svc.log = logs.Logger()
 type Log struct {
 	mu sync.Mutex
 	b  bytes.Buffer
+}
+
+// Logger escribe en l sin la hora: a las 15:50:45.671, un test que busca «45,67 €» lo encontraría.
+func (l *Log) Logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(l, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
 }
 
 func (l *Log) Write(p []byte) (int, error) {
@@ -104,3 +115,16 @@ func NoPlain(t testing.TB, pool *pgxpool.Pool, table string, texts ...string) {
 
 // bytea es como sale en el texto de una fila.
 var bytea = regexp.MustCompile(`\\x[0-9a-f]*`)
+
+// NoticesFail hace que la app no pueda guardar ningún aviso hasta que se llama a fix.
+func NoticesFail(t testing.TB, pool *pgxpool.Pool) (fix func()) {
+	t.Helper()
+	run := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`ALTER TABLE notices ADD CONSTRAINT falla CHECK (false) NOT VALID`)
+	return func() { t.Helper(); run(`ALTER TABLE notices DROP CONSTRAINT falla`) }
+}

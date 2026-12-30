@@ -59,8 +59,8 @@ func TestReadNews(t *testing.T) {
 	if got := say("léemela otra vez", read("https://diario.example/uno?id=7"), read("https://diario.example/uno?id=7&d=secreto"), read("https://diario.example/")); got != "https://diario.example/uno?id=7" {
 		t.Fatalf("en el mensaje siguiente: %q %q", got, s.got)
 	}
-	// Buscando un tema, y para guardarla en Leer sigue valiendo.
-	if got := say("¿y lo de ayer?", call("noticias_buscar"), read("https://diario.example/dos"), []toolCall{callFor("leer_guardar", `{"url":"https://diario.example/dos"}`)}); got != "https://diario.example/dos" || len(saved) != 1 {
+	// Buscando un tema, y para guardarla en Leer sigue valiendo, con su botón.
+	if got := say("¿y lo de ayer?", call("noticias_buscar"), read("https://diario.example/dos"), []toolCall{callFor("leer_guardar", `{"url":"https://diario.example/dos"}`)}); got != "https://diario.example/dos" || len(saved) != 0 || !strings.Contains(s.got[2], "pendiente") {
 		t.Fatalf("la de la búsqueda: %q %q %q", got, saved, s.got)
 	}
 	// Solo https.

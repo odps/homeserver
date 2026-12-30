@@ -37,6 +37,16 @@
       <span class="row-meta">{{if eq .Llaves 0}}Para entrar con tu huella, tu cara o un PIN.{{else if eq .Llaves 1}}Tienes 1.{{else}}Tienes {{.Llaves}}.{{end}}</span></a></li>
     <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/moviles"><span class="row-main row-title">Móviles con la app</span><span class="ir">Ver</span>
       <span class="row-meta">{{if eq .Moviles 0}}La app para Android abre tu cuenta sin contraseña.{{else if eq .Moviles 1}}Tienes 1.{{else}}Tienes {{.Moviles}}.{{end}}</span></a></li>
+    {{with .Confirma}}<li class="row"><a class="row-link" href="{{$c.Base}}/_cuenta/confirmar"><span class="row-main row-title">Confirmar para abrir {{.}} {{if and $c.Confirmar $c.Factor}}<span class="chip ok">Activado</span>{{else}}<span class="chip">Apagado</span>{{end}}</span><span class="ir">{{if $c.Confirmar}}Cambiar{{else}}Activar{{end}}</span>
+      <span class="row-meta">{{if not $c.Confirmar}}Ahora, en la web, basta con haber entrado.{{else if $c.Factor}}En la web, si hace más de 10 minutos de la última vez.{{else}}Espera a que actives el código de verificación.{{end}}</span></a></li>{{end}}
+  </ul>
+</section>
+
+<section class="group" aria-labelledby="h-datos">
+  <h2 class="label" id="h-datos">Tus datos</h2>
+  <ul class="rows">
+    <li class="row"><a class="row-link" href="{{.Base}}/_cuenta/exportar"><span class="row-main row-title">Exportar mis datos</span><span class="ir">Descargar</span>
+      <span class="row-meta">Lo que tienes en cada app, en un archivo ZIP.</span></a></li>
   </ul>
 </section>
 
@@ -130,6 +140,29 @@
 </details>{{end}}{{end}}{{end}}
 {{template "foot" .}}{{end}}
 
+{{define "cuenta-confirmar"}}{{template "head" .}}
+<header class="hero">{{template "volver-cuenta" .}}
+  <h1>Pedir confirmación para abrir {{.Apps}} en la web</h1>
+  <p class="lead">Si hace más de 10 minutos que no confirmas que eres tú, pedirá tu llave de acceso o tu código antes de enseñar nada. También al llegar con «Abrir en la web» desde la app.</p>
+</header>
+{{if or .Factor .Puesto}}<form class="actions" method="post" action="{{.Base}}/_cuenta">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .Puesto}}<button class="btn danger big" name="action" value="ask-off">Dejar de pedirla</button>{{else}}<button class="btn primary big" name="action" value="ask-on">Activar</button>{{end}}<a class="btn ghost" href="{{.Base}}/_cuenta">Cancelar</a>
+</form>
+{{else}}<div class="panel inline">
+  <p>Hace falta un código de verificación: sin él no habría con qué confirmar.</p>
+  <a class="btn primary" href="{{.Base}}/_cuenta/codigo">Activar el código</a>
+</div>
+{{end}}<section class="group" aria-labelledby="h-alcance">
+  <h2 class="label" id="h-alcance">Lo que no protege</h2>
+  <ul class="alcance">
+    <li>Lo que ya esté en pantalla, o lo que se vuelva a ver con «atrás» a los pocos minutos: cierra la pestaña al acabar.</li>
+    <li>Lo que le preguntes a Talia, y los avisos y la agenda, que pueden nombrarlas.</li>
+    <li>La app del móvil: lleva su propio bloqueo.</li>
+  </ul>
+</section>
+{{template "foot" .}}{{end}}
+
 {{define "cuenta-codigos"}}{{template "head" .}}
 <header class="hero">{{template "volver-cuenta" .}}
   <h1>Códigos de recuperación</h1>
@@ -185,4 +218,26 @@
 <noscript><p class="note">Para añadir este dispositivo hace falta JavaScript.</p></noscript>
 <script src="{{.Static "llave.js"}}" defer></script>
 {{end}}{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "cuenta-exportar"}}{{template "head" .}}
+<header class="hero">{{template "volver-cuenta" .}}
+  <h1>Exportar mis datos</h1>
+  <p class="lead">Un archivo ZIP con lo que tienes en cada app, y solo lo tuyo.</p>
+</header>
+{{if .SinCodigo}}<div class="panel inline">
+  <p>Antes activa el código de verificación: con esto se descarga todo de una vez, y la contraseña sola no basta.</p>
+  <a class="btn primary" href="{{.Base}}/_cuenta/codigo">Activar el código</a>
+</div>
+{{else if not .Apps}}<p class="quiet">Tu cuenta no tiene ninguna app con datos que exportar.</p>
+{{else}}<form class="panel estrecho" method="post" action="{{.Base}}/_cuenta">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="export">
+  <label class="field">Qué quieres llevarte
+    <select name="app"><option value="">Todas las apps</option>{{range .Apps}}<option value="{{.Nombre}}">{{.Titulo}}</option>{{end}}</select>
+  </label>
+  <p class="help">El ZIP no lleva contraseña y todo va a la vista: guárdalo donde solo lo veas tú.</p>
+  <div class="actions"><button class="btn primary">Descargar</button><a class="btn ghost" href="{{.Base}}/_cuenta">Volver</a></div>
+</form>
+<p class="note">Dentro hay un fichero de texto (JSON) por app. No van las fotos de Entreno, los archivos de Papeles ni los libros: se descargan en su app. Tampoco ninguna contraseña.{{if .Dossier}} Lo de Dossier se exporta en sus ajustes.{{end}}</p>
+{{end}}
 {{template "foot" .}}{{end}}

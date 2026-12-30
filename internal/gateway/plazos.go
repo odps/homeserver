@@ -29,8 +29,6 @@ type plazos struct {
 	sitioCuerpo time.Duration // leer el cuerpo en el puerto propio de una app
 	sitio       time.Duration // responder en él y en su MCP (la IA tarda minutos)
 	escritura   time.Duration // cada escritura de un flujo
-	latido      time.Duration // entre eventos del flujo de prueba (flujo_prueba.go)
-	flujo       time.Duration // lo que dura el flujo de prueba
 }
 
 var plazosNormales = plazos{
@@ -41,8 +39,6 @@ var plazosNormales = plazos{
 	sitioCuerpo: 10 * time.Minute,
 	sitio:       10 * time.Minute,
 	escritura:   time.Minute,
-	latido:      10 * time.Second,
-	flujo:       35 * time.Minute,
 }
 
 // margenEscritura deja sitio para enviar el 504 cuando vence el tope.

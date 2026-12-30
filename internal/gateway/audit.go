@@ -40,7 +40,8 @@ type auditEvent struct {
 
 // repetibles son los que una cuenta puede repetir sin límite y sin dar ninguna contraseña:
 // se agrupan también, pero se quedan en audit.jsonl.
-var repetibles = map[string]bool{"app_nombre": true, "app_sesiones_cerradas": true, "push_alta": true, "push_baja": true}
+var repetibles = map[string]bool{"app_nombre": true, "app_sesiones_cerradas": true, "push_alta": true, "push_baja": true,
+	"confirmar_apps_puesto": true, "confirmar_apps_quitado": true}
 
 // repetible: con una llave de acceso, o desde la app, también se entra sin esperar a otro código.
 func repetible(evento string, detalle map[string]string) bool {
@@ -220,7 +221,7 @@ func (a *auditLog) recientes(n int) []auditEvent {
 func categoria(evento string) string {
 	switch {
 	case deFuera[evento], textoSeguridad(evento) != "", strings.HasPrefix(evento, "token_"), strings.HasPrefix(evento, "sesion"), strings.HasPrefix(evento, "movil"),
-		evento == "login", evento == "logout", evento == "app_login", evento == "app_logout", evento == "confirmacion", evento == "app_sesiones_cerradas":
+		evento == "login", evento == "logout", evento == "app_login", evento == "app_logout", strings.HasPrefix(evento, "confirma"), evento == "app_sesiones_cerradas":
 		return "Seguridad"
 	case strings.HasPrefix(evento, "usuario_"), strings.HasPrefix(evento, "app_"), strings.HasPrefix(evento, "push_"):
 		return "Cuentas"

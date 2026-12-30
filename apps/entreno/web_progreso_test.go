@@ -99,7 +99,7 @@ func TestMuscleSets(t *testing.T) {
 	if !strings.HasPrefix(joined, "Pecho,Espalda,Hombro") || !strings.HasSuffix(joined, "Abdomen,Otros") || !strings.Contains(joined, "Cuádriceps") {
 		t.Errorf("filas = %s", joined)
 	}
-	if c.Rows[0].Value != "0.8" || c.Rows[1].Value != "0" || !strings.Contains(c.Label, "pecho 0.8") || !strings.Contains(c.Label, "de 10 a 20") {
+	if c.Rows[0].Value != "0,8" || c.Rows[1].Value != "0" || !strings.Contains(c.Label, "pecho 0,8") || !strings.Contains(c.Label, "de 10 a 20") {
 		t.Errorf("valores: %+v / %s", c.Rows[:2], c.Label)
 	}
 	if c.BandX == "" || c.BandW == "" || c.Span != len(c.Rows)*28 {
@@ -274,12 +274,12 @@ func TestWebProgress(t *testing.T) {
 	}
 
 	code, body := e.get("/", "ana")
-	if code != 200 || !strings.Contains(body, `href="/progreso"`) || !strings.Contains(body, "Ver progreso") {
+	if code != 200 || !strings.Contains(body, `href="/progreso"`) || !strings.Contains(body, ">Progreso</a>") {
 		t.Fatalf("inicio sin enlace: %d", code)
 	}
 	code, body = e.get("/progreso", "ana")
 	for _, want := range []string{"<title>Progreso · Entreno</title>", `href="/" aria-current="page"`, "Press de banca con barra", `href="/ejercicio/bench_press"`,
-		"105 kg", "Pecho", "Espalda", "71.3", "2.345", "objetivo, 2.500", "133 g al día de media, con un objetivo de 150 g"} {
+		"105 kg", "Pecho", "Espalda", "71,3", "2.345", "objetivo, 2.500", "133 g al día de media, con un objetivo de 150 g"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("progreso de ana: falta %q", want)
 		}
@@ -294,7 +294,7 @@ func TestWebProgress(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("progreso de luis: %d", code)
 	}
-	for _, bad := range []string{"Press de banca", "bench_press", "105 kg", "71.3", "2.345", "2.500", "133 g", `role="img"`} {
+	for _, bad := range []string{"Press de banca", "bench_press", "105 kg", "71,3", "2.345", "2.500", "133 g", `role="img"`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("luis ve %q de ana", bad)
 		}

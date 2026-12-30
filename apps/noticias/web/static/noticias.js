@@ -1,6 +1,6 @@
-// El digest: lo que se abre queda marcado como leído, y «Marcar como leída» y «Guardar»
-// van sin recargar ni perder el sitio. Sin este fichero la página funciona igual: cada
-// noticia es un formulario normal.
+// El digest: lo que se abre queda marcado como leído, y marcar y guardar van sin recargar ni
+// perder el sitio. Sin este fichero la página funciona igual: cada noticia es un formulario
+// normal.
 (() => {
   'use strict';
 
@@ -26,16 +26,20 @@
   // de nada repetir.
   const why = (status, otherwise) => ({
     401: 'Tu sesión ha caducado: recarga la página para entrar.',
-    404: 'El digest ha cambiado: recarga la página.',
+    404: 'Las noticias han cambiado: recarga la página.',
   })[status] || otherwise + ' Prueba otra vez.';
+
+  // Los botones son iconos: lo que hacen lo dice su nombre.
+  const name = (el, text) => {
+    el.title = text;
+    el.setAttribute('aria-label', text);
+  };
 
   const paint = (form, read) => {
     form.closest('.noticia').classList.toggle('leida', read);
     const b = form.querySelector('.hacer-leida');
     b.value = read ? '0' : '1';
-    b.textContent = read ? '✓ Leída' : 'Marcar como leída';
-    if (read) b.setAttribute('aria-label', 'Leída. Marcar como no leída');
-    else b.removeAttribute('aria-label');
+    name(b, read ? 'Leída. Marcar como no leída' : 'Marcar como leída');
     const n = document.querySelectorAll('.noticia.leida').length;
     count.textContent = `${n} de ${count.dataset.total} leídas`;
     count.hidden = n === 0;
@@ -61,7 +65,7 @@
   const save = async (form, b) => {
     if (b.hasAttribute('aria-busy')) return;
     b.setAttribute('aria-busy', 'true');
-    b.textContent = 'Guardando…';
+    name(b, 'Guardando…');
     fail(form);
     let status = 0, out = {};
     try {
@@ -71,12 +75,14 @@
     } catch { /* sin conexión, o no ha contestado Noticias */ }
     b.removeAttribute('aria-busy');
     if (!out.estado) {
-      b.textContent = 'Guardar';
+      name(b, 'Guardar en Leer después');
       return fail(form, out.error || why(status, 'No se ha podido guardar.'));
     }
     const a = document.createElement('a');
     a.href = '/leer/';
-    a.textContent = '✓ Guardada';
+    a.className = 'icono guardada';
+    name(a, 'Guardada en Leer después');
+    a.append(...b.childNodes);
     a.setAttribute('aria-describedby', b.getAttribute('aria-describedby'));
     const focused = document.activeElement === b;
     b.replaceWith(a);

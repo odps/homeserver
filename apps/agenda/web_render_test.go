@@ -37,7 +37,7 @@ func (p samplePage) get(w *web) *httptest.ResponseRecorder {
 // datos.
 func samplePages(t *testing.T) (*web, []samplePage) {
 	t.Helper()
-	svc := &service{log: slog.New(slog.DiscardHandler)}
+	svc := &service{log: slog.New(slog.DiscardHandler), now: time.Now}
 	w, err := newWeb(testEnv(svc), svc, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +128,8 @@ func samplePages(t *testing.T) (*web, []samplePage) {
 		{"evento-editar", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{ID: 12, Kind: "evento", Title: standup.Title, Date: ymd(0), Start: "09:00", EndDate: ymd(0), End: "09:30",
 			Location: dentist.Location, Maps: dentist.Maps, Route: dentist.Route, Repeat: "keep", RepeatText: "cada semana el lunes y el miércoles", Alarm: "45", Notes: "Orden del día en la carpeta compartida."}, Calendars: cals}},
 		{"evento-todo-el-dia", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{ID: 13, Kind: "evento", Title: trip.Title, Date: ymd(1), EndDate: ymd(3), AllDay: true, Repeat: ""}}},
+		{"evento-papeles", "evento.html", pageData{Page: ui.Page{Tab: "agenda"}, Form: formView{ID: 19, Kind: "evento", Title: "Caduca: Póliza de responsabilidad civil", Date: ymd(5), EndDate: ymd(5), AllDay: true,
+			Others: []string{"el 03/02/2027 a las 09:00", "1 día antes"}, Location: "Oficina de Ejemplo, 3", Maps: "https://www.google.com/maps/search/?api=1&query=x", Source: "papeles", SourceAt: "/papeles/doc/3"}}},
 		{"tarea-nueva", "evento.html", pageData{Page: ui.Page{Tab: "tareas", Error: app.Bad("fecha no válida")}, Form: formView{Kind: "tarea"}, Calendars: cals[:1]}},
 		{"tarea-editar", "evento.html", pageData{Page: ui.Page{Tab: "tareas"}, Form: formView{ID: 14, Kind: "tarea", Title: "Llamar a Juan", Date: ymd(0), Start: "10:00", Alarm: "0", Repeat: "MONTHLY", RepeatText: "cada mes"}}},
 		{"tareas", "tareas.html", pageData{Page: ui.Page{Tab: "tareas", Flash: "Tarea marcada."}, Tasks: []entry{overdue, call, dated, undated}}},

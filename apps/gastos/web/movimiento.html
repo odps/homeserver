@@ -7,6 +7,7 @@
 
 <form class="panel" method="post" action="{{.Base}}/movimiento/{{.Form.ID}}">
   {{template "movfields" .Form}}
+  {{template "movmore" .Form}}
   <div class="actions">
     <button class="btn primary big">Guardar</button>
     <a class="btn ghost" href="{{.Base}}/?mes={{.Month.Key}}">Cancelar</a>

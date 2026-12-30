@@ -1,26 +1,21 @@
 {{define "secciones.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Compra</p>
-  <h1 class="date">Secciones</h1>
+<header class="hero">
+  <h1>Secciones</h1>
   <p class="lead">Ponlas en el orden en que recorres tu súper: la lista sale así, de la entrada a la caja.</p>
-</section>
+</header>
 
-<form class="order" method="post" action="{{.Base}}/secciones">
-  <ol class="order-list">
+<form method="post" action="{{.Base}}/secciones">
+  <ol class="rows orden">
     {{range .Order}}
-    <li class="order-row" id="sec-{{.Key}}">
-      <span class="order-n tnum">{{.N}}</span>
-      <span class="order-name">{{.Label}}</span>
-      <span class="order-btns">
-        <button class="btn small" name="subir" value="{{.Key}}" aria-label="Subir {{.Label}}"{{if .First}} disabled{{end}}><span aria-hidden="true">↑</span></button>
-        <button class="btn small" name="bajar" value="{{.Key}}" aria-label="Bajar {{.Label}}"{{if .Last}} disabled{{end}}><span aria-hidden="true">↓</span></button>
+    <li class="row" id="sec-{{.Key}}">
+      <span class="row-body"><span class="row-main"><span class="n tnum">{{.N}}</span><span>{{.Label}}</span></span></span>
+      <span class="row-actions">
+        <button class="btn" name="subir" value="{{.Key}}" aria-label="Subir {{.Label}}"{{if .First}} disabled{{end}}><span aria-hidden="true">↑</span></button>
+        <button class="btn" name="bajar" value="{{.Key}}" aria-label="Bajar {{.Label}}"{{if .Last}} disabled{{end}}><span aria-hidden="true">↓</span></button>
       </span>
     </li>
     {{end}}
   </ol>
-  <div class="dangerzone">
-    <p>¿Lo prefieres como venía?</p>
-    <button class="btn small" name="restablecer" value="1">Orden de siempre</button>
-  </div>
+  <p class="actions"><button class="btn ghost" name="restablecer" value="1">Volver al orden de siempre</button></p>
 </form>
 {{template "foot" .}}{{end}}

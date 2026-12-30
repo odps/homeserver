@@ -14,9 +14,10 @@ import (
 	"homeserver/platform/ops"
 )
 
-// Lo que usa la app del móvil (platform/ops): mirar la cartera, y poner y quitar una alerta de
-// precio. Sin tools: el asistente tiene las suyas (mcp.go). Aquí no se pide ningún precio: se
-// contesta con los guardados, cada uno con su hora. Solo datos, nada de qué hacer con ellos.
+// Lo que usa la app del móvil (platform/ops): mirar la cartera, apuntar una operación en algo que
+// ya está en ella, y poner y quitar una alerta de precio. Sin tools: el asistente tiene las suyas
+// (mcp.go). Aquí no se pide ningún precio: se contesta con los guardados, cada uno con su hora.
+// Solo datos, nada de qué hacer con ellos; y apuntar es escribirlo, no opera en ningún sitio.
 
 const (
 	chartDays = 90
@@ -38,6 +39,7 @@ type (
 		DayPct     float64   `json:"day_pct,omitzero" jsonschema:"lo de hoy; falta si no ha cambiado o no se sabe"`
 		GainCents  *int64    `json:"gain_cents,omitempty" jsonschema:"frente a lo que costó, en euros"`
 		GainPct    *float64  `json:"gain_pct,omitempty"`
+		Platforms  []string  `json:"platforms,omitempty" jsonschema:"dónde está, si se apuntó: de donde hay más a donde hay menos"`
 	}
 	watchedDTO struct {
 		AssetID   string    `json:"asset_id"`
@@ -78,6 +80,21 @@ type (
 		Chart          []chartPointDTO `json:"chart" jsonschema:"un punto por día, los últimos 90 días"`
 		Warnings       []string        `json:"warnings" jsonschema:"por qué el total puede no estar completo"`
 	}
+	createOperationIn struct {
+		AssetID  string  `json:"asset_id" jsonschema:"uno que ya esté en la cartera"`
+		Kind     string  `json:"kind" jsonschema:"buy (compra), sell (venta), dividend (dividendo), reward (recompensa o staking) o fee (comisión suelta)"`
+		Day      string  `json:"day" jsonschema:"AAAA-MM-DD, hoy como muy tarde"`
+		Quantity float64 `json:"quantity,omitzero" jsonschema:"unidades: en buy, sell y reward; en fee, si se cobró en unidades"`
+		Price    float64 `json:"price,omitzero" jsonschema:"de una unidad, en buy y sell. En reward puede faltar: lo que valía ese día"`
+		Total    float64 `json:"total,omitzero" jsonschema:"el importe bruto de un dividend o el de una fee; en las demás, en vez de price"`
+		Fee      float64 `json:"fee,omitzero" jsonschema:"la comisión de buy o sell, o la retención de un dividend"`
+		Currency string  `json:"currency,omitempty" jsonschema:"la de los importes, con tres letras; si falta, la del activo"`
+		Platform string  `json:"platform,omitempty"`
+		Note     string  `json:"note,omitempty"`
+	}
+	createOperationOut struct {
+		Position positionDTO `json:"position" jsonschema:"cómo queda el activo; con quantity 0, ya no se tiene"`
+	}
 	createAlertIn struct {
 		AssetID string  `json:"asset_id"`
 		Kind    string  `json:"kind" jsonschema:"above (por encima) o below (por debajo)"`
@@ -93,6 +110,13 @@ type (
 )
 
 var alertKinds = map[string]string{"above": alertAbove, "below": alertBelow}
+
+// Los traspasos se quedan en la web: hay que ver lo que hay en cada plataforma.
+var operationKinds = map[string]string{"buy": opBuy, "sell": opSell, "dividend": opDividend, "reward": opReward, "fee": opFee}
+
+// operationFields son los campos de buildOp con el nombre que tienen aquí.
+var operationFields = map[string]string{"activo": "asset_id", "fecha": "day", "cantidad": "quantity", "precio": "price", "total": "total",
+	"comision": "fee", "moneda": "currency"}
 
 // cents pasa euros a céntimos. Lo desorbitado se queda en el límite: convertido sin más,
 // podría salir cualquier número.
@@ -128,6 +152,14 @@ func apiTime(t time.Time) time.Time {
 func positionOf(p *position) positionDTO {
 	d := positionDTO{AssetID: p.Asset.UID, Symbol: p.Asset.Symbol, Name: p.Asset.Name, Quantity: p.Qty, Currency: cmp.Or(p.Quote.Currency, p.Asset.Currency),
 		Price: p.Price, PriceAt: apiTime(p.Quote.At), PriceFrom: priceFrom(p), DayPct: pct2(p.DayPct)}
+	for name, n := range p.Platforms {
+		if name != "" && n > eps {
+			d.Platforms = append(d.Platforms, name)
+		}
+	}
+	slices.SortFunc(d.Platforms, func(a, b string) int {
+		return cmp.Or(cmp.Compare(p.Platforms[b], p.Platforms[a]), strings.Compare(a, b))
+	})
 	if p.Priced {
 		d.ValueCents, d.GainCents, d.GainPct = new(cents(p.Value)), new(cents(p.Unrealized)), new(pct2(p.UnrealPct))
 	}
@@ -172,6 +204,10 @@ func newOps(env *app.Env, svc *service) *ops.Registry {
 	ops.Add(r, ops.Op[ops.Empty, portfolioDTO]{ID: "portfolio.get", Title: "Ver la cartera", Kind: ops.Query, Live: true,
 		Doc: "La pantalla entera: lo que vale, lo de hoy, la ganancia, las posiciones, lo que sigue, sus alertas y el valor de los últimos 90 días. " +
 			"Con los últimos precios guardados, cada uno con su hora: no va a buscar otros", Handle: o.get})
+	ops.Add(r, ops.Op[createOperationIn, createOperationOut]{ID: "operation.create", Title: "Apuntar una operación", Kind: ops.Command,
+		Doc: "Apunta en la cartera algo ya hecho en otro sitio: una compra, una venta, un dividendo, una recompensa o una comisión de un activo que ya está en ella. " +
+			"Solo lo escribe: no compra, no vende ni mueve dinero. No deja apuntar que sale más de lo que había",
+		Example: createOperationIn{AssetID: id, Kind: "buy", Day: "2026-11-05", Quantity: 0.5, Price: 48000, Fee: 12.5, Platform: "Kraken"}, Handle: o.createOperation})
 	ops.Add(r, ops.Op[createAlertIn, createAlertOut]{ID: "alert.create", Title: "Crear una alerta de precio", Kind: ops.Command,
 		Doc:     "Avisa cuando el precio de un activo suyo pase de ese o baje de él. Si con el precio guardado ya se cumple, salta al crearla",
 		Example: createAlertIn{AssetID: id, Kind: "above", Price: 70000}, Handle: o.createAlert})
@@ -214,6 +250,92 @@ func (o *operations) get(ctx context.Context, c *ops.Call, _ ops.Empty) (out por
 		out.Chart = append(out.Chart, chartPointDTO{fmtes.ISODay(p.Day), cents(p.Value), cents(p.Cost)})
 	}
 	return out, nil
+}
+
+func (o *operations) createOperation(ctx context.Context, c *ops.Call, in createOperationIn) (out createOperationOut, err error) {
+	kind := operationKinds[in.Kind]
+	if kind == "" {
+		return out, ops.Invalid("kind", "Elige qué quieres apuntar.")
+	}
+	day, err := fmtes.ParseDay(in.Day)
+	if err != nil {
+		return out, ops.Invalid("day", "La fecha no es válida.")
+	}
+	svc, owner := o.in(c), c.Owner()
+	// Con un 400, y no un 404: la app sabe así que un 404 es de un servidor que aún no tiene esto.
+	id, err := svc.store.idOf(ctx, "assets", owner, in.AssetID)
+	if errors.Is(err, app.ErrNotFound) {
+		return out, ops.Invalid("asset_id", "Ese activo ya no está en tu cartera.")
+	} else if err != nil {
+		return out, err
+	}
+	v, err := svc.load(ctx, owner)
+	if err != nil {
+		return out, err
+	}
+	op, err := svc.buildOp(ctx, owner, v, opInput{AssetID: id, Kind: kind, Day: day, Qty: in.Quantity, Price: in.Price, Total: in.Total, Fee: in.Fee,
+		Currency: in.Currency, Platform: in.Platform, Note: in.Note, Origin: "app"})
+	if f := operationFields[fieldOf(err)]; f != "" {
+		return out, ops.Invalid(f, err.Error())
+	} else if err != nil {
+		return out, err
+	}
+	if op.Kind == opSell || op.Kind == opFee {
+		if err = v.fits(&op); err != nil {
+			return out, err
+		}
+	}
+	if _, err = svc.store.addOp(ctx, owner, op); err != nil {
+		if errors.Is(err, errFull) {
+			err = app.Bad("Has llegado al máximo de operaciones.")
+		}
+		return out, err
+	}
+	c.After(func() { o.svc.added(v, op.Day) })
+	if v, err = svc.load(ctx, owner); err != nil {
+		return out, err
+	}
+	return createOperationOut{positionOf(v.pf.pos(id))}, nil
+}
+
+// shown es hasta dónde se enseña una cantidad (qty): quien escriba la que ve puede pasarse en eso.
+const shown = 1e-8
+
+// fits dice si de verdad había lo que sale, contando también con lo que salió después. Si solo
+// sobra el redondeo, se lo quita. La web avisa y lo deja: allí se puede apuntar sin orden.
+func (v *view) fits(o *operation) error {
+	last := *o
+	last.ID = math.MaxInt64 // la última de su día, como cuando tenga el suyo
+	extra := missing(append(slices.Clone(v.ops), last), o.AssetID) - missing(v.ops, o.AssetID)
+	switch had := o.Qty - extra; {
+	case extra <= eps:
+		return nil
+	case had > shown && extra <= shown:
+		o.Qty = had
+		return nil
+	case had <= shown:
+		return ops.Invalid("quantity", "En esa fecha no te quedaba nada. Si te falta una compra, apúntala antes.")
+	default:
+		return ops.Invalid("quantity", "En esa fecha te quedaban "+qty(had)+", y has puesto "+qty(o.Qty)+". Si te falta una compra, apúntala antes.")
+	}
+}
+
+// missing son las unidades de un activo que salen sin haber entrado.
+func missing(list []operation, assetID int64) (short float64) {
+	sortOps(list)
+	var have float64
+	for _, o := range list {
+		switch {
+		case o.AssetID != assetID:
+		case o.Kind == opBuy || o.Kind == opReward:
+			have += o.Qty
+		case o.Kind == opSell || o.Kind == opFee:
+			have -= o.Qty
+			short += math.Max(0, -have)
+			have = math.Max(0, have)
+		}
+	}
+	return short
 }
 
 func (o *operations) createAlert(ctx context.Context, c *ops.Call, in createAlertIn) (out createAlertOut, err error) {

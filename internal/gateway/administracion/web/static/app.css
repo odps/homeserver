@@ -59,7 +59,24 @@ main, .bar-in, .foot { max-width: 84rem; }
   margin: 1.8rem 0 .6rem; font-weight: 650;
 }
 
+/* Cada sección, plegada. Su ancla está dentro: que al ir a ella se vea también el título. */
+.plegada { border-top: 1px solid var(--rule-soft); }
+.plegada:last-of-type { border-bottom: 1px solid var(--rule-soft); }
+.plegada > .sec-head { align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: .1rem 1rem; min-height: 4.2rem; margin: 0; padding: .7rem 2rem .7rem 0; position: relative; }
+.plegada > .sec-head::after {
+  content: ""; position: absolute; right: .5rem; top: 50%; width: 8px; height: 8px; margin-top: -7px;
+  border: solid var(--muted); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); transition: transform .2s var(--ease);
+}
+.plegada[open] > .sec-head::after { margin-top: -2px; transform: rotate(-135deg); }
+.sec-que { color: var(--muted); font-size: .9rem; }
+.plegada[open] .sec-que { display: none; }
+.plegada > .section { padding: 0 0 2.4rem; border: 0; scroll-margin-top: 4.2rem; }
+.section > .sec-desc { margin: 0 0 1.2rem; }
+
 /* Resumen */
+.list.fallos { margin-bottom: 1.2rem; border-color: color-mix(in srgb, var(--danger) 45%, var(--rule-soft)); }
+.fallos a { display: grid; gap: .1rem; min-height: 2.75rem; align-content: center; color: var(--ink); }
+.fallos strong { color: var(--danger); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.4rem; }
 .eyebrow { font-size: .74rem; font-weight: 650; color: var(--accent); letter-spacing: .16em; text-transform: uppercase; margin-bottom: .5rem; }
 .hero-meta { display: inline-flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .82rem; }
@@ -109,7 +126,7 @@ main, .bar-in, .foot { max-width: 84rem; }
 
 /* Rejillas y tarjetas */
 .grid { display: grid; gap: .8rem; }
-.grid.apps { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.grid.apps { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 .grid.tiles { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 1.6rem; }
 
@@ -121,12 +138,14 @@ main, .bar-in, .foot { max-width: 84rem; }
 }
 .card:hover { border-color: var(--rule); }
 .card.is-bad { border-color: color-mix(in srgb, var(--danger) 45%, var(--rule-soft)); }
-.app-head { display: flex; align-items: center; gap: .75rem; }
+.app-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.app-head .grow { min-width: min-content; max-width: calc(100% - 36px - .75rem); overflow-wrap: break-word; } /* antes baja el estado que partir el nombre */
 .app-head h3 { text-transform: capitalize; }
 .app-error { font-size: .85rem; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); padding: .45rem .65rem; border-radius: 8px; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .card .actions { margin-top: auto; padding-top: .2rem; }
 .actions form { margin: 0; }
+.abrir { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 .4rem 0 0; font-weight: 600; }
 
 .avatar {
   width: 36px; height: 36px; flex: none; display: grid; place-items: center;
@@ -162,6 +181,7 @@ meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--danger); }
 .list li { display: flex; align-items: center; gap: .75rem; padding: .7rem 1rem; border-top: 1px solid var(--rule-soft); min-height: 52px; }
 .list li:first-child { border-top: 0; }
 .list.compact li { padding: .5rem 1rem; min-height: 0; }
+.list li > .grow { min-width: min(100%, 6rem); }
 .list form { margin: 0; }
 .list li:has(.unit-apps) { flex-wrap: wrap; row-gap: .2rem; }
 .list .unit-apps { flex-basis: 100%; padding-left: 1.3rem; }
@@ -237,7 +257,7 @@ meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--danger); }
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   min-height: 38px; padding: .5rem .95rem; border-radius: var(--r-s); cursor: pointer;
   border: 1px solid var(--rule); background: var(--card); color: var(--ink);
-  box-shadow: var(--e1); text-decoration: none; white-space: nowrap;
+  box-shadow: var(--e1); text-decoration: none; max-width: 100%;
   transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease), transform .1s var(--ease);
 }
 :where(.content) button:hover, .button:hover { background: var(--rule-soft); text-decoration: none; }
@@ -254,6 +274,8 @@ button.small, .button.small { min-height: 32px; padding: .3rem .7rem; font-size:
 .button .ico, button .ico { width: 16px; height: 16px; }
 
 /* Formularios */
+/* Lo que no cabe se parte dentro de su columna: sin esto, la ensancha y se sale de la pantalla. */
+.form, .field, fieldset, .group { grid-template-columns: minmax(0, 1fr); }
 .form { display: grid; gap: 1.1rem; }
 .field { display: grid; gap: .35rem; min-width: 0; }
 .field-label { font-size: .85rem; font-weight: 560; color: var(--ink); }
@@ -317,7 +339,7 @@ legend + * { clear: both; }
 .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; }
 .opt-text { font-size: .9rem; }
-.mini { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--muted); margin-left: auto; }
+.mini { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; font-size: .8rem; color: var(--muted); margin-left: auto; }
 .mini input { width: 5.5rem; min-height: 34px; padding: .3rem .55rem; text-align: right; font-variant-numeric: tabular-nums; }
 
 .form-actions { display: flex; justify-content: flex-end; gap: .6rem; padding-top: .2rem; }
@@ -425,13 +447,16 @@ details.inline[open] > summary::after { transform: rotate(-135deg) translate(-1p
   .content { padding-top: 1.4rem; }
 }
 @media (max-width: 35rem) {
-  .section { padding: 2rem 0; }
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .section.overview { padding-bottom: 1.6rem; }
+  .plegada h2 { font-size: 1.25rem; }
+  .plegada > .sec-head { align-content: center; }
+  .plegada .sec-que { flex-basis: 100%; }
+  .stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .6rem; }
   .stats .stat, .stats .stat:nth-child(-n+2) { grid-column: auto; }
   .stats .stat:first-child { grid-column: 1 / -1; }
   .stat { padding: .85rem .9rem; }
   .stat-value { font-size: 1.55rem; }
-  .grid.tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .grid.tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .6rem; }
   .tile .value { font-size: 1.45rem; }
   .list li { padding: .65rem .85rem; gap: .6rem; flex-wrap: wrap; }
   .list li > .grow { flex-basis: 0; }
@@ -456,20 +481,20 @@ details.inline[open] > summary::after { transform: rotate(-135deg) translate(-1p
 }
 .toast::before { content: ""; flex: none; width: .5rem; height: .5rem; margin-top: .45rem; border-radius: 50%; background: var(--ok); }
 .toast.error { border-color: color-mix(in srgb, var(--danger) 55%, var(--rule)); }
+/* Sin ancla la página abre por arriba, y ahí se queda: flotando taparía lo que hay que
+   corregir, o la clave que solo se enseña esta vez. Con .quieto, también al ir luego a una
+   sección (panel.js). */
+main:not(:has(:target)) > .toast, .toast.quieto { position: static; transform: none; width: auto; max-width: none; margin: 1rem 0; box-shadow: none; animation: none; }
 .toast.error::before { background: var(--danger); }
 .toast.is-leaving { opacity: 0; transform: translate(-50%, 8px); transition: opacity .3s var(--ease), transform .3s var(--ease); }
 @keyframes toast { from { opacity: 0; transform: translate(-50%, 12px); } }
 .uso { padding: 1rem 1.1rem 1.1rem; }
-.uso .list { margin-top: .8rem; }
+.hint + .list { margin-top: .8rem; }
 .caducado { position: sticky; top: calc(4rem + env(safe-area-inset-top)); z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-bottom: 1.4rem; padding: .7rem 1rem; border: 1px solid var(--warn); border-radius: 12px; background: var(--warn-soft); font-size: .9rem; }
 @media (max-width: 63.99rem) { .caducado { top: calc(7.4rem + env(safe-area-inset-top)); } }
-/* Con la letra al doble en un móvil (los em de aquí son los del navegador): todo en una
-   columna, y cada nombre en su línea. */
+/* Con la letra al doble en un móvil (los em de aquí son los del navegador). */
 @media (max-width: 19.99em) {
-  .stats, .grid.tiles, .grid.apps { grid-template-columns: minmax(0, 1fr); }
-  .app-head, .sec-head, .hero { flex-wrap: wrap; }
-  .app-head h3 { flex: 1 0 calc(100% - 3.6rem); }
-  .list li > .grow { flex-basis: 100%; }
+  .sec-head { flex-wrap: wrap; }
+  .list li > .grow { flex-basis: calc(100% - 4rem); } /* al lado del punto, y lo demás debajo */
   .group, .form { padding-inline: .7rem; }
-  .check, .button, .content button { max-width: 100%; white-space: normal; }
 }

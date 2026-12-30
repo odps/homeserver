@@ -1,16 +1,9 @@
 // Inicio: lo que importa al abrir la app. Lo que estabas leyendo (en grande),
 // los capítulos nuevos de tus series y tus favoritos. Nada más.
-import { h, icon, api, ago, pct, me, ambient, Offline } from './util.js'
-import { cachedLibrary } from './local.js'
+import { h, icon, api, ago, pct, ambient, Offline } from './util.js'
+import { cachedLibrary, rememberLibrary } from './local.js'
 import { bookTile, bookCover } from './books.js'
 import { seriesTile } from './comics.js'
-
-function greeting() {
-  const hour = new Date().getHours()
-  const part = hour < 6 ? 'Buenas noches' : hour < 13 ? 'Buenos días' : hour < 21 ? 'Buenas tardes' : 'Buenas noches'
-  const name = (me.name || me.user || '').split(' ')[0]
-  return h('h1', { class: 'greeting' }, `${part}${name ? ',' : ''} `, name ? h('em', {}, name) : null)
-}
 
 export async function show(view) {
   document.title = 'Libros'
@@ -20,6 +13,7 @@ export async function show(view) {
   paint()
   try {
     ;[books, series] = await Promise.all([api('api/books?sort=recent'), api('api/series').catch(() => [])])
+    rememberLibrary(books) // sin red, Inicio enseña esto aunque no se haya pasado por Libros
     window.dispatchEvent(new CustomEvent('libros:series', { detail: series }))
     paint()
   } catch (e) {
@@ -35,14 +29,14 @@ function render(books, series) {
   const favSeries = series.filter(s => s.favorite)
   const page = h('div', { class: 'page home' },
     // En el móvil no hay barra lateral, que es donde está este botón.
-    h('div', { class: 'home-head' }, h('a', { class: 'icon-btn suite-top', href: '/', 'aria-label': 'Todas las apps' }, icon('apps')), greeting()),
-    h('p', { class: 'meta' }, new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })))
+    h('div', { class: 'home-head' }, h('a', { class: 'icon-btn suite-top', href: '/', 'aria-label': 'Todas las apps' }, icon('apps')),
+      h('h1', { class: 'greeting' }, 'Tu estantería'))) // el saludo es del inicio de la suite: con el mismo, parecían la misma página
 
   if (!books.length && !series.length) {
     page.append(h('div', { class: 'welcome' },
       h('a', { href: '#/libros' }, icon('book'), h('strong', {}, 'Añade tu primer libro'), h('span', { class: 'meta' }, 'Sube EPUB, PDF, MOBI o CBZ y léelos en cualquier dispositivo.')),
       h('a', { href: '#/descubrir/libros' }, icon('compass'), h('strong', {}, 'Descubre clásicos'), h('span', { class: 'meta' }, 'Miles de libros de dominio público, gratis y legales.')),
-      h('a', { href: '#/descubrir/comics' }, icon('layers'), h('strong', {}, 'Sigue tus manhwa'), h('span', { class: 'meta' }, 'Te avisamos de cada capítulo nuevo.'))))
+      h('a', { href: '#/descubrir/comics' }, icon('layers'), h('strong', {}, 'Sigue tus cómics'), h('span', { class: 'meta' }, 'Te avisamos de cada capítulo nuevo.'))))
     return page
   }
 
@@ -78,7 +72,7 @@ function heroCard(b) {
       h('div', { class: 'meta' }, b.authors.join(', ')),
       b.last ? h('div', { class: 'bar' }, h('i', { style: `width:${b.last.fraction * 100}%` })) : null,
       b.last ? h('div', { class: 'meta small' }, `${pct(b.last.fraction)}${b.last.label ? ' · ' + b.last.label : ''} · ${ago(b.last.updated_at)} en ${b.last.device_name}`) : null,
-      h('span', { class: 'btn primary' }, icon('play'), 'Continuar')))
+      h('span', { class: 'btn acento' }, icon('play'), 'Continuar')))
   const img = cover.querySelector('img')
   if (img) ambient(img, card)
   return card

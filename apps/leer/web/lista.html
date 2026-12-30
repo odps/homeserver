@@ -1,51 +1,58 @@
 {{define "lista.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Leer después</p>
-  <h1 class="date">{{.Heading}}</h1>
-  {{if .Searched}}<p class="lead">{{if .Query}}«{{.Query}}»{{end}}{{if and .Query .Tag}} · {{end}}{{if .Tag}}etiqueta «{{.Tag}}»{{end}}: {{.Lead}} en todo lo guardado. <a href="{{.Base}}/{{if eq .Tab "favoritos"}}favoritos{{else if eq .Tab "archivo"}}archivo{{end}}">Quitar la búsqueda</a></p>
-  {{else}}<p class="lead">{{.Lead}}</p>{{end}}
-</section>
-
-{{if and (eq .List "pendientes") (not .Searched)}}
-<form class="save panel" method="post" action="{{.Base}}/guardar">
-  <label class="field" for="url">Guardar un enlace
-    <input id="url" name="url" type="text" inputmode="url" value="{{.FormURL}}" placeholder="https://…" required maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false">
-  </label>
-  <div class="add-row">
-    <label class="vh" for="etiquetas">Etiquetas</label>
-    <input id="etiquetas" name="etiquetas" value="{{.FormTags}}" placeholder="Etiquetas (opcional): cocina, viajes" maxlength="400" autocomplete="off">
-    <button class="btn primary">Guardar</button>
+{{$portada := and (eq .List "pendientes") (not .Searched)}}
+<header class="hero">
+  {{if and $portada (or .Rows .Max)}}
+  <h1 class="vh">Pendientes</h1>
+  <p class="manda">{{with .Reading}}{{.}} de lectura{{else}}{{.Lead}}{{end}}</p>
+  {{if .Reading}}<div class="hero-meta">{{.Lead}}</div>{{end}}
+  {{else}}
+  <h1>{{.Heading}}</h1>
+  <div class="hero-meta">
+    {{if .Searched}}<span>{{if .Query}}«{{.Query}}»{{end}}{{if and .Query .Tag}} · {{end}}{{if .Tag}}etiqueta «{{.Tag}}»{{end}}: {{.Lead}} en todo lo guardado</span> <a href="{{.Base}}/{{if eq .Tab "favoritos"}}favoritos{{else if eq .Tab "archivo"}}archivo{{end}}">Quitar la búsqueda</a>
+    {{else if .Rows}}{{.Lead}}{{end}}
   </div>
-  <p class="help">Se descarga ahora y se guarda solo el texto, cifrado. También puedes mandarle el enlace a Talia.</p>
-</form>
-{{end}}
+  {{end}}
+</header>
 
-{{if or .Rows .Searched .Tags}}{{template "search" .}}{{end}}
-
+<div class="reparto leer">
+<div class="lado">
+  {{if $portada}}
+  <form class="guardar" method="post" action="{{.Base}}/guardar">
+    <div class="add-row">
+      <label class="vh" for="url">Guardar un enlace</label>
+      <input id="url" name="url" type="text" inputmode="url" value="{{.FormURL}}" placeholder="Pega aquí un enlace" required maxlength="2048" autocomplete="off" autocapitalize="off" spellcheck="false" {{.Invalid "url"}}>
+      <button class="btn primary" aria-label="Guardar" title="Guardar">+</button>
+    </div>
+    {{.FieldError "url"}}
+    <label class="field">Etiquetas <span class="help">Si quieres, separadas por comas</span>
+      <input name="etiquetas" value="{{.FormTags}}" placeholder="cocina, viajes" maxlength="400" autocomplete="off" {{.Invalid "etiquetas"}}>{{.FieldError "etiquetas"}}</label>
+  </form>
+  {{end}}
+  {{if or .Rows .Searched .Tags}}{{template "search" .}}{{end}}
+</div>
+<div>
+{{if and $portada .Reading}}<nav class="chips ratos" aria-label="Cuánto rato tienes">
+  <a class="chip" href="{{.Base}}/"{{if not .Max}} aria-current="true"{{end}}>Todo</a>
+  {{range .Spans}}<a class="chip" href="{{$.Base}}/?hasta={{.}}"{{if eq . $.Max}} aria-current="true"{{end}}>Hasta {{.}} min</a>{{end}}
+</nav>{{end}}
 {{if .Rows}}
-<section class="group">
   {{template "rows" .}}
-  {{if gt .Total (len .Rows)}}<p class="quiet">Se ven los {{len .Rows}} más recientes de {{.Total}}. Busca para encontrar los demás.</p>{{end}}
-</section>
+  {{if and (gt .Total (len .Rows)) (not .Max)}}<p class="quiet">Se ven los {{len .Rows}} más recientes de {{.Total}}. Busca para encontrar los demás.</p>{{end}}
+{{else if .Max}}
+<section class="empty"><p class="big">Nada que se lea en {{.Max}} minutos.</p><a class="btn" href="{{.Base}}/">Ver todo</a></section>
 {{else if .Searched}}
 <section class="empty">
   <p class="big">No ha salido nada.</p>
-  <p>Se busca por palabras enteras o por su comienzo (desde 3 letras), en el título, el sitio, el autor, las etiquetas y el texto.</p>
+  <p>Se busca por palabras enteras o por su comienzo, desde 3 letras.</p>
 </section>
-{{else if eq .List "pendientes"}}
-<section class="empty">
-  <p class="big">{{if .Counts.Archive}}Nada pendiente.{{else}}Aún no has guardado nada.{{end}}</p>
-  <p>Pega arriba el enlace de un artículo, o mándaselo a Talia por Telegram: «guárdame esto para luego».</p>
-</section>
+{{else if $portada}}
+{{if .Counts.Archive}}<section class="empty"><p class="big">Nada pendiente.</p><a class="btn" href="{{.Base}}/archivo">Ver el archivo</a></section>
+{{else}}<section class="empty"><p class="big">Aún no has guardado nada. Pega un enlace, o dile a Talia «guárdame esto para luego».</p></section>{{end}}
 {{else if eq .List "favoritos"}}
-<section class="empty">
-  <p class="big">Sin favoritos.</p>
-  <p>Pulsa ★ en un artículo para tenerlo a mano aquí, aunque lo archives.</p>
-</section>
+<section class="empty"><p class="big">Sin favoritos. Se ponen con la estrella, y aquí siguen aunque los archives.</p><a class="btn" href="{{.Base}}/">Ver los pendientes</a></section>
 {{else}}
-<section class="empty">
-  <p class="big">El archivo está vacío.</p>
-  <p>Lo que termines de leer, archívalo: sale de pendientes y queda aquí por si lo buscas.</p>
-</section>
+<section class="empty"><p class="big">El archivo está vacío. Aquí queda lo que termines de leer.</p><a class="btn" href="{{.Base}}/">Ver los pendientes</a></section>
 {{end}}
+</div>
+</div>
 {{template "foot" .}}{{end}}

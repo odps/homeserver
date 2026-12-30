@@ -184,3 +184,25 @@ func TestSearchMunicipios(t *testing.T) {
 		t.Fatal("vacío")
 	}
 }
+
+func TestDueShort(t *testing.T) {
+	d := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		ts   taskState
+		want string
+	}{
+		{taskState{}, "Sin fecha ni km"},
+		{taskState{DueDay: d, DaysLeft: -5}, "Venció hace 5 días"},
+		{taskState{DueDay: d, DaysLeft: 0}, "Vence hoy"},
+		{taskState{DueDay: d, DaysLeft: 9}, "En 9 días"},
+		{taskState{DueDay: d, DaysLeft: 400}, "En 13 meses"},
+		{taskState{DueKm: 90000, KmLeft: -1950}, "Tocaba hace ≈1.950 km"},
+		{taskState{DueKm: 90000}, "Toca ya"},
+		{taskState{DueDay: d, DaysLeft: 400, DueKm: 90000, KmLeft: 300}, "Faltan ≈300 km"},
+		{taskState{DueDay: d, DaysLeft: -5, DueKm: 90000, KmLeft: 9000}, "Venció hace 5 días"},
+	} {
+		if got := dueShort(c.ts); got != c.want {
+			t.Errorf("%+v: %q, y no %q", c.ts, got, c.want)
+		}
+	}
+}

@@ -7,8 +7,8 @@
 
 <form class="panel" method="post" action="{{.Base}}/categoria/{{.ID}}">
   <div class="form-grid">
-    <label class="field">Nombre<input name="nombre" value="{{.Form.Name}}" maxlength="40" autocomplete="off" required></label>
-    <label class="field">Presupuesto al mes <span class="help">vacío: sin límite</span><input name="presupuesto" value="{{.Form.Budget}}" inputmode="decimal" autocomplete="off"></label>
+    <label class="field">Nombre<input name="nombre" value="{{.Form.Name}}" maxlength="40" autocomplete="off" required {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
+    <label class="field">Presupuesto al mes <span class="help">vacío: sin límite</span><input name="presupuesto" value="{{.Form.Budget}}" inputmode="decimal" autocomplete="off" {{.Invalid "presupuesto"}}>{{.FieldError "presupuesto"}}</label>
   </div>
   <div class="actions">
     <button class="btn primary big">Guardar</button>
@@ -22,7 +22,7 @@
   <form class="panel" method="post" action="{{.Base}}/reglas/nueva">
     <input type="hidden" name="categoria" value="{{.ID}}">
     <input type="hidden" name="desde" value="categoria">
-    <label class="field">Si el concepto contiene<input name="texto" maxlength="60" autocomplete="off" required></label>
+    <label class="field">Si el concepto contiene<input name="texto" maxlength="60" autocomplete="off" required {{.Invalid "texto"}}>{{.FieldError "texto"}}</label>
     <label class="check-line"><input type="checkbox" name="aplicar" value="1"> Aplicarla también a lo ya apuntado en Otros o sin categoría</label>
     <div class="actions"><button class="btn">Añadir regla</button></div>
   </form>

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"homeserver/platform/app"
+	"homeserver/platform/avisos"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/seal"
 )
@@ -34,6 +35,7 @@ const (
 // avisar.
 type store struct {
 	db interface { // el pool o, dentro de change o de una operación, su transacción
+		Begin(ctx context.Context) (pgx.Tx, error)
 		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 		Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -467,33 +469,13 @@ type notice struct {
 // de 3 horas ya no se mandan: eran para otro momento) y los marca como
 // entregados. De paso borra los de más de 7 días.
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
-	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
-		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $3
-		RETURNING id, sealed, COALESCE(done_ref, '')`, owner, now, now.Add(-freshNotice))
-	type row struct {
-		id        int64
-		text, ref string
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var x row
-		var sealed []byte
-		if err := r.Scan(&x.id, &sealed, &x.ref); err != nil {
-			return x, err
-		}
-		var err error
-		x.text, err = s.box.OpenString(sealNotice, sealed)
-		return x, err
-	})
+	list, err := avisos.Caja{DB: s.db, Box: s.box, Use: sealNotice, Fresh: freshNotice, Cols: `'', COALESCE(done_ref, '')`}.Take(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.purgeNotices(ctx, now); err != nil {
-		return nil, err
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
 	out := []notice{}
 	for _, x := range list {
-		out = append(out, notice{Kind: "habitos", Text: x.text, Done: x.ref, Can: true})
+		out = append(out, notice{Kind: "habitos", Text: x.Text, Done: x.Ref, Can: true})
 	}
 	return out, nil
 }

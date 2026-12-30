@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"homeserver/platform/ops"
 )
 
 // reloj pone la hora del asistente a mano.
@@ -40,6 +42,7 @@ func testigo(name, app string, got *[]bool) tool {
 		return `{"ok":true}`, nil
 	})
 	t.app, t.traits = app, safe
+	t.op = ops.OpMeta{ID: "x." + name, Kind: kindCommand} // como Gastos, que pregunta ella
 	return t
 }
 
@@ -552,6 +555,7 @@ func TestParallelReads(t *testing.T) {
 			t.Fatalf("resultado %d: %s", i, s.got[i])
 		}
 	}
+	a.handle(t.Context(), a.tg(c), c, msg(42, "/nuevo")) // los envíos llevan texto de fuera
 	most, order = 0, nil
 	s.play("Hecho.", round("tareas_ver", "tareas_crear", "agenda_ver"))
 	a.handle(t.Context(), a.tg(c), c, msg(42, "mira y apunta"))

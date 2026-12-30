@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -329,8 +330,27 @@ func alarms(c *ical.Component) []alarm {
 	return out
 }
 
-// nextAlarm es el próximo aviso después de after (cero si no hay). Busca
-// en el próximo año; las alarmas de más de 8 días de antelación no se miran.
+// alarmYears es hasta dónde se busca el próximo aviso si no lo hay en un año: a algo que se
+// apunta para más adelante, o que se repite cada varios, nadie más le pone la hora.
+const alarmYears = 10
+
+// advance es con cuánta antelación llega a avisar algo: como poco, 8 días.
+func advance(cal *ical.Calendar) time.Duration {
+	most := 8 * 24 * time.Hour
+	for _, c := range cal.Children {
+		_, dur, _, _ := span(c)
+		for _, a := range alarms(c) {
+			d := -a.Offset
+			if a.FromEnd {
+				d -= dur
+			}
+			most = max(most, d)
+		}
+	}
+	return min(most, alarmYears*366*24*time.Hour) + time.Second // lo que empieza justo entonces, también
+}
+
+// nextAlarm es el próximo aviso después de after (cero si no hay).
 func nextAlarm(cal *ical.Calendar, after time.Time) time.Time {
 	var best time.Time
 	m, err := master(cal)
@@ -350,19 +370,30 @@ func nextAlarm(cal *ical.Calendar, after time.Time) time.Time {
 			consider(a.At)
 		}
 	}
-	for _, o := range occurrences(cal, after.Add(-8*24*time.Hour), after.Add(366*24*time.Hour)) {
-		if !best.IsZero() && o.Start.Add(-8*24*time.Hour).After(best) {
-			break
+	if !slices.ContainsFunc(cal.Children, func(c *ical.Component) bool {
+		return slices.ContainsFunc(alarms(c), func(a alarm) bool { return a.At.IsZero() })
+	}) {
+		return best
+	}
+	ahead := advance(cal)
+	for _, years := range []int{1, alarmYears} {
+		for _, o := range occurrences(cal, after.Add(-8*24*time.Hour), after.AddDate(years, 0, 0).Add(ahead)) {
+			if !best.IsZero() && o.Start.Add(-ahead).After(best) {
+				break
+			}
+			for _, a := range occAlarms(m, o) {
+				if !a.At.IsZero() {
+					continue
+				}
+				base := o.Start
+				if a.FromEnd {
+					base = o.End
+				}
+				consider(base.Add(a.Offset))
+			}
 		}
-		for _, a := range occAlarms(m, o) {
-			if !a.At.IsZero() {
-				continue
-			}
-			base := o.Start
-			if a.FromEnd {
-				base = o.End
-			}
-			consider(base.Add(a.Offset))
+		if !best.IsZero() {
+			break
 		}
 	}
 	return best
@@ -377,20 +408,40 @@ func occAlarms(m *ical.Component, o occurrence) []alarm {
 	return alarms(m)
 }
 
-// firing devuelve las veces cuyo aviso cae en (from, to].
-func firing(cal *ical.Calendar, from, to time.Time) []occurrence {
-	var out []occurrence
+// fired es una vez a la que le ha llegado un aviso, y cuándo: el último, si han sido varios.
+type fired struct {
+	occurrence
+	At time.Time
+}
+
+// firing devuelve las veces con algún aviso en (from, to], cada una una sola vez.
+func firing(cal *ical.Calendar, from, to time.Time) []fired {
+	var out []fired
+	add := func(o occurrence, at time.Time) {
+		if !at.After(from) || at.After(to) {
+			return
+		}
+		for i := range out {
+			if out[i].Start.Equal(o.Start) && out[i].Comp == o.Comp {
+				if at.After(out[i].At) {
+					out[i].At = at
+				}
+				return
+			}
+		}
+		out = append(out, fired{o, at})
+	}
 	m, err := master(cal)
 	if err != nil {
 		return nil
 	}
 	for _, a := range alarms(m) {
-		if !a.At.IsZero() && a.At.After(from) && !a.At.After(to) {
+		if !a.At.IsZero() {
 			s, d, ad, _ := span(m)
-			out = append(out, occurrence{Start: s, End: s.Add(d), AllDay: ad, Comp: m})
+			add(occurrence{Start: s, End: s.Add(d), AllDay: ad, Comp: m}, a.At)
 		}
 	}
-	for _, o := range occurrences(cal, from.Add(-8*24*time.Hour), to.Add(8*24*time.Hour)) {
+	for _, o := range occurrences(cal, from.Add(-8*24*time.Hour), to.Add(advance(cal))) {
 		for _, a := range occAlarms(m, o) {
 			if !a.At.IsZero() {
 				continue
@@ -399,10 +450,7 @@ func firing(cal *ical.Calendar, from, to time.Time) []occurrence {
 			if a.FromEnd {
 				base = o.End
 			}
-			if t := base.Add(a.Offset); t.After(from) && !t.After(to) {
-				out = append(out, o)
-				break
-			}
+			add(o, base.Add(a.Offset))
 		}
 	}
 	return out
@@ -529,6 +577,22 @@ func newObject(comp string, in eventInput, now time.Time) (*ical.Calendar, error
 	return cal, nil
 }
 
+// fieldError dice además qué campo del formulario hay que corregir (ui.Page.Field).
+type fieldError struct {
+	error
+	field string
+}
+
+func (e fieldError) Unwrap() error { return e.error }
+
+func inField(name string, err error) error { return fieldError{err, name} }
+
+func fieldOf(err error) string {
+	var f fieldError
+	errors.As(err, &f)
+	return f.field
+}
+
 // applyInput cambia el componente principal con lo que traiga in, y solo eso:
 // cualquier otra propiedad o componente (avisos, asistentes, excepciones de la
 // serie, X-…) se queda como estaba.
@@ -540,7 +604,7 @@ func applyInput(cal *ical.Calendar, in eventInput, now time.Time) error {
 	if in.Title != nil {
 		title, old := cleanText(*in.Title), text(c, ical.PropSummary)
 		if title == "" {
-			return userErr("falta el título")
+			return inField("titulo", userErr("falta el título"))
 		}
 		if title != old {
 			c.Props.SetText(ical.PropSummary, title)
@@ -665,7 +729,7 @@ func cleanText(s string) string {
 func applyTimes(c *ical.Component, in eventInput) (move, error) {
 	start, dur, allDay, ok := span(c)
 	if !ok && in.Start == nil {
-		return move{}, userErr("falta cuándo empieza")
+		return move{}, inField("fecha", userErr("falta cuándo empieza"))
 	}
 	if in.Start == nil && in.End == nil && in.AllDay == nil {
 		return move{}, nil
@@ -704,10 +768,37 @@ func applyTimes(c *ical.Component, in eventInput) (move, error) {
 		}
 	}
 	if end.Before(mv.to) {
-		return move{}, userErr("el evento acaba antes de empezar")
+		return move{}, inField("fecha_fin", userErr("el evento acaba antes de empezar"))
 	}
 	setSpan(c, mv, end, !ok)
 	return mv, nil
+}
+
+// Los años que se pueden escribir. Más allá, el fin de un día puede caer en el año 10000, que
+// en iCalendar no cabe.
+const (
+	firstYear = 1970
+	lastYear  = 2100
+	badYear   = "El año tiene que estar entre 1970 y 2100."
+)
+
+func inYears(t time.Time) bool {
+	y := t.In(madrid).Year()
+	return y >= firstYear && y <= lastYear
+}
+
+// checkYears mira las fechas de lo que se crea o se cambia, venga de la web, del asistente o de la app.
+func (in eventInput) checkYears() error {
+	for _, x := range []struct {
+		field string
+		t     *time.Time
+		off   time.Duration
+	}{{"fecha", in.Start, 0}, {"fecha", in.Due, 0}, {"fecha_fin", in.End, -time.Nanosecond}} { // el de todo el día acaba al empezar el siguiente
+		if x.t != nil && !inYears(x.t.Add(x.off)) {
+			return inField(x.field, userErr(badYear))
+		}
+	}
+	return nil
 }
 
 func dayStart(t time.Time) time.Time {

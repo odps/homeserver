@@ -4,6 +4,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"html/template"
 	"math"
 	"net/http"
 	"strconv"
@@ -65,6 +66,12 @@ type suggView struct {
 	Name, Meta string
 }
 
+// sugg es una sugerencia con lo que necesita su formulario.
+type sugg struct {
+	Base string
+	suggView
+}
+
 type itemForm struct {
 	ID                        int64
 	Name, Qty, Note, Section  string
@@ -98,7 +105,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"guardado": "Guardado.", "borrada": "Quitado de la lista.", "vaciada": "Lista vaciada.",
 			"orden": "Orden guardado.", "nada-tachado": "No hay nada tachado todavía.",
 		},
-		ShellOnly: true,
+		Funcs: template.FuncMap{"sug": func(d *pageData, s suggView) sugg { return sugg{d.Base, s} }},
 	})
 	if err != nil {
 		return nil, err
@@ -188,6 +195,9 @@ func (w *web) listPage(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	d := pageData{Page: ui.Page{Tab: "lista", Script: "lista.js", Flash: flash(r), Error: errorsText[r.URL.Query().Get("error")]},
 		ConfirmClear: r.URL.Query().Get("vaciar") == "1"}
+	if errorsText[r.URL.Query().Get("error")] != "" {
+		d.Field = "texto"
+	}
 	d.Sections, d.Total, d.Done = groupItems(list, order)
 	d.Left = d.Total - d.Done
 	d.Running, d.Usual = suggViews(running, usual)
@@ -236,7 +246,7 @@ func suggViews(running, usual []suggestion) ([]suggView, []suggView) {
 	var r, u []suggView
 	for _, s := range running {
 		every := int(math.Round(s.AvgDays))
-		r = append(r, suggView{Name: s.Name, Meta: "Cada " + fmtes.Plural(every, "día", "días") + " · la última, hace " + fmtes.Plural(s.Since, "día", "días")})
+		r = append(r, suggView{Name: s.Name, Meta: "Cada " + fmtes.Plural(every, "día", "días") + ", y hace " + strconv.Itoa(s.Since)})
 	}
 	for _, s := range usual {
 		u = append(u, suggView{Name: s.Name, Meta: fmtes.Plural(s.Times, "vez", "veces")})
@@ -270,7 +280,11 @@ func (w *web) addPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 	for _, x := range res {
 		count[x.Result]++
 	}
-	back(rw, r, fmt.Sprintf("/?ok=anadido&n=%d&j=%d&d=%d", count[addNew], count[addMerged], count[addDup]))
+	to := fmt.Sprintf("/?ok=anadido&n=%d&j=%d&d=%d", count[addNew], count[addMerged], count[addDup])
+	if r.PostForm.Get("nombre") != "" {
+		to += "#sugerencias" // suelen tocarse varias seguidas
+	}
+	back(rw, r, to)
 }
 
 // markPost tacha o destacha sin JavaScript. hecho dice el estado final, así
@@ -370,7 +384,11 @@ func (w *web) itemFormOf(it item) *itemForm {
 
 func (w *web) renderItem(rw http.ResponseWriter, r *http.Request, f *itemForm, msg string) {
 	f.SectionTxt = sectionLabel(f.Section)
-	w.render(rw, r, "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad(msg)}, Item: f, Options: w.sectionOptions(f.Section)})
+	d := pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad(msg)}, Item: f, Options: w.sectionOptions(f.Section)}
+	if msg != "" {
+		d.Field = "nombre"
+	}
+	w.render(rw, r, "cosa.html", d)
 }
 
 func (w *web) itemPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -406,6 +424,13 @@ func (w *web) itemDelete(rw http.ResponseWriter, r *http.Request, who app.Identi
 	id, ok := pathID(r)
 	if !ok {
 		w.NotFound(rw, r)
+		return
+	}
+	if !httpx.Form(rw, r, maxForm) {
+		return
+	}
+	if r.PostForm.Get("confirmar") != "1" { // sin confirmar, primero lo pregunta
+		back(rw, r, "/cosa/"+strconv.FormatInt(id, 10)+"?borrar=1#borrar")
 		return
 	}
 	err := w.svc.store.remove(r.Context(), who.User, id)

@@ -18,13 +18,16 @@ import (
 // una copia para abrir sin conexión y gana el cambio más reciente.
 
 type readerSettings struct {
-	Theme   string  `json:"theme"`
-	Size    int     `json:"size"`
-	Spacing float64 `json:"spacing"`
-	Margin  string  `json:"margin"`
-	Justify bool    `json:"justify"`
-	Flow    string  `json:"flow"`
-	Font    string  `json:"font"`
+	Theme string `json:"theme"`
+	// ThemeApp: con «light», los colores de la app, claros u oscuros. Va aparte para que
+	// una versión anterior, que no lo conoce, siga entendiendo lo guardado.
+	ThemeApp bool    `json:"theme_app,omitempty"`
+	Size     int     `json:"size"`
+	Spacing  float64 `json:"spacing"`
+	Margin   string  `json:"margin"`
+	Justify  bool    `json:"justify"`
+	Flow     string  `json:"flow"`
+	Font     string  `json:"font"`
 }
 
 var defaultReader = readerSettings{Theme: "light", Size: 100, Spacing: 1.5, Margin: "normal", Justify: true, Flow: "paginated", Font: "original"}

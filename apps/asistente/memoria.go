@@ -933,7 +933,7 @@ func listaRecuerdos(list []recuerdo) aviso {
 	for _, m := range list {
 		fmt.Fprintf(&b, "%d. %s\n", m.Num, m.Texto)
 	}
-	fmt.Fprintf(&b, "\nPara quitar uno: /memoria olvidar %d. En la web, en Asistente, Recuerdos, también se cambian.", list[len(list)-1].Num)
+	fmt.Fprintf(&b, "\nPara quitar uno: /memoria olvidar %d. En la web, en Talia, Recuerdos, también se cambian.", list[len(list)-1].Num)
 	return aviso{Texto: b.String(), Botones: []opcion{{"Olvidar todo", botonTodo}}}
 }
 

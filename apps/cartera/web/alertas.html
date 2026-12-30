@@ -1,23 +1,19 @@
 {{define "alertas.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Cartera</p>
-  <h1 class="date">Alertas</h1>
-  <p class="lead">Te avisan por Telegram cuando un precio o tu cartera cruzan un umbral. Se comprueban cada vez que se actualizan los precios.</p>
-</section>
+<header class="hero">
+  <h1>Alertas</h1>
+  <p class="lead">Te avisa cuando un precio o tu cartera cruzan un umbral.</p>
+</header>
 
-{{if .Alerts}}
-<section class="group">
-  {{template "alertrows" .}}
-</section>
-{{else}}
-<section class="empty">
-  <p class="big">Sin alertas.</p>
-  <p>Por ejemplo: «BTC por encima de 70.000 €», «la cartera cae un 3 % en el día» o «un ETF cae un 10 % desde su máximo de 90 días».</p>
-</section>
-{{end}}
-
-<section class="group">
-  <h2 class="label">Nueva alerta</h2>
-  {{template "alertform" .}}
-</section>
+<div class="reparto">
+<div>
+  {{if .Alerts}}{{template "alertrows" .}}{{else}}{{template "empty" "Sin alertas."}}{{end}}
+</div>
+<div class="lado">
+  <div class="panel">
+    <h2 class="titulo">Nueva alerta</h2>
+    {{template "alertform" .}}
+  </div>
+  <p class="help">Se miran cada vez que se actualizan los precios. Si no te llega nada, mira en el panel que los avisos de Cartera estén activados.</p>
+</div>
+</div>
 {{template "foot" .}}{{end}}

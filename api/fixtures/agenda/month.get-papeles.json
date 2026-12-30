@@ -1,0 +1,630 @@
+{
+  "month": "2027-02",
+  "days": [
+    {
+      "day": "2027-02-01",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-01-31",
+          "last_day": "2027-02-01",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-01",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-02",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-02",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2027-02-02",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-03",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-03",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-04",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-04",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-05",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-05",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-06",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-06",
+          "last_day": "2027-02-07",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-07",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-06",
+          "last_day": "2027-02-07",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-07",
+          "last_day": "2027-02-08",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-08",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-07",
+          "last_day": "2027-02-08",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-08",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-09",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-09",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2027-02-09",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-10",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000010",
+          "kind": "event",
+          "title": "Caduca: ITV",
+          "day": "2027-02-10",
+          "notes": "Vencimiento de Papeles. Los datos y los avisos se cambian allí.",
+          "source": "papeles",
+          "path": "/agenda/evento/14"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-10",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-11",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-11",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-12",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-12",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-13",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-13",
+          "last_day": "2027-02-14",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-14",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-13",
+          "last_day": "2027-02-14",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-14",
+          "last_day": "2027-02-15",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-15",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-14",
+          "last_day": "2027-02-15",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-15",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-16",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-16",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2027-02-16",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-17",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-17",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-18",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-18",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-19",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-19",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-20",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-20",
+          "last_day": "2027-02-21",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-21",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-20",
+          "last_day": "2027-02-21",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-21",
+          "last_day": "2027-02-22",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-22",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-21",
+          "last_day": "2027-02-22",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-22",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-23",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-23",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000004",
+          "kind": "task",
+          "title": "Sacar la basura",
+          "day": "2027-02-23",
+          "start": "21:00",
+          "repeats": "cada semana (martes)",
+          "path": "/agenda/evento/7"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-24",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-24",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-25",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-25",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-26",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000003",
+          "kind": "event",
+          "title": "Trabajo",
+          "day": "2027-02-26",
+          "start": "08:00",
+          "end": "15:00",
+          "repeats": "cada semana (lunes, martes, miércoles, jueves, viernes)",
+          "routine": true,
+          "path": "/agenda/evento/8"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-27",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-27",
+          "last_day": "2027-02-28",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    },
+    {
+      "day": "2027-02-28",
+      "birthdays": [],
+      "entries": [
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-27",
+          "last_day": "2027-02-28",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        },
+        {
+          "id": "019b5a60-0000-7000-8000-000000000007",
+          "kind": "event",
+          "title": "Turno de noche",
+          "day": "2027-02-28",
+          "last_day": "2027-03-01",
+          "start": "22:00",
+          "end": "06:00",
+          "repeats": "cada semana (sábado, domingo)",
+          "routine": true,
+          "path": "/agenda/evento/9"
+        }
+      ]
+    }
+  ]
+}

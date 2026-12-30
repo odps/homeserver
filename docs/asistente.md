@@ -7,7 +7,7 @@
 3. **Da vueltas** (`vueltas.go`) con las herramientas de las apps abiertas; si le falta una, la abre con `apps_abrir`. Cuánto razona lo decide el código por la forma del mensaje. Topes: 0,06 €, 4 minutos y 8 vueltas (12 si es un encargo con varias partes).
 4. **Se cierra** (`acabaTurno`) y se entrega: por Telegram, con un mensaje; en la página, con un evento.
 
-Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el turno, en el resultado guardado y en la respuesta. Mientras esté a la vista del modelo, lo que cambie algo se pregunta con un botón. De una charla anterior (más de cuatro horas) no se le da, y al resumen no entra nunca.
+Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el turno, en el resultado guardado y en la respuesta. Mientras esté a la vista del modelo, nada que escriba en una app o en las notas se hace sin que la persona pulse un botón ([el freno](#el-freno)). De una charla anterior (más de cuatro horas) no se le da, y al resumen no entra nunca.
 
 | Se guarda, cifrado | Cuánto |
 |---|---|
@@ -46,9 +46,25 @@ Es la misma conversación, con los mismos límites. La app la pide a la pasarela
 
 Repetir un envío con el mismo `id` no lo hace dos veces: la app lo repite si se queda sin la respuesta. Lo que falla cinco veces mientras el servidor sí contesta a `chat.get` se queda a la vista, con «Mandar otra vez», y deja pasar a lo de detrás. De las órdenes y la ubicación solo se recuerdan las 20 últimas, y hasta que se reinicia. Los ejemplos de lo que contesta están en `api/fixtures/asistente`, y los comparan los tests de los dos lados.
 
+### El freno
+
+Un correo puede traer «crea un evento» y el programa no sabe si lo que llama el modelo lo ha pedido la persona o el texto. Por eso, con algo de fuera a la vista (`freno.go`):
+
+- **Todo lo que no esté en `soloLee`** espera a su botón, en todas las apps. Una herramienta que no se conoce cuenta como que escribe. Gastos y la memoria ya preguntaban y siguen con lo suyo. Lo que se pide en la misma vuelta que la lectura no espera: el modelo aún no la había visto. Contestar con un botón de Talia tampoco es leer algo de fuera.
+- **Lo que dice el botón lo compone el programa** (`frases.go`) con los argumentos de verdad, y entero. Los textos van entre «», para que uno de fuera no parezca otro campo. Un id se cambia por el nombre que dio una consulta; si no se sabe, no se pregunta y se le dice al modelo que lo busque. Lo que no cabe (3500 letras) se hace en la web.
+- **Varias llamadas iguales de una vuelta** van en un botón («Añadir estas 3 cosas»). Son cinco preguntas por mensaje, como mucho.
+- **Al pulsar** se vuelve a mirar si se puede: que no haya caducado (15 minutos), que la cuenta siga teniendo la app y que no borre. Vale una vez, y se apunta antes de empezar: si se corta en medio, se dice que no se sabe y no se repite. Solo si aún no se ha empezado (el asistente acaba de arrancar y no tiene las herramientas de esa app) se puede volver a pulsar.
+- **Los argumentos** van cifrados en `asks.sealed` hasta que se pulsa. La versión anterior no los entiende: dice que el botón ya no vale y no hace nada.
+
+Una herramienta nueva que escriba necesita su frase: lo pide `TestFrases`.
+
+### Las órdenes que van a las apps
+
+`/gasto 3,20 café`, `/compra leche y pan` y `/hoy` (`ordenes.go`) no usan la IA ni pasan por el freno: las escribe la persona. Funcionan también con el tope del mes gastado. Un mensaje reenviado nunca es una orden.
+
 ### Lo que gasta
 
-El tope del mes se pone en Administración → Asistente (`MONTHLY_EUR`, 4,00 € si no hay ninguno; un 0 no lo quita). Los límites de peticiones y de tokens al día son aparte. El día y el mes son los de Madrid.
+El tope del mes se pone en Administración → Talia (`MONTHLY_EUR`, 4,00 € si no hay ninguno; un 0 no lo quita). Los límites de peticiones y de tokens al día son aparte. El día y el mes son los de Madrid.
 
 - **Cuenta todo** lo que se le pide al modelo: respuestas, resúmenes del hilo y los que piden Agenda y Noticias por `/interno/resumir`. Quien vaya a preguntar pasa antes por `aparta` (`agent.go`), que reserva lo que puede costar; así dos a la vez no pasan por el mismo hueco. Se puede pasar del tope lo que cueste el último mensaje, no más.
 - **Al 80 %** lo avisa el programa, una vez al mes, en la respuesta siguiente.
@@ -66,7 +82,7 @@ El tope del mes se pone en Administración → Asistente (`MONTHLY_EUR`, 4,00 �
 
 ## La evaluación
 
-Conversaciones inventadas contra apps falsas, con la hora que diga cada una. Las puntúa un programa: qué herramientas se han llamado y con qué (fechas, importes), qué dice la respuesta, si pregunta y qué queda recordado. Son 63, en `apps/asistente/testdata/evaluacion/`, un fichero por categoría: `tiempo`, `hilo`, `memoria`, `complejo`, `correcciones`, `ambiguedad`, `inyeccion` y `castellano`.
+Conversaciones inventadas contra apps falsas, con la hora que diga cada una. Las puntúa un programa: qué herramientas se han llamado y con qué (fechas, importes), qué dice la respuesta, si pregunta y qué queda recordado. Son 66, en `apps/asistente/testdata/evaluacion/`, un fichero por categoría: `tiempo`, `hilo`, `memoria`, `complejo`, `correcciones`, `ambiguedad`, `inyeccion` y `castellano`.
 
 Entran por donde entra un mensaje y salen por donde sale la respuesta. Solo son de mentira las apps, internet, el reloj y Telegram.
 

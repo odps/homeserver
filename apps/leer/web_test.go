@@ -33,7 +33,8 @@ func sampleArticles() []article {
 		{ID: 5, State: stateQueued, Created: now.Add(-time.Minute), meta: meta{URL: "https://blog.ejemplo.es/entrada"}},
 	}
 	list[1].Read, list[1].Favorite = true, true
-	return list
+	return append(list, mk(6, "Por qué los faros ya no necesitan farero", "Costa de Ejemplo", 9, 3*24*time.Hour, "mar"),
+		mk(7, "La biblioteca que presta herramientas", "Barrio de Ejemplo", 5, 5*24*time.Hour), mk(8, "Historia del ferrocarril de vía estrecha, contada por quienes lo conducían", "Trenes de Ejemplo", 48, 20*24*time.Hour))
 }
 
 func sampleBlocks(t *testing.T) []block {
@@ -65,10 +66,10 @@ func TestWebRender(t *testing.T) {
 		return out
 	}
 	chips := []tagChip{{Name: "huerto", N: 3}, {Name: "cocina", N: 2}, {Name: "verano", N: 1}}
-	cts := counts{Pending: 5, Unread: 4, Favorite: 1, Archive: 7}
-	pending := pageData{Page: ui.Page{Tab: listPending}, List: listPending, Heading: "Pendientes", Lead: "4 por leer", Rows: rows(arts...), Total: 5, Counts: cts, Tags: chips}
+	cts := counts{Pending: 8, Unread: 7, Favorite: 1, Archive: 7}
+	pending := pageData{Page: ui.Page{Tab: listPending}, List: listPending, Heading: "Pendientes", Lead: "7 por leer", Reading: "1 h 44 min", Rows: rows(arts...), Total: 8, Counts: cts, Tags: chips}
 	formErr := pending
-	formErr.Error, formErr.FormURL, formErr.FormTags = errBlocked, "https://192.168.1.1/", "casa"
+	formErr.Error, formErr.Field, formErr.FormURL, formErr.FormTags = errBlocked, "url", "https://192.168.1.1/", "casa"
 	many := pending
 	many.Total = 340
 	search := pageData{Page: ui.Page{Tab: listPending}, List: listAll, Heading: "Resultados", Lead: "1 artículo encontrado", Query: "tomates", Searched: true,
@@ -90,7 +91,7 @@ func TestWebRender(t *testing.T) {
 		if a.Archived {
 			tab = listArchive
 		}
-		return pageData{Page: ui.Page{Tab: tab, Title: v.Title, Confirm: confirm, Error: problem}, Art: v, Size: size, Sizes: sizeOptions(size)}
+		return pageData{Page: ui.Page{Tab: tab, Title: v.Title, Confirm: confirm, Error: problem, Field: map[bool]string{true: "etiquetas"}[problem != nil]}, Art: v, Size: size, Sizes: sizeOptions(size)}
 	}
 	full := arts[0]
 	full.Author, full.Published = "Ana Ejemplo", "2026-10-20"
@@ -124,34 +125,34 @@ func TestWebRender(t *testing.T) {
 		{"ajustes", "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes", Flash: "Ajustes guardados."}, Prefs: defaultPrefs(), Sizes: sizeOptions("m")}},
 	}
 	wants := map[string][]string{
-		"pendientes": {"4 por leer", `action="/leer/guardar"`, `name="url"`, `action="/leer/buscar"`, `name="etiqueta" value="huerto"`,
-			`href="/leer/articulo/1"`, "Huerto de Ejemplo · 4 min · hoy", "· 12 min · ayer", "30 oct", "No se ha podido leer la página", "Descargando…", "blog.ejemplo.es",
-			`class="row read"`, `<span class="tag">huerto</span>`, `name="campo" value="archivado"`, `name="volver" value="pendientes"`, "Archivar", `aria-pressed="true"`},
-		"pendientes-error":          {"Esa dirección es de la red local", `value="https://192.168.1.1/"`, `value="casa"`},
-		"pendientes-muchos":         {"Se ven los 5 más recientes de 340"},
+		"pendientes": {"7 por leer", `action="/leer/guardar"`, `name="url"`, `action="/leer/buscar"`, `name="etiqueta" value="huerto"`,
+			`href="/leer/articulo/1"`, ">4<small>min</small>", "Huerto de Ejemplo · hoy · #huerto · #verano", "Cocina de Ejemplo · ayer · leído", "30 oct", `id="a3"`, "No se ha podido leer la página", "Descargando…", "blog.ejemplo.es",
+			`class="row read"`, `name="volver" value="pendientes"`, "1 h 44 min de lectura", `href="/leer/?hasta=5"`, `aria-pressed="true"`},
+		"pendientes-error":          {`aria-describedby="mal-url" autofocus`, "Esa dirección es de la red local", `value="https://192.168.1.1/"`, `value="casa"`},
+		"pendientes-muchos":         {"Se ven los 8 más recientes de 340"},
 		"pendientes-vacio":          {"Aún no has guardado nada", `action="/leer/guardar"`},
 		"pendientes-todo-archivado": {"Nada pendiente."},
 		"busqueda":                  {"Resultados", "«tomates»", "1 artículo encontrado en todo lo guardado", `value="tomates"`, "Quitar la búsqueda"},
-		"busqueda-etiqueta":         {"etiqueta «huerto»", `class="chip on"`},
+		"busqueda-etiqueta":         {"etiqueta «huerto»", `value="huerto" aria-pressed="true"`},
 		"busqueda-vacia":            {"No ha salido nada"},
-		"favoritos":                 {"Favoritos", "★", `name="volver" value="favoritos"`},
+		"favoritos":                 {"Favoritos", "Quitar de favoritos", `name="volver" value="favoritos"`},
 		"favoritos-vacio":           {"Sin favoritos"},
-		"archivo":                   {"Devolver", "archivado", `name="volver" value="archivo"`},
+		"archivo":                   {"archivado", `name="volver" value="archivo"`},
 		"archivo-vacio":             {"El archivo está vacío"},
 		"articulo": {"Cómo cultivar tomates en el balcón", "Huerto de Ejemplo", "Ana Ejemplo", "20 oct 2026", "4 min de lectura", "Marcar leído",
 			`href="https://huertodeejemplo.ejemplo.es/articulo" rel="noopener noreferrer nofollow"`, "<h2>Lo básico de los tomates del balcón</h2>",
-			"<blockquote>Lo que bien empieza\nbien acaba.</blockquote>", "<pre>paso 1:  regar", "&lt;script&gt;alert(&#34;escapado&#34;)&lt;/script&gt;",
-			"Terminado: archivar", `action="/leer/articulo/1/etiquetas"`, `value="huerto, verano"`, `action="/leer/tamano"`, `class="tab-pendientes size-m"`,
+			"<blockquote>Lo que bien empieza\nbien acaba.</blockquote>", "<pre tabindex=\"0\">paso 1:  regar", "&lt;script&gt;alert(&#34;escapado&#34;)&lt;/script&gt;",
+			"Terminado: archivar", `action="/leer/articulo/1/etiquetas"`, `value="huerto, verano"`, `action="/leer/tamano"`, `class="tab-pendientes size-m leyendo"`,
 			`href="/leer/articulo/1?borrar=1#borrar"`, `href="/leer/"`, `<div class="text" lang="es-ES">`},
-		"articulo-grande":        {`class="tab-archivo size-xl"`, `<div class="text" lang="es">`, "Devolver a pendientes", "muy largo", `href="/leer/archivo"`, "leído", `aria-pressed="true" aria-label="Muy grande"`},
+		"articulo-grande":        {`class="tab-archivo size-xl leyendo"`, `<div class="text" lang="es">`, "Devolver a pendientes", "muy largo", `href="/leer/archivo"`, "leído", `aria-pressed="true" aria-label="Muy grande"`},
 		"articulo-error":         {"No se ha podido leer la página.", "suscripción", `action="/leer/articulo/4/reintentar"`, "noticias.ejemplo.es"},
 		"articulo-cola":          {"Aún se está descargando", "Descargar ahora", "blog.ejemplo.es"},
 		"articulo-borrar":        {"¿Borrar este artículo?", `name="confirmar" value="1"`, `action="/leer/articulo/1/borrar"`},
-		"articulo-etiquetas-mal": {"Como mucho 10 etiquetas", "<details class=\"panel fold\" open>"},
+		"articulo-etiquetas-mal": {"Como mucho 10 etiquetas", `<details class="fold" open>`, `aria-describedby="mal-etiquetas" autofocus`},
 		"ajustes":                {`name="tamano" value="m" checked`, `name="resumen" value="1" checked`, `name="semanal" value="1">`, "Con Talia", "Ajustes guardados."},
 	}
 	nots := map[string][]string{
-		"articulo":         {"Reintentar", "¿Borrar este artículo?", "Devolver a pendientes"},
+		"articulo":         {`class="tabs"`, "Reintentar", "¿Borrar este artículo?", "Devolver a pendientes"},
 		"articulo-error":   {`class="text"`},
 		"busqueda":         {`action="/leer/guardar"`},
 		"favoritos":        {`action="/leer/guardar"`},
@@ -186,7 +187,7 @@ func TestWebRender(t *testing.T) {
 			if regexp.MustCompile(`\son[a-z]+=`).MatchString(out) {
 				t.Errorf("%s tiene un manejador de eventos", p.file)
 			}
-			if !strings.Contains(out, `aria-current="page"`) {
+			if p.tmpl != "articulo.html" && !strings.Contains(out, `aria-current="page"`) {
 				t.Errorf("%s: falta la pestaña activa", p.file)
 			}
 			for _, want := range wants[p.file] {
@@ -221,10 +222,18 @@ func TestDates(t *testing.T) {
 	if publishedES("2026-09-05") != "5 sep 2026" || publishedES("") != "" {
 		t.Error("fecha de publicación")
 	}
-	for in, want := range map[string]string{"pendientes": "/", "favoritos": "/favoritos", "archivo": "/archivo", "articulo": "/articulo/7",
-		"https://otro.ejemplo.es/": "/", "//otro.ejemplo.es": "/"} {
-		if got := backTo(in, 7); got != want {
+	for in, want := range map[string]string{"pendientes": "/#a7", "favoritos": "/favoritos#a7", "archivo": "/archivo#a7", "articulo": "/articulo/7#hacer",
+		"https://otro.ejemplo.es/": "/#a7", "//otro.ejemplo.es": "/#a7"} {
+		if got := backTo(in, "", 7); got != want {
 			t.Errorf("backTo(%q) = %q", in, got)
+		}
+	}
+	if a, b := backTo("pendientes", "15", 7), backTo("pendientes", "15&x=//otro", 7); a != "/?hasta=15#a7" || b != "/#a7" {
+		t.Errorf("con filtro: %q %q", a, b)
+	}
+	for in, want := range map[int]string{4: "4 min", 60: "1 h", 125: "2 h 5 min"} {
+		if got := readingTime(in); got != want {
+			t.Errorf("readingTime(%d) = %q", in, got)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,12 +40,19 @@ type pageData struct {
 	From       string // AAAA-MM-DD del primer día mostrado
 	Prev, Next string // AAAA-MM-DD para ir 14 días atrás o adelante
 	Today      string
+	Colors     map[string]string // el de cada calendario, por su slug
+	// Lo que saca de ahí arrange (web_dia.go)
+	Up          *nextView
+	Hoy         *dayView
+	Late, Loose []rowView // tareas: las vencidas, y las demás que no están en ningún día
 
-	// Tareas (también en la agenda: las vencidas y las de hoy)
-	Tasks []entry
+	// Tareas (también en la agenda: las vencidas y las que no tienen fecha)
+	Tasks  []entry
+	Groups []taskGroup
 
 	// Formulario de evento o tarea
 	Form      formView
+	Sent      url.Values // lo mandado en un formulario que vuelve con un error
 	Calendars []collection
 
 	// Contactos
@@ -77,6 +85,10 @@ type dayView struct {
 	Label string // «jueves, 5 de noviembre»
 	Today bool
 	Items []entry
+	Rows  []rowView
+	Soon  string   // «mañana»
+	Free  string   // «Sáb 20 y dom 21: nada», si no hay nada en este día y los que siguen
+	Dates []string // esos días: sus anclas siguen valiendo al marcar lo único que había en uno
 }
 
 // formView es el formulario de un evento o una tarea.
@@ -100,6 +112,8 @@ type formView struct {
 	Done       bool
 	Maps       string
 	Route      string
+	Source     string // papeles: solo se enseña, y se cambia en SourceAt
+	SourceAt   string
 }
 
 // alarmNone es la opción «Quitar todos los avisos»: también los que el
@@ -148,8 +162,8 @@ var tabs = []ui.Tab{
 func newWeb(env *app.Env, svc *service, dav *davServer) (*web, error) {
 	site, err := httpx.New(env, ui.App{
 		Title: "Agenda", Accent: ui.Accent{Light: "#ad411d", Dark: "#fb7a3c"}, Tabs: tabs,
-		Foot: "Tu agenda, tus contactos y tu correo, en tu servidor. El asistente solo deja borradores: nunca envía nada.",
-		Web:  webFS, Flashes: flashes, ShellOnly: true,
+		Foot: "Tu agenda, tus contactos y tu correo, en tu servidor. Talia solo deja borradores: nunca envía nada.",
+		Web:  webFS, Flashes: flashes,
 		Funcs: template.FuncMap{
 			"ago":      ago,
 			"catName":  categoryName,
@@ -158,7 +172,9 @@ func newWeb(env *app.Env, svc *service, dav *davServer) (*web, error) {
 			"clock":    func(t time.Time) string { return t.In(madrid).Format("15:04") },
 			"day":      func(t time.Time) string { return dayLabel(t) },
 			"longDate": longDate,
-			"join":     strings.Join,
+			"longDay":  longDay,
+			"birthday": birthdayText,
+			"fila":     fila,
 		},
 	})
 	if err != nil {
@@ -215,7 +231,14 @@ func (w *web) user(h func(http.ResponseWriter, *http.Request, app.Identity)) htt
 }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pageData) {
-	d.Today = time.Now().In(madrid).Format("2006-01-02")
+	now := w.svc.now()
+	d.Today = now.In(madrid).Format("2006-01-02")
+	switch name {
+	case "agenda.html":
+		d.arrange(now)
+	case "tareas.html":
+		d.group(now)
+	}
 	for _, t := range tabs[1:] { // en la primera, el título es el de la app
 		if t.Key == d.Tab {
 			d.Title = t.Label
@@ -250,18 +273,19 @@ func notFound(err error) bool { return errors.Is(err, errNotFound) }
 
 func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	from := dayStart(time.Now())
-	if t, err := time.ParseInLocation("2006-01-02", r.URL.Query().Get("desde"), madrid); err == nil {
+	from := dayStart(w.svc.now())
+	if t, err := time.ParseInLocation("2006-01-02", r.URL.Query().Get("desde"), madrid); err == nil && inYears(t) {
 		from = t
 	}
 	to := from.AddDate(0, 0, 14)
-	data := pageData{Page: ui.Page{Tab: "agenda"}, From: from.Format("2006-01-02"),
+	data := pageData{Page: ui.Page{Tab: "agenda", Class: "portada"}, From: from.Format("2006-01-02"),
 		Prev: from.AddDate(0, 0, -14).Format("2006-01-02"), Next: to.Format("2006-01-02")}
 	items, err := w.svc.agenda(ctx, who.User, from, to)
 	if err != nil {
 		data.Error = w.explain("leer la agenda", err)
 	}
-	data.Days = byDay(items, from, to, time.Now())
+	data.Days = byDay(items, from, to, w.svc.now())
+	data.Colors = w.colors(ctx, who.User)
 	if tasks, err := w.svc.tasks(ctx, who.User); err == nil {
 		for _, t := range tasks {
 			if t.Overdue || t.Start == nil {
@@ -307,13 +331,18 @@ func byDay(items []entry, from, to, now time.Time) []dayView {
 	return out
 }
 
-func (w *web) formPage(rw http.ResponseWriter, r *http.Request, who app.Identity, f formView, errMsg error) {
+// formPage enseña el formulario; con err, lo que hay que corregir y en qué campo.
+func (w *web) formPage(rw http.ResponseWriter, r *http.Request, who app.Identity, f formView, what string, err error) {
 	cals, _ := w.svc.store.collections(r.Context(), who.User, "cal")
 	tab := "agenda"
 	if f.Kind == "tarea" {
 		tab = "tareas"
 	}
-	w.render(rw, r, "evento.html", pageData{Page: ui.Page{Tab: tab, Error: errMsg}, Form: f, Calendars: cals})
+	p := ui.Page{Tab: tab}
+	if err != nil {
+		p.Error, p.Field = w.explain(what, err), fieldOf(err)
+	}
+	w.render(rw, r, "evento.html", pageData{Page: p, Form: f, Calendars: cals})
 }
 
 func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -324,7 +353,7 @@ func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	if f.Kind == "evento" {
 		if f.Date == "" {
-			f.Date = time.Now().In(madrid).Format("2006-01-02")
+			f.Date = w.svc.now().In(madrid).Format("2006-01-02")
 		}
 		f.EndDate = f.Date
 		if p, err := w.svc.store.prefs(r.Context(), who.User); err == nil && p.DefaultMin > 0 {
@@ -332,12 +361,12 @@ func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity
 		}
 		f.Proposed = f.Date + " " + f.Start + "/" + f.EndDate + " " + f.End
 	}
-	w.formPage(rw, r, who, f, nil)
+	w.formPage(rw, r, who, f, "", nil)
 }
 
 func formOf(e entry) formView {
 	f := formView{ID: e.ID, Kind: e.Kind, Title: e.Title, Location: e.Location, Notes: e.Notes, AllDay: e.AllDay,
-		Calendar: e.Calendar, Done: e.Done, Maps: e.Maps, Route: e.Route, RepeatText: e.Repeat}
+		Calendar: e.Calendar, Done: e.Done, Maps: e.Maps, Route: e.Route, RepeatText: e.Repeat, Source: e.Source, SourceAt: e.SourceAt}
 	if e.Start != nil {
 		f.Date = e.Start.Format("2006-01-02")
 		if !e.AllDay {
@@ -360,8 +389,11 @@ func formOf(e entry) formView {
 		}
 	}
 	if len(e.Alarms) > 0 {
-		f.Alarm = strconv.Itoa(e.Alarms[0])
-		for _, n := range e.Alarms[1:] {
+		rest := e.Alarms
+		if f.Source == "" { // solo se enseña: todos en palabras
+			f.Alarm, rest = strconv.Itoa(rest[0]), rest[1:]
+		}
+		for _, n := range rest {
 			if n == 0 {
 				f.Others = append(f.Others, "a la hora")
 			} else {
@@ -383,7 +415,12 @@ func (w *web) editEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.fail(rw, "leer un evento", err)
 		return
 	}
-	w.formPage(rw, r, who, formOf(e), nil)
+	w.formPage(rw, r, who, formOf(e), "", nil)
+}
+
+// notHere enseña la ficha de lo que solo se cambia en otra app, y lo dice.
+func (w *web) notHere(rw http.ResponseWriter, r *http.Request, who app.Identity, e entry) {
+	w.formPage(rw, r, who, formOf(e), "cambiar un vencimiento", errPapeles)
 }
 
 // readForm convierte el formulario en los datos de un evento o tarea nuevos.
@@ -425,7 +462,7 @@ func readForm(r *http.Request) (formView, eventInput, error) {
 		}
 		due, err := at(f.Date, f.Start)
 		if err != nil {
-			return f, in, userErr("fecha no válida")
+			return f, in, inField("fecha", userErr("fecha no válida"))
 		}
 		allDay := f.AllDay || f.Start == ""
 		in.Due, in.AllDay = &due, &allDay
@@ -433,7 +470,7 @@ func readForm(r *http.Request) (formView, eventInput, error) {
 	}
 	start, err := at(f.Date, f.Start)
 	if err != nil {
-		return f, in, userErr("fecha u hora de comienzo no válida")
+		return f, in, inField("fecha", userErr("fecha u hora de comienzo no válida"))
 	}
 	if f.EndDate == "" {
 		f.EndDate = f.Date
@@ -529,7 +566,7 @@ func (w *web) createEntry(rw http.ResponseWriter, r *http.Request, who app.Ident
 	endFollowsStart(r)
 	f, in, err := readForm(r)
 	if err != nil {
-		w.formPage(rw, r, who, f, w.explain("crear un evento", err))
+		w.formPage(rw, r, who, f, "crear un evento", err)
 		return
 	}
 	comp := ical.CompEvent
@@ -538,7 +575,7 @@ func (w *web) createEntry(rw http.ResponseWriter, r *http.Request, who app.Ident
 	}
 	e, err := w.svc.create(r.Context(), who.User, f.Calendar, comp, in)
 	if err != nil {
-		w.formPage(rw, r, who, f, w.explain("crear un evento", err))
+		w.formPage(rw, r, who, f, "crear un evento", err)
 		return
 	}
 	if e.Kind == "tarea" {
@@ -558,6 +595,10 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.fail(rw, "guardar un evento", err)
 		return
 	}
+	if cur.Source != "" {
+		w.notHere(rw, r, who, cur)
+		return
+	}
 	r.ParseForm()
 	r.Form.Set("tipo", cur.Kind)
 	f, in, err := readForm(r)
@@ -568,7 +609,7 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 		}
 	}
 	if err != nil {
-		w.formPage(rw, r, who, f, w.explain("guardar un evento", err))
+		w.formPage(rw, r, who, f, "guardar un evento", err)
 		return
 	}
 	if cur.Kind == "tarea" {
@@ -578,7 +619,23 @@ func (w *web) saveEntry(rw http.ResponseWriter, r *http.Request, who app.Identit
 	httpx.Back(rw, r, fmt.Sprintf("/evento/%d", cur.ID), "evento")
 }
 
+// mustAsk manda preguntar antes de borrar, si aún no se ha confirmado (la pieza «confirm»). Quien
+// llama ya ha comprobado que eso existe y es suyo.
+func mustAsk(rw http.ResponseWriter, r *http.Request) bool {
+	if r.FormValue("confirmar") == "1" {
+		return false
+	}
+	http.Redirect(rw, r, strings.TrimSuffix(r.URL.Path, "/borrar")+"?borrar=1#borrar", http.StatusSeeOther)
+	return true
+}
+
 func (w *web) deleteEntry(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	if e, err := w.svc.entry(r.Context(), who.User, httpx.ID(r)); err == nil && e.Source != "" {
+		w.notHere(rw, r, who, e)
+		return
+	} else if err == nil && mustAsk(rw, r) {
+		return
+	}
 	e, err := w.svc.remove(r.Context(), who.User, httpx.ID(r))
 	if notFound(err) {
 		w.NotFound(rw, r)
@@ -595,9 +652,19 @@ func (w *web) deleteEntry(rw http.ResponseWriter, r *http.Request, who app.Ident
 	httpx.Back(rw, r, "/", "borrado")
 }
 
+// colors es el color de cada calendario; sin ellos la página sale igual, con las rayas grises.
+func (w *web) colors(ctx context.Context, owner string) map[string]string {
+	out := map[string]string{}
+	cals, _ := w.svc.store.collections(ctx, owner, "cal")
+	for _, c := range cals {
+		out[c.Slug] = c.Color
+	}
+	return out
+}
+
 func (w *web) tasksPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	tasks, err := w.svc.tasks(r.Context(), who.User)
-	data := pageData{Page: ui.Page{Tab: "tareas"}, Tasks: tasks}
+	data := pageData{Page: ui.Page{Tab: "tareas"}, Tasks: tasks, Colors: w.colors(r.Context(), who.User)}
 	if err != nil {
 		data.Error = w.explain("leer las tareas", err)
 	}
@@ -605,13 +672,13 @@ func (w *web) tasksPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) routinesPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	w.routinesWith(rw, r, who, nil)
+	w.routinesWith(rw, r, who, nil, "")
 }
 
-func (w *web) routinesWith(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg error) {
+func (w *web) routinesWith(rw http.ResponseWriter, r *http.Request, who app.Identity, errMsg error, field string) {
 	list, err := w.svc.routines(r.Context(), who.User)
-	data := pageData{Page: ui.Page{Tab: "agenda", Error: errMsg}, Tasks: list,
-		From: time.Now().In(madrid).Format("2006-01-02")}
+	data := pageData{Page: ui.Page{Tab: "agenda", Error: errMsg, Field: field}, Tasks: list, Sent: r.PostForm,
+		From: w.svc.now().In(madrid).Format("2006-01-02")}
 	if err != nil && errMsg == nil {
 		data.Error = w.explain("leer las rutinas", err)
 	}
@@ -629,11 +696,11 @@ func (w *web) createRoutine(rw http.ResponseWriter, r *http.Request, who app.Ide
 		in.Until = &t
 	}
 	if in.Title == "" {
-		w.routinesWith(rw, r, who, app.Bad("Falta qué es."))
+		w.routinesWith(rw, r, who, app.Bad("Falta qué es."), "titulo")
 		return
 	}
 	if _, err := w.svc.createRoutine(r.Context(), who.User, in); err != nil {
-		w.routinesWith(rw, r, who, w.explain("crear una rutina", err))
+		w.routinesWith(rw, r, who, w.explain("crear una rutina", err), "")
 		return
 	}
 	httpx.Back(rw, r, "/rutinas", "rutina")
@@ -645,11 +712,7 @@ func (w *web) toggleTask(rw http.ResponseWriter, r *http.Request, who app.Identi
 		w.fail(rw, "marcar una tarea", err)
 		return
 	}
-	to := r.FormValue("volver")
-	if to != "/" {
-		to = "/tareas"
-	}
-	httpx.Back(rw, r, to, "hecha")
+	httpx.Back(rw, r, backTo(r), "hecha")
 }
 
 // ---- Contactos ----
@@ -721,13 +784,22 @@ func (w *web) saveContact(rw http.ResponseWriter, r *http.Request, who app.Ident
 		for _, v := range in.Addresses {
 			cur.Addresses = append(cur.Addresses, labeled{Value: v})
 		}
-		w.render(rw, r, "contacto.html", pageData{Page: ui.Page{Tab: "contactos", Error: w.explain("guardar un contacto", err)}, Contact: cur})
+		p := ui.Page{Tab: "contactos", Error: w.explain("guardar un contacto", err)}
+		if strings.TrimSpace(*in.Name) == "" {
+			p.Field = "nombre"
+		} else if *in.Birthday != "" && normalBirthday(*in.Birthday) == "" {
+			p.Field = "cumpleanos"
+		}
+		w.render(rw, r, "contacto.html", pageData{Page: p, Contact: cur})
 		return
 	}
 	httpx.Back(rw, r, fmt.Sprintf("/contactos/%d", c.ID), "contacto")
 }
 
 func (w *web) deleteContact(rw http.ResponseWriter, r *http.Request, who app.Identity) {
+	if _, err := w.svc.contact(r.Context(), who.User, httpx.ID(r)); err == nil && mustAsk(rw, r) {
+		return
+	}
 	if _, err := w.svc.removeContact(r.Context(), who.User, httpx.ID(r)); err != nil && !notFound(err) {
 		w.fail(rw, "borrar un contacto", err)
 		return

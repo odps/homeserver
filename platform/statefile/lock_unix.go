@@ -25,3 +25,5 @@ func tryLock(path string) (func(), error) {
 	f.Close()
 	return nil, err
 }
+
+func rename(from, to string) error { return os.Rename(from, to) }

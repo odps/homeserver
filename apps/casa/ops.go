@@ -13,6 +13,8 @@ import (
 // Lo que usa la app del móvil (platform/ops): el día de un vistazo, dar por hecha una tarea y
 // apuntar una lectura. Sin tools: el asistente tiene las suyas (mcp.go).
 
+const recentReadings = 60
+
 type (
 	hourDTO struct {
 		Start  string  `json:"start" jsonschema:"cuándo empieza, con su huso: el día que cambia la hora tiene 23 o 25"`
@@ -52,10 +54,11 @@ type (
 		PerDay float64 `json:"per_day"`
 	}
 	meterDTO struct {
-		Meter string   `json:"meter" jsonschema:"electricity, water o gas"`
-		Unit  string   `json:"unit" jsonschema:"kWh o m³"`
-		Last  *lastDTO `json:"last,omitempty" jsonschema:"la última lectura; falta si no hay ninguna"`
-		Used  *usedDTO `json:"used,omitempty" jsonschema:"lo gastado entre las dos últimas que se pueden comparar"`
+		Meter    string    `json:"meter" jsonschema:"electricity, water o gas"`
+		Unit     string    `json:"unit" jsonschema:"kWh o m³"`
+		Last     *lastDTO  `json:"last,omitempty" jsonschema:"la última lectura; falta si no hay ninguna"`
+		Used     *usedDTO  `json:"used,omitempty" jsonschema:"lo gastado entre las dos últimas que se pueden comparar"`
+		Readings []lastDTO `json:"readings" jsonschema:"las 60 últimas, de la más antigua a la más nueva: para preguntar antes de pisar una. Si está, reading.set admite seen"`
 	}
 	todayOut struct {
 		Days   []dayDTO   `json:"days" jsonschema:"los precios de hoy y los de mañana, los que ya estén; si falta alguno, se está pidiendo o aún no ha salido"`
@@ -73,6 +76,8 @@ type (
 		Meter string  `json:"meter" jsonschema:"electricity, water o gas"`
 		Day   string  `json:"day" jsonschema:"AAAA-MM-DD en que se leyó; si es futuro, cuenta como hoy"`
 		Value float64 `json:"value" jsonschema:"lo que marca el contador, no lo gastado"`
+		// Las apps de antes no lo mandan, y siguen sustituyendo.
+		Seen *[]float64 `json:"seen,omitempty" jsonschema:"las lecturas de ese día que la persona ha visto y quiere perder, o ninguna: si hay otra, no se toca y es un conflicto. Sin este campo, se sustituye"`
 	}
 	readingSetOut struct {
 		Meter meterDTO `json:"meter"`
@@ -116,7 +121,10 @@ func taskOf(t task) taskDTO {
 }
 
 func meterDTOOf(m meterView) meterDTO {
-	d := meterDTO{Meter: meterNames[m.Meter], Unit: m.Unit}
+	d := meterDTO{Meter: meterNames[m.Meter], Unit: m.Unit, Readings: []lastDTO{}}
+	for _, r := range m.Readings[max(0, len(m.Readings)-recentReadings):] {
+		d.Readings = append(d.Readings, lastDTO{fmtes.ISODay(r.Day), r.Value})
+	}
 	if r, ok := m.last(); ok {
 		d.Last = &lastDTO{fmtes.ISODay(r.Day), r.Value}
 	}
@@ -154,8 +162,8 @@ func newOps(env *app.Env, svc *service) *ops.Registry {
 		Doc:     "Da por hecha una tarea un día: la próxima se calcula desde ahí. Un día anterior a la última vez solo va a su historial",
 		Example: taskDoneIn{"019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14", "2026-01-15"}, Handle: o.done})
 	ops.Add(r, ops.Op[readingSetIn, readingSetOut]{ID: "reading.set", Title: "Apuntar una lectura", Kind: ops.Command,
-		Doc:     "Apunta lo que marca un contador un día. Si ya había una lectura de ese día, la sustituye",
-		Example: readingSetIn{"water", "2026-01-15", 321.5}, Handle: o.reading})
+		Doc:     "Apunta lo que marca un contador un día. Si ya había una lectura de ese día, la sustituye; con seen, solo si es una de esas",
+		Example: readingSetIn{Meter: "water", Day: "2026-01-15", Value: 321.5}, Handle: o.reading})
 	return r
 }
 
@@ -241,9 +249,13 @@ func (o *operations) reading(ctx context.Context, c *ops.Call, in readingSetIn) 
 		return out, err
 	}
 	for _, r := range was {
-		if r.Meter == x.Meter && r.Day.Equal(x.Day) {
-			x.Note = r.Note
+		if r.Meter != x.Meter || !r.Day.Equal(x.Day) {
+			continue
 		}
+		if in.Seen != nil && r.Value != x.Value && !slices.Contains(*in.Seen, r.Value) {
+			return out, ops.Conflict("Ya hay otra lectura de ese día.", lastDTO{fmtes.ISODay(r.Day), r.Value})
+		}
+		x.Note = r.Note
 	}
 	if _, _, err = s.addReading(ctx, c.Owner(), x); err != nil {
 		return out, err

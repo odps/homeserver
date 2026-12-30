@@ -29,7 +29,7 @@ func Spec() app.App {
 			}
 			return err
 		}}}},
-		Setup: setup, API: describe}
+		Setup: setup, Exports: exports, API: describe}
 }
 
 func setup(env *app.Env) error {

@@ -1,87 +1,61 @@
 {{define "inicio.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Papeles</p>
-  <h1 class="date">Tus documentos</h1>
-  {{if .Total}}<div class="hero-meta"><span>{{.Total}} documento{{if ne .Total 1}}s{{end}}</span>{{with .Expired}}<span class="hm-expired">{{len .}} caducado{{if ne (len .) 1}}s{{end}}</span>{{end}}{{with .Soon}}<span class="hm-soon">{{len .}} caduca{{if ne (len .) 1}}n{{end}} pronto</span>{{end}}</div>{{end}}
-</section>
+<header class="hero">
+  {{if .Query}}
+  <p class="eyebrow"><a href="{{.Base}}/">Ver todos</a></p>
+  <h1>«{{.Query}}»</h1>
+  {{else if .First}}{{with .First}}
+  <a class="con-hoja primera" href="{{$.Base}}/doc/{{.ID}}">
+    {{if $.Fine}}{{template "hoja" .}}
+    <div class="papel-que"><h1 class="manda">Todo en regla</h1><span class="papel-meta">Lo primero en caducar: {{.Title}}, el {{.ExpiresTx}}.</span></div>
+    {{else}}<h1>{{template "hoja" .}}</h1>
+    <span class="papel-que"><span class="manda">{{.Title}}</span><span class="papel-meta">{{with .TypeLabel}}{{.}} · {{end}}{{if and .Holder (not .Again)}}{{.Holder}} · {{end}}{{template "cuando" .}}</span></span>{{end}}
+  </a>{{end}}
+  {{else if .Total}}
+  <h1 class="manda">Ninguno caduca</h1>
+  {{end}}
+</header>
 
 {{if .Total}}
-<form class="search" method="get" action="{{.Base}}/" role="search">
-  <label class="vh" for="q">Buscar por título, titular, emisor o tipo</label>
-  <input type="search" id="q" name="q" value="{{.Query}}" placeholder="Buscar: DNI, seguro, Ana…" maxlength="100" autocomplete="off">
-  <button class="btn">Buscar</button>
-  {{if .Query}}<a class="btn ghost" href="{{.Base}}/">Ver todo</a>{{end}}
-</form>
-{{end}}
-
-{{with .Expired}}
-<section class="alerts expired" aria-labelledby="h-caducados">
-  <h2 class="label" id="h-caducados">Caducados</h2>
-  <ul class="alert-list">
-    {{range .}}
-    <li><a class="alert" href="{{$.Base}}/doc/{{.ID}}">
-      <span class="count"><span class="count-lead">{{.Lead}}</span><span class="count-n tnum">{{.Big}}</span><span class="count-u">{{.Unit}}</span></span>
-      <span class="alert-main"><span class="alert-title">{{.Title}}</span><span class="alert-meta">{{.TypeLabel}}{{with .Holder}} · {{.}}{{end}}</span><span class="alert-meta">Caducó el {{.Expires}}</span></span>
-    </a></li>
+<div class="reparto papeles">
+  {{if not .Query}}
+  <div class="lado">
+    <a class="btn acento anadir" href="{{.Base}}/doc/nuevo">Añadir un papel</a>
+    {{with .Sheets}}
+    <h2 class="vh">También han caducado o caducan pronto</h2>
+    <ul class="hojas">
+      {{range .}}<li><a class="con-hoja" href="{{$.Base}}/doc/{{.ID}}">
+        {{template "hoja" .}}
+        <span class="papel-que"><span class="titulo">{{.Title}}</span><span class="papel-meta">{{with .TypeLabel}}{{.}} · {{end}}{{if and .Holder (not .Again)}}{{.Holder}} · {{end}}{{if eq .State "caducado"}}Caducó{{else}}Caduca{{end}} el {{.Expires}}</span></span>
+      </a></li>
+      {{end}}
+    </ul>{{end}}
+  </div>{{end}}
+  <div>
+    <form class="add-row" method="get" action="{{.Base}}/" role="search">
+      <label class="vh" for="q">Buscar por título, titular, emisor o tipo</label>
+      <input type="search" id="q" name="q" value="{{.Query}}" placeholder="Buscar: DNI, seguro, Ana…" maxlength="100" autocomplete="off">
+      <button class="btn">Buscar</button>
+    </form>
+    {{if .Docs}}
+    <div class="tabla-cab" aria-hidden="true"><span>Papel</span><span>Titular</span><span>Archivos</span><span>Caduca</span></div>
+    <ul class="rows plain tabla">
+      {{range .Docs}}
+      <li class="row"><a class="row-link" href="{{$.Base}}/doc/{{.ID}}">
+        <span class="row-main row-title">{{.Title}}</span>
+        <span class="papel-datos"><span>{{.TypeLabel}}{{if and .TypeLabel .Issuer}} · {{end}}{{.Issuer}}</span><span class="c-titular{{if .Again}} repe{{end}}">{{.Holder}}</span><span class="c-archivos">{{with .Files}}{{.}} archivo{{if ne . 1}}s{{end}}{{end}}</span></span>
+        <span class="row-side c-caduca">{{if eq .State "caducado"}}<span class="vencido">Caducado</span> {{end}}{{if .Expires}}{{.Expires}}{{else}}<span class="muted">No caduca</span>{{end}}</span>
+      </a></li>
+      {{end}}
+    </ul>
+    {{else if .Query}}
+    <section class="empty"><p class="big">No hay nada con «{{.Query}}»</p></section>
     {{end}}
-  </ul>
-</section>
-{{end}}
-
-{{with .Soon}}
-<section class="alerts soon" aria-labelledby="h-pronto">
-  <h2 class="label" id="h-pronto">Caducan pronto</h2>
-  <ul class="alert-list">
-    {{range .}}
-    <li><a class="alert" href="{{$.Base}}/doc/{{.ID}}">
-      <span class="count"><span class="count-lead">{{.Lead}}</span><span class="count-n tnum">{{.Big}}</span><span class="count-u">{{.Unit}}</span></span>
-      <span class="alert-main"><span class="alert-title">{{.Title}}</span><span class="alert-meta">{{.TypeLabel}}{{with .Holder}} · {{.}}{{end}}</span><span class="alert-meta">Caduca el {{.Expires}}</span></span>
-    </a></li>
-    {{end}}
-  </ul>
-</section>
-{{end}}
-
-{{if .Groups}}
-{{if .Query}}<p class="quiet">Resultados para «{{.Query}}»:</p>{{else if or .Expired .Soon}}<h2 class="section-title">Todos</h2>{{end}}
-{{range .Groups}}
-<section class="group">
-  <h2 class="label">{{.Label}}</h2>
-  <ul class="list">
-    {{range .Docs}}
-    <li class="row">
-      <a class="row-main" href="{{$.Base}}/doc/{{.ID}}">
-        <span class="title">{{.Title}}</span>
-        <span class="meta">{{with .Holder}}<span>{{.}}</span>{{end}}{{with .Issuer}}<span>{{.}}</span>{{end}}{{if .Files}}<span>{{.Files}} archivo{{if ne .Files 1}}s{{end}}</span>{{end}}</span>
-      </a>
-      {{if .Expires}}<span class="pill {{.State}}" title="{{.When}}">{{if eq .State "caducado"}}Caducado{{else}}{{.Expires}}{{end}}</span>{{else}}<span class="pill none">Sin caducidad</span>{{end}}
-    </li>
-    {{end}}
-  </ul>
-</section>
-{{end}}
-{{else if .Query}}
-<div class="empty">
-  <p class="big">No hay nada con «{{.Query}}»</p>
-  <p>Se busca en el título, el titular, el emisor y el tipo. <a href="{{.Base}}/">Ver todos</a></p>
+  </div>
 </div>
 {{else}}
-<div class="empty">
-  <p class="big">Aún no hay documentos</p>
-  <p>Apunta el DNI, el pasaporte, el carné, la ITV o los seguros con su fecha de caducidad y la Agenda te avisará antes de que caduquen. Puedes guardar también el escaneo o una foto.</p>
-  <p class="actions"><a class="btn primary big" href="{{.Base}}/doc/nuevo"><span aria-hidden="true">+</span> Añadir el primero</a></p>
-</div>
-{{end}}
-
-{{if .Total}}
-<p class="actions"><a class="btn primary big wide" href="{{.Base}}/doc/nuevo"><span aria-hidden="true">+</span> Añadir</a></p>
-
-<form class="panel agenda" method="post" action="{{.Base}}/agenda">
-  <div class="panel-head">
-    <h2>Avisos</h2>
-    <p>Los avisos te llegan desde la Agenda, en el calendario «Vencimientos». Se actualiza sola con cada cambio; si algo no cuadra, actualízala a mano.</p>
-  </div>
-  <button class="btn">Actualizar la Agenda ahora</button>
-</form>
+<section class="empty">
+  <p class="big">Guarda aquí el DNI, el carné o el seguro, y te avisa antes de que caduquen.</p>
+  <a class="btn acento" href="{{.Base}}/doc/nuevo">Añadir un papel</a>
+</section>
 {{end}}
 {{template "foot" .}}{{end}}

@@ -261,7 +261,7 @@ var soloLee = conjunto(`notas_buscar web_leer web_buscar lugares_cerca mi_ubicac
 	leer_lista leer_buscar leer_articulo libros_leyendo libros_buscar libros_catalogo_buscar libros_detalle libros_ajustes_ver libros_series
 	noticias_hoy noticias_buscar noticias_ajustes_ver papeles_lista papeles_ver series_buscar series_pendientes series_estrenos pelis_lista juegos_lista
 	get_profile list_applications get_application get_posting search_jobs more_jobs check_draft dossier_account_info dossier_account_export dossier_profiles_list dossier_profile_get
-	dossier_settings_get dossier_agent_searches_list dossier_notifications_list`)
+	dossier_settings_get dossier_queue_list dossier_agent_searches_list dossier_notifications_list`)
 
 func conjunto(names string) map[string]bool {
 	m := map[string]bool{}

@@ -3,6 +3,7 @@ package series
 import (
 	"testing"
 
+	"homeserver/platform/apptest"
 	"homeserver/platform/jobs"
 )
 
@@ -117,4 +118,34 @@ func TestSourceDown(t *testing.T) {
 	updates(2)
 	c.Set(at(23, 0))
 	updates(2) // hecha: hasta mañana
+}
+
+// TestNoticeFailsOnce: si el aviso no se puede guardar, el capítulo no consta como avisado.
+func TestNoticeFailsOnce(t *testing.T) {
+	e := newTestApp(t)
+	ctx := t.Context()
+	for _, who := range []string{"ana", "luis"} {
+		if _, _, err := e.svc.followShow(ctx, who, 1001, stateWatching); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(fails bool, want int) {
+		t.Helper()
+		if _, err := e.svc.checkNotices(ctx); (err != nil) != fails {
+			t.Fatalf("a las %s: %v", e.c.Now().Format("15:04"), err)
+		}
+		for _, who := range []string{"ana", "luis"} {
+			if n, err := e.svc.store.takeNotices(ctx, who, e.c.Now()); err != nil || len(n) != want {
+				t.Fatalf("a las %s, %s: %d avisos y %v, quería %d", e.c.Now().Format("15:04"), who, len(n), err, want)
+			}
+		}
+	}
+	fix := apptest.NoticesFail(t, e.env.DB)
+	e.c.Set(at(9, 5))
+	check(true, 0)
+	fix()
+	e.c.Set(at(9, 10))
+	check(false, 1)
+	e.c.Set(at(9, 15))
+	check(false, 0)
 }

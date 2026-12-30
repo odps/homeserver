@@ -1,91 +1,82 @@
 {{define "ahora.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Series y pelis</p>
-  <h1 class="date">Ahora</h1>
-</section>
-
 {{if .Empty}}
 <section class="empty">
-  <p class="big">Aún no sigues nada.</p>
-  <p>Busca una serie en <a href="{{.Base}}/series">Series</a> y síguela: aquí verás el capítulo que te toca y lo que sale esta semana. Las pelis y los juegos se apuntan en <a href="{{.Base}}/pelis">Pelis</a> y <a href="{{.Base}}/juegos">Juegos</a>.</p>
+  <h1 class="big">Aún no sigues nada.</h1>
+  <a class="btn primary" href="{{.Base}}/series">Buscar una serie</a>
 </section>
-{{end}}
-
-{{if .Next}}
-<section class="group">
-  <h2 class="label">Te toca ver</h2>
-  <ul class="rows">
-    {{range .Next}}
-    <li class="row">
-      <a class="row-link with-poster" href="{{$.Base}}/serie/{{.ID}}">
-        {{if .HasPoster}}<img class="poster" src="{{$.Base}}/cartel/{{.ID}}" alt="" width="46" height="66" loading="lazy">{{else}}<span class="poster none" aria-hidden="true"></span>{{end}}
-        <span class="row-text">
-          <span class="row-main"><span class="row-title">{{.Name}}</span></span>
-          <span class="row-ep"><span class="code">{{.Code}}</span>{{with .EpName}} {{.}}{{end}}{{if .NewSeason}} <span class="badge">temporada nueva</span>{{end}}</span>
-          <span class="row-meta">{{.Meta}} · {{.When}}</span>
-        </span>
-      </a>
-      <form class="row-actions" method="post" action="{{$.Base}}/serie/{{.ID}}/visto">
+{{else}}
+<div class="reparto ahora">
+  <div>
+    {{with .First}}
+    <section class="toca" id="s{{.ID}}">
+      <a href="{{$.Base}}/serie/{{.ID}}" tabindex="-1" aria-hidden="true">{{if .HasPoster}}<img class="poster" src="{{$.Base}}/cartel/{{.ID}}" alt="" width="104" height="156">{{else}}{{template "portada" .}}{{end}}</a>
+      <div class="toca-que">
+        <h1 class="manda">{{.Code}}</h1>
+        <p class="titulo"><a href="{{$.Base}}/serie/{{.ID}}">{{.Name}}</a></p>
+        <p class="toca-meta">{{with .EpName}}«{{.}}»<br>{{end}}{{.Meta}}{{if .NewSeason}} <span class="chip accent">Temporada nueva</span>{{end}}</p>
+      </div>
+      <form method="post" action="{{$.Base}}/serie/{{.ID}}/visto">
         <input type="hidden" name="desde" value="ahora">
-        <button class="btn small primary" name="accion" value="uno:{{.EpID}}" aria-label="Marcar {{.Code}} de {{.Name}} como visto">Visto</button>
+        <button class="btn acento" name="accion" value="uno:{{.EpID}}" aria-label="Marcar {{.Code}} de {{.Name}} como visto">Visto</button>
       </form>
-    </li>
+    </section>
+    {{else}}
+    <header class="hero">{{if .Idle}}<h1 class="manda">Ninguna serie a medias</h1><div class="actions"><a class="btn primary" href="{{.Base}}/series">Elegir una</a></div>
+    {{- else}}<h1 class="manda">Vas al día</h1>{{with .Coming}}<p class="lead">{{.}}</p>{{end}}{{end}}</header>
     {{end}}
-  </ul>
-</section>
-{{end}}
 
-<section class="group">
-  <h2 class="label">Esta semana</h2>
-  {{if .Days}}
-  {{range .Days}}
-  <h3 class="sub{{if .Today}} today{{end}}">{{.Label}}</h3>
-  <ul class="rows compact">
-    {{range .Rows}}
-    <li class="row">
-      <a class="row-link" href="{{$.Base}}/serie/{{.ID}}">
-        <span class="row-main"><span class="row-title">{{.Name}}</span> <span class="code">{{.Code}}</span>{{with .EpName}} <span class="muted">{{.}}</span>{{end}}</span>
-        <span class="row-side tnum">{{if .Time}}{{.Time}}{{else}}<span class="muted">sin hora</span>{{end}}</span>
-        <span class="row-meta">{{with .Premiere}}<span class="badge">{{.}}</span> {{end}}{{if .Watched}}ya lo has visto{{else if .Aired}}ya ha salido{{end}}</span>
-      </a>
-    </li>
+    {{if .Next}}
+    <section class="group" id="toca">
+      <h2 class="label">También te toca</h2>
+      <ul class="cartelera">
+        {{range .Next}}
+        <li id="s{{.ID}}">
+          <a href="{{$.Base}}/serie/{{.ID}}">
+            {{if .HasPoster}}<img class="poster" src="{{$.Base}}/cartel/{{.ID}}" alt="" width="150" height="216" loading="lazy">{{else}}{{template "portada" .}}{{end}}
+            <span class="cartel-que"><span class="row-title">{{.Name}}</span><span><span class="code">{{.Code}}</span>{{with .EpName}} {{.}}{{end}}</span><span class="row-meta">{{.Meta}}</span>{{if .NewSeason}}<span><span class="chip accent">Temporada nueva</span></span>{{end}}</span>
+          </a>
+          <form method="post" action="{{$.Base}}/serie/{{.ID}}/visto">
+            <input type="hidden" name="desde" value="lista">
+            <button class="btn linea" name="accion" value="uno:{{.EpID}}" aria-label="Marcar {{.Code}} de {{.Name}} como visto">Visto</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+    </section>
     {{end}}
-  </ul>
-  {{end}}
-  {{else}}
-  <p class="quiet">Ninguna de tus series estrena capítulo esta semana.</p>
-  {{end}}
-</section>
+  </div>
 
-{{if .Caught}}
-<section class="group">
-  <h2 class="label">Al día</h2>
-  <ul class="rows compact">
-    {{range .Caught}}
-    <li class="row">
-      <a class="row-link" href="{{$.Base}}/serie/{{.ID}}">
-        <span class="row-main"><span class="row-title">{{.Name}}</span>{{with .Code}} <span class="code">{{.}}</span>{{end}}</span>
-        <span class="row-meta">{{.Meta}}{{with .When}} · {{.}}{{end}}</span>
-      </a>
-    </li>
-    {{end}}
-  </ul>
-</section>
-{{end}}
-
-{{if .Busy}}
-<section class="group">
-  <h2 class="label">Pelis y juegos en curso</h2>
-  <ul class="rows compact">
-    {{range .Busy}}
-    <li class="row">
-      <a class="row-link" href="{{$.Base}}/{{.Path}}/{{.ID}}">
-        <span class="row-main"><span class="row-title">{{.Title}}</span>{{with .Year}} <span class="muted">({{.}})</span>{{end}}</span>
-        <span class="row-meta">{{.StateLabel}}{{with .Platform}} · {{.}}{{end}}</span>
-      </a>
-    </li>
-    {{end}}
-  </ul>
-</section>
+  <div class="lado">
+    <section class="group">
+      <h2 class="label">Esta semana</h2>
+      {{range .Days}}
+      <h3 class="sub{{if .Today}} hoy{{end}}">{{.Label}}</h3>
+      <ul class="rows plain">
+        {{range .Rows}}
+        <li class="row"><a class="row-link" href="{{$.Base}}/serie/{{.ID}}">
+          <span class="row-main"><span class="row-title">{{.Name}}</span> <span class="code">{{.Code}}</span></span>
+          <span class="row-side tnum">{{if .Time}}{{.Time}}{{else}}<span class="muted">sin hora</span>{{end}}</span>
+          <span class="row-meta">{{.EpName}}{{with .Premiere}} <span class="chip accent">{{.}}</span>{{end}}{{if .Watched}} <span class="chip ok">visto</span>{{else if .Aired}} · ya ha salido{{end}}</span>
+        </a></li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="quiet">Ninguna de tus series estrena capítulo.</p>
+      {{end}}
+    </section>
+    {{if .Busy}}
+    <section class="group">
+      <h2 class="label">Pelis y juegos en curso</h2>
+      <ul class="rows plain">
+        {{range .Busy}}
+        <li class="row"><a class="row-link" href="{{$.Base}}/{{.Path}}/{{.ID}}">
+          <span class="row-main row-title">{{.Title}}</span>
+          <span class="row-meta">{{.StateLabel}}{{with .Platform}} · {{.}}{{end}}</span>
+        </a></li>
+        {{end}}
+      </ul>
+    </section>{{end}}
+  </div>
+</div>
 {{end}}
 {{template "foot" .}}{{end}}

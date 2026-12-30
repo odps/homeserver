@@ -107,6 +107,13 @@ func containsInt(l []int, v int) bool {
 	return false
 }
 
+// routineOwners son quienes tienen rutinas, o las han borrado hace poco: la Agenda también tiene
+// que saber que ya no hay ninguna.
+func (s store) routineOwners(ctx context.Context) ([]string, error) {
+	rows, _ := s.db.Query(ctx, `SELECT owner FROM routines UNION SELECT owner FROM changes WHERE entity = 'routine' ORDER BY 1`)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 func (s store) routines(ctx context.Context, owner string) ([]routine, error) {
 	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, position, sealed FROM routines WHERE owner = $1 ORDER BY position, id`, owner)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (routine, error) {
@@ -185,9 +192,39 @@ func (s *service) todayRoutine(ctx context.Context, owner string, now time.Time)
 	return s.pickToday(ctx, owner, list, now)
 }
 
-// pickToday es todayRoutine con las rutinas ya leídas.
+// pickToday es todayRoutine con las rutinas ya leídas. No cambia a media sesión: la rotación
+// mira hasta la víspera (la serie recién apuntada pasaría a la siguiente), y si lo hecho hoy
+// se parece más a otra rutina, la de hoy es esa, que es la que se empezó.
 func (s *service) pickToday(ctx context.Context, owner string, list []routine, now time.Time) (routine, bool, error) {
-	return s.pickOn(ctx, owner, list, now, now)
+	pick, ok, err := s.pickOn(ctx, owner, list, now, now.AddDate(0, 0, -1))
+	if err != nil || !ok {
+		return pick, ok, err
+	}
+	done, err := s.store.sessions(ctx, owner, now, now, 0)
+	if err != nil {
+		return pick, true, err
+	}
+	keys := map[string]bool{}
+	for _, x := range done {
+		for _, e := range x.Exercises {
+			keys[e.Key] = len(e.Sets) > 0 || keys[e.Key]
+		}
+	}
+	shared := func(r routine) (n int) {
+		for _, it := range r.Items {
+			if keys[it.Key] {
+				n++
+			}
+		}
+		return n
+	}
+	most := shared(pick)
+	for _, r := range list {
+		if n := shared(r); n > most {
+			pick, most = r, n
+		}
+	}
+	return pick, true, nil
 }
 
 // pickOn es la rutina de un día; la rotación mira las sesiones hasta el día until, incluido.

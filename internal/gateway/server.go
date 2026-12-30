@@ -226,7 +226,11 @@ type gateway struct {
 	srvDir       string
 	svDir        string
 	slowPhone    cached[phoneStatus]
+	exportando   sync.Mutex                                       // una descarga de «Exportar mis datos» a la vez (exportar.go)
+	aperturas    *aperturas                                       // cuántas veces se abre cada app (aperturas.go); nil: no se cuentan
+	proc         string                                           // en los tests, en vez de /proc (memoria.go)
 	estados      estadosApps                                      // salud de las apps (system.go)
+	hoy          hoyGuardado                                      // la franja «Hoy» del inicio (hoy.go)
 	alerts       *alerter                                         // los avisos, su bandeja y el push; nil en los tests que no los usan
 	assistantMu  sync.Mutex                                       // cambios de claves.env y del token del asistente
 	appKey       *appKey                                          // clave para las apps (proxykey.go); nil: no se manda
@@ -269,15 +273,9 @@ func (g *gateway) handler() http.Handler {
 	mux.Handle("/{app}", g.appAuth(http.HandlerFunc(g.addSlash)))
 	mux.HandleFunc("/{app}/", g.appRoutes)
 	normal := g.limitInflight(128, g.sameOrigin(mux))
-	flujo := g.sameOrigin(g.conAdministracion(g.flujoPrueba()))
 	return g.conPlazos(func(p plazos) (time.Duration, time.Duration) { return p.cuerpo, p.respuesta },
 		securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// El flujo de prueba dura media hora: no gasta uno de los 128 huecos.
-			if r.Method == http.MethodGet && r.URL.Path == rutaFlujo {
-				flujo.ServeHTTP(w, r)
-				return
-			}
-			// Ni las apps, si preguntan por la clave con la pasarela llena.
+			// Las apps preguntan por la clave también con la pasarela llena: no gasta un hueco.
 			if r.URL.Path == identidad.Ruta {
 				g.clavePublica(w, r)
 				return
@@ -377,7 +375,7 @@ func (g *gateway) render(w http.ResponseWriter, r *http.Request, name string, da
 }
 
 // renderStatus pinta las páginas de Administración, con la carcasa común, y las que aún
-// tienen la suya (la prueba de flujo y los trozos del panel).
+// tienen la suya (los trozos del panel).
 func (g *gateway) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	if d, ok := data.(ui.Data); ok {
 		g.pinta(w, r, status, kitPanel(), name, d)
@@ -470,6 +468,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	} else if rutaDeSubida(uploads[name], r.Method, ruta) >= 0 {
 		plazoDe(r).ampliar(g.limites().subida)
 	}
+	g.apuntaApertura(r, name)
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", a.Port)}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -482,10 +481,17 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if esAPI(r) {
-				return respuestaAPI(resp, r)
+				err := respuestaAPI(resp, r)
+				if err == nil && g.noGuardar(name, r) {
+					resp.Header.Set("Cache-Control", "private, no-store")
+				}
+				return err
 			}
 			if esFlujo(resp) {
 				plazoDe(r).abrirFlujo()
+			}
+			if !strings.HasPrefix(ruta, "/static/") && g.noGuardar(name, r) {
+				resp.Header.Set("Cache-Control", "private, no-store")
 			}
 			// Las redirecciones absolutas de la app («/x») se corrigen al prefijo.
 			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
@@ -503,6 +509,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		BufferPool:   trozosProxy,
 	}
 	comprimir(rp).ServeHTTP(&escritor{w, plazoDe(r)}, r)
+	if q, _ := quienDe(r); !soloLee(r) {
+		g.hoy.olvida(q.User, name)
+	}
 }
 
 // clientIP usa X-Forwarded-For cuando la petición llega de un proxy local

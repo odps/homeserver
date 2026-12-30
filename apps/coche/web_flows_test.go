@@ -35,6 +35,9 @@ func TestWebFlows(t *testing.T) {
 			t.Fatalf("%s: %d", f, code)
 		}
 	}
+	if _, css := e.get("/static/app.css", "ana"); !strings.Contains(css, ".ruedas") {
+		t.Fatal("la hoja de Coche ha salido vacía")
+	}
 	if _, h, _ := apptest.Do(t, "GET", e.url+"/repostajes", "ana", nil); h.Get("Location") != "/" {
 		t.Fatalf("pestaña sin vehículo: %q", h.Get("Location"))
 	}

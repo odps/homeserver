@@ -227,16 +227,16 @@ func intField(s string) (int, bool) {
 	return n, err == nil
 }
 
-// cardioFrom valida el formulario. Devuelve el mensaje para la persona si
-// algo no vale.
-func (w *web) cardioFrom(f cardioForm) (cardioLog, string) {
+// cardioFrom valida el formulario. Si algo no vale, devuelve el campo y el
+// mensaje para la persona.
+func (w *web) cardioFrom(f cardioForm) (c cardioLog, field, msg string) {
 	t, ok := cardioTypeOf(f.Type)
 	if !ok {
-		return cardioLog{}, "Elige el tipo de cardio."
+		return c, "tipo", "Elige el tipo de cardio."
 	}
 	day, err := w.dayFor(f.Date)
 	if err != nil {
-		return cardioLog{}, sentence(err)
+		return c, "fecha", sentence(err)
 	}
 	now := w.now()
 	start := day
@@ -245,7 +245,7 @@ func (w *web) cardioFrom(f cardioForm) (cardioLog, string) {
 		hm, err := time.Parse("15:04", f.Time)
 		if err != nil {
 			if hm, err = time.Parse("15:04:05", f.Time); err != nil {
-				return cardioLog{}, "La hora no es válida."
+				return c, "hora", "La hora no es válida."
 			}
 		}
 		start = time.Date(day.Year(), day.Month(), day.Day(), hm.Hour(), hm.Minute(), 0, 0, madrid)
@@ -254,28 +254,33 @@ func (w *web) cardioFrom(f cardioForm) (cardioLog, string) {
 	}
 	sec, err := parseDuration(f.Dur)
 	if err != nil {
-		return cardioLog{}, sentence(err)
+		return c, "duracion", sentence(err)
 	}
 	km, err := parseNumber(f.Km)
 	if err != nil || km < 0 || km > 500 {
-		return cardioLog{}, "La distancia no es válida: en km, por ejemplo 5,2."
+		return c, "distancia", "La distancia no es válida: en km, por ejemplo 5,2."
 	}
 	hr, ok1 := intField(f.HR)
 	kcal, ok2 := intField(f.Kcal)
 	rpe, ok3 := intField(f.RPE)
 	switch {
 	case !ok1:
-		return cardioLog{}, "El pulso medio va en pulsaciones por minuto, por ejemplo 145."
+		return c, "pulso", "El pulso medio va en pulsaciones por minuto, por ejemplo 145."
 	case !ok2:
-		return cardioLog{}, "Las kcal van sin decimales, por ejemplo 320."
+		return c, "kcal", "Las kcal van sin decimales, por ejemplo 320."
 	case !ok3:
-		return cardioLog{}, "El esfuerzo va del 1 al 10."
+		return c, "esfuerzo", "El esfuerzo va del 1 al 10."
 	}
-	c := cardioLog{Start: start, Source: "web", Type: t.Key, Seconds: sec, Meters: math.Round(km * 1000), HR: hr, Kcal: kcal, RPE: rpe, Note: f.Note}
+	c = cardioLog{Start: start, Source: "web", Type: t.Key, Seconds: sec, Meters: math.Round(km * 1000), HR: hr, Kcal: kcal, RPE: rpe, Note: f.Note}
 	if err := c.check(); err != nil {
-		return cardioLog{}, sentence(err)
+		one := func(x cardioLog) error { // los demás, con valores que valen
+			x.Type, x.Seconds = t.Key, max(x.Seconds, 60)
+			return x.check()
+		}
+		return c, badField(try{"distancia", one(cardioLog{Meters: c.Meters})}, try{"pulso", one(cardioLog{HR: hr})}, try{"kcal", one(cardioLog{Kcal: kcal})},
+			try{"esfuerzo", one(cardioLog{RPE: rpe})}, try{"nota", one(cardioLog{Note: f.Note})}, try{"duracion", err}), sentence(err)
 	}
-	return c, ""
+	return c, "", ""
 }
 
 func (w *web) cardioPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {
@@ -285,9 +290,9 @@ func (w *web) cardioPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
 	f := cardioForm{Type: get("tipo"), Date: get("fecha"), Time: get("hora"), Dur: get("duracion"), Km: get("distancia"),
 		HR: get("pulso"), Kcal: get("kcal"), RPE: get("esfuerzo"), Note: get("nota")}
-	c, msg := w.cardioFrom(f)
+	c, field, msg := w.cardioFrom(f)
 	if msg != "" {
-		w.renderCardio(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg)}}, f, nil)
+		w.renderCardio(rw, r, who, pageData{Page: ui.Page{Error: app.Bad(msg), Field: field}}, f, nil)
 		return
 	}
 	if _, err := w.svc.store.addCardio(r.Context(), who.User, c); err != nil {

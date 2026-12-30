@@ -1,7 +1,6 @@
 package apptest
 
 import (
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +36,7 @@ func NewEnv(t *testing.T, a app.App) (*app.Env, *Log) {
 		DB:  dbtest.MigratedSteps(t, a.Migrations, steps),
 		Mux: http.NewServeMux(),
 		MCP: mcp.NewServer(&mcp.Implementation{Name: a.Name, Version: "test"}, nil),
-		Log: slog.New(slog.NewTextHandler(logs, nil)),
+		Log: logs.Logger(),
 		Box: box, DataDir: t.TempDir(),
 	}, logs
 }

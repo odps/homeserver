@@ -99,10 +99,31 @@ w.Delete("/nota/{id}", w.remove) // POST /nota/{id}/borrar, que pregunta antes
 - Lo que reciben las plantillas lleva dentro un `ui.Page`. Si un formulario no vale, se pinta otra vez con lo escrito y `ui.Page{Error: err}`: `Render` solo enseña los `app.Bad`; un error de verdad lo devuelve. Si vale, `return httpx.Back(rw, r, "/nota/3", "guardado")`: el aviso es una clave de `Flashes`, nunca un texto en la dirección.
 - Cada plantilla empieza con `{{template "head" .}}` y acaba con `{{template "foot" .}}`. Las piezas (`monthnav`, `options`, `empty`, `confirm`, `bars`) están en `platform/ui/layout.html`, y las clases, en `base.css`; todas juntas se ven con `HS_VER=127.0.0.1:8899 go test ./platform/httpx -run TestMuestra -timeout 0`.
 - Los colores y las medidas salen de `platform/ui/tokens.json`, que hace `tokens.css` (`go test ./platform/ui -run TestTokens -update`). Una app solo declara su acento, y no arranca si no se lee. Su `web/static/app.css` va detrás de la hoja común y es solo para lo suyo: ni colores a mano ni otra versión de una clase que ya existe. Si la pieza le vale a otra app, va a `base.css`.
+- **Dónde va cada cosa.** `main` mide 76rem, como la barra, y cada uno de sus hijos directos, 48 como mucho: todo cuelga de la línea de la marca. Lo que tenga que ocupar el ancho entero lleva `.entero`. Con `.reparto`, desde 64rem hay dos columnas: el primer hijo, lo que se lee; el segundo, `.lado`, de 22rem y pegado arriba, lo que se hace. Va debajo de la cabecera y se escribe en el orden del móvil, donde van uno detrás de otro. Sin `:root { --w: … }` en la app.
+
+  ```html
+  <header class="hero"><p class="manda">Quedan 282 €</p><div class="hero-meta">para 9 días</div></header>
+  <div class="reparto">
+    <div>…la lista…</div>
+    <div class="lado">…el formulario…</div>
+  </div>
+  ```
+
+  `.manda` es la cifra o la frase que manda (`.manda.num`, en sans, para números que se comparan); `.titulo`, el de un grupo; `.hero-top`, el `h1` con sus botones al lado.
+- **Un botón relleno por pantalla.** `.btn.acento` (54 px) es el gesto propio de la app, uno y solo ese: Apuntar gasto, Empezar, Visto. Donde no lo hay, `.btn.primary`, en tinta, para guardar o confirmar. En una lista no se rellena ninguno: `.row-actions` les pone borde y letra del acento, y `.btn.linea`, lo mismo fuera de ella. Un filtro es un `.chip` que se toca (`<a class="chip" aria-current="true">`), de 44 px.
+- **El error, en su campo.** Además de `Error`, la página dice cuál es (`ui.Page{Error: err, Field: "titulo"}`, con el `name` del campo, no el de la operación) y la plantilla, dónde. Debajo del título sale el resumen (lo baja `ui.Kit.Execute`: la plantilla no hace nada); el campo va en rojo, con el texto debajo y el foco en él. El mensaje nombra el campo: «Falta el título.». Si está en un `<details>`, que salga abierto.
+
+  ```html
+  <label class="field">Título<input name="titulo" value="{{.Text}}" {{.Invalid "titulo"}}>{{.FieldError "titulo"}}</label>
+  ```
+
+  Son de la página: dentro de una pieza que recibe otra cosa, pásale también la página.
+- Los números de una gráfica (`.chart .tick`) miden 11 px a cualquier ancho si el `<svg>` es de 480 de `viewBox`; si no, `.chart svg { --vb: 640; }`. Los importes, con `.tnum`, no se parten. Lo vacío es una frase y un botón: `<section class="empty"><p class="big">…</p><a class="btn">…</a></section>`.
 - Los estáticos los sirve la app, en `/static/<hash>/…` y para siempre ([ADR 1](adr/001-estaticos-en-cada-app.md)). `/_…` es de la pasarela.
 - Todo funciona sin JavaScript. `ui.App.JS` solo evita mandar un formulario dos veces; un script propio va en `web/static` y se pide con `ui.Page.Script`. Ni CDN, ni fuentes de fuera, ni nada en línea: la CSP no lo deja.
 - El aspecto: un título en serif, una cifra o una frase que mande, etiquetas en versalitas y mucho aire; líneas finas antes que cajas, y el color solo donde dice algo. Cada página se mira a 360, 768 y 1280, en claro y en oscuro, con muchos datos, con nombres larguísimos, sin nada y con un error. Nada se desplaza de lado a 320. También con la letra del navegador al 150 % y al 200 %: el texto pasa a otra línea, ni se corta ni se sale.
 - Accesible: 4,5:1 en el texto y 3:1 en el borde de los campos, 44 px donde se toca, el foco se ve y una etiqueta en cada campo.
+- Tras marcar algo se vuelve al mismo sitio, con ancla (`httpx.Back(rw, r, "/hoy#h-3", "guardado")`): la frase sale entonces abajo, a la vista, y se va sola a los 5 s. La pieza `confirm` dice «Borrar…»; si no es eso, el texto del botón va detrás del último: `… "Sí, quitar" "Quitar…"`.
 - `ui.App.ShellOnly` pone solo la barra, las pestañas, el pie, los errores y los colores, para una app que aún lleva su hoja. No es para las nuevas.
 
 ## Quién llama
@@ -124,6 +145,7 @@ Antes de escribir un ayudante, mira si está. Una app no lleva su copia de nada 
 | `platform/app` | `Bad`, `ErrNotFound`, `Cause`; `AddTool`, para una tool que no es una operación |
 | `platform/httpx`, `platform/ui` | La web |
 | `platform/jobs` | Lo que se hace cada cierto tiempo o una vez al día |
+| `platform/avisos` | Entregar a la pasarela los avisos pendientes de una app: todos o ninguno |
 | `platform/fmtes` | Euros, números y fechas, para escribirlos y para leerlos |
 | `platform/textx` | Comparar sin mayúsculas ni tildes; dejar un texto limpio y con un máximo |
 | `platform/seal` | Cifrar lo de cada persona |
@@ -229,6 +251,18 @@ Con el reloj parado y datos de mentira: es público, y tiene que salir siempre i
 ## Migraciones
 
 - Una migración que ya se ha publicado no se toca: el cambio va en otra. De cada una se guarda la suma al aplicarla, y si el fichero cambia, la app no arranca ([ADR 2](adr/002-suma-de-las-migraciones.md)). La línea de su clase no cuenta.
+
+## Exportar
+
+Mi cuenta da a cada persona un ZIP con un JSON por app. La app solo dice qué es suyo, en su `Spec`; lo demás lo hacen `platform/app` y la pasarela:
+
+```go
+Exports: []app.Export{{Name: "recetas", Table: "items", Columns: "id, created_at", Sealed: "sealed"}},
+```
+
+- Sale lo de `t.owner = $1`; si en esa tabla se dice de otra forma, `Where`. `Sealed` se descifra con el contexto de `Keys`, y `Text: true` es para un texto suelto en vez de un JSON.
+- Las columnas se escriben una a una, para que ninguna salga sin querer. `TestExports` (`cmd/hs`) falla con una tabla o una columna que ni salga ni tenga en `noExport` el motivo. Un secreto no sale nunca.
+- Un fichero (una foto, un libro) no va en el JSON: se descarga en su app.
 
 ## Trabajo de fondo
 

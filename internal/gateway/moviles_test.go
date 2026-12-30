@@ -721,7 +721,7 @@ func TestEjemplosDelHub(t *testing.T) {
 	c := movilDeLuis(t)
 	c.g.apps["noticias"] = appSpec{Name: "noticias", Title: "Noticias", Port: 1}
 	c.g.apps["oculta"] = appSpec{Name: "oculta", Port: 1, Hidden: true}
-	c.g.apps[assistantApp] = appSpec{Name: assistantApp, Port: 1}
+	c.g.apps[assistantApp] = appSpec{Name: assistantApp, Title: "Talia", Port: 1}
 	c.g.users.update("luis", func(u *appUser) error {
 		u.Apps = []string{"hola", "noticias", "oculta", assistantApp, "dossier"}
 		return nil

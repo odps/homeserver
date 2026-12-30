@@ -3,7 +3,53 @@
   <h1>Avisos</h1>
 </header>
 
-<details class="panel fold" id="push" aria-label="Avisos en este navegador" data-csrf="{{.CSRF}}"{{if .Parado}} data-parado{{if not .Push}} hidden{{end}}{{end}}{{if not .Push}} open{{end}}>
+<div id="bandeja">
+  {{if and .Parado .Dias}}<p class="note">{{.Parado}}</p>{{end}}
+  {{if .SinLeer}}<div class="group-head bandeja-alto">
+    <span>{{if eq .SinLeer 1}}1 sin leer{{else}}{{.SinLeer}} sin leer{{end}}</span>
+    <form method="post" action="/avisos/leidos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="todos" value="1"><input type="hidden" name="hasta" value="{{.Ultimo}}"><input type="hidden" name="hora" value="{{.UltimaHora}}">
+      <button class="btn small">Marcar todos como leídos</button></form>
+  </div>{{end}}
+  {{$leidos := false}}{{range $i, $d := .Dias}}<section class="group" aria-labelledby="dia-{{$i}}">
+    <h2 class="label" id="dia-{{$i}}">{{.Titulo}}</h2>
+    <ul class="rows avisos">
+      {{range .Avisos}}{{if and .Leido (not .Vuelve)}}{{$leidos = true}}{{end}}<li class="row{{if not .Leido}} nuevo{{end}}" id="a-{{.ID}}" data-id="{{.ID}}"><div class="aviso-alto">
+        {{if .Enlace}}<a class="row-link" href="{{.Enlace}}">{{template "aviso-dentro" .}}</a>{{else}}<div class="row-body">{{template "aviso-dentro" .}}</div>{{end}}
+        <details class="mas" name="aviso">
+          <summary aria-label="Opciones de «{{.Titulo}}»"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg></summary>
+          <div class="mas-ops">
+            {{if not .Leido}}<form method="post" action="/avisos/leidos"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+              <button class="btn small">Marcar leído</button></form>{{end}}
+            <form method="post" action="/avisos/borrar"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+              <button class="btn small">Borrar</button></form>
+          </div>
+        </details></div>{{if or .Hecho .Posponer}}
+        <div class="aviso-hace">{{if .Hecho}}<form method="post" action="/avisos/hecho"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn small">Hecho</button></form>{{end}}
+          {{if .Posponer}}<details><summary class="btn small">Posponer</summary>
+            <form method="post" action="/avisos/posponer" aria-label="Posponer «{{.Titulo}}»"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+              <button class="btn small" name="cuando" value="15min">15 minutos</button> <button class="btn small" name="cuando" value="1h">1 hora</button> <button class="btn small" name="cuando" value="manana">Mañana a las 9:00</button></form></details>{{end}}</div>{{end}}{{with .Entero}}
+        <details class="entero"><summary><span class="ver-mas">Ver entero</span><span class="menos">Ver menos</span></summary>
+          <p class="aviso-cuerpo">{{.}}</p></details>{{end}}</li>
+      {{end}}
+    </ul>
+  </section>
+  {{else}}<section class="empty">
+    <p class="big">{{or .Parado "No tienes avisos."}}</p>
+  </section>
+  {{end}}
+  {{if .Dias}}<p class="help bandeja-pie">Cada aviso se borra solo a los 30 días.{{if .Telegram}} También te llegan por Telegram: se cambia en <a href="/administracion/#avisos">Administración</a>.{{end}}</p>
+  {{else if .Telegram}}<p class="help bandeja-pie">También te llegan por Telegram: se cambia en <a href="/administracion/#avisos">Administración</a>.</p>{{end}}
+  {{if $leidos}}<details class="fold" id="borrar-leidos">
+    <summary>Borrar los leídos</summary>
+    <form class="dangerzone confirm" method="post" action="/avisos/borrar">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="leidos" value="1">
+      <p>Se quitan de aquí todos los que ya has leído, menos los pospuestos. No se puede deshacer.</p>
+      <div class="actions"><button class="btn danger">Borrarlos</button></div>
+    </form>
+  </details>{{end}}
+</div>
+<details class="panel fold" id="push" aria-label="Avisos en este navegador" data-csrf="{{.CSRF}}"{{if .Parado}} data-parado{{if not .Push}} hidden{{end}}{{end}}>
   <summary>En este navegador <span class="chip{{if $este}} ok{{end}}" id="push-estado">{{if $este}}Activados{{else}}Sin activar{{end}}</span></summary>
   <div id="push-activar"{{if $este}} hidden{{end}}>
     <noscript><p class="quiet">Para activarlos aquí hace falta JavaScript. La bandeja funciona sin él.</p></noscript>
@@ -27,54 +73,11 @@
     </ul>{{end}}
   </div>
 </details>
-
-<div id="bandeja">
-  {{with .Parado}}<p class="note">{{.}}</p>{{end}}
-  {{if .SinLeer}}<div class="group-head bandeja-alto">
-    <span>{{if eq .SinLeer 1}}1 sin leer{{else}}{{.SinLeer}} sin leer{{end}}</span>
-    <form method="post" action="/avisos/leidos"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="todos" value="1"><input type="hidden" name="hasta" value="{{.Ultimo}}"><input type="hidden" name="hora" value="{{.UltimaHora}}">
-      <button class="btn small">Marcar todos como leídos</button></form>
-  </div>{{end}}
-  {{$leidos := false}}{{range $i, $d := .Dias}}<section class="group" aria-labelledby="dia-{{$i}}">
-    <h2 class="label" id="dia-{{$i}}">{{.Titulo}}</h2>
-    <ul class="rows avisos">
-      {{range .Avisos}}{{if and .Leido (not .Vuelve)}}{{$leidos = true}}{{end}}<li class="row{{if not .Leido}} nuevo{{end}}" data-id="{{.ID}}"><div class="aviso-alto">
-        {{if .Enlace}}<a class="row-link" href="{{.Enlace}}">{{template "aviso-dentro" .}}</a>{{else}}<div class="row-body">{{template "aviso-dentro" .}}</div>{{end}}
-        <details class="mas" name="aviso">
-          <summary aria-label="Opciones de «{{.Titulo}}»"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg></summary>
-          <div class="mas-ops">
-            {{if not .Leido}}<form method="post" action="/avisos/leidos"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
-              <button class="btn small">Marcar leído</button></form>{{end}}
-            <form method="post" action="/avisos/borrar"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
-              <button class="btn small">Borrar</button></form>
-          </div>
-        </details></div>{{with .Entero}}
-        <details class="entero"><summary><span class="ver">Ver entero</span><span class="menos">Ver menos</span></summary>
-          <p class="aviso-cuerpo">{{.}}</p></details>{{end}}</li>
-      {{end}}
-    </ul>
-  </section>
-  {{else}}<section class="empty">
-    <p class="big">No tienes avisos.</p>
-    {{if not .Parado}}<p>Aquí se guardan los de tus apps y los del servidor.</p>{{end}}
-  </section>
-  {{end}}
-  {{if .Dias}}<p class="help bandeja-pie">Cada aviso se borra solo a los 30 días.{{if .Telegram}} También te llegan por Telegram: se cambia en <a href="/administracion/#avisos">Administración</a>.{{end}}</p>
-  {{else if .Telegram}}<p class="help bandeja-pie">También te llegan por Telegram: se cambia en <a href="/administracion/#avisos">Administración</a>.</p>{{end}}
-  {{if $leidos}}<details class="fold" id="borrar-leidos">
-    <summary>Borrar los leídos</summary>
-    <form class="dangerzone confirm" method="post" action="/avisos/borrar">
-      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="leidos" value="1">
-      <p>Se quitan de aquí todos los que ya has leído, menos los pospuestos. No se puede deshacer.</p>
-      <div class="actions"><button class="btn danger">Borrarlos</button></div>
-    </form>
-  </details>{{end}}
-</div>
 <p class="vh" id="dice" role="status"></p>
 <script src="{{.Static "avisos.js"}}" defer></script>
 {{template "foot" .}}{{end}}
 
-{{define "aviso-dentro"}}<span class="app-icono" aria-hidden="true"><b>{{.Letra}}</b>{{with .Icono}}<img src="{{.}}" alt="" width="36" height="36" loading="lazy" decoding="async" data-letra="{{$.Letra}}">{{end}}</span>
+{{define "aviso-dentro"}}<span class="app-icono" aria-hidden="true">{{if .Letra}}<b>{{.Letra}}</b>{{else}}<svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>{{end}}{{with .Icono}}<img src="{{.}}" alt="" width="36" height="36" loading="lazy" decoding="async" data-letra="{{$.Letra}}">{{end}}</span>
           <span class="aviso-dentro"><span class="aviso-titulo">{{if not .Leido}}<span class="vh">Sin leer: </span>{{end}}{{.Titulo}}</span>
             {{with .Cuerpo}}<span class="aviso-cuerpo">{{.}}</span>{{end}}
             <span class="row-meta">{{.Hora}}{{with .Vuelve}} · {{.}}{{end}}</span></span>{{end}}

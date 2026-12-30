@@ -73,6 +73,7 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 		for _, x := range list { // la de hoy, si la hay
 			for _, e := range x.Exercises {
 				if e.Key == it.Key {
+					e.nameSets()
 					p.DoneToday = append(p.DoneToday, e.Sets...)
 				}
 			}

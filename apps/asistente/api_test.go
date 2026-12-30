@@ -153,7 +153,10 @@ func TestAPIEnviar(t *testing.T) {
 	x.mal("no es JSON", code, body, 400, codInterno)
 
 	// Lo que ha esperado sin red lleva su hora.
-	x.bien("chat.send", campos{"id": "enviar-tarde", "text": "de antes", "ago": 7200})
+	_, body = x.bien("chat.send", campos{"id": "enviar-tarde", "text": "de antes", "ago": 7200})
+	var tarde recibido
+	json.Unmarshal([]byte(body), &tarde)
+	x.espera(tarde.Turn) // su respuesta también mueve el seq que se mira abajo
 	if n := x.cuenta(`SELECT count(*) FROM turns WHERE via = 'web' AND client_id = 'enviar-tarde' AND said_at BETWEEN now() - interval '121 minutes' AND now() - interval '119 minutes'`); n != 1 {
 		t.Error("no lleva su hora")
 	}

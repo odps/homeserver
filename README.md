@@ -24,7 +24,7 @@ Apps personales pequeñas con tools MCP para un agente de IA, pensadas para corr
 | `cmd/hs` | El binario del móvil: elige qué app o servicio ser por el nombre con el que se le llama (`bin/gastos` es un enlace a `bin/hs`). Las listas, en `apps.go` y `servicios.go` |
 | `apps/<app>` | Cada app es un paquete que exporta `Spec`: `app.go`, `migrations/NNN_*.sql` (ver [docs/CONVENTIONS.md](docs/CONVENTIONS.md)) |
 | `apps/libros` | Biblioteca y lector (EPUB, PDF, MOBI, AZW3, FB2, FBZ, CBZ) con progreso sincronizado entre dispositivos, PWA sin conexión y búsqueda en bibliotecas públicas legales (Project Gutenberg, Wikisource e Internet Archive con licencia libre); lector basado en [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT), incluido en `web/vendor/foliate` |
-| `apps/asistente` | Asistente privado, por Telegram y en su página (la misma conversación): recuerda lo que se le pide, consulta las apps por MCP (libros, cómics), busca en internet (Brave Search), lee páginas y guarda notas. Modelo por API compatible con OpenAI (Groq, Gemini, OpenRouter); las claves se ponen en el panel (sección Asistente) |
+| `apps/asistente` | Asistente privado, por Telegram y en su página (la misma conversación): recuerda lo que se le pide, consulta las apps por MCP (libros, cómics), busca en internet (Brave Search), lee páginas y guarda notas. Modelo por API compatible con OpenAI (Groq, Gemini, OpenRouter); las claves se ponen en el panel (sección Talia) |
 | Las demás de `apps/` | Noticias, agenda y correo, entreno, papeles, compra, cartera, gastos, casa, coche, hábitos, leer después y series |
 | `cmd/release` | Herramienta del PC: comprueba, firma y publica los borradores. En CI hace el paquete y escribe `release.json`. No va al móvil |
 | `platform/firma` | Formato de `release.json`, su firma y las claves públicas que se admiten |
@@ -146,7 +146,8 @@ Tailscale Funnel publica el servidor en una dirección HTTPS propia y envía tod
   - HSTS.
   - Límites de tamaño y de tiempo por petición, y como mucho 64 peticiones simultáneas.
 - **Auditoría** en `~/srv/state/audit.jsonl` (180 días): entradas, tokens, cuentas y acciones de Administración. Lo que puede provocar cualquiera desde fuera va aparte y agrupado, en `audit-fallos.jsonl` (90 días), para que una avalancha no borre lo demás. Lo importante avisa por Telegram, sin decir de quién.
-- **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json`, `llaves.json` (las llaves de acceso, cifradas), `dispositivos.json` (los móviles con la app, cifrado) y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
+- **Uso** en `~/srv/state/aperturas.json` (180 días): cuántas veces se abre cada app al día, sin de quién ni a qué hora. Sale en Administración, Apps, junto a lo que ocupa cada servicio.
+- **Ficheros** de las cuentas, en `~/srv/state`: `gateway-users.json` (nombre, contraseña, apps y rol), `gateway-accounts.json` (su identificador, su código y cuál abre Administración), `gateway-tokens.json`, `gateway-recovery.json`, `llaves.json` (las llaves de acceso, cifradas), `gateway-confirmar.json` (quién pide confirmar Cartera y Papeles), `dispositivos.json` (los móviles con la app, cifrado) y las sesiones. Los códigos de verificación van cifrados con `~/srv/env/clave-cuentas`; el de Administración está en `~/srv/env/gateway.env`. Todo va en la copia de cada noche.
 - Las apps deben usar enlaces relativos o respetar `X-Forwarded-Prefix`. Las redirecciones absolutas se corrigen solas.
 
 ### La API
@@ -170,7 +171,7 @@ Por qué es así, en el [ADR 5](docs/adr/005-una-definicion-por-operacion.md); c
 
 ## Inicio y Administración
 
-`/` es el inicio: las apps de cada cuenta. `/administracion/` es el panel del servidor. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
+`/` es el inicio: lo de hoy, una caja para preguntarle a Talia si el chat es de esa cuenta, y las apps. Lo de hoy son tres líneas como mucho de Agenda, Entreno, Hábitos y Libros (`internal/gateway/hoy.go`): se pregunta a todas a la vez y se espera 300 ms; la que no contesta no sale, y sin ninguna el inicio abre igual. Nunca salen importes, papeles ni nada de Dossier. `/administracion/` es el panel del servidor. Es una PWA instalable, con tema claro u oscuro según el sistema, sin CDN externos ni scripts en línea. Sus secciones, además de un resumen:
 - **Apps:** estado por `/health`, versión, abrir y reiniciar, y los servicios runit.
   - Las que comparten proceso (una unidad, `units` en `deploy/apps.json`) salen en Servicios como uno solo, y reiniciar una las reinicia todas: el botón lo dice. Si se caen a la vez, llega un aviso y no uno por app.
   - Si una unidad va con una app por proceso, sale en ámbar con el motivo, y se avisa por Telegram.
@@ -180,7 +181,7 @@ Por qué es así, en el [ADR 5](docs/adr/005-una-definicion-por-operacion.md); c
 - **Despliegues:** versión activa, historial del updater, versiones descartadas y copias de la base de datos.
 - **Copias:** la copia cifrada de cada noche y las claves públicas que pueden abrirla. Avisa mientras no haya una a salvo en el PC.
 - **Cuentas:** las de cada persona, con sus apps y sus sesiones.
-- **Asistente:** claves, modelo y permisos de Talia, el bot de Telegram.
+- **Talia:** sus claves, su modelo y sus permisos.
 - **Avisos:** qué se avisa, cuándo, y si sale también por Telegram. Se leen en `/avisos/`, aparte del chat: [docs/avisos.md](docs/avisos.md).
 - **Seguridad:** sesiones, tokens y auditoría.
 

@@ -5,7 +5,9 @@
 import { api, me } from './util.js'
 import { fromServer } from './prefs.js'
 
-export const defaults = { theme: 'light', size: 100, spacing: 1.5, margin: 'normal', justify: true, flow: 'paginated', font: 'original' }
+// theme_app: «Como la app» (read-theme.js). Lo guardado sin esa marca es de antes, y
+// se queda con el tema que tenía.
+export const defaults = { theme: 'light', theme_app: true, size: 100, spacing: 1.5, margin: 'normal', justify: true, flow: 'paginated', font: 'original' }
 
 const key = () => `libros.reader.${me.user}`
 
@@ -23,7 +25,8 @@ function keep(v) {
   try { localStorage.setItem(key(), JSON.stringify(v)) } catch {}
 }
 
-export const readerSettings = () => ({ ...defaults, ...(local()?.reader ?? {}) })
+const complete = reader => reader ? { ...defaults, theme_app: false, ...reader } : { ...defaults }
+export const readerSettings = () => complete(local()?.reader)
 
 let timer
 export function saveReaderSettings(s) {
@@ -36,7 +39,7 @@ export function saveReaderSettings(s) {
 async function push(v) {
   try {
     const srv = await api('api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reader: { ...defaults, ...v.reader }, updated_at: v.updated_at }) })
+      body: JSON.stringify({ reader: complete(v.reader), updated_at: v.updated_at }) })
     // Solo si no ha habido otro cambio mientras tanto.
     if (local()?.updated_at === v.updated_at) keep({ reader: srv.reader, updated_at: srv.updated_at, dirty: false })
   } catch {} // sin red: queda pendiente y se envía en la próxima sincronización

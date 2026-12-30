@@ -1,44 +1,36 @@
-{{define "tags"}}{{range .}}<span class="tag">{{.}}</span>{{end}}{{end}}
+{{define "estrella"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.4 5 5.4.7-4 3.8 1 5.5-4.8-2.7L7.2 19l1-5.5-4-3.8 5.4-.7z"/></svg>{{end}}
 
-{{define "rows"}}<ul class="rows">
-  {{- /* recibe la página entera: usa .Rows, .Tab y .Base */ -}}
+{{define "rows"}}<ul class="rows plain lecturas">
+  {{- /* recibe la página entera: usa .Rows, .Tab, .Max y .Base */ -}}
   {{range .Rows}}
-  <li class="row{{if .Read}} read{{end}}">
+  <li class="row{{if .Read}} read{{end}}" id="a{{.ID}}">
     <a class="row-link" href="{{$.Base}}/articulo/{{.ID}}">
-      <span class="row-main">{{if not .Read}}<span class="dot" aria-hidden="true"></span><span class="vh">Sin leer: </span>{{end}}<span class="row-title">{{.Title}}</span>{{if .Favorite}} <span class="star" aria-label="favorito">★</span>{{end}}</span>
-      <span class="row-meta">{{.Site}}{{if .Minutes}} · {{.Minutes}} min{{end}} · {{.Saved}}{{if .Archived}} · archivado{{end}}</span>
-      {{if .Failed}}<span class="row-meta bad">No se ha podido leer la página</span>{{else if .Queued}}<span class="row-meta">Descargando…</span>{{else}}{{with .Excerpt}}<span class="row-excerpt">{{.}}</span>{{end}}{{end}}
-      {{with .Tags}}<span class="row-tags">{{template "tags" .}}</span>{{end}}
+      <span class="mins">{{if .Minutes}}{{.Minutes}}<small>min</small>{{else}}<span aria-hidden="true">–</span>{{end}}</span>
+      <span class="que">
+        <span class="row-title">{{.Title}}</span>
+        <span class="row-meta">{{.Site}} · {{.Saved}}{{if .Read}} · leído{{end}}{{if .Archived}} · archivado{{end}}{{range .Tags}} · #{{.}}{{end}}</span>
+        {{if .Failed}}<span class="row-meta bad">No se ha podido leer la página</span>{{else if .Queued}}<span class="row-meta">Descargando…</span>{{else}}{{with .Excerpt}}<span class="extracto">{{.}}</span>{{end}}{{end}}
+      </span>
     </a>
-    <div class="row-actions">
-      {{if .Archived}}
-      <form method="post" action="{{$.Base}}/articulo/{{.ID}}/marcar">
-        <input type="hidden" name="campo" value="archivado"><input type="hidden" name="valor" value="0"><input type="hidden" name="volver" value="{{$.Tab}}">
-        <button class="btn small" aria-label="Devolver a pendientes: {{.Title}}">Devolver</button>
-      </form>
-      {{else}}
-      <form method="post" action="{{$.Base}}/articulo/{{.ID}}/marcar">
-        <input type="hidden" name="campo" value="archivado"><input type="hidden" name="valor" value="1"><input type="hidden" name="volver" value="{{$.Tab}}">
-        <button class="btn small" aria-label="Archivar: {{.Title}}">Archivar</button>
-      </form>
-      {{end}}
-      <form method="post" action="{{$.Base}}/articulo/{{.ID}}/marcar">
-        <input type="hidden" name="campo" value="favorito"><input type="hidden" name="valor" value="{{if .Favorite}}0{{else}}1{{end}}"><input type="hidden" name="volver" value="{{$.Tab}}">
-        <button class="btn small ghost fav{{if .Favorite}} on{{end}}" aria-label="{{if .Favorite}}Quitar de favoritos{{else}}Poner en favoritos{{end}}: {{.Title}}" aria-pressed="{{if .Favorite}}true{{else}}false{{end}}">★</button>
-      </form>
-    </div>
+    <form class="row-actions" method="post" action="{{$.Base}}/articulo/{{.ID}}/marcar{{if $.Searched}}#a{{.ID}}{{end}}">
+      {{- if $.Searched}}<input type="hidden" name="lista" value="{{$.Tab}}"><input type="hidden" name="q" value="{{$.Query}}"><input type="hidden" name="etiqueta" value="{{$.Tag}}">{{end}}
+      <input type="hidden" name="campo" value="favorito"><input type="hidden" name="valor" value="{{if .Favorite}}0{{else}}1{{end}}"><input type="hidden" name="volver" value="{{$.Tab}}">{{with $.Max}}<input type="hidden" name="hasta" value="{{.}}">{{end}}
+      <button class="fav" aria-label="{{if .Favorite}}Quitar de favoritos{{else}}Poner en favoritos{{end}}: {{.Title}}" aria-pressed="{{.Favorite}}">{{template "estrella"}}</button>
+    </form>
   </li>
   {{end}}
 </ul>{{end}}
 
-{{define "search"}}<form class="search" method="post" action="{{.Base}}/buscar" role="search">
-  <input type="hidden" name="lista" value="{{.Tab}}">
-  <label class="vh" for="q">Buscar en lo guardado</label>
-  <div class="add-row">
-    <input id="q" name="q" type="search" value="{{.Query}}" placeholder="Buscar en todo lo guardado" autocomplete="off" maxlength="200">
+{{define "search"}}<details class="fold buscar"{{if .Searched}} open{{end}}>
+  <summary>Buscar{{if .Tags}} y etiquetas{{end}}</summary>
+  <form class="add-row" method="post" action="{{.Base}}/buscar" role="search">
+    <input type="hidden" name="lista" value="{{.Tab}}">
+    <label class="vh" for="q">Buscar en lo guardado</label>
+    <input id="q" name="q" type="search" value="{{.Query}}" placeholder="En todo lo guardado" autocomplete="off" maxlength="200">
     <button class="btn">Buscar</button>
-  </div>
-</form>
-{{with .Tags}}<div class="chips" aria-label="Etiquetas">
-  {{range .}}<form method="post" action="{{$.Base}}/buscar"><input type="hidden" name="lista" value="{{$.Tab}}"><input type="hidden" name="etiqueta" value="{{.Name}}"><button class="chip{{if .On}} on{{end}}"{{if .On}} aria-pressed="true"{{end}}>{{.Name}} <span class="n">{{.N}}</span></button></form>{{end}}
-</div>{{end}}{{end}}
+  </form>
+  {{with .Tags}}<form class="chips" method="post" action="{{$.Base}}/buscar" aria-label="Etiquetas">
+    <input type="hidden" name="lista" value="{{$.Tab}}">
+    {{range .}}<button class="chip" name="etiqueta" value="{{.Name}}"{{if .On}} aria-pressed="true"{{end}}>{{.Name}}&nbsp;<span class="muted">{{.N}}</span></button>{{end}}
+  </form>{{end}}
+</details>{{end}}

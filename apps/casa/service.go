@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -655,9 +656,12 @@ type readingInput struct {
 	Day   time.Time
 	Value float64
 	Note  string
+	// KeepNote: sin nota nueva, se queda la que tuviera la de ese día (askReading).
+	KeepNote bool
 }
 
-func (s *service) addReading(ctx context.Context, owner string, in readingInput) (reading, bool, error) {
+// buildReading valida una lectura.
+func (s *service) buildReading(in readingInput) (reading, error) {
 	today := fmtes.Day(s.clock())
 	x := reading{Day: in.Day, readingData: readingData{Meter: in.Meter, Value: in.Value, Note: textx.Clip(in.Note, 200)}}
 	if x.Day.IsZero() {
@@ -665,20 +669,109 @@ func (s *service) addReading(ctx context.Context, owner string, in readingInput)
 	}
 	switch {
 	case !validMeter(x.Meter):
-		return x, false, app.Bad("Elige el contador: luz, agua o gas.")
+		return x, app.Bad("Elige el contador: luz, agua o gas.")
 	case x.Day.After(today):
-		return x, false, app.Bad("La fecha no puede ser futura.")
+		return x, app.Bad("La fecha no puede ser futura.")
 	case x.Day.Before(today.AddDate(-keepReadings, 0, 0)):
-		return x, false, app.Bad("Solo se guardan las lecturas de los últimos 5 años.")
+		return x, app.Bad("Solo se guardan las lecturas de los últimos 5 años.")
 	case x.Value < 0 || x.Value > 1e9 || math.IsNaN(x.Value):
-		return x, false, app.Bad("La lectura es lo que marca el contador: un número positivo.")
+		return x, app.Bad("La lectura es lo que marca el contador: un número positivo.")
+	}
+	return x, nil
+}
+
+// addReading la apunta sin preguntar, como la piden Talia y el móvil: si ya había una de ese
+// día, la sustituye.
+func (s *service) addReading(ctx context.Context, owner string, in readingInput) (reading, bool, error) {
+	x, err := s.buildReading(in)
+	if err != nil {
+		return x, false, err
 	}
 	var replaced bool
-	err := s.change(ctx, owner, func(ctx context.Context, s *service) (err error) {
+	err = s.change(ctx, owner, func(ctx context.Context, s *service) (err error) {
 		x.ID, replaced, err = s.store.addReading(ctx, owner, x)
 		return err
 	})
 	return x, replaced, err
+}
+
+// doubt es por qué una lectura no se guarda sin preguntar: pisa la de ese día, o no cuadra
+// con la de antes o la de después.
+type doubt struct {
+	New              reading
+	Same, Prev, Next *reading
+}
+
+// key es lo que se ha enseñado al preguntar. Si al contestar ya no es eso (otro móvil ha
+// apuntado algo entretanto), se vuelve a preguntar.
+func (d *doubt) key() string {
+	var parts []string
+	for _, r := range []*reading{d.Same, d.Prev, d.Next} {
+		if r != nil {
+			parts = append(parts, strconv.FormatInt(r.ID, 10)+"="+strconv.FormatFloat(r.Value, 'f', -1, 64)+"@"+fmtes.ISODay(r.Day))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// doubtOf mira x contra las que hay, de la más antigua a la más nueva.
+func doubtOf(x reading, list []reading) *doubt {
+	d := &doubt{New: x}
+	for i, r := range list {
+		switch {
+		case r.Meter != x.Meter:
+		case r.Day.Before(x.Day):
+			d.Prev = &list[i]
+		case r.Day.Equal(x.Day):
+			d.Same = &list[i]
+		case d.Next == nil:
+			d.Next = &list[i]
+		}
+	}
+	kept := d.Same != nil && d.Same.Value == x.Value // la cifra ya estaba: si cuadra o no, ya se contestó
+	if kept && (d.Same.Note == x.Note || d.Same.Note == "") {
+		return nil // no se pierde nada
+	}
+	if d.Prev != nil && (kept || d.Prev.Value <= x.Value) {
+		d.Prev = nil
+	}
+	if d.Next != nil && (kept || d.Next.Value >= x.Value) {
+		d.Next = nil
+	}
+	if d.Same == nil && d.Prev == nil && d.Next == nil {
+		return nil
+	}
+	return d
+}
+
+// askReading apunta una lectura si no hay dudas o si agreed es la duda que ya se ha
+// contestado. Si no, la devuelve sin tocar nada. Mirar y guardar van en la misma transacción.
+func (s *service) askReading(ctx context.Context, owner string, in readingInput, agreed string) (d *doubt, replaced bool, err error) {
+	x, err := s.buildReading(in)
+	if err != nil {
+		return nil, false, err
+	}
+	err = s.change(ctx, owner, func(ctx context.Context, s *service) error {
+		list, err := s.store.readings(ctx, owner)
+		if err != nil {
+			return err
+		}
+		y := x
+		if in.KeepNote && y.Note == "" {
+			for _, r := range list {
+				if r.Meter == y.Meter && r.Day.Equal(y.Day) {
+					y.Note = r.Note
+				}
+			}
+		}
+		if d = doubtOf(y, list); d != nil && d.key() != agreed {
+			return nil
+		}
+		d = nil
+		_, replaced, err = s.store.addReading(ctx, owner, y)
+		return err
+	})
+	return d, replaced, err
 }
 
 // usage es lo gastado entre dos lecturas seguidas de un contador.

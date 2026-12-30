@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -67,16 +68,25 @@ func samplePages(t *testing.T) (*web, []samplePage) {
 		byID[d.ID] = d
 	}
 	homeData := func(q string) pageData { return w.homeData(docs, q) }
-	if d := homeData(""); len(d.Expired) != 2 || d.Expired[0].ID != 3 || len(d.Soon) != 4 || d.Soon[0].ID != 8 || d.Soon[1].ID != 4 ||
-		d.Groups[0].Label != "DNI" || d.Groups[0].Docs[0].ID != 2 || d.Groups[1].Label != "Pasaporte" || d.Groups[2].Label != "Carné de conducir" ||
-		d.Groups[len(d.Groups)-1].Label != "Factura" {
+	ids := func(rows []docRow) (out []int64) {
+		for _, x := range rows {
+			out = append(out, x.ID)
+		}
+		return out
+	}
+	// Manda lo caducado, de lo reciente a lo viejo, y luego lo que caduca pronto. En la lista no se repite nada de eso.
+	if d := homeData(""); d.Fine || d.First.ID != 3 || !slices.Equal(ids(d.Sheets), []int64{9, 8, 4, 2, 5}) || !slices.Equal(ids(d.Docs), []int64{6, 1, 7}) {
 		t.Fatalf("inicio: %+v", d)
 	}
-	if d := homeData("seguro"); len(d.Groups) != 2 || d.Expired != nil || d.Title != "Buscar" {
+	if d := homeData("seguro"); !slices.Equal(ids(d.Docs), []int64{9, 5}) || d.First != nil || d.Sheets != nil || d.Title != "Buscar" {
 		t.Fatalf("buscar: %+v", d)
 	}
+	fine := w.homeData([]doc{docs[6], docs[0]}, "")
+	if !fine.Fine || fine.First.ID != 1 || len(fine.Docs) != 2 {
+		t.Fatalf("en regla: %+v", fine)
+	}
 	files := []fileView{
-		{ID: 11, Name: "dni-delante.jpg", Kind: "Imagen", Size: "412 KB", Mini: true, W: 1600, H: 1000, Added: "4 nov 2026"},
+		{ID: 11, Name: "dni-delante.jpg", Kind: "Imagen", Size: "412 KB", Mini: true, W: 1600, H: 1000, MiniW: 400, Big: true},
 		{ID: 12, Name: "dni-detras-con-un-nombre-de-archivo-largo-de-verdad.jpg", Kind: "Imagen", Size: "388 KB", Mini: true},
 		{ID: 13, Name: "escritura.pdf", Kind: "PDF", Size: "2,3 MB"},
 	}
@@ -85,39 +95,41 @@ func samplePages(t *testing.T) (*web, []samplePage) {
 		ten[i] = fileView{ID: int64(20 + i), Name: "pagina-" + strconv.Itoa(i+1) + ".pdf", Kind: "PDF", Size: "120 KB"}
 	}
 	full := func(id int64, fs []fileView) pageData {
-		return pageData{Page: ui.Page{Title: byID[id].Title}, Doc: w.view(byID[id]), Files: fs}
+		return pageData{Page: ui.Page{Title: byID[id].Title, Class: "ficha"}, Doc: w.view(byID[id]), Files: fs}
 	}
 	docConfirm := full(1, files)
 	docConfirm.Confirm = true
 	docQuitar := full(1, files)
 	docQuitar.ConfirmFile = &docQuitar.Files[2]
 	docErrPage := full(4, nil)
-	docErrPage.Error = errHEIC
+	docErrPage.Error, docErrPage.Field = errHEIC, "archivo"
 	editForm := formOf(byID[5])
 	badForm := formOf(byID[1])
 	badForm.Expires = "2020-01-01"
 	empty := pageData{}
 
 	return w, []samplePage{
-		{"inicio", "inicio.html", withFlash(homeData(""), "Guardado."), []string{"Caducados", "Caducan pronto", "Pasaporte", "Hace", ">34<", "Hoy",
-			"Falta", ">1<", "DNI de Leo", "Leo Pérez", "Seguro Ejemplo", "Sin caducidad", "Actualizar la Agenda ahora", `action="/papeles/agenda"`,
-			`name="q"`, "2 archivos", "Garantía", "pill vigente", "1 mar 2031"}},
-		{"inicio-busqueda", "inicio.html", homeData("seguro"), []string{"Resultados para «seguro»", "Seguro del coche", "Seguro de la casa", "Ver todo"}},
+		{"inicio", "inicio.html", withFlash(homeData(""), "Guardado."), []string{"Hoy", "Carné de conducir", "Pasaporte", "Hace", ">34<",
+			"Falta<", ">1<", "DNI de Leo", "Leo Pérez", "Tienda Ejemplo", "No caduca", "Poner al día los avisos", `action="/papeles/agenda"`,
+			`name="q"`, "2 archivos", "Garantía", "1 mar 2031", `href="/papeles/doc/nuevo"`}},
+		{"inicio-en-regla", "inicio.html", fine, []string{"Todo en regla", "Lo primero en caducar: DNI, el 1 de marzo de 2031"}},
+		{"inicio-sin-fechas", "inicio.html", w.homeData(docs[6:7], ""), []string{"Ninguno caduca", "Factura de la nevera"}},
+		{"inicio-busqueda", "inicio.html", homeData("seguro"), []string{"«seguro»", "Seguro del coche", "Seguro de la casa", "Caducado", "Ver todos"}},
 		{"inicio-sin-resultados", "inicio.html", homeData("zzz"), []string{"No hay nada con «zzz»"}},
-		{"inicio-vacio", "inicio.html", empty, []string{"Aún no hay documentos", "Añadir el primero"}},
+		{"inicio-vacio", "inicio.html", empty, []string{"antes de que caduquen", `href="/papeles/doc/nuevo"`}},
 		{"doc", "doc.html", withFlash(full(1, files), "Archivo guardado."), []string{"12345678Z", "Policía Nacional", "1 mar 2021", "Vigente", "60, 30 y 7 días antes",
-			"/papeles/archivo/11/mini", "/papeles/archivo/13", ">PDF<", `accept="image/*,application/pdf"`, `enctype="multipart/form-data"`, "Borrar el documento…", "Renovar",
-			`name="archivo" accept="image/*,application/pdf" multiple>`, `name="archivo" accept="image/*" capture="environment">`}},
-		{"doc-renovar-periodo", "doc.html", full(5, nil), []string{"Caduca pronto", "Faltan", ">72<", "cada año", "15 ene 2028", "450,50 €", "Sin archivos"}},
-		{"doc-caducado", "doc.html", full(3, files[2:]), []string{"Caducado", "Hace", "Caducó el 1 de octubre de 2026"}},
-		{"doc-sin-caducidad", "doc.html", full(7, nil), []string{"Sin caducidad", "Sin avisos", "649 €"}},
-		{"doc-borrar", "doc.html", docConfirm, []string{"¿Borrar este documento?", "sus 3 archivos", `action="/papeles/doc/1/borrar"`}},
+			"/papeles/archivo/11/mini", "/papeles/archivo/13", ">PDF<", `accept="image/*,application/pdf"`, `enctype="multipart/form-data"`, "¿Ya no lo necesitas?", "Renovar", `/papeles/archivo/11 1600w`,
+			`name="archivo" accept="image/*,application/pdf" multiple >`, `name="archivo" accept="image/*" capture="environment">`}},
+		{"doc-renovar-periodo", "doc.html", full(5, nil), []string{"Caduca pronto", "Faltan", ">72<", "cada año", "15 ene 2028", "450,50 €", "Ponle una foto"}},
+		{"doc-caducado", "doc.html", full(3, files[2:]), []string{"Caducado", `<span class="ya caducado">Caducó el 1 oct 2026</span>`, "Hace", "Caducó el 1 de octubre de 2026"}},
+		{"doc-sin-caducidad", "doc.html", full(7, nil), []string{"No caduca", "Ponle una foto", "649 €"}},
+		{"doc-borrar", "doc.html", docConfirm, []string{"¿Borrar este papel?", "sus archivos (3)", `action="/papeles/doc/1/borrar"`, `name="confirmar" value="1"`}},
 		{"doc-quitar", "doc.html", docQuitar, []string{"¿Quitar «escritura.pdf»?", `action="/papeles/archivo/13/borrar"`}},
 		{"doc-lleno", "doc.html", full(6, ten), []string{"Ya tiene 10 archivos"}},
-		{"doc-error", "doc.html", docErrPage, []string{"HEIC", "Falta", ">1<", "día<"}},
-		{"nuevo", "form.html", pageData{Page: ui.Page{Title: "Nuevo documento"}, Form: &docForm{Type: "dni"}, Types: typeOpts()}, []string{"Nuevo documento", `action="/papeles/doc/0"`, `value="dni" selected`, "Título o certificado académico", "sin avisos"}},
+		{"doc-error", "doc.html", docErrPage, []string{"HEIC", "Falta", ">1<", "día<", `id="mal-archivo"`}},
+		{"nuevo", "form.html", pageData{Page: ui.Page{Title: "Un papel nuevo"}, Form: &docForm{Type: "dni"}, Types: typeOpts()}, []string{"Un papel nuevo", `action="/papeles/doc/0/archivo"`, "Hacer foto", "Más datos", `value="dni" selected`, "Título o certificado académico", "sin avisos"}},
 		{"editar", "form.html", pageData{Page: ui.Page{Title: "Editar"}, Form: editForm, Types: typeOpts()}, []string{`action="/papeles/doc/5"`, `value="seguro_coche" selected`, `value="POL-998877"`, `value="450,50"`, `value="30, 7"`, `value="12"`}},
-		{"editar-error", "form.html", pageData{Page: ui.Page{Title: "Editar", Error: app.Bad("La caducidad no puede ser anterior a la emisión.")}, Form: badForm, Types: typeOpts()}, []string{"anterior a la emisión", `value="2020-01-01"`}},
+		{"editar-error", "form.html", pageData{Page: ui.Page{Title: "Editar", Error: app.Bad("La caducidad no puede ser anterior a la emisión."), Field: "caducidad"}, Form: badForm, Types: typeOpts()}, []string{"anterior a la emisión", `value="2020-01-01"`}},
 	}
 }
 
@@ -134,7 +146,7 @@ func TestWebRender(t *testing.T) {
 			if regexp.MustCompile(`\son[a-z]+=`).MatchString(out) {
 				t.Error("tiene un manejador de eventos")
 			}
-			for _, want := range append(p.want, `href="/papeles/doc/nuevo"`) {
+			for _, want := range p.want {
 				if !strings.Contains(out, want) {
 					t.Errorf("falta %q", want)
 				}
@@ -233,7 +245,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _, _ := e.post("/doc/0", "", url.Values{"tipo": {"dni"}, "titulo": {"x"}}); code != http.StatusUnauthorized {
 		t.Fatalf("guardar sin identidad: %d", code)
 	}
-	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Aún no hay documentos") {
+	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "antes de que caduquen") {
 		t.Fatalf("inicio vacío: %d", code)
 	}
 	if code, _ := e.get("/static/app.css", "ana"); code != 200 {
@@ -282,7 +294,7 @@ func TestWebFlows(t *testing.T) {
 	// Inicio y buscador.
 	e.post("/doc/0", "ana", url.Values{"tipo": {"seguro_hogar"}, "titulo": {"Póliza de la casa"}, "emisor": {"Seguro Ejemplo"}})
 	_, body = e.get("/", "ana")
-	if !strings.Contains(body, "Caducan pronto") || !strings.Contains(body, "Póliza de la casa") || !strings.Contains(body, "Seguro del hogar") {
+	if !strings.Contains(body, ">27<") || !strings.Contains(body, "Póliza de la casa") || !strings.Contains(body, "Seguro del hogar") {
 		t.Fatalf("inicio:\n%s", body)
 	}
 	if _, body = e.get("/?q=POLIZA", "ana"); !strings.Contains(body, "Póliza de la casa") || strings.Contains(body, "DNI de Ana") {
@@ -368,6 +380,7 @@ func TestWebFlows(t *testing.T) {
 			t.Errorf("luis GET %s: %d", p, code)
 		}
 	}
+	form.Set("confirmar", "1")
 	for _, p := range []string{"/doc/" + id, "/doc/" + id + "/borrar", "/doc/" + id + "/renovar", "/archivo/" + jpgID + "/borrar"} {
 		if code, _, _ := e.post(p, "luis", form); code != http.StatusNotFound {
 			t.Errorf("luis POST %s: %d", p, code)
@@ -393,10 +406,14 @@ func TestWebFlows(t *testing.T) {
 	if _, err := os.Stat(e.svc.files.path(mustID(t, pdfID), false)); !os.IsNotExist(err) {
 		t.Fatal("el pdf sigue en el disco")
 	}
-	if _, body := e.get("/doc/"+id+"?borrar=1", "ana"); !strings.Contains(body, "¿Borrar este documento?") {
+	if _, body := e.get("/doc/"+id+"?borrar=1", "ana"); !strings.Contains(body, "¿Borrar este papel?") {
 		t.Fatal("falta la confirmación")
 	}
-	if code, loc, _ := e.post("/doc/"+id+"/borrar", "ana", nil); code != http.StatusSeeOther || loc != "/?ok=borrado" {
+	if _, loc, _ := e.post("/doc/"+id+"/borrar", "ana", nil); loc != "/doc/"+id+"?borrar=1#borrar" {
+		t.Fatalf("borra sin confirmar: %q", loc)
+	}
+	form.Set("confirmar", "1")
+	if code, loc, _ := e.post("/doc/"+id+"/borrar", "ana", form); code != http.StatusSeeOther || loc != "/?ok=borrado" {
 		t.Fatalf("borrar: %d %q", code, loc)
 	}
 	if code, _ := e.get("/doc/"+id, "ana"); code != http.StatusNotFound {
@@ -469,6 +486,78 @@ func TestUploadSeveral(t *testing.T) {
 		t.Fatalf("más de 10: %d", code)
 	}
 	has(10)
+}
+
+// El alta con sus fotos, en un solo envío.
+func TestNewWithFiles(t *testing.T) {
+	e := newTestApp(t)
+	add := func(form url.Values, files ...upload) (int, string, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for _, f := range files { // como en la página: los archivos van delante
+			fw, _ := mw.CreateFormFile("archivo", f.name)
+			fw.Write(f.raw)
+		}
+		for k, v := range form {
+			mw.WriteField(k, v[0])
+		}
+		mw.Close()
+		return e.do("POST", "/doc/0/archivo", "ana", &buf, mw.FormDataContentType())
+	}
+	docs := func() []doc {
+		list, err := e.svc.store.docs(t.Context(), "ana")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	photo, notes := testJPEG(t, 90, 60), strings.Repeat("nota ", 200)
+
+	// Sin título, el del tipo; con titular, también el suyo. Las notas llegan enteras.
+	code, loc, _ := add(url.Values{"tipo": {"dni"}, "titular": {"Leo Pérez"}, "caducidad": {"2031-03-01"}, "notas": {notes}}, upload{"delante.jpg", photo}, upload{"detras.jpg", photo})
+	if code != http.StatusSeeOther || !reDocLoc.MatchString(loc) {
+		t.Fatalf("alta: %d %q", code, loc)
+	}
+	if d := docs(); len(d) != 1 || d[0].Title != "DNI de Leo Pérez" || d[0].Files != 2 || d[0].Expires != "2031-03-01" || d[0].Notes != strings.TrimSpace(notes) {
+		t.Fatalf("alta: %+v", d)
+	}
+	if code, loc, _ := add(url.Values{"tipo": {"itv"}}, upload{}); code != http.StatusSeeOther || !reDocLoc.MatchString(loc) {
+		t.Fatalf("sin archivos: %d %q", code, loc)
+	}
+
+	// Lo que no vale vuelve con lo escrito y sin guardar nada.
+	for name, c := range map[string]struct {
+		form url.Values
+		file upload
+		want []string
+	}{
+		"otro sin título": {url.Values{"tipo": {"otro"}, "numero": {"N-7"}}, upload{"a.jpg", photo}, []string{"Falta el título.", "elige otra vez los archivos", `id="mal-titulo"`, `value="N-7"`, `mas" open`}},
+		"heic":            {url.Values{"tipo": {"dni"}, "numero": {"N-7"}}, upload{"a.heic", testHEIC}, []string{"HEIC", `id="mal-archivo"`, `value="N-7"`}},
+		"enorme":          {url.Values{"tipo": {"dni"}, "numero": {"N-7"}}, upload{"a.pdf", append([]byte("%PDF-"), make([]byte, maxFile)...)}, []string{"15 MB", `id="mal-archivo"`, `value="N-7"`}},
+		"fechas":          {url.Values{"tipo": {"dni"}, "emision": {"2026-01-01"}, "caducidad": {"2025-01-01"}}, upload{}, []string{"anterior a la emisión", `id="mal-caducidad"`}},
+	} {
+		code, _, body := add(c.form, c.file)
+		for _, want := range c.want {
+			if code != 200 || !strings.Contains(body, want) {
+				t.Errorf("%s: %d sin %q", name, code, want)
+			}
+		}
+	}
+	if _, _, body := add(url.Values{"tipo": {"dni"}}, upload{"a.jpg", photo}, upload{"b.txt", []byte("hola")}); !strings.Contains(body, "«b.txt»: Solo se admiten") || !strings.Contains(body, "elige otra vez los archivos") || !strings.Contains(body, `id="mal-archivo"`) {
+		t.Error("con varios, no dice cuál no vale")
+	}
+	if d := docs(); len(d) != 2 {
+		t.Fatalf("se ha guardado algo: %+v", d)
+	}
+
+	// Una foto que solo se ve rota al abrirla: el papel se guarda, y se dice en su ficha.
+	_, loc, _ = add(url.Values{"tipo": {"carne"}}, upload{"rota.jpg", photo[:40]})
+	if !strings.HasSuffix(loc, "?falta=archivo") || len(docs()) != 3 {
+		t.Fatalf("rota: %q", loc)
+	}
+	if _, body := e.get(loc, "ana"); !strings.Contains(body, "sin alguno de sus archivos") || !strings.Contains(body, `id="mal-archivo"`) {
+		t.Fatal("no dice que falta el archivo")
+	}
 }
 
 func mustID(t *testing.T, s string) int64 {

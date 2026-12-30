@@ -316,6 +316,125 @@ func TestOpsCreateAlert(t *testing.T) {
 	}
 }
 
+func (e *testApp) operations(user string) []operation {
+	e.t.Helper()
+	list, err := e.svc.store.ops(e.t.Context(), user)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return list
+}
+
+func TestOpsCreateOperation(t *testing.T) {
+	e := newTestApp(t)
+	acme := e.buy("ana", "yahoo:ACME", day("2026-10-01"), 10, 100)
+	before := e.calls()
+	in := obj{"asset_id": acme.UID, "kind": "buy", "day": "2026-11-05", "quantity": 2.5, "price": 104, "fee": 1, "platform": "kraken", "note": "  de prueba "}
+
+	// Repetir con la misma clave contesta lo mismo y no apunta otra.
+	var out createOperationOut
+	first := e.op("ana", "operation.create", in, 200, &out, "Idempotency-Key", "prueba-la-misma-clave")
+	if again := e.op("ana", "operation.create", in, 200, nil, "Idempotency-Key", "prueba-la-misma-clave"); again != first || len(e.operations("ana")) != 2 {
+		t.Fatalf("repetida: %s, y hay %d", again, len(e.operations("ana")))
+	}
+	if p := out.Position; p.AssetID != acme.UID || p.Quantity != 12.5 || p.Currency != "USD" || !slices.Equal(p.Platforms, []string{"Kraken"}) || p.ValueCents == nil {
+		t.Errorf("cómo queda: %+v", p)
+	}
+	want := opData{Kind: opBuy, Qty: 2.5, Price: 104, Fee: 1, Currency: "USD", Platform: "Kraken", Note: "de prueba", Origin: "app"}
+	if o := e.operations("ana")[1]; o.opData != want || fmtes.ISODay(o.Day) != "2026-11-05" {
+		t.Errorf("guardada: %+v", o)
+	}
+	if p := e.portfolio("ana"); p.Positions[0].Quantity != 12.5 {
+		t.Errorf("en la pantalla: %+v", p.Positions)
+	}
+
+	// Cada clase con lo suyo: el total vale por el precio, y una recompensa sin él, lo de ese día.
+	for _, x := range []struct {
+		in   obj
+		want opData
+	}{
+		{obj{"kind": "sell", "quantity": 2, "total": 230, "currency": "EUR"}, opData{Kind: opSell, Qty: 2, Price: 115, Currency: "EUR"}},
+		{obj{"kind": "dividend", "total": 12.4, "fee": 2.36}, opData{Kind: opDividend, Amount: 12.4, Fee: 2.36, Currency: "USD"}},
+		{obj{"kind": "reward", "quantity": 0.5}, opData{Kind: opReward, Qty: 0.5, Price: 110, Currency: "USD"}},
+		{obj{"kind": "fee", "total": 3}, opData{Kind: opFee, Amount: 3, Currency: "USD"}},
+		{obj{"kind": "fee", "quantity": 1}, opData{Kind: opFee, Qty: 1, Currency: "USD"}},
+	} {
+		x.in["asset_id"], x.in["day"], x.want.Origin = acme.UID, "2026-11-06", "app"
+		e.op("ana", "operation.create", x.in, 200, &out)
+		list := e.operations("ana")
+		if o := list[len(list)-1]; o.opData != x.want {
+			t.Errorf("%v: %+v", x.in, o.opData)
+		}
+	}
+	if out.Position.Quantity != 10 { // 12,5 − 2 + 0,5 − 1
+		t.Errorf("tras todo: %+v", out.Position)
+	}
+	if n := e.calls(); n != before {
+		t.Errorf("apuntar pide precios por la red: %d veces", n-before)
+	}
+
+	n := len(e.operations("ana"))
+	for field, bad := range map[string][]any{
+		"kind": {"", "compra", "transfer"}, "day": {"", "ayer", "2026-11-07", "1989-12-31", "2026-02-30"}, "quantity": {0, -1, 2e12}, "price": {0, -1},
+		"fee": {-1}, "currency": {"euros"}, "asset_id": {noID, "no es un id", ""},
+	} {
+		for _, v := range bad {
+			in := obj{"asset_id": acme.UID, "kind": "buy", "day": "2026-11-05", "quantity": 1, "price": 100}
+			in[field] = v
+			if body := e.op("ana", "operation.create", in, 400, nil); !strings.Contains(body, `"field":"`+field+`"`) {
+				t.Errorf("%s = %v: %s", field, v, body)
+			}
+		}
+	}
+	e.op("ana", "operation.create", obj{"asset_id": acme.UID, "kind": "dividend", "day": "2026-11-05"}, 400, nil)
+	// Lo de otra persona es como lo que no existe, y no se toca.
+	if body := e.op("luis", "operation.create", obj{"asset_id": acme.UID, "kind": "buy", "day": "2026-11-05", "quantity": 1, "price": 1}, 400, nil); !strings.Contains(body, "ya no está en tu cartera") {
+		t.Errorf("luis en lo de ana: %s", body)
+	}
+	if len(e.operations("ana")) != n || len(e.operations("luis")) != 0 {
+		t.Error("algo que no vale se ha apuntado")
+	}
+}
+
+// No sale más de lo que hay, tampoco con fecha de antes; y lo que ya estaba mal no lo impide todo.
+func TestOpsSellTooMuch(t *testing.T) {
+	e := newTestApp(t)
+	acme := e.buy("ana", "yahoo:ACME", day("2026-10-01"), 10, 100)
+	e.svc.tasks.Pass(t.Context()) // los cambios de divisas
+	sell := func(on string, n float64, want int) string {
+		t.Helper()
+		return e.op("ana", "operation.create", obj{"asset_id": acme.UID, "kind": "sell", "day": on, "quantity": n, "price": 110}, want, nil)
+	}
+	if body := sell("2026-11-06", 10.5, 400); !strings.Contains(body, "En esa fecha te quedaban 10, y has puesto 10,5.") || !strings.Contains(body, `"field":"quantity"`) {
+		t.Error(body)
+	}
+	if body := sell("2026-09-30", 1, 400); !strings.Contains(body, "no te quedaba nada") {
+		t.Error(body)
+	}
+	sell("2026-11-05", 7, 200)
+	// El 20 de octubre había 10, pero 7 salieron después.
+	if body := sell("2026-10-20", 4, 400); !strings.Contains(body, "te quedaban 3,") {
+		t.Error(body)
+	}
+	if body := e.op("ana", "operation.create", obj{"asset_id": acme.UID, "kind": "fee", "day": "2026-11-06", "quantity": 4}, 400, nil); !strings.Contains(body, "te quedaban 3,") {
+		t.Error(body)
+	}
+	// Comprado y vendido el mismo día, y vendido todo con lo que se ve redondeado.
+	e.op("ana", "operation.create", obj{"asset_id": acme.UID, "kind": "buy", "day": "2026-11-06", "quantity": 0.123456786, "price": 100}, 200, nil)
+	sell("2026-11-06", 3.12345679, 200)
+	p := e.portfolio("ana")
+	if len(p.Positions) != 0 || len(p.Warnings) != 0 {
+		t.Errorf("vendido todo: %+v %v", p.Positions, p.Warnings)
+	}
+	// En la web se puede dejar algo sin su compra: lo demás se sigue pudiendo apuntar.
+	if _, err := e.svc.addOp(t.Context(), "ana", opInput{AssetID: acme.ID, Kind: opSell, Day: day("2026-08-01"), Qty: 5, Price: 90}); err != nil {
+		t.Fatal(err)
+	}
+	e.op("ana", "operation.create", obj{"asset_id": acme.UID, "kind": "buy", "day": "2026-11-06", "quantity": 2, "price": 100}, 200, nil)
+	sell("2026-11-06", 2, 200)
+	sell("2026-11-06", 1, 400)
+}
+
 func TestOpsDeleteAlert(t *testing.T) {
 	e := newTestApp(t)
 	btc := e.buy("ana", "kraken:XBTEUR", time.Time{}, 0, 0)
@@ -411,9 +530,11 @@ func TestOpsPrivacy(t *testing.T) {
 	e.op("ana", "alert.delete", obj{"id": out.Alert.ID}, 200, nil)
 	e.op("ana", "alert.create", obj{"asset_id": btc.UID, "kind": "above", "price": 71234}, 200, nil)
 	e.op("ana", "alert.create", obj{"asset_id": noID, "kind": "above", "price": 71234}, 404, nil)
+	e.op("ana", "operation.create", obj{"asset_id": btc.UID, "kind": "sell", "day": "2026-11-05", "quantity": 0.1234, "price": 51234, "platform": "MiBroker", "note": "secreta"}, 200, nil)
+	e.op("ana", "operation.create", obj{"asset_id": btc.UID, "kind": "sell", "day": "2026-11-05", "quantity": 81234, "price": 1}, 400, nil)
 	e.portfolio("ana")
-	words := []string{"BTC", "XBT", "61234", "61.234", "71234", "71.234", "60.000", "below", "above", "debajo", "encima"}
-	for _, table := range []string{"assets", "alerts", "changes", "idempotency"} {
+	words := []string{"BTC", "XBT", "61234", "61.234", "71234", "71.234", "60.000", "below", "above", "debajo", "encima", "0.1234", "0,1234", "51234", "81234", "81.234", "MiBroker", "secreta", "venta", "sell"}
+	for _, table := range []string{"assets", "alerts", "operations", "changes", "idempotency"} {
 		apptest.NoPlain(t, e.env.DB, table, words...)
 	}
 	for _, w := range words {
@@ -617,5 +738,8 @@ func TestFixtures(t *testing.T) {
 	save("alert.create-ya-se-cumple", "alert.create", obj{"asset_id": eth.UID, "kind": "below", "price": 2050}, 200)
 	save("alert.create-rechazo", "alert.create", obj{"asset_id": btc.UID, "kind": "above", "price": 0}, 400)
 	save("portfolio.get", "portfolio.get", obj{}, 200)
+	save("operation.create", "operation.create", obj{"asset_id": btc.UID, "kind": "buy", "day": "2026-11-05", "quantity": 0.0025, "price": 50000, "fee": 0.5, "platform": "Kraken"}, 200)
+	save("operation.create-de-mas", "operation.create", obj{"asset_id": btc.UID, "kind": "sell", "day": "2026-11-06", "quantity": 1.5, "price": 50000}, 400)
+	save("operation.create-sin-activo", "operation.create", obj{"asset_id": noID, "kind": "sell", "day": "2026-11-06", "quantity": 1, "price": 5}, 400)
 	save("alert.delete", "alert.delete", obj{"id": e.alerts("ana")[0].UID}, 200)
 }

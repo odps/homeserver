@@ -160,6 +160,7 @@ func monta(srv, hash, secreto string, cat catalogo, tokens *tokenStore, recovery
 		log:          log,
 		srvDir:       srv,
 		alerts:       newAlerter(srv),
+		aperturas:    newAperturas(filepath.Join(state, "aperturas.json")),
 		appKey:       newAppKey(filepath.Join(srv, "env", proxykey.File), log),
 	}
 	g.appSessions.alCerrar = g.alCerrarSesion

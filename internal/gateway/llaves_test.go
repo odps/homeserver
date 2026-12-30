@@ -190,12 +190,14 @@ func TestContadorDeLaLlave(t *testing.T) {
 	c.arranca()
 	c.noEntra(&copia)
 	c.siEntra(k)
-	// Dos firmas a la vez con el mismo contador: una.
+	// Dos firmas a la vez con el mismo contador: una. Con la llave de verdad: el uso de una
+	// que no está en el fichero se olvida al guardar.
+	corto := c.llavero("luis")[0].Corto
 	var bien atomic.Int32
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			if ok, _ := c.g.cuentas.llaves.usa("x", 9, c.reloj.now()); ok {
+			if ok, _ := c.g.cuentas.llaves.usa(corto, k.Cuenta+1, c.reloj.now()); ok {
 				bien.Add(1)
 			}
 		})

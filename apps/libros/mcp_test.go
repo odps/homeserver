@@ -71,6 +71,19 @@ func TestMCPSettingsTools(t *testing.T) {
 	if v.TemaLector != "sepia" || v.TamanoLetra != 120 || v.Interlineado != 1.5 || !v.Justificar || v.IdiomaBusqueda != "es" {
 		t.Fatalf("lector: %+v", v)
 	}
+	// Pedir un tema apaga «como la app».
+	if d, err := st.settings(ctx, app.Identity{User: "ana"}); err != nil || d.Reader.ThemeApp {
+		t.Fatalf("eligió sepia y sigue el tema de la app: %+v %v", d.Reader, err)
+	}
+	if _, err := pool.Exec(ctx, `delete from settings`); err != nil {
+		t.Fatal(err)
+	}
+	// Cambiar otra cosa, sin haber elegido nunca un tema, lo deja como la app.
+	call("libros_ajustes_cambiar", map[string]any{"tamano_letra": 120}, &v)
+	if d, err := st.settings(ctx, app.Identity{User: "ana"}); err != nil || !d.Reader.ThemeApp {
+		t.Fatalf("cambió la letra y perdió el tema de la app: %+v %v", d.Reader, err)
+	}
+	call("libros_ajustes_cambiar", map[string]any{"tema_lector": "sepia"}, &v)
 	call("libros_ajustes_cambiar", map[string]any{"idioma_busqueda": "", "visibilidad": "compartido", "justificar": false}, &v)
 	if v.IdiomaBusqueda != "" || v.Visibilidad != "compartido" || v.FuenteComics != "todas" || v.Justificar || v.TemaLector != "sepia" {
 		t.Fatalf("preferencias: %+v", v)

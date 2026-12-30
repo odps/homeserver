@@ -276,16 +276,21 @@ type vueltas struct {
 	cond    condiciones
 	g       gasto
 	r       *reserva
+
+	vuelta    int            // para juntar en un botón las llamadas iguales de una (freno.go)
+	leidos    []leido        // lo que han dado las consultas de este mensaje
+	guardados []resultado    // y las de antes, si ha hecho falta mirarlo
+	sinNombre map[string]int // en qué vuelta se paró cada una por no saber cómo se llama algo
 }
 
 // contesta da la respuesta, con etiquetas.
 func (v *vueltas) contesta(ctx context.Context) (string, error) {
 	a, c, t := v.a, v.c, v.t
 	if c.BaseURL == "" || c.APIKey == "" {
-		return "", said("falta configurar el modelo en Administración, Asistente")
+		return "", said("falta configurar el modelo en Administración, Talia")
 	}
 	if v.l = a.llm(c); v.l.model == "" {
-		return "", said("falta elegir el modelo en Administración, Asistente")
+		return "", said("falta elegir el modelo en Administración, Talia")
 	}
 	var err error
 	if v.r, err = a.aparta(ctx, c, topeDe(v.l.model)); err != nil {
@@ -613,6 +618,7 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 	}
 	fail := func(call toolCall, why string) { answer(call, toJSON(map[string]string{"error": why})) }
 	v.e.Fuera, v.e.Leido = v.st.tainted, v.leido
+	v.vuelta++
 
 	var names []string
 	reading := len(calls) > 1
@@ -682,6 +688,13 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 				answer(call, v.propia(ctx, name, args))
 				continue
 			}
+			if t := v.byName[name]; v.frenada(t, name, args) {
+				if !slices.Contains(v.usadas, name) {
+					v.usadas = append(v.usadas, name)
+				}
+				answer(call, v.pideBoton(ctx, t, call))
+				continue
+			}
 		}
 		v.a.log.Info("herramienta", "nombre", name)
 		t, exists := v.byName[name]
@@ -701,7 +714,11 @@ func (v *vueltas) herramientas(ctx context.Context, reply chatMessage) error {
 			v.guarda(ctx, call, h.out)
 		}
 		if h.got != nil {
-			v.st.asked = append(v.st.asked, ask{cmp.Or(t.app, appPropia), name + args, v.st.byButton, t.app == "" && !v.st.tainted && !v.leido, *h.got})
+			v.st.asked = append(v.st.asked, ask{app: cmp.Or(t.app, appPropia), call: name + args, byButton: v.st.byButton,
+				deSuyo: t.app == "" && !v.st.tainted && !v.leido, ConfirmMeta: *h.got})
+		}
+		if exists && h.err == nil && h.got == nil {
+			v.leidos = append(v.leidos, leido{name, args, h.out})
 		}
 		out := cutMarked(h.out, maxToolResult)
 		v.st.done(t, name, out)

@@ -285,12 +285,12 @@ func (p *pushStore) confirma(movil string, now time.Time) (tardanza time.Duratio
 }
 
 // reencola deja otra vez en la cola avisos que ya pasaron por ella: vuelven de estar
-// pospuestos. El plazo para mandarlos empieza ahora.
-func (p *pushStore) reencola(list []porGuardar, now time.Time) error {
+// pospuestos. El plazo para mandarlos empieza ahora. dentro, como en encola.
+func (p *pushStore) reencola(list []porGuardar, now time.Time) (dentro bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.abre(); err != nil {
-		return err
+		return false, err
 	}
 	cambiado := false
 	for _, a := range list {
@@ -302,15 +302,16 @@ func (p *pushStore) reencola(list []porGuardar, now time.Time) error {
 			}
 		}
 	}
-	return p.guarda(cambiado)
+	return true, p.guarda(cambiado)
 }
 
 // encola deja avisos para los dispositivos de sus cuentas. Uno que ya ha pasado no vuelve.
-func (p *pushStore) encola(list []porGuardar, now time.Time) error {
+// dentro dice si están en la cola, aunque el disco no haya podido (err).
+func (p *pushStore) encola(list []porGuardar, now time.Time) (dentro bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.abre(); err != nil {
-		return err
+		return false, err
 	}
 	cambiado := false
 	for _, a := range list {
@@ -330,7 +331,7 @@ func (p *pushStore) encola(list []porGuardar, now time.Time) error {
 			s.Cola, cambiado = cola[max(0, len(cola)-maxCola):], true
 		}
 	}
-	return p.guarda(cambiado)
+	return true, p.guarda(cambiado)
 }
 
 // enMovil son los avisos mandados a un móvil hace poco: su notificación puede seguir puesta.

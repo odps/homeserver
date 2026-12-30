@@ -167,10 +167,12 @@
     acaba(e.turno);
     var n = nodo('section', 'fallido');
     n.dataset.turno = e.turno;
-    n.appendChild(nodo('p', '', e.mensaje + (e.hecho && e.hecho.length ? ' Antes ya había hecho esto: ' + e.hecho.join(', ') + '.' : '')));
+    n.appendChild(nodo('p', '', (e.codigo === 'cancelado' || /no he podido/i.test(e.mensaje) ? '' : 'No he podido terminar. ') + e.mensaje));
+    var hecho = e.hecho && e.hecho.length;
+    if (hecho) n.appendChild(nodo('p', '', 'Esto sí quedó hecho: ' + e.hecho.join('; ') + '.'));
     if (e.reintentable) {
       var bs = nodo('div', 'botones');
-      bs.appendChild(boton('Reintentar', function (b) { reintenta(b, e.turno); }));
+      bs.appendChild(boton(hecho ? 'Seguir desde ahí' : 'Repetir todo', function (b) { reintenta(b, e.turno); }));
       n.appendChild(bs);
     }
     pon(n);
@@ -192,8 +194,8 @@
       n.appendChild(nodo('p', 'texto', q.texto));
       if (q.porque) n.appendChild(nodo('p', 'porque', q.porque));
       var bs = nodo('div', 'botones');
-      bs.appendChild(boton(q.borra ? 'Borrar' : 'Confirmar', function (b) { contesta(b, q, true); }, q.borra ? 'danger' : 'primary'));
       bs.appendChild(boton('No', function (b) { contesta(b, q, false); }));
+      bs.appendChild(boton(q.borra ? 'Borrar' : 'Confirmar', function (b) { contesta(b, q, true); }, q.borra ? 'danger' : 'primary'));
       n.appendChild(bs);
       vence(q);
     } else {
@@ -226,6 +228,7 @@
 
   // olvida quita de la vista lo que se ha olvidado en otra ventana, o por Telegram.
   function olvida(d) {
+    document.querySelectorAll('[data-recuerdo]').forEach(function (n) { if (d.ids.indexOf(n.dataset.recuerdo) >= 0) n.remove(); });
     hilo.querySelectorAll('button[value^="m:o:"]').forEach(function (b) {
       if (d.ids.indexOf(b.value.slice(4)) >= 0) b.closest('.aviso').replaceWith(cajaAviso(enBloque('Lo que recordé ya está olvidado.')));
     });
@@ -457,10 +460,16 @@
   }
   form.addEventListener('submit', function (e) {
     e.preventDefault();
+    var b = e.submitter;
+    if (b && b.name === 'texto') { // un ejemplo, o la ayuda del menú: lo escrito en la caja se queda
+      ponMenu(false);
+      manda({ texto: b.value }, b.value);
+      return campo.focus();
+    }
     var texto = campo.value.trim();
     if (fich && !fich.pide) return subeFichero(texto);
     if (!texto) {
-      if (e.submitter && enviar.classList.contains('voz')) graba();
+      if (b && enviar.classList.contains('voz')) graba();
       return;
     }
     if (manda({ texto: texto }, texto)) {
@@ -880,8 +889,9 @@
     else if (m.ve.charAt(0) !== '/') { provisional(m); pie(m.cuerpo.id_cliente, 'Se enviará al volver la red'); }
   });
   ponCola(cola());
-  alFinal();
-  window.addEventListener('load', alFinal); // con las letras ya puestas, mide otra cosa
+  // Vacía se lee desde arriba: con la letra grande no cabe entera.
+  if (!document.getElementById('vacia')) alFinal();
+  window.addEventListener('load', function () { if (!document.getElementById('vacia')) alFinal(); }); // con las letras ya puestas, mide otra cosa
   // Viva a partir de ahora: el historial no se lee entero al entrar.
   setTimeout(function () { hilo.setAttribute('aria-live', 'polite'); }, 500);
   abre();

@@ -24,7 +24,7 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, API: describe}
+	return app.App{Name: "papeles", Title: "Papeles", Migrations: migrations, Keys: &app.Keys{}, Setup: setup, Exports: exports, API: describe}
 }
 
 func setup(env *app.Env) error {
@@ -32,7 +32,7 @@ func setup(env *app.Env) error {
 		agenda: newAgenda(env.Config("AGENDA_URL", "http://127.0.0.1:8105"), env.SignTo("agenda"))}
 	statefile.Clean(time.Now(), svc.files.dir)
 	mountAPI(env, svc)
-	env.Go("lo caducado", jobs.New(env.Log, time.Now, &jobs.Job{Name: "lo caducado", Do: svc.reg.Purge}).Run)
+	env.Go("tareas", svc.newTasks().Run)
 	addTools(env, svc)
 	_, err := newWeb(env, svc)
 	return err
@@ -45,6 +45,13 @@ type service struct {
 	reg    *ops.Registry // lo pone newOps
 	agenda *agendaClient // nil: sin agenda (tests)
 	now    func() time.Time
+
+	agendaJob *jobs.Job // syncAll, una vez al día
+}
+
+func (s *service) newTasks() *jobs.Loop {
+	s.agendaJob = &jobs.Job{Name: "vencimientos a la agenda", Do: s.syncAll, Retry: agendaRetry}
+	return jobs.New(s.log, s.now, &jobs.Job{Name: "lo caducado", Do: s.reg.Purge}, s.agendaJob)
 }
 
 func (s *service) today() time.Time { return s.now().In(madrid) }

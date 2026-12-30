@@ -61,18 +61,7 @@ const refusedLabel = "No se ha llamado: esta herramienta manda lo que le pasas f
 // la herramienta corre fuera del cerrojo.
 func (a *agent) llama(ctx context.Context, tools map[string]tool, call toolCall, p *pseudonyms) (string, error) {
 	t := tools[call.Function.Name]
-	reveal := func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.leaks(ctx, call.Function.Name, call.Function.Arguments, t.reveal) {
-			return false
-		}
-		if t.reveal {
-			call.Function.Arguments = p.revealJSON(ctx, call.Function.Arguments)
-		}
-		return true
-	}
-	if !reveal() {
+	if !p.revela(ctx, t, &call) {
 		a.log.Warn("herramienta rechazada: llevaba datos personales fuera", "nombre", call.Function.Name)
 		return toJSON(map[string]string{"error": refusedLabel}), errors.New("llevaba datos personales fuera")
 	}
@@ -85,6 +74,20 @@ func (a *agent) llama(ctx context.Context, tools map[string]tool, call toolCall,
 	p.uuids = t.op.ID != ""
 	defer func() { p.uuids = false }()
 	return p.hideJSON(ctx, out), err
+}
+
+// revela pone los datos reales en una llamada, si su herramienta los recibe. false: sacaría
+// alguno del servidor.
+func (p *pseudonyms) revela(ctx context.Context, t tool, call *toolCall) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.leaks(ctx, call.Function.Name, call.Function.Arguments, t.reveal) {
+		return false
+	}
+	if t.reveal {
+		call.Function.Arguments = p.revealJSON(ctx, call.Function.Arguments)
+	}
+	return true
 }
 
 var (

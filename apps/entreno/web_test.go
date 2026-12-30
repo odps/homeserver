@@ -50,6 +50,7 @@ func TestWebRender(t *testing.T) {
 	} {
 		c := sessionCard{ID: x.ID, Date: w.shortDate(x.Day), Source: x.Source, Notes: x.Notes}
 		for _, e := range x.Exercises {
+			c.Sets += len(e.Sets)
 			c.Lines = append(c.Lines, exLine{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e)})
 		}
 		cards = append(cards, c)
@@ -64,6 +65,7 @@ func TestWebRender(t *testing.T) {
 	sess := sessionDetail{ID: 41, Date: w.longDate(day(0)), Time: "19:30", Source: sources["web"], Notes: []string{"partido"}}
 	for _, e := range []exerciseLog{lat, farmer, hollow, own} {
 		sess.Exercises = append(sess.Exercises, detail(e, custom))
+		sess.Sets += len(e.Sets)
 	}
 
 	hist := historyView{Key: "lat_pulldown", Name: "Jalón al pecho", Muscles: "espalda, bíceps"}
@@ -111,7 +113,6 @@ func TestWebRender(t *testing.T) {
 	suggest[1].Index = 1
 	newForm := formOf(routine{})
 	editForm := formOf(push)
-	editForm.Confirm = true
 
 	bench := done{SessionID: 40, Day: day(-7), Entry: exerciseLog{Key: "bench_press", Sets: []setLog{{Reps: 8, Kg: 60, RIR: rirP(2)}, {Reps: 8, Kg: 60, RIR: rirP(2)}}}}
 	plan := []planItem{
@@ -127,15 +128,17 @@ func TestWebRender(t *testing.T) {
 	gym := &gymView{RoutineID: 5, Name: "Empuje", Days: "lunes y jueves", Others: []routineLink{{ID: 5, Name: "Empuje", Current: true}, {ID: 6, Name: "Pierna"}}}
 	for _, p := range plan {
 		gym.Items = append(gym.Items, w.gymItemOf(p))
+		gym.Done, gym.Total = gym.Done+len(p.DoneToday), gym.Total+p.Sets
 	}
-	if b := gym.Items[0]; b.Last != "mar 27 oct: 2×8 · 60 kg · RIR 2" || len(b.Sets) != 3 || !b.Sets[0].Done || b.Sets[0].Text != "6 reps · 55 kg · RIR 2" ||
+	gym.open("", false)
+	if b := gym.Items[0]; b.Last != "mar 27 oct: 2×8 · 60 kg · RIR 2" || len(b.Sets) != 3 || !b.Sets[0].Done || b.Sets[0].Text != "6 × 55 kg · RIR 2" ||
 		b.Sets[1].Done || b.Sets[1].Amount != "6" || b.Sets[1].Kg != "55" || b.Sets[1].RIR != "2" || !reSetID().MatchString(b.Sets[1].ID) || b.Sets[1].ID == b.Sets[2].ID {
 		t.Errorf("gimnasio, press: %+v", b)
 	}
-	if h := gym.Items[1]; h.Field != "seg" || h.Sets[0].Amount != "30" || h.Sets[0].Kg != "" {
+	if h := gym.Items[1]; h.Sets[0].Field != "seg" || h.Sets[0].Amount != "30" || h.Sets[0].Kg != "" {
 		t.Errorf("gimnasio, por tiempo: %+v", h)
 	}
-	if f := gym.Items[2]; f.Field != "m" || f.Done != 2 || f.Sets[1].Text != "25 m · 22 kg" {
+	if f := gym.Items[2]; f.Sets[0].Field != "m" || f.Done != 2 || f.Sets[1].Text != "25 m · 22 kg" {
 		t.Errorf("gimnasio, por distancia: %+v", f)
 	}
 
@@ -145,7 +148,8 @@ func TestWebRender(t *testing.T) {
 	}
 	cases := []page{
 		{"inicio", "inicio.html", pageData{Page: ui.Page{Tab: "inicio", Flash: "Sesión borrada."}, Sessions: cards,
-			Hoy: &todayCard{ID: 5, Name: "Empuje", Count: 3, Stalled: []string{"Press de banca con barra", custom["u7"]}}}},
+			BodyCard: &bodyCard{Last: "78,4 kg", LastDate: "mar 3 nov"}, FoodCard: &foodCard{Kcal: "1.450", KcalGoal: "2.400", Prot: "96", ProtGoal: "150"},
+			Hoy: &todayCard{ID: 5, Name: "Empuje", Count: 3, Total: 10, Minutes: 30, Stalled: []string{"Press de banca con barra", custom["u7"]}}}},
 		{"inicio-sin-rutinas", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Sessions: cards[:1], Hoy: &todayCard{None: true}}},
 		{"inicio-vacio", "inicio.html", pageData{Page: ui.Page{Tab: "inicio"}, Hoy: &todayCard{None: true}}},
 		{"rutinas", "rutinas.html", pageData{Page: ui.Page{Tab: "rutinas", Flash: "Rutina guardada."}, Routines: routines}},
@@ -154,7 +158,7 @@ func TestWebRender(t *testing.T) {
 		{"detectar-una", "detectar.html", pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("Esa sugerencia ya no está: mira las de ahora.")}, Suggest: suggest[:1]}},
 		{"detectar-vacio", "detectar.html", pageData{Page: ui.Page{Tab: "rutinas"}}},
 		{"rutina-nueva", "rutina.html", pageData{Page: ui.Page{Tab: "rutinas"}, Form: &newForm, Groups: groups}},
-		{"rutina-editar", "rutina.html", pageData{Page: ui.Page{Tab: "rutinas", Error: app.Bad("Ponle un nombre a la rutina.")}, Form: &editForm, Groups: groups}},
+		{"rutina-editar", "rutina.html", pageData{Page: ui.Page{Tab: "rutinas", Confirm: true, Error: app.Bad("Ponle un nombre a la rutina."), Field: "nombre"}, Form: &editForm, Groups: groups}},
 		{"gimnasio", "gimnasio.html", pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, User: "olga", Gym: gym}},
 		{"gimnasio-elegida", "gimnasio.html", pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js", Error: app.Bad("Revisa la serie: los números no son válidos.")},
 			Gym: &gymView{RoutineID: 6, Name: "Pierna", Chosen: true, Others: gym.Others[:1], Items: gym.Items[2:]}}},
@@ -187,16 +191,17 @@ func TestWebRender(t *testing.T) {
 
 	// Lo que tiene que salir en cada página nueva.
 	wants := map[string][]string{
-		"inicio":             {"Hoy toca", "Empuje", "2 estancados", "Press de banca con barra", "Ir al gimnasio", "Importar de WhatsApp"},
+		"inicio":             {"Hoy toca", "Empuje", "2 estancados", "Press de banca con barra", "Empezar", "3 ejercicios · 10 series · unos 30 min"},
+		"apuntar":            {"Importar de WhatsApp"},
 		"inicio-sin-rutinas": {"Aún no tienes rutinas", "/rutinas/detectar"},
-		"rutinas":            {"Empuje", "lunes y jueves", "Sin día fijo", "4 × 6–8 · RIR 2 · descanso 2 min 30 s", "lumbar pegada al suelo", "/gimnasio?rutina=5", "Nueva rutina", "Detectar desde tu historial"},
+		"rutinas":            {"Empuje", "lunes y jueves", "Sin día fijo", "/ejercicios", "4 × 6–8 · RIR 2 · descanso 2 min 30 s", "lumbar pegada al suelo", "/gimnasio?rutina=5", "Nueva rutina", "Sacar del historial"},
 		"rutinas-vacio":      {"Aún no tienes rutinas"},
 		"detectar":           {"2 rutinas en tu historial", `name="n" value="1"`, `name="todas" value="1"`, "Guardar las 2"},
 		"detectar-vacio":     {"No encuentro rutinas"},
 		"rutina-nueva":       {"Nueva rutina", `action="/entreno/rutina/0"`, `name="filas" value="3"`, `value="1"`, "domingo", "Guardar y añadir filas"},
-		"rutina-editar":      {`name="filas" value="6"`, `value="bench_press" selected`, `value="u7" selected`, `name="quitar_2"`, "Sí, borrar la rutina", `name="dia" value="1" checked`, `name="dia" value="4" checked`, "Ponle un nombre"},
-		"gimnasio":           {"Hoy toca", "La última vez", "mar 27 oct: 2×8 · 60 kg · RIR 2", "<strong>3×6 · 55 kg · RIR 2</strong>", `advice stalled`, "Estancado.", "2 min 30 s", "6 reps · 55 kg · RIR 2", `name="reps" value="6"`, `name="seg" value="30"`, `data-api="/entreno/api/serie" data-user="olga"`, `id="ex-bench_press"`, `data-rest="150"`, "+15 s", "Saltar", "Sesión libre", `aria-current="true"`},
-		"gimnasio-elegida":   {"Rutina", "2026-10-27: 2×20 m · 22 kg", "25 m · 22 kg", "Revisa la serie"},
+		"rutina-editar":      {`name="filas" value="6"`, `name="k_0" value="bench_press"`, `name="k_2" value="u7"`, `aria-describedby="mal-nombre"`, `name="quitar_2"`, "Sí, borrar la rutina", `name="dia" value="1" checked`, `name="dia" value="4" checked`, "Ponle un nombre"},
+		"gimnasio":           {"Hoy toca", "La última vez", "mar 27 oct: 2×8 · 60 kg · RIR 2", "<strong>3×6 · 55 kg · RIR 2</strong>", `class="serie-form"`, "Corregir", "Quitar la serie", `advice stalled`, "Estancado.", "2 min 30 s", "6 × 55 kg · RIR 2", `name="reps" value="6"`, `name="seg" value="30"`, `data-api="/entreno/api/serie" data-user="olga"`, `id="ex-bench_press"`, `data-rest="150"`, "+15 s", "Saltar", "Sesión libre", `aria-current="true"`},
+		"gimnasio-elegida":   {"Rutina elegida", "2026-10-27: 2×20 m · 22 kg", "25 m · 22 kg", "Revisa la serie"},
 		"gimnasio-vacio":     {"Aún no tienes rutinas", "/rutinas/detectar", "/apuntar"},
 	}
 	// Cuerpo, fotos y cardio (web_cuerpo_test.go).
@@ -240,10 +245,7 @@ func TestWebRender(t *testing.T) {
 			d := p.data
 			if d.Form != nil { // renderRoutineForm añade las filas vacías
 				f := *d.Form
-				f.Rows = append(append([]itemRow{}, f.Rows...), make([]itemRow, emptyRows)...)
-				for i := range f.Rows {
-					f.Rows[i].I = i
-				}
+				f.fill(custom)
 				d.Form = &f
 			}
 			w.render(rw, r, p.tmpl, d)
@@ -430,7 +432,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Inicio, ejercicios, historial.
-	if _, body = e.get("/", "ana"); !strings.Contains(body, latName+"</span> <span class=\"ex-sum\">— 3×10 · 50 kg · RIR 2") || !strings.Contains(body, "mar 3 nov") {
+	if _, body = e.get("/", "ana"); !strings.Contains(body, latName+" · ") || !strings.Contains(body, "mar 3 nov") {
 		t.Fatalf("inicio:\n%s", body)
 	}
 	if _, body = e.get("/ejercicios", "ana"); !strings.Contains(body, latName) || !strings.Contains(body, "/ejercicio/lat_pulldown") {
@@ -559,7 +561,7 @@ func TestWebRoutines(t *testing.T) {
 
 	// Errores: se vuelve a enseñar lo escrito.
 	bad := url.Values{"nombre": {""}, "filas": {"1"}, "k_0": {"bench_press"}, "s_0": {"4"}}
-	if code, _, body = e.post("/rutina/"+id, "ana", bad); code != 200 || !strings.Contains(body, "Ponle un nombre") || !strings.Contains(body, `value="bench_press" selected`) {
+	if code, _, body = e.post("/rutina/"+id, "ana", bad); code != 200 || !strings.Contains(body, "Ponle un nombre") || !strings.Contains(body, `name="k_0" value="bench_press"`) || !strings.Contains(body, `id="mal-nombre"`) {
 		t.Fatalf("sin nombre: %d", code)
 	}
 	bad = url.Values{"nombre": {"X"}, "filas": {"1"}, "k_0": {"no_existe"}}
@@ -722,7 +724,7 @@ func TestWebGym(t *testing.T) {
 
 	// Sin JavaScript: el formulario de la serie.
 	serie := url.Values{"key": {"bench_press"}, "reps": {"8"}, "kg": {"52,5"}, "rir": {"2"}, "rutina": {rid}, "id": {"abcdef0123456789"}}
-	if code, loc, _ = e.post("/gimnasio/serie", "ana", serie); code != http.StatusSeeOther || loc != "/gimnasio?rutina="+rid+"#ex-bench_press" {
+	if code, loc, _ = e.post("/gimnasio/serie", "ana", serie); code != http.StatusSeeOther || loc != "/gimnasio?rutina="+rid+"&en=bench_press#toca" {
 		t.Fatalf("serie: %d %q", code, loc)
 	}
 	if code, loc, _ = e.post("/gimnasio/serie", "ana", serie); code != http.StatusSeeOther {
@@ -731,12 +733,13 @@ func TestWebGym(t *testing.T) {
 	if sets := todaySets("bench_press"); len(sets) != 1 || sets[0].Reps != 8 || sets[0].Kg != 52.5 || sets[0].RIR == nil || *sets[0].RIR != 2 {
 		t.Fatalf("serie apuntada: %+v", sets)
 	}
-	if _, body = e.get("/gimnasio", "ana"); !strings.Contains(body, "8 reps · 52.5 kg · RIR 2") || strings.Count(body, `class="serie-form"`) != 8 {
+	if _, body = e.get("/gimnasio", "ana"); !strings.Contains(body, "8 × 52,5 kg · RIR 2") || strings.Count(body, `class="serie-form"`) != 8 {
 		t.Fatalf("serie hecha:\n%s", body)
 	}
 	serie.Set("reps", "ocho")
-	if code, loc, _ = e.post("/gimnasio/serie", "ana", serie); code != http.StatusSeeOther || !strings.Contains(loc, "error=serie") {
-		t.Fatalf("serie mal escrita: %d %q", code, loc)
+	if code, _, body = e.post("/gimnasio/serie", "ana", serie); code != 200 || !strings.Contains(body, `name="reps" value="ocho"`) ||
+		strings.Count(body, `aria-invalid="true"`) != 1 || !strings.Contains(body, `id="mal-reps"`) || !strings.Contains(body, `name="kg" value="52,5"`) {
+		t.Fatalf("serie mal escrita: %d\n%s", code, body)
 	}
 
 	// Con JavaScript: JSON, y el mismo id dos veces no duplica.

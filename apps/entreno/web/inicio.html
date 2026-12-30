@@ -1,93 +1,44 @@
 {{define "inicio.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Entreno</p>
-  <h1 class="date">Últimas sesiones</h1>
-  <div class="hero-meta">
-    <a href="{{.Base}}/rutinas">Tus rutinas</a>
-    <a href="{{.Base}}/ejercicios">Tus ejercicios</a>
-    <a href="{{.Base}}/cuerpo">Tu cuerpo</a>
-    <a href="{{.Base}}/cardio">Cardio</a>
-    <a href="{{.Base}}/nutricion">Comida</a>
-    <a href="{{.Base}}/progreso">Ver progreso</a>
-  </div>
-</section>
-
+<div class="inicio">
 {{with .Hoy}}{{if .None}}{{if $.Sessions}}
-<section class="card hoy">
-  <h2 class="label">Rutinas</h2>
-  <p class="hoy-title">Aún no tienes rutinas</p>
-  <p class="hoy-text">Con ellas, el modo gimnasio te dice qué hacer en cada serie. Salen de lo que ya has apuntado.</p>
-  <p class="actions tight"><a class="btn" href="{{$.Base}}/rutinas/detectar">Detectar desde tu historial</a></p>
+<section class="hoy">
+  <h1 class="titular">Aún no tienes rutinas.</h1>
+  <p class="hoy-datos">Con una, sabrás qué hacer en cada serie.</p>
+  <div class="actions"><a class="btn acento" href="{{$.Base}}/rutinas/detectar">Sacarlas de tu historial</a><a class="btn" href="{{$.Base}}/apuntar">Apuntar a mano</a></div>
 </section>
 {{end}}{{else}}
-<section class="card hoy">
-  <h2 class="label">Hoy toca</h2>
-  <p class="hoy-title"><a href="{{$.Base}}/gimnasio">{{.Name}}</a></p>
-  <p class="hoy-text">{{.Count}} ejercicio{{if ne .Count 1}}s{{end}}{{with .Stalled}} · {{len .}} estancado{{if ne (len .) 1}}s{{end}}{{end}}</p>
-  {{with .Stalled}}<ul class="hoy-stall">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
-  <p class="actions tight"><a class="btn primary big" href="{{$.Base}}/gimnasio">Ir al gimnasio <span aria-hidden="true">→</span></a></p>
+<section class="hoy">
+  <p class="label">Hoy toca</p>
+  <h1 class="manda num">{{.Name}}</h1>
+  <p class="hoy-datos">{{if .Done}}<strong>{{.Done}} de {{.Total}} series</strong> hechas{{else}}{{.Count}} ejercicio{{if ne .Count 1}}s{{end}} · {{.Total}} serie{{if ne .Total 1}}s{{end}} · unos {{.Minutes}} min{{end}}</p>
+  {{with .Stalled}}<p class="hoy-stall"><strong>{{len .}} estancado{{if ne (len .) 1}}s{{end}}:</strong> {{join . ", "}}.</p>{{end}}
+  <div class="actions"><a class="btn acento" href="{{$.Base}}/gimnasio">{{if not .Done}}Empezar{{else if lt .Done .Total}}Seguir{{else}}Repasar{{end}}</a><a class="btn" href="{{$.Base}}/apuntar">Apuntar a mano</a></div>
 </section>
 {{end}}{{end}}
 
-<div class="toolbar">
-  <div class="quick wide three">
-    <a class="btn primary big" href="{{.Base}}/apuntar"><span aria-hidden="true">+</span> Apuntar</a>
-    <a class="btn big" href="{{.Base}}/cardio"><span aria-hidden="true">+</span> Cardio</a>
-    <a class="btn big" href="{{.Base}}/importar">Importar de WhatsApp</a>
-  </div>
-</div>
-
-{{with .BodyCard}}
-<a class="card body-card" href="{{$.Base}}/cuerpo">
-  <span class="label">Cuerpo</span>
-  <span class="stats">
-    <span class="stat"><span class="stat-k">Último peso</span><span class="stat-v tnum">{{.Last}}</span><span class="stat-s">{{.LastDate}}</span></span>
-    {{with .Avg7}}<span class="stat"><span class="stat-k">Media 7 días</span><span class="stat-v tnum">{{.}}</span></span>{{end}}
-    {{with .Week}}<span class="stat"><span class="stat-k">Esta semana</span><span class="stat-v tnum">{{.}}</span></span>{{end}}
-  </span>
-  <span class="arrow" aria-hidden="true">→</span>
-</a>
-{{end}}
-
-{{with .FoodCard}}
-<a class="card body-card food-card" href="{{$.Base}}/nutricion">
-  <span class="label">Comida de hoy</span>
-  <span class="food-line"><span class="tnum"><strong>{{.Kcal}}</strong>{{with .KcalGoal}} / {{.}}{{end}} kcal</span> <span class="sep" aria-hidden="true">·</span> <span class="tnum"><strong>{{.Prot}}</strong>{{with .ProtGoal}} / {{.}}{{end}} g proteína</span></span>
-  <span class="arrow" aria-hidden="true">→</span>
-</a>
-{{end}}
-
-{{with .Sessions}}
-<ol class="sessions">
-  {{range .}}
-  {{if .Cardio}}
-  <li class="session cardio-card">
-    <a class="session-head" href="{{$.Base}}/cardio"><span class="session-date">{{.Date}}</span><span class="head-end"><span class="tag accent">Cardio</span><span class="arrow" aria-hidden="true">→</span></span></a>
-    <p class="cardio-line">{{.Cardio}}</p>
-    {{with .Notes}}<p class="notes">{{range $i, $n := .}}{{if $i}} · {{end}}{{$n}}{{end}}</p>{{end}}
-  </li>
-  {{else}}
-  <li class="session">
-    <a class="session-head" href="{{$.Base}}/sesion/{{.ID}}"><span class="session-date">{{.Date}}</span><span class="arrow" aria-hidden="true">→</span></a>
-    {{with .Lines}}<ul class="exlist">{{range .}}
-      <li><span class="ex-name">{{.Name}}</span> <span class="ex-sum">— {{.Summary}}</span></li>{{end}}
-    </ul>{{end}}
-    {{with .Notes}}<p class="notes">{{range $i, $n := .}}{{if $i}} · {{end}}{{$n}}{{end}}</p>{{end}}
-  </li>
-  {{end}}
-  {{end}}
-</ol>
-{{else}}
-<section class="empty">
-  <p class="big">Aún no hay entrenos.</p>
-  <p>Apunta lo que haces como en tus notas, un ejercicio por línea:</p>
-  <pre class="sample">Lat machine 3x10 50kg rir 2
-Farmer carry 3x20m 22kg
-Hollow hold 3x45s
-Bulgarian 3x8 12kg/ea
-Rir 2</pre>
-  <p>Series × repeticiones (o segundos, o metros), la carga y el RIR. «Rir 2» en su línea va al ejercicio de arriba.</p>
-  <p class="actions"><a class="btn primary" href="{{.Base}}/apuntar">Apuntar</a> <a class="btn" href="{{.Base}}/importar">Importar las notas de WhatsApp</a></p>
+{{if or .BodyCard .FoodCard}}
+<section class="cifras" aria-label="Tu cuerpo y lo de hoy">
+  {{with .BodyCard}}<a href="{{$.Base}}/cuerpo"><strong>{{.Last}}</strong><span>{{.LastDate}}</span></a>{{end}}
+  {{with .FoodCard}}<a href="{{$.Base}}/nutricion"><strong>{{.Kcal}}</strong><span>{{with .KcalGoal}}de {{.}} {{end}}kcal</span></a>
+  <a href="{{$.Base}}/nutricion"><strong>{{.Prot}} g</strong><span>{{with .ProtGoal}}de {{.}} de {{end}}proteína</span></a>{{end}}
 </section>
 {{end}}
+
+{{if .Sessions}}
+<section class="group sesiones">
+  <div class="group-head"><h2 class="label">Últimas sesiones</h2><nav class="enlaces" aria-label="Más de tus entrenos"><a class="link" href="{{.Base}}/progreso">Progreso</a><a class="link" href="{{.Base}}/cardio">Cardio</a></nav></div>
+  <ul class="rows">{{range .Sessions}}
+    <li class="row">{{if .Cardio}}<a class="row-link" href="{{$.Base}}/cardio"><span class="row-main row-title">{{.Date}}</span><span class="row-side muted">Cardio</span><span class="row-meta">{{.Cardio}}</span></a>
+      {{- else}}<a class="row-link" href="{{$.Base}}/sesion/{{.ID}}"><span class="row-main row-title">{{.Date}}</span><span class="row-side muted">{{.Sets}} serie{{if ne .Sets 1}}s{{end}}</span><span class="row-meta">{{if .Lines}}{{range $i, $l := .Lines}}{{if $i}} · {{end}}{{$l.Name}}{{end}}{{else}}{{join .Notes " · "}}{{end}}</span></a>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{else}}
+<section class="empty sesiones">
+  <p class="big">Aún no hay entrenos.</p>
+  <p>Apunta lo que haces como en tus notas, un ejercicio por línea.</p>
+  <div class="actions"><a class="btn acento" href="{{.Base}}/apuntar">Apuntar el primero</a></div>
+  <nav class="enlaces" aria-label="Más de tus entrenos"><a class="link" href="{{.Base}}/cardio">Apuntar cardio</a><a class="link" href="{{.Base}}/importar">Importar de WhatsApp</a><a class="link" href="{{.Base}}/progreso">Progreso</a></nav>
+</section>
+{{end}}
+</div>
 {{template "foot" .}}{{end}}

@@ -2,12 +2,14 @@ package libros
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -166,6 +168,18 @@ func TestSharedBrowser(t *testing.T) {
 	}
 }
 
+// De un libro no se ejecuta nada, y lo que se le quita no mueve la posición guardada
+// (testdata/disarm_prueba.mjs).
+func TestBookScripts(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/disarm_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 var (
 	reToken = regexp.MustCompile(`--([a-z0-9-]+): *(#[0-9a-f]{6});`)
 	reSize  = regexp.MustCompile(`font-size: *([0-9.]+)rem`)
@@ -193,7 +207,7 @@ func contrast(a, b string) float64 {
 }
 
 // Los textos se leen (4,5:1) y se ve el contorno de los controles (3:1) en los
-// dos temas, y ninguna letra baja de 11 px.
+// dos temas, son los de la suite, y ninguna letra baja de 12 px.
 func TestReadableColors(t *testing.T) {
 	b, err := webFS.ReadFile("web/assets/app.css")
 	if err != nil {
@@ -217,6 +231,22 @@ func TestReadableColors(t *testing.T) {
 	if !maps.Equal(dark, system) {
 		t.Errorf("el tema oscuro elegido y el del sistema no son iguales:\n%v\n%v", dark, system)
 	}
+	raw, err := os.ReadFile("../../platform/ui/tokens.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kit struct {
+		Color []struct{ Name, Light, Dark string }
+	}
+	if err := json.Unmarshal(raw, &kit); err != nil {
+		t.Fatal(err)
+	}
+	ours := map[string]string{"paper": "bg", "card": "surface", "rule-soft": "surface-2", "rule": "border", "field": "line", "ink": "text", "muted": "muted", "danger": "danger"}
+	for _, c := range kit.Color {
+		if v := ours[c.Name]; v != "" && (light[v] != c.Light || dark[v] != c.Dark) {
+			t.Errorf("--%s es %s y %s; en la suite, %s, %s y %s", v, light[v], dark[v], c.Name, c.Light, c.Dark)
+		}
+	}
 	for name, c := range map[string]map[string]string{"claro": light, "oscuro": dark} {
 		check := func(front, back string, least float64) {
 			t.Helper()
@@ -231,15 +261,17 @@ func TestReadableColors(t *testing.T) {
 			for _, front := range []string{"text", "muted", "accent", "new", "danger"} {
 				check(front, back, 4.5)
 			}
-			check("line", back, 3)
 		}
+		check("line", "bg", 3) // sobre surface-2 no va ningún contorno
+		check("line", "surface", 3)
+		check("accent", "accent-soft", 4.5)
 		check("muted", "accent-soft", 4.5)
 		check("new", "new-soft", 4.5)
 		check("accent-text", "accent", 4.5)
 		check("new-text", "new", 4.5)
 	}
 	for _, m := range reSize.FindAllStringSubmatch(css, -1) {
-		if rem, _ := strconv.ParseFloat(m[1], 64); rem*16 < 11 {
+		if rem, _ := strconv.ParseFloat(m[1], 64); rem*16 < 12 {
 			t.Errorf("letra de %s: %.1f px", m[0], rem*16)
 		}
 	}

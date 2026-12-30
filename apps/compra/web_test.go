@@ -19,11 +19,14 @@ import (
 	"homeserver/platform/ui"
 )
 
-// TestWebRender ejecuta cada plantilla con datos realistas (y los casos
-// límite) sin base de datos. Para verlas en un navegador (en /compra/ver/<caso>):
-//
-//	HS_VER=127.0.0.1:8899 go test ./apps/compra -run TestWebRender -timeout 0
-func TestWebRender(t *testing.T) {
+// samplePage es un caso de TestWebRender y de TestSee.
+type samplePage struct {
+	file, tmpl string
+	data       pageData
+}
+
+// samplePages son páginas con datos realistas (y los casos límite), sin base de datos.
+func samplePages(t *testing.T) (*web, *app.Env, []samplePage) {
 	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
 	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
 	w, err := newWeb(env, newService(env, func() time.Time { return now }))
@@ -63,7 +66,7 @@ func TestWebRender(t *testing.T) {
 	running, usual := suggViews(
 		[]suggestion{{Name: "café", Times: 9, AvgDays: 6.6, Since: 8}, {Name: "papel higiénico", Times: 4, AvgDays: 14, Since: 15}},
 		[]suggestion{{Name: "leche", Times: 31}, {Name: "plátanos", Times: 12}, {Name: "pan", Times: 2}, {Name: "aceite de oliva virgen extra", Times: 5}})
-	if running[0].Meta != "Cada 7 días · la última, hace 8 días" || usual[0].Meta != "31 veces" {
+	if running[0].Meta != "Cada 7 días, y hace 8" || usual[0].Meta != "31 veces" {
 		t.Fatalf("sugerencias: %+v %+v", running, usual)
 	}
 	listData := func(d pageData) pageData {
@@ -78,37 +81,57 @@ func TestWebRender(t *testing.T) {
 	plain := w.itemFormOf(mk(11, "atún", "3 latas", "", "conservas", false, sourceWeb))
 	plain.SectionTxt = sectionLabel(plain.Section)
 
-	type page struct {
-		file, tmpl string
-		data       pageData
-	}
-	cases := []page{
+	return w, env, []samplePage{
 		{"lista", "lista.html", listData(pageData{Sections: secs, Total: total, Done: done, Left: total - done,
 			Page: ui.Page{Flash: "Añadido: 3 cosas. 1 ya estaba en la lista."}, Running: running, Usual: usual})},
-		{"lista-sin-sugerencias", "lista.html", listData(pageData{Sections: secs[:2], Total: 3, Done: 0, Left: 3})},
+		{"lista-sin-sugerencias", "lista.html", listData(pageData{Sections: secs[:1], Total: 1, Left: 1})},
 		{"lista-vaciar", "lista.html", listData(pageData{Sections: secs, Total: total, Done: done, Left: total - done, ConfirmClear: true})},
 		{"lista-vacia", "lista.html", listData(pageData{})},
 		{"lista-sugerencias", "lista.html", listData(pageData{Running: running, Usual: usual, Page: ui.Page{Flash: "Hecho: 7 cosas pasan al historial."}})},
-		{"lista-error", "lista.html", listData(pageData{Page: ui.Page{Error: errorsText["vacio"]}})},
+		{"lista-error", "lista.html", listData(pageData{Page: ui.Page{Error: errorsText["vacio"], Field: "texto"}})},
 		{"cosa", "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar"}, Item: edit, Options: w.sectionOptions(edit.Section)}},
-		{"cosa-error", "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad("Ponle un nombre.")}, Item: plain, Options: w.sectionOptions(plain.Section)}},
+		{"cosa-error", "cosa.html", pageData{Page: ui.Page{Tab: "lista", Title: "Editar", Error: app.Bad("Ponle un nombre."), Field: "nombre"}, Item: plain, Options: w.sectionOptions(plain.Section)}},
 		{"secciones", "secciones.html", pageData{Page: ui.Page{Tab: "secciones", Title: "Secciones", Flash: "Orden guardado."}, Order: orderOptions(order)}},
 	}
+}
+
+// TestSee enseña la app en un navegador, vacía, y en /ver/<caso>, las de ejemplo; en
+// /ver/lista se tacha de verdad.
+//
+//	HS_VER=127.0.0.1:8899 go test ./apps/compra -run TestSee -timeout 0
+func TestSee(t *testing.T) {
+	if os.Getenv("HS_VER") == "" {
+		t.Skip("es para verla")
+	}
+	e := newTestApp(t)
+	if _, err := e.svc.addText(context.Background(), "ana", "tomates, plátanos, lechuga, yogur, leche, huevos, lejía, pan, pilas, café", sourceWeb); err != nil {
+		t.Fatal(err)
+	}
+	w, _, cases := samplePages(t)
+	for _, p := range cases {
+		e.env.Mux.HandleFunc("GET /ver/"+p.file, func(rw http.ResponseWriter, r *http.Request) { w.render(rw, r, p.tmpl, p.data) })
+	}
+	apptest.See(t, "/compra", "Ana", e.env.Mux)
+}
+
+func TestWebRender(t *testing.T) {
+	w, env, cases := samplePages(t)
 	wants := map[string][]string{
 		"lista": {"La lista", `<span id="quedan" class="tnum">8</span> por comprar`, "Limpieza", "Fruta y verdura", "Lácteos y huevos",
 			`id="i-2"`, `class="item hecho"`, `aria-pressed="true"`, `name="hecho" value="0"`, `name="hecho" value="1"`, "1 kg", "de Canarias",
 			`<span class="by">Talia</span>`, `action="/compra/marcar"`, `href="/compra/cosa/4"`, `data-api="/compra/api/marcar"`,
 			"He terminado", `<span id="tachadas" class="tnum">2</span> en el carro`, "Vaciar la lista…", "Se te estará acabando", "Lo de siempre",
-			`name="nombre" value="café"`, "Cada 7 días", "31 veces", `action="/compra/anadir"`, `name="texto"`},
+			`name="nombre" value="café"`, "Cada 7 días, y hace 8", "31 veces", `action="/compra/anadir"`, `name="texto"`},
 		"lista-vaciar":      {"¿Vaciar la lista entera?", `name="confirmar" value="1"`, `action="/compra/vaciar"`, "Sí, vaciar la lista"},
-		"lista-vacia":       {"La lista está vacía", "Vacía"},
+		"lista-vacia":       {"La lista está vacía", "Cada cosa va a su sección"},
 		"lista-sugerencias": {"La lista está vacía", "Lo de siempre", "Se te estará acabando", "papel higiénico"},
-		"lista-error":       {"No he entendido nada que añadir"},
-		"cosa":              {"leche sin lactosa", `value="6 l"`, `<option value="lacteos" selected>Lácteos y huevos</option>`, "Tachada", "Añadida el domingo 1 de noviembre por Talia", `action="/compra/cosa/5"`, `action="/compra/cosa/5/borrar"`, "se recuerda"},
-		"cosa-error":        {"Ponle un nombre.", `<option value="conservas" selected>`},
-		"secciones":         {"Secciones", `name="subir" value="limpieza"`, `aria-label="Subir Limpieza" disabled`, `aria-label="Bajar Otros" disabled`, `id="sec-fruta"`, "Orden de siempre"},
+		"lista-error":       {`id="mal-texto">No he entendido nada que añadir`},
+		"cosa":              {"leche sin lactosa", `value="6 l"`, `<option value="lacteos" selected>Lácteos y huevos</option>`, "Tachada", "Añadida el domingo 1 de noviembre por Talia", `action="/compra/cosa/5"`, `href="/compra/cosa/5?borrar=1#borrar"`, "se recuerda"},
+		"cosa-error":        {`id="mal-nombre">Ponle un nombre.`, `<option value="conservas" selected>`},
+		"secciones":         {"Secciones", `name="subir" value="limpieza"`, `aria-label="Subir Limpieza" disabled`, `aria-label="Bajar Otros" disabled`, `id="sec-fruta"`, "Volver al orden de siempre"},
 	}
 	nots := map[string][]string{
+		"lista":                 {"/secciones\">Orden", "Cada cosa va a su sección"},
 		"lista-sin-sugerencias": {"Lo de siempre", "Se te estará acabando"},
 		"lista-vacia":           {"He terminado", "Lo de siempre", `class="lista"`},
 	}
@@ -152,9 +175,6 @@ func TestWebRender(t *testing.T) {
 				}
 			}
 		})
-	}
-	if os.Getenv("HS_VER") != "" {
-		apptest.See(t, "/compra", "Olga", env.Mux)
 	}
 }
 
@@ -220,7 +240,7 @@ func TestWebFlows(t *testing.T) {
 	if code, _ := e.get("/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("sin identidad: %d", code)
 	}
-	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "La lista está vacía") || !strings.Contains(body, "/lista.js") {
+	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "La lista está vacía") || !strings.Contains(body, "/lista.js") || strings.Contains(body, "aria-invalid") {
 		t.Fatalf("lista vacía: %d", code)
 	}
 	for _, f := range []string{"app.css", "lista.js", "icon.svg"} {
@@ -284,7 +304,7 @@ func TestWebFlows(t *testing.T) {
 	}{
 		{"/marcar", url.Values{"id": {id(yogur)}, "hecho": {"1"}}},
 		{"/cosa/" + id(yogur), url.Values{"nombre": {"robado"}, "seccion": {"otros"}}},
-		{"/cosa/" + id(yogur) + "/borrar", nil},
+		{"/cosa/" + id(yogur) + "/borrar", url.Values{"confirmar": {"1"}}},
 	} {
 		if code, _, _ = e.post(p.path, "bob", p.form); code != 404 {
 			t.Errorf("bob: POST %s = %d", p.path, code)
@@ -298,7 +318,7 @@ func TestWebFlows(t *testing.T) {
 
 	// Editar: la sección nueva se recuerda.
 	code, body = e.get("/cosa/"+id(lejia), "ana")
-	if code != 200 || !strings.Contains(body, `<option value="limpieza" selected>`) || !strings.Contains(body, "lejía") {
+	if code != 200 || !strings.Contains(body, `<option value="limpieza" selected>`) || !strings.Contains(body, "lejía") || strings.Contains(body, "aria-invalid") {
 		t.Fatalf("editar: %d", code)
 	}
 	if code, loc, _ = e.post("/cosa/"+id(lejia), "ana", url.Values{"nombre": {"Lejía"}, "cantidad": {"2botellas"}, "nota": {"con detergente"}, "seccion": {"higiene"}}); code != http.StatusSeeOther || loc != "/?ok=guardado#i-"+id(lejia) {
@@ -313,7 +333,13 @@ func TestWebFlows(t *testing.T) {
 	if code, _, body = e.post("/cosa/"+id(lejia), "ana", url.Values{"nombre": {"  "}, "seccion": {"higiene"}}); code != 200 || !strings.Contains(body, "Ponle un nombre") {
 		t.Fatalf("sin nombre: %d", code)
 	}
-	if code, loc, _ = e.post("/cosa/"+id(lejia)+"/borrar", "ana", nil); code != http.StatusSeeOther || loc != "/?ok=borrada" {
+	if _, loc, _ = e.post("/cosa/"+id(lejia)+"/borrar", "ana", nil); loc != "/cosa/"+id(lejia)+"?borrar=1#borrar" || len(e.items("ana")) != 4 {
+		t.Fatalf("quitar sin confirmar: %q", loc)
+	}
+	if _, body = e.get("/cosa/"+id(lejia)+"?borrar=1", "ana"); !strings.Contains(body, "Sí, quitar") {
+		t.Fatal("no pide confirmación para quitar")
+	}
+	if code, loc, _ = e.post("/cosa/"+id(lejia)+"/borrar", "ana", url.Values{"confirmar": {"1"}}); code != http.StatusSeeOther || loc != "/?ok=borrada" {
 		t.Fatalf("borrar: %d %q", code, loc)
 	}
 	e.post("/anadir", "ana", url.Values{"texto": {"lejías"}})
@@ -349,10 +375,10 @@ func TestWebFlows(t *testing.T) {
 		t.Fatal("bob ve las sugerencias de ana")
 	}
 	e.clk.Add(days(6))
-	if _, body = e.get("/", "ana"); !strings.Contains(body, "Se te estará acabando") || !strings.Contains(body, "Cada 7 días · la última, hace 7 días") {
+	if _, body = e.get("/", "ana"); !strings.Contains(body, "Se te estará acabando") || !strings.Contains(body, "Cada 7 días, y hace 7") {
 		t.Fatal("sin se te estará acabando")
 	}
-	if _, loc, _ = e.post("/anadir", "ana", url.Values{"nombre": {"patatas"}}); loc != "/?ok=anadido&n=1&j=0&d=0" {
+	if _, loc, _ = e.post("/anadir", "ana", url.Values{"nombre": {"patatas"}}); loc != "/?ok=anadido&n=1&j=0&d=0#sugerencias" {
 		t.Fatalf("añadir sugerencia: %q", loc)
 	}
 	if _, body = e.get("/", "ana"); strings.Contains(body, "Se te estará acabando") {

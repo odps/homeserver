@@ -34,6 +34,16 @@ En Mi cuenta, «Llaves de acceso», cada persona añade su móvil o su PC y desd
 
 Van cifradas en `~/srv/state/llaves.json`, que entra en la copia de cada noche. El dispositivo se queda la clave secreta: con ese fichero no puede entrar nadie. Qué pasa si se daña está en [Si se pierde un fichero](#si-se-pierde-un-fichero).
 
+## Confirmar para abrir Cartera y Papeles
+
+Un ajuste de cada cuenta en Mi cuenta, **apagado de serie** y solo para quien tiene alguna de las dos: «Pedir confirmación para abrir Cartera y Papeles en la web». Encendido, si hace más de 10 minutos que no se da la llave de acceso o el código, se piden antes de enseñar nada: ni páginas, ni ficheros, ni lo que piden por la API las páginas abiertas. También al llegar con «Abrir en la web» desde la app, que antes se saltaba la huella.
+
+- Hace falta el código de verificación. Si se quita, el ajuste se queda en pausa hasta que se active otra vez. Para encenderlo o apagarlo también hay que confirmar.
+- Usar la app no alarga los 10 minutos. Un formulario que se envía pasado ese rato no se pierde: se pide el código y sigue, también el de añadir un papel si no lleva ningún fichero. Con un fichero no se puede: lo dice, y al confirmar se vuelve al formulario, vacío.
+- **No protege** lo que ya esté en pantalla, ni una página que se acabe de dejar: Chrome la guarda hasta 3 minutos y «atrás» la enseña sin pedírsela al servidor. Tampoco lo que se le pregunte a Talia, ni lo que nombren los avisos y la Agenda. Los tokens (la app del móvil, un agente) entran como siempre: la app lleva su propio bloqueo.
+
+Va en `~/srv/state/gateway-confirmar.json`: qué cuentas lo tienen, sin nada secreto. Se olvida solo al borrar la cuenta. Si no se entiende, se pide a todas las que tengan código; borrar el fichero lo apaga para todas. Una versión anterior no lo mira ni lo toca, y al volver aquí sigue como estaba.
+
 ## Móviles con la app
 
 La app para Android abre tu cuenta sin contraseña. Se descarga en `/descargas/`, y hay un enlace en el inicio y en Mi cuenta.
@@ -51,6 +61,17 @@ La app para Android abre tu cuenta sin contraseña. Se descarga en `/descargas/`
 **Si pierdes el móvil**, quítalo ahí desde otro dispositivo. La app borra lo que tenga guardado la próxima vez que se conecte; si no se conecta, lo que ya había bajado (el digest, los avisos) sigue en él, detrás de su bloqueo de pantalla. Si tenía también una llave de acceso o una sesión del navegador, [quítalas](#no-se-puede-entrar).
 
 Van cifrados en `~/srv/state/dispositivos.json`, que entra en la copia de cada noche. Ahí solo están las claves públicas: con ese fichero no puede entrar nadie. Los permisos que usa la app duran media hora y no se guardan: al reiniciar la pasarela, pide otro sola.
+
+## Llevarte tus datos
+
+En Mi cuenta, Exportar mis datos: un ZIP con un fichero de texto (JSON) por app, solo con lo tuyo. Pide el código o la llave si hace más de diez minutos que los diste, y sin código activado no se puede; es la misma página que confirma para abrir Cartera y Papeles, así que con ese ajuste encendido tampoco salen sin confirmar. Queda apuntado en la auditoría y llega un aviso.
+
+- El ZIP va sin contraseña. Guárdalo donde solo lo veas tú, y bórralo cuando no te haga falta.
+- `LEEME.txt` dice cuántas filas hay de cada app. Si una no ha contestado, sale `FALTA-<app>.txt`: pídela sola dentro de un rato.
+- Si algo se corta a medias, la descarga falla. Si el ZIP se abre, está entero.
+- No van los ficheros (fotos de Entreno, archivos de Papeles, libros), que se descargan en su app, ni ninguna contraseña. Dossier exporta lo suyo en sus ajustes. Las notas de Talia y la conversación son de la cuenta que tiene puesta el asistente.
+
+No es una copia de seguridad: no se puede volver a meter.
 
 ## Las de los demás
 

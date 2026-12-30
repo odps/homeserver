@@ -557,11 +557,10 @@ type catSpend struct {
 // Over dice si se ha pasado del presupuesto.
 func (c catSpend) Over() bool { return c.Budget > 0 && c.Spent > c.Budget }
 
-func (c catSpend) Left() int64       { return c.Budget - c.Spent } // negativo, lo que se ha pasado
-func (c catSpend) Used() float64     { return percent(c.Spent, c.Budget) }
-func (c catSpend) Diff() int64       { return c.Spent - c.Prev }
-func (c catSpend) DiffPct() float64  { return percent(c.Diff(), c.Prev) }
-func (c catSpend) DiffClass() string { return spendClass(float64(c.Diff()), 1) }
+func (c catSpend) Left() int64      { return c.Budget - c.Spent } // negativo, lo que se ha pasado
+func (c catSpend) Used() float64    { return percent(c.Spent, c.Budget) }
+func (c catSpend) Diff() int64      { return c.Spent - c.Prev }
+func (c catSpend) DiffPct() float64 { return percent(c.Diff(), c.Prev) }
 
 func percent(part, of int64) float64 { return float64(part) / float64(of) * 100 }
 

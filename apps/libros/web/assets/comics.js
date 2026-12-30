@@ -93,7 +93,7 @@ async function showList(view) {
     state.list = await api('api/series')
     window.dispatchEvent(new CustomEvent('libros:series', { detail: state.list }))
   } catch (e) {
-    toast(e instanceof Offline ? 'Sin conexión: se muestra la última lista' : e.message)
+    toast(e instanceof Offline ? 'Sin conexión: se muestra la última lista' : e)
     state.list ??= []
   }
   paint()
@@ -131,13 +131,13 @@ function renderList(view) {
         history.replaceState(null, '', id === 'todas' ? '#/comics' : `#/comics/${id}`)
         rerender()
       } }, label, h('span', { class: `n${id === 'nuevos' && counts[id] ? ' hot' : ''}` }, counts[id])))),
-    h('div', { class: 'toolbar' },
+    h('div', { class: 'toolbar juntos' },
       h('div', { class: 'search' }, icon('search'), h('input', { type: 'search', placeholder: 'Buscar entre tus series…', value: state.q, 'aria-label': 'Buscar entre tus series',
         oninput: e => { state.q = e.target.value.trim(); rerender(); $('.search input')?.focus() } })),
       h('span', { class: 'grow' }),
       sources.length > 1 ? pick('layers', 'Web', state.source, [['', 'Todas las webs'], ...sources.map(s => [s, SOURCES[s] ?? s])],
         v => { state.source = v; rerender() }) : null,
-      pick('sparkle', 'Ordenar', state.sort, SORTS, v => { state.sort = v; localStorage.setItem('libros.comics.sort', v); rerender() })),
+      pick('sort', 'Ordenar', state.sort, SORTS, v => { state.sort = v; localStorage.setItem('libros.comics.sort', v); rerender() })),
     list.length
       ? h('div', { class: 'grid' }, ...list.map(seriesTile))
       : h('div', { class: 'empty' }, h('h2', {}, 'Nada por aquí'), h('p', {}, {
@@ -156,7 +156,7 @@ async function showDetail(view, id) {
     view.replaceChildren(renderDetail(view, data.series, data.chapters))
   } catch (e) {
     if (!cached) view.replaceChildren(h('div', { class: 'page' }, backLink(), h('div', { class: 'empty' }, h('h2', {}, 'No se pudo cargar'), h('p', {}, e.message))))
-    else toast(e instanceof Offline ? 'Sin conexión' : e.message)
+    else toast(e instanceof Offline ? 'Sin conexión' : e)
   }
 }
 
@@ -182,7 +182,7 @@ function renderDetail(view, s, chapters) {
       changed(s)
       if (msg) toast(msg)
       rerender()
-    } catch (e) { toast(e.message) }
+    } catch (e) { toast(e) }
   }
   const setRead = number => put('leido', { number })
   // Al abrir un capítulo se apunta como leído (si va después de lo leído).
@@ -198,7 +198,7 @@ function renderDetail(view, s, chapters) {
       changed(s)
       toast('Siguiendo la serie')
       rerender()
-    } catch (e) { toast(e.message) }
+    } catch (e) { toast(e) }
   }
 
   const cover = seriesCover(s.title, s.has_cover ? `api/series/${s.id}/portada` : null, s.followed ? statusPill(s) : null)
@@ -228,10 +228,10 @@ function renderDetail(view, s, chapters) {
       progress,
       h('div', { class: 'detail-actions' },
         s.followed && s.next
-          ? h('a', { class: 'btn primary big', href: s.next.url, target: '_blank', rel: 'noopener noreferrer', onclick: () => opened(s.next) },
+          ? h('a', { class: 'btn acento', href: s.next.url, target: '_blank', rel: 'noopener noreferrer', onclick: () => opened(s.next) },
             icon('external'), s.last_read == null ? `Empezar: capítulo ${num(s.next.number)}` : `Leer capítulo ${num(s.next.number)}`)
           : null,
-        !s.followed ? h('button', { class: 'btn primary big', onclick: follow }, icon('plus'), 'Seguir la serie') : null,
+        !s.followed ? h('button', { class: 'btn acento', onclick: follow }, icon('plus'), 'Seguir la serie') : null,
         s.followed ? h('button', { class: 'icon-btn fav', 'aria-pressed': String(s.favorite), 'aria-label': s.favorite ? 'Quitar de favoritas' : 'Añadir a favoritas',
           title: s.favorite ? 'Quitar de favoritas' : 'Añadir a favoritas', onclick: () => put('favorito', { favorite: !s.favorite }, s.favorite ? 'Quitada de favoritas' : 'Añadida a favoritas') }, icon('heart')) : null,
         s.followed && s.unread ? h('button', { class: 'btn', onclick: () => setRead(s.latest_number) }, icon('check'), 'Marcar todo como leído') : null,
@@ -247,7 +247,7 @@ function renderDetail(view, s, chapters) {
               window.dispatchEvent(new CustomEvent('libros:series'))
               toast('Ya no la sigues')
               location.hash = '#/comics'
-            } catch (e) { toast(e.message) }
+            } catch (e) { toast(e) }
           }, 'danger'] : null,
         ]))))
   const img = cover.querySelector('img')
@@ -276,8 +276,8 @@ function renderDetail(view, s, chapters) {
         chapters ? h('ul', { class: 'chapters' }, ...rows) : h('p', { class: 'meta' }, 'Cargando capítulos…'),
         h('p', { class: 'meta small' }, `Los capítulos se leen en la web de ${source}; se comprueba si hay nuevos cada 30 minutos.`)),
       h('aside', {},
-        s.description ? h('div', { class: 'card' }, h('h3', {}, 'Sinopsis'), h('div', { class: 'prose' }, s.description)) : null,
-        h('div', { class: 'card' }, h('h3', {}, 'Detalles'), h('dl', { class: 'kv' }, ...[
+        s.description ? h('div', { class: 'card' }, h('h2', {}, 'Sinopsis'), h('div', { class: 'prose' }, s.description)) : null,
+        h('div', { class: 'card' }, h('h2', {}, 'Detalles'), h('dl', { class: 'kv' }, ...[
           ['Fuente', source], ['Tipo', s.kind], ['Estado', s.status], ['Géneros', s.genres.join(', ')],
           ['Último capítulo', s.latest_at ? ago(s.latest_at) : ''], ['Comprobada', s.checked_at ? ago(s.checked_at) : ''],
         ].filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))))))

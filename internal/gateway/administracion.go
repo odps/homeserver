@@ -41,6 +41,7 @@ var kitPanel = sync.OnceValue(func() *ui.Kit {
 			"evento":    func(s string) string { return strings.ReplaceAll(s, "_", " ") },
 			"aparato":   aparato,
 			"detalle":   detalle,
+			"dia":       diaDe,
 		},
 	})
 	if err != nil {
@@ -65,7 +66,6 @@ func (g *gateway) rutasInicio(mux *http.ServeMux) {
 	admin("POST /panel/asistente", g.assistantAction)
 	admin("POST /panel/avisos", g.alertsAction)
 	admin("POST /panel/copias", g.backupAction)
-	admin("GET "+rutaPaginaFlujo, g.paginaFlujo)
 }
 
 // usoVista es cómo le llega la identidad a una app, para Seguridad.
@@ -104,4 +104,13 @@ func detalle(k, v string) string {
 		return t.In(madrid).Format("02/01 15:04")
 	}
 	return v
+}
+
+// diaDe es un día guardado como AAAA-MM-DD, como se enseña.
+func diaDe(s string) string {
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return s
+	}
+	return t.Format("02/01/2006")
 }

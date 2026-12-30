@@ -122,8 +122,8 @@ func (w *web) analysisOf(a *analysis) *analysisPage {
 	}
 	weeks := math.Max(a.Weeks, 1)
 	p.Cards = []statCard{
-		{Label: "Sesiones", Value: strconv.Itoa(a.Total.Sessions), Note: f1(float64(a.Total.Sessions)/weeks) + " por semana"},
-		{Label: "Series de trabajo", Value: thousands(float64(a.Total.Sets)), Note: f1(float64(a.Total.Sets)/weeks) + " por semana"},
+		{Label: "Sesiones", Value: strconv.Itoa(a.Total.Sessions), Note: perWeek(float64(a.Total.Sessions)/weeks) + " por semana"},
+		{Label: "Series de trabajo", Value: thousands(float64(a.Total.Sets)), Note: perWeek(float64(a.Total.Sets)/weeks) + " por semana"},
 		{Label: "Volumen", Value: volumeText(a.Total.Volume), Note: "kg × repeticiones"},
 		{Label: "Ejercicios distintos", Value: strconv.Itoa(len(a.Exercises))},
 	}
@@ -167,7 +167,7 @@ func (w *web) analysisOf(a *analysis) *analysisPage {
 		p.Rows = append(p.Rows, r)
 	}
 	for _, m := range a.Muscles {
-		row := anMuscleRow{Name: muscleLabel(m.Key), Total: m.Total, PerWeek: f1(float64(m.Total) / weeks)}
+		row := anMuscleRow{Name: muscleLabel(m.Key), Total: m.Total, PerWeek: perWeek(float64(m.Total) / weeks)}
 		for _, n := range m.Spans {
 			c := ""
 			if n > 0 {

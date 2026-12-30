@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,8 @@ type ordenAtendida struct {
 	id    string
 	seq   int64
 	texto string // lo que se contestó, si no va en el evento
+	// Hecha, pero no se pudo contar en la conversación: si la mandan otra vez, solo falta eso.
+	falta *evOrdenDada
 }
 
 // ordenDe y apuntaOrden, con q.entra.
@@ -60,6 +63,7 @@ func (q *cola) ordenDe(id string) (o ordenAtendida, ok bool) {
 }
 
 func (q *cola) apuntaOrden(o ordenAtendida) {
+	q.ordenes = slices.DeleteFunc(q.ordenes, func(v ordenAtendida) bool { return v.id == o.id })
 	if q.ordenes = append(q.ordenes, o); len(q.ordenes) > 20 {
 		q.ordenes = q.ordenes[1:]
 	}
@@ -203,11 +207,16 @@ func (s store) ponDueno(ctx context.Context, tx pgx.Tx, chat int64, dueno string
 	return nil
 }
 
+// trasElCorte es la hora de un mensaje: ahora, pero siempre después del último /nuevo. Si el reloj
+// de la base se atrasa entre medias, el mensaje parecería de la conversación anterior: no se le
+// daría al modelo y, con él, se perdería la marca de que se ha leído algo de fuera.
+const trasElCorte = `greatest(now(), (SELECT reset_at + interval '1 microsecond' FROM chats WHERE chat_id = $1))`
+
 // ponMensaje guarda un mensaje del hilo. turno 0, ninguno: lo que cuenta una pregunta ya
 // contestada.
 func (s store) ponMensaje(ctx context.Context, tx pgx.Tx, chat, turno int64, role, texto string, dicho time.Time, fuera bool) (id int64, err error) {
-	err = tx.QueryRow(ctx, `INSERT INTO messages (chat_id, role, sealed, turn_id, said_at, outside)
-		VALUES ($1, $2, $3, nullif($4, 0::bigint), $5, $6) RETURNING id`,
+	err = tx.QueryRow(ctx, `INSERT INTO messages (chat_id, role, sealed, turn_id, said_at, outside, created_at)
+		VALUES ($1, $2, $3, nullif($4, 0::bigint), $5, $6, `+trasElCorte+`) RETURNING id`,
 		chat, role, s.box.SealString(sealTurn, texto), turno, dicho, fuera).Scan(&id)
 	return id, err
 }
@@ -770,20 +779,24 @@ func (a *agent) escrituras(ctx context.Context, turno int64, estado string) []st
 		if err := r.Scan(&tool, &n); err != nil {
 			return "", err
 		}
-		s := nombreDe(tool)
-		if n > 1 {
-			s += fmt.Sprintf(" (%d veces)", n)
-		}
-		return s, nil
+		return nombreDe(tool, n), nil
 	})
 	return hecho
 }
 
-// nombreDe dice en palabras qué hace una herramienta: «agenda: crear evento».
-func nombreDe(tool string) string {
-	app, resto, ok := strings.Cut(tool, "_")
-	if !ok {
-		return tool
+// nombreDe dice en palabras qué han hecho n llamadas a una herramienta: «crear un evento en la
+// agenda». Sin la suya en frases, «agenda: crear evento».
+func nombreDe(tool string, n int) string {
+	if f, ok := frases()[tool]; ok {
+		s := f.titulo(n, false)
+		r, size := utf8.DecodeRuneInString(s)
+		return string(unicode.ToLower(r)) + s[size:]
 	}
-	return app + ": " + strings.ReplaceAll(resto, "_", " ")
+	if app, resto, ok := strings.Cut(tool, "_"); ok {
+		tool = app + ": " + strings.ReplaceAll(resto, "_", " ")
+	}
+	if n > 1 {
+		tool += fmt.Sprintf(" (%d veces)", n)
+	}
+	return tool
 }

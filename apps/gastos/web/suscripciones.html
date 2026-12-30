@@ -1,10 +1,11 @@
 {{define "suscripciones.html"}}{{template "head" .}}
-<section class="hero">
-  <p class="eyebrow">Gastos</p>
+<header class="hero">
   <h1>Suscripciones</h1>
-  <p class="lead">Lo que se cobra solo cada cierto tiempo. Te avisa por Telegram antes de cada cobro y, cuando llega, «Registrar cobro» lo apunta como gasto y pasa al siguiente.</p>
-</section>
+  <p class="lead">Lo que se cobra solo. Te avisa antes de cada cobro y, cuando llega, «Registrar cobro» lo apunta como gasto.</p>
+</header>
 
+<div class="reparto">
+<div>
 {{if .Subs}}
 <section class="stats" aria-label="Lo que cuestan">
   <div class="stat main"><span class="stat-label">Al mes, unos</span><span class="stat-value tnum">{{mean .Month}}</span></div>
@@ -19,25 +20,28 @@
       <span class="row-meta">{{if .Late}}<span class="chip warn">Sin registrar</span> era el {{.Short}} ({{.When}}){{else}}Próximo: {{.Short}} · <strong>{{.When}}</strong>{{end}} · {{.Cat}}{{with .Account}} · {{.}}{{end}} · {{.Ahead}}</span>
       <span class="row-side2 tnum muted">{{mean .Monthly}}/mes</span>
     </a>
-    <form class="row-actions" method="post" action="{{$.Base}}/suscripcion/{{.ID}}/cobro">
+    {{if or .Late .Due}}<form class="row-actions" method="post" action="{{$.Base}}/suscripcion/{{.ID}}/cobro">
       <input type="hidden" name="proximo" value="{{.Next.Format "2006-01-02"}}">
-      <button class="btn small{{if or .Late .Due}} primary{{end}}" aria-label="Registrar cobro de {{.Name}}">Registrar cobro</button>
-    </form>
+      <button class="btn small" aria-label="Registrar cobro de {{.Name}}">Registrar cobro</button>
+    </form>{{end}}
   </li>
   {{end}}
 </ul>
 {{else}}
-<section class="empty">
-  <p class="big">Sin suscripciones.</p>
-  <p>Apunta lo que se cobra solo: plataformas, el gimnasio, el móvil, seguros, la cuota de algo… Verás lo que suman al mes y al año.</p>
-</section>
+{{template "empty" "Sin suscripciones."}}
 {{end}}
 
-<details class="panel fold" id="nueva"{{if or .Error (not .Subs)}} open{{end}}>
+</div>
+
+<div class="lado">
+<details class="panel fold siempre" id="nueva"{{if or .Error (not .Subs)}} open{{end}}>
   <summary>Nueva suscripción</summary>
   <form method="post" action="{{.Base}}/suscripcion/nueva">
+    <h2 class="titulo">Nueva suscripción</h2>
     {{template "subfields" .Form}}
     <div class="actions"><button class="btn primary big">Guardar</button></div>
   </form>
 </details>
+</div>
+</div>
 {{template "foot" .}}{{end}}

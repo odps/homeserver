@@ -1,0 +1,19 @@
+{
+  "position": {
+    "asset_id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+    "symbol": "BTC",
+    "name": "BTC",
+    "quantity": 0.015000000000000001,
+    "currency": "EUR",
+    "price": 50120,
+    "price_at": "2026-11-06T11:00:00Z",
+    "price_from": "market",
+    "value_cents": 75180,
+    "day_pct": 0.34,
+    "gain_cents": 1505,
+    "gain_pct": 2.04,
+    "platforms": [
+      "Kraken"
+    ]
+  }
+}

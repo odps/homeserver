@@ -52,7 +52,7 @@ func TestSeDiceLoQueNoSeSabe(t *testing.T) {
 	s.cae = true
 	s.play("", []toolCall{callFor("gastos_apuntar", `{"importe":"12"}`)})
 	a.handle(ctx, a.tg(c), c, msg(42, "apunta 12 € de la comida"))
-	const aviso = "No sé si llegó a hacerse esto: gastos: apuntar. Míralo antes de repetirlo."
+	const aviso = "No sé si llegó a hacerse esto: apuntar un gasto o un ingreso. Míralo antes de repetirlo."
 	if runs != 1 || !strings.Contains(tgf.last(), aviso) || strings.Contains(tgf.last(), "sí quedó hecho") {
 		t.Fatalf("%d, Telegram: %q", runs, tgf.last())
 	}

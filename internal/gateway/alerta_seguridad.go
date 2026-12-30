@@ -29,6 +29,8 @@ func textoSeguridad(evento string) string {
 		return avisoLlave
 	case "movil_nuevo":
 		return "Seguridad: se ha unido un móvil con la app a una cuenta. Si no has sido tú, quítalo en Mi cuenta."
+	case "datos_exportados":
+		return "Seguridad: se han descargado los datos de una cuenta. Si no has sido tú, cambia la contraseña y cierra las demás sesiones en Mi cuenta."
 	case "codigo_recuperacion":
 		return "Seguridad: se ha usado un código de recuperación."
 	case "codigos_fallados":

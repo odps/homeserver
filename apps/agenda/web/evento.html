@@ -1,30 +1,42 @@
 {{define "evento.html"}}{{template "head" .}}
 {{$f := .Form}}{{$task := eq .Form.Kind "tarea"}}
-<section class="hero compact">
-  <p class="eyebrow">{{if $task}}Tarea{{else}}Evento{{end}}</p>
-  <h1 class="date">{{if $f.ID}}{{if $task}}Editar tarea{{else}}Editar evento{{end}}{{else}}{{if $task}}Nueva tarea{{else}}Nuevo evento{{end}}{{end}}</h1>
-  {{if $f.ID}}<div class="hero-meta">{{with $f.RepeatText}}<span>Se repite {{.}}</span>{{end}}{{if $f.Done}}<span>Hecha</span>{{end}}{{if $f.Maps}}<a href="{{$f.Maps}}" target="_blank" rel="noopener">Ver en el mapa</a>{{if $f.Route}}<a href="{{$f.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{end}}</div>{{end}}
+{{if $f.Source}}{{/* Lo de Papeles: se ve aquí, y se cambia allí. */ -}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/?desde={{$f.Date}}">Agenda</a></p>
+  <h1>{{$f.Title}}</h1>
+</section>
+<dl class="facts">
+  <div><dt>Día</dt><dd>{{birthday $f.Date}}</dd></div>
+  {{with $f.Others}}<div><dt>Avisos</dt><dd><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></dd></div>{{end}}
+  {{with $f.Location}}<div><dt>Lugar</dt><dd>{{if $f.Maps}}<a href="{{$f.Maps}}" target="_blank" rel="noopener">{{.}}</a>{{else}}{{.}}{{end}}</dd></div>{{end}}
+</dl>
+<p class="help">Lo pone Papeles: la fecha y los avisos se cambian allí.</p>
+<div class="actions"><a class="btn acento" href="{{$f.SourceAt}}">Abrir en Papeles</a></div>
+{{else}}
+<section class="hero">
+  <h1>{{if $f.ID}}{{if $task}}Editar tarea{{else}}Editar evento{{end}}{{else}}{{if $task}}Nueva tarea{{else}}Nuevo evento{{end}}{{end}}</h1>
+  {{if $f.ID}}<div class="hero-meta">{{with $f.RepeatText}}<span>Se repite {{.}}</span>{{end}}{{if $f.Done}}<span>Hecha</span>{{end}}{{if $f.Route}}<a href="{{$f.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{if $f.Maps}}<a href="{{$f.Maps}}" target="_blank" rel="noopener">Ver en el mapa</a>{{end}}</div>{{end}}
 </section>
 
-<form class="panel form" method="post" action="{{if $f.ID}}{{.Base}}/evento/{{$f.ID}}{{else}}{{.Base}}/evento{{end}}">
+<form class="panel" method="post" action="{{if $f.ID}}{{.Base}}/evento/{{$f.ID}}{{else}}{{.Base}}/evento{{end}}">
   <input type="hidden" name="tipo" value="{{$f.Kind}}">
   <label class="field">Título
-    <input name="titulo" value="{{$f.Title}}" required maxlength="300" autocomplete="off" placeholder="{{if $task}}p. ej. Llamar al fontanero{{else}}p. ej. Dentista{{end}}"{{if not $f.ID}} autofocus{{end}}></label>
+    <input name="titulo" value="{{$f.Title}}" required maxlength="300" autocomplete="off" placeholder="{{if $task}}p. ej. Llamar al fontanero{{else}}p. ej. Dentista{{end}}"{{if not (or $f.ID .Error)}} autofocus{{end}} {{.Invalid "titulo"}}>{{.FieldError "titulo"}}</label>
 
   <fieldset class="fs">
-    <legend class="label">{{if $task}}Vencimiento{{else}}Cuándo{{end}}</legend>
-    <div class="pair dt">
+    <legend class="vh">{{if $task}}Vencimiento{{else}}Cuándo{{end}}</legend>
+    <div class="form-grid dt">
       <label class="field">{{if $task}}Fecha <span class="help">opcional</span>{{else}}Empieza{{end}}
-        <input type="date" name="fecha" value="{{$f.Date}}"{{if not $task}} required{{end}}></label>
+        <input type="date" name="fecha" value="{{$f.Date}}"{{if not $task}} required{{end}} {{.Invalid "fecha"}}>{{.FieldError "fecha"}}</label>
       <label class="field">Hora <span class="help">opcional</span>
         <input type="time" name="hora" value="{{$f.Start}}"></label>
     </div>
     {{if $task}}
-    <p class="help">Sin fecha, queda en «Pendiente». Con hora, te avisa a esa hora si no eliges otro aviso.</p>
+    <p class="help">Sin fecha, sale en la portada y en Tareas. Con hora, te avisa a esa hora si no eliges otro aviso.</p>
     {{else}}
-    <div class="pair dt">
+    <div class="form-grid dt">
       <label class="field">Termina
-        <input type="date" name="fecha_fin" value="{{$f.EndDate}}"></label>
+        <input type="date" name="fecha_fin" value="{{$f.EndDate}}" {{.Invalid "fecha_fin"}}>{{.FieldError "fecha_fin"}}</label>
       <label class="field">Hora de fin
         <input type="time" name="hora_fin" value="{{$f.End}}"></label>
       {{with $f.Proposed}}<input type="hidden" name="propuesto" value="{{.}}">{{end}}
@@ -34,11 +46,11 @@
   </fieldset>
 
   {{if $task}}<input type="hidden" name="lugar" value="{{$f.Location}}">{{else}}
-  <label class="field">Lugar <span class="help">Dirección o sitio: tendrá enlace a Google Maps</span>
+  <label class="field">Lugar <span class="help">dirección o sitio, para «Cómo llegar»</span>
     <input name="lugar" value="{{$f.Location}}" autocomplete="off" placeholder="p. ej. Calle Mayor 3, Madrid"></label>
   {{end}}
 
-  <div class="pair">
+  <div class="form-grid">
     <label class="field">Repetir
       <select name="repetir">
         <option value=""{{if eq $f.Repeat ""}} selected{{end}}>No se repite</option>
@@ -74,15 +86,12 @@
     <textarea name="notas" rows="4" placeholder="Opcional">{{$f.Notes}}</textarea></label>
 
   <div class="actions">
-    <button class="btn primary">{{if $f.ID}}Guardar cambios{{else if $task}}Crear tarea{{else}}Crear evento{{end}}</button>
+    <button class="btn acento">{{if $f.ID}}Guardar{{else if $task}}Crear tarea{{else}}Crear evento{{end}}</button>
     <a class="btn ghost" href="{{if $task}}{{.Base}}/tareas{{else}}{{.Base}}/{{end}}">Cancelar</a>
   </div>
 </form>
 
-{{if $f.ID}}
-<form class="dangerzone" method="post" action="{{.Base}}/evento/{{$f.ID}}/borrar">
-  <p>Borrar {{if $task}}esta tarea{{else}}este evento{{end}}{{if $f.RepeatText}} y <strong>todas sus repeticiones</strong>{{end}}. También desaparece del móvil.</p>
-  <button class="btn danger">Borrar {{if $task}}tarea{{else}}evento{{end}}</button>
-</form>
-{{end}}
-{{template "foot" .}}{{end}}
+{{if $f.ID}}{{$what := "¿Borrar este evento?"}}{{if $task}}{{$what = "¿Borrar esta tarea?"}}{{end}}
+{{$text := "Desaparece también del móvil."}}{{if $f.RepeatText}}{{$text = "Desaparece también del móvil, con todas sus repeticiones."}}{{end}}
+{{template "confirm" (confirm . (printf "/evento/%d" $f.ID) "Borrar, también del móvil." $what $text "Borrar")}}{{end}}
+{{end}}{{template "foot" .}}{{end}}

@@ -69,7 +69,7 @@ func (w *testWeb) list(rw http.ResponseWriter, r *http.Request, who app.Identity
 	d := &pageData{Page: ui.Page{Tab: "movimientos"}, Month: ui.Months{Label: "Noviembre", Prev: "?mes=2026-10", Next: "?mes=2026-12"},
 		Options: []ui.Option{{Key: "1", Label: "Comida", Selected: true}, {Key: "2", Label: "Casa"}}, Chart: chart.Chart()}
 	if r.URL.Query().Get("mal") != "" {
-		d.Error, d.Status = app.Bad("El importe no es un número."), http.StatusUnprocessableEntity
+		d.Error, d.Field, d.Status = app.Bad("El importe no es un número."), "importe", http.StatusUnprocessableEntity
 	}
 	return w.site.Render(rw, r, "muestra.html", d)
 }

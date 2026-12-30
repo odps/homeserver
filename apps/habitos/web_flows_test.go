@@ -75,7 +75,7 @@ func TestWebFlows(t *testing.T) {
 	}
 
 	// Marcar desde Hoy: hecho, sumar, fijar y deshacer.
-	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Beber agua") || !strings.Contains(body, "1 vasos</span>") || !strings.Contains(body, "Marcar") {
+	if code, body := e.get("/", "ana"); code != 200 || !strings.Contains(body, "Beber agua") || !strings.Contains(body, "&#43;1</button>") || !strings.Contains(body, "0 de 2") {
 		t.Fatalf("hoy: %d %s", code, body)
 	}
 	mark := func(id, action, qty, from string) (int, string) {
@@ -135,7 +135,7 @@ func TestWebFlows(t *testing.T) {
 	e.post("/habito/"+stretch+"/archivar", "ana", url.Values{"on": {"0"}})
 
 	// Diario.
-	if code, body := e.get("/diario", "ana"); code != 200 || !strings.Contains(body, "Nada escrito este mes") || !strings.Contains(body, `name="animo" value="0" checked`) {
+	if code, body := e.get("/diario", "ana"); code != 200 || !strings.Contains(body, "Nada escrito este mes") || strings.Contains(body, " checked><b>") {
 		t.Fatalf("diario vacío: %d", code)
 	}
 	entry := url.Values{"dia": {today}, "animo": {"4"}, "energia": {"3"}, "sueno": {"7,5"}, "nota": {"Una nota inventada para la prueba"}, "etiquetas": {"trabajo, paseo"}}
@@ -143,8 +143,11 @@ func TestWebFlows(t *testing.T) {
 		t.Fatalf("diario: %q", loc)
 	}
 	if _, body := e.get("/diario", "ana"); !strings.Contains(body, "Una nota inventada") || !strings.Contains(body, `name="animo" value="4" checked`) ||
-		!strings.Contains(body, `<polyline class="mood"`) && !strings.Contains(body, `class="pt-mood"`) || !strings.Contains(body, "7,5 h de sueño") {
+		!strings.Contains(body, "7,5 h de sueño") {
 		t.Fatal("no sale lo escrito")
+	}
+	if _, body := e.get("/datos", "ana"); !strings.Contains(body, `class="pt-mood"`) || !strings.Contains(body, "noviembre de 2026") {
+		t.Fatal("el mes no está en Datos")
 	}
 	entry.Set("sueno", "mucho")
 	if code, _, body := e.post("/diario", "ana", entry); code != 200 || !strings.Contains(body, "Las horas de sueño") || !strings.Contains(body, "Una nota inventada") {

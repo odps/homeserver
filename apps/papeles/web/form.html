@@ -1,40 +1,40 @@
 {{define "form.html"}}{{template "head" .}}
 {{$f := .Form}}
-<section class="hero compact">
-  <p class="eyebrow">{{if $f.ID}}<a href="{{.Base}}/doc/{{$f.ID}}">{{$f.Title}}</a>{{else}}<a href="{{.Base}}/">Documentos</a>{{end}}</p>
-  <h1 class="date">{{if $f.ID}}Editar{{else}}Nuevo documento{{end}}</h1>
-</section>
+<header class="hero">
+  <p class="eyebrow">{{if $f.ID}}<a href="{{.Base}}/doc/{{$f.ID}}">{{$f.Title}}</a>{{else}}<a href="{{.Base}}/">Papeles</a>{{end}}</p>
+  <h1>{{.Title}}</h1>
+</header>
 
-<form class="panel form" method="post" action="{{.Base}}/doc/{{$f.ID}}">
-  <label class="field">Tipo
-    <select name="tipo" required>
-      {{range .Types}}<option value="{{.Key}}"{{if eq .Key $f.Type}} selected{{end}}>{{.Label}}</option>{{end}}
-    </select>
-  </label>
-  <label class="field">Título <input name="titulo" value="{{$f.Title}}" maxlength="120" required placeholder="Por ejemplo, DNI de Ana"></label>
-  <label class="field">Titular <span class="help">si no es tuyo</span> <input name="titular" value="{{$f.Holder}}" maxlength="80" autocomplete="off"></label>
-  <label class="field">Número <input name="numero" value="{{$f.Number}}" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-  <label class="field">Emisor o compañía <input name="emisor" value="{{$f.Issuer}}" maxlength="120" placeholder="Por ejemplo, Seguro Ejemplo"></label>
-  <div class="two">
-    <label class="field">Emisión <input type="date" name="emision" value="{{$f.Issued}}"></label>
-    <label class="field">Caducidad <input type="date" name="caducidad" value="{{$f.Expires}}"></label>
+{{- /* El alta va a …/archivo, la ruta en la que la pasarela deja subir ficheros. */ -}}
+{{if $f.ID}}<form class="panel" method="post" action="{{.Base}}/doc/{{$f.ID}}">
+{{else}}<form class="panel" method="post" action="{{.Base}}/doc/0/archivo" enctype="multipart/form-data">
+  {{template "elegir" .}}{{end}}
+  <div class="form-grid">
+    <label class="field">Tipo
+      <select name="tipo" required {{.Invalid "tipo"}}>
+        {{range .Types}}<option value="{{.Key}}"{{if eq .Key $f.Type}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>{{.FieldError "tipo"}}
+    </label>
+    <label class="field">Caducidad <span class="help">si caduca</span> <input type="date" name="caducidad" value="{{$f.Expires}}" {{.Invalid "caducidad"}}>{{.FieldError "caducidad"}}</label>
   </div>
-  <div class="two">
-    <label class="field">Se renueva cada <span class="help">meses; 12 si es anual</span> <input type="number" name="cada_meses" value="{{$f.Months}}" min="0" max="120" inputmode="numeric"></label>
-    <label class="field">Importe <span class="help">€</span> <input name="importe" value="{{$f.Amount}}" inputmode="decimal" maxlength="16" placeholder="0,00"></label>
-  </div>
-  <label class="field">Avisos <span class="help">días antes, separados por comas</span> <input name="avisos" value="{{$f.Alerts}}" maxlength="40" placeholder="Los del tipo"></label>
-  <details class="topic">
-    <summary><span class="topic-name">Avisos de cada tipo</span><span class="chev" aria-hidden="true"></span></summary>
-    <div class="topic-body">
-      <p class="help">Vacío: los del tipo. 0: sin avisos. Los avisos te llegan desde la Agenda.</p>
-      <ul class="type-alerts">{{range .Types}}<li><span>{{.Label}}</span> <span class="muted">{{.Alerts}}</span></li>{{end}}</ul>
+  <details class="fold mas"{{if or $f.ID .InMore}} open{{end}}>
+    <summary>Más datos</summary>
+    <label class="field">Título{{if not $f.ID}} <span class="help">vacío, el tipo y el titular</span>{{end}} <input name="titulo" value="{{$f.Title}}" maxlength="120" placeholder="Por ejemplo, DNI de Ana"{{if $f.ID}} required{{end}} {{.Invalid "titulo"}}>{{.FieldError "titulo"}}</label>
+    <div class="form-grid">
+      <label class="field">Número <input name="numero" value="{{$f.Number}}" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" {{.Invalid "numero"}}>{{.FieldError "numero"}}</label>
+      <label class="field">Titular <span class="help">si no es tuyo</span> <input name="titular" value="{{$f.Holder}}" maxlength="80" autocomplete="off" {{.Invalid "titular"}}>{{.FieldError "titular"}}</label>
+      <label class="field">Emisor o compañía <input name="emisor" value="{{$f.Issuer}}" maxlength="120" {{.Invalid "emisor"}}>{{.FieldError "emisor"}}</label>
+      <label class="field">Emisión <input type="date" name="emision" value="{{$f.Issued}}" {{.Invalid "emision"}}>{{.FieldError "emision"}}</label>
+      <label class="field">Se renueva cada <span class="help">meses</span> <input type="number" name="cada_meses" value="{{$f.Months}}" min="0" max="120" inputmode="numeric" placeholder="12 si es anual" {{.Invalid "cada_meses"}}>{{.FieldError "cada_meses"}}</label>
+      <label class="field">Importe <span class="help">€</span> <input name="importe" value="{{$f.Amount}}" inputmode="decimal" maxlength="16" placeholder="0,00" {{.Invalid "importe"}}>{{.FieldError "importe"}}</label>
     </div>
+    <label class="field">Avisos <span class="help">días antes, con comas; 0, ninguno</span> <input name="avisos" value="{{$f.Alerts}}" maxlength="40" placeholder="Los de su tipo" {{.Invalid "avisos"}}>{{.FieldError "avisos"}}</label>
+    <details class="fold">
+      <summary>Los avisos de cada tipo</summary>
+      <dl class="datos">{{range .Types}}<div><dt>{{.Label}}</dt><dd>{{.Alerts}}</dd></div>{{end}}</dl>
+    </details>
+    <label class="field">Notas <textarea name="notas" rows="4" maxlength="4000" autocomplete="off" {{.Invalid "notas"}}>{{$f.Note}}</textarea>{{.FieldError "notas"}}</label>
   </details>
-  <label class="field">Notas <textarea name="notas" rows="4" maxlength="4000" autocomplete="off">{{$f.Note}}</textarea></label>
-  <div class="actions">
-    <button class="btn primary big">Guardar</button>
-    <a class="btn ghost" href="{{.Base}}/{{if $f.ID}}doc/{{$f.ID}}{{end}}">Cancelar</a>
-  </div>
+  <div class="actions"><button class="btn primary big">Guardar</button></div>
 </form>
 {{template "foot" .}}{{end}}

@@ -15,12 +15,11 @@ import (
 	"homeserver/platform/ui"
 )
 
-// Lo que comparten las apps de formularios que aún llevan su hoja de estilos y no la común
-// (ui.App.ShellOnly; al quitárselo a una, se quita de la lista): los colores, los campos y
-// las pestañas. De la carcasa ya responden los tests de platform/ui. Está aquí por ser la
-// primera de la lista; lee los ficheros de todas.
+// Lo que comparten las apps de formularios: los colores, los campos y las pestañas. De la hoja
+// común ya responden los tests de platform/ui; aquí se mira lo que llega con la de cada una
+// detrás. Está aquí por ser la primera de la lista; lee los ficheros de todas.
 
-var familia = []string{"agenda", "cartera", "casa", "coche", "compra", "entreno", "habitos", "leer", "noticias", "papeles", "series"}
+var familia = []string{"agenda", "asistente", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "leer", "noticias", "papeles", "series"}
 
 func ficheroWeb(t *testing.T, app, name string) string {
 	t.Helper()
@@ -38,11 +37,15 @@ var acento = regexp.MustCompile(`ui\.Accent\{(?:Light: )?"(#[0-9a-f]{6})", (?:Da
 func hoja(t *testing.T, app string) string {
 	t.Helper()
 	css := ficheroWeb(t, app, "static/app.css")
-	m := acento.FindStringSubmatch(ficheroWeb(t, app, "../web.go"))
-	if m == nil {
-		t.Fatalf("%s: no se encuentra su acento en web.go", app)
+	src := "../web.go"
+	if app == "asistente" {
+		src = "../app.go"
 	}
-	kit, err := ui.New(ui.App{Title: app, Accent: ui.Accent{Light: m[1], Dark: m[2]}, ShellOnly: true, Web: fstest.MapFS{
+	m := acento.FindStringSubmatch(ficheroWeb(t, app, src))
+	if m == nil {
+		t.Fatalf("%s: no se encuentra su acento", app)
+	}
+	kit, err := ui.New(ui.App{Title: app, Accent: ui.Accent{Light: m[1], Dark: m[2]}, Web: fstest.MapFS{
 		"web/vacia.html":      {Data: []byte(`{{define "vacia"}}{{end}}`)}, // tiene que haber alguna
 		"web/static/icon.svg": {Data: []byte(ficheroWeb(t, app, "static/icon.svg"))},
 		"web/static/app.css":  {Data: []byte(css)},

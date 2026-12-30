@@ -239,6 +239,208 @@
         }
       }
     },
+    "/api/v1/cartera/operation.create": {
+      "post": {
+        "operationId": "operation.create",
+        "summary": "Apuntar una operación",
+        "description": "Apunta en la cartera algo ya hecho en otro sitio: una compra, una venta, un dividendo, una recompensa o una comisión de un activo que ya está en ella. Solo lo escribe: no compra, no vende ni mueve dinero. No deja apuntar que sale más de lo que había",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "asset_id": {
+                    "type": "string",
+                    "description": "uno que ya esté en la cartera"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "description": "buy (compra), sell (venta), dividend (dividendo), reward (recompensa o staking) o fee (comisión suelta)"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "AAAA-MM-DD, hoy como muy tarde"
+                  },
+                  "quantity": {
+                    "type": "number",
+                    "description": "unidades: en buy, sell y reward; en fee, si se cobró en unidades"
+                  },
+                  "price": {
+                    "type": "number",
+                    "description": "de una unidad, en buy y sell. En reward puede faltar: lo que valía ese día"
+                  },
+                  "total": {
+                    "type": "number",
+                    "description": "el importe bruto de un dividend o el de una fee; en las demás, en vez de price"
+                  },
+                  "fee": {
+                    "type": "number",
+                    "description": "la comisión de buy o sell, o la retención de un dividend"
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "la de los importes, con tres letras; si falta, la del activo"
+                  },
+                  "platform": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "asset_id",
+                  "kind",
+                  "day"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "asset_id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "kind": "buy",
+                "day": "2026-11-05",
+                "quantity": 0.5,
+                "price": 48000,
+                "fee": 12.5,
+                "platform": "Kraken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "position": {
+                      "type": "object",
+                      "properties": {
+                        "asset_id": {
+                          "type": "string"
+                        },
+                        "symbol": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "currency": {
+                          "type": "string",
+                          "description": "la de price"
+                        },
+                        "price": {
+                          "type": "number",
+                          "description": "de una unidad; falta si no se sabe"
+                        },
+                        "price_at": {
+                          "type": "string",
+                          "description": "de cuándo es el precio"
+                        },
+                        "price_from": {
+                          "type": "string",
+                          "description": "market (su fuente), manual (puesto a mano), close (el último cierre guardado) u operation (el de su última operación)"
+                        },
+                        "value_cents": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "en euros; falta si no hay precio (en céntimos: 12,50 € son 1250)"
+                        },
+                        "day_pct": {
+                          "type": "number",
+                          "description": "lo de hoy; falta si no ha cambiado o no se sabe"
+                        },
+                        "gain_cents": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "description": "frente a lo que costó, en euros (en céntimos: 12,50 € son 1250)"
+                        },
+                        "gain_pct": {
+                          "type": [
+                            "null",
+                            "number"
+                          ]
+                        },
+                        "platforms": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "dónde está, si se apuntó: de donde hay más a donde hay menos"
+                        }
+                      },
+                      "description": "cómo queda el activo; con quantity 0, ya no se tiene",
+                      "required": [
+                        "asset_id",
+                        "symbol",
+                        "name",
+                        "quantity",
+                        "currency"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "position"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/cartera/portfolio.get": {
       "post": {
         "operationId": "portfolio.get",
@@ -357,6 +559,13 @@
                               "null",
                               "number"
                             ]
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "dónde está, si se apuntó: de donde hay más a donde hay menos"
                           }
                         },
                         "required": [

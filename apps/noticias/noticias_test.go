@@ -208,7 +208,7 @@ func TestDigestFlow(t *testing.T) {
 
 	h.svc.collect(ctx, readAll)
 	_, body := h.do(t, "GET", "/", nil)
-	for _, want := range []string{"Buenos días, Ana", "Hoy destaca el plan de vivienda.", "Lo más importante", "Sánchez anuncia", "3 medios",
+	for _, want := range []string{`<h1 class="fecha">`, "Hoy destaca el plan de vivienda.", "Lo más importante", "Sánchez anuncia", "3 medios",
 		"Lluvias torrenciales", "Programación", "Sale Go 1.27 con mejoras", "Blog Go", "Novedades de mi hobby", `href="https://a.es/vivienda"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("falta %q en el digest", want)
@@ -249,6 +249,47 @@ func TestDigestFlow(t *testing.T) {
 	}
 	if _, body := h.do(t, "GET", "/ajustes", nil); !strings.Contains(body, "Mi blog") || !strings.Contains(body, "«golang»") {
 		t.Fatal("los ajustes no muestran el interés y su feed")
+	}
+}
+
+// Un ajuste que no vale se dice en su campo, con lo que se había escrito y sin guardar nada;
+// y borrar un interés se pregunta antes.
+func TestSettingsMistakes(t *testing.T) {
+	h := newHarness(t)
+	resp, body := h.do(t, "POST", "/ajustes", url.Values{"part": {"digest"}, "digest_at": {"06:30"}, "top_count": {"99"}, "world_count": {"4"}, "topic_count": {"3"}})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `id="mal-top_count"`) || !strings.Contains(body, `value="06:30"`) || !strings.Contains(body, `value="99"`) {
+		t.Fatalf("cantidad imposible: %d", resp.StatusCode)
+	}
+	if p, _ := h.svc.store.prefs(t.Context(), "ana"); p.DigestAt == "06:30" || p.TopCount == 99 {
+		t.Fatalf("se ha guardado: %+v", p)
+	}
+	if _, body := h.do(t, "POST", "/ajustes", url.Values{"part": {"secciones"}, "reddit": {"no vale!"}}); !strings.Contains(body, `id="mal-reddit"`) || !strings.Contains(body, `value="no vale!"`) {
+		t.Error("el subforo mal escrito no se dice en su campo")
+	}
+	if _, body := h.do(t, "POST", "/ajustes", url.Values{"part": {"secciones"}, "reddit": {"s1x s2x s3x s4x s5x s6x s7x s8x s9x t1x t2x"}}); !strings.Contains(body, "Son 11 subforos, y caben 10.") || !strings.Contains(body, "s1x s2x") {
+		t.Error("los subforos que no caben se pierden sin decirlo")
+	}
+
+	resp, _ = h.do(t, "POST", "/temas", url.Values{"name": {"Trenes"}, "query": {"tren"}})
+	topics, _ := h.svc.store.topics(t.Context(), "ana")
+	if len(topics) != 1 {
+		t.Fatal("no se añade")
+	}
+	id := topics[0].ID
+	if to := resp.Header.Get("Location"); to != fmt.Sprintf("/ajustes?ok=tema&tema=%d#tema-%d", id, id) && to != fmt.Sprintf("/ajustes?tema=%d&ok=tema#tema-%d", id, id) {
+		t.Errorf("tras añadir: %q", to)
+	}
+	if _, body := h.do(t, "GET", fmt.Sprintf("/ajustes?tema=%d&ok=tema", id), nil); !strings.Contains(body, `<p class="hecho">Interés guardado.`) {
+		t.Error("junto al interés no se dice que se ha guardado")
+	}
+	if _, body := h.do(t, "GET", "/ajustes", nil); strings.Contains(body, "Sí, borrar") {
+		t.Error("se borra sin preguntar")
+	}
+	if _, body := h.do(t, "GET", fmt.Sprintf("/ajustes?quitar=%d", id), nil); !strings.Contains(body, "Sí, borrar") || !strings.Contains(body, "Trenes") {
+		t.Error("no pregunta antes de borrar")
+	}
+	if topics, _ := h.svc.store.topics(t.Context(), "ana"); len(topics) != 1 {
+		t.Error("preguntar ya lo borra")
 	}
 }
 

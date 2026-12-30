@@ -27,6 +27,7 @@ const (
 // atender sirve, repasa las cuentas y manda los avisos hasta que ctx se cierra.
 func (g *gateway) atender(ctx context.Context, addr string, espera, ronda time.Duration) error {
 	g.repaso(g.clock())
+	defer func() { g.guardaAperturas(g.clock()) }()
 	defer g.audit.parar()
 	go func() {
 		t := time.NewTicker(cadaRepaso)

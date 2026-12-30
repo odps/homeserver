@@ -21,10 +21,10 @@ func midnight(day time.Time) time.Time {
 }
 
 // kwh es un precio de la luz: «0,172 €/kWh».
-func kwh(p float64) string { return fmtes.Num(p, 3) + " €/kWh" }
+func kwh(p float64) string { return price(p) + " €/kWh" }
 
-// kwhShort es el precio sin unidad, para la gráfica: «0,17».
-func kwhShort(p float64) string { return fmtes.Num(p, 2) }
+// price es el mismo sin la unidad, donde ya se ha dicho.
+func price(p float64) string { return fmtes.Num(p, 3) }
 
 // longDate es «lunes, 9 de noviembre».
 func longDate(d time.Time) string {

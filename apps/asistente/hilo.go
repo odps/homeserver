@@ -477,11 +477,14 @@ func notaReintento(hecho []resultado) string {
 
 // ---- Las órdenes ----
 
-const ayuda = `Hola, soy tu asistente del homeserver. Puedes preguntarme por tu agenda, tus libros o tus gastos, pedirme varias cosas a la vez, que busque algo en internet o que te apunte una nota.
+const ayuda = `Hola, soy Talia. Puedes preguntarme por tu agenda, tus libros o tus gastos, pedirme varias cosas a la vez, que busque algo en internet o que te apunte una nota.
 
 %s
 
 Órdenes:
+/hoy — lo que te queda hoy en la agenda, y los hábitos sin marcar
+/gasto — apuntar un gasto: /gasto 3,20 café
+/compra — añadir a la lista de la compra: /compra leche y pan
 /nuevo — empezar una conversación nueva (olvido el hilo, no lo que recuerdo de ti)
 /memoria — lo que recuerdo de ti, y olvidarlo
 /notas — ver tus últimas notas
@@ -521,6 +524,12 @@ func (a *agent) orden(ctx context.Context, c config, v via, texto string) (r avi
 			return say("No he podido empezar de nuevo. Prueba en un momento.")
 		}
 		return say("Conversación nueva. ¿En qué te ayudo?")
+	case "/gasto":
+		return say(a.ordenGasto(ctx, c, arg))
+	case "/compra":
+		return say(a.ordenCompra(ctx, c, arg))
+	case "/hoy":
+		return say(a.ordenHoy(ctx, c))
 	case "/memoria":
 		return a.ordenMemoria(ctx, c, arg), true
 	case "/notas":

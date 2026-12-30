@@ -1,30 +1,29 @@
 {{define "ejercicios.html"}}{{template "head" .}}
-<section class="hero compact">
-  <p class="eyebrow">Ejercicios</p>
-  <h1 class="date">{{if .Searched}}«{{.Query}}»{{else}}Lo que haces{{end}}</h1>
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
+  <h1 class="titular">{{if .Searched}}«{{.Query}}»{{else}}Lo que haces{{end}}</h1>
   <div class="hero-meta">
     <span>{{len .Stats}} ejercicio{{if ne (len .Stats) 1}}s{{end}} apuntado{{if ne (len .Stats) 1}}s{{end}}</span>
   </div>
 </section>
 
-<div class="toolbar">
+<div>
   <form class="search" role="search" method="get" action="{{.Base}}/ejercicios">
     <label class="vh" for="q">Buscar en el catálogo</label>
     <input id="q" type="search" name="q" value="{{.Query}}" maxlength="80" placeholder="Buscar en el catálogo: sentadilla, remo, pecho…" autocomplete="off">
     <button class="btn">Buscar</button>
   </form>
-  {{if .Searched}}<div class="quick"><a class="btn ghost" href="{{.Base}}/ejercicios">Ver los tuyos</a></div>{{end}}
+  {{if .Searched}}<a class="link" href="{{.Base}}/ejercicios">Ver los tuyos</a>{{end}}
 </div>
 
 {{if .Searched}}
 <section class="group">
   <h2 class="label">En el catálogo</h2>
   {{with .Results}}
-  <ul class="list people">{{range .}}
-    <li class="row"><a class="row-main" href="{{$.Base}}/ejercicio/{{.Clave}}">
-      <span class="title">{{.Nombre}}</span>
-      <span class="meta">{{range $i, $m := .Musculo}}{{if $i}}, {{end}}{{muscle $m}}{{end}}</span>
-      <span class="arrow" aria-hidden="true">→</span>
+  <ul class="rows">{{range .}}
+    <li class="row"><a class="row-link" href="{{$.Base}}/ejercicio/{{.Clave}}">
+      <span class="row-main row-title">{{.Nombre}}</span>
+      <span class="row-meta">{{range $i, $m := .Musculo}}{{if $i}}, {{end}}{{muscle $m}}{{end}}</span>
     </a></li>{{end}}
   </ul>
   {{else}}
@@ -36,11 +35,10 @@
 {{with .Stats}}
 <section class="group">
   {{if $.Searched}}<h2 class="label">Los tuyos</h2>{{end}}
-  <ul class="list people">{{range .}}
-    <li class="row"><a class="row-main" href="{{$.Base}}/ejercicio/{{.Key}}">
-      <span class="title">{{.Name}}</span>
-      <span class="meta"><span>{{.Times}} {{if eq .Times 1}}vez{{else}}veces{{end}}</span><span>última: {{.Last}}</span></span>
-      <span class="arrow" aria-hidden="true">→</span>
+  <ul class="rows">{{range .}}
+    <li class="row"><a class="row-link" href="{{$.Base}}/ejercicio/{{.Key}}">
+      <span class="row-main row-title">{{.Name}}</span>
+      <span class="row-meta"><span>{{.Times}} {{if eq .Times 1}}vez{{else}}veces{{end}}</span><span>última: {{.Last}}</span></span>
     </a></li>{{end}}
   </ul>
 </section>

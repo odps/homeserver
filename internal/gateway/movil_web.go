@@ -3,10 +3,13 @@ package gateway
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"rsc.io/qr"
 
 	"homeserver/internal/gateway/hub"
 )
@@ -186,6 +189,12 @@ func (g *gateway) abreDesdeApp(w http.ResponseWriter, r *http.Request) {
 // ---- Descargarla ----
 
 func (g *gateway) descargas(w http.ResponseWriter, r *http.Request) {
-	g.pinta(w, r, http.StatusOK, kitHub(), "descargas", &hub.Descargas{Marco: g.marco(r, "La app para Android"), APK: apkApp,
-		Abrir: aLaApp("servidor", url.Values{"u": {origenDe(r)}}), Origen: origenDe(r), EnMovil: strings.Contains(r.UserAgent(), "Android")})
+	d := &hub.Descargas{Marco: g.marco(r, "La app para Android"), APK: apkApp,
+		Abrir: aLaApp("servidor", url.Values{"u": {origenDe(r)}}), Origen: origenDe(r)}
+	if !strings.Contains(r.UserAgent(), "Android") {
+		if c, err := qr.Encode(origenDe(r)+rutaDescargas, qr.M); err == nil {
+			d.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(c.PNG()))
+		}
+	}
+	g.pinta(w, r, http.StatusOK, kitHub(), "descargas", d)
 }

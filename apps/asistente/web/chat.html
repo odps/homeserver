@@ -3,14 +3,15 @@
 {{define "trozos"}}{{range .}}{{if .U}}<a href="{{.U}}"{{if ne (slice .U 0 1) "/"}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}</a>{{else if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}{{end}}{{end}}
 
 {{define "chat.html"}}{{template "head" .}}
-<h1 class="vh">Chat con el asistente</h1>
+<h1 class="vh">Talia</h1>
+<div class="entero charla"><div class="conversacion">
 {{with .Falta}}<p class="note warn">{{.}}</p>{{end}}
 {{if .Antes}}<p class="mas"><a class="btn small" href="{{.Base}}/?antes={{.Antes}}">Ver lo anterior</a></p>{{end}}
 <div class="hilo" id="hilo" role="log" aria-label="Conversación" aria-live="off" data-base="{{.Base}}" data-seq="{{.Seq}}" data-cuenta="{{.Cuenta}}"{{if .Viejos}} data-viejos{{end}}>
 {{if .Vacio}}<section class="empty" id="vacia">
   <p class="big">¿En qué te ayudo?</p>
-  <p>Es la misma conversación que en Telegram. Puedes preguntarme, por ejemplo:</p>
-  <ul class="ejemplos"><li>¿Qué tengo mañana por la tarde?</li><li>Apunta 20 € de gasolina y dime cómo va el mes</li><li>Recuerda que prefiero entrenar por la tarde</li></ul>
+  <p>Escríbeme como a cualquiera, o toca una para empezar:</p>
+  <div class="ejemplos">{{range ejemplos}}<button class="btn" form="escribe" name="texto" value="{{.}}">{{.}}</button>{{end}}</div>
 </section>{{end}}
 {{range .Hilo}}{{if .Dia}}<p class="raya" data-dia="{{.Dia}}"><span>{{.Dia}}</span></p>
 {{else if .Raya}}<p class="raya nueva"><span>{{.Raya}}</span></p>
@@ -25,7 +26,7 @@
   {{if eq .Estado "pendiente"}}<p class="que">{{.Titulo}}</p>
   <p class="texto">{{.Texto}}</p>
   {{with .Porque}}<p class="porque">{{.}}</p>{{end}}
-  <form class="botones" method="post" action="{{$.Base}}/preguntas/{{.ID}}"><button class="btn small {{if .Borra}}danger{{else}}primary{{end}}" name="si" value="1">{{if .Borra}}Borrar{{else}}Confirmar{{end}}</button><button class="btn small" name="si" value="0">No</button></form>
+  <form class="botones" method="post" action="{{$.Base}}/preguntas/{{.ID}}"><button class="btn" name="si" value="0">No</button><button class="btn {{if .Borra}}danger{{else}}primary{{end}}" name="si" value="1">{{if .Borra}}Borrar{{else}}Confirmar{{end}}</button></form>
   {{else}}<p class="que">{{.Titulo}}</p>
   <p class="fin">{{if .Fin}}{{.Fin}}{{else}}Ya está contestado.{{end}}</p>{{end}}
 </section>
@@ -34,8 +35,9 @@
   <div class="aviso">{{template "bloques" .Texto}}{{if .Botones}}<div class="botones">{{range .Botones}}<form method="post" action="{{$.Base}}/acciones"><button class="btn small" name="dato" value="{{.Dato}}">{{.Texto}}</button></form>{{end}}</div>{{end}}</div>
 </article>
 {{end}}{{else if .Error}}{{with .Error}}<section class="fallido" data-turno="{{.Turno}}">
-  <p>{{.Mensaje}}{{if .Hecho}} Antes ya había hecho esto: {{range $i, $h := .Hecho}}{{if $i}}, {{end}}{{$h}}{{end}}.{{end}}</p>
-  {{if .Reintentable}}<form class="botones" method="post" action="{{$.Base}}/turnos/{{.Turno}}/reintentar"><button class="btn small">Reintentar</button></form>{{end}}
+  <p>{{quePaso .Codigo .Mensaje}}</p>
+  {{if .Hecho}}<p>Esto sí quedó hecho: {{range $i, $h := .Hecho}}{{if $i}}; {{end}}{{$h}}{{end}}.</p>{{end}}
+  {{if .Reintentable}}<form class="botones" method="post" action="{{$.Base}}/turnos/{{.Turno}}/reintentar"><button class="btn small">{{if .Hecho}}Seguir desde ahí{{else}}Repetir todo{{end}}</button></form>{{end}}
 </section>
 {{end}}{{else if .Espera}}<section class="pensando" data-turno="{{.Espera}}">
   <p>Pensando…</p>
@@ -54,34 +56,42 @@
   <div class="ficha grabando" id="grabando" role="group" aria-label="Nota de voz" hidden>
     <p><span id="grabando-que">Grabando</span> <span class="tnum" id="tiempo" role="timer" aria-live="off">0:00</span></p>
     <button class="btn small" id="voz-cancelar" type="button">Cancelar</button>
-    <button class="btn small primary" id="voz-enviar" type="button">Enviar</button>
+    <button class="btn small acento" id="voz-enviar" type="button">Enviar</button>
   </div>
   <form class="escribe" id="escribe" method="post" action="{{.Base}}/">
     <input type="hidden" name="id_cliente" value="{{.IDCliente}}">
     <div class="adjuntar" id="adjuntar" hidden>
-      <button class="btn redondo" id="abre-menu" type="button" aria-expanded="false" aria-controls="menu-adjuntar" aria-label="Añadir una foto, un PDF o tu ubicación"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="btn redondo" id="abre-menu" type="button" aria-expanded="false" aria-controls="menu-adjuntar" aria-label="Más: foto, PDF, ubicación y lo que sé hacer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <div class="cuenta-menu" id="menu-adjuntar" hidden>
         <button type="button" data-elige="foto">Foto</button>
         <button type="button" data-elige="pdf">PDF</button>
         <button type="button" id="ubicacion" hidden>Ubicación</button>
+        <button name="texto" value="/ayuda">Lo que sé hacer</button>
       </div>
       <input type="file" id="elige-foto" accept="image/jpeg,image/png,image/webp" hidden>
       <input type="file" id="elige-pdf" accept="application/pdf" hidden>
     </div>
     <label class="vh" for="texto">Mensaje</label>
-    <textarea id="texto" name="texto" rows="1" maxlength="8000" placeholder="Escribe a Talia" autocomplete="off" enterkeyhint="enter" aria-describedby="ayuda">{{.Borrador}}</textarea>
-    <button class="btn primary redondo enviar" id="enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="flecha" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/><path class="micro" d="M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6 11.5a6 6 0 0 0 12 0M12 17.5V21"/></svg></button>
+    <textarea id="texto" name="texto" rows="1" maxlength="8000" placeholder="Escribe a Talia" autocomplete="off" enterkeyhint="enter">{{.Borrador}}</textarea>
+    <button class="btn acento redondo enviar" id="enviar" aria-label="Enviar"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="flecha" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/><path class="micro" d="M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6 11.5a6 6 0 0 0 12 0M12 17.5V21"/></svg></button>
   </form>
   <noscript>{{if .EnMarcha}}<p class="contestando">La página se actualiza sola. Cuando conteste podrás seguir escribiendo.</p>{{end}}
   <details class="fold suelto">
-    <summary>Mandar una foto o un PDF</summary>
+    <summary>Foto, PDF y lo que sé hacer</summary>
     <form method="post" action="{{.Base}}/adjuntos" enctype="multipart/form-data">
       <input type="hidden" name="id_cliente" value="{{.IDCliente}}-f">
       <label class="field">Qué quieres que mire <span class="help">si quieres</span><input name="texto" maxlength="2000" autocomplete="off"></label>
       <label class="field">Foto o PDF<input type="file" name="fichero" accept="image/jpeg,image/png,image/webp,application/pdf" required></label>
       <div class="actions"><button class="btn primary">Mandar</button></div>
     </form>
+    <form method="post" action="{{.Base}}/"><input type="hidden" name="id_cliente" value="{{.IDCliente}}-a"><button class="btn" name="texto" value="/ayuda">Lo que sé hacer</button></form>
   </details></noscript>
-  <p class="help" id="ayuda"><code>/ayuda</code> para ver las órdenes.</p>
 </div>{{end}}
+</div>
+<aside class="recuerda" aria-labelledby="recuerda-h">
+  <h2 class="titulo" id="recuerda-h">Lo que recuerdo</h2>
+  {{with .Recuerdos}}<ul class="rows plain">{{range .}}<li class="row" data-recuerdo="{{.ID}}"><a class="row-link" href="{{$.Base}}/recuerdos/{{.ID}}"><span class="row-main">{{.Texto}}</span></a></li>{{end}}</ul>
+  {{else}}<p class="quiet">Nada todavía. Dime «recuerda que…» y lo tendré en cuenta.</p>{{end}}
+  <a class="link" href="{{.Base}}/recuerdos">{{if .Recuerdos}}Ver y cambiar todo{{else}}Añadir algo{{end}}</a>
+</aside></div>
 {{template "foot" .}}{{end}}

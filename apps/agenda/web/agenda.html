@@ -1,119 +1,86 @@
 {{define "agenda.html"}}{{template "head" .}}
+{{$live := eq .From .Today}}
 <section class="hero">
-  <p class="eyebrow">{{if eq .From .Today}}Hoy{{with .Name}} · Hola, {{.}}{{end}}{{else}}Desde el{{end}}</p>
-  <h1 class="date">{{with .Days}}{{(index . 0).Label}}{{else}}Agenda{{end}}</h1>
-  <div class="hero-meta">
-    <span>Próximos 14 días</span>
-    {{with .Tasks}}<a href="#pendiente">{{len .}} pendiente{{if gt (len .) 1}}s{{end}}</a>{{end}}
-    {{if .Unread}}<a href="#sin-leer">{{.Unread}} correo{{if gt .Unread 1}}s{{end}} sin leer</a>{{end}}
+  <nav class="cuando" aria-label="Cambiar de quincena">
+    <p class="fecha">{{if $live}}{{.TodayLabel}}{{else}}Dos semanas{{end}}</p>
+    {{if not $live}}<a class="btn small" href="{{.Base}}/">Hoy</a>{{end}}
+    <a class="mnav" href="{{.Base}}/?desde={{.Prev}}" rel="prev" aria-label="14 días antes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="mnav" href="{{.Base}}/?desde={{.Next}}" rel="next" aria-label="14 días después"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></a>
+  </nav>
+  <div class="manda-y-boton">
+    {{with .Up}}<div>
+      <h1 class="manda">{{if .ID}}<a href="{{$.Base}}/evento/{{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h1>
+      <p class="lead">{{.When}}{{with .Place}} · {{.}}{{end}}{{with .Route}} · <a href="{{.}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}</p>
+      {{with .After}}<p class="quiet">{{.}}</p>{{end}}
+    </div>{{else}}<h1 class="date">{{.Span}}</h1>{{end}}
+    <div class="actions">
+      <a class="btn acento" href="{{.Base}}/evento/nuevo{{if not $live}}?fecha={{.From}}{{end}}"><span aria-hidden="true">+</span> Evento</a>
+      <a class="btn" href="{{.Base}}/evento/nuevo?tipo=tarea">Tarea</a>
+    </div>
   </div>
 </section>
 
-<div class="toolbar">
-  <nav class="pager" aria-label="Cambiar de quincena">
-    <a class="btn square" href="{{.Base}}/?desde={{.Prev}}" aria-label="14 días antes" title="14 días antes">←</a>
-    <a class="btn" href="{{.Base}}/"{{if eq .From .Today}} aria-current="date"{{end}}>Hoy</a>
-    <a class="btn square" href="{{.Base}}/?desde={{.Next}}" aria-label="14 días después" title="14 días después">→</a>
-  </nav>
-  <div class="quick">
-    <a class="btn primary" href="{{.Base}}/evento/nuevo"><span aria-hidden="true">+</span> Nuevo evento</a>
-    <a class="btn" href="{{.Base}}/evento/nuevo?tipo=tarea"><span aria-hidden="true">+</span> Nueva tarea</a>
-    <a class="btn ghost" href="{{.Base}}/rutinas">Rutinas</a>
-  </div>
-</div>
+<div class="entero plan{{if not $live}} lejos{{end}}">
+  <section class="hoy" id="hoy"{{if $live}} aria-labelledby="hoy-h"{{else}} aria-label="Más"{{end}}>
+    {{if $live}}<header class="day-head"><h2 id="hoy-h">Hoy</h2><a class="add" href="{{.Base}}/evento/nuevo?fecha={{.Today}}" aria-label="Añadir algo hoy">+</a></header>
+    {{with .Late}}<h3 class="mal">{{len .}} {{if eq (len .) 1}}vencida{{else}}vencidas{{end}}</h3>
+    <ul class="filas vencidas">{{range .}}{{template "fila" (fila $ .)}}{{end}}</ul>{{end}}
+    {{if and .Hoy .Hoy.Rows}}{{if .Late}}<h3>Para hoy</h3>
+    {{end}}<ul class="filas">{{range .Hoy.Rows}}{{template "fila" (fila $ .)}}{{end}}</ul>
+    {{else if not .Late}}<p class="quiet">Nada apuntado para hoy.</p>{{end}}{{end}}
+    <p class="atajos">
+      {{with .Loose}}<a class="link" href="#pendiente">{{len .}} {{if $live}}sin fecha{{else}}por hacer{{end}}</a>{{end}}
+      {{if .Unread}}<a class="link" href="#sin-leer">{{.Unread}} {{if eq .Unread 1}}correo{{else}}correos{{end}} sin leer</a>{{end}}
+      <a class="link" href="{{.Base}}/rutinas">Rutinas</a>
+    </p>
+  </section>
 
-<div class="split">
-  <div class="days">
-    {{range .Days}}{{$d := .}}
-    <section class="day{{if .Today}} is-today{{end}}{{if not .Items}} is-empty{{end}}" aria-labelledby="d{{.Date}}">
-      <header class="day-head">
-        <h2 id="d{{.Date}}">{{.Label}}</h2>
-        {{if .Today}}<span class="badge">Hoy</span>{{end}}
-        {{if not .Items}}<span class="nada">Nada</span>{{end}}
-        <a class="add" href="{{$.Base}}/evento/nuevo?fecha={{.Date}}" aria-label="Añadir algo el {{.Label}}" title="Añadir">+</a>
-      </header>
-      {{with .Items}}
-      <ul class="items">
-        {{range .}}
-        <li class="item {{.Kind}}{{if .Routine}} routine{{end}}{{if .Done}} done{{end}}{{if .Overdue}} overdue{{end}}">
-          <div class="when">
-            {{if eq .Kind "tarea"}}{{if or .AllDay (not .Start)}}<span class="t">Tarea</span>{{else}}<span class="t">{{hm .Start}}</span>{{end}}
-            {{else if .AllDay}}<span class="t">Todo el día</span>
-            {{else if .Start}}{{if eq (.Start.Format "2006-01-02") $d.Date}}<span class="t">{{hm .Start}}</span>{{with .End}}<span class="t2">{{hm .}}</span>{{end}}{{else}}<span class="t">Sigue</span>{{with .End}}<span class="t2">→ {{hm .}}</span>{{end}}{{end}}{{end}}
-          </div>
-          <div class="what">
-            <a class="title" href="{{$.Base}}/evento/{{.ID}}">{{.Title}}</a>
-            <p class="meta">
-              {{if .Overdue}}<span class="tag danger">Vencida</span>{{end}}
-              {{if .Routine}}<span class="tag">Rutina</span>{{end}}
-              {{if .Done}}<span class="tag">Hecha</span>{{end}}
-              {{if .AllDay}}{{if eq .Kind "evento"}}<span>{{.When}}</span>{{end}}{{else if .Start}}{{if ne (.Start.Format "2006-01-02") $d.Date}}<span>{{.When}}</span>{{end}}{{end}}
-              {{if .Location}}<span class="loc">{{.Location}}</span>{{if .Route}}<a class="go" href="{{.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{end}}
-              {{with .Repeat}}<span class="rep"><span aria-hidden="true">↻</span> {{.}}</span>{{end}}
-              {{if .Alarms}}<span class="alarm">Con aviso</span>{{end}}
-            </p>
-          </div>
-          {{if eq .Kind "tarea"}}
-          <form class="tickform" method="post" action="{{$.Base}}/tareas/{{.ID}}/hecha">
-            <input type="hidden" name="hecha" value="{{if .Done}}0{{else}}1{{end}}">
-            <input type="hidden" name="volver" value="/">
-            <button class="tick{{if .Done}} on{{end}}" aria-label="{{if .Done}}Marcar «{{.Title}}» como pendiente{{else}}Marcar «{{.Title}}» como hecha{{end}}" title="{{if .Done}}Desmarcar{{else}}Hecha{{end}}"></button>
-          </form>
-          {{end}}
-        </li>
-        {{end}}
-      </ul>
-      {{end}}
+  <div class="dias">
+    {{range .Days}}{{if .Free}}
+    <div class="day libre">{{range .Dates}}<span id="d{{.}}"></span>{{end}}<p>{{.Free}}</p><a class="add" href="{{$.Base}}/evento/nuevo?fecha={{.Date}}" aria-label="Añadir algo el {{.Label}}">+</a></div>
+    {{else}}
+    <section class="day" id="d{{.Date}}" aria-labelledby="h{{.Date}}">
+      <header class="day-head"><h2 id="h{{.Date}}">{{.Label}}</h2>{{with .Soon}}<span class="muted">{{.}}</span>{{end}}<a class="add" href="{{$.Base}}/evento/nuevo?fecha={{.Date}}" aria-label="Añadir algo el {{.Label}}">+</a></header>
+      <ul class="filas">{{range .Rows}}{{template "fila" (fila $ .)}}{{end}}</ul>
     </section>
-    {{end}}
-    <nav class="pager end" aria-label="Más días">
-      <a class="btn" href="{{.Base}}/?desde={{.Next}}">Siguientes 14 días →</a>
-    </nav>
+    {{end}}{{end}}
+    <p class="mas"><a class="btn" href="{{.Base}}/?desde={{.Next}}">Siguientes 14 días</a></p>
   </div>
 
-  <aside class="side" aria-label="Pendiente y correo">
-    <section class="card" id="pendiente" aria-labelledby="pend-h">
-      <header class="card-head"><h2 id="pend-h">Pendiente</h2><span class="count">{{len .Tasks}}</span></header>
-      {{with .Tasks}}
-      <ul class="tasks">
-        {{range .}}
-        <li class="task{{if .Overdue}} overdue{{end}}">
-          <a class="task-main" href="{{$.Base}}/evento/{{.ID}}">
-            <span class="title">{{.Title}}</span>
-            <span class="meta">{{if .Overdue}}<span class="tag danger">Vencida</span>{{end}}{{with .When}}<span>{{.}}</span>{{else}}<span>Sin fecha</span>{{end}}</span>
-          </a>
-          <form method="post" action="{{$.Base}}/tareas/{{.ID}}/hecha">
-            <input type="hidden" name="hecha" value="1">
-            <input type="hidden" name="volver" value="/">
-            <button class="btn small done-btn" aria-label="Marcar «{{.Title}}» como hecha"><span aria-hidden="true">✓</span> Hecha</button>
-          </form>
-        </li>
-        {{end}}
-      </ul>
-      {{else}}
-      <p class="quiet">Nada vencido ni sin fecha. Todo en orden.</p>
-      {{end}}
-      <a class="more" href="{{.Base}}/tareas">Todas las tareas <span aria-hidden="true">→</span></a>
+  <aside class="al-lado" aria-label="Pendiente y correo">
+    <section id="pendiente" aria-labelledby="pend-h">
+      <h2 class="titulo" id="pend-h">{{if $live}}Sin fecha{{else}}Pendiente{{end}}</h2>
+      {{with .Loose}}<ul class="filas">{{range .}}{{template "fila" (fila $ .)}}{{end}}</ul>{{else}}<p class="quiet">Nada suelto.</p>{{end}}
+      <p class="atajos"><a class="link" href="{{.Base}}/tareas">Todas las tareas</a> <a class="link" href="{{.Base}}/rutinas">Rutinas</a></p>
     </section>
-
-    <section class="card" id="sin-leer" aria-labelledby="mail-h">
-      <header class="card-head"><h2 id="mail-h">Correo sin leer</h2><span class="count">{{.Unread}}</span></header>
-      {{with .Mails}}
-      <ul class="minimail">
-        {{range .}}
-        <li><a href="{{$.Base}}/correo/{{.ID}}">
-          <span class="from">{{if .FromName}}{{.FromName}}{{else}}{{.FromAddr}}{{end}}</span>
-          <span class="ago">{{ago .Date}}</span>
-          <span class="subj">{{with .Subject}}{{.}}{{else}}(sin asunto){{end}}</span>
-        </a></li>
-        {{end}}
-      </ul>
-      {{if gt $.Unread (len .)}}<p class="quiet">{{$.Unread}} sin leer en total esta semana.</p>{{end}}
-      {{else}}
-      <p class="quiet">Nada sin leer en los últimos siete días.</p>
-      {{end}}
-      <a class="more" href="{{.Base}}/correo?no_leidos=1">Ir al correo <span aria-hidden="true">→</span></a>
+    <section id="sin-leer" aria-labelledby="mail-h">
+      <h2 class="titulo" id="mail-h">Correo sin leer</h2>
+      {{with .Mails}}<ul class="rows plain">{{range .}}
+        <li class="row"><a class="row-link" href="{{$.Base}}/correo/{{.ID}}">
+          <span class="row-main row-title corta">{{if .FromName}}{{.FromName}}{{else}}{{.FromAddr}}{{end}}</span>
+          <span class="row-side muted">{{ago .Date}}</span>
+          <span class="row-meta corta">{{with .Subject}}{{.}}{{else}}(sin asunto){{end}}</span>
+        </a></li>{{end}}
+      </ul>{{else}}<p class="quiet">Nada sin leer en los últimos siete días.</p>{{end}}
+      <a class="link" href="{{.Base}}/correo?no_leidos=1">{{if gt .Unread (len .Mails)}}Los {{.Unread}} sin leer{{else}}Ir al correo{{end}}</a>
     </section>
   </aside>
 </div>
 {{template "foot" .}}{{end}}
+
+{{- /* Una fila del carril de horas o de las tareas: recibe lo que da la función «fila».
+El color del calendario va en un SVG, que la CSP no deja ponerlo en un style. */ -}}
+{{define "fila"}}{{if .Now}}<li class="ahora"><span class="hora"><span class="vh">Ahora son las </span>{{.Now}}</span></li>{{end}}{{if .Title}}
+<li class="fila{{if .Routine}} rutina{{end}}{{if .Past}} pasada{{end}}{{if .Done}} hecha{{end}}{{if .Overdue}} vencida{{end}}{{if not .Hour}} suelta{{end}}"{{if .Full}} id="t{{.ID}}"{{end}}>
+  {{if .Hour}}<span class="hora{{if .Words}} dicha{{end}}">{{.Hour}}{{if and .Until (not .Routine)}}<span class="vh"> a </span><span class="fin">{{.Until}}</span>{{end}}</span>
+  <svg class="raya" viewBox="0 0 4 10" preserveAspectRatio="none" aria-hidden="true"><rect width="4" height="10" fill="{{or .Color "currentColor"}}"/></svg>{{end}}
+  <div class="que">
+    <a class="nombre" href="{{.Base}}/evento/{{.ID}}">{{.Title}}</a>{{if and .Routine .Until}} <span class="hasta">hasta las {{.Until}}</span>{{end}}{{if .Alarms}}<svg class="marca" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></svg><span class="vh">, con aviso</span>{{end}}{{if and .Repeat (not .Routine)}}<svg class="marca" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 0 1 12-4l2 2m0-5v5h-5M19 13a7 7 0 0 1-12 4l-2-2m0 5v-5h5"/></svg><span class="vh">, {{.Repeat}}</span>{{end}}
+    {{if not .Routine}}{{if or .Detail .Location (and .Full .Repeat)}}<p class="donde">{{.Detail}}{{if and .Detail .Location}} · {{end}}{{.Location}}{{if .Go}} · <a href="{{.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{if .Full}}{{.Repeat}}{{end}}</p>{{end}}{{end}}
+    {{if .Full}}{{with .Notes}}<p class="donde notas">{{.}}</p>{{end}}{{end}}
+  </div>
+  {{if eq .Kind "tarea"}}<form method="post" action="{{.Base}}/tareas/{{.ID}}/hecha">
+    <input type="hidden" name="hecha" value="{{if .Done}}0{{else}}1{{end}}"><input type="hidden" name="volver" value="{{.Volver}}">
+    <button class="tick{{if .Done}} on{{end}}" aria-label="Marcar «{{.Title}}» como {{if .Done}}pendiente{{else}}hecha{{end}}" title="{{if .Done}}Desmarcar{{else}}Hecha{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12.5l3.5 3.5L17 9"/></svg></button>
+  </form>{{end}}
+</li>{{end}}{{end}}

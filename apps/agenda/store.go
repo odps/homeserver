@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"homeserver/platform/avisos"
 	sealpkg "homeserver/platform/seal"
 )
 
@@ -348,6 +349,12 @@ func (s store) searchObjects(ctx context.Context, owner, q string, limit int) ([
 // putObject guarda un evento o tarea. ifMatch (etag) evita pisar cambios
 // ajenos; ifNoneMatch, crear encima de uno que ya existe.
 func (s store) putObject(ctx context.Context, collID int64, name string, cal *ical.Calendar, ifMatch string, ifNoneMatch bool, now time.Time) (object, error) {
+	return s.putObjectSince(ctx, collID, name, cal, ifMatch, ifNoneMatch, now, now)
+}
+
+// putObjectSince es putObject, y sus avisos cuentan desde since: uno que ya ha pasado sale en la
+// vuelta siguiente.
+func (s store) putObjectSince(ctx context.Context, collID int64, name string, cal *ical.Calendar, ifMatch string, ifNoneMatch bool, now, since time.Time) (object, error) {
 	d, err := derive(cal)
 	if err != nil {
 		return object{}, err
@@ -359,10 +366,6 @@ func (s store) putObject(ctx context.Context, collID int64, name string, cal *ic
 	if len(data) > 1<<20 {
 		return object{}, userErr("el evento es demasiado grande")
 	}
-	var next *time.Time
-	if t := nextAlarm(cal, now); !t.IsZero() {
-		next = &t
-	}
 	etag := etagOf(data)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -373,10 +376,19 @@ func (s store) putObject(ctx context.Context, collID int64, name string, cal *ic
 		return object{}, err
 	}
 	var cur string
-	err = tx.QueryRow(ctx, `SELECT etag FROM objects WHERE collection_id = $1 AND name = $2 FOR UPDATE`, collID, name).Scan(&cur)
+	var pending *time.Time
+	err = tx.QueryRow(ctx, `SELECT etag, next_alarm_at FROM objects WHERE collection_id = $1 AND name = $2 FOR UPDATE`, collID, name).Scan(&cur, &pending)
 	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return object{}, err
+	}
+	// Cambiarlo cuando su aviso ya tocaba y aún no ha salido no se lo salta.
+	if pending != nil && !pending.After(since) {
+		since = pending.Add(-time.Second)
+	}
+	var next *time.Time
+	if t := nextAlarm(cal, since); !t.IsZero() {
+		next = &t
 	}
 	if (ifNoneMatch && exists) || (ifMatch != "" && (!exists || cur != ifMatch)) {
 		return object{}, errConflict
@@ -442,19 +454,46 @@ func (s store) dueAlarms(ctx context.Context, now time.Time) ([]dueAlarm, error)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (dueAlarm, error) {
 		var a dueAlarm
 		var err error
-		a.object, err = s.scanObject(r, &a.Owner, &a.Next)
+		if a.object, err = s.scanObject(r, &a.Owner, &a.Next); a.ID != 0 {
+			err = nil // sin Data: que uno que no se descifra no deje a los demás sin aviso
+		}
 		return a, err
 	})
 }
 
-// setNextAlarm cambia el próximo aviso si nadie ha tocado el evento entretanto.
-func (s store) setNextAlarm(ctx context.Context, id int64, etag string, next time.Time) error {
+// passAlarm deja los avisos de un evento y pasa al siguiente, todo a la vez. Si entretanto lo
+// han cambiado no hace nada: su aviso sigue pendiente (putObject) y sale en la vuelta siguiente.
+func (s store) passAlarm(ctx context.Context, a dueAlarm, texts []string, ref string, next, now time.Time) error {
 	var v *time.Time
 	if !next.IsZero() {
 		v = &next
 	}
-	_, err := s.db.Exec(ctx, `UPDATE objects SET next_alarm_at = $3 WHERE id = $1 AND etag = $2`, id, etag, v)
-	return err
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockOwner(ctx, tx, a.CollID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE objects SET next_alarm_at = $3 WHERE id = $1 AND etag = $2 AND next_alarm_at = $4`, a.ID, a.ETag, v, a.Next)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		for _, text := range texts {
+			if err := (store{tx, s.box}).addNotice(ctx, a.Owner, "recordatorio", text, ref, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// addSummary deja el «Buenos días» de un día y lo da por hecho, a la vez y una sola vez.
+func (s store) addSummary(ctx context.Context, owner, day, text string, now time.Time) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE users SET summary_day = $2 WHERE username = $1 AND summary_day <> $2`, owner, day)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return store{tx, s.box}.addNotice(ctx, owner, "resumen", text, "", now)
+	})
 }
 
 // ---- Contactos ----
@@ -632,32 +671,13 @@ type notice struct {
 // takeNotices entrega los avisos pendientes de una cuenta (los de más de un
 // día ya no se mandan) y los marca como entregados.
 func (s store) takeNotices(ctx context.Context, owner string, now time.Time) ([]notice, error) {
-	rows, _ := s.db.Query(ctx, `UPDATE notices SET delivered_at = $2
-		WHERE owner = $1 AND delivered_at IS NULL AND created_at > $2::timestamptz - interval '1 day'
-		RETURNING kind, sealed, created_at, COALESCE(done_ref, '')`, owner, now)
-	type row struct {
-		notice
-		at time.Time
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var x row
-		var sealed []byte
-		if err := r.Scan(&x.Kind, &sealed, &x.at, &x.Done); err != nil {
-			return x, err
-		}
-		x.Can = x.Kind == "recordatorio"
-		var err error
-		x.Text, err = s.box.OpenString(sealNotice, sealed)
-		return x, err
-	})
+	list, err := avisos.Caja{DB: s.db, Box: s.box, Use: sealNotice, Fresh: 24 * time.Hour, Cols: `kind, COALESCE(done_ref, '')`}.Take(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	s.db.Exec(ctx, `DELETE FROM notices WHERE created_at < $1::timestamptz - interval '7 days'`, now)
 	out := []notice{}
-	sort.Slice(list, func(i, j int) bool { return list[i].at.Before(list[j].at) })
 	for _, x := range list {
-		out = append(out, x.notice)
+		out = append(out, notice{Kind: x.Kind, Text: x.Text, Done: x.Ref, Can: x.Kind == "recordatorio"})
 	}
 	return out, nil
 }
