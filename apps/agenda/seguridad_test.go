@@ -51,8 +51,10 @@ func logTo(svc *service) *bytes.Buffer {
 // enlace en otra página) no cambia nada.
 func TestNoticesOnlyByPost(t *testing.T) {
 	svc := newTestService(t)
-	// De madrugada: a la hora del resumen, el segundo POST lo trae.
-	now := time.Date(2026, 12, 30, 3, 0, 0, 0, madrid)
+	// De madrugada: a la hora del resumen, el segundo POST lo trae. Y hoy: la base descarta,
+	// con su reloj, los avisos de hace más de un día.
+	y, m, d := time.Now().In(madrid).Date()
+	now := time.Date(y, m, d, 3, 0, 0, 0, madrid)
 	svc.now = func() time.Time { return now }
 	ctx := context.Background()
 	svc.store.ensureUser(ctx, "ana")
