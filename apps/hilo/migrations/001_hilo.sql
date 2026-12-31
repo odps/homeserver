@@ -1,3 +1,4 @@
+-- clase: expand
 -- Hilo. Cada persona ve solo lo suyo. Lo que se lee dice lo que le interesa a alguien, así que
 -- las preguntas, los caminos, las lecturas y lo que opina van cifrados (platform/seal). En claro,
 -- solo lo que hace falta para decidir qué toca: fechas, estados, números de paso, ids y cuánto
