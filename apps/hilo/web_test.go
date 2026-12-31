@@ -135,7 +135,7 @@ func TestWelcome(t *testing.T) {
 	e, as := open(t)
 	b := as("ana")
 	page := b.get("/")
-	b.has(page, "Por qué una hora tiene 60\u00a0minutos", "nunca quién eres", "de 1,50 a 2\u00a0€", `name="tope"`, `value="40"`, "Empezar")
+	b.has(page, "Por qué una hora tiene 60\u00a0minutos", "nunca quién eres", "de 1,50 a 2,20\u00a0€", `name="tope"`, `value="40"`, "Empezar")
 	for _, path := range []string{"/puertas", "/ajustes"} { // todavía no hay nada que ver
 		if code, h, _ := apptest.Do(t, "GET", b.base+path, "ana", nil); code != http.StatusSeeOther || h.Get("Location") != "/" {
 			t.Errorf("%s: %d %q", path, code, h.Get("Location"))
@@ -420,7 +420,7 @@ func TestThread(t *testing.T) {
 
 func TestMoney(t *testing.T) {
 	m := moneyOf(budgetDTO{CapCents: 4000, SpentCents: 1240}, apptest.Day("2026-12-31"))
-	if m.Cap() != "40\u00a0€" || m.Left() != 17 || m.Fill() != 31 || m.Back != "1 de enero" {
+	if m.Cap() != "40\u00a0€" || m.Left() != 14 || m.Fill() != 31 || m.Back != "1 de enero" {
 		t.Errorf("%s, %d, %d, %s", m.Cap(), m.Left(), m.Fill(), m.Back)
 	}
 	if m := (money{budgetDTO: budgetDTO{CapCents: 100, SpentCents: 900}}); m.Left() != 0 || m.Fill() != 100 {
@@ -756,13 +756,13 @@ func TestWelcomeSaysWhatGoesOut(t *testing.T) {
 	_, as := open(t)
 	b := as("ana")
 	page := b.get("/")
-	b.has(page, "Para escribir y comprobar salen los temas, y nunca quién eres", "«Buenos días» de la Agenda", "Telegram", "Talia", "40\u00a0€ son unas 25 lecturas")
+	b.has(page, "Para escribir y comprobar salen los temas, y nunca quién eres", "«Buenos días» de la Agenda", "Telegram", "Talia", "40\u00a0€ son unas 21 lecturas")
 	for _, wrote := range []string{"200", "mucho", ""} {
 		_, page := b.post("/empezar", "tope", wrote)
-		b.has(page, "40\u00a0€ son unas 25 lecturas")
+		b.has(page, "40\u00a0€ son unas 21 lecturas")
 	}
 	_, page = b.post("/empezar", "tope", "1,5")
-	b.has(page, "Con menos de 2\u00a0€ al mes no sale ninguna lectura", `value="1,5"`, `aria-invalid="true"`)
+	b.has(page, "Con menos de 3\u00a0€ al mes no sale ninguna lectura", `value="1,5"`, `aria-invalid="true"`)
 }
 
 // TestCappedIsSaid: el mapa y la madriguera dicen que lo que espera está parado por el tope.
@@ -821,7 +821,7 @@ func TestFailedAndCapped(t *testing.T) {
 	see(false, at("paso", st[0].ID))
 	e.finish("ana", st[0].UID, "")
 	see(false, "/", at("paso", st[1].ID))
-	s.sql(`INSERT INTO drafts (job_id, phase, micros, sealed) SELECT id, 'guion', 700000, 'x' FROM jobs WHERE owner = $1`)
+	s.sql(`INSERT INTO drafts (job_id, phase, micros, sealed) SELECT id, 'guion', 1000000, 'x' FROM jobs WHERE owner = $1`)
 	see(true, "/", at("paso", st[0].ID), at("paso", st[1].ID)) // faltan 90 céntimos, y queda 1 €
 
 	s = e.scene("luis")

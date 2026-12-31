@@ -926,7 +926,7 @@
                 "properties": {
                   "monthly_cap_cents": {
                     "type": "integer",
-                    "description": "lo más que se puede gastar al mes en escribir, de 2 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
+                    "description": "lo más que se puede gastar al mes en escribir, de 3 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
                   }
                 },
                 "required": [
@@ -1244,7 +1244,7 @@
                   },
                   "monthly_cap_cents": {
                     "type": "integer",
-                    "description": "de 2 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
+                    "description": "de 3 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
                   }
                 },
                 "required": [

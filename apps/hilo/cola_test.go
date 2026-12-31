@@ -325,7 +325,7 @@ func (e *testApp) setCap(user string, cents int64) settingsOut {
 }
 
 // No se empieza nada para lo que no quede: un camino, con menos de 0,25 €, ni una lectura, con menos
-// de 1,60. Con más dinero, o al mes siguiente, sigue lo que esperaba.
+// de 1,90. Con más dinero, o al mes siguiente, sigue lo que esperaba.
 func TestCap(t *testing.T) {
 	e := newTestApp(t)
 	ctx := t.Context()
@@ -350,10 +350,10 @@ func TestCap(t *testing.T) {
 		t.Errorf("con 1,59 €: %+v", s.Budget)
 	}
 	same(t, "con 1,59 € no hay lectura", e.work())
-	if s := e.setCap("ana", 20+160); s.Budget.Reached {
-		t.Errorf("con 1,60 €: %+v", s.Budget)
+	if s := e.setCap("ana", 20+190); s.Budget.Reached {
+		t.Errorf("con 1,90 €: %+v", s.Budget)
 	}
-	same(t, "con 1,60, sí", e.work(), "guion 1", "escribe 1")
+	same(t, "con 1,90, sí", e.work(), "guion 1", "escribe 1")
 	b := e.choose("ana", 0) // lo escrito se lee
 	e.open("ana", b.Steps[0].ID)
 	same(t, "otra vez en el tope", e.work())
@@ -374,7 +374,7 @@ func TestHalfPaidGoesOn(t *testing.T) {
 	e := newTestApp(t)
 	e.begin("ana") // 40
 	b := e.choose("ana", 0)
-	e.setCap("ana", 40+160)
+	e.setCap("ana", 40+190)
 	e.open("ana", b.Steps[0].ID)
 	e.loom.hold = func(phase string) {
 		if phase == "guion 2" { // esta sale; lo que falla es lo siguiente
@@ -388,12 +388,12 @@ func TestHalfPaidGoesOn(t *testing.T) {
 	e.c.Add(time.Hour)
 	e.setCap("ana", 0)
 	same(t, "con cero", e.work())
-	e.setCap("ana", 60+149) // el guion fueron 10 céntimos, y falta casi todo
-	same(t, "con 1,49 €", e.work())
-	if s := e.setCap("ana", 60+150); !s.Budget.Reached {
+	e.setCap("ana", 60+179) // el guion fueron 10 céntimos, y falta casi todo
+	same(t, "con 1,79 €", e.work())
+	if s := e.setCap("ana", 60+180); !s.Budget.Reached {
 		t.Errorf("%+v", s.Budget)
 	}
-	same(t, "con 1,50 €", e.work(), "escribe 2")
+	same(t, "con 1,80 €", e.work(), "escribe 2")
 }
 
 // «Dejar de escribir» no corta lo que está en marcha, no empieza nada más y guarda el tope que había.

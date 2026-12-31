@@ -280,12 +280,12 @@ type (
 		ID string `json:"id"`
 	}
 	startIn struct {
-		CapCents int64 `json:"monthly_cap_cents" jsonschema:"lo más que se puede gastar al mes en escribir, de 2 a 100 €; con 0 no se escribe nada"`
+		CapCents int64 `json:"monthly_cap_cents" jsonschema:"lo más que se puede gastar al mes en escribir, de 3 a 100 €; con 0 no se escribe nada"`
 	}
 	settingsIn struct {
 		ID string `json:"id" jsonschema:"el id de sus ajustes, de settings.get"`
 		ops.IfRev
-		CapCents int64 `json:"monthly_cap_cents" jsonschema:"de 2 a 100 €; con 0 no se escribe nada"`
+		CapCents int64 `json:"monthly_cap_cents" jsonschema:"de 3 a 100 €; con 0 no se escribe nada"`
 	}
 	settingsOut struct {
 		Settings settingsDTO `json:"settings"`

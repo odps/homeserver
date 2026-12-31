@@ -5,11 +5,11 @@
   <svg class="meter gasto" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{{$m.Spent}} de {{$m.Cap}}"><rect class="track" width="100" height="8"/><rect class="fill" width="{{$m.Fill}}" height="8"/></svg>
   <p class="lead">{{if not $m.CapCents}}Tienes el tope a 0 €.{{if .Busy}} Lo que se está escribiendo ahora se acaba, que ya está casi pagado.{{end}}{{if $m.SpentCents}} Este mes llevas {{$m.Spent}}.{{end}} Lo que ya está escrito se puede leer.
   {{else if $m.Reached}}{{template "tope" $m}}
-  {{else}}De {{$m.Cap}}. {{if eq $m.Left 1}}Da para una lectura más{{else}}Da para unas {{$m.Left}} lecturas más{{end}}: cada una cuesta de 1,50 a 2 €, y solo se escribe si lees. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.{{end}}</p>
+  {{else}}De {{$m.Cap}}. {{if eq $m.Left 1}}Da para una lectura más{{else}}Da para unas {{$m.Left}} lecturas más{{end}}: cada una cuesta de 1,50 a 2,20 €, y solo se escribe si lees. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.{{end}}</p>
 </section>
 
 <form class="tope" method="post" action="{{.Base}}/ajustes">
-  <label class="field">Tope al mes, en euros <span class="help">de 2 a 100, o 0 para no escribir</span><input name="tope" value="{{.Form}}" inputmode="decimal" autocomplete="off" required {{.Invalid "tope"}}>{{.FieldError "tope"}}</label>
+  <label class="field">Tope al mes, en euros <span class="help">de 3 a 100, o 0 para no escribir</span><input name="tope" value="{{.Form}}" inputmode="decimal" autocomplete="off" required {{.Invalid "tope"}}>{{.FieldError "tope"}}</label>
   <button class="btn primary">{{if $m.CapCents}}Cambiar el tope{{else}}Volver a escribir{{end}}</button>
 </form>
 

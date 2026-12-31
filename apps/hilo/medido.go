@@ -15,7 +15,7 @@ var measured = map[string]struct {
 }{
 	jobDoors: {30 * time.Second, 5},   // unos céntimos: para buscarlas basta con que quede algo
 	jobPath:  {6 * time.Minute, 25},   // de 3 a 9 minutos
-	jobWrite: {18 * time.Minute, 160}, // de 16 a 20
+	jobWrite: {18 * time.Minute, 190}, // de 16 a 21; de 1,50 a 2,20 €
 }
 
 const microsPerCent = 10_000

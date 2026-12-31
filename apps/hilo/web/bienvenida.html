@@ -19,7 +19,7 @@
 <div class="lado">
   <form method="post" action="{{.Base}}/empezar">
     <h2 class="label">Lo que cuesta</h2>
-    <p class="quiet">Cada lectura, de 1,50 a 2 €. Solo se escribe si lees: si lo dejas una semana, no se gasta nada. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.</p>
+    <p class="quiet">Cada lectura, de 1,50 a 2,20 €. Solo se escribe si lees: si lo dejas una semana, no se gasta nada. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.</p>
     <label class="field">Tope al mes, en euros <span class="help">{{.Usual}} € son unas {{.Many}} lecturas</span><input name="tope" value="{{.Form}}" inputmode="decimal" autocomplete="off" required {{.Invalid "tope"}}>{{.FieldError "tope"}}</label>
     <button class="btn acento">Empezar</button>
     <p class="help">Al empezar se buscan tres preguntas y se escribe la primera. Son {{tarda "doors" "path" "write"}}.</p>

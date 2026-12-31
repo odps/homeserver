@@ -44,7 +44,7 @@ func TestNothingBeforeStarting(t *testing.T) {
 		t.Error(err)
 	}
 	same(t, "trabajo sin empezar", e.work())
-	for cents, says := range map[int64]string{-1: "de 0 a 100", 100_01: "de 0 a 100", 1: "Con menos de 2\u00a0€", 1_99: "Con menos de 2\u00a0€"} {
+	for cents, says := range map[int64]string{-1: "de 0 a 100", 100_01: "de 0 a 100", 1: "Con menos de 3\u00a0€", 2_99: "Con menos de 3\u00a0€"} {
 		_, err := e.ops.start.Do(ctx, who("ana"), startIn{cents})
 		refused(t, "un tope que no vale", err, says)
 	}
@@ -438,9 +438,9 @@ func TestRefreshNeedsMoney(t *testing.T) {
 	need := newDoorCents()
 	e.setCap("ana", 40+need-1)
 	_, err := e.ops.doorRefresh.Do(t.Context(), who("ana"), refreshIn{})
-	refused(t, "con 1,89 €", err, "Lo que queda este mes, 1,89\u00a0€, no llega para buscar otras puertas y escribir una.")
+	refused(t, "con 2,19 €", err, "Lo que queda este mes, 2,19\u00a0€, no llega para buscar otras puertas y escribir una.")
 	if now := e.today("ana"); now.Budget.Reached || now.Doors.CanRefresh || now.Doors.Items[0] != before.Items[0] {
-		t.Errorf("con 1,89 €: %+v", now)
+		t.Errorf("con 2,19 €: %+v", now)
 	}
 	e.setCap("ana", 40+need)
 	if !e.today("ana").Doors.CanRefresh {
