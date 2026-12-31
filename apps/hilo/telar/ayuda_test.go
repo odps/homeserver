@@ -29,8 +29,9 @@ type motorFalso struct {
 func (m *motorFalso) IA(_ context.Context, p Peticion) (Respuesta, error) {
 	m.mu.Lock()
 	m.pedidos = append(m.pedidos, p)
-	vez := len(m.deFase(p.Fase))
+	pedidos := m.pedidos
 	m.mu.Unlock()
+	vez := len(de(p.Fase, pedidos))
 	s, err := m.ia(p, vez)
 	if err != nil {
 		return Respuesta{}, err
@@ -38,8 +39,14 @@ func (m *motorFalso) IA(_ context.Context, p Peticion) (Respuesta, error) {
 	return Respuesta{Texto: s, Micros: 10}, nil
 }
 
-func (m *motorFalso) deFase(f string) (out []Peticion) {
-	for _, p := range m.pedidos {
+func (m *motorFalso) deFase(f string) []Peticion {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return de(f, m.pedidos)
+}
+
+func de(f string, pedidos []Peticion) (out []Peticion) {
+	for _, p := range pedidos {
 		if p.Fase == f {
 			out = append(out, p)
 		}
