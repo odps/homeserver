@@ -10,6 +10,7 @@ import (
 	"homeserver/apps/entreno"
 	"homeserver/apps/gastos"
 	"homeserver/apps/habitos"
+	"homeserver/apps/hilo"
 	"homeserver/apps/hola"
 	"homeserver/apps/leer"
 	"homeserver/apps/libros"
@@ -32,6 +33,7 @@ var apps = map[string]func() app.App{
 	"entreno":   entreno.Spec,
 	"gastos":    gastos.Spec,
 	"habitos":   habitos.Spec,
+	"hilo":      hilo.Spec,
 	"hola":      hola.Spec,
 	"leer":      leer.Spec,
 	"libros":    libros.Spec,

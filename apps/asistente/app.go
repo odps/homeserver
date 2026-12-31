@@ -45,6 +45,7 @@ func setup(env *app.Env) error {
 	a.chatRutas(site)
 	a.memoriaRutas(site)
 	env.Mux.HandleFunc("POST /interno/resumir", a.internalSummary)
+	newMotor(a).rutas(env.Mux)
 	env.Go("asistente", a.run)
 	return nil
 }

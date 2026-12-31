@@ -1,0 +1,423 @@
+{
+ "titulo": "Por qué una hora tiene 60 minutos",
+ "entradilla": "Tu reloj guarda una costumbre astronómica muy vieja: contar de sesenta en sesenta.",
+ "pregunta_previa": {
+  "pregunta": "¿Qué apareció antes en la historia: los minutos en los cálculos o los minutos en los relojes?",
+  "opciones": [
+   "Los minutos en los cálculos de los astrónomos",
+   "Los minutos en los relojes mecánicos",
+   "Aparecieron a la vez"
+  ],
+  "correcta": 0,
+  "por_que": "Durante siglos hubo minutos en astronomía y en tablas antes de que una esfera los mostrara al público. Los relojes mecánicos con minutos llegaron mucho más tarde, a finales del siglo XVI."
+ },
+ "antes": "",
+ "apartados": [
+  {
+   "titulo": "El salto raro del reloj",
+   "parrafos": [
+    {
+     "texto": "Contamos casi todo de diez en diez. Pero el reloj hace otra cosa: tras 59 segundos llega un minuto, y tras 59 minutos, la hora siguiente. A esa cuenta de sesenta en sesenta se la llama base 60, o sistema sexagesimal. Cuando escribes 3:23:17, cada bloque vale sesenta veces el anterior, aunque las cifras estén escritas como siempre, en decimal. Si pasas esa hora a segundos, salen 12.197. El reloj, sin decirlo, está haciendo una cuenta antigua.",
+     "apoyos": [
+      {
+       "f": 1,
+       "cita": "One hour of time is divided into 60 minutes"
+      },
+      {
+       "f": 1,
+       "cita": "one minute is divided into 60 seconds."
+      },
+      {
+       "f": 1,
+       "cita": "can be interpreted as a whole sexagesimal number"
+      },
+      {
+       "f": 1,
+       "cita": "is written using the decimal system."
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "12.197 segundos",
+       "cuenta": "3×60×60 + 23×60 + 17 = 10.800 + 1.380 + 17 = 12.197"
+      }
+     ]
+    },
+    {
+     "texto": "Eso no salió del cielo ya cortado. El día y el año sí dependen de ciclos del cielo, pero partir el día en horas y la hora en minutos fue una decisión humana. La propia historia de la hora lo enseña: al principio fue una parte variable del día o de la noche; mucho después quedó fijada como una de las 24 partes del día, y hoy se define como 3.600 segundos exactos. La naturaleza da el ciclo grande; nosotros ponemos la cuadrícula.",
+     "apoyos": [
+      {
+       "f": 3,
+       "cita": "initially established in the ancient Near East as a variable measure"
+      },
+      {
+       "f": 3,
+       "cita": "historically reckoned as 1⁄24 of a day"
+      },
+      {
+       "f": 3,
+       "cita": "defined contemporarily as exactly 3,600 seconds."
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "3.600 segundos por hora",
+       "cuenta": "60 minutos × 60 segundos = 3.600"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "titulo": "Horas que se estiran",
+   "parrafos": [
+    {
+     "texto": "Durante siglos una hora no duró siempre lo mismo. En Egipto se dividió la noche en 12 intervalos y después el día también; en Grecia, el tiempo entre la salida y la puesta del Sol se repartía en 12 horas y la noche en otras 12. Como esas franjas dependían de la luz disponible, una hora de verano salía más larga que una de invierno. Había 24 tramos al cabo del día completo, sí, pero no eran piezas iguales como las de tu móvil.",
+     "apoyos": [
+      {
+       "f": 3,
+       "cita": "the Egyptians divided the night into 12 equal intervals."
+      },
+      {
+       "f": 3,
+       "cita": "divided the time from sunrise to sunset into 12 \"seasonal hours\""
+      },
+      {
+       "f": 3,
+       "cita": "the time from sunset to the next sunrise again in 12 \"seasonal hours\""
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "24 tramos diarios",
+       "cuenta": "12 horas de luz + 12 horas de noche = 24"
+      }
+     ]
+    },
+    {
+     "texto": "No era un fallo del reloj: en la vida diaria nadie necesitaba una hora fija. Los astrónomos griegos sí usaban horas iguales para calcular, y esas horas iguales acabaron pesando mucho, pero la gente común siguió durante siglos con las que se estiraban y encogían. Ahí se ve la diferencia entre el ciclo real —el día— y la forma humana de trocearlo. Una misma sociedad podía convivir con las dos cosas a la vez.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "las horas de duración fija surgen en época helenística"
+      },
+      {
+       "f": 5,
+       "cita": "la gente común siguió muchos siglos con las variables."
+      },
+      {
+       "f": 3,
+       "cita": "Equal hours or equinoctial hours were taken as 1⁄24 of the day"
+      }
+     ],
+     "calculos": []
+    }
+   ]
+  },
+  {
+   "titulo": "El 60 ya venía",
+   "parrafos": [
+    {
+     "texto": "Si el día podía partirse de muchas maneras, ¿por qué terminó mandando el 60? Lo que se puede decir con seguridad es esto: los astrónomos ya calculaban en base 60, heredada de Mesopotamia, y aplicaron esa costumbre a la hora. Lo que no se sabe con certeza es por qué se eligió allí ese número. La explicación más repetida dice que resulta muy cómodo para repartir, porque encaja sin restos en muchas divisiones pequeñas y facilita las fracciones.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "ya calculaban en base 60, heredada de Mesopotamia"
+      },
+      {
+       "f": 5,
+       "cita": "y la aplicaron también a la hora."
+      },
+      {
+       "f": 5,
+       "cita": "se desconoce por qué se eligió el 60"
+      },
+      {
+       "f": 1,
+       "cita": "60 is the smallest number that is divisible by every number from 1 to 6"
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "Cinco repartos exactos muy útiles",
+       "cuenta": "60 = 2×30 = 3×20 = 4×15 = 5×12 = 6×10"
+      }
+     ]
+    },
+    {
+     "texto": "La ventaja se ve enseguida. Una hora se parte exactamente en 30, 20, 15, 12 o 10 minutos, y también en 6, 5, 4, 3, 2 o 1. Esa lista explica por qué el 60 es tan manejable, pero no basta para contar toda la historia. Durante mucho tiempo los minutos fueron asunto de astrónomos: las esferas corrientes marcaban medias, cuartos, tercios y a veces doceavos, no sesentavos, y el público no empezó a usarlos de verdad hasta que hubo relojes que los enseñaban.",
+     "apoyos": [
+      {
+       "f": 1,
+       "cita": "one hour can be divided evenly into sections of 30 minutes"
+      },
+      {
+       "f": 5,
+       "cita": "las esferas dividían la hora en mitades, tercios, cuartos y a veces doce partes, nunca en 60"
+      },
+      {
+       "f": 5,
+       "cita": "los minutos no fueron prácticos para el público"
+      },
+      {
+       "f": 5,
+       "cita": "hasta los relojes que los mostraban, cerca del final del siglo XVI"
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "11 cortes exactos citados",
+       "cuenta": "30, 20, 15, 12, 10, 6, 5, 4, 3, 2 y 1 = 11"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "titulo": "Lo que queda en barro",
+   "parrafos": [
+    {
+     "texto": "Lo sabemos por lo que dejaron los escribas. Se conservan muchos miles de tablillas con tablas de cálculo y metrología —medidas de peso, capacidad o longitud— y también cientos de problemas matemáticos, sobre todo de la primera mitad del segundo milenio a. C. Además, el ejemplo más antiguo con fecha firme de una escritura posicional, en la que el valor cambia según el sitio que ocupa, está datado hacia 2100-2000 a. C. Así se ve que el sistema ya funcionaba antes del 2000 a. C.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "muchos miles de tablas aritméticas y metrológicas"
+      },
+      {
+       "f": 5,
+       "cita": "y de cientos de problemas paleobabilónicos"
+      },
+      {
+       "f": 5,
+       "cita": "el ejemplo más antiguo con fecha firme de notación posicional"
+      },
+      {
+       "f": 5,
+       "cita": "es de Ur III, hacia 2100-2000 a. C."
+      }
+     ],
+     "calculos": []
+    },
+    {
+     "texto": "Ese sistema tenía trampas. Durante mucho tiempo no hubo un signo estable para el cero, y la misma marca podía significar 1, 60 o 3.600. Había que entenderlo por el contexto. Eso complica la historia y la vuelve más interesante: no dejaron tu reloj ya fabricado, pero sí una herramienta muy potente para calcular y para escribir ciertas fracciones con comodidad cuando convenía trabajar de sesenta en sesenta.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "el mismo signo servía para 1, para 60 y para 3.600"
+      },
+      {
+       "f": 1,
+       "cita": "Because there was no symbol for zero"
+      },
+      {
+       "f": 1,
+       "cita": "With so many factors, many fractions involving sexagesimal numbers are simplified."
+      }
+     ],
+     "calculos": []
+    }
+   ]
+  },
+  {
+   "titulo": "Del cielo a la esfera",
+   "parrafos": [
+    {
+     "texto": "El paso decisivo hasta nuestro reloj vino por el cielo medido por los astrónomos. La base 60 pasó a los ángulos: el círculo se divide en 360 grados, cada grado en 60 minutos y cada minuto en 60 segundos. En un tratado de astronomía muy influyente, Ptolomeo hizo justo esa división de 60 y luego otra vez de 60. Ahí el salto de sesenta en sesenta quedó fijado de una manera duradera, y un grado completo pasó a tener 3.600 segundos de arco.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "La base 60 pasó a la medida de los ángulos"
+      },
+      {
+       "f": 5,
+       "cita": "un círculo se divide en 360 grados"
+      },
+      {
+       "f": 5,
+       "cita": "Ptolomeo dividió cada grado en 60 partes"
+      },
+      {
+       "f": 5,
+       "cita": "y cada una de ellas en otras 60 más pequeñas"
+      }
+     ],
+     "calculos": [
+      {
+       "cifra": "3.600 segundos de arco",
+       "cuenta": "60 minutos de arco × 60 segundos de arco = 3.600"
+      }
+     ]
+    },
+    {
+     "texto": "De ahí salen también los nombres. En latín, la primera división pequeña era la pars minuta prima, de donde viene minuto; la siguiente era la pars minuta secunda, de donde viene segundo. Por eso aún decimos minutos y segundos tanto en una coordenada como en el reloj: el mismo lenguaje pasó de las divisiones del ángulo a las divisiones del tiempo.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "la primera parte pequeña, pars minuta prima"
+      },
+      {
+       "f": 5,
+       "cita": "y la segunda, pars minuta secunda, dio «segundo»."
+      },
+      {
+       "f": 1,
+       "cita": "The same minute and second nomenclature is also used for units of time,"
+      }
+     ],
+     "calculos": []
+    },
+    {
+     "texto": "Esa costumbre siguió viva en la astronomía medieval. Hacia el año 1000, al-Biruni partía la hora en minutos, segundos, «terceros» y «cuartos». Aquí «terceros» no quiere decir un tercio de hora, sino la tercera división sucesiva entre 60; «cuartos» es la cuarta. Es una buena pista de cómo los minutos existieron primero como herramienta de cálculo mucho antes de volverse algo cotidiano en una esfera.",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "Astrónomos medievales, como al-Biruni hacia el año 1000"
+      },
+      {
+       "f": 5,
+       "cita": "siguieron partiendo la hora de sesenta en sesenta"
+      },
+      {
+       "f": 5,
+       "cita": "minutos, segundos, «terceros» (la sesentava parte de un segundo)"
+      },
+      {
+       "f": 5,
+       "cita": "y «cuartos» (la sesentava parte de un tercero)."
+      }
+     ],
+     "calculos": []
+    },
+    {
+     "texto": "Entonces, ¿cómo entró ese 60 en tu muñeca o en el móvil? Lo llevaron los astrónomos, que durante siglos calcularon con minutos que ningún reloj mostraba. Los primeros relojes mecánicos con minutos no aparecieron hasta finales del siglo XVI. Y queda la sorpresa buena: si clavas un palo en el suelo y mides de un mediodía al siguiente, casi nunca salen 24 horas exactas. ¿Quién se equivoca, el Sol o el reloj?",
+     "apoyos": [
+      {
+       "f": 5,
+       "cita": "durante siglos calcularon con minutos que ningún reloj mostraba."
+      },
+      {
+       "f": 5,
+       "cita": "Los primeros relojes mecánicos con minutos"
+      },
+      {
+       "f": 5,
+       "cita": "no aparecieron hasta finales del siglo XVI."
+      },
+      {
+       "f": 5,
+       "cita": "un día solar aparente puede durar unos 21 segundos menos o 29 segundos más"
+      }
+     ],
+     "calculos": []
+    }
+   ]
+  }
+ ],
+ "objecion": {
+  "titulo": "La historia fácil se queda corta",
+  "parrafos": [
+   {
+    "texto": "La versión popular lo deja demasiado limpio: los babilonios escogieron el 60 porque repartía bien y nosotros lo heredamos tal cual. Lo que aparece al mirar con detalle es más torcido. El origen del 60 no es simple ni único, no se sabe con certeza por qué se eligió y el camino hasta el reloj moderno pasó por cambios, mezclas y siglos en los que la astronomía mantuvo vivo ese modo de contar.",
+    "apoyos": [
+     {
+      "f": 1,
+      "cita": "origins of sexagesimal are not as simple, consistent, or singular in time"
+     },
+     {
+      "f": 5,
+      "cita": "se desconoce por qué se eligió el 60"
+     },
+     {
+      "f": 1,
+      "cita": "Medieval astronomers also used sexagesimal numbers to note time."
+     }
+    ],
+    "calculos": []
+   }
+  ]
+ },
+ "en_tu_vida": {
+  "texto": "Fíjate hoy en qué trozos de una hora usas sin pensar: media, cuarto, veinte minutos. Luego mira unas coordenadas en grados, minutos y segundos: verás que tu reloj y el cielo aún comparten la misma vieja manera de dividir."
+ },
+ "palabras": [
+  {
+   "palabra": "sexagesimal",
+   "es": "Modo de contar en el que cada salto vale 60 veces el anterior."
+  },
+  {
+   "palabra": "escritura posicional",
+   "es": "Forma de escribir números en la que una misma marca cambia de valor según el lugar que ocupa."
+  },
+  {
+   "palabra": "metrología",
+   "es": "El estudio y uso de medidas como peso, capacidad o longitud."
+  }
+ ],
+ "hilos": {
+  "mas_adentro": {
+   "pregunta": "Si la hora es un reparto humano, ¿qué parte real del mundo estamos cortando cuando miramos el reloj?",
+   "por_que": "Aquí has visto que el 60 es una convención útil; lo siguiente es mirar el ciclo físico que intenta seguir."
+  },
+  "la_contraria": {
+   "pregunta": "Si contar de diez en diez es tan cómodo, ¿por qué nadie ha impuesto un reloj de diez horas?",
+   "por_que": "Sirve para poner a prueba si manda más la comodidad matemática o una costumbre heredada."
+  },
+  "puente": {
+   "pregunta": "Si nosotros partimos el día en horas, ¿un perro parte la calle en olores?",
+   "por_que": "Las dos historias tratan de cómo un sistema convierte un continuo en partes con sentido."
+  }
+ },
+ "repaso": {
+  "pregunta": "¿Por qué una hora tiene 60 minutos?",
+  "respuesta": "Porque la subdivisión moderna de la hora heredó la base 60 que usaban los astrónomos desde una tradición mesopotámica; esa base era muy útil para fracciones, aunque no sepamos con certeza por qué se eligió al principio."
+ },
+ "fuentes": [
+  {
+   "titulo": "Sexagesimal",
+   "url": "https://en.wikipedia.org/wiki/Sexagesimal",
+   "rev": 1390980477
+  },
+  {
+   "titulo": "Babylonian mathematics",
+   "url": "https://en.wikipedia.org/wiki/Babylonian_mathematics",
+   "rev": 1375646827
+  },
+  {
+   "titulo": "Hour",
+   "url": "https://en.wikipedia.org/wiki/Hour",
+   "rev": 1390687816
+  },
+  {
+   "titulo": "History of timekeeping devices",
+   "url": "https://en.wikipedia.org/wiki/History_of_timekeeping_devices",
+   "rev": 1390962939
+  }
+ ],
+ "contraste": [
+  "https://www.scientificamerican.com/article/experts-time-division-days-hours-minutes/",
+  "https://archive.org/stream/chronologyofanci00biru/chronologyofanci00biru_djvu.txt",
+  "https://oracc.museum.upenn.edu/dccmt/downloads/robson-leick-2007.pdf",
+  "https://cdli.earth/articles/cdlj/319",
+  "https://mathshistory.st-andrews.ac.uk/HistTopics/Babylonian_numerals/",
+  "https://www.degruyterbrill.com/document/doi/10.1515/klio-2020-0311/html",
+  "https://www.scientificamerican.com/blog/roots-of-unity/the-joy-of-sexagesimal-floating-point-arithmetic/"
+ ],
+ "minutos": 5,
+ "palabras_total": 987,
+ "necesita": [],
+ "explica": [
+  {
+   "id": "ciclo-natural-y-divisiones-humanas",
+   "idea": "El día y el año vienen de ciclos del cielo, pero partirlos en horas y minutos es una decisión humana."
+  },
+  {
+   "id": "sesenta-es-comodo-para-repartir",
+   "idea": "El 60 era muy práctico porque se divide bien entre 2, 3, 4, 5 y 6."
+  },
+  {
+   "id": "herencia-babilonica-del-reloj",
+   "idea": "La manera babilónica de usar el 60 pasó, con muchos cambios, a los ángulos y de ahí a nuestros relojes."
+  }
+ ],
+ "sin_resolver": []
+}

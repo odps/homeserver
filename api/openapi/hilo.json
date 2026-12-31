@@ -1,0 +1,2716 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hilo",
+    "version": "1",
+    "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
+  },
+  "security": [
+    {
+      "session": []
+    },
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/api/v1/hilo/burrow.delete": {
+      "post": {
+        "operationId": "burrow.delete",
+        "summary": "Borrar una madriguera",
+        "description": "Borra una madriguera con sus lecturas, sus repasos y lo que se aprendió en ella. No se puede deshacer",
+        "x-kind": "destructive",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/burrow.get": {
+      "post": {
+        "operationId": "burrow.get",
+        "summary": "Ver una madriguera",
+        "description": "Una madriguera elegida, con sus pasos y cómo está cada uno",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "burrow": {
+                      "$ref": "#/components/schemas/Burrow"
+                    }
+                  },
+                  "required": [
+                    "burrow"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/burrow.list": {
+      "post": {
+        "operationId": "burrow.list",
+        "summary": "Ver el mapa",
+        "description": "Las madrigueras elegidas, de la más nueva a la más antigua, cada una con sus pasos",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 200; por defecto 50",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "para seguir: el next_cursor de la página anterior"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Burrow"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/burrow.pause": {
+      "post": {
+        "operationId": "burrow.pause",
+        "summary": "Dejar una madriguera",
+        "description": "Deja una madriguera: no se escribe más de ella. Lo leído y lo escrito se quedan",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "burrow": {
+                      "$ref": "#/components/schemas/Burrow"
+                    }
+                  },
+                  "required": [
+                    "burrow"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/burrow.resume": {
+      "post": {
+        "operationId": "burrow.resume",
+        "summary": "Volver a una madriguera",
+        "description": "Vuelve a una madriguera que se dejó, y prueba otra vez lo que no hubiera salido. Hay tres abiertas como mucho",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "burrow": {
+                      "$ref": "#/components/schemas/Burrow"
+                    }
+                  },
+                  "required": [
+                    "burrow"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/changes": {
+      "post": {
+        "operationId": "changes",
+        "summary": "Lo que ha cambiado",
+        "description": "Para tener una copia al día: lo que ha cambiado desde `since`, una vez cada fila y como está ahora. Sin `since`, todo. Con `more`, pedir otra vez con `next`. Con `reset`, tirar la copia y empezar sin `since`.",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "string",
+                    "description": "el next de la última respuesta, tal cual; sin él, todo lo que hay"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "cuántos como mucho, de 1 a 500; por defecto 100",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer"
+                          },
+                          "entity": {
+                            "type": "string",
+                            "enum": [
+                              "settings",
+                              "burrow",
+                              "step",
+                              "door",
+                              "review"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "op": {
+                            "type": "string",
+                            "enum": [
+                              "upsert",
+                              "delete"
+                            ]
+                          },
+                          "data": {
+                            "description": "La fila de ahora; solo en un `upsert`.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Settings"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Burrow"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Step"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Door"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Review"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "entity",
+                          "id",
+                          "op"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "description": "para el siguiente since; vacío si hay que empezar de cero"
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "quedan más: pedir otra vez con next"
+                    },
+                    "reset": {
+                      "type": "boolean",
+                      "description": "lo que se tiene no sirve: tirarlo, con sus ETag, y pedir sin since"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "next",
+                    "more",
+                    "reset"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/door.choose": {
+      "post": {
+        "operationId": "door.choose",
+        "summary": "Elegir una puerta",
+        "description": "Abre la madriguera de una puerta. Si su lectura no estaba escrita, se escribe ahora",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "door": {
+                      "$ref": "#/components/schemas/Door"
+                    },
+                    "burrow": {
+                      "$ref": "#/components/schemas/Burrow"
+                    }
+                  },
+                  "required": [
+                    "door",
+                    "burrow"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/door.list": {
+      "post": {
+        "operationId": "door.list",
+        "summary": "Ver las puertas",
+        "description": "Las puertas entre las que se puede elegir para abrir otra madriguera",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Door"
+                      }
+                    },
+                    "search": {
+                      "type": "string",
+                      "description": "cómo va la búsqueda de otras: none, queued, writing o failed"
+                    },
+                    "can_refresh": {
+                      "type": "boolean",
+                      "description": "si puede pedir otras: hoy no lo ha hecho, y queda con qué escribir una"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "search",
+                    "can_refresh"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/door.refresh": {
+      "post": {
+        "operationId": "door.refresh",
+        "summary": "Pedir otras puertas",
+        "description": "Cambia las puertas por otras tres. Una vez al día; si la última búsqueda no salió, la repite",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "el día en que se piden, AAAA-MM-DD; si ya no es hoy, no se hace nada"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "day": "2026-11-09"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Door"
+                      }
+                    },
+                    "search": {
+                      "type": "string",
+                      "description": "cómo va la búsqueda de otras: none, queued, writing o failed"
+                    },
+                    "can_refresh": {
+                      "type": "boolean",
+                      "description": "si puede pedir otras: hoy no lo ha hecho, y queda con qué escribir una"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "search",
+                    "can_refresh"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/hilo.start": {
+      "post": {
+        "operationId": "hilo.start",
+        "summary": "Empezar",
+        "description": "Pone Hilo en marcha, con lo que puede gastar al mes. Hasta entonces no se escribe nada. Busca tres puertas y escribe la lectura de la primera",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "monthly_cap_cents": {
+                    "type": "integer",
+                    "description": "lo más que se puede gastar al mes en escribir, de 2 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
+                  }
+                },
+                "required": [
+                  "monthly_cap_cents"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "monthly_cap_cents": 4000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "$ref": "#/components/schemas/Settings"
+                    },
+                    "budget": {
+                      "type": "object",
+                      "properties": {
+                        "cap_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "spent_cents": {
+                          "type": "integer",
+                          "description": "lo gastado este mes, redondeado hacia arriba (en céntimos: 12,50 € son 1250)"
+                        },
+                        "reached": {
+                          "type": "boolean",
+                          "description": "lo que queda no llega para otra lectura: no se empieza ninguna hasta el mes que viene o hasta que suba el tope"
+                        }
+                      },
+                      "required": [
+                        "cap_cents",
+                        "spent_cents",
+                        "reached"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "budget"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/review.answer": {
+      "post": {
+        "operationId": "review.answer",
+        "summary": "Contestar un repaso",
+        "description": "Apunta si se acordaba. Si no, se le pregunta otra vez en tres días",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "remembered": {
+                    "type": "boolean",
+                    "description": "si se acordaba"
+                  }
+                },
+                "required": [
+                  "id",
+                  "remembered"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "remembered": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "review": {
+                      "$ref": "#/components/schemas/Review"
+                    }
+                  },
+                  "required": [
+                    "review"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/settings.get": {
+      "post": {
+        "operationId": "settings.get",
+        "summary": "Ver los ajustes",
+        "description": "El tope de gasto y lo gastado este mes",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "$ref": "#/components/schemas/Settings"
+                    },
+                    "budget": {
+                      "type": "object",
+                      "properties": {
+                        "cap_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "spent_cents": {
+                          "type": "integer",
+                          "description": "lo gastado este mes, redondeado hacia arriba (en céntimos: 12,50 € son 1250)"
+                        },
+                        "reached": {
+                          "type": "boolean",
+                          "description": "lo que queda no llega para otra lectura: no se empieza ninguna hasta el mes que viene o hasta que suba el tope"
+                        }
+                      },
+                      "required": [
+                        "cap_cents",
+                        "spent_cents",
+                        "reached"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "budget"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/settings.update": {
+      "post": {
+        "operationId": "settings.update",
+        "summary": "Cambiar los ajustes",
+        "description": "Cambia lo que se puede gastar al mes en escribir",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "el id de sus ajustes, de settings.get"
+                  },
+                  "if_rev": {
+                    "type": "integer",
+                    "description": "el rev que se vio; si la fila ha cambiado desde entonces, no se toca"
+                  },
+                  "monthly_cap_cents": {
+                    "type": "integer",
+                    "description": "de 2 a 100 €; con 0 no se escribe nada (en céntimos: 12,50 € son 1250)"
+                  }
+                },
+                "required": [
+                  "id",
+                  "monthly_cap_cents"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "monthly_cap_cents": 2500
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "$ref": "#/components/schemas/Settings"
+                    },
+                    "budget": {
+                      "type": "object",
+                      "properties": {
+                        "cap_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "spent_cents": {
+                          "type": "integer",
+                          "description": "lo gastado este mes, redondeado hacia arriba (en céntimos: 12,50 € son 1250)"
+                        },
+                        "reached": {
+                          "type": "boolean",
+                          "description": "lo que queda no llega para otra lectura: no se empieza ninguna hasta el mes que viene o hasta que suba el tope"
+                        }
+                      },
+                      "required": [
+                        "cap_cents",
+                        "spent_cents",
+                        "reached"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "budget"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/step.finish": {
+      "post": {
+        "operationId": "step.finish",
+        "summary": "Acabar una lectura",
+        "description": "Da una lectura por leída, abre los pasos que dependían de ella y dice qué le ha parecido",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "opinion": {
+                    "type": "string",
+                    "description": "liked (me ha gustado), lost (me he perdido) o known (ya lo sabía: vale también sin estar escrita)"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14",
+                "opinion": "known"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "$ref": "#/components/schemas/Step"
+                    }
+                  },
+                  "required": [
+                    "step"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/step.get": {
+      "post": {
+        "operationId": "step.get",
+        "summary": "Ver un paso",
+        "description": "Un paso, con su lectura si está escrita y ya se puede entender",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "$ref": "#/components/schemas/Step"
+                    },
+                    "burrow": {
+                      "$ref": "#/components/schemas/Burrow"
+                    },
+                    "missing": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "las ideas que le faltan por leer para entenderlo"
+                    },
+                    "next": {
+                      "description": "por dónde se sigue al acabarlo: el siguiente que se podrá entender y, si no hay, uno que quede; su work dice cómo va escribirlo",
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Step"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reading": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "lead": {
+                          "type": "string"
+                        },
+                        "guess": {
+                          "type": "object",
+                          "properties": {
+                            "question": {
+                              "type": "string"
+                            },
+                            "options": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "correct": {
+                              "type": "integer",
+                              "description": "desde 0"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "la pregunta de antes de leer",
+                          "required": [
+                            "question",
+                            "options",
+                            "correct",
+                            "why"
+                          ]
+                        },
+                        "before": {
+                          "type": "string",
+                          "description": "lo de la lectura anterior, en dos frases"
+                        },
+                        "sections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "paragraphs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string"
+                                    },
+                                    "sources": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "integer"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "text",
+                                    "sources"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "paragraphs"
+                            ]
+                          }
+                        },
+                        "objection": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string"
+                            },
+                            "paragraphs": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "sources": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "integer"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "text",
+                                  "sources"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "paragraphs"
+                          ]
+                        },
+                        "try_it": {
+                          "type": "string",
+                          "description": "algo que probar hoy"
+                        },
+                        "words": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "word": {
+                                "type": "string"
+                              },
+                              "meaning": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "word",
+                              "meaning"
+                            ]
+                          }
+                        },
+                        "deeper": {
+                          "type": "object",
+                          "properties": {
+                            "question": {
+                              "type": "string"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "más adentro",
+                          "required": [
+                            "question",
+                            "why"
+                          ]
+                        },
+                        "against": {
+                          "type": "object",
+                          "properties": {
+                            "question": {
+                              "type": "string"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "la contraria",
+                          "required": [
+                            "question",
+                            "why"
+                          ]
+                        },
+                        "bridge": {
+                          "type": "object",
+                          "properties": {
+                            "question": {
+                              "type": "string"
+                            },
+                            "why": {
+                              "type": "string"
+                            },
+                            "door_id": {
+                              "type": "string",
+                              "description": "la puerta a la que lleva, si aún se puede elegir"
+                            },
+                            "burrow_id": {
+                              "type": "string",
+                              "description": "la madriguera a la que lleva, si ya la ha abierto"
+                            }
+                          },
+                          "description": "un puente a otra cosa; sin ids, no lleva a ninguna que siga ahí",
+                          "required": [
+                            "question",
+                            "why"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "check": {
+                                "type": "boolean",
+                                "description": "se usó para contrastar, no para escribir"
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "url",
+                              "check"
+                            ]
+                          }
+                        },
+                        "checked": {
+                          "type": "boolean",
+                          "description": "si se ha contrastado fuera de Wikipedia"
+                        },
+                        "minutes": {
+                          "type": "integer"
+                        }
+                      },
+                      "description": "solo si está escrita y ya se puede entender",
+                      "required": [
+                        "title",
+                        "lead",
+                        "guess",
+                        "sections",
+                        "objection",
+                        "try_it",
+                        "words",
+                        "deeper",
+                        "against",
+                        "bridge",
+                        "sources",
+                        "checked",
+                        "minutes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "burrow",
+                    "missing"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/step.open": {
+      "post": {
+        "operationId": "step.open",
+        "summary": "Empezar a leer",
+        "description": "Empieza una lectura, y con eso se escribe la siguiente de su madriguera. Si aún no está escrita, la pide, como step.write",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "$ref": "#/components/schemas/Step"
+                    }
+                  },
+                  "required": [
+                    "step"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/step.write": {
+      "post": {
+        "operationId": "step.write",
+        "summary": "Escribir una lectura ahora",
+        "description": "Pide que se escriba un paso abierto, o que se pruebe otra vez el que no salió. Tarda unos minutos: cómo va lo dice su state",
+        "x-kind": "command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "id": "019b5a60-3f1c-7d2a-8a51-0c9f6e2b7d14"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "$ref": "#/components/schemas/Step"
+                    }
+                  },
+                  "required": [
+                    "step"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/KeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/hilo/today.get": {
+      "post": {
+        "operationId": "today.get",
+        "summary": "Ver qué toca hoy",
+        "description": "Lo que toca hoy en Hilo, la lectura diaria: el repaso, la lectura (con su texto en talk, para comentarla), las puertas y cómo va lo que se está escribiendo",
+        "x-kind": "query",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hecho.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string"
+                    },
+                    "started": {
+                      "type": "boolean",
+                      "description": "si ha empezado a usar Hilo"
+                    },
+                    "read_today": {
+                      "type": "boolean"
+                    },
+                    "review": {
+                      "description": "el repaso que toca",
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Review"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reading": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "step": {
+                          "$ref": "#/components/schemas/Step"
+                        },
+                        "burrow": {
+                          "$ref": "#/components/schemas/Burrow"
+                        }
+                      },
+                      "description": "el paso que toca, esté escrito o no",
+                      "required": [
+                        "step",
+                        "burrow"
+                      ]
+                    },
+                    "others": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "step": {
+                            "$ref": "#/components/schemas/Step"
+                          },
+                          "burrow": {
+                            "$ref": "#/components/schemas/Burrow"
+                          }
+                        },
+                        "required": [
+                          "step",
+                          "burrow"
+                        ]
+                      },
+                      "description": "lo que toca en sus otras madrigueras abiertas"
+                    },
+                    "preparing": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Burrow"
+                      },
+                      "description": "madrigueras abiertas que aún no tienen camino"
+                    },
+                    "doors": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Door"
+                          }
+                        },
+                        "search": {
+                          "type": "string",
+                          "description": "cómo va la búsqueda de otras: none, queued, writing o failed"
+                        },
+                        "can_refresh": {
+                          "type": "boolean",
+                          "description": "si puede pedir otras: hoy no lo ha hecho, y queda con qué escribir una"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "search",
+                        "can_refresh"
+                      ]
+                    },
+                    "budget": {
+                      "type": "object",
+                      "properties": {
+                        "cap_cents": {
+                          "type": "integer",
+                          "description": "en céntimos: 12,50 € son 1250"
+                        },
+                        "spent_cents": {
+                          "type": "integer",
+                          "description": "lo gastado este mes, redondeado hacia arriba (en céntimos: 12,50 € son 1250)"
+                        },
+                        "reached": {
+                          "type": "boolean",
+                          "description": "lo que queda no llega para otra lectura: no se empieza ninguna hasta el mes que viene o hasta que suba el tope"
+                        }
+                      },
+                      "required": [
+                        "cap_cents",
+                        "spent_cents",
+                        "reached"
+                      ]
+                    },
+                    "talk": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "question": {
+                          "type": "string"
+                        },
+                        "read": {
+                          "type": "boolean",
+                          "description": "si ya la ha leído o la está leyendo; si no, no le destripes nada"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "el contenido de la lectura de hoy",
+                      "required": [
+                        "question",
+                        "read",
+                        "text"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "started",
+                    "read_today",
+                    "others",
+                    "preparing",
+                    "doors",
+                    "budget"
+                  ]
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Burrow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "description": "offered (se prepara sola y aún no la ha elegido), open, paused o done"
+          },
+          "path": {
+            "type": "string",
+            "description": "cómo va su camino: none, queued, writing, ready o failed"
+          },
+          "name": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string",
+            "description": "la pregunta de su puerta"
+          },
+          "big_question": {
+            "type": "string",
+            "description": "la pregunta grande"
+          },
+          "why": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "rev": {
+                  "type": "integer"
+                },
+                "burrow_id": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "description": "closed (necesita algo que no ha leído), open (se puede pedir), queued, writing, ready, failed o read"
+                },
+                "work": {
+                  "type": "string",
+                  "description": "cómo va escribirla, también si aún está closed: none, queued, writing, ready o failed"
+                },
+                "opened": {
+                  "type": "boolean",
+                  "description": "si ya la ha empezado"
+                },
+                "question": {
+                  "type": "string"
+                },
+                "about": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "explains": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "title": {
+                  "type": "string"
+                },
+                "minutes": {
+                  "type": "integer"
+                },
+                "opinion": {
+                  "type": "string",
+                  "description": "liked, lost (se ha perdido) o known (ya lo sabía)"
+                },
+                "read_on": {
+                  "type": "string",
+                  "description": "AAAA-MM-DD"
+                },
+                "after": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "los números de los pasos que hay que leer antes; solo en burrow.list y burrow.get"
+                }
+              },
+              "required": [
+                "id",
+                "rev",
+                "burrow_id",
+                "n",
+                "state",
+                "work",
+                "opened",
+                "question",
+                "about",
+                "field",
+                "explains"
+              ]
+            },
+            "description": "su camino; solo en burrow.list y burrow.get"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "state",
+          "path",
+          "question",
+          "big_question",
+          "why",
+          "field"
+        ]
+      },
+      "Door": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "description": "offered, chosen o gone"
+          },
+          "question": {
+            "type": "string"
+          },
+          "big_question": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "world (algo que existe) o thought (una forma de mirar)"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "su lectura ya está escrita; las demás se escriben al elegirlas. Solo en las listas de puertas"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "state",
+          "question",
+          "big_question",
+          "why",
+          "field",
+          "kind"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Puede haber otros más adelante: ante uno desconocido, el estado HTTP.",
+                "enum": [
+                  "confirmation_required",
+                  "conflict",
+                  "forbidden",
+                  "idempotency_key_reused",
+                  "internal",
+                  "invalid_input",
+                  "not_found",
+                  "payload_too_large",
+                  "rate_limited",
+                  "unauthenticated",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "En español, y se puede enseñar."
+              },
+              "field": {
+                "type": "string",
+                "description": "El campo de la entrada que no vale."
+              },
+              "details": {
+                "type": "object",
+                "description": "En un conflicto, `current` es la fila de ahora."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Para buscarlo en el registro."
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Review": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "step_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "integer",
+            "description": "1, 2 o 3: a los 3, 10 y 30 días"
+          },
+          "due_on": {
+            "type": "string",
+            "description": "AAAA-MM-DD"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "step_id",
+          "stage",
+          "due_on",
+          "done",
+          "question",
+          "answer"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "started": {
+            "type": "boolean",
+            "description": "si ha pulsado «Empezar»: antes no se escribe ni se gasta nada"
+          },
+          "monthly_cap_cents": {
+            "type": "integer",
+            "description": "lo más que se gasta al mes en escribir (en céntimos: 12,50 € son 1250)"
+          },
+          "previous_cap_cents": {
+            "type": "integer",
+            "description": "el último tope que no era 0: el que se le propone para volver a escribir (en céntimos: 12,50 € son 1250)"
+          },
+          "refreshed_on": {
+            "type": "string",
+            "description": "el último día que pidió otras puertas, AAAA-MM-DD"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "started",
+          "monthly_cap_cents",
+          "previous_cap_cents"
+        ]
+      },
+      "Step": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "burrow_id": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "description": "closed (necesita algo que no ha leído), open (se puede pedir), queued, writing, ready, failed o read"
+          },
+          "work": {
+            "type": "string",
+            "description": "cómo va escribirla, también si aún está closed: none, queued, writing, ready o failed"
+          },
+          "opened": {
+            "type": "boolean",
+            "description": "si ya la ha empezado"
+          },
+          "question": {
+            "type": "string"
+          },
+          "about": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "explains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "opinion": {
+            "type": "string",
+            "description": "liked, lost (se ha perdido) o known (ya lo sabía)"
+          },
+          "read_on": {
+            "type": "string",
+            "description": "AAAA-MM-DD"
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "los números de los pasos que hay que leer antes; solo en burrow.list y burrow.get"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "burrow_id",
+          "n",
+          "state",
+          "work",
+          "opened",
+          "question",
+          "about",
+          "field",
+          "explains"
+        ]
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Una por cada cosa que se quiere hacer, la misma en cada intento; se recomienda un UUIDv7.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "El `ETag` de la última respuesta: si no ha cambiado nada, 304.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "Para `If-None-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "`true` si ya estaba hecho y se repite la respuesta.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Conflict": {
+        "description": "Ha cambiado: `details.current` es lo que hay ahora.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Otro origen, una app que la cuenta no tiene, o sin permiso.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Ha fallado algo. Se puede repetir con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Algo de lo que se ha mandado no vale: `field` dice qué campo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "KeyReused": {
+        "description": "Esa `Idempotency-Key` ya se usó con otra cosa.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No existe, o es de otra persona.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Nada ha cambiado."
+      },
+      "RateLimited": {
+        "description": "Demasiadas peticiones: esperar `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Más de 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Sin sesión ni token, o ya no valen.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Ahora no responde: repetir tras `Retry-After`, con la misma `Idempotency-Key`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "La sesión de la web, solo desde sus propias páginas.",
+        "in": "cookie",
+        "name": "__Host-hs_app",
+        "type": "apiKey"
+      },
+      "token": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  }
+}

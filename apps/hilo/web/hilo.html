@@ -1,0 +1,84 @@
+{{- /* Las piezas de Hilo. Reciben un «en»: .V es lo suyo y .Base, dónde está la app. */ -}}
+
+{{- /* Una madriguera tumbada: recibe un *thread. */ -}}
+{{define "tumbado"}}<svg class="hilo tumbado{{if .Done}} entero{{end}}" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="{{.Alt}}">
+  {{with .Dots}}<path class="falta" d="{{.}}"/>{{end}}{{with .Solid}}<path d="{{.}}"/>{{end}}
+  {{range .Knots}}{{template "nudo" .}}{{end}}
+</svg>{{end}}
+
+{{- /* Un nudo, donde le toque: recibe un knot. */ -}}
+{{define "nudo"}}{{if .Now}}<circle class="halo" cx="{{.X}}" cy="{{.Y}}" r="14.5"/>{{else if eq .Class "cerrado"}}<circle class="hueco" cx="{{.X}}" cy="{{.Y}}" r="11"/>{{end}}<circle class="nudo {{.Class}}" cx="{{.X}}" cy="{{.Y}}" r="{{.R}}"/>{{if .Writing}}<path class="mitad" d="{{.Half}}"/>{{end}}{{end}}
+
+{{- /* El hilo de pie, con lo que se lee al lado: recibe un burrowView. */ -}}
+{{define "de-pie"}}{{$base := .Base}}<ol class="de-pie">
+  {{range .V.Nodes}}<li class="{{.Knot.Class}}">
+    {{with .In}}<svg class="hilo baja entra" viewBox="0 0 88 100" preserveAspectRatio="none" aria-hidden="true"><path d="{{.}}"/></svg>{{end}}
+    {{with .Out}}<svg class="hilo baja" viewBox="0 0 88 100" preserveAspectRatio="none" aria-hidden="true"><path{{if .Dots}} class="falta"{{end}} d="{{.Path}}"/></svg>{{end}}
+    <a href="{{$base}}/paso/{{.Step.Row}}"{{if .Knot.Now}} aria-current="step"{{end}}>
+      <svg class="hilo punto" viewBox="0 0 88 44" aria-hidden="true">{{template "nudo" .Knot}}</svg>
+      <span class="que">{{junto .Step.Question}}</span>
+      <span class="paso-como">{{template "como" .}}</span>
+    </a>
+  </li>
+  {{end}}
+</ol>{{end}}
+
+{{- /* Cómo va un paso, en pocas palabras: recibe un node. */ -}}
+{{define "como"}}{{with .Step}}
+{{- if eq .State "read"}}Leída{{if eq .Opinion "liked"}}, y te gustó{{else if eq .Opinion "lost"}}, y te perdiste{{else if eq .Opinion "known"}}: ya lo sabías{{end}}
+{{- else if eq .State "ready"}}{{if .Opened}}A medias{{else}}Lista para leer{{end}}{{with .Minutes}} · {{.}} min{{end}}
+{{- else if eq .State "writing"}}Escribiéndose
+{{- else if eq .State "queued"}}{{if $.Capped}}Parado por el tope{{else}}En la cola{{end}}
+{{- else if eq .State "failed"}}No ha salido
+{{- else if eq .State "open"}}Sin escribir todavía{{end}}{{end}}
+{{- if eq .Step.State "closed"}}{{with .Before}}Antes, esto: {{.}}{{else}}Todavía no{{end}}{{end}}{{end}}
+
+{{- /* Para cuándo estará: recibe un waitView. */ -}}
+{{define "va"}}{{if .Retry}}No salió a la primera. Se vuelve a intentar a las {{.Retry}}.
+{{- else}}{{if .Writing}}Se está escribiendo{{else}}Está en la cola para escribirse{{end}}{{template "hacia" .}}{{end}}{{end}}
+{{define "hacia"}}{{if .Late}}. {{with .Since}}Se pidió a las {{.}} y tarda{{else}}Tarda{{end}} más de lo normal.
+{{- else if .Ready}}. {{with .Since}}Se pidió a las {{.}} y estará{{else}}Estará{{end}} hacia las {{.Ready}}.
+{{- else}}. Suele tardar {{tarda "write"}}.{{end}}{{end}}
+
+{{- /* Se está trazando el camino: recibe un waitView. */ -}}
+{{define "trazando"}}{{if .Retry}}{{template "va" .}}{{else if .Short}}Se está trazando el camino, de cinco a siete pasos. Para escribir su primera lectura no llega lo que queda este mes.
+{{- else}}{{if .Writing}}Se está trazando el camino, de cinco a siete pasos{{else}}El camino, de cinco a siete pasos, está en la cola para trazarse{{end}}, y después se escribe la primera lectura. {{if .Ready}}Estará hacia las {{.Ready}}.{{else if .Late}}Tarda más de lo normal.{{else}}En total, {{tarda "path" "write"}}.{{end}}{{end}}{{end}}
+
+{{- /* Se están buscando tres puertas: recibe un waitView. */ -}}
+{{define "buscandose"}}{{if .Retry}}{{template "va" .}}{{else}}Tres preguntas de campos que no tienen nada que ver entre sí. {{if .Writing}}Es cosa de {{tarda "doors"}}.{{else if .Ready}}Están en la cola: estarán hacia las {{.Ready}}.{{end}}{{end}}{{end}}
+
+{{- /* Cómo se entera la página de que ya está: recibe un *watch. */ -}}
+{{define "al-dia"}}{{$base := .Base}}{{with .V}}<p class="al-dia">{{if .Page.Refresh}}Esta página se actualiza sola. <a class="link" href="{{$base}}{{.Here}}?quieta=1">Dejar de actualizar</a>{{else}}<a class="link" href="{{$base}}{{.Here}}">Mirar si ya está</a>{{end}}</p>{{end}}{{end}}
+
+{{- /* Se ha llegado al tope: recibe un money. */ -}}
+{{define "tope"}}{{.Why}}{{if .CapCents}} Se sigue el {{.Back}}{{if .Raises}}, o antes si subes el tope{{end}}.{{end}} Lo que ya está escrito se puede leer.{{end}}
+{{define "tope-nota"}}<p class="note">{{template "tope" .V}}{{if .V.Raises}} <a href="{{.Base}}/ajustes">Cambiar el tope</a>{{end}}</p>{{end}}
+
+{{- /* Lo que manda está parado por el tope: recibe la página, que tiene .Money. */ -}}
+{{define "parado"}}<p class="espera">{{template "tope" .Money}}</p>
+  {{template "subir" .}}{{end}}
+{{define "subir"}}{{if .Money.Raises}}<div class="actions"><a class="btn primary" href="{{.Base}}/ajustes">Cambiar el tope</a></div>{{end}}{{end}}
+
+{{- /* Por qué no se puede probar otra vez lo que no ha salido: recibe un money. */ -}}
+{{define "sin-probar"}} {{.Why}}{{if .CapCents}} Podrás probar otra vez el {{.Back}}{{if .Raises}}, o antes si subes el tope{{end}}.{{end}}{{end}}
+
+{{- /* Las puertas: recibe un doorsView. */ -}}
+{{define "puertas"}}{{$base := .Base}}{{$v := .V}}<h2 class="vh">Puertas</h2>
+<ul class="puertas">
+  {{range .V.Items}}<li id="puerta-{{.Row}}">
+    <svg class="hilo boca" viewBox="0 0 240 44" aria-hidden="true"><path class="falta" d="{{boca .Row}}"/><circle class="nudo" cx="14" cy="26" r="8.5"/></svg>
+    <h3 class="que gran">{{junto .Question}}</h3>
+    <p>{{junto .Why}}</p>
+    <p class="lleva">Lleva a: {{.Big}}</p>
+    {{if not $v.Full}}<form method="post" action="{{$base}}/puerta/{{.Row}}"><button class="btn linea" aria-label="{{if .Ready}}Leer{{else}}Elegir{{end}}: {{.Question}}">{{if .Ready}}Leer{{else}}Elegir{{end}}</button><span class="help">{{$v.When .}}</span></form>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{if .V.Full}}<p class="quiet">Tienes tres madrigueras abiertas, que son las que caben. Deja una en el <a href="{{$base}}/mapa">mapa</a> y podrás abrir otra.</p>{{end}}{{end}}
+
+{{- /* Buscar otras, que es lo mismo en Hoy y en Puertas: recibe un doorsView. */ -}}
+{{define "buscar"}}<form method="post" action="{{.Base}}/puertas/otras"><input type="hidden" name="dia" value="{{.V.Day}}"><button class="btn{{if not .V.Items}} acento{{end}}">{{if eq .V.Search "failed"}}Probar otra vez{{else if .V.Items}}Otras puertas{{else}}Buscar tres puertas{{end}}</button></form>{{end}}
+
+{{- /* Donde irán las puertas que se están buscando. */ -}}
+{{define "bocas"}}<div class="puertas" aria-hidden="true">{{template "cabo" (boca 1)}}{{template "cabo" (boca 2)}}{{template "cabo" (boca 3)}}</div>{{end}}
+{{define "cabo"}}<svg class="hilo boca" viewBox="0 0 240 44" aria-hidden="true"><path class="falta" d="{{.}}"/><circle class="hueco" cx="14" cy="26" r="11"/><circle class="nudo cerrado" cx="14" cy="26" r="7"/></svg>{{end}}

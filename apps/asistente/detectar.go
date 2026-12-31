@@ -79,8 +79,7 @@ func shape(runs [][]int, shapes [][]int) int {
 // un teléfono (0: ninguno).
 func phoneAt(m string, runs [][]int) int {
 	first := m[runs[0][0]:runs[0][1]]
-	intl := strings.HasSuffix(strings.TrimRight(m[:runs[0][0]], "("), "+")
-	if intl || (strings.HasPrefix(first, "00") && len(first) > 2) {
+	if prefixed(m, runs) {
 		// Con prefijo: el de España tiene 9 cifras detrás; de los demás, lo que
 		// quepa en un número internacional.
 		best, total := 0, 0
@@ -111,6 +110,20 @@ func phoneAt(m string, runs [][]int) int {
 		return skip + n
 	}
 	return 0
+}
+
+// prefixed dice si las cifras que empiezan en el primero de runs llevan prefijo: + o 00.
+func prefixed(m string, runs [][]int) bool {
+	first := m[runs[0][0]:runs[0][1]]
+	return strings.HasSuffix(strings.TrimRight(m[:runs[0][0]], "("), "+") || (strings.HasPrefix(first, "00") && len(first) > 2)
+}
+
+// phonePrefixedAt es phoneAt solo para los que llevan prefijo.
+func phonePrefixedAt(m string, runs [][]int) int {
+	if !prefixed(m, runs) {
+		return 0
+	}
+	return phoneAt(m, runs)
 }
 
 // cardAt es phoneAt para tarjetas.

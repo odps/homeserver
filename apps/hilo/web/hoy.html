@@ -1,0 +1,114 @@
+{{define "hoy.html"}}{{template "head" .}}
+{{$t := .Today}}{{$side := .Aside}}
+{{if $side}}<div class="reparto"><div>{{end}}
+<section class="hero hoy">
+  {{with .Thread}}{{template "tumbado" .}}{{end}}
+  {{with $t.Reading}}<p class="tramo"><span>Paso {{.Step.N}} de {{$.Of}}</span> <a href="{{$.Base}}/madriguera/{{.Burrow.Row}}">{{junto .Burrow.Big}}</a></p>
+  <h1>{{junto .Step.Question}}</h1>
+  <p class="lead">{{junto (or $.Lead .Step.About)}}</p>
+  {{end}}
+
+  {{if eq .Hero "leer"}}{{with $t.Reading.Step}}
+  <div class="actions">{{if .Opened}}<a class="btn acento" href="{{$.Base}}/paso/{{.Row}}">Seguir leyendo</a>{{else}}<form method="post" action="{{$.Base}}/paso/{{.Row}}/leer"><button class="btn acento">Leer</button></form>{{end}}
+    <span class="dato">{{with .Minutes}}{{.}} minutos{{end}}{{if and $t.ReadToday (not .Opened)}}. Hoy ya has leído: esta puede esperar{{end}}</span></div>
+  {{end}}
+
+  {{else if eq .Hero "fallo"}}
+  <p class="espera">No ha salido. Se ha intentado tres veces, y una lectura que no pasa las comprobaciones no se enseña.{{if .Capped}}{{template "sin-probar" .Money}}{{end}}</p>
+  {{if .Capped}}{{template "subir" .}}{{else}}<div class="actions"><form method="post" action="{{.Base}}/paso/{{$t.Reading.Step.Row}}/escribir"><button class="btn acento">Probar otra vez</button></form></div>{{end}}
+
+  {{else if eq .Hero "sin camino"}}{{template "nueva" (index $t.Preparing 0)}}
+  <p class="espera">El camino no ha salido. Se ha intentado tres veces.{{if .Capped}}{{template "sin-probar" .Money}}{{end}}</p>
+  {{if .Capped}}{{template "subir" .}}{{else}}<div class="actions"><form method="post" action="{{.Base}}/madriguera/{{(index $t.Preparing 0).Row}}/volver"><button class="btn acento">Probar otra vez</button></form></div>{{end}}
+
+  {{else if .Capped}}{{if eq .Hero "buscando"}}<h1>Este mes no se escribe más</h1>{{end}}
+  {{with $t.Preparing}}{{if not $t.Reading}}{{template "nueva" (index . 0)}}{{end}}{{end}}
+  {{template "parado" .}}
+
+  {{else if eq .Hero "escribiendo"}}
+  <p class="espera">{{template "va" .Wait}} No hace falta que esperes aquí.</p>
+
+  {{else if eq .Hero "pedir"}}
+  <div class="actions"><form method="post" action="{{.Base}}/paso/{{$t.Reading.Step.Row}}/escribir"><button class="btn acento">Escribirla ahora</button></form><span class="dato">Suele tardar {{tarda "write"}}</span></div>
+
+  {{else if eq .Hero "camino"}}{{template "nueva" (index $t.Preparing 0)}}
+  <p class="espera">{{template "trazando" .Wait}}</p>
+
+  {{else if eq .Hero "puerta"}}{{with .Door}}
+  <p class="tramo">Una puerta: no hace falta saber nada</p>
+  <h1>{{junto .Question}}</h1>
+  <p class="lead">{{junto .Why}}</p>
+  <div class="actions"><form method="post" action="{{$.Base}}/puerta/{{.Row}}"><button class="btn acento">Leer</button></form><span class="dato">De 5 a 7 minutos</span></div>{{end}}
+
+  {{else if eq .Hero "elegir"}}
+  {{$one := eq (len .Doors.Items) 1}}<h1>{{if $one}}Queda una puerta{{else}}Elige por dónde entrar{{end}}</h1>
+  <p class="lead">{{.Doors.Ask}}{{if and .Doors.Coming (not $one)}} Una ya se está escribiendo; si prefieres otra, elígela.{{end}}</p>
+
+  {{else if eq .Hero "buscando"}}
+  <h1>Se están buscando tres puertas</h1>
+  <p class="lead">{{template "buscandose" .Doors.Wait}}{{if .Money.Opens}} Después se escribe la primera, que tarda {{tarda "path" "write"}} más.{{end}}</p>
+
+  {{else if eq .Hero "sin puertas"}}
+  <h1>No ha salido ninguna puerta</h1>
+  <p class="lead">Se ha intentado tres veces. Puede ser cosa de un rato.</p>
+  {{if .Doors.Swap}}<div class="actions">{{template "buscar" (en . .Doors)}}</div>{{end}}
+
+  {{else}}
+  <h1>{{if .Paused}}Ahora no tienes nada abierto{{else}}No queda nada a medias{{end}}</h1>
+  <p class="lead">{{if $t.ReadToday}}Lo de hoy ya está leído. {{end}}{{if eq .Paused 1}}Dejaste una madriguera, y sigue donde estaba.{{else if .Paused}}Dejaste {{.Paused}} madrigueras, y siguen donde estaban.{{else}}Lo que has leído sigue en el <a href="{{.Base}}/mapa">mapa</a>.{{end}}</p>
+  {{with .Left}}<ul class="rows plain">
+    {{range .}}<li class="row"><a class="row-link" href="{{$.Base}}/madriguera/{{.Row}}"><span class="row-main titulo">{{junto .Big}}</span></a>
+      <form class="row-actions" method="post" action="{{$.Base}}/madriguera/{{.Row}}/volver"><button class="btn" aria-label="Volver a ella: {{.Big}}">Volver a ella</button></form></li>
+    {{end}}
+  </ul>{{end}}
+  {{if .Doors.Swap}}<div class="actions">{{template "buscar" (en . .Doors)}}</div>{{end}}
+  {{end}}
+  {{if not .Capped}}{{with .Last}}<p><a class="link" href="{{$.Base}}/paso/{{.Row}}">Mientras, relee «{{.Title}}»</a></p>{{end}}{{end}}
+  {{with .Watch}}{{template "al-dia" (en $ .)}}{{end}}
+</section>
+{{if and .Money.Reached (not .Capped)}}{{template "tope-nota" (en . .Money)}}{{end}}
+{{if $side}}</div><div class="lado luego">{{end}}
+
+{{with .Review}}<section class="group repaso" aria-labelledby="h-repaso">
+  <h2 class="rotulo" id="h-repaso">¿Te acuerdas?</h2>
+  <p class="que">{{junto .Question}}</p>
+  <details class="fold">
+    <summary>Ver la respuesta</summary>
+    <p>{{junto .Answer}}</p>
+    <form class="actions" method="post" action="{{$.Base}}/repaso/{{.Row}}">
+      <button class="btn" name="me_acordaba" value="1">Me acordaba</button>
+      <button class="btn" name="me_acordaba" value="0">No me acordaba</button>
+      <a class="link" href="{{$.Base}}/paso/{{.Step}}">Volver a leerla</a>
+    </form>
+  </details>
+</section>
+{{end}}
+
+{{if or $t.Others .New}}<section class="group">
+  <h2 class="label">También tienes abierto</h2>
+  <ul class="rows plain">
+    {{range .New}}<li class="row"><a class="row-link" href="{{$.Base}}/madriguera/{{.Row}}"><span class="row-main titulo">{{junto .Question}}</span><span class="row-meta">{{if eq .Path "failed"}}El camino no ha salido{{else if .Capped}}Parado por el tope{{else}}Se está trazando el camino{{end}}</span></a></li>
+    {{end}}{{range $t.Others}}<li class="row"><a class="row-link" href="{{$.Base}}/paso/{{.Step.Row}}"><span class="row-main titulo">{{junto .Step.Question}}</span><span class="row-meta">Paso {{.Step.N}} de «{{.Burrow.Big}}»{{if eq .Step.State "ready"}} · {{.Step.Minutes}} min{{else if eq .Step.State "writing"}} · escribiéndose{{else if eq .Step.State "failed"}} · no ha salido{{else}} · sin escribir{{end}}</span></a></li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
+{{if and $side .Doors.Items}}<section class="group">
+  <h2 class="label">O algo que no tenga nada que ver</h2>
+  <ul class="rows plain">
+    {{range .Doors.Items}}<li class="row"><a class="row-link" href="{{$.Base}}/puertas#puerta-{{.Row}}"><span class="row-main titulo">{{junto .Question}}</span><span class="row-meta">{{$.Doors.When .}}</span></a></li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{if $side}}</div></div>{{end}}
+
+{{if .Big}}<section class="group entero">{{template "puertas" (en . .Doors)}}</section>{{end}}
+{{if eq .Hero "buscando"}}{{if not .Capped}}<div class="group entero">{{template "bocas"}}</div>{{end}}{{end}}
+{{template "foot" .}}{{end}}
+
+{{- /* Una madriguera recién elegida, aún sin camino: recibe un burrowDTO. */ -}}
+{{define "nueva"}}<p class="tramo">Una madriguera nueva</p>
+  <h1>{{junto .Question}}</h1>
+  <p class="lead">{{junto .Why}}</p>{{end}}

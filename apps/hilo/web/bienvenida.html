@@ -1,0 +1,29 @@
+{{define "bienvenida.html"}}{{template "head" .}}
+<section class="hero hoy">
+  <div aria-hidden="true">{{with .Thread}}{{template "tumbado" .}}{{end}}</div>
+  <h1>Una lectura al día sobre algo que no habrías buscado</h1>
+  <p class="lead">Son de 5 a 7 minutos, y cada una abre la siguiente: así se tira del hilo. Empieza en una pregunta que no exige saber nada y acaba más lejos de lo que parece.</p>
+</section>
+<div class="reparto">
+<div>
+  <figure class="muestra">
+    <figcaption>Así empieza una</figcaption>
+    <h2 class="que gran">{{junto "Por qué una hora tiene 60 minutos"}}</h2>
+    <p>{{junto "Contamos casi todo de diez en diez. Pero el reloj hace otra cosa: tras 59 segundos llega un minuto, y tras 59 minutos, la hora siguiente. A esa cuenta de sesenta en sesenta se la llama base 60. Cuando escribes 3:23:17, cada bloque vale sesenta veces el anterior. El reloj, sin decirlo, está haciendo una cuenta antigua."}}</p>
+  </figure>
+  <section class="group">
+    <h2 class="label">Qué sale de aquí</h2>
+    {{template "que-sale"}}
+  </section>
+</div>
+<div class="lado">
+  <form method="post" action="{{.Base}}/empezar">
+    <h2 class="label">Lo que cuesta</h2>
+    <p class="quiet">Cada lectura, de 1,50 a 2 €. Solo se escribe si lees: si lo dejas una semana, no se gasta nada. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.</p>
+    <label class="field">Tope al mes, en euros <span class="help">{{.Usual}} € son unas {{.Many}} lecturas</span><input name="tope" value="{{.Form}}" inputmode="decimal" autocomplete="off" required {{.Invalid "tope"}}>{{.FieldError "tope"}}</label>
+    <button class="btn acento">Empezar</button>
+    <p class="help">Al empezar se buscan tres preguntas y se escribe la primera. Son {{tarda "doors" "path" "write"}}.</p>
+  </form>
+</div>
+</div>
+{{template "foot" .}}{{end}}

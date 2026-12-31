@@ -21,7 +21,11 @@ var internalCalls = []struct {
 	path     string
 }{
 	{[]string{"agenda", "noticias"}, []string{"asistente"}, "/interno/resumir"},
-	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "leer", "noticias", "series"}, "/interno/hoy"},
+	// El modelo y el buscador, sin sus claves (apps/asistente/motor.go).
+	{[]string{"hilo"}, []string{"asistente"}, "/interno/ia"},
+	{[]string{"hilo"}, []string{"asistente"}, "/interno/buscar"},
+	{[]string{"hilo"}, []string{"asistente"}, "/interno/pagina"},
+	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "hilo", "leer", "noticias", "series"}, "/interno/hoy"},
 	{[]string{"noticias"}, []string{"leer"}, "/interno/guardar"},
 	{[]string{"noticias"}, []string{"leer"}, "/interno/guardados"},
 	{[]string{"entreno"}, []string{"agenda"}, "/interno/entreno/rutinas"},

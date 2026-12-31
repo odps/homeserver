@@ -1,0 +1,216 @@
+{
+ "madriguera": "Del reloj al tiempo",
+ "pregunta_grande": "¿Qué es el tiempo?",
+ "pasos": [
+  {
+   "n": 1,
+   "pregunta": "¿Por qué una hora tiene 60 minutos?",
+   "de_que_va": "Miras el móvil: 7:30, 18:45, 22:10, y todo eso parece de lo más normal. Pero esa costumbre viene de una escena muy vieja: en la Babilonia antigua, un número que se dejaba repartir en muchos trozos sin restos hacía mucho más fácil organizar turnos, cuentas y observaciones del cielo, y ese número era el 60.",
+   "campo": "historia y matemáticas",
+   "explica": [
+    {
+     "id": "ciclo-natural-y-divisiones-humanas",
+     "idea": "El día y el año vienen de ciclos del cielo, pero partirlos en horas y minutos es una decisión humana."
+    },
+    {
+     "id": "sesenta-es-comodo-para-repartir",
+     "idea": "El 60 era muy práctico porque se divide bien entre 2, 3, 4, 5 y 6."
+    },
+    {
+     "id": "herencia-babilonica-del-reloj",
+     "idea": "La manera babilónica de usar el 60 pasó, con muchos cambios, a los ángulos y de ahí a nuestros relojes."
+    }
+   ],
+   "necesita": [],
+   "da_por_sabido": [
+    "qué es un reloj",
+    "qué significa media hora",
+    "dividir algo en mitades o tercios"
+   ],
+   "deja_abierta": "Si 60 es una convención útil, ¿qué cosa real estábamos troceando cuando inventamos la hora?",
+   "articulos": [
+    "Sexagesimal",
+    "Babylonian mathematics",
+    "Hour",
+    "History of timekeeping devices"
+   ]
+  },
+  {
+   "n": 2,
+   "pregunta": "Si la hora es una división humana, ¿de qué trozo real del mundo sale?",
+   "de_que_va": "Antes de los relojes mecánicos, la gente miraba sombras, amaneceres y mediodías. Lo que estaban partiendo era, sobre todo, el ciclo con el que la Tierra hace que el Sol parezca volver al mismo sitio en el cielo.",
+   "campo": "astronomía e historia",
+   "explica": [
+    {
+     "id": "dia-por-rotacion-terrestre",
+     "idea": "Un día nace de la rotación de la Tierra, que hace que el Sol parezca cruzar el cielo y regresar."
+    },
+    {
+     "id": "mediodia-local",
+     "idea": "El mediodía ocurre cuando el Sol está más alto en tu lugar, así que no pasa a la vez en todas partes."
+    },
+    {
+     "id": "tiempo-solar-medio",
+     "idea": "Como el Sol aparente no marca intervalos perfectamente iguales, acabamos usando un tiempo solar medio para tener horas regulares."
+    }
+   ],
+   "necesita": [
+    "ciclo-natural-y-divisiones-humanas"
+   ],
+   "da_por_sabido": [
+    "que la Tierra gira",
+    "que el Sol parece salir y ponerse",
+    "qué es el mediodía en el uso corriente"
+   ],
+   "deja_abierta": "Si cada lugar tiene su propio mediodía, ¿cómo acabamos compartiendo la misma hora oficial en ciudades muy distintas?",
+   "articulos": [
+    "Sundial",
+    "Solar time",
+    "Apparent solar time",
+    "Mean solar time"
+   ]
+  },
+  {
+   "n": 3,
+   "pregunta": "Si cada lugar tiene su propio mediodía, ¿cómo acabamos compartiendo la misma hora oficial?",
+   "de_que_va": "Cuando llegaron el ferrocarril y el telégrafo, ya no bastaba con que cada campanario llevase su hora local. Hacía falta que trenes, oficinas y ciudades enteras se sincronizaran aunque el Sol no estuviera exactamente en el mismo punto.",
+   "campo": "sociedad y tecnología",
+   "explica": [
+    {
+     "id": "longitud-mueve-la-hora-local",
+     "idea": "Si te mueves hacia el este o el oeste, tu hora solar local cambia poco a poco con la longitud."
+    },
+    {
+     "id": "husos-horarios-son-acuerdos",
+     "idea": "Los husos horarios son acuerdos para que zonas grandes usen una misma hora oficial."
+    },
+    {
+     "id": "sincronizacion-industrial",
+     "idea": "Ferrocarril, telégrafo y trabajo coordinado hicieron necesaria esa unificación del reloj."
+    }
+   ],
+   "necesita": [
+    "mediodia-local"
+   ],
+   "da_por_sabido": [
+    "qué es un tren",
+    "que viajar hacia el este y el oeste cambia la posición del Sol",
+    "que una oficina o una estación necesitan horarios"
+   ],
+   "deja_abierta": "Si la hora oficial es un acuerdo social, ¿cómo logra un reloj físico seguirla con tanta precisión?",
+   "articulos": [
+    "Time zone",
+    "Railway time",
+    "Prime meridian"
+   ]
+  },
+  {
+   "n": 4,
+   "pregunta": "Si la hora oficial es un acuerdo social, ¿cómo logra un reloj físico seguirla con tanta precisión?",
+   "de_que_va": "Tu móvil se pone en hora casi sin que lo notes, y un laboratorio puede comparar relojes separados por miles de kilómetros. Eso funciona porque un reloj no “sabe” qué hora es: solo cuenta repeticiones muy regulares y luego las encaja en una escala común.",
+   "campo": "metrología y física",
+   "explica": [
+    {
+     "id": "reloj-cuenta-repeticiones",
+     "idea": "Un reloj funciona contando repeticiones regulares de algún proceso físico."
+    },
+    {
+     "id": "segundo-atomico-de-cesio",
+     "idea": "Hoy el segundo se define con una vibración muy estable del átomo de cesio, no mirando al cielo."
+    },
+    {
+     "id": "utc-ajusta-atomos-y-tierra",
+     "idea": "La hora civil combina segundos atómicos con ajustes ocasionales para no separarse demasiado de la rotación real de la Tierra."
+    }
+   ],
+   "necesita": [
+    "dia-por-rotacion-terrestre",
+    "husos-horarios-son-acuerdos"
+   ],
+   "da_por_sabido": [
+    "que un átomo es algo muy pequeño",
+    "que un reloj puede adelantarse o atrasarse",
+    "que el móvil recibe hora por redes"
+   ],
+   "deja_abierta": "Si el segundo atómico es tan estable, ¿vale igual para todos los relojes del universo?",
+   "articulos": [
+    "Atomic clock",
+    "Second",
+    "Coordinated Universal Time",
+    "Leap second"
+   ]
+  },
+  {
+   "n": 5,
+   "pregunta": "Si el segundo atómico es tan estable, ¿vale igual para todos los relojes del universo?",
+   "de_que_va": "Aquí llega el giro raro: dos relojes perfectos pueden no acumular el mismo tiempo si se mueven distinto o están en campos gravitatorios distintos. No es un fallo del aparato, sino una propiedad del mundo que usamos a diario sin verlo, por ejemplo en el GPS.",
+   "campo": "física e ingeniería",
+   "explica": [
+    {
+     "id": "tiempo-propio-de-cada-reloj",
+     "idea": "En relatividad, cada reloj sigue su propio tiempo según el camino que recorre."
+    },
+    {
+     "id": "movimiento-y-gravedad-alteran-el-ritmo",
+     "idea": "El movimiento y la gravedad cambian ligeramente la velocidad a la que avanza un reloj."
+    },
+    {
+     "id": "gps-corrige-la-relatividad",
+     "idea": "El GPS tiene que corregir esos cambios relativistas o sus posiciones se irían desviando."
+    }
+   ],
+   "necesita": [
+    "reloj-cuenta-repeticiones",
+    "segundo-atomico-de-cesio"
+   ],
+   "da_por_sabido": [
+    "que los satélites están muy altos",
+    "que el GPS sirve para ubicarse",
+    "que la gravedad de la Tierra tira de los cuerpos"
+   ],
+   "deja_abierta": "Si no hay un reloj universal que mande sobre todos, ¿de dónde sale la sensación de que el tiempo va en una sola dirección?",
+   "articulos": [
+    "Time dilation",
+    "Gravitational time dilation",
+    "Global Positioning System",
+    "Hafele–Keating experiment"
+   ]
+  },
+  {
+   "n": 6,
+   "pregunta": "Si no hay un reloj universal que mande sobre todos, ¿de dónde sale la sensación de que el tiempo va en una sola dirección?",
+   "de_que_va": "Un café caliente se enfría solo; no ves que se caliente solo cogiendo energía de la mesa. Esa asimetría cotidiana nos da la pista de que la pregunta “qué es el tiempo” mezcla el reloj con otra cosa: la dirección en la que los cambios dejan huellas.",
+   "campo": "termodinámica y filosofía",
+   "explica": [
+    {
+     "id": "entropia-da-una-flecha",
+     "idea": "Muchos procesos espontáneos van hacia estados más mezclados y más probables, y eso da una dirección práctica al tiempo."
+    },
+    {
+     "id": "recuerdos-y-huellas-miran-al-pasado",
+     "idea": "Tenemos recuerdos, fotos y rastros del pasado porque dejar huellas físicas funciona en esa misma dirección."
+    },
+    {
+     "id": "dos-capas-del-tiempo",
+     "idea": "Cuando preguntamos qué es el tiempo solemos mezclar dos cosas: lo que miden los relojes y la flecha con la que cambian las cosas."
+    }
+   ],
+   "necesita": [
+    "reloj-cuenta-repeticiones",
+    "tiempo-propio-de-cada-reloj"
+   ],
+   "da_por_sabido": [
+    "que una taza caliente se enfría si la dejas",
+    "que recordamos el pasado y no el futuro",
+    "que una foto o una huella guardan información"
+   ],
+   "deja_abierta": "Si quieres seguir, la siguiente gran pregunta sería: ¿el tiempo es algo que existe por sí mismo o una forma de ordenar cambios?",
+   "articulos": [
+    "Arrow of time",
+    "Entropy",
+    "Second law of thermodynamics"
+   ]
+  }
+ ],
+ "fallos": []
+}

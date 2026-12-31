@@ -1,0 +1,33 @@
+{{define "mapa.html"}}{{template "head" .}}
+{{if .Empty}}
+<section class="empty">{{template "tumbado" .Empty}}<h1 class="big">Aquí se irá dibujando lo que leas</h1><a class="btn primary" href="{{.Base}}/puertas">Ver las puertas</a></section>
+{{else}}
+<section class="hero"><h1>{{if gt .Ideas 1}}{{.Ideas}} ideas que no traías{{else if .One}}Tu primer hilo{{else}}Tus hilos{{end}}</h1></section>
+
+{{if .Aside}}<div class="reparto solo"><div>{{template "abiertas" .}}</div><div class="lado">{{template "cerradas" .}}</div></div>
+{{else}}{{if .Open}}<div class="entero{{if eq (len .Open) 1}} solo{{end}}">{{template "abiertas" .}}</div>{{end}}
+{{template "cerradas" .}}{{end}}
+{{with .More}}<p><a class="btn" href="{{$.Base}}/mapa?desde={{.}}">Ver las anteriores</a></p>{{end}}
+{{end}}
+{{template "foot" .}}{{end}}
+
+{{- /* Las dos piezas reciben la página. */ -}}
+{{define "abiertas"}}<section class="abiertas" aria-label="Abiertas">
+  {{range .Open}}<div class="madriguera">
+    <h2 class="que gran"><a href="{{$.Base}}/madriguera/{{.Row}}">{{junto .Big}}</a></h2>
+    {{if .Nodes}}{{template "de-pie" (en $ .)}}
+    {{else}}<p class="quiet">{{if eq .Path "failed"}}El camino no ha salido. <a href="{{$.Base}}/madriguera/{{.Row}}">Probar otra vez</a>{{else if .Capped}}El camino está parado por el tope.{{else}}Se está trazando el camino.{{end}}</p>{{end}}
+  </div>
+  {{end}}
+</section>{{end}}
+
+{{define "cerradas"}}{{with .Paused}}<section class="group entero dejadas"><h2 class="label">Las dejaste aquí</h2>{{template "tumbadas" (en $ .)}}</section>{{end}}
+{{with .Done}}<section class="group entero"><h2 class="label">Enteras</h2>{{template "tumbadas" (en $ .)}}</section>{{end}}{{end}}
+
+{{define "tumbadas"}}{{$base := .Base}}<ul class="tumbadas">
+  {{range .V}}<li>
+    <h3 class="que"><a href="{{$base}}/madriguera/{{.Row}}">{{junto .Big}}</a></h3>
+    {{if .Thread}}{{template "tumbado" .Thread}}{{else}}<p class="quiet">Aún no tenía camino.</p>{{end}}
+  </li>
+  {{end}}
+</ul>{{end}}

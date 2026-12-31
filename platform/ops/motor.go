@@ -123,8 +123,16 @@ func lockOwner(ctx context.Context, tx pgx.Tx, owner string) error {
 // Write es una transacción de escritura de una tarea de fondo, con el cerrojo del dueño.
 // do puede ejecutarse dos veces: lo que cambie fuera de tx, que sea al acabar bien Write.
 func (r *Registry) Write(ctx context.Context, owner string, do func(ctx context.Context, tx pgx.Tx) error) error {
+	return r.WriteOn(ctx, r.env.DB, owner, do)
+}
+
+// WriteOn es Write por una conexión propia. Es para lo que una tarea tiene que apuntar mientras la
+// app para: app.Serve ya está cerrando env.DB.
+func (r *Registry) WriteOn(ctx context.Context, db interface {
+	Begin(context.Context) (pgx.Tx, error)
+}, owner string, do func(ctx context.Context, tx pgx.Tx) error) error {
 	return retry(func() error {
-		return pgx.BeginFunc(ctx, r.env.DB, func(tx pgx.Tx) error {
+		return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 			if err := lockOwner(ctx, tx, owner); err != nil {
 				return err
 			}

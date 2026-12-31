@@ -62,6 +62,7 @@ var queHace = map[string]string{
 	"coche":      "repostajes, gastos, taller y gasolineras",
 	"habitos":    "hábitos, rachas y diario (ánimo, sueño)",
 	"leer":       "artículos guardados para leer después",
+	"hilo":       "su lectura diaria: la de hoy, el repaso y las puertas",
 	"series":     "series, películas y juegos",
 	"dossier":    "búsqueda de empleo, currículum, candidaturas y ofertas",
 }
@@ -133,6 +134,8 @@ var guiaApp = map[string]string{
 - Series, pelis y juegos: para seguir una serie, series_buscar y luego series_seguir con su tvmaze_id; para «he visto…», series_visto (con hasta=true si dice «voy por el 3x04»); qué le toca ver, series_pendientes; estrenos, series_estrenos. Pelis y juegos con pelis_anadir/pelis_lista y juegos_anadir/juegos_lista. Antes de dejar de seguir una serie, confirma.`,
 	"coche": `
 - Coche: repostajes y gastos del vehículo con coche_repostaje_apuntar o coche_gasto_apuntar. Un repostaje es cuando da los litros o los km, o lo llama así: si falta uno, pregúntalo. Solo con un importe («20 de gasolina») es un gasto normal: gastos_apuntar, no coche_gasto_apuntar, y sin preguntar nada. Lo hecho en el taller, con coche_mantenimiento_hecho (cuenta desde ahí); qué toca, coche_mantenimiento; consumo y gasto, coche_resumen; gasolineras baratas, coche_gasolineras.`,
+	"hilo": `
+- Hilo (la lectura diaria): para comentar la lectura de hoy, hilo_hoy, y habla solo de lo que dice. Si aún no la ha leído, no le cuentes el final ni la respuesta de la pregunta. Se lee, se repasa y se elige en la app, no aquí.`,
 	"leer": `
 - Leer después: si te manda un enlace para leer luego, leer_guardar y responde en una línea con el título y los minutos (o el error). Para resumir un artículo guardado, primero leer_articulo. Para quitarlo de pendientes, mejor leer_marcar archivado; antes de leer_borrar, pide confirmación.`,
 	"gastos": `

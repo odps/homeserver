@@ -1,0 +1,30 @@
+{{define "madriguera.html"}}{{template "head" .}}
+{{$b := .Burrow}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/mapa">Mapa</a></p>
+  <h1>{{junto $b.Big}}</h1>
+  {{if eq $b.State "done"}}<p class="hero-meta">Entera</p>{{else if eq $b.State "paused"}}<p class="hero-meta">La dejaste aquí</p>{{end}}
+</section>
+<div class="reparto solo{{if eq $b.State "paused"}} dejadas{{end}}">
+<div>
+  {{if $b.Nodes}}{{if $b.Capped}}{{template "tope-nota" (en . .Money)}}{{end}}{{template "de-pie" (en . $b)}}
+  {{else}}
+  <p class="que gran">{{junto $b.Question}}</p>
+  {{if eq $b.State "paused"}}
+  {{else if eq $b.Path "failed"}}<p class="espera">El camino no ha salido. Se ha intentado tres veces.{{if $b.Capped}}{{template "sin-probar" .Money}}{{end}}</p>
+  {{if $b.Capped}}{{template "subir" .}}{{else}}<div class="actions"><form method="post" action="{{.Base}}/madriguera/{{$b.Row}}/volver"><button class="btn acento">Probar otra vez</button></form></div>{{end}}
+  {{else if $b.Capped}}{{template "parado" .}}
+  {{else if .Wait}}<p class="espera">{{template "trazando" .Wait}}</p>{{end}}
+  {{end}}
+  {{with .Watch}}{{template "al-dia" (en $ .)}}{{end}}
+</div>
+<aside class="lado" aria-label="Qué hacer con ella">
+  {{if eq $b.State "paused"}}<form method="post" action="{{.Base}}/madriguera/{{$b.Row}}/volver"><button class="btn acento">Volver a ella</button></form>
+  {{else if eq $b.State "open"}}
+  {{with $b.Next}}{{if eq .State "ready"}}{{if .Opened}}<a class="btn acento" href="{{$.Base}}/paso/{{.Row}}">Seguir leyendo</a>{{else}}<form method="post" action="{{$.Base}}/paso/{{.Row}}/leer"><button class="btn acento">Leer el paso {{.N}}</button></form>{{end}}{{end}}{{end}}
+  <form method="post" action="{{.Base}}/madriguera/{{$b.Row}}/dejar"><button class="btn">Dejarla aquí</button><span class="help">No se escribe más de ella. Lo leído se queda, y puedes volver.</span></form>
+  {{end}}
+  {{template "confirm" (confirm . (printf "/madriguera/%d" $b.Row) "¿No la quieres ni en el mapa?" "¿Borrar esta madriguera?" "Se van sus lecturas, sus repasos y lo que aprendiste en ella. Solo queda apuntado, cifrado, el tema del que salió, para no ofrecértelo otra vez. No se puede deshacer." "Sí, borrarla")}}
+</aside>
+</div>
+{{template "foot" .}}{{end}}

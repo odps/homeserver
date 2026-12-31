@@ -59,6 +59,9 @@ var noExport = map[string]string{
 
 	"gastos.owners": "solo dice que ha usado la app",
 
+	"hilo.jobs":   "lo que se está escribiendo: dura lo que tarda",
+	"hilo.drafts": "lo que lleva escrito, lo mismo",
+
 	"libros.comic_chapters":        "de la web del cómic",
 	"libros.comic_series":          "de la web del cómic; el título sale en lo que se sigue",
 	"libros.progress.device_id":    "al azar",

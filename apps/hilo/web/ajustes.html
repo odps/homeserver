@@ -1,0 +1,30 @@
+{{define "ajustes.html"}}{{template "head" .}}
+{{$m := .Money}}
+<section class="hero">
+  <h1>{{if not $m.CapCents}}No se escribe nada más{{else if $m.SpentCents}}Este mes llevas {{$m.Spent}}{{else}}Este mes no has gastado nada{{end}}</h1>
+  <svg class="meter gasto" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{{$m.Spent}} de {{$m.Cap}}"><rect class="track" width="100" height="8"/><rect class="fill" width="{{$m.Fill}}" height="8"/></svg>
+  <p class="lead">{{if not $m.CapCents}}Tienes el tope a 0 €.{{if .Busy}} Lo que se está escribiendo ahora se acaba, que ya está casi pagado.{{end}}{{if $m.SpentCents}} Este mes llevas {{$m.Spent}}.{{end}} Lo que ya está escrito se puede leer.
+  {{else if $m.Reached}}{{template "tope" $m}}
+  {{else}}De {{$m.Cap}}. {{if eq $m.Left 1}}Da para una lectura más{{else}}Da para unas {{$m.Left}} lecturas más{{end}}: cada una cuesta de 1,50 a 2 €, y solo se escribe si lees. Al llegar al tope no se empieza otra: puede pasarse en lo que cueste la última.{{end}}</p>
+</section>
+
+<form class="tope" method="post" action="{{.Base}}/ajustes">
+  <label class="field">Tope al mes, en euros <span class="help">de 2 a 100, o 0 para no escribir</span><input name="tope" value="{{.Form}}" inputmode="decimal" autocomplete="off" required {{.Invalid "tope"}}>{{.FieldError "tope"}}</label>
+  <button class="btn primary">{{if $m.CapCents}}Cambiar el tope{{else}}Volver a escribir{{end}}</button>
+</form>
+
+{{if $m.CapCents}}<section class="group">
+  <h2 class="label">Dejar de escribir</h2>
+  <p class="quiet">Pone el tope a 0 €. No se empieza nada más. Lo que se esté escribiendo en ese momento se acaba, porque ya está casi pagado. No pierdes nada de lo que tienes, y para volver se te propone el tope de ahora, {{$m.Cap}}.</p>
+  <form method="post" action="{{.Base}}/ajustes/parar"><button class="btn">Dejar de escribir</button></form>
+</section>{{end}}
+
+<section class="group">
+  <h2 class="label">Qué sale de aquí</h2>
+  {{template "que-sale"}}
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "que-sale"}}<p class="quiet">Para escribir y comprobar salen los temas, y nunca quién eres. A un modelo de IA se le mandan la pregunta, las ideas que ya has leído, los títulos en los que te has perdido, las preguntas que ya se te han ofrecido y la de otra puerta o madriguera que tengas delante. Los datos se comprueban en internet y en Wikipedia.</p>
+  <p class="quiet">A tu nombre salen dos cosas. La pregunta del día, o la del repaso, va en los «Buenos días» de la Agenda, y con ellos a tu Telegram si te llegan por ahí: se quita en los ajustes de la Agenda. Y si le preguntas a Talia por lo que toca en Hilo, el texto de la lectura entra en esa conversación, que contesta un modelo de IA.</p>
+  <p class="quiet">Lo que lees y lo que opinas se guarda cifrado en tu servidor.</p>{{end}}

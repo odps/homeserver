@@ -1,0 +1,22 @@
+{{define "puertas.html"}}{{template "head" .}}{{$d := .Doors}}
+<section class="hero{{if not $d.Items}} hoy{{end}}">
+  <h1>{{if $d.Items}}{{if $d.Full}}Para cuando quepa otra{{else if eq (len $d.Items) 1}}Queda una puerta{{else}}Elige una y tira{{end}}{{else if $d.Wait}}{{if $d.Wait.Capped}}Este mes no se escribe más{{else}}Se están buscando tres puertas{{end}}{{else if and (eq $d.Search "failed") (not $d.Full)}}No ha salido ninguna puerta{{else}}Ahora no hay puertas{{end}}</h1>
+  {{if $d.Items}}<p class="lead">Cada puerta es una pregunta de la que tirar. Para entrar no hace falta saber nada.</p>
+  {{else if and $d.Wait (not $d.Wait.Capped)}}<p class="lead">{{template "buscandose" $d.Wait}}</p>
+  {{else if $d.Money.Reached}}<p class="lead">{{template "tope" $d.Money}}</p>
+  {{if $d.Money.Raises}}<div class="actions"><a class="btn primary" href="{{.Base}}/ajustes">Cambiar el tope</a></div>{{end}}
+  {{else if $d.Full}}<p class="lead">Tienes tres madrigueras abiertas, que son las que caben. Deja una en el <a href="{{.Base}}/mapa">mapa</a> y se buscan otras.</p>
+  {{else if eq $d.Search "failed"}}<p class="lead">Se ha intentado tres veces. Puede ser cosa de un rato.</p>{{end}}
+  {{if and $d.Swap (not $d.Items)}}<div class="actions">{{template "buscar" (en . $d)}}</div>{{end}}
+  {{with .Watch}}{{template "al-dia" (en $ .)}}{{end}}
+</section>
+{{if and $d.Items $d.Money.Reached}}{{template "tope-nota" (en . $d.Money)}}{{end}}
+{{if $d.Items}}<div class="group entero">{{template "puertas" (en . $d)}}</div>
+{{else if and $d.Wait (not $d.Wait.Capped)}}<div class="group entero">{{template "bocas"}}</div>{{end}}
+
+{{if $d.Items}}{{if $d.Swap}}<div class="group otras">{{template "buscar" (en . $d)}}
+  <span class="help">Se cambia{{if gt (len $d.Items) 1}}n{{end}} por otras tres, una vez al día como mucho.{{if $d.First}} La que ya está escrita se pierde.{{else if $d.Coming}} La que se está escribiendo se pierde.{{end}}</span></div>
+{{else if $d.Wait}}
+{{else if or $d.Money.Reached (not $d.Asked)}}<p class="group quiet">Mientras no quede para buscar otras y escribir una, no se pueden cambiar.</p>
+{{else}}<p class="group quiet">Hoy ya has pedido otras puertas. Mañana se pueden volver a cambiar.</p>{{end}}{{end}}
+{{template "foot" .}}{{end}}

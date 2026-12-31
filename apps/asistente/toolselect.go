@@ -58,13 +58,14 @@ var appWords = map[string][]string{
 	"habitos":    {"habito", "racha", "diario", "animo", "energia", "dormido", "sueno", "medita", "vasos", "hecho"},
 	"leer":       {"leer", "articulo", "enlace", "link", "http", "https", "www", "guarda"},
 	"series":     {"serie", "episodio", "temporada", "capitulo", "peli", "pelicula", "juego", "juegos", "estreno", "netflix", "hbo", "visto", "ver"},
+	"hilo":       {"hilo", "madriguera", "puerta", "leido", "repaso"},
 	// Dossier: la búsqueda de empleo, el currículum, el perfil y sus ajustes.
 	"dossier": {"dossier", "curriculum", "cv", "perfil", "empleo", "trabajo", "candidatura", "oferta", "vacante", "entrevista", "linkedin", "salario", "sueldo", "puesto", "experiencia", "aptitud", "habilidad", "certificac", "portafolio", "preaviso", "reclutador", "recruiter", "headhunter", "portal"},
 }
 
 // appOrder es el orden de los grupos, de más a menos usado: en él van al modelo cuando caben
 // todos, y desempata cuando un mensaje nombra varios.
-var appOrder = []string{"noticias", "libros", "entreno", "agenda", grupoCorreo, grupoLugares, "cartera", "papeles", "compra", "gastos", "casa", "habitos", "series", "coche", "leer", "dossier"}
+var appOrder = []string{"noticias", "libros", "entreno", "agenda", grupoCorreo, grupoLugares, "cartera", "papeles", "compra", "gastos", "casa", "habitos", "series", "coche", "leer", "hilo", "dossier"}
 
 func appRank(app string) int {
 	if i := slices.Index(appOrder, app); i >= 0 {
@@ -257,7 +258,7 @@ var soloLee = conjunto(`notas_buscar web_leer web_buscar lugares_cerca mi_ubicac
 	cartera_resumen cartera_activo cartera_operaciones cartera_precio cartera_alertas
 	casa_luz casa_mantenimiento casa_consumos coche_resumen coche_gasolineras compra_lista
 	entreno_ultimas entreno_historial entreno_hoy entreno_rutinas entreno_ficha entreno_catalogo entreno_analisis entreno_cuerpo entreno_cardio entreno_nutricion entreno_alimentos_buscar
-	gastos_lista gastos_resumen gastos_suscripciones habitos_hoy habitos_estadisticas diario_ver hola_listar
+	gastos_lista gastos_resumen gastos_suscripciones habitos_hoy habitos_estadisticas diario_ver hilo_hoy hola_listar
 	leer_lista leer_buscar leer_articulo libros_leyendo libros_buscar libros_catalogo_buscar libros_detalle libros_ajustes_ver libros_series
 	noticias_hoy noticias_buscar noticias_ajustes_ver papeles_lista papeles_ver series_buscar series_pendientes series_estrenos pelis_lista juegos_lista
 	get_profile list_applications get_application get_posting search_jobs more_jobs check_draft dossier_account_info dossier_account_export dossier_profiles_list dossier_profile_get

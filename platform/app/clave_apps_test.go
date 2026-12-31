@@ -30,6 +30,7 @@ var sealedApps = map[string]map[string]string{
 	"coche": {"prices.sealed": "coche/prices/28079"},
 	"entreno": {"custom_exercises.sealed": "entreno/custom", "body_logs.sealed": "entreno/body",
 		"nutrition_goals.sealed": "entreno/goals", "foods.sealed": "entreno/food", "food_logs.sealed": "entreno/meal"},
+	"hilo":   {"steps.reading": "hilo/steps.reading"},
 	"leer":   {"articles.body": "leer/articles.body"},
 	"series": {"posters.sealed": "series/posters/1"},
 }

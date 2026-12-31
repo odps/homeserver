@@ -65,7 +65,7 @@ type settingsIn struct {
 	ResumenHora     *string         `json:"resumen_hora,omitempty" jsonschema:"HH:MM"`
 	ResumenConIA    *bool           `json:"resumen_con_ia,omitempty" jsonschema:"incluir lo importante del correo resumido por la IA"`
 	ResumenCartera  *bool           `json:"resumen_con_cartera,omitempty" jsonschema:"incluir el precio de los activos que sigue en la app Cartera"`
-	ResumenApps     map[string]bool `json:"resumen_secciones_apps,omitempty" jsonschema:"secciones de otras apps en el resumen (habitos, gastos, casa, coche, series, leer; noticias son los titulares del día): true para ponerla, false para quitarla; solo las que cambian"`
+	ResumenApps     map[string]bool `json:"resumen_secciones_apps,omitempty" jsonschema:"secciones de otras apps en el resumen (habitos, gastos, casa, coche, series, hilo, leer; noticias son los titulares del día): true para ponerla, false para quitarla; solo las que cambian"`
 	Avisos          *bool           `json:"avisos,omitempty" jsonschema:"avisos de eventos y tareas"`
 	AvisoPorDefecto *int            `json:"aviso_por_defecto_min,omitempty" jsonschema:"minutos de antelación al crear un evento; 0 sin aviso"`
 	Casa            *string         `json:"casa,omitempty" jsonschema:"dirección de casa, origen de las rutas; vacío para quitarla"`

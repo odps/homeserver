@@ -1,0 +1,201 @@
+/* Hilo: un trazo continuo con nudos, y una página para leer sin nada alrededor. */
+
+/* Una pregunta: el título de casi todo aquí, en dos tamaños. Una palabra larga se parte con guion,
+   no por donde caiga. */
+.que { margin: 0; font: 600 min(1.15rem, 9.6vw)/1.28 var(--serif); text-wrap: balance; }
+.que.gran { font-size: min(1.35rem, 10vw); letter-spacing: -.01em; }
+:is(.que, .texto, .entradilla) { hyphens: auto; hyphenate-limit-chars: 9 4 4; }
+:is(.hoy .lead, .muestra p, .repaso .fold p, .otra, .antes) { font: 400 1.12rem/1.55 var(--serif); }
+
+/* El hilo. Relleno, leído; aro, abierto; medio, escribiéndose; de puntos, todavía no. */
+.hilo { display: block; overflow: visible; }
+.hilo path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.hilo .falta { stroke: var(--field); stroke-dasharray: .1 7.5; }
+.nudo { fill: var(--paper); stroke: var(--accent); stroke-width: 3; }
+.nudo.leido, .hilo .mitad { fill: var(--accent); }
+.hilo .mitad { stroke: none; }
+.nudo.cerrado { stroke: var(--field); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: .1 5.4; }
+.hueco { fill: var(--paper); }
+.halo { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* Lo que se dejó no pide nada */
+.dejadas .hilo { --accent: var(--ink-2); }
+
+/* Tumbado */
+.tumbado { width: 100%; max-width: 30rem; height: auto; }
+
+/* De pie: cada trozo baja de un nudo al siguiente y mide lo que mida su texto */
+.de-pie { --c: min(5.5rem, 24vw); list-style: none; margin: 0; padding: 1.9rem 0 0; }
+.de-pie li { position: relative; }
+.de-pie a { position: relative; display: grid; grid-template: auto 1fr / var(--c) minmax(0, 1fr); gap: 0 .8rem; min-height: 5.6rem; padding-bottom: 1.3rem; text-decoration: none; }
+.punto { grid-row: 1 / 3; width: var(--c); height: calc(var(--c) / 2); }
+.baja { position: absolute; left: 0; top: calc(var(--c) / 4); width: var(--c); height: 100%; pointer-events: none; }
+.entra { top: -1.3rem; height: calc(var(--c) / 4 + 1.3rem); }
+.baja path { vector-effect: non-scaling-stroke; }
+.de-pie .que { padding-top: .55rem; font-weight: 400; }
+.paso-como { margin-top: .2rem; color: var(--muted); font-size: var(--t-small); }
+.leido .que { color: var(--ink-2); }
+.de-pie .abierto .que { font-weight: 600; }
+.cerrado .que { color: var(--muted); }
+[aria-current] > .paso-como { color: var(--accent); font-weight: 650; }
+.de-pie a:hover .que { text-decoration: underline 1px; text-underline-offset: 4px; }
+/* Una sola, en grande */
+@media (min-width: 48rem) {
+  .solo .de-pie { --c: 8.5rem; }
+  .solo .baja path { stroke-width: 4.6; }
+  .solo .baja .falta { stroke-dasharray: .1 11.5; }
+  .solo .de-pie a { min-height: 7rem; }
+  .solo .de-pie .que { padding-top: 1rem; font-size: 1.35rem; }
+}
+
+/* El mapa */
+.abiertas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 2.4rem 2rem; }
+:not(.solo, .solo *) > .madriguera { max-width: 34rem; }
+.que a { display: flex; align-items: end; min-height: var(--tap); text-decoration: none; }
+.que a:hover { color: var(--accent); }
+.tumbadas { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 1.4rem 2rem; margin: .2rem 0 0; padding: 0; }
+.tumbadas li { position: relative; }
+.tumbadas a::after { content: ""; position: absolute; inset: 0; } /* el dibujo también se toca */
+
+/* Lo que manda: la pregunta, en grande */
+.hoy h1 { font-size: clamp(min(1.9rem, 13vw), 5.6vw, 3.1rem); line-height: 1.07; }
+.tramo { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .7rem; margin: .4rem 0 .2rem; color: var(--muted); font-size: .9rem; }
+.tramo a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent); font-weight: 600; }
+.hoy .actions, .repaso .actions { align-items: center; }
+.actions form { display: contents; }
+.dato { color: var(--muted); font-size: .9rem; }
+.espera { margin: 1.3rem 0 0; max-width: 36rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.hoy .rows { margin-top: 1.2rem; }
+.al-dia { margin: .6rem 0 0; color: var(--muted); font-size: var(--t-small); }
+.hoy .espera ~ p { margin: .5rem 0 0; }
+.empty h1 { margin-top: 1.2rem; }
+.repaso { padding-top: 1.2rem; border-top: 1px solid var(--rule); }
+.repaso .que { margin-top: .4rem; }
+.repaso .fold p { margin: .3rem 0 0; }
+.repaso .actions { margin: 1rem 0 0; }
+@media (min-width: 64rem) {
+  .luego { padding-top: 1.6rem; }
+  .luego .repaso { padding: 0; border: 0; }
+}
+
+/* Las puertas: cada una, el cabo de un hilo */
+.puertas { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 2.2rem 2rem; margin: 0; padding: 0; }
+.puertas li { display: flex; flex-direction: column; max-width: 34rem; scroll-margin-top: 5rem; }
+.boca { width: 15rem; max-width: 100%; height: auto; }
+.puertas .que { margin-top: .5rem; }
+.puertas p { margin: .5rem 0 0; color: var(--ink-2); }
+.puertas .lleva { color: var(--muted); font-size: var(--t-small); }
+.puertas form, .salidas form { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; margin-top: auto; padding-top: .9rem; }
+.puertas .help { flex: 1 0 100%; }
+.otras { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding-top: 1.4rem; border-top: 1px solid var(--rule); }
+
+/* La lectura */
+.lectura { max-width: 40rem; margin-inline: auto; padding-top: .5rem; }
+.lectura .eyebrow, .lectura .eyebrow a { margin: 0; letter-spacing: 0; text-transform: none; font-size: .9rem; }
+.lectura .eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .8rem; }
+.eyebrow .dato { font-weight: 400; }
+.lectura h1 { margin: .4rem 0 0; font: 600 clamp(min(1.9rem, 13vw), 6vw, 2.9rem)/1.08 var(--serif); letter-spacing: -.025em; text-wrap: balance; hyphens: auto; hyphenate-limit-chars: 12 4 4; }
+.entradilla { margin: .9rem 0 0; color: var(--ink-2); font: 400 min(1.25rem, 10.4vw)/1.45 var(--serif); }
+.antes { margin: 1rem 0 0; color: var(--muted); }
+.texto { font: 400 1.16rem/1.65 var(--serif); hanging-punctuation: first; }
+.texto h2 { margin: 3rem 0 0; font: 600 min(1.5rem, 11.5vw)/1.2 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+.texto > h2:not(.rotulo)::before { content: ""; display: block; width: .7rem; height: .7rem; margin-bottom: .8rem; border: 2.5px solid var(--accent); border-radius: 50%; }
+.texto p { margin: .9rem 0 0; }
+@media (min-width: 48rem) { .texto p, .entradilla { text-wrap: pretty; } }
+:is(.rotulo, .texto .rotulo, .fin .rotulo) { margin: 0; color: var(--accent); font: 650 .86rem/1.3 var(--sans); letter-spacing: 0; }
+.texto.objecion { margin-top: 2.8rem; padding-left: 1.3rem; border-left: 3px solid var(--accent); }
+.texto.objecion h2 { margin-top: .3rem; }
+.texto.objecion h2::before { content: none; }
+.prueba { margin: 2.4rem 0 1.6rem; }
+.texto.prueba p { margin-top: .3rem; }
+/* Por dónde vas: la línea de la barra se llena hasta el final del texto, sin contar las fuentes */
+@supports (timeline-scope: --a) {
+  .leyendo { timeline-scope: --leido; }
+  .cuerpo { view-timeline: --leido; }
+  .leyendo .bar::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; animation: avance linear both; animation-timeline: --leido; animation-range: contain; }
+  @keyframes avance { to { transform: scaleX(1); } }
+}
+
+/* La pregunta de antes: cada opción, con su nudo, se abre y contesta */
+.previa { margin: 1.4rem 0 0; }
+.previa details { margin-top: .5rem; border: 1px solid var(--field); border-radius: var(--r-s); background: var(--card); }
+.previa summary { display: flex; align-items: center; min-height: 3rem; padding: .6rem 1rem; line-height: 1.35; cursor: pointer; list-style: none; border-radius: var(--r-s); }
+.previa summary::-webkit-details-marker { display: none; }
+.previa summary::before { content: ""; flex: none; width: .95rem; height: .95rem; margin-right: .8rem; border: 2px solid var(--field); border-radius: 50%; }
+.previa details p { margin: 0; padding: .1rem 1rem .9rem 2.75rem; color: var(--ink-2); }
+.previa [open] { border-color: var(--ink-2); }
+.previa [open] summary::before { border-color: var(--ink-2); background: var(--ink-2); }
+.previa:has([open]) .buena { border-color: var(--accent); }
+.previa:has([open]) .buena summary { color: var(--accent); font-weight: 650; }
+.previa:has([open]) .buena summary::before { border-color: var(--accent); background: var(--accent); }
+.previa:has([open]) details:not(.buena, [open]) { border-color: var(--rule); }
+@media (hover: hover) { .previa summary:hover { background: var(--accent-soft); } }
+
+/* Una palabra del glosario se toca donde sale. Al lado, si el navegador sabe; si no, abajo */
+.palabra { display: inline; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; text-decoration: underline dotted var(--accent) 2px; text-underline-offset: .22em; cursor: help; }
+.significa { inset: auto max(var(--gutter), (100vw - 40rem) / 2) 1.2rem; width: auto; margin: 0; padding: .9rem 1.1rem; border: 1px solid var(--rule); border-radius: var(--r); background: var(--card); color: var(--ink); box-shadow: var(--e2); }
+.significa strong { display: block; font: 600 1.1rem/1.3 var(--serif); }
+@supports (position-area: block-end) and (position-try-fallbacks: flip-block) {
+  @media (min-width: 48rem) { .significa { inset: auto; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; max-width: 22rem; margin: .4rem 0; } }
+}
+.lectura dl { margin: .2rem 0 1rem; }
+.lectura dt { font: 600 1.05rem/1.4 var(--serif); }
+.lectura dd { margin: 0 0 .8rem; color: var(--ink-2); }
+
+/* El final */
+.fin { margin-top: 1.4rem; padding-top: 1.6rem; border-top: 1px solid var(--rule); scroll-margin-top: 4.5rem; }
+.opinion { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.4rem, 1fr)); gap: .5rem; max-width: 30rem; margin: .6rem 0 .5rem; }
+.opinion .chip { justify-content: center; padding-inline: .4rem; text-align: center; }
+.dicho { margin: 0; font-size: var(--t-small); font-weight: 600; }
+.fin .tumbado { margin-top: 1.2rem; }
+.fin .entero { max-width: none; }
+.fin > h2:not(.rotulo) { margin: .4rem 0 0; font: 600 min(1.7rem, 12vw)/1.15 var(--serif); letter-spacing: -.02em; }
+.fin > .actions { margin-top: 1rem; }
+.salidas { list-style: none; margin: 1.1rem 0 0; padding: 0; }
+.salidas li { padding: 1.1rem 0; border-top: 1px solid var(--rule); }
+.salidas .que { margin-top: .2rem; }
+.salidas p:not(.rotulo) { margin: .3rem 0 0; color: var(--ink-2); }
+.fuentes { margin-top: 2.4rem; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: var(--t-body); }
+.fuentes ul { margin: .4rem 0 1rem; padding-left: 1.2rem; }
+.fuentes li { overflow-wrap: anywhere; }
+.fuentes li a { display: inline-block; min-width: var(--tap); padding: .7rem 0; }
+.fuentes p { margin: .5rem 0 0; }
+.fuentes a { color: var(--accent); }
+
+/* Bienvenida y ajustes */
+.hoy + .reparto { margin-top: 1.6rem; }
+.muestra { margin: 0; max-width: 40rem; padding: 1.2rem 0; border-block: 1px solid var(--rule); }
+.muestra figcaption { color: var(--muted); font-size: .9rem; }
+.muestra .que { margin-top: .3rem; }
+.muestra p { margin: .7rem 0 0; }
+.reparto .quiet { max-width: 40rem; }
+.gasto { max-width: 30rem; margin-top: 1.1rem; }
+.tope { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem; max-width: 30rem; }
+.tope .field { flex: 1 1 14rem; margin-top: .6rem; }
+.lado > form > .btn, .lado > .btn { width: 100%; }
+.lado .field { margin-bottom: 1.2rem; }
+:is(.lado > form, .sabido) > .help { display: block; margin: .5rem 0 0; }
+.lado form + form { margin-top: 1rem; }
+
+@media (max-width: 47.99rem) { .actions .btn.acento, .salidas .btn { width: 100%; } }
+@media (max-width: 63.99rem) { .solo > .lado { margin-top: 1.6rem; } }
+@media (max-width: 22em) {
+  .de-pie { --c: 13vw; }
+  .de-pie a { column-gap: .4rem; }
+  .de-pie .que { padding-top: 0; font-size: 1rem; }
+  /* la columna encoge, y los nudos no pueden quedarse en un punto */
+  .punto :is(.nudo, .halo, .hueco, .mitad) { transform: scale(1.7); transform-box: fill-box; transform-origin: center; }
+  .punto .mitad { transform-origin: top; }
+  .texto.objecion { padding-left: .5rem; }
+}
+/* Un móvil tumbado: que se vea el botón, y no solo la pregunta */
+@media (max-height: 30rem) and (orientation: landscape) {
+  .hoy h1, .lectura h1 { font-size: 1.5rem; }
+  .hoy > .tumbado { max-width: 14rem; }
+  .hoy .lead { margin-top: .4rem; }
+  .hoy .actions { margin-top: .8rem; }
+}
+@media (forced-colors: active) {
+  .hilo path, .nudo { stroke: CanvasText; }
+  .nudo.leido, .hilo .mitad { fill: CanvasText; }
+}
+@media print { .fin, .previa { display: none; } }

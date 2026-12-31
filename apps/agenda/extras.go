@@ -33,6 +33,7 @@ var extraApps = []struct {
 	{"casa", "🏠 Casa", "Con el precio de la luz y la casa", "Las horas más baratas de la luz y el mantenimiento pendiente, si usas la app Casa", 8111},
 	{"coche", "🚗 Coche", "Con el mantenimiento del coche", "Solo si hay algo pendiente, si usas la app Coche", 8112},
 	{"series", "📺 Series", "Con los estrenos de tus series", "Los episodios que se estrenan hoy, si usas la app Series y pelis", 8115},
+	{"hilo", "🧵 Hilo", "Con tu lectura de hoy", "La lectura que te espera en Hilo, o el repaso que toca, si usas la app", 8117},
 	{"leer", "📚 Leer después", "Con tus lecturas pendientes", "Cuántos artículos tienes guardados y una sugerencia, si usas Leer después", 8114},
 	{newsApp, "📰 Noticias", "Con los titulares del día", "Lo más importante de hoy, al final del resumen, si usas la app Noticias", 8104},
 }

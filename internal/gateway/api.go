@@ -29,7 +29,7 @@ import (
 
 // conAPI son las apps con operaciones. cmd/nueva añade aquí las suyas.
 var conAPI = map[string]bool{
-	"agenda": true, "cartera": true, "casa": true, "coche": true, "compra": true, "entreno": true, "gastos": true, "habitos": true, "leer": true, "libros": true, "noticias": true, "papeles": true, "series": true,
+	"agenda": true, "cartera": true, "casa": true, "coche": true, "compra": true, "entreno": true, "gastos": true, "habitos": true, "hilo": true, "leer": true, "libros": true, "noticias": true, "papeles": true, "series": true,
 }
 
 // AppsConAPI da sus nombres, en orden. Un test de cmd/hs los compara con las que tienen

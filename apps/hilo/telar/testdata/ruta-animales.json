@@ -1,0 +1,214 @@
+{
+ "madriguera": "Muchos mundos",
+ "pregunta_grande": "¿Cómo es el mundo para otro ser vivo?",
+ "pasos": [
+  {
+   "n": 1,
+   "pregunta": "¿Qué lee un perro cuando huele una farola?",
+   "de_que_va": "Un perro se para en una farola, olfatea varios puntos, se aparta, vuelve a oler y solo entonces decide si deja su propia marca. En ese gesto, que parece una manía sin más, hay rastro de quién pasó, si era macho o hembra, si iba tranquilo o tenso y hace cuánto dejó allí su señal.",
+   "campo": "vida cotidiana / etología",
+   "explica": [
+    {
+     "id": "olor-se-pega",
+     "idea": "Un olor puede quedarse un rato en un sitio y mezclarse con otros."
+    },
+    {
+     "id": "marca-quimica",
+     "idea": "La orina de un perro deja moléculas que otros perros distinguen."
+    },
+    {
+     "id": "olfatear-compara-capas",
+     "idea": "Al olfatear, un perro no busca un solo olor, sino diferencias entre capas de olor."
+    }
+   ],
+   "necesita": [],
+   "da_por_sabido": [
+    "qué es una farola",
+    "que los perros orinan en la calle",
+    "que los olores pueden durar un rato"
+   ],
+   "deja_abierta": "Si una sola farola ya guarda tantas pistas, ¿cómo es una calle entera para un animal que lee el aire y el suelo?",
+   "articulos": [
+    "Dog communication",
+    "Scent marking",
+    "Dog behavior"
+   ]
+  },
+  {
+   "n": 2,
+   "pregunta": "¿Cómo es una calle para un perro que se orienta con la nariz?",
+   "de_que_va": "Para nosotros una calle está hecha de bordillos, escaparates y semáforos. Para un perro también hay remolinos de aire, esquinas donde el olor se queda pegado y rastros que no solo dicen qué hay, sino si eso pasó hace diez minutos o hace horas.",
+   "campo": "ciencia",
+   "explica": [
+    {
+     "id": "paisaje-de-olores",
+     "idea": "El aire y las superficies forman un mapa irregular de olores, con zonas más cargadas y zonas más limpias."
+    },
+    {
+     "id": "olor-tambien-es-tiempo",
+     "idea": "Un olor no solo habla de algo, también sugiere cuándo pasó."
+    },
+    {
+     "id": "mundo-util-sale-del-sentido",
+     "idea": "Cada animal construye su mapa práctico con las señales que puede captar mejor."
+    }
+   ],
+   "necesita": [
+    "olor-se-pega",
+    "olfatear-compara-capas"
+   ],
+   "da_por_sabido": [
+    "que el aire se mueve",
+    "que la lluvia y el sol cambian una calle",
+    "que algo reciente y algo viejo no dejan las mismas huellas"
+   ],
+   "deja_abierta": "Si el mapa útil depende del sentido, ¿qué ve un animal cuyo mundo no gira en torno al olor sino a una luz que nosotros ni vemos?",
+   "articulos": [
+    "Scent hound",
+    "Bloodhound",
+    "Search and rescue dog"
+   ]
+  },
+  {
+   "n": 3,
+   "pregunta": "¿Qué ve una abeja en una flor que tú no ves?",
+   "de_que_va": "Una flor blanca para ti puede ser un cartel con flechas para una abeja. Muchas flores tienen dibujos en ultravioleta que la conducen al néctar, como si el jardín llevara señales pintadas con una tinta invisible para los humanos.",
+   "campo": "ciencia / técnica",
+   "explica": [
+    {
+     "id": "ultravioleta-en-flores",
+     "idea": "Muchas flores reflejan ultravioleta en patrones que nosotros no percibimos."
+    },
+    {
+     "id": "guias-hacia-nectar",
+     "idea": "Esos patrones ayudan a la abeja a llegar justo a la zona que le interesa."
+    },
+    {
+     "id": "color-depende-del-cuerpo",
+     "idea": "Lo que cuenta como color útil depende de los receptores del animal, no solo del objeto."
+    }
+   ],
+   "necesita": [
+    "mundo-util-sale-del-sentido"
+   ],
+   "da_por_sabido": [
+    "qué es una abeja",
+    "que las flores atraen polinizadores",
+    "que la luz tiene colores distintos"
+   ],
+   "deja_abierta": "Si perros y abejas viven en mapas distintos del mismo lugar, ¿cómo pensar esa diferencia sin decir solo que tienen sentidos diferentes?",
+   "articulos": [
+    "Nectar guide",
+    "Ultraviolet photography",
+    "Bee"
+   ]
+  },
+  {
+   "n": 4,
+   "pregunta": "¿Cómo llamó un biólogo a esos mundos distintos?",
+   "de_que_va": "A principios del siglo XX, Jakob von Uexküll imaginó una garrapata esperando en una rama. Para ella, casi todo el bosque sobra: le bastan unas pocas señales para que aparezca su mundo, el único que cuenta para engancharse a un mamífero y alimentarse.",
+   "campo": "historia de la biología / filosofía",
+   "explica": [
+    {
+     "id": "umwelt",
+     "idea": "Uexküll llamó Umwelt al mundo tal como importa para una especie concreta."
+    },
+    {
+     "id": "casi-todo-sobra",
+     "idea": "Un animal no vive en todo lo que hay, sino en unas pocas diferencias que le sirven."
+    },
+    {
+     "id": "ciclo-senal-accion",
+     "idea": "Una señal importa porque dispara una acción útil, no porque describa el mundo entero."
+    }
+   ],
+   "necesita": [
+    "mundo-util-sale-del-sentido",
+    "guias-hacia-nectar"
+   ],
+   "da_por_sabido": [
+    "que una garrapata se engancha a animales para alimentarse",
+    "que un bosque tiene muchísimas cosas a la vez",
+    "que una señal sirve si permite actuar"
+   ],
+   "deja_abierta": "Pero ¿el mundo de una especie lo deciden solo sus sentidos, o también lo decide lo que su cuerpo puede hacer?",
+   "articulos": [
+    "Jakob von Uexküll",
+    "Umwelt",
+    "Tick"
+   ]
+  },
+  {
+   "n": 5,
+   "pregunta": "¿El mundo de un animal lo hacen solo sus sentidos o también sus movimientos?",
+   "de_que_va": "Un murciélago no espera a que la luz le traiga el mundo: lo fabrica lanzando chillidos y escuchando el eco. Su espacio no está hecho solo de cosas presentes, sino de superficies que devuelven antes o después el sonido y de insectos que responden de otra manera que una pared.",
+   "campo": "ciencia / técnica",
+   "explica": [
+    {
+     "id": "sentir-es-activo",
+     "idea": "A veces percibir no es recibir señales, sino emitirlas y ver qué vuelve."
+    },
+    {
+     "id": "eco-da-distancia",
+     "idea": "El retraso y la forma del eco permiten estimar dónde está algo y cómo es."
+    },
+    {
+     "id": "cuerpo-y-accion-recortan-mundo",
+     "idea": "El mundo útil de una especie depende tanto de su cuerpo y sus movimientos como de sus receptores."
+    }
+   ],
+   "necesita": [
+    "umwelt",
+    "ciclo-senal-accion"
+   ],
+   "da_por_sabido": [
+    "qué es un eco",
+    "que el sonido tarda un tiempo en llegar",
+    "que un murciélago vuela y caza insectos"
+   ],
+   "deja_abierta": "Si cada especie recorta y fabrica su propio mundo práctico, ¿qué significa entonces decir que todos vivimos en el mismo mundo?",
+   "articulos": [
+    "Animal echolocation",
+    "Bat",
+    "Sonar"
+   ]
+  },
+  {
+   "n": 6,
+   "pregunta": "Si compartimos la calle, ¿compartimos de verdad el mismo mundo?",
+   "de_que_va": "Físicamente compartimos farolas, flores, coches y aire. Pero la experiencia no se reparte igual: una calle muy iluminada puede ser cómoda para ti y confusa para insectos nocturnos; una ciudad muy ruidosa puede ser fondo para ti y una barrera para un animal que depende del sonido fino.",
+   "campo": "sociedad / filosofía",
+   "explica": [
+    {
+     "id": "un-mismo-entorno-muchos-mundos",
+     "idea": "El mismo entorno físico puede convertirse en mundos distintos según quién lo habita."
+    },
+    {
+     "id": "punto-de-vista-humano-es-parcial",
+     "idea": "Tomar la experiencia humana como medida de todo deja fuera parte de lo que pasa a otras especies."
+    },
+    {
+     "id": "convivir-es-disenar-para-otros-mundos",
+     "idea": "Entender esos otros mundos cambia cómo pensamos luces, ruidos y espacios compartidos."
+    }
+   ],
+   "necesita": [
+    "umwelt",
+    "cuerpo-y-accion-recortan-mundo",
+    "ultravioleta-en-flores"
+   ],
+   "da_por_sabido": [
+    "que las ciudades tienen luces y ruido",
+    "que humanos y otros animales comparten espacios",
+    "que una decisión de diseño favorece unas cosas y dificulta otras"
+   ],
+   "deja_abierta": "La próxima vez que veas a un perro pararse en una farola, ¿qué mundo invisible estará cruzando contigo?",
+   "articulos": [
+    "What Is It Like to Be a Bat?",
+    "Light pollution",
+    "Noise pollution"
+   ]
+  }
+ ],
+ "fallos": []
+}

@@ -15,6 +15,7 @@
     { "name": "habitos", "port": 8113, "title": "Hábitos" },
     { "name": "leer", "port": 8114, "title": "Leer después" },
     { "name": "series", "port": 8115, "title": "Series y pelis" },
+    { "name": "hilo", "port": 8117, "title": "Hilo" },
     {
       "name": "dossier", "port": 8116, "title": "Dossier",
       "kind": "node", "main": "dossier/start.mjs",
@@ -47,7 +48,7 @@
   "units": [
     {
       "name": "suite", "memory_mb": 192,
-      "apps": ["agenda", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "leer", "noticias", "papeles", "series", "hola"]
+      "apps": ["agenda", "cartera", "casa", "coche", "compra", "entreno", "gastos", "habitos", "leer", "noticias", "papeles", "series", "hola", "hilo"]
     }
   ],
   "services": ["netwatch", "gateway", "tailscale_web"]

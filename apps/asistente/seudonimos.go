@@ -65,6 +65,10 @@ type pseudonyms struct {
 	// uuids: lo que se está mirando viene de una app con operaciones, donde los ids son
 	// UUID. Uno de cada treinta lleva dentro algo que parece un teléfono.
 	uuids bool
+
+	// publico: lo que se mira son artículos y páginas de internet, no cosas de una persona. Un
+	// año con unas siglas detrás («1912 RMS») o una cantidad de nueve cifras no se tapan.
+	publico bool
 }
 
 func newPseudonyms(st store, chat int64, memory bool) *pseudonyms {
@@ -242,9 +246,14 @@ func (p *pseudonyms) hideText(ctx context.Context, s string) string {
 	s = outsideTags(s, func(s string) string { return replaceIBAN(s, tag("IBAN")) })
 	s = outsideTags(s, func(s string) string { return replaceDigits(s, luhn, cardAt, tag("TARJETA")) })
 	match(reDNI(), "DNI", validDNI)
-	match(rePlate(), "MATRICULA", nil)
+	whole, at := phoneLike, phoneAt
+	if p.publico {
+		whole, at = func(string) bool { return false }, phonePrefixedAt
+	} else {
+		match(rePlate(), "MATRICULA", nil)
+	}
 	return outsideTags(s, func(s string) string {
-		return outsideISIN(s, func(s string) string { return replaceDigits(s, phoneLike, phoneAt, tag("TEL")) })
+		return outsideISIN(s, func(s string) string { return replaceDigits(s, whole, at, tag("TEL")) })
 	})
 }
 

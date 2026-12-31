@@ -88,6 +88,8 @@ var reviewed = map[string]trait{
 
 	"habitos_hoy": safe, "habitos_marcar": safe, "habitos_crear": safe, "habitos_estadisticas": safe, "diario_apuntar": safe, "diario_ver": safe,
 
+	"hilo_hoy": untrusted | gives, // la lectura sale de Wikipedia y de páginas de fuera
+
 	"hola_saludar": safe, "hola_listar": safe,
 
 	"leer_guardar": fetches | untrusted, "leer_lista": untrusted | gives, "leer_buscar": untrusted | gives, "leer_articulo": untrusted | gives,

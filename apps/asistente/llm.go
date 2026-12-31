@@ -62,6 +62,7 @@ type llm struct {
 	base, key, model string
 	http             *http.Client
 	rechaza          *rechazos // nil, no se recuerda nada
+	json             bool      // contesta con un objeto JSON
 }
 
 // peticion es cómo se le pide una respuesta.
@@ -101,8 +102,8 @@ func (r *rechazos) apunta(k string) {
 // precios, en dólares por millón de tokens: entrada, entrada en caché y salida. De un modelo
 // que no esté aquí no se sabe lo que cuesta: se cuenta a precioCauto.
 var (
-	precios = map[string][3]float64{"gpt-5.4-mini": {0.75, 0.075, 4.50}}
-	// cuatro veces el que se sabe, y sin rebaja por lo repetido
+	precios = map[string][3]float64{"gpt-5.4-mini": {0.75, 0.075, 4.50}, "gpt-5.4": {2.50, 0.25, 15}}
+	// cuatro veces el de gpt-5.4-mini, y sin rebaja por lo repetido
 	precioCauto = [3]float64{3, 3, 18}
 )
 
@@ -194,6 +195,9 @@ func (l llm) pide(ctx context.Context, msgs []chatMessage, tools []toolDef, q pe
 	} else {
 		req["reasoning_effort"] = q.esfuerzo // con él no se admite temperature
 	}
+	if l.json {
+		req["response_format"] = map[string]string{"type": "json_object"}
+	}
 	if len(tools) > 0 {
 		req["tools"], req["tool_choice"] = tools, q.eleccion
 	}
@@ -227,7 +231,7 @@ func (l llm) pide(ctx context.Context, msgs []chatMessage, tools []toolDef, q pe
 			}
 		}
 		if errors.As(err, &rl) {
-			return m, "", u, errRateLimited
+			return m, "", u, limitado{rl}
 		}
 		if err != nil {
 			return m, "", u, err
@@ -274,12 +278,22 @@ func (l llm) without(req map[string]any, err error) bool {
 		delete(req, "temperature")
 		return true
 	}
+	if _, ok := req["response_format"]; ok && strings.Contains(msg, "response_format") {
+		delete(req, "response_format")
+		return true
+	}
 	return false
 }
 
 type rateLimit struct{ wait time.Duration }
 
 func (r rateLimit) Error() string { return "429" }
+
+// limitado es errRateLimited con lo que ha pedido esperar el proveedor.
+type limitado struct{ rateLimit }
+
+func (limitado) Error() string { return errRateLimited.Error() }
+func (limitado) Unwrap() error { return errRateLimited }
 
 func (l llm) post(ctx context.Context, path string, body, out any) error {
 	b, _ := json.Marshal(body)

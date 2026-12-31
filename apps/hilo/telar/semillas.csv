@@ -1,0 +1,918 @@
+campo;tipo;titulo
+cuerpo humano;mundo;Blood
+cuerpo humano;mundo;Blood type
+cuerpo humano;mundo;Heart
+cuerpo humano;mundo;Skin
+cuerpo humano;mundo;Fingerprint
+cuerpo humano;mundo;Hair
+cuerpo humano;mundo;Nail (anatomy)
+cuerpo humano;mundo;Tooth
+cuerpo humano;mundo;Tongue
+cuerpo humano;mundo;Taste
+cuerpo humano;mundo;Sense of smell
+cuerpo humano;mundo;Human voice
+cuerpo humano;mundo;Hand
+cuerpo humano;mundo;Bone
+cuerpo humano;mundo;Joint
+cuerpo humano;mundo;Lung
+cuerpo humano;mundo;Breathing
+cuerpo humano;mundo;Liver
+cuerpo humano;mundo;Human eye
+cuerpo humano;mundo;Color blindness
+cuerpo humano;mundo;Ear
+cuerpo humano;mundo;Immune system
+cuerpo humano;mundo;Reflex
+cuerpo humano;mundo;Pain
+cuerpo humano;mundo;Circadian rhythm
+cuerpo humano;mundo;Thermoregulation
+cuerpo humano;mundo;Twin
+cuerpo humano;mundo;Placenta
+cuerpo humano;mundo;Melanin
+cuerpo humano;mundo;Adrenaline
+cuerpo humano;mundo;Bipedalism
+cuerpo humano;mundo;Human evolution
+cuerpo humano;mundo;Neanderthal
+cuerpo humano;mundo;DNA
+cuerpo humano;mundo;Yawn
+cuerpo humano;mundo;Goose bumps
+cuerpo humano;mundo;Handedness
+cuerpo humano;mundo;Human microbiome
+cuerpo humano;mundo;Tears
+animales;mundo;Octopus
+animales;mundo;Ant
+animales;mundo;Western honey bee
+animales;mundo;Termite
+animales;mundo;Jumping spider
+animales;mundo;Cicada
+animales;mundo;Firefly
+animales;mundo;Dung beetle
+animales;mundo;Locust
+animales;mundo;Tardigrade
+animales;mundo;Earthworm
+animales;mundo;Jellyfish
+animales;mundo;Coral
+animales;mundo;Eel
+animales;mundo;Electric eel
+animales;mundo;Salmon
+animales;mundo;Chameleon
+animales;mundo;Gecko
+animales;mundo;Tortoise
+animales;mundo;Hummingbird
+animales;mundo;Cuckoo
+animales;mundo;Rock dove
+animales;mundo;Honeyguide
+animales;mundo;Albatross
+animales;mundo;Dodo
+animales;mundo;Bat
+animales;mundo;Sperm whale
+animales;mundo;Beaver
+animales;mundo;Elephant
+animales;mundo;Camel
+animales;mundo;Platypus
+animales;mundo;Sloth
+animales;mundo;Cat
+animales;mundo;Dog
+animales;mundo;Animal migration
+animales;mundo;Hibernation
+animales;mundo;Camouflage
+animales;mundo;Feather
+animales;mundo;Metamorphosis
+plantas y hongos;mundo;Leaf
+plantas y hongos;mundo;Root
+plantas y hongos;mundo;Seed
+plantas y hongos;mundo;Bark (botany)
+plantas y hongos;mundo;Pollen
+plantas y hongos;mundo;Pollination
+plantas y hongos;mundo;Stoma
+plantas y hongos;mundo;Photosynthesis
+plantas y hongos;mundo;Chlorophyll
+plantas y hongos;mundo;Carnivorous plant
+plantas y hongos;mundo;Moss
+plantas y hongos;mundo;Lichen
+plantas y hongos;mundo;Mycelium
+plantas y hongos;mundo;Mushroom
+plantas y hongos;mundo;Truffle
+plantas y hongos;mundo;Amanita muscaria
+plantas y hongos;mundo;Yeast
+plantas y hongos;mundo;Slime mold
+plantas y hongos;mundo;Ginkgo biloba
+plantas y hongos;mundo;Sequoioideae
+plantas y hongos;mundo;Oak
+plantas y hongos;mundo;Bamboo
+plantas y hongos;mundo;Orchid
+plantas y hongos;mundo;Tulip
+plantas y hongos;mundo;Common sunflower
+plantas y hongos;mundo;Fig
+plantas y hongos;mundo;Mangrove
+plantas y hongos;mundo;Adansonia
+plantas y hongos;mundo;Eucalyptus
+plantas y hongos;mundo;Spanish moss
+plantas y hongos;mundo;Pontederia crassipes
+plantas y hongos;mundo;Nelumbo
+plantas y hongos;mundo;Kelp
+plantas y hongos;mundo;Diatom
+plantas y hongos;mundo;Cyanobacteria
+plantas y hongos;mundo;Coconut
+plantas y hongos;mundo;Mimosa pudica
+plantas y hongos;mundo;Mycorrhiza
+plantas y hongos;mundo;Autumn leaf color
+Tierra y clima;mundo;Tide
+Tierra y clima;mundo;Ocean current
+Tierra y clima;mundo;Wind
+Tierra y clima;mundo;Jet stream
+Tierra y clima;mundo;Monsoon
+Tierra y clima;mundo;Lightning
+Tierra y clima;mundo;Tornado
+Tierra y clima;mundo;Tropical cyclone
+Tierra y clima;mundo;Fog
+Tierra y clima;mundo;Hail
+Tierra y clima;mundo;Snow
+Tierra y clima;mundo;Cloud
+Tierra y clima;mundo;Rainbow
+Tierra y clima;mundo;Mirage
+Tierra y clima;mundo;Aurora
+Tierra y clima;mundo;Sand
+Tierra y clima;mundo;Dune
+Tierra y clima;mundo;Soil
+Tierra y clima;mundo;Volcano
+Tierra y clima;mundo;Geyser
+Tierra y clima;mundo;Earthquake
+Tierra y clima;mundo;Tsunami
+Tierra y clima;mundo;Plate tectonics
+Tierra y clima;mundo;Pangaea
+Tierra y clima;mundo;Earth's magnetic field
+Tierra y clima;mundo;Glacier
+Tierra y clima;mundo;Iceberg
+Tierra y clima;mundo;Ice age
+Tierra y clima;mundo;Permafrost
+Tierra y clima;mundo;River delta
+Tierra y clima;mundo;Meander
+Tierra y clima;mundo;Groundwater
+Tierra y clima;mundo;Atoll
+Tierra y clima;mundo;Fossil
+Tierra y clima;mundo;Great Oxidation Event
+Tierra y clima;mundo;Season
+Tierra y clima;mundo;Weather forecasting
+Tierra y clima;mundo;Sea level
+Tierra y clima;mundo;Oasis
+universo;mundo;Moon
+universo;mundo;Tidal locking
+universo;mundo;Solar eclipse
+universo;mundo;Night
+universo;mundo;Solstice
+universo;mundo;Constellation
+universo;mundo;Polaris
+universo;mundo;Sirius
+universo;mundo;Betelgeuse
+universo;mundo;Milky Way
+universo;mundo;Pleiades
+universo;mundo;Halley's Comet
+universo;mundo;Meteor shower
+universo;mundo;Meteorite
+universo;mundo;Impact crater
+universo;mundo;Pluto
+universo;mundo;Venus
+universo;mundo;Mars
+universo;mundo;Jupiter
+universo;mundo;Europa (moon)
+universo;mundo;Titan (moon)
+universo;mundo;Ring system
+universo;mundo;Sun
+universo;mundo;Solar wind
+universo;mundo;Supernova
+universo;mundo;Neutron star
+universo;mundo;Black hole
+universo;mundo;Light-year
+universo;mundo;Parallax
+universo;mundo;Cosmic microwave background
+universo;mundo;Big Bang
+universo;mundo;Dark matter
+universo;mundo;Exoplanet
+universo;mundo;Gravity assist
+universo;mundo;Cosmic ray
+universo;mundo;Extraterrestrial life
+universo;mundo;Voyager program
+universo;mundo;International Space Station
+universo;mundo;Nucleosynthesis
+física cotidiana;mundo;Friction
+física cotidiana;mundo;Inertia
+física cotidiana;mundo;Buoyancy
+física cotidiana;mundo;Surface tension
+física cotidiana;mundo;Turbulence
+física cotidiana;mundo;Resonance
+física cotidiana;mundo;Doppler effect
+física cotidiana;mundo;Sound
+física cotidiana;mundo;Speed of sound
+física cotidiana;mundo;Decibel
+física cotidiana;mundo;Heat
+física cotidiana;mundo;Temperature
+física cotidiana;mundo;Absolute zero
+física cotidiana;mundo;Evaporation
+física cotidiana;mundo;Freezing
+física cotidiana;mundo;Ice
+física cotidiana;mundo;Convection
+física cotidiana;mundo;Refraction
+física cotidiana;mundo;Reflection (physics)
+física cotidiana;mundo;Color
+física cotidiana;mundo;Blue
+física cotidiana;mundo;Speed of light
+física cotidiana;mundo;Infrared
+física cotidiana;mundo;Fluorescence
+física cotidiana;mundo;Magnet
+física cotidiana;mundo;Alternating current
+física cotidiana;mundo;Lever
+física cotidiana;mundo;Coriolis force
+física cotidiana;mundo;Angular momentum
+física cotidiana;mundo;Atmospheric pressure
+física cotidiana;mundo;Vacuum
+física cotidiana;mundo;Osmosis
+física cotidiana;mundo;Foam
+física cotidiana;mundo;Fire
+física cotidiana;mundo;Lift (force)
+física cotidiana;mundo;Radioactive decay
+física cotidiana;mundo;Pendulum
+física cotidiana;mundo;Siphon
+física cotidiana;mundo;Static electricity
+matemáticas;mundo;0
+matemáticas;mundo;Negative number
+matemáticas;mundo;Pi
+matemáticas;mundo;Golden ratio
+matemáticas;mundo;Fibonacci sequence
+matemáticas;mundo;Prime number
+matemáticas;mundo;Infinity
+matemáticas;mundo;Average
+matemáticas;mundo;Normal distribution
+matemáticas;mundo;Law of large numbers
+matemáticas;mundo;Correlation
+matemáticas;mundo;Logarithm
+matemáticas;mundo;Binary number
+matemáticas;mundo;Positional notation
+matemáticas;mundo;Roman numerals
+matemáticas;mundo;Arabic numerals
+matemáticas;mundo;Pythagorean theorem
+matemáticas;mundo;Fermat's Last Theorem
+matemáticas;mundo;Gödel's incompleteness theorems
+matemáticas;mundo;Russell's paradox
+matemáticas;mundo;Non-Euclidean geometry
+matemáticas;mundo;Fractal
+matemáticas;mundo;Tessellation
+matemáticas;mundo;Symmetry
+matemáticas;mundo;Knot theory
+matemáticas;mundo;Graph theory
+matemáticas;mundo;P versus NP problem
+matemáticas;mundo;Algorithm
+matemáticas;mundo;Data compression
+matemáticas;mundo;Error detection and correction
+matemáticas;mundo;Fourier transform
+matemáticas;mundo;Imaginary number
+matemáticas;mundo;Mathematical proof
+matemáticas;mundo;Circle
+matemáticas;mundo;Abacus
+matemáticas;mundo;Birthday problem
+matemáticas;mundo;Monty Hall problem
+matemáticas;mundo;Benford's law
+matemáticas;mundo;Möbius strip
+técnica e inventos;mundo;Wheel
+técnica e inventos;mundo;Lock and key
+técnica e inventos;mundo;Zipper
+técnica e inventos;mundo;Clock
+técnica e inventos;mundo;Compass
+técnica e inventos;mundo;Printing press
+técnica e inventos;mundo;Steam engine
+técnica e inventos;mundo;Refrigerator
+técnica e inventos;mundo;Microwave oven
+técnica e inventos;mundo;Incandescent light bulb
+técnica e inventos;mundo;Light-emitting diode
+técnica e inventos;mundo;Transistor
+técnica e inventos;mundo;Electric battery
+técnica e inventos;mundo;Laser
+técnica e inventos;mundo;Optical fiber
+técnica e inventos;mundo;Telescope
+técnica e inventos;mundo;Microscope
+técnica e inventos;mundo;Camera
+técnica e inventos;mundo;Glasses
+técnica e inventos;mundo;Mirror
+técnica e inventos;mundo;Barcode
+técnica e inventos;mundo;Global Positioning System
+técnica e inventos;mundo;Radar
+técnica e inventos;mundo;Search engine
+técnica e inventos;mundo;Cryptography
+técnica e inventos;mundo;Large language model
+técnica e inventos;mundo;Computer keyboard
+técnica e inventos;mundo;Bicycle
+técnica e inventos;mundo;Submarine
+técnica e inventos;mundo;Parachute
+técnica e inventos;mundo;Sewing machine
+técnica e inventos;mundo;Loom
+técnica e inventos;mundo;Punched card
+técnica e inventos;mundo;Pencil
+técnica e inventos;mundo;Interchangeable parts
+técnica e inventos;mundo;Solar cell
+técnica e inventos;mundo;Archimedes' screw
+técnica e inventos;mundo;Hot air balloon
+técnica e inventos;mundo;Nuclear power
+materiales;mundo;Glass
+materiales;mundo;Paper
+materiales;mundo;Papyrus
+materiales;mundo;Porcelain
+materiales;mundo;Concrete
+materiales;mundo;Brick
+materiales;mundo;Steel
+materiales;mundo;Stainless steel
+materiales;mundo;Bronze
+materiales;mundo;Copper
+materiales;mundo;Aluminium
+materiales;mundo;Gold
+materiales;mundo;Lead
+materiales;mundo;Mercury (element)
+materiales;mundo;Lithium
+materiales;mundo;Silicon
+materiales;mundo;Helium
+materiales;mundo;Plastic
+materiales;mundo;Natural rubber
+materiales;mundo;Silk
+materiales;mundo;Wool
+materiales;mundo;Cotton
+materiales;mundo;Felt
+materiales;mundo;Wood
+materiales;mundo;Charcoal
+materiales;mundo;Amber
+materiales;mundo;Diamond
+materiales;mundo;Obsidian
+materiales;mundo;Soap
+materiales;mundo;Adhesive
+materiales;mundo;Ink
+materiales;mundo;Dye
+materiales;mundo;Pearl
+materiales;mundo;Jade
+materiales;mundo;Gunpowder
+materiales;mundo;Corrosion
+materiales;mundo;Crystal
+materiales;mundo;Quartz
+materiales;mundo;Superconductivity
+comida;mundo;Bread
+comida;mundo;Cheese
+comida;mundo;Butter
+comida;mundo;Honey
+comida;mundo;Salt
+comida;mundo;Sugar
+comida;mundo;Vinegar
+comida;mundo;Soy sauce
+comida;mundo;Chocolate
+comida;mundo;Coffee
+comida;mundo;Tea
+comida;mundo;Beer
+comida;mundo;Wine
+comida;mundo;Black pepper
+comida;mundo;Cinnamon
+comida;mundo;Nutmeg
+comida;mundo;Vanilla
+comida;mundo;Saffron
+comida;mundo;Chili pepper
+comida;mundo;Potato
+comida;mundo;Tomato
+comida;mundo;Maize
+comida;mundo;Rice
+comida;mundo;Cassava
+comida;mundo;Banana
+comida;mundo;Orange (fruit)
+comida;mundo;Tofu
+comida;mundo;Pizza
+comida;mundo;Sushi
+comida;mundo;Ice cream
+comida;mundo;Popcorn
+comida;mundo;Ketchup
+comida;mundo;Fermentation
+comida;mundo;Cooking
+comida;mundo;Chopsticks
+comida;mundo;Fork
+comida;mundo;Restaurant
+comida;mundo;Maillard reaction
+comida;mundo;Umami
+historia;mundo;Silk Road
+historia;mundo;Black Death
+historia;mundo;Columbian exchange
+historia;mundo;Little Ice Age
+historia;mundo;Göbekli Tepe
+historia;mundo;Control of fire by early humans
+historia;mundo;Neolithic Revolution
+historia;mundo;Late Bronze Age collapse
+historia;mundo;Indus Valley Civilisation
+historia;mundo;Pompeii
+historia;mundo;Library of Alexandria
+historia;mundo;House of Wisdom
+historia;mundo;Mali Empire
+historia;mundo;Great Zimbabwe
+historia;mundo;Bantu expansion
+historia;mundo;Lapita culture
+historia;mundo;Moai
+historia;mundo;Stonehenge
+historia;mundo;Inca Empire
+historia;mundo;Tenochtitlan
+historia;mundo;Cahokia
+historia;mundo;Vikings
+historia;mundo;Samurai
+historia;mundo;Mongol Empire
+historia;mundo;Al-Andalus
+historia;mundo;Magellan expedition
+historia;mundo;Treaty of Tordesillas
+historia;mundo;1755 Lisbon earthquake
+historia;mundo;Haitian Revolution
+historia;mundo;Industrial Revolution
+historia;mundo;Meiji Restoration
+historia;mundo;First Opium War
+historia;mundo;Atlantic slave trade
+historia;mundo;Berlin Wall
+historia;mundo;Moon landing
+historia;mundo;Green Revolution
+historia;mundo;Apartheid
+historia;mundo;Radiocarbon dating
+historia;mundo;Peopling of the Americas
+dinero y trabajo;mundo;Money
+dinero y trabajo;mundo;Coin
+dinero y trabajo;mundo;Paper money
+dinero y trabajo;mundo;Inflation
+dinero y trabajo;mundo;Bank
+dinero y trabajo;mundo;Debt
+dinero y trabajo;mundo;Interest (economics)
+dinero y trabajo;mundo;Credit card
+dinero y trabajo;mundo;Insurance
+dinero y trabajo;mundo;Stock exchange
+dinero y trabajo;mundo;Tax
+dinero y trabajo;mundo;Value-added tax
+dinero y trabajo;mundo;Price
+dinero y trabajo;mundo;Supply and demand
+dinero y trabajo;mundo;Monopoly
+dinero y trabajo;mundo;Gross domestic product
+dinero y trabajo;mundo;Black market
+dinero y trabajo;mundo;Advertising
+dinero y trabajo;mundo;Brand
+dinero y trabajo;mundo;Marketplace
+dinero y trabajo;mundo;Shopping center
+dinero y trabajo;mundo;Wage
+dinero y trabajo;mundo;Pension
+dinero y trabajo;mundo;Trade union
+dinero y trabajo;mundo;Guild
+dinero y trabajo;mundo;Child labour
+dinero y trabajo;mundo;Lottery
+dinero y trabajo;mundo;Accounting
+dinero y trabajo;mundo;Dutch East India Company
+dinero y trabajo;mundo;Fur trade
+dinero y trabajo;mundo;Great Depression
+dinero y trabajo;mundo;1973 oil crisis
+dinero y trabajo;mundo;Assembly line
+dinero y trabajo;mundo;Tulip mania
+dinero y trabajo;mundo;Rai stones
+dinero y trabajo;mundo;Hyperinflation
+dinero y trabajo;mundo;Intermodal container
+dinero y trabajo;mundo;Gold standard
+dinero y trabajo;mundo;Workweek and weekend
+lenguaje;mundo;Alphabet
+lenguaje;mundo;Cuneiform
+lenguaje;mundo;Egyptian hieroglyphs
+lenguaje;mundo;Rosetta Stone
+lenguaje;mundo;Hangul
+lenguaje;mundo;Chinese characters
+lenguaje;mundo;Braille
+lenguaje;mundo;Morse code
+lenguaje;mundo;Runes
+lenguaje;mundo;Maya script
+lenguaje;mundo;Sign language
+lenguaje;mundo;Creole language
+lenguaje;mundo;Esperanto
+lenguaje;mundo;Language acquisition
+lenguaje;mundo;Origin of language
+lenguaje;mundo;Language death
+lenguaje;mundo;Indo-European languages
+lenguaje;mundo;Etymology
+lenguaje;mundo;Euphemism
+lenguaje;mundo;Profanity
+lenguaje;mundo;Accent (sociolinguistics)
+lenguaje;mundo;Diglossia
+lenguaje;mundo;Multilingualism
+lenguaje;mundo;Translation
+lenguaje;mundo;Proverb
+lenguaje;mundo;Surname
+lenguaje;mundo;Personal name
+lenguaje;mundo;Pronoun
+lenguaje;mundo;Interjection
+lenguaje;mundo;Body language
+lenguaje;mundo;Greeting
+lenguaje;mundo;Dictionary
+lenguaje;mundo;Oral tradition
+lenguaje;mundo;Whistled language
+lenguaje;mundo;Loanword
+lenguaje;mundo;Grammatical gender
+lenguaje;mundo;Tone (linguistics)
+lenguaje;mundo;Punctuation
+lenguaje;mundo;Basque language
+arte y música;mundo;Cave painting
+arte y música;mundo;Perspective (graphical)
+arte y música;mundo;Mosaic
+arte y música;mundo;Origami
+arte y música;mundo;Ukiyo-e
+arte y música;mundo;Mona Lisa
+arte y música;mundo;Las Meninas
+arte y música;mundo;Guernica (Picasso)
+arte y música;mundo;Arnolfini Portrait
+arte y música;mundo;Fountain (Duchamp)
+arte y música;mundo;Impressionism
+arte y música;mundo;Graffiti
+arte y música;mundo;Photography
+arte y música;mundo;Animation
+arte y música;mundo;Haiku
+arte y música;mundo;Fairy tale
+arte y música;mundo;One Thousand and One Nights
+arte y música;mundo;Epic of Gilgamesh
+arte y música;mundo;Don Quixote
+arte y música;mundo;Rhyme
+arte y música;mundo;Rhythm
+arte y música;mundo;Scale (music)
+arte y música;mundo;Musical notation
+arte y música;mundo;Lullaby
+arte y música;mundo;National anthem
+arte y música;mundo;Blues
+arte y música;mundo;Jazz
+arte y música;mundo;Hip-hop
+arte y música;mundo;Flamenco
+arte y música;mundo;Gamelan
+arte y música;mundo;Gregorian chant
+arte y música;mundo;Violin
+arte y música;mundo;Bell
+arte y música;mundo;Bagpipes
+arte y música;mundo;Synthesizer
+arte y música;mundo;Kabuki
+arte y música;mundo;Puppetry
+arte y música;mundo;Magic (illusion)
+arte y música;mundo;Alhambra
+ciudades y vida diaria;mundo;Toilet
+ciudades y vida diaria;mundo;Sanitary sewer
+ciudades y vida diaria;mundo;Aqueduct (water supply)
+ciudades y vida diaria;mundo;Skyscraper
+ciudades y vida diaria;mundo;Elevator
+ciudades y vida diaria;mundo;Bridge
+ciudades y vida diaria;mundo;Traffic
+ciudades y vida diaria;mundo;Parking
+ciudades y vida diaria;mundo;Rapid transit
+ciudades y vida diaria;mundo;Time zone
+ciudades y vida diaria;mundo;Daylight saving time
+ciudades y vida diaria;mundo;Week
+ciudades y vida diaria;mundo;Gregorian calendar
+ciudades y vida diaria;mundo;Leap year
+ciudades y vida diaria;mundo;Button
+ciudades y vida diaria;mundo;Shoe
+ciudades y vida diaria;mundo;Wig
+ciudades y vida diaria;mundo;Umbrella
+ciudades y vida diaria;mundo;Perfume
+ciudades y vida diaria;mundo;Tattoo
+ciudades y vida diaria;mundo;Bed
+ciudades y vida diaria;mundo;Chair
+ciudades y vida diaria;mundo;Window
+ciudades y vida diaria;mundo;Lighthouse
+ciudades y vida diaria;mundo;Museum
+ciudades y vida diaria;mundo;Library
+ciudades y vida diaria;mundo;Hide-and-seek
+ciudades y vida diaria;mundo;Dice
+ciudades y vida diaria;mundo;Chess
+ciudades y vida diaria;mundo;Go (game)
+ciudades y vida diaria;mundo;Lego
+ciudades y vida diaria;mundo;Birthday
+ciudades y vida diaria;mundo;Carnival
+ciudades y vida diaria;mundo;Recycling
+ciudades y vida diaria;mundo;Laundry
+ciudades y vida diaria;mundo;Postage stamp
+ciudades y vida diaria;mundo;Traffic light
+ciudades y vida diaria;mundo;Street light
+ciudades y vida diaria;mundo;Playing card
+sociedad y leyes;mundo;Jury
+sociedad y leyes;mundo;Presumption of innocence
+sociedad y leyes;mundo;Code of Hammurabi
+sociedad y leyes;mundo;Magna Carta
+sociedad y leyes;mundo;Universal Declaration of Human Rights
+sociedad y leyes;mundo;Copyright
+sociedad y leyes;mundo;Patent
+sociedad y leyes;mundo;Precedent
+sociedad y leyes;mundo;Customary law
+sociedad y leyes;mundo;Inheritance
+sociedad y leyes;mundo;Passport
+sociedad y leyes;mundo;Census
+sociedad y leyes;mundo;Voting
+sociedad y leyes;mundo;Women's suffrage
+sociedad y leyes;mundo;Opinion poll
+sociedad y leyes;mundo;Referendum
+sociedad y leyes;mundo;Diplomacy
+sociedad y leyes;mundo;National flag
+sociedad y leyes;mundo;Heraldry
+sociedad y leyes;mundo;Prison
+sociedad y leyes;mundo;Forensic science
+sociedad y leyes;mundo;Piracy
+sociedad y leyes;mundo;Duel
+sociedad y leyes;mundo;Espionage
+sociedad y leyes;mundo;Censorship
+sociedad y leyes;mundo;Propaganda
+sociedad y leyes;mundo;Internet meme
+sociedad y leyes;mundo;Marriage
+sociedad y leyes;mundo;Adoption
+sociedad y leyes;mundo;Kinship
+sociedad y leyes;mundo;Caste
+sociedad y leyes;mundo;Etiquette
+sociedad y leyes;mundo;Adolescence
+sociedad y leyes;mundo;Nobel Prize
+sociedad y leyes;mundo;Nomad
+sociedad y leyes;mundo;Freedom to roam
+sociedad y leyes;mundo;Statelessness
+sociedad y leyes;mundo;Antarctic Treaty System
+sociedad y leyes;mundo;Border
+creencias;mundo;Creation myth
+creencias;mundo;Dragon
+creencias;mundo;Unicorn
+creencias;mundo;Mermaid
+creencias;mundo;Ghost
+creencias;mundo;Vampire
+creencias;mundo;Zombie
+creencias;mundo;Jinn
+creencias;mundo;Yōkai
+creencias;mundo;Sphinx
+creencias;mundo;Anansi
+creencias;mundo;Quetzalcōātl
+creencias;mundo;Atlantis
+creencias;mundo;Santa Claus
+creencias;mundo;Sun Wukong
+creencias;mundo;Superstition
+creencias;mundo;Astrology
+creencias;mundo;Divination
+creencias;mundo;I Ching
+creencias;mundo;Witchcraft
+creencias;mundo;Pilgrimage
+creencias;mundo;Hajj
+creencias;mundo;Kumbh Mela
+creencias;mundo;Ramadan
+creencias;mundo;Sabbath
+creencias;mundo;Diwali
+creencias;mundo;Nowruz
+creencias;mundo;Kashrut
+creencias;mundo;Mummy
+creencias;mundo;Reincarnation
+creencias;mundo;Zen
+creencias;mundo;Monastery
+creencias;mundo;Iconoclasm
+creencias;mundo;Haitian Vodou
+creencias;mundo;Zoroastrianism
+creencias;mundo;Alchemy
+creencias;mundo;Flood myth
+creencias;mundo;Evil eye
+creencias;mundo;Day of the Dead
+mente;mundo;Memory
+mente;mundo;Dream
+mente;mundo;Sleep
+mente;mundo;Attention
+mente;mundo;Boredom
+mente;mundo;Curiosity
+mente;mundo;Disgust
+mente;mundo;Humour
+mente;mundo;Embarrassment
+mente;mundo;Loneliness
+mente;mundo;Empathy
+mente;mundo;Surprise
+mente;mundo;Creativity
+mente;mundo;Consciousness
+mente;mundo;Optical illusion
+mente;mundo;Placebo
+mente;mundo;Hypnosis
+mente;mundo;Extraversion and introversion
+mente;mundo;Human intelligence
+mente;mundo;Play (activity)
+mente;mundo;Stereotype
+mente;mundo;Conformity
+mente;mundo;Charisma
+mente;mundo;Trust (sentiment)
+mente;mundo;Lie
+mente;mundo;Peer pressure
+mente;mundo;Kiss
+mente;mundo;Laughter
+mente;mundo;Nostalgia
+mente;mundo;Déjà vu
+mente;mundo;Synesthesia
+mente;mundo;Pareidolia
+mente;mundo;Phantom limb
+mente;mundo;Habit
+mente;mundo;Forgetting
+mente;mundo;Tip of the tongue
+mente;mundo;Time perception
+mente;mundo;Prosopagnosia
+mente;mundo;Aphantasia
+cuerpo humano;pensar;Homeostasis
+cuerpo humano;pensar;Proprioception
+cuerpo humano;pensar;Holobiont
+cuerpo humano;pensar;Neurodiversity
+cuerpo humano;pensar;Social model of disability
+cuerpo humano;pensar;Nature versus nurture
+cuerpo humano;pensar;Humorism
+cuerpo humano;pensar;Qi
+cuerpo humano;pensar;Mind–body dualism
+cuerpo humano;pensar;Evolutionary mismatch
+animales;pensar;Umwelt
+animales;pensar;Animal culture
+animales;pensar;Convergent evolution
+animales;pensar;Kin selection
+animales;pensar;Red Queen hypothesis
+animales;pensar;Speciesism
+animales;pensar;Anthropomorphism
+animales;pensar;Coevolution
+animales;pensar;Keystone species
+animales;pensar;Handicap principle
+animales;pensar;The Extended Phenotype
+plantas y hongos;pensar;Symbiosis
+plantas y hongos;pensar;Symbiogenesis
+plantas y hongos;pensar;Ecological succession
+plantas y hongos;pensar;Rewilding
+plantas y hongos;pensar;Three Sisters (agriculture)
+plantas y hongos;pensar;Permaculture
+plantas y hongos;pensar;Satoyama
+plantas y hongos;pensar;Ecological niche
+plantas y hongos;pensar;Plant perception (physiology)
+plantas y hongos;pensar;Biophilia hypothesis
+Tierra y clima;pensar;Gaia hypothesis
+Tierra y clima;pensar;Deep time
+Tierra y clima;pensar;Anthropocene
+Tierra y clima;pensar;Overview effect
+Tierra y clima;pensar;Planetary boundaries
+Tierra y clima;pensar;Environmental personhood
+Tierra y clima;pensar;Seven generation sustainability
+Tierra y clima;pensar;Traditional ecological knowledge
+Tierra y clima;pensar;Tipping points in the climate system
+Tierra y clima;pensar;Songline
+Tierra y clima;pensar;Pachamama
+universo;pensar;Copernican principle
+universo;pensar;Anthropic principle
+universo;pensar;Fermi paradox
+universo;pensar;Arrow of time
+universo;pensar;Many-worlds interpretation
+universo;pensar;Heat death of the universe
+universo;pensar;Olbers' paradox
+universo;pensar;Eternalism (philosophy of time)
+universo;pensar;Cosmic Calendar
+universo;pensar;Pale Blue Dot
+física cotidiana;pensar;Emergence
+física cotidiana;pensar;Reductionism
+física cotidiana;pensar;Fermi problem
+física cotidiana;pensar;Maxwell's demon
+física cotidiana;pensar;Uncertainty principle
+física cotidiana;pensar;Self-organization
+física cotidiana;pensar;Relativity of simultaneity
+física cotidiana;pensar;Observer effect (physics)
+física cotidiana;pensar;Butterfly effect
+física cotidiana;pensar;Entropy
+matemáticas;pensar;Prisoner's dilemma
+matemáticas;pensar;Simpson's paradox
+matemáticas;pensar;Regression toward the mean
+matemáticas;pensar;Power law
+matemáticas;pensar;Survivorship bias
+matemáticas;pensar;Bayesian inference
+matemáticas;pensar;Six degrees of separation
+matemáticas;pensar;Zeno's paradoxes
+matemáticas;pensar;Black swan theory
+matemáticas;pensar;Braess's paradox
+matemáticas;pensar;Ethnomathematics
+matemáticas;pensar;Hilbert's paradox of the Grand Hotel
+técnica e inventos;pensar;Jevons paradox
+técnica e inventos;pensar;Lindy effect
+técnica e inventos;pensar;Path dependence
+técnica e inventos;pensar;Luddites
+técnica e inventos;pensar;The medium is the message
+técnica e inventos;pensar;Affordance
+técnica e inventos;pensar;Chinese room
+técnica e inventos;pensar;Turing test
+técnica e inventos;pensar;Jugaad
+técnica e inventos;pensar;Biomimetics
+técnica e inventos;pensar;Swiss cheese model
+materiales;pensar;Kintsugi
+materiales;pensar;Circular economy
+materiales;pensar;Mottainai
+materiales;pensar;Ship of Theseus
+materiales;pensar;Bricolage
+materiales;pensar;Patina
+materiales;pensar;Mingei
+materiales;pensar;Material culture
+materiales;pensar;Embodied energy
+materiales;pensar;Planned obsolescence
+comida;pensar;Terroir
+comida;pensar;Food and drink prohibitions
+comida;pensar;Slow Food
+comida;pensar;Acquired taste
+comida;pensar;Food sovereignty
+comida;pensar;Hunter-gatherer
+comida;pensar;Original affluent society
+comida;pensar;Langar (Sikhism)
+comida;pensar;Food miles
+comida;pensar;Kaiseki
+comida;pensar;Ital
+comida;pensar;The Omnivore's Dilemma
+historia;pensar;Longue durée
+historia;pensar;Great man theory
+historia;pensar;Invented tradition
+historia;pensar;Asabiyyah
+historia;pensar;Axial Age
+historia;pensar;Orientalism (book)
+historia;pensar;Eurocentrism
+historia;pensar;Presentism (historical analysis)
+historia;pensar;Mandate of Heaven
+historia;pensar;Paradigm shift
+historia;pensar;Collective memory
+historia;pensar;Social cycle theory
+dinero y trabajo;pensar;Gift economy
+dinero y trabajo;pensar;Potlatch
+dinero y trabajo;pensar;Tragedy of the commons
+dinero y trabajo;pensar;Common-pool resource
+dinero y trabajo;pensar;Opportunity cost
+dinero y trabajo;pensar;Goodhart's law
+dinero y trabajo;pensar;Parkinson's Law
+dinero y trabajo;pensar;Sumak kawsay
+dinero y trabajo;pensar;Degrowth
+dinero y trabajo;pensar;Easterlin paradox
+dinero y trabajo;pensar;Tang ping
+dinero y trabajo;pensar;Creative destruction
+dinero y trabajo;pensar;Rotating savings and credit association
+lenguaje;pensar;Linguistic relativity
+lenguaje;pensar;Map–territory relation
+lenguaje;pensar;Untranslatability
+lenguaje;pensar;Conceptual metaphor
+lenguaje;pensar;Framing (social sciences)
+lenguaje;pensar;Speech act
+lenguaje;pensar;Universal grammar
+lenguaje;pensar;High-context and low-context cultures
+lenguaje;pensar;Evidentiality
+lenguaje;pensar;Rectification of names
+lenguaje;pensar;Bouba–kiki effect
+lenguaje;pensar;Linguistic prescription
+arte y música;pensar;Wabi-sabi
+arte y música;pensar;Mono no aware
+arte y música;pensar;Ma (negative space)
+arte y música;pensar;Duende (art)
+arte y música;pensar;Rasa (aesthetics)
+arte y música;pensar;Defamiliarization
+arte y música;pensar;The Death of the Author
+arte y música;pensar;Catharsis
+arte y música;pensar;Kishōtenketsu
+arte y música;pensar;Uncanny valley
+arte y música;pensar;Suspension of disbelief
+arte y música;pensar;Form follows function
+ciudades y vida diaria;pensar;Desire path
+ciudades y vida diaria;pensar;Third place
+ciudades y vida diaria;pensar;Flâneur
+ciudades y vida diaria;pensar;Hygge
+ciudades y vida diaria;pensar;Induced demand
+ciudades y vida diaria;pensar;Proxemics
+ciudades y vida diaria;pensar;Liminality
+ciudades y vida diaria;pensar;Chronemics
+ciudades y vida diaria;pensar;Dunbar's number
+ciudades y vida diaria;pensar;Hostile architecture
+ciudades y vida diaria;pensar;The Death and Life of Great American Cities
+sociedad y leyes;pensar;Ubuntu philosophy
+sociedad y leyes;pensar;Unintended consequences
+sociedad y leyes;pensar;Honour
+sociedad y leyes;pensar;Guilt–shame–fear spectrum of cultures
+sociedad y leyes;pensar;Face (sociological concept)
+sociedad y leyes;pensar;Filial piety
+sociedad y leyes;pensar;Overton window
+sociedad y leyes;pensar;Paradox of tolerance
+sociedad y leyes;pensar;Panopticon
+sociedad y leyes;pensar;Restorative justice
+sociedad y leyes;pensar;Sortition
+sociedad y leyes;pensar;Satyagraha
+sociedad y leyes;pensar;Imagined community
+sociedad y leyes;pensar;Cultural relativism
+sociedad y leyes;pensar;Guanxi
+sociedad y leyes;pensar;Double consciousness
+sociedad y leyes;pensar;Taarof
+creencias;pensar;Animism
+creencias;pensar;The Dreaming
+creencias;pensar;Karma
+creencias;pensar;Wu wei
+creencias;pensar;Yin and yang
+creencias;pensar;Impermanence
+creencias;pensar;Śūnyatā
+creencias;pensar;Ahimsa
+creencias;pensar;Anekantavada
+creencias;pensar;Disenchantment
+creencias;pensar;Cargo cult
+creencias;pensar;Mana (Oceanic cultures)
+creencias;pensar;Eternal return (Eliade)
+creencias;pensar;Wheel of time
+creencias;pensar;Tikkun olam
+mente;pensar;Falsifiability
+mente;pensar;Sunk cost
+mente;pensar;Confirmation bias
+mente;pensar;Cognitive dissonance
+mente;pensar;Hedonic treadmill
+mente;pensar;Extended mind thesis
+mente;pensar;What Is It Like to Be a Bat?
+mente;pensar;Allegory of the cave
+mente;pensar;Ikigai
+mente;pensar;Theory of mind
+mente;pensar;Stoicism
+mente;pensar;Shoshin
+mente;pensar;Occam's razor
+mente;pensar;Free will
+mente;pensar;Catuṣkoṭi
+mente;pensar;Illusion of explanatory depth

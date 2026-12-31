@@ -107,6 +107,13 @@ func webErr(err error) error {
 	return errors.New("la página no responde")
 }
 
+// estadoWeb es una respuesta que no es un 200.
+type estadoWeb int
+
+func (e estadoWeb) Error() string {
+	return fmt.Sprintf("la página respondió con el código %d", int(e))
+}
+
 func (w *webClient) get(ctx context.Context, rawURL string, header map[string]string) ([]byte, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || !w.okScheme(u) || u.Host == "" || u.User != nil {
@@ -124,7 +131,7 @@ func (w *webClient) get(ctx context.Context, rawURL string, header map[string]st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("la página respondió con el código %d", resp.StatusCode)
+		return nil, "", estadoWeb(resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 3<<20))
 	if err != nil {
@@ -137,7 +144,7 @@ func (w *webClient) search(ctx context.Context, q, braveKey string) ([]searchRes
 	if braveKey == "" {
 		return nil, errors.New("no hay clave de búsqueda web configurada")
 	}
-	res, err := w.brave(ctx, q, braveKey)
+	res, err := w.brave(ctx, q, "es", braveKey)
 	if err != nil {
 		return nil, fmt.Errorf("el buscador no responde: %w", err)
 	}
@@ -147,8 +154,9 @@ func (w *webClient) search(ctx context.Context, q, braveKey string) ([]searchRes
 	return res, nil
 }
 
-func (w *webClient) brave(ctx context.Context, q, key string) ([]searchResult, error) {
-	v := url.Values{"q": {q}, "count": {"6"}, "search_lang": {"es"}, "safesearch": {"moderate"}}
+// brave busca en un idioma: es o en.
+func (w *webClient) brave(ctx context.Context, q, lang, key string) ([]searchResult, error) {
+	v := url.Values{"q": {q}, "count": {"6"}, "search_lang": {lang}, "safesearch": {"moderate"}}
 	b, _, err := w.get(ctx, w.braveURL+"/res/v1/web/search?"+v.Encode(), map[string]string{"X-Subscription-Token": key, "Accept": "application/json"})
 	if err != nil {
 		return nil, err
@@ -197,12 +205,18 @@ func stripTags(s string) string {
 
 // read descarga una página y devuelve su título y su texto (recortado).
 func (w *webClient) read(ctx context.Context, rawURL string) (string, string, error) {
+	title, text, err := w.texto(ctx, rawURL)
+	return title, cutMarked(text, 15000), err
+}
+
+// texto es read sin recortar.
+func (w *webClient) texto(ctx context.Context, rawURL string) (string, string, error) {
 	b, ct, err := w.get(ctx, rawURL, nil)
 	if err != nil {
 		return "", "", err
 	}
 	if strings.HasPrefix(ct, "text/plain") || strings.Contains(ct, "json") {
-		return "", cutMarked(string(b), 15000), nil
+		return "", string(b), nil
 	}
 	if !strings.Contains(ct, "html") && ct != "" {
 		return "", "", fmt.Errorf("no es una página de texto (%s)", ct)
@@ -219,5 +233,5 @@ func (w *webClient) read(ctx context.Context, rawURL string) (string, string, er
 	page = html.UnescapeString(reTag().ReplaceAllString(page, " "))
 	page = reSpace().ReplaceAllString(page, " ")
 	page = reLines().ReplaceAllString(page, "\n\n")
-	return title, cutMarked(strings.TrimSpace(page), 15000), nil
+	return title, strings.TrimSpace(page), nil
 }

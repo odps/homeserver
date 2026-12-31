@@ -1,0 +1,102 @@
+{{define "lectura.html"}}{{template "head" .}}
+{{$s := .Step}}{{with .Reading}}
+<article class="lectura">
+  <div class="cuerpo">{{/* hasta aquí mide la línea de la barra */}}
+  <header>
+    <p class="eyebrow"><a href="{{$.Base}}/madriguera/{{$.Burrow.Row}}">{{junto $.Burrow.Big}}</a> <span class="dato">{{.Minutes}} min</span></p>
+    <h1>{{.Title}}</h1>
+    <p class="entradilla">{{.Lead}}</p>
+    {{with .Before}}<p class="antes">{{.}}</p>{{end}}
+  </header>
+
+  {{if .Options}}<section class="previa" aria-labelledby="h-previa">
+    <h2 class="que" id="h-previa">{{.Guess.Question}}</h2>
+    {{range .Options}}<details name="previa"{{if .Right}} class="buena"{{end}}>
+      <summary>{{.Text}}</summary>
+      <p>{{if .Right}}Eso es.{{else}}No: «{{$.Reading.Answer}}».{{end}} {{$.Reading.Guess.Why}}</p>
+    </details>
+    {{end}}
+  </section>{{end}}
+
+  <div class="texto">
+    {{range .Text}}<h2>{{.Title}}</h2>
+    {{range .Paragraphs}}{{template "parrafo" .}}
+    {{end}}{{end}}
+  </div>
+
+  {{with .Reply}}{{if .Paragraphs}}<section class="texto objecion">
+    <p class="rotulo">La mejor objeción</p>
+    <h2>{{.Title}}</h2>
+    {{range .Paragraphs}}{{template "parrafo" .}}
+    {{end}}
+  </section>{{end}}{{end}}
+
+  {{with .TryIt}}<section class="texto prueba"><h2 class="rotulo">Pruébalo hoy</h2><p>{{.}}</p></section>{{end}}
+  </div>
+
+  {{with .Glossary}}<details class="fold">
+    <summary>Palabras nuevas</summary>
+    <dl>{{range .}}<dt>{{.Word}}</dt><dd>{{.Meaning}}</dd>{{end}}</dl>
+  </details>
+  {{range .}}{{if .InText}}<p class="significa" id="p{{.N}}" popover><strong>{{.Word}}</strong> {{.Meaning}}</p>{{end}}{{end}}{{end}}
+
+  <section class="fin" id="fin">
+    <h2 class="rotulo">¿Qué tal?</h2>
+    <form class="opinion" method="post" action="{{$.Base}}/paso/{{$s.Row}}/acabar">
+      <button class="chip" name="opinion" value="liked" aria-pressed="{{eq $s.Opinion "liked"}}">Me ha gustado</button>
+      <button class="chip" name="opinion" value="lost" aria-pressed="{{eq $s.Opinion "lost"}}">Me he perdido</button>
+      <button class="chip" name="opinion" value="known" aria-pressed="{{eq $s.Opinion "known"}}">Ya lo sabía</button>
+    </form>
+    {{with $.Said}}<p class="dicho" role="status">{{.}}</p>{{else}}<p class="help">{{if ne $s.State "read"}}Con esto queda leída. {{end}}Sirve para ajustar las siguientes.</p>{{end}}
+
+    {{with $.Thread}}{{template "tumbado" .}}{{end}}
+    <h2>{{if $.Next}}¿Por dónde sigues?{{else}}Aquí acaba este hilo{{end}}</h2>
+    {{if $.Stop}}{{template "basta" $}}{{end}}
+    <ul class="salidas">
+      <li>
+        {{with $.Next}}<p class="rotulo">{{if .Skips}}Sigues en el paso {{.N}}{{else}}Más adentro{{end}}</p>
+        <h3 class="que">{{junto .Question}}</h3><p>{{junto .Why}}</p>
+        {{if eq .Work "ready"}}<form method="post" action="{{$.Base}}/paso/{{$s.Row}}/seguir"><button class="btn acento">Seguir</button><span class="dato">Ya está escrita{{with .Minutes}}: {{.}} minutos{{end}}</span></form>
+        {{else if .Paused}}<form method="post" action="{{$.Base}}/madriguera/{{$.Burrow.Row}}/volver"><button class="btn linea">Volver a ella</button><span class="dato">Dejaste aquí esta madriguera: para que se escriba, vuelve a ella</span></form>
+        {{else}}<form method="post" action="{{$.Base}}/paso/{{$s.Row}}/seguir"><button class="btn linea">{{if eq .Work "writing"}}Ver cómo va{{else if .Capped}}Ver el paso {{.N}}{{else if eq .Work "queued"}}Ver cómo va{{else if eq .Work "failed"}}Probar otra vez{{else}}Escribirla ahora{{end}}</button>
+          <span class="dato">{{if .Capped}}{{if eq .Work "failed"}}No ha salido. {{end}}{{$.Money.Why}}{{else if .Wait}}{{template "va" .Wait}}{{else if eq .Work "failed"}}No ha salido{{else}}Suele tardar {{tarda "write"}}{{end}}</span></form>{{end}}
+        {{else}}<p class="rotulo">La pregunta grande</p>
+        <h3 class="que">{{junto $.Burrow.Big}}</h3><p>Ya tienes con qué contestarla. Lo leído se queda en el mapa.</p>
+        <form method="post" action="{{$.Base}}/paso/{{$s.Row}}/seguir"><button class="btn acento">Ver otras puertas</button></form>{{end}}
+      </li>
+      {{with .Against}}{{if .Question}}<li>
+        <p class="rotulo">La contraria</p>
+        <p class="otra">{{junto .Question}}</p>
+        <a class="link" href="/asistente/">Abre Talia y pregúntaselo</a>
+      </li>{{end}}{{end}}
+      {{with .Bridge}}{{if .Question}}<li>
+        <p class="rotulo">Un puente</p>
+        <p class="otra">{{junto .Question}}</p>
+        {{if .DoorID}}<form method="post" action="{{$.Base}}/puerta/{{.Row}}"><button class="btn linea">Abrir esa puerta</button></form>
+        {{else if .BurrowID}}<a class="link" href="{{$.Base}}/madriguera/{{.Row}}">Ir a su madriguera</a>{{end}}
+      </li>{{end}}{{end}}
+    </ul>
+    {{if not $.Stop}}{{template "basta" $}}{{end}}
+  </section>
+
+  {{with .From}}<footer class="fuentes">
+    <details class="fold">
+      <summary>De dónde sale</summary>
+      {{with .Wiki}}<p>De estos artículos de Wikipedia, traducidos y adaptados (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" rel="noopener noreferrer">CC BY-SA 4.0</a>, igual que este texto):</p>
+      <ul>{{range .}}{{template "fuente" .}}{{end}}</ul>{{end}}
+      {{with .Others}}<p>Contrastado con:</p>
+      <ul>{{range .}}{{template "fuente" .}}{{end}}</ul>{{end}}
+    </details>
+    <p>Lo ha escrito una IA a partir de esas fuentes. {{if .Checked}}Los datos se han contrastado fuera de Wikipedia.{{else}}No se ha contrastado fuera de Wikipedia: tómalo con esa reserva.{{end}}</p>
+  </footer>{{end}}
+</article>
+{{end}}
+{{template "foot" .}}{{end}}
+
+{{- /* Dejarlo por hoy. Es lo que manda si la siguiente aún no se puede leer. */ -}}
+{{define "basta"}}<div class="actions">{{if eq .Step.State "read"}}<a class="btn{{if .Stop}} acento{{end}}" href="{{.Base}}/">Volver a hoy</a>{{else}}<form method="post" action="{{.Base}}/paso/{{.Step.Row}}/acabar"><button class="btn{{if .Stop}} acento{{end}}">Por hoy, ya está</button></form>{{end}}</div>{{end}}
+
+{{define "parrafo"}}<p>{{range .}}{{if .Word}}<button type="button" class="palabra" popovertarget="p{{.Word}}">{{.Text}}</button>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
+
+{{define "fuente"}}<li>{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{with .Note}} <span class="muted">{{.}}</span>{{end}}</li>
+{{end}}

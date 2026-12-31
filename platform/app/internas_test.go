@@ -62,6 +62,26 @@ func TestInternalCalls(t *testing.T) {
 	}
 }
 
+// El modelo y el buscador los paga Hilo de su tope: las demás apps no los pueden pedir, ni él lo
+// de otras.
+func TestMotorCalls(t *testing.T) {
+	now := time.Now()
+	for _, path := range []string{"/interno/ia", "/interno/buscar", "/interno/pagina", "/interno/resumir"} {
+		for _, from := range []string{"hilo", "agenda", "noticias", "gastos"} {
+			d := testDoor(proxyRequired, testKey, closedURL())
+			d.app = "asistente"
+			h := headers(identidad.HeaderInterna, identidad.FirmaInterna(testKey, from, "asistente", path, now), proxykey.Header, testKey)
+			want := from == "hilo"
+			if path == "/interno/resumir" {
+				want = from == "agenda" || from == "noticias"
+			}
+			if s := d.see(path, h); s.internal != want {
+				t.Errorf("%s pide %s: %v", from, path, s.internal)
+			}
+		}
+	}
+}
+
 // Lo que firma SignTo lo acepta la app a la que llama, y ninguna otra.
 func TestSignTo(t *testing.T) {
 	signed := func(key, app, url string) http.Header {

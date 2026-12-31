@@ -273,7 +273,7 @@ var progresoApp = sync.OnceValue(func() map[string]string {
 		"rutinas": "Mirando las rutinas…", "mapa": "Buscando cómo llegar…", "libros": "Mirando los libros…", "comics": "Mirando los cómics…", "noticias": "Leyendo las noticias…",
 		"entreno": "Mirando el entreno…", "papeles": "Mirando los papeles…", "compra": "Mirando la lista de la compra…", "cartera": "Mirando la cartera…",
 		"gastos": "Mirando los gastos…", "casa": "Mirando la casa…", "coche": "Mirando el coche…", "habitos": "Mirando los hábitos…", "diario": "Mirando el diario…",
-		"leer": "Mirando lo guardado para leer…", "series": "Mirando las series…", "pelis": "Mirando las pelis…", "juegos": "Mirando los juegos…",
+		"leer": "Mirando lo guardado para leer…", "series": "Mirando las series…", "pelis": "Mirando las pelis…", "hilo": "Mirando Hilo…", "juegos": "Mirando los juegos…",
 		"notas": "Mirando las notas…", "memoria": "Haciendo memoria…", "web": "Buscando en internet…", "dossier": "Mirando Dossier…",
 		"bus": "Mirando el autobús…", "metro": "Mirando el metro…", "paradas": "Buscando paradas…",
 	}
