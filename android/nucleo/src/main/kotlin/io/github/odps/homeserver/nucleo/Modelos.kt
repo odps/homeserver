@@ -40,10 +40,19 @@ data class Inicio(
     val web: Boolean = false,
     /** El chat con Talia es de esta cuenta: vale [Homeserver.chat]. */
     val chat: Boolean = false,
-)
+) {
+    /** La app en la que se ve [app], que entonces no lleva icono. null: va suelta, también con un servidor anterior o si esta versión no sabe meterla en esa. */
+    fun dentroDe(app: String): String? = apps.find { it.id == app }?.dentro?.takeIf { en -> JUNTAS[app] == en && apps.any { it.id == en } }
+}
+
+/** Las que tienen su sitio en la pantalla de otra. Cuándo va así lo dice el servidor: [AppInicio.dentro]. */
+private val JUNTAS = mapOf("habitos" to "agenda", "leer" to "noticias")
 
 @Serializable
-data class AppInicio(val id: String, @SerialName("title") val titulo: String, @SerialName("note") val nota: String? = null)
+data class AppInicio(
+    val id: String, @SerialName("title") val titulo: String, @SerialName("note") val nota: String? = null,
+    @SerialName("inside") val dentro: String? = null,
+)
 
 @Serializable
 data class Avisos(

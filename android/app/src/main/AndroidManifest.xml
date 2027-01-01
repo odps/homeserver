@@ -86,7 +86,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:icon="@drawable/acceso_leer"
-            android:label="@string/leer_despues"
+            android:label="@string/guardados"
             android:launchMode="singleTop"
             android:noHistory="true"
             android:taskAffinity=""

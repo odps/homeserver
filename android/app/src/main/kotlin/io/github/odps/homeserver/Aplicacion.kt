@@ -56,6 +56,9 @@ class Aplicacion : Application() {
     /** La app que hay que abrir: se ha tocado su widget, un acceso del icono o lo que se ha compartido con ella. */
     val appTocada = MutableStateFlow<String?>(null)
 
+    /** La que se acaba de abrir, si va dentro de otra o lleva a otra: qué sección enseñar. Lo quita la pantalla que las lleva. */
+    val seccionTocada = MutableStateFlow<String?>(null)
+
     /** Y, dentro de ella, qué: la app y el id de un libro, de un artículo o el enlace de una noticia. Lo quita quien lo abre. */
     val cosaTocada = MutableStateFlow<Pair<String, String>?>(null)
 
@@ -85,6 +88,7 @@ class Aplicacion : Application() {
                     chatTocado.value = false
                     compraTocada.value = null
                     appTocada.value = null
+                    seccionTocada.value = null
                     anadirEn.value = null
                     cosaTocada.value = null
                     seguirLeyendo.value = false

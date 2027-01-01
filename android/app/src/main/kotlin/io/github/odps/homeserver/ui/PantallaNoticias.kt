@@ -1,8 +1,12 @@
 package io.github.odps.homeserver.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,22 +78,51 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 
+private enum class SeccionNoticias(val nombre: String) { HOY("Hoy"), GUARDADOS("Guardados"), ARCHIVO("Archivo") }
+
 @Composable
 fun PantallaNoticias(nucleo: Homeserver, alDia: (String) -> Unit) {
-    var archivo by rememberSaveable { mutableStateOf(false) }
+    val inicio by nucleo.inicio.estado.collectAsStateWithLifecycle()
+    val conGuardados = inicio.valor?.dentroDe("leer") == "noticias"
+    val app = LocalContext.current.aplicacion
+    val tocada by app.seccionTocada.collectAsStateWithLifecycle()
+    var elegida by rememberSaveable { mutableStateOf(if (tocada == "leer") SeccionNoticias.GUARDADOS else SeccionNoticias.HOY) }
+    val esta = if (elegida == SeccionNoticias.GUARDADOS && !conGuardados) SeccionNoticias.HOY else elegida
+    var articulo by rememberSaveable { mutableStateOf<String?>(null) }
+    // A la lista, y no al que se dejó abierto. Se mira aquí, antes de que Guardados abra el que se haya tocado en un widget.
+    val aLaLista = remember { tocada == "leer" && app.cosaTocada.value == null }
+    LaunchedEffect(Unit) { if (aLaLista) articulo = null }
+    LaunchedEffect(tocada) {
+        elegida = when (tocada) {
+            "leer" -> SeccionNoticias.GUARDADOS
+            "noticias" -> SeccionNoticias.HOY.also { articulo = null }
+            else -> return@LaunchedEffect
+        }
+        app.seccionTocada.value = null
+    }
+    BackHandler(esta != SeccionNoticias.HOY) { elegida = SeccionNoticias.HOY }
     val web = web(nucleo)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = Medida.s3, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).selectableGroup(), Arrangement.spacedBy(22.dp)) {
-                Solapa("Hoy", !archivo) { archivo = false }
-                Solapa("Archivo", archivo) { archivo = true }
+        // Un artículo se lee sin nada encima.
+        AnimatedVisibility(esta != SeccionNoticias.GUARDADOS || articulo == null, enter = expandVertically(corto()), exit = shrinkVertically(corto())) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(start = Medida.s3, end = 4.dp)) {
+                    FlowRow(Modifier.weight(1f).selectableGroup(), Arrangement.spacedBy(22.dp)) {
+                        SeccionNoticias.entries.filter { it != SeccionNoticias.GUARDADOS || conGuardados }.forEach { s -> Solapa(s.nombre, s == esta) { elegida = s } }
+                    }
+                    if (esta == SeccionNoticias.GUARDADOS) MenuALaWeb(GUARDADOS_EN_LA_WEB) { web.abre(app = "leer") }
+                    else BotonIcono(Iconos.ajustes, "Ajustes de Noticias, en el navegador") { web.abre(ruta = "/noticias/ajustes") }
+                }
+                Linea()
             }
-            BotonIcono(Iconos.ajustes, "Ajustes de Noticias, en el navegador") { web.abre(ruta = "/noticias/ajustes") }
         }
-        Linea()
         // Cada solapa guarda por dónde iba.
-        rememberSaveableStateHolder().SaveableStateProvider(archivo) {
-            if (archivo) ListaArchivo(nucleo, alDia) else UnDigest(nucleo, null)
+        rememberSaveableStateHolder().SaveableStateProvider(esta) {
+            when (esta) {
+                SeccionNoticias.HOY -> UnDigest(nucleo, null)
+                SeccionNoticias.GUARDADOS -> Guardados(nucleo, articulo, { articulo = it }, null)
+                SeccionNoticias.ARCHIVO -> ListaArchivo(nucleo, alDia)
+            }
         }
     }
 }
@@ -362,8 +397,8 @@ private class Acciones(val nucleo: Homeserver, val contexto: android.content.Con
             val r = nucleo.guarda(n.enlace, n.titulo)
             if (r.isSuccess) Tareas.bajaLeer(contexto)
             when (r.getOrNull()) {
-                Guardado.GUARDADO -> voz.di("Guardada en Leer después", "Ver", aLeer)
-                Guardado.YA_ESTABA -> voz.di("Ya estaba en Leer después", "Ver", aLeer)
+                Guardado.GUARDADO -> voz.di("Guardada. Está en Guardados.", "Ver", aLeer)
+                Guardado.YA_ESTABA -> voz.di("Ya estaba en Guardados.", "Ver", aLeer)
                 Guardado.EN_COLA -> voz.di("Se guardará en cuanto responda tu servidor.")
                 null -> voz.di(r.fallo()?.texto.orEmpty())
             }
@@ -446,9 +481,9 @@ private fun Botones(n: Noticia, guardada: Boolean?, hace: Acciones, dia: String)
     ) { hace.marca(dia, n, !n.leida) }
     if (guardada != null) {
         BotonIcono(
-            if (guardada) Iconos.guardada else Iconos.guardar, if (guardada) "Guardada en Leer después" else "Guardar en Leer después",
+            if (guardada) Iconos.guardada else Iconos.guardar, if (guardada) "Guardada" else "Guardar",
             tinta = if (guardada) aspecto.accent else color.ink2,
-        ) { if (guardada) hace.voz.di("Ya está en Leer después", "Ver", hace.aLeer) else hace.guarda(n) }
+        ) { if (guardada) hace.voz.di("Ya está en Guardados.", "Ver", hace.aLeer) else hace.guarda(n) }
     }
     BotonIcono(Iconos.compartir, "Compartir") { hace.contexto.comparte(n.titulo, n.enlace) }
 }

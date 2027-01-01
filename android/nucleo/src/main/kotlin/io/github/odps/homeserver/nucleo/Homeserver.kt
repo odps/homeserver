@@ -123,7 +123,7 @@ class Homeserver(
     private val enLeer = MutableStateFlow(emptySet<String>())
     private var enLeerLeidas = false
 
-    /** Los enlaces que ya están en Leer después, o en camino. */
+    /** Los enlaces que ya están en Guardados, o en camino. */
     val guardadas: StateFlow<Set<String>> = enLeer.asStateFlow()
 
     // Los avisos ya notificados, con su hora. null: este móvil no recibe push.
@@ -473,7 +473,7 @@ class Homeserver(
                 enLocal {
                     if (union.value !== v) return@enLocal
                     if (compra.rechazada(e, a)) return@enLocal
-                    // Un enlace que se guardó sin red: nadie espera ya la respuesta, así que se queda a la vista en Leer.
+                    // Un enlace que se guardó sin red: nadie espera ya la respuesta, así que se queda a la vista en Guardados.
                     if (e.op == Op.GUARDA && esperando[e.id] == null) {
                         cola.cambia(cola.pendientes.map { if (it.id == e.id) it.copy(id = UUID.randomUUID().toString(), salio = false, motivo = a.fallo.texto) else it })
                     } else cola.sale(e, hecha = false)
@@ -842,7 +842,7 @@ class Homeserver(
         siSePuede { almacen.guarda(GUARDADAS, json.encodeToString(SetSerializer(String.serializer()), enLeer.value).toByteArray()) }
     }
 
-    /** Qué noticias de un digest ya están en Leer. Si no se puede saber, se queda como estaba. */
+    /** Qué noticias de un digest ya están en Guardados. Si no se puede saber, se queda como estaba. */
     private suspend fun miraGuardadas(d: Digest) {
         val v = union.value ?: return
         if (portada.estado.value.valor?.apps?.none { it.id == "leer" } == true) return

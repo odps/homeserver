@@ -98,6 +98,9 @@ private fun sinTildes(s: String) = Normalizer.normalize(s.trim().lowercase(), No
 /** Una fila del widget. [cuanto]: si es de cantidad, lo que lleva; se toca para sumar, y no es una casilla. */
 data class FilaHabito(val id: String, val nombre: String, val cuanto: String?, val hecho: Boolean)
 
-/** Los que tocan. Del diario, nada: la pantalla de inicio la ve cualquiera. */
-fun filasHabitos(v: HabitosPantalla, hoy: LocalDate): List<FilaHabito> = v.en(hoy).filter { it.toca(hoy) }
+/** Los que tocan, hechos o no. */
+fun HabitosPantalla.deHoy(hoy: LocalDate): List<Habito> = en(hoy).filter { it.toca(hoy) }
+
+/** Del diario, nada: la pantalla de inicio la ve cualquiera. */
+fun filasHabitos(v: HabitosPantalla, hoy: LocalDate): List<FilaHabito> = v.deHoy(hoy)
     .map { FilaHabito(it.id, listOfNotNull(it.emoji, it.nombre).joinToString(" "), cuantoHabito(it, hoy), it.hecho(hoy)) }

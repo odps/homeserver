@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -77,8 +79,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.odps.homeserver.aplicacion
+import io.github.odps.homeserver.nucleo.Estado
 import io.github.odps.homeserver.nucleo.Fallo
 import io.github.odps.homeserver.nucleo.Habito
+import io.github.odps.homeserver.nucleo.HabitoDatos
 import io.github.odps.homeserver.nucleo.Habitos
 import io.github.odps.homeserver.nucleo.HabitosNo
 import io.github.odps.homeserver.nucleo.HabitosPantalla
@@ -89,7 +93,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val DIAS = 14 // los que trae el servidor
-private const val NUEVO = "nuevo"
+const val NUEVO_HABITO = "nuevo"
+const val HABITOS_EN_LA_WEB = "Archivar, borrar, el calendario y los meses del diario"
 
 /** Lo que se hace. En el ámbito de la app: no depende de seguir en la pantalla. */
 class ManosHabitos(val habitos: Habitos, private val ambito: CoroutineScope, private val toque: HapticFeedback, val abre: (String) -> Unit) {
@@ -103,24 +108,36 @@ class ManosHabitos(val habitos: Habitos, private val ambito: CoroutineScope, pri
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Suelta, para quien no la tiene dentro de Agenda. */
 @Composable
 fun PantallaHabitos(nucleo: Homeserver, vuelve: () -> Unit) {
-    val app = LocalContext.current.aplicacion
     val habitos = nucleo.habitos
     val e = mira(habitos.pantalla)
     AlVolverLaRed { habitos.pantalla.refresca() }
-    val v = e.valor
     val web = web(nucleo)
-    val aqui = rememberCoroutineScope()
-    val toque = LocalHapticFeedback.current
-    val hoy = hoy(habitos)
-    val rechazadas by habitos.rechazadas.collectAsStateWithLifecycle()
-    val noes = remember(rechazadas) { rechazadas.mapNotNull(habitos::no) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        AltoApp("Hábitos", comoVanHabitos(habitos, e), vuelve, HABITOS_EN_LA_WEB) { web.abre(app = "habitos") }
+        SeccionHabitos(habitos, e, web, Modifier.weight(1f))
+    }
+}
 
-    /** «nuevo», el id del que se cambia, «= id» si es lo de un día, o «! clave» si es uno rechazado. */
+/** Lo que va arriba, en [AltoApp]. */
+@Composable
+fun comoVanHabitos(habitos: Habitos, e: Estado<HabitosPantalla>): String {
+    val deCuando = e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora()).replaceFirstChar(Char::lowercase) }
+    return listOfNotNull(comoVa(habitos, e), deCuando).joinToString(" · ")
+}
+
+/** Los días, sus hábitos y el diario, sin lo de arriba. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SeccionHabitos(habitos: Habitos, e: Estado<HabitosPantalla>, web: Web, modifier: Modifier) {
+    val v = e.valor
+    val aqui = rememberCoroutineScope()
+    val hoy = hoy(habitos)
+    val noes = noHabitos(habitos)
     var hoja by rememberSaveable { mutableStateOf<String?>(null) }
-    val manos = remember(habitos, toque) { ManosHabitos(habitos, app.ambito, toque) { hoja = it } }
+    val manos = manosHabitos(habitos) { hoja = it }
 
     val dias = remember(hoy) { List(DIAS) { hoy.minusDays(DIAS - 1L - it) } }
     val pagina = rememberPagerState(DIAS - 1) { DIAS }
@@ -132,9 +149,7 @@ fun PantallaHabitos(nucleo: Homeserver, vuelve: () -> Unit) {
         pagina.scrollToPage(DIAS - 1)
     }
 
-    val deCuando = e.de?.takeIf { e.fallo != null }?.let { deCuando(it, ahora()).replaceFirstChar(Char::lowercase) }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        AltoApp("Hábitos", listOfNotNull(comoVa(habitos, e), deCuando).joinToString(" · "), vuelve, "Archivar, borrar, el calendario y los meses del diario") { web.abre(app = "habitos") }
+    Column(modifier) {
         val anterior = e.fallo == Fallo.ServidorAnterior && e.de == null
         if (v != null && !anterior) TiraHabitos(dias, hoy, v, pagina)
         Linea()
@@ -152,26 +167,84 @@ fun PantallaHabitos(nucleo: Homeserver, vuelve: () -> Unit) {
             }
         }
     }
+    // Android cerró la app con la hoja abierta: aún se está leyendo del disco.
+    if (v != null) hoja?.let { HojasHabitos(it, { h -> hoja = h }, v, noes, dias[pagina.currentPage], hoy, manos) }
+}
 
-    val h = hoja ?: return
-    if (v == null) return // Android cerró la app con la hoja abierta: aún se está leyendo del disco
-    key(h) {
-        val cierra = { hoja = null }
-        // Como estaba al abrirla: si mientras tanto llega otra cosa, no se pierde lo que se escribe.
-        val visto = remember { v.habitos.find { it.id == h.removePrefix("= ") } }
-        val no = remember { noes.filterIsInstance<HabitosNo.DeHabito>().find { "! ${it.clave}" == h } }
-        // Los campos aguantan un giro, así que también la revisión que se vio: si no, se pisaría lo cambiado en otro sitio.
-        val rev = rememberSaveable { no?.rev ?: visto?.rev ?: 0 }
-        val dia = LocalDate.ofEpochDay(rememberSaveable { dias[pagina.currentPage].toEpochDay() })
-        fun otros(id: String?) = v.habitos.filter { it.id != id }.map { it.nombre }
-        when {
-            h == NUEVO -> HojaHabito("Nuevo hábito", null, otros(null), cierra) { d -> manos.haz { nuevo(d) } }
-            no != null -> HojaHabito("Cambiar", no.datos, otros(no.id), cierra) { d -> manos.haz { cambia(no.id, rev, d) } }
-            visto == null -> LaunchedEffect(Unit) { cierra() } // ya no está
-            h.startsWith("= ") -> HojaCantidadHabito(visto, diaCercano(dia, hoy), dia, sobreHabito(visto, hoy), cierra, { hoja = visto.id }) { n -> manos.toca { pon(visto.id, dia, n) } }
-            else -> HojaHabito(visto.nombre, visto.datos, otros(visto.id), cierra, sobreHabito(visto, hoy)) { d -> if (d != visto.datos) manos.haz { cambia(visto.id, rev, d) } }
+@Composable
+fun manosHabitos(habitos: Habitos, abre: (String) -> Unit): ManosHabitos {
+    val ambito = LocalContext.current.aplicacion.ambito
+    val toque = LocalHapticFeedback.current
+    return remember(habitos, toque) { ManosHabitos(habitos, ambito, toque, abre) }
+}
+
+@Composable
+fun noHabitos(habitos: Habitos): List<HabitosNo> {
+    val rechazadas by habitos.rechazadas.collectAsStateWithLifecycle()
+    return remember(rechazadas) { rechazadas.mapNotNull(habitos::no) }
+}
+
+/** La que toca a lo que pide [ManosHabitos.abre]: [NUEVO_HABITO], el id del que se cambia, «= id» si es lo de un día, o «! clave» si es uno rechazado. */
+@Composable
+fun HojasHabitos(
+    h: String, abre: (String?) -> Unit, v: HabitosPantalla, noes: List<HabitosNo>, mirado: LocalDate, hoy: LocalDate, manos: ManosHabitos, creado: (HabitoDatos) -> Unit = {},
+) = key(h) {
+    val cierra = { abre(null) }
+    // Como estaba al abrirla: si mientras tanto llega otra cosa, no se pierde lo que se escribe.
+    val visto = remember { v.habitos.find { it.id == h.removePrefix("= ") } }
+    val no = remember { noes.filterIsInstance<HabitosNo.DeHabito>().find { "! ${it.clave}" == h } }
+    // Los campos aguantan un giro, así que también la revisión que se vio: si no, se pisaría lo cambiado en otro sitio.
+    val rev = rememberSaveable { no?.rev ?: visto?.rev ?: 0 }
+    val dia = LocalDate.ofEpochDay(rememberSaveable { mirado.toEpochDay() })
+    fun otros(id: String?) = v.habitos.filter { it.id != id }.map { it.nombre }
+    when {
+        h == NUEVO_HABITO -> HojaHabito("Nuevo hábito", null, otros(null), cierra) { d ->
+            manos.haz { nuevo(d) }
+            creado(d)
         }
+        no != null -> HojaHabito("Cambiar", no.datos, otros(no.id), cierra) { d -> manos.haz { cambia(no.id, rev, d) } }
+        visto == null -> LaunchedEffect(Unit) { cierra() } // ya no está
+        h.startsWith("= ") -> HojaCantidadHabito(visto, diaCercano(dia, hoy), dia, sobreHabito(visto, hoy), cierra, { abre(visto.id) }) { n -> manos.toca { pon(visto.id, dia, n) } }
+        else -> HojaHabito(visto.nombre, visto.datos, otros(visto.id), cierra, sobreHabito(visto, hoy)) { d -> if (d != visto.datos) manos.haz { cambia(visto.id, rev, d) } }
     }
+}
+
+/** Los de hoy, en el día de Agenda: se marcan ahí mismo. [ve]: a la sección entera. */
+fun LazyListScope.habitosDeHoy(e: Estado<HabitosPantalla>, noes: Int, hoy: LocalDate, manos: ManosHabitos, ve: () -> Unit) {
+    val v = e.valor ?: HabitosPantalla()
+    val tocan = v.deHoy(hoy)
+    if (tocan.isNotEmpty() || noes > 0) item("habitos") { CabeceraHabitos(v, hoy, Modifier.seMueve(this), ve) }
+    if (noes > 0) item("habitos no") {
+        LineaDeHabitos(if (noes == 1) "Un cambio no se ha podido guardar" else "$noes cambios no se han podido guardar", color.danger, Modifier.seMueve(this), ve)
+    }
+    items(tocan, { "h ${it.id}" }, { "habito" }) { UnHabito(it, hoy, hoy, manos, Modifier.seMueve(this)) }
+    if (e.de == null && e.fallo != null && !e.cargando && tocan.isEmpty()) item("sin habitos") { LineaDeHabitos("Tus hábitos aún no han llegado al móvil", color.muted, Modifier, ve) }
+    else if (e.de != null && v.habitos.isEmpty()) item("sin habitos") { LineaDeHabitos("Crea tu primer hábito, y lo marcas desde aquí", aspecto.accent, Modifier) { manos.abre(NUEVO_HABITO) } }
+}
+
+@Composable
+private fun CabeceraHabitos(v: HabitosPantalla, hoy: LocalDate, modifier: Modifier, ve: () -> Unit) {
+    val (hechos, total) = v.cuenta(hoy)
+    Column(modifier.padding(top = Medida.s2)) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClickLabel = "Ver todos", onClick = ve).heightIn(min = Medida.tap)
+                .semantics(mergeDescendants = true) { heading() },
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Text(listOfNotNull("Hábitos", "$hechos de $total".takeIf { total > 0 }).joinToString(" · "), Modifier.weight(1f), style = Estilo.titular, color = color.ink)
+            Icon(Iconos.sigue, null, Modifier.size(18.dp * crece), color.muted)
+        }
+        Linea(tinta = color.rule)
+    }
+}
+
+@Composable
+private fun LineaDeHabitos(texto: String, tinta: Color, modifier: Modifier, onClick: () -> Unit) = Row(
+    modifier.padding(top = Medida.s2).fillMaxWidth().clip(RoundedCornerShape(Medida.rS)).clickable(role = Role.Button, onClick = onClick).heightIn(min = Medida.tap).padding(vertical = 6.dp),
+    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Text(texto, Modifier.weight(1f), style = Estilo.cuerpo, color = tinta)
+    Icon(Iconos.sigue, null, Modifier.size(18.dp * crece), color.muted)
 }
 
 /** El día de hoy en Madrid. Se mira nada más volver a la pantalla: la app pudo quedarse abierta desde ayer. */
@@ -235,7 +308,7 @@ private fun UnDia(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, noes: List
         item("dia") { Portada(v, dia, hoy, tocan.isEmpty()) }
         items(noes, { "no ${it.clave}" }, { "no" }) { NoHabitos(it, v, hoy, manos, Modifier.seMueve(this)) }
         if (v.habitos.isEmpty()) item("vacia") {
-            Vacio("Empieza con un hábito pequeño", boton = "Crear un hábito") { manos.abre(NUEVO) }
+            Vacio("Empieza con un hábito pequeño", boton = "Crear un hábito") { manos.abre(NUEVO_HABITO) }
         }
         items(tocan, { it.id }, { "habito" }) { UnHabito(it, dia, hoy, manos, Modifier.seMueve(this)) }
         if (otros.isNotEmpty()) {
@@ -252,7 +325,7 @@ private fun UnDia(v: HabitosPantalla, dia: LocalDate, hoy: LocalDate, noes: List
         if (v.habitos.isNotEmpty()) item("pie") {
             Column(Modifier.padding(top = aire), Arrangement.spacedBy(Medida.s2)) {
                 Text("Mantén pulsado un hábito para ver su racha, cambiarlo o corregir la cantidad.", style = Estilo.menor, color = color.muted)
-                Boton("Nuevo hábito") { manos.abre(NUEVO) }
+                Boton("Nuevo hábito") { manos.abre(NUEVO_HABITO) }
             }
         }
         item("fin") { Spacer(Modifier.height(Medida.s4)) }

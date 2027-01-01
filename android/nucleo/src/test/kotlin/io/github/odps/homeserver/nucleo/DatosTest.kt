@@ -298,6 +298,17 @@ class DatosTest {
         assertTrue(m.almacen.ficheros.isEmpty())
     }
 
+    @Test fun `que app se ve dentro de otra`() {
+        fun inicio(apps: String) = json.decodeFromString(Inicio.serializer(), """{"user":"ana","name":"Ana","apps":[$apps]}""")
+        val agenda = """{"id":"agenda","title":"Agenda"}"""
+        val dentro = """{"id":"habitos","title":"Hábitos","inside":"agenda"}"""
+        assertEquals("agenda", inicio("$agenda,$dentro").dentroDe("habitos"))
+        assertNull(inicio("$agenda,$dentro").dentroDe("agenda"))
+        assertNull(inicio(dentro).dentroDe("habitos")) // sin la otra, suelta
+        assertNull(inicio("""$agenda,{"id":"habitos","title":"Hábitos"}""").dentroDe("habitos")) // un servidor anterior
+        assertNull(inicio("""$agenda,{"id":"gastos","title":"Gastos","inside":"agenda"}""").dentroDe("gastos")) // uno más nuevo: aquí no tendría por dónde entrar
+    }
+
     @Test fun `cancelar no deja nada cargando`() = runBlocking {
         val h = m.unido()
         val pedido = CountDownLatch(1)

@@ -132,7 +132,7 @@ fun PantallaInicio(nucleo: Homeserver, otraVez: Flow<Unit>, aNoticias: () -> Uni
                         AppsNativas.keys.forEach { id -> put(id) { aApp(id) } }
                         if (v.chat) put("asistente", aTalia)
                     }
-                    Rejilla(v.apps, web.abriendo, aqui.keys) { app -> aqui[app.id]?.invoke() ?: web.abre(app = app.id, seVe = true) }
+                    Rejilla(v.apps.filter { v.dentroDe(it.id) == null }, web.abriendo, aqui.keys) { app -> aqui[app.id]?.invoke() ?: web.abre(app = app.id, seVe = true) }
                 }
             }
             Spacer(Modifier.height(Medida.s4))

@@ -72,7 +72,7 @@ private const val SIN_UNIR = "Este móvil no está unido a tu servidor. Abre la 
 
 /** Con quién se ha compartido: cada uno es un `activity-alias` del manifiesto, con su nombre en el menú de Android. */
 private enum class Para(val app: String, val nombre: String) {
-    LEER("leer", "Leer después"), TALIA("asistente", "Talia"), PAPELES("papeles", "Papeles"), COMPRA("compra", "Compra");
+    LEER("leer", "Guardados"), TALIA("asistente", "Talia"), PAPELES("papeles", "Papeles"), COMPRA("compra", "Compra");
 
     companion object {
         fun de(i: Intent) = when (i.component?.className?.substringAfterLast('.')) {
@@ -85,7 +85,7 @@ private enum class Para(val app: String, val nombre: String) {
 }
 
 /**
- * «Compartir» desde cualquier app. Un enlace se guarda en Leer, que es lo que se ha elegido. A Talia y a Papeles
+ * «Compartir» desde cualquier app. Un enlace se guarda en Guardados, que es lo que se ha elegido. A Talia y a Papeles
  * solo se lleva: allí se ve y se da a enviar o a guardar. Y a Compra se añade desde aquí, con un botón.
  */
 class CompartirActivity : ComponentActivity() {
@@ -144,7 +144,7 @@ class CompartirActivity : ComponentActivity() {
 
     private fun pinta(de: Intent, que: @Composable () -> Unit) = setContent { key(de) { que() } }
 
-    /** Para no llevarlo a donde no hay nada. En Leer lo dice el servidor. */
+    /** Para no llevarlo a donde no hay nada. De Guardados lo dice el servidor. */
     private suspend fun noEsta(para: Para): Fin? {
         val i = if (para == Para.LEER) null else nucleo.inicio.loQueHaya(aplicacion.ambito)
         val esta = i == null || if (para == Para.TALIA) i.chat else i.apps.any { it.id == para.app }
@@ -155,8 +155,8 @@ class CompartirActivity : ComponentActivity() {
         val r = nucleo.guarda(enlace ?: return Fin("Ahí no hay ningún enlace que guardar.", bien = false), titulo)
         if (r.isSuccess) Tareas.bajaLeer(aplicacion)
         return when (r.getOrNull()) {
-            Guardado.GUARDADO -> Fin("Guardado en Leer después", ver = true)
-            Guardado.YA_ESTABA -> Fin("Ya estaba en Leer después", ver = true)
+            Guardado.GUARDADO -> Fin("Guardado. Está en Guardados", ver = true)
+            Guardado.YA_ESTABA -> Fin("Ya estaba en Guardados", ver = true)
             Guardado.EN_COLA -> Fin("Se guardará en cuanto responda tu servidor.", ver = true)
             null -> Fin(r.fallo()?.texto.orEmpty(), bien = false)
         }
