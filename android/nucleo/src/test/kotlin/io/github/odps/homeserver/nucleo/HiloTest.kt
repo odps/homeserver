@@ -147,7 +147,7 @@ class HiloTest {
         assertNull(h.elige(OTRA))
         assertEquals("¿Por qué el queso huele a pies?" to "queued", h.ve.preparando.single().run { pregunta to camino })
         assertEquals(2, h.ve.puertas.filas.size)
-        h.ponTope(id(35), 0)
+        h.ponTope(h.ajustes.estado.value.valor!!.suyos, 0)
         assertTrue(h.ve.dinero.alcanzado)
         assertEquals(0L to 4000L, h.ajustes.estado.value.valor!!.run { dinero.tope to suyos.anterior })
 
@@ -222,6 +222,7 @@ class HiloTest {
         val h = m.unido().hilo
         assertTrue(h.hoy.refresca())
         s.responde["hilo/today.get"] = { mal(503, "unavailable") }
+        sinEmpezar()
         h.empieza(4000)
         assertEquals("4000", s.de("hilo/hilo.start").single().texto("monthly_cap_cents"))
         assertTrue(h.ve.empezado && h.ve.puertas.buscando)
@@ -237,5 +238,205 @@ class HiloTest {
         assertTrue(h.suMapa.hayMas)
         assertTrue(h.mas())
         assertEquals(listOf("b2", "b1") to false, h.suMapa.filas.map { it.id } to h.suMapa.hayMas)
+    }
+
+    /** Lo mismo con otro móvil y otro servidor: para probar varios casos seguidos. */
+    private suspend fun aparte(que: suspend HiloTest.() -> Unit) = HiloTest().run { try { que() } finally { cierra() } }
+
+    private fun sinEmpezar() {
+        s.responde["hilo/settings.get"] = { bien(fixture("hilo/settings.get").replace("\"started\": true", "\"started\": false")) }
+    }
+
+    @Test fun `una puerta elegida sin red y dejada o borrada no se abre`() = runBlocking {
+        for (quita in listOf<suspend Hilo.(String) -> Unit>({ deja(it) }, { borra(it) })) aparte {
+            val h = ana()
+            m.sinRed = true
+            h.elige(OTRA)
+            val nueva = h.ve.preparando.single()
+            assertTrue(nueva.provisional)
+            h.quita(nueva.id)
+            assertEquals(emptyList<HiloMadriguera>(), h.ve.preparando)
+            assertEquals(3, h.ve.puertas.filas.size) // su puerta vuelve
+            m.sinRed = false
+            assertTrue(h.hoy.refresca())
+            assertEquals(emptyList<String>(), s.pedidos.map { it.op }.filter { it == "hilo/door.choose" || it.startsWith("hilo/burrow.p") || it == "hilo/burrow.delete" })
+            assertEquals(emptySet<String>(), h.porMandar.value)
+        }
+    }
+
+    @Test fun `lo que se hace con una elegida que ya pudo llegar sale con su id`() = runBlocking {
+        for ((op, quita) in listOf<Pair<String, suspend Hilo.(String) -> Unit>>("burrow.pause" to { deja(it) }, "burrow.delete" to { borra(it) })) aparte {
+            val h = ana()
+            s.responde["hilo/door.choose"] = { mal(500, "internal") } // hecho o no, no se sabe
+            h.elige(OTRA)
+            assertFalse(h.noAbre(OTRA))
+            s.responde.remove("hilo/door.choose")
+            h.quita(OTRA)
+            assertEquals(id(36), s.de("hilo/$op").single().texto("id"))
+            assertEquals(id(36), h.idDeAhora(OTRA))
+            assertEquals(1, s.de("hilo/door.choose").map { it.clave }.distinct().size)
+            assertEquals(emptyList<Rechazada>(), h.rechazadas.value)
+        }
+    }
+
+    @Test fun `una puerta que no se pudo abrir se puede elegir otra vez`() = runBlocking {
+        val h = ana()
+        s.responde["hilo/door.choose"] = { mal(409, "conflict") }
+        h.elige(OTRA)
+        assertEquals("door.choose", h.rechazadas.value.single().op)
+        assertEquals(3, h.ve.puertas.filas.size)
+        s.responde.remove("hilo/door.choose")
+        assertNotNull(h.elige(OTRA))
+        assertEquals(emptyList<Rechazada>(), h.rechazadas.value)
+    }
+
+    @Test fun `seguir no da por empezada una que no se ha visto`() = runBlocking {
+        for ((escritura, sale) in listOf("queued" to null, "writing" to null, "ready" to null, "none" to "hilo/step.write", "failed" to "hilo/step.write")) aparte {
+            val h = ana()
+            m.sinRed = true
+            // Cerrada, que es como llega mientras no se acaba la de antes.
+            h.sigue(SEGUNDO, HiloPaso(TERCERO, n = 3, estado = "closed", escritura = escritura))
+            h.abre(TERCERO) // ni aunque lo pida la pantalla: su texto no está
+            m.sinRed = false
+            assertTrue(h.hoy.refresca()) // al volver la red, puede estar ya escrita
+            assertEquals(escritura, listOfNotNull("hilo/step.finish", sale), s.pedidos.map { it.op }.filter { it.startsWith("hilo/step.") && it != "hilo/step.get" })
+            if (sale != null) assertEquals(TERCERO, s.de(sale).single().texto("id"))
+        }
+    }
+
+    @Test fun `abrir una fallida no la pone en la cola`() = runBlocking {
+        val h = ana()
+        s.responde["hilo/step.get"] = { bien(fixture("hilo/step.get").replace("\"state\": \"ready\"", "\"state\": \"failed\"")) }
+        assertTrue(h.fichas[SEGUNDO].refresca())
+        h.abre(SEGUNDO)
+        assertEquals(emptyList<Pedido>(), s.de("hilo/step.open"))
+        assertTrue(h.ficha(SEGUNDO).paso.fallido)
+    }
+
+    @Test fun `se puede seguir cuando la siguiente esta escrita, aunque llegue cerrada`() {
+        fun f(estado: String, escritura: String) = HiloFicha(HiloPaso("a"), HiloMadriguera("m"), siguiente = HiloPaso("b", estado = estado, escritura = escritura))
+        assertTrue(f("closed", "ready").seSigue && f("ready", "ready").seSigue)
+        assertFalse(f("closed", "writing").seSigue || f("closed", "none").seSigue || f("x", "x").copy(siguiente = null).seSigue)
+    }
+
+    @Test fun `dejada, lo que ya se escribia se acaba`() {
+        val f = HiloFicha(HiloPaso("a"), HiloMadriguera("m", estado = "paused"))
+        assertFalse(f.dejado(HiloPaso("b", estado = "closed", escritura = "writing")))
+        assertTrue(f.dejado(HiloPaso("b", estado = "open")) && f.dejado(HiloPaso("b", estado = "failed", escritura = "failed")))
+        assertFalse(f.copy(madriguera = HiloMadriguera("m", estado = "open")).dejado(HiloPaso("b", estado = "open")))
+    }
+
+    @Test fun `un tope puesto sin red no pisa el que se puso despues en otro sitio`() = runBlocking {
+        val h = ana()
+        m.sinRed = true
+        h.ponTope(h.ajustes.estado.value.valor!!.suyos, 3000)
+        h.ponTope(h.ajustes.estado.value.valor!!.suyos, 5000)
+        m.sinRed = false
+        s.responde["hilo/settings.update"] = { bien("""{"error":{"code":"conflict","message":"Ha cambiado.","details":{"current":{"id":"${id(35)}","rev":90,"started":true,"monthly_cap_cents":0}}}}""").newBuilder().code(409).build() }
+        assertTrue(h.hoy.refresca())
+        assertEquals("31" to "5000", s.de("hilo/settings.update").single().run { texto("if_rev") to texto("monthly_cap_cents") })
+        val no = h.rechazadas.value.single()
+        assertEquals(0L to 5000L, h.choqueDe(no))
+        assertEquals(4000L, h.ve.dinero.tope) // se ve lo del servidor
+
+        s.responde.remove("hilo/settings.update")
+        h.insiste(no)
+        assertEquals("90" to "5000", s.de("hilo/settings.update").last().run { texto("if_rev") to texto("monthly_cap_cents") })
+        assertEquals(emptyList<Rechazada>(), h.rechazadas.value)
+    }
+
+    @Test fun `empezar sin red no cambia el tope de quien ya empezo en otro sitio`() = runBlocking {
+        contesta("today.get", "today.get-nueva")
+        val h = m.unido().hilo
+        assertTrue(h.hoy.refresca())
+        m.sinRed = true
+        h.empieza(10_000)
+        m.sinRed = false // y en la web ya se ha empezado, con 40 €
+        s.responde.remove("hilo/today.get")
+        assertTrue(h.hoy.refresca())
+        assertEquals(emptyList<Pedido>(), s.de("hilo/hilo.start"))
+        assertEquals(HILO_YA_EMPEZADO, h.rechazadas.value.single().codigo)
+        assertEquals(4000L, h.ve.dinero.tope)
+    }
+
+    @Test fun `empezar que se quedo a medias se repite con su clave`() = runBlocking {
+        contesta("today.get", "today.get-nueva")
+        val h = m.unido().hilo
+        assertTrue(h.hoy.refresca())
+        sinEmpezar()
+        s.responde["hilo/hilo.start"] = { mal(500, "internal") }
+        h.empieza(4000)
+        s.responde.remove("hilo/hilo.start")
+        s.responde.remove("hilo/settings.get") // sí que llegó
+        h.hoy.refresca()
+        assertTrue(s.de("hilo/hilo.start").size > 1)
+        assertEquals(1, s.de("hilo/hilo.start").map { it.clave }.distinct().size)
+        assertEquals(emptyList<Rechazada>(), h.rechazadas.value)
+    }
+
+    @Test fun `las lecturas de una madriguera borrada no se quedan en el movil`() = runBlocking {
+        val h = ana()
+        assertEquals(setOf(SEGUNDO), h.fichas.guardadas())
+        m.sinRed = true
+        h.borra(MADRIGUERA)
+        assertEquals(emptySet<String>(), h.fichas.guardadas()) // ya, sin esperar a la red
+        assertNull(h.fichas[SEGUNDO].estado.value.valor)
+
+        aparte { // y si se borra en la web
+            val otro = ana()
+            assertEquals(setOf(SEGUNDO), otro.fichas.guardadas())
+            s.responde["hilo/burrow.list"] = { bien("""{"items":[]}""") }
+            assertTrue(otro.mapa.refresca())
+            assertEquals(emptySet<String>(), otro.fichas.guardadas())
+            assertEquals(Fallo.NoEsta, otro.fichas[SEGUNDO].estado.value.fallo)
+            assertNull(m.otraVez().hilo.fichas[SEGUNDO].loGuardado())
+        }
+    }
+
+    @Test fun `con el mapa a medias no se tira ninguna lectura`() = runBlocking {
+        val h = ana()
+        s.responde["hilo/burrow.list"] = { bien("""{"items":[{"id":"b2","state":"open"}],"next_cursor":"x"}""") }
+        assertTrue(h.mapa.refresca())
+        assertEquals(setOf(SEGUNDO), h.fichas.guardadas())
+    }
+
+    @Test fun `con el tope alcanzado se sigue mirando lo que ya esta en marcha`() {
+        fun hoy(d: HiloDinero, paso: String? = null, camino: String? = null, busqueda: String = "none") = HiloHoy(
+            empezado = true, dinero = d, puertas = HiloPuertas(busqueda = busqueda),
+            lectura = paso?.let { HiloSitio(HiloPaso("p", estado = it, escritura = it), HiloMadriguera("m", estado = "open")) },
+            preparando = listOfNotNull(camino?.let { HiloMadriguera("n", estado = "open", camino = it) }),
+        )
+        val parada = HiloDinero(4000, 3830, true) // quedan 1,70 €: no llega para otra lectura, y sí para un camino y unas puertas
+        val seca = HiloDinero(4000, 4000, true)
+        for (d in listOf(parada, seca)) {
+            for (v in listOf(hoy(d, paso = "writing"), hoy(d, camino = "writing"), hoy(d, busqueda = "writing"))) assertTrue(v.seEspera && !v.parado)
+            hoy(d, paso = "queued").let { assertTrue(!it.seEspera && it.parado) }
+            assertFalse(hoy(d, camino = "failed").seEspera)
+        }
+        for (v in listOf(hoy(parada, camino = "queued"), hoy(parada, busqueda = "queued"))) assertTrue(v.seEspera && !v.parado)
+        for (v in listOf(hoy(seca, camino = "queued"), hoy(seca, busqueda = "queued"))) assertTrue(!v.seEspera && v.parado)
+        assertFalse(hoy(parada, camino = "failed").parado) // queda para probar otra vez
+        assertTrue(hoy(HiloDinero(4000, 3980, true), camino = "failed").parado)
+        assertTrue(HiloDinero(4000, 1240).paraAbrir)
+        assertFalse(HiloDinero(4000, 3800).paraAbrir) // 2,00 €: la lectura sola cabría, y con su camino no
+    }
+
+    @Test fun `la puerta que se abre no depende de la pantalla que lo pidio`() = runBlocking {
+        val h = ana()
+        contesta("today.get", "today.get-leyendo")
+        s.responde["hilo/door.choose"] = { p ->
+            assertEquals(LISTA, h.abriendo.value)
+            bien(fixture(p.op).replace(id(36), id(9)))
+        }
+        h.abrePuerta(LISTA)
+        assertNull(h.abriendo.value)
+        assertEquals(id(8), h.abierta.value!!.paso)
+        h.recoge()
+        assertNull(h.abierta.value)
+        assertEquals(emptyList<Pedido>(), s.de("hilo/step.open")) // se apunta al enseñarla
+        // Sin escribir no hay a qué ir.
+        m.sinRed = true
+        h.abrePuerta(OTRA)
+        assertNull(h.abierta.value!!.paso)
     }
 }

@@ -5,7 +5,9 @@ import io.github.odps.homeserver.nucleo.HiloDinero
 import io.github.odps.homeserver.nucleo.HiloFuente
 import io.github.odps.homeserver.nucleo.HiloLectura
 import io.github.odps.homeserver.nucleo.HiloOpinion
+import io.github.odps.homeserver.nucleo.HiloMadriguera
 import io.github.odps.homeserver.nucleo.HiloPaso
+import io.github.odps.homeserver.nucleo.HiloPuerta
 import io.github.odps.homeserver.nucleo.Rechazada
 import java.net.URI
 import java.time.LocalDate
@@ -45,6 +47,22 @@ fun topeHilo(d: HiloDinero, hoy: LocalDate): String {
 fun sinProbarHilo(d: HiloDinero, hoy: LocalDate): String =
     porQueParaHilo(d) + if (d.tope == 0L) "" else " Podrás probar otra vez el ${vuelveEnHilo(hoy)}${if (sePuedeSubirHilo(d)) ", o antes si subes el tope" else ""}."
 
+/** Cuándo se podría leer lo de una puerta. */
+fun cuandoPuertaHilo(p: HiloPuerta, d: HiloDinero, hoy: LocalDate): String = when {
+    p.lista -> "Ya está escrita"
+    d.paraAbrir -> "Lista en unos 25 minutos"
+    d.tope == 0L -> "Con el tope a 0\u00a0€ no se escribe"
+    else -> "Se escribirá el ${vuelveEnHilo(hoy)}${if (sePuedeSubirHilo(d)) ", o si subes el tope" else ""}"
+}
+
+/** Un camino en marcha, y si después llega para su primera lectura. */
+fun trazandoHilo(m: HiloMadriguera, d: HiloDinero): String = "Se está trazando el camino, de cinco a siete pasos" +
+    if (if (m.camino == "writing") d.alcanzado else !d.paraAbrir) ". Para escribir su primera lectura no llega lo que queda este mes."
+    else ", y después se escribe la primera lectura. En total, unos 25 minutos."
+
+/** Se puso un tope sin red, y mientras se cambió en otro sitio. */
+fun choqueTopeHilo(ahora: Long, mio: Long) = "Se cambió en otro sitio mientras tanto. Ahora son ${eurosHilo(ahora)}, y aquí pusiste ${eurosHilo(mio)}."
+
 /** Lo que manda en Ajustes, y lo que va debajo. */
 fun gastadoHilo(d: HiloDinero, hoy: LocalDate): Pair<String, String> {
     val llevas = "Este mes llevas ${eurosHilo(d.gastado)}"
@@ -58,7 +76,7 @@ fun gastadoHilo(d: HiloDinero, hoy: LocalDate): Pair<String, String> {
 
 /** Qué le pasa a un tope escrito; null, si vale. */
 fun malTopeHilo(texto: CharSequence): String? = when {
-    texto.isBlank() -> "falta el tope"
+    texto.all { it.isWhitespace() || it in ",." } -> "falta el tope"
     !importeGastosVale(texto) || centimosGastos(texto).let { it != 0L && it !in TOPES_HILO } -> "el tope va de 3 a 100\u00a0€, o 0 para no escribir"
     else -> null
 }

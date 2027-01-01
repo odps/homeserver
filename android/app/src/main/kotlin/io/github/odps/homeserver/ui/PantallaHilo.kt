@@ -34,12 +34,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -78,9 +78,11 @@ import io.github.odps.homeserver.nucleo
 import io.github.odps.homeserver.nucleo.Boton
 import io.github.odps.homeserver.nucleo.Estado
 import io.github.odps.homeserver.nucleo.Fallo
+import io.github.odps.homeserver.nucleo.HILO_YA_EMPEZADO
 import io.github.odps.homeserver.nucleo.Hilo
 import io.github.odps.homeserver.nucleo.HiloDinero
 import io.github.odps.homeserver.nucleo.HiloFicha
+import io.github.odps.homeserver.nucleo.HiloAjustes
 import io.github.odps.homeserver.nucleo.HiloHoy
 import io.github.odps.homeserver.nucleo.HiloMadriguera
 import io.github.odps.homeserver.nucleo.HiloManda
@@ -110,21 +112,25 @@ private const val ES_MADRIGUERA = "madriguera "
 /** Lo que se hace. En el ámbito de la app: no depende de seguir en la pantalla. */
 class ManosHilo(
     val hilo: Hilo, val web: Web, private val app: Aplicacion, private val voz: Voz, private val toque: HapticFeedback,
-    /** El id de la puerta que se está abriendo. */
-    val abriendo: MutableState<String?>, private val va: (String) -> Unit, private val cambia: (String) -> Unit, val vuelve: () -> Unit, val aHoy: () -> Unit, val aPuertas: () -> Unit,
+    /** El paso que se ha tocado para leerlo, y no para ver cómo va. */
+    private val quiereLeer: (String?) -> Unit, private val va: (String) -> Unit, private val cambia: (String) -> Unit, val vuelve: () -> Unit, val aHoy: () -> Unit, val aPuertas: () -> Unit,
     val aAjustes: () -> Unit,
 ) {
     fun haz(que: suspend Hilo.() -> Unit) {
         app.ambito.launch { hilo.que() }
     }
 
-    fun abrePaso(id: String) = va(ES_PASO + id)
+    fun abrePaso(id: String) {
+        quiereLeer(null)
+        va(ES_PASO + id)
+    }
+
     fun abreMadriguera(id: String) = va(ES_MADRIGUERA + id)
 
-    /** Ponerse a leer: con eso, el servidor empieza a escribir la siguiente. */
-    fun lee(p: HiloPaso) {
-        if (!p.abierta) haz { abre(p.id) }
-        abrePaso(p.id)
+    /** Ponerse a leer. Que se ha empezado lo apunta [PasoHilo], con el texto ya delante. */
+    fun lee(paso: String) {
+        quiereLeer(paso)
+        va(ES_PASO + paso)
     }
 
     fun opina(paso: String, opinion: HiloOpinion) {
@@ -138,13 +144,12 @@ class ManosHilo(
         voz.di("Leída.")
     }
 
-    /** Esta queda leída, y se abre la que toca: si no está escrita, se pide. */
-    fun sigue(paso: String, siguiente: HiloPaso) {
-        haz {
-            acaba(paso)
-            if (siguiente.fallido) pideEscribir(siguiente.id, tras = paso) else abre(siguiente.id, tras = paso)
-        }
-        cambia(ES_PASO + siguiente.id)
+    /** Esta queda leída, y se va a la que toca. */
+    fun sigue(f: HiloFicha) {
+        val s = f.siguiente ?: return
+        haz { sigue(f.paso.id, s) }
+        quiereLeer(s.id.takeIf { f.seSigue })
+        cambia(ES_PASO + s.id)
     }
 
     fun yaLoSabia(p: HiloPaso, siguiente: HiloPaso?) {
@@ -158,29 +163,21 @@ class ManosHilo(
         voz.di(if (meAcordaba) "Apuntado." else "Apuntado. Te lo vuelvo a preguntar en tres días.")
     }
 
-    /** Si su lectura ya está escrita, a leerla; si no, a Hoy, que cuenta cómo va. */
-    fun elige(puerta: String) {
-        if (abriendo.value != null) return
-        abriendo.value = puerta
-        app.ambito.launch {
-            try {
-                val m = hilo.elige(puerta)
-                val paso = m?.takeIf { it.camino == "ready" }?.let {
-                    hilo.hoy.refresca()
-                    hilo.hoy.estado.value.valor?.abiertas?.find { s -> s.madriguera.id == m.id }?.paso
-                }
-                if (paso?.lista == true) lee(paso) else aHoy()
-            } finally {
-                abriendo.value = null
-            }
-        }
-    }
+    /** A dónde se va después lo mira la pantalla, en [Hilo.abierta]. */
+    fun elige(puerta: String) = haz { abrePuerta(puerta) }
 
     fun otrasPuertas() = haz { otrasPuertas() }
 
-    fun deja(m: String) {
-        haz { deja(m) }
-        voz.di("Ahí se queda. Vuelve cuando quieras.")
+    fun deja(m: HiloMadriguera) {
+        if (m.provisional) aHoy() // no está en el mapa: su ficha se queda sin nada que enseñar
+        siNoHaSalido(m, "Ahí se queda. Vuelve cuando quieras.") { deja(m.id) }
+    }
+
+    /** Una recién elegida sin red no se ha abierto: basta con no mandarla. Si no, [que]. */
+    private fun siNoHaSalido(m: HiloMadriguera, dicho: String, que: suspend Hilo.() -> Unit) = haz {
+        val quitada = noAbre(m.id)
+        voz.di(if (quitada) "No se abre. Su puerta sigue donde estaba." else dicho)
+        if (!quitada) que()
     }
 
     fun vuelveA(m: String) {
@@ -188,14 +185,13 @@ class ManosHilo(
         voz.di("Abierta otra vez.")
     }
 
-    fun borra(m: String) {
-        haz { borra(m) }
+    fun borra(m: HiloMadriguera) {
         aHoy()
-        voz.di("Borrada.")
+        siNoHaSalido(m, "Borrada.") { borra(m.id) }
     }
 
-    fun ponTope(id: String, centimos: Long) {
-        haz { ponTope(id, centimos) }
+    fun ponTope(suyos: HiloAjustes.Suyos, centimos: Long) {
+        haz { ponTope(suyos, centimos) }
         voz.di(if (centimos == 0L) "Hecho. No se empieza nada más; si se está escribiendo algo, se acaba." else "Tope cambiado.")
     }
 
@@ -216,26 +212,39 @@ fun PantallaHilo(nucleo: Homeserver, vuelve: () -> Unit) {
     }
     LaunchedEffect(e.de) { if (e.de != null) app.ambito.launch { hilo.prepara() } } // sigue aunque se cierre la pantalla: es para el metro
     val v = e.valor
-    MiraSiYaEsta(hilo, v?.seEspera == true)
+    MiraSiYaEsta(v?.seEspera == true) {
+        hilo.hoy.refresca()
+        hilo.mapa.refresca()
+    }
 
     var vista by rememberSaveable { mutableStateOf(VistaHilo.HOY) }
     /** Lo que se ha ido abriendo: «paso …» y «madriguera …». */
     var pila by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var porLeer by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(pila.isNotEmpty()) { pila = pila.dropLast(1) }
 
     val web = web(nucleo)
     val voz = LocalVoz.current
     val toque = LocalHapticFeedback.current
-    val abriendo = remember { mutableStateOf<String?>(null) }
     val manos = remember(hilo, web, voz) {
         fun a(cual: VistaHilo): () -> Unit = {
             pila = emptyList()
             vista = cual
         }
         ManosHilo(
-            hilo, web, app, voz, toque, abriendo, { if (pila.lastOrNull() != it) pila = pila + it }, { pila = pila.dropLast(1) + it }, { pila = pila.dropLast(1) },
+            hilo, web, app, voz, toque, { porLeer = it }, { if (pila.lastOrNull() != it) pila = pila + it }, { pila = pila.dropLast(1) + it }, { pila = pila.dropLast(1) },
             a(VistaHilo.HOY), a(VistaHilo.PUERTAS), a(VistaHilo.AJUSTES),
         )
+    }
+
+    rememberSaveable { hilo.recoge().let { true } } // al entrar, no al girar: la de otra vez ya no va a ningún sitio
+    val abriendo by hilo.abriendo.collectAsStateWithLifecycle()
+    val abierta by hilo.abierta.collectAsStateWithLifecycle()
+    LaunchedEffect(abierta) {
+        val a = abierta ?: return@LaunchedEffect
+        hilo.recoge()
+        // Sin escribir, a Hoy, que cuenta cómo va.
+        a.paso?.let(manos::lee) ?: manos.aHoy()
     }
 
     // Con algo abierto no se ve lo que no ha querido el servidor.
@@ -281,9 +290,9 @@ fun PantallaHilo(nucleo: Homeserver, vuelve: () -> Unit) {
                                         else Vacio("Tu hilo no ha llegado", texto = e.fallo!!.texto, boton = "Probar otra vez") { manos.haz { hoy.refresca() } }
                                     }
                                     !v.empezado -> bienvenidaHilo(manos)
-                                    esta == VistaHilo.HOY -> hoyHilo(v, mapa.valor, abriendo.value, manos)
+                                    esta == VistaHilo.HOY -> hoyHilo(v, mapa.valor, abriendo, manos)
                                     esta == VistaHilo.MAPA -> mapaHilo(mapa, v, manos)
-                                    esta == VistaHilo.PUERTAS -> puertasHilo(v, abriendo.value, manos)
+                                    esta == VistaHilo.PUERTAS -> puertasHilo(v, abriendo, manos)
                                     else -> ajustesHilo(v, manos)
                                 }
                                 item("pie") { Spacer(Modifier.height(Medida.s4)) }
@@ -291,19 +300,16 @@ fun PantallaHilo(nucleo: Homeserver, vuelve: () -> Unit) {
                         }
                     }
                 }
-                abierto.startsWith(ES_PASO) -> PasoHilo(abierto.removePrefix(ES_PASO), v, mapa.valor, abriendo.value, manos)
+                abierto.startsWith(ES_PASO) -> abierto.removePrefix(ES_PASO).let { PasoHilo(it, porLeer == it, v, mapa.valor, abriendo, manos) }
                 else -> UnaMadrigueraHilo(abierto.removePrefix(ES_MADRIGUERA), v, mapa, manos)
             }
         }
     }
 }
 
-/** Hay algo escribiéndose o buscándose, y se verá aquí cuando esté. */
-private val HiloHoy.seEspera get() = empezado && !dinero.alcanzado && (abiertas.any { it.paso.esperando } || preparando.any { !it.sinCamino } || puertas.buscando)
-
 /** El servidor no avisa a la pantalla de que ya está: se le pregunta, cada vez con menos prisa. */
 @Composable
-private fun MiraSiYaEsta(hilo: Hilo, hay: Boolean) {
+private fun MiraSiYaEsta(hay: Boolean, mira: suspend () -> Unit) {
     val quien = LocalLifecycleOwner.current
     LaunchedEffect(hay, quien) {
         if (hay) quien.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -311,8 +317,7 @@ private fun MiraSiYaEsta(hilo: Hilo, hay: Boolean) {
             while (true) {
                 delay(espera)
                 espera = (espera * 2).coerceAtMost(120_000)
-                hilo.hoy.refresca()
-                hilo.mapa.refresca()
+                mira()
             }
         }
     }
@@ -322,7 +327,19 @@ private fun LazyListScope.noQuisoHilo(suyas: List<Rechazada>, hilo: Hilo, manos:
     if (suyas.isEmpty()) return
     item("s no") { Cabecera("No se ha guardado", Modifier.seMueve(this)) }
     items(suyas, { it.clave }) { r ->
-        NoQuerida(nombreHilo(r), r.motivo, { manos.haz { reintenta(r.clave) } }, { manos.haz { descarta(r.clave) } }, Modifier.seMueve(this))
+        val tope = hilo.choqueDe(r)
+        val descarta = { manos.haz { descarta(r.clave) } }
+        val insiste = { manos.haz { insiste(r) } }
+        when {
+            r.codigo == HILO_YA_EMPEZADO -> NoQuerida(nombreHilo(r), r.motivo, Modifier.seMueve(this)) { Botones { Boton("Vale", onClick = descarta) } }
+            tope != null -> NoQuerida(nombreHilo(r), choqueTopeHilo(tope.first, tope.second), Modifier.seMueve(this)) {
+                Botones {
+                    Boton("Poner ${eurosGastos(tope.second, corto = true)}", onClick = insiste)
+                    Boton("Dejar ${eurosGastos(tope.first, corto = true)}", onClick = descarta)
+                }
+            }
+            else -> NoQuerida(nombreHilo(r), r.motivo, insiste, descarta, Modifier.seMueve(this))
+        }
     }
 }
 
@@ -399,15 +416,14 @@ private fun LazyListScope.hoyHilo(v: HiloHoy, mapa: HiloMapa?, abriendo: String?
             if (espera) ultimaLeida(v, mapa)?.let { u -> Boton("Mientras, relee «${pegaHilo(u.titulo)}»", Modifier.fillMaxWidth()) { manos.abrePaso(u.id) } }
         }
     }
-    val parado = v.dinero.alcanzado
-    // Lo que ya está escrito se puede leer, pero que se sepa que después no viene otra.
-    if (parado && v.manda in setOf(HiloManda.LEER, HiloManda.PUERTA, HiloManda.ELEGIR, HiloManda.SIN_PUERTAS, HiloManda.NADA)) item("tope") { NotaTopeHilo(v.dinero, manos) }
-    if (v.manda == HiloManda.ELEGIR) items(v.puertas.filas, { it.id }) { UnaPuertaHilo(it, v.llenas, abriendo, manos, Modifier.seMueve(this)) }
+    // Lo que ya está escrito o en marcha sigue, pero que se sepa que después no viene otra.
+    if (v.dinero.alcanzado && !v.parado) item("tope") { NotaTopeHilo(v.dinero, manos) }
+    if (v.manda == HiloManda.ELEGIR) items(v.puertas.filas, { it.id }) { UnaPuertaHilo(it, v, abriendo, manos, Modifier.seMueve(this)) }
     v.repaso?.let { r -> item("repaso ${r.id}") { RepasoHilo(r, manos, Modifier.seMueve(this)) } }
     val nuevas = if (v.lectura == null) v.preparando.drop(1) else v.preparando
     if (v.otras.isNotEmpty() || nuevas.isNotEmpty()) {
         item("s otras") { Cabecera("También tienes abierto") }
-        items(nuevas, { it.id }) { m -> FilaHilo(m.pregunta, if (m.sinCamino) "El camino no ha salido" else if (parado) "Parado por el tope" else "Se está trazando el camino") { manos.abreMadriguera(m.id) } }
+        items(nuevas, { it.id }) { m -> FilaHilo(m.pregunta, if (m.sinCamino) "El camino no ha salido" else if (!m.avanza(v.dinero)) "Parado por el tope" else "Se está trazando el camino") { manos.abreMadriguera(m.id) } }
         items(v.otras, { it.paso.id }) { s -> FilaHilo(s.paso.pregunta, otraHilo(s.paso, s.madriguera.grande)) { manos.abrePaso(s.paso.id) } }
     }
     if (v.manda != HiloManda.ELEGIR && v.manda != HiloManda.PUERTA && v.puertas.filas.isNotEmpty()) {
@@ -420,7 +436,6 @@ private fun LazyListScope.hoyHilo(v: HiloHoy, mapa: HiloMapa?, abriendo: String?
 private fun LoDeHoy(v: HiloHoy, mapa: HiloMapa?, abriendo: String?, manos: ManosHilo) {
     val hoy = manos.hilo.dia
     val d = v.dinero
-    val parado = d.alcanzado
     v.lectura?.let { (p, m) ->
         val pasos = mapa?.filas?.find { it.id == m.id }?.pasos.orEmpty()
         if (!bajo) HiloTumbado(pasos, semillaHilo(m.id), toca = p.id)
@@ -431,11 +446,11 @@ private fun LoDeHoy(v: HiloHoy, mapa: HiloMapa?, abriendo: String?, manos: Manos
     when (v.manda) {
         HiloManda.LEER -> v.lectura!!.paso.let { p ->
             val espera = v.leida && v.dia == "$hoy" && !p.abierta
-            GestoHilo(if (p.abierta) "Seguir leyendo" else "Leer", "${p.minutos} minutos" + if (espera) ". Hoy ya has leído: esta puede esperar" else "") { manos.lee(p) }
+            GestoHilo(if (p.abierta) "Seguir leyendo" else "Leer", "${p.minutos} minutos" + if (espera) ". Hoy ya has leído: esta puede esperar" else "") { manos.lee(p.id) }
         }
         HiloManda.FALLO -> NoHaSalido(v.lectura!!.paso, d, manos)
-        HiloManda.ESPERAR -> if (parado && !v.lectura!!.paso.seEscribe) ParadoHilo(topeHilo(d, hoy), d, manos) else EsperaHilo(vaHilo(v.lectura!!.paso))
-        HiloManda.PEDIR -> if (parado) ParadoHilo(topeHilo(d, hoy), d, manos) else Pidela(v.lectura!!.paso, manos)
+        HiloManda.ESPERAR -> if (v.parado) ParadoHilo(topeHilo(d, hoy), d, manos) else EsperaHilo(vaHilo(v.lectura!!.paso))
+        HiloManda.PEDIR -> if (v.parado) ParadoHilo(topeHilo(d, hoy), d, manos) else Pidela(v.lectura!!.paso, manos)
         HiloManda.CAMINO, HiloManda.SIN_CAMINO -> v.preparando.first().let { m ->
             Text("Una madriguera nueva", style = Estilo.menor, color = color.muted)
             Titular(m.pregunta, Modifier.semantics { heading() })
@@ -454,7 +469,7 @@ private fun LoDeHoy(v: HiloHoy, mapa: HiloMapa?, abriendo: String?, manos: Manos
             Titular(if (una) "Queda una puerta" else "Elige por dónde entrar", Modifier.semantics { heading() })
             Text(if (una) "Una pregunta que no exige saber nada." else "Preguntas que no exigen saber nada.", style = Estilo.texto, color = color.ink2)
         }
-        HiloManda.BUSCANDO -> if (parado) {
+        HiloManda.BUSCANDO -> if (v.parado) {
             Titular("Este mes no se escribe más", Modifier.semantics { heading() })
             ParadoHilo(topeHilo(d, hoy), d, manos)
         } else BuscandoHilo()
@@ -500,13 +515,13 @@ private fun CaminoHilo(m: HiloMadriguera, d: HiloDinero, manos: ManosHilo) {
     val que = "El camino no ha salido. Se ha intentado tres veces."
     val hoy = manos.hilo.dia
     when {
-        m.sinCamino && d.alcanzado -> ParadoHilo("$que ${sinProbarHilo(d, hoy)}", d, manos)
+        m.sinCamino && !d.paraCamino -> ParadoHilo("$que ${sinProbarHilo(d, hoy)}", d, manos)
         m.sinCamino -> {
             EsperaHilo(que)
             GestoHilo("Probar otra vez", "") { manos.haz { vuelve(m.id) } }
         }
-        d.alcanzado -> ParadoHilo(topeHilo(d, hoy), d, manos)
-        else -> EsperaHilo("Se está trazando el camino, de cinco a siete pasos, y después se escribe la primera lectura. En total, unos 25 minutos.")
+        !m.avanza(d) -> ParadoHilo(topeHilo(d, hoy), d, manos)
+        else -> EsperaHilo(trazandoHilo(m, d))
     }
 }
 
@@ -568,7 +583,7 @@ private fun LazyListScope.mapaHilo(e: Estado<HiloMapa>, v: HiloHoy, manos: Manos
         Column(Modifier.seMueve(this).padding(top = Medida.s4)) {
             PreguntaGrande(m, manos)
             if (m.pasos.isNotEmpty()) HiloDePie(m, v.dinero.alcanzado, { manos.abrePaso(it.id) }, Modifier.padding(top = Medida.s2))
-            else Text(if (m.sinCamino) "El camino no ha salido." else if (v.dinero.alcanzado) "El camino está parado por el tope." else "Se está trazando el camino.", style = Estilo.texto, color = color.ink2)
+            else Text(if (m.sinCamino) "El camino no ha salido." else if (!m.avanza(v.dinero)) "El camino está parado por el tope." else "Se está trazando el camino.", style = Estilo.texto, color = color.ink2)
         }
     }
     tumbadas("Las dejaste aquí", dejadas, manos)
@@ -604,7 +619,9 @@ private fun LazyListScope.tumbadas(titulo: String, filas: List<HiloMadriguera>, 
 
 @Composable
 private fun UnaMadrigueraHilo(id: String, v: HiloHoy?, e: Estado<HiloMapa>, manos: ManosHilo) {
-    val m = e.valor?.filas?.find { it.id == id } ?: v?.preparando?.find { it.id == id }
+    // Elegida sin red, al contestar el servidor cambia de id.
+    val suyo by produceState(id, v, e.valor) { value = manos.hilo.idDeAhora(id) }
+    val m = e.valor?.filas?.find { it.id == suyo } ?: v?.preparando?.find { it.id == suyo }
     val mas = m == null && e.valor?.hayMas == true
     LaunchedEffect(mas) { if (mas) manos.haz { mas() } }
     Column(Modifier.fillMaxSize()) {
@@ -625,12 +642,12 @@ private fun UnaMadrigueraHilo(id: String, v: HiloHoy?, e: Estado<HiloMapa>, mano
             } else {
                 if (m.abierta && d.alcanzado && m.pasos.any { it.esperando || it.sinPedir }) NotaTopeHilo(d, manos)
                 val sigue = m.siguiente?.takeIf { m.abierta && it.lista }
-                if (sigue != null) GestoHilo(if (sigue.abierta) "Seguir leyendo" else "Leer el paso ${sigue.n}", "") { manos.lee(sigue) }
+                if (sigue != null) GestoHilo(if (sigue.abierta) "Seguir leyendo" else "Leer el paso ${sigue.n}", "") { manos.lee(sigue.id) }
                 HiloDePie(m, d.alcanzado, { manos.abrePaso(it.id) }, Modifier.padding(top = Medida.s2))
             }
             if (m.dejada) GestoHilo("Volver a ella", "") { manos.vuelveA(m.id) }
             if (m.abierta) Column(Modifier.padding(top = Medida.s3), Arrangement.spacedBy(Medida.s1)) {
-                Boton("Dejarla aquí", Modifier.fillMaxWidth()) { manos.deja(m.id) }
+                Boton("Dejarla aquí", Modifier.fillMaxWidth()) { manos.deja(m) }
                 Text("No se escribe más de ella. Lo leído se queda, y puedes volver.", style = Estilo.menor, color = color.muted)
             }
             var quiere by rememberSaveable { mutableStateOf(false) }
@@ -640,7 +657,7 @@ private fun UnaMadrigueraHilo(id: String, v: HiloHoy?, e: Estado<HiloMapa>, mano
                     "Se van sus lecturas, sus repasos y lo que aprendiste en ella. Solo queda apuntado, cifrado, el tema del que salió, para no ofrecértelo otra vez. No se puede deshacer.",
                     style = Estilo.cuerpo, color = color.ink2,
                 )
-                Borrar("Borrar esta madriguera", si = "Sí, borrarla") { manos.borra(m.id) }
+                Borrar("Borrar esta madriguera", si = "Sí, borrarla") { manos.borra(m) }
             }
         }
     }
@@ -648,8 +665,9 @@ private fun UnaMadrigueraHilo(id: String, v: HiloHoy?, e: Estado<HiloMapa>, mano
 
 // ---- Un paso ----
 
+/** [leer]: se ha tocado para leerlo. En cuanto esté su texto, se entra en él. */
 @Composable
-private fun PasoHilo(id: String, v: HiloHoy?, mapa: HiloMapa?, abriendo: String?, manos: ManosHilo) {
+private fun PasoHilo(id: String, leer: Boolean, v: HiloHoy?, mapa: HiloMapa?, abriendo: String?, manos: ManosHilo) {
     val hilo = manos.hilo
     val e = mira(remember(hilo, id) { hilo.fichas[id] })
     AlVolverLaRed { hilo.fichas[id].refresca() }
@@ -659,7 +677,13 @@ private fun PasoHilo(id: String, v: HiloHoy?, mapa: HiloMapa?, abriendo: String?
     LaunchedEffect(deHoy) { if (f != null && deHoy != null && deHoy > f.paso.rev) hilo.fichas[id].refresca() }
     val pasos = f?.let { x -> mapa?.filas?.find { it.id == x.madriguera.id }?.pasos }.orEmpty()
     val l = f?.lectura
-    if (f != null && l != null && (f.paso.abierta || f.paso.leido)) return LecturaHilo(f, l, pasos, v, abriendo, manos)
+    if (f != null && l != null && (f.paso.abierta || f.paso.leido || leer && f.paso.lista)) {
+        // Aquí y no al tocarla: así no se paga la siguiente de una que no se ha llegado a ver. Una vez: si el servidor no quiere, no se insiste.
+        LaunchedEffect(id) { manos.haz { abre(id) } }
+        return LecturaHilo(f, l, pasos, v, abriendo, manos)
+    }
+    // Lo que ya se escribía de una que se dejó: Hoy no la mira.
+    MiraSiYaEsta(f != null && f.madriguera.dejada && f.paso.estado == "writing") { hilo.fichas[id].refresca() }
     Column(Modifier.fillMaxSize()) {
         AltoFicha("Hilo", comoVa(hilo, e).orEmpty(), manos.vuelve)
         Linea()
@@ -687,7 +711,7 @@ private fun PortadaHilo(f: HiloFicha, pasos: List<HiloPaso>, v: HiloHoy?, mapa: 
     Titular(p.pregunta, Modifier.semantics { heading() })
     LeadHilo(f.lectura?.entradilla ?: p.deQueVa)
     when {
-        p.lista -> if (f.lectura != null) GestoHilo("Leer", "${p.minutos} minutos") { manos.lee(p) } else EsperaHilo("Ya está escrita, y aún no está en el móvil. En cuanto haya conexión, se baja.")
+        p.lista -> if (f.lectura != null) GestoHilo("Leer", "${p.minutos} minutos") { manos.lee(p.id) } else EsperaHilo("Ya está escrita, y aún no está en el móvil. En cuanto haya conexión, se baja.")
         p.leido -> {
             EsperaHilo("La diste por sabida antes de que se escribiera.")
             val s = f.siguiente
@@ -701,7 +725,7 @@ private fun PortadaHilo(f: HiloFicha, pasos: List<HiloPaso>, v: HiloHoy?, mapa: 
                 else Text(idea, Modifier.padding(vertical = 11.dp), style = Estilo.titular, color = color.ink)
             }
         }
-        m.dejada -> {
+        f.dejado(p) -> {
             EsperaHilo("Dejaste esta madriguera aquí. Si vuelves a ella, se escribe.")
             GestoHilo("Volver a ella", "") { manos.vuelveA(m.id) }
         }
@@ -731,7 +755,7 @@ private fun LazyListScope.puertasHilo(v: HiloHoy, abriendo: String?, manos: Mano
                     Text("Cada puerta es una pregunta de la que tirar. Para entrar no hace falta saber nada.", style = Estilo.texto, color = color.ink2)
                     if (v.llenas) Nota("Tienes tres madrigueras abiertas, que son las que caben. Deja una en el mapa y podrás abrir otra.")
                 }
-                p.buscando && !d.alcanzado -> BuscandoHilo()
+                p.avanza(d) -> BuscandoHilo()
                 d.alcanzado -> {
                     Titular(if (p.buscando) "Este mes no se escribe más" else "Ahora no hay puertas", Modifier.semantics { heading() })
                     ParadoHilo(topeHilo(d, manos.hilo.dia), d, manos)
@@ -749,7 +773,7 @@ private fun LazyListScope.puertasHilo(v: HiloHoy, abriendo: String?, manos: Mano
         }
     }
     if (hay && d.alcanzado) item("tope") { NotaTopeHilo(d, manos) }
-    items(p.filas, { it.id }) { UnaPuertaHilo(it, v.llenas, abriendo, manos, Modifier.seMueve(this)) }
+    items(p.filas, { it.id }) { UnaPuertaHilo(it, v, abriendo, manos, Modifier.seMueve(this)) }
     if (hay && !p.buscando) item("otras") {
         Column(Modifier.padding(top = Medida.s4), Arrangement.spacedBy(Medida.s2)) {
             Linea(tinta = color.rule)
@@ -768,16 +792,16 @@ private fun LazyListScope.puertasHilo(v: HiloHoy, abriendo: String?, manos: Mano
 private fun yaPidio(hilo: Hilo) = mira(hilo.ajustes).valor?.suyos?.pidioPuertas == "${hilo.dia}"
 
 @Composable
-private fun UnaPuertaHilo(p: HiloPuerta, llenas: Boolean, abriendo: String?, manos: ManosHilo, modifier: Modifier) = Column(modifier.padding(top = Medida.s4), Arrangement.spacedBy(Medida.s1)) {
+private fun UnaPuertaHilo(p: HiloPuerta, v: HiloHoy, abriendo: String?, manos: ManosHilo, modifier: Modifier) = Column(modifier.padding(top = Medida.s4), Arrangement.spacedBy(Medida.s1)) {
     CaboHilo(semillaHilo(p.id))
     Titular(p.pregunta, Modifier.semantics { heading() }, Estilo.titular.copy(fontSize = 20.sp))
     Text(p.porque, style = Estilo.texto, color = color.ink2)
     if (p.grande.isNotEmpty()) Text("Lleva a: ${p.grande}", style = Estilo.menor, color = color.muted)
-    if (llenas) return@Column
+    if (v.llenas) return@Column
     val que = if (p.lista) "Leer" else "Elegir"
     Row(Modifier.fillMaxWidth().padding(top = Medida.s1), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Boton(que, Modifier.semantics { contentDescription = "$que: ${p.pregunta}" }, Clase.LISTA, ocupado = abriendo != null) { manos.elige(p.id) }
-        Text(if (p.lista) "Ya está escrita" else "Lista en unos 25 minutos", Modifier.weight(1f), style = Estilo.menor, color = color.muted)
+        Text(cuandoPuertaHilo(p, v.dinero, manos.hilo.dia), Modifier.weight(1f), style = Estilo.menor, color = color.muted)
     }
 }
 
@@ -793,8 +817,8 @@ private fun LazyListScope.ajustesHilo(v: HiloHoy, manos: ManosHilo) {
             val parte = if (d.tope == 0L) 1f else (d.gastado.toFloat() / d.tope).coerceIn(0f, 1f)
             Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(color.rule)) { Box(Modifier.fillMaxWidth(parte).height(8.dp).background(aspecto.accent)) }
             Text(debajo, style = Estilo.texto, color = color.ink2)
-            val id = e.valor?.suyos?.id
-            if (id != null) TopeHilo(d, e.valor!!.suyos.anterior, d.tope) { manos.ponTope(id, it) }
+            val suyos = e.valor?.suyos
+            if (suyos != null) TopeHilo(d, suyos.anterior, d.tope) { manos.ponTope(suyos, it) }
             else if (e.fallo != null && !e.cargando) Nota(e.fallo!!.texto) else Esperando()
         }
     }

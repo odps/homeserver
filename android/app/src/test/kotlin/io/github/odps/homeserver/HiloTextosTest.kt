@@ -4,9 +4,11 @@ import io.github.odps.homeserver.nucleo.HiloApartado
 import io.github.odps.homeserver.nucleo.HiloDinero
 import io.github.odps.homeserver.nucleo.HiloFuente
 import io.github.odps.homeserver.nucleo.HiloLectura
+import io.github.odps.homeserver.nucleo.HiloMadriguera
 import io.github.odps.homeserver.nucleo.HiloPalabra
 import io.github.odps.homeserver.nucleo.HiloParrafo
 import io.github.odps.homeserver.nucleo.HiloPaso
+import io.github.odps.homeserver.nucleo.HiloPuerta
 import io.github.odps.homeserver.ui.AcentoHilo
 import io.github.odps.homeserver.ui.FuenteHilo
 import io.github.odps.homeserver.ui.TextoHilo
@@ -15,6 +17,7 @@ import io.github.odps.homeserver.ui.antesHilo
 import io.github.odps.homeserver.ui.apuntadoHilo
 import io.github.odps.homeserver.ui.buscaPalabraHilo
 import io.github.odps.homeserver.ui.comoVaHilo
+import io.github.odps.homeserver.ui.cuandoPuertaHilo
 import io.github.odps.homeserver.ui.dichoHilo
 import io.github.odps.homeserver.ui.fuentesHilo
 import io.github.odps.homeserver.ui.gastadoHilo
@@ -22,6 +25,7 @@ import io.github.odps.homeserver.ui.malTopeHilo
 import io.github.odps.homeserver.ui.pegaHilo
 import io.github.odps.homeserver.ui.sinProbarHilo
 import io.github.odps.homeserver.ui.topeHilo
+import io.github.odps.homeserver.ui.trazandoHilo
 import java.io.File
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -48,9 +52,30 @@ class HiloTextosTest {
     }
 
     @Test
+    fun `una puerta no promete lo que el tope no deja escribir`() {
+        fun cuando(d: HiloDinero, lista: Boolean = false) = cuandoPuertaHilo(HiloPuerta("p", lista = lista), d, hoy).liso()
+        assertEquals("Lista en unos 25 minutos", cuando(HiloDinero(40_00, 12_40)))
+        assertEquals("Ya está escrita", cuando(HiloDinero(0, 0, true), lista = true))
+        assertEquals("Se escribirá el 1 de enero, o si subes el tope", cuando(HiloDinero(40_00, 39_00, true)))
+        assertEquals("Se escribirá el 1 de enero", cuando(HiloDinero(100_00, 98_00))) // para la lectura llegaría; con su camino, no
+        assertEquals("Con el tope a 0 € no se escribe", cuando(HiloDinero(0, 0, true)))
+    }
+
+    @Test
+    fun `de un camino se dice si despues llega para su lectura`() {
+        val llega = "Se está trazando el camino, de cinco a siete pasos, y después se escribe la primera lectura. En total, unos 25 minutos."
+        val noLlega = "Se está trazando el camino, de cinco a siete pasos. Para escribir su primera lectura no llega lo que queda este mes."
+        fun camino(como: String, d: HiloDinero) = trazandoHilo(HiloMadriguera("m", camino = como), d)
+        assertEquals(llega, camino("queued", HiloDinero(40_00, 12_40)))
+        assertEquals(noLlega, camino("queued", HiloDinero(40_00, 38_00)))
+        assertEquals(llega, camino("writing", HiloDinero(40_00, 38_00)))
+        assertEquals(noLlega, camino("writing", HiloDinero(40_00, 39_00, true)))
+    }
+
+    @Test
     fun `un tope que no vale se dice antes de mandarlo`() {
         listOf("0", "3", "40", "12,50", "100").forEach { assertNull(it, malTopeHilo(it)) }
-        listOf("", " ", "2,99", "100,01", "1", "mucho").forEach { assertNotNull(it, malTopeHilo(it)) }
+        listOf("", " ", "2,99", "100,01", "1", "mucho", ",", ".", " , ").forEach { assertNotNull(it, malTopeHilo(it)) }
     }
 
     @Test

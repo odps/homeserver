@@ -179,6 +179,12 @@ class Lectura<T : Any> internal constructor(
         pinta()
     }
 
+    /** Se ha borrado: quien aún la tenga delante lo ve. */
+    internal fun yaNoEsta() {
+        vacia()
+        visto.value = visto.value.copy(fallo = Fallo.NoEsta)
+    }
+
     internal fun olvida(porPedir: Boolean) {
         leida = true
         mirada = false
@@ -218,6 +224,13 @@ class Familia<T : Any> internal constructor(
         val i = indice()
         claves.forEach { c -> i.remove(c)?.let { n -> siSePuede { casa.almacen.guarda("$fichero-$n", ByteArray(0)) } } }
         apunta(i)
+    }
+
+    /** Ya no existen: fuera del disco y de la memoria. */
+    suspend fun borra(claves: Collection<String>) {
+        if (claves.isEmpty()) return
+        casa.enLocal { claves.forEach { vivas[it]?.yaNoEsta() } }
+        quita(claves)
     }
 
     private fun indice(): LinkedHashMap<String, Int> = huecos ?: LinkedHashMap<String, Int>().also { m ->

@@ -2,6 +2,9 @@ package io.github.odps.homeserver.nucleo
 
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
@@ -76,6 +79,12 @@ data class HiloMadriguera(
     val entera get() = estado == "done"
     val sinCamino get() = camino == "failed"
 
+    /** Elegida sin que el servidor haya contestado: lleva el id de su puerta. */
+    val provisional get() = rev == 0L
+
+    /** Su camino se está trazando, o le toca y queda para él. */
+    fun avanza(d: HiloDinero) = camino == "writing" || !sinCamino && d.paraCamino
+
     /** El que toca: el primero ya escrito y, si no hay, el primero que se pueda pedir. */
     val siguiente: HiloPaso? get() = pasos.firstOrNull { it.lista } ?: pasos.firstOrNull { !it.leido && !it.cerrado }
 
@@ -115,7 +124,14 @@ data class HiloPuertas(
 ) {
     val buscando get() = busqueda == "queued" || busqueda == "writing"
     val fallida get() = busqueda == "failed"
+
+    /** Se están buscando, o les toca y queda para ellas. */
+    fun avanza(d: HiloDinero) = busqueda == "writing" || buscando && d.paraPuertas
 }
+
+// Lo que tiene que quedar para empezar, en céntimos: `measured`, en apps/hilo/medido.go. Una lectura ya la cuenta [HiloDinero.alcanzado].
+private const val UN_CAMINO = 25L
+private const val UNA_LECTURA = 190L
 
 @Serializable
 data class HiloRepaso(
@@ -134,6 +150,13 @@ data class HiloDinero(
     @SerialName("reached") val alcanzado: Boolean = false,
 ) {
     val queda get() = maxOf(0, tope - gastado)
+
+    /** Buscarlas cuesta unos céntimos: basta con que quede algo. */
+    val paraPuertas get() = queda > 0
+    val paraCamino get() = queda >= UN_CAMINO
+
+    /** Para una madriguera nueva: su camino y su primera lectura. */
+    val paraAbrir get() = !alcanzado && queda >= UN_CAMINO + UNA_LECTURA
 
     // Lo que cuesta una lectura solo lo sabe el servidor: al subirlo, hasta que conteste, se supone que da.
     internal fun conTope(nuevo: Long) = if (nuevo == tope) this else copy(tope = nuevo, alcanzado = gastado >= nuevo || alcanzado && nuevo < tope)
@@ -170,6 +193,18 @@ data class HiloHoy(
         else -> HiloManda.NADA
     }
 
+    /** Hay algo en marcha, y se verá aquí cuando esté. Lo que ya se escribe se acaba aunque se haya llegado al tope. */
+    val seEspera get() = empezado && (abiertas.any { it.paso.seEscribe || it.paso.esperando && !dinero.alcanzado } || preparando.any { it.avanza(dinero) } || puertas.avanza(dinero))
+
+    /** Lo que [manda] está parado por el dinero. */
+    val parado get() = when (manda) {
+        HiloManda.ESPERAR -> dinero.alcanzado && !lectura!!.paso.seEscribe
+        HiloManda.FALLO, HiloManda.PEDIR -> dinero.alcanzado
+        HiloManda.CAMINO, HiloManda.SIN_CAMINO -> !preparando.first().run { if (sinCamino) dinero.paraCamino else avanza(dinero) }
+        HiloManda.BUSCANDO -> !puertas.avanza(dinero)
+        else -> false
+    }
+
     /** Las que caben a la vez son tres. */
     val llenas get() = abiertas.size + preparando.size >= CABEN
 
@@ -189,6 +224,8 @@ data class HiloAjustes(@SerialName("settings") val suyos: Suyos = Suyos(), @Seri
     @Serializable
     data class Suyos(
         val id: String = "",
+        val rev: Long = 0,
+        @SerialName("started") val empezado: Boolean = false,
         /** El último tope que no era 0: el que se propone para volver a escribir. */
         @SerialName("previous_cap_cents") val anterior: Long = 0,
         /** AAAA-MM-DD. */
@@ -276,7 +313,16 @@ data class HiloFicha(
     @SerialName("next") val siguiente: HiloPaso? = null,
     /** Solo si está escrita y ya se puede entender. */
     @SerialName("reading") val lectura: HiloLectura? = null,
-)
+) {
+    /** La siguiente está escrita. Mientras esta no se acabe llega cerrada, así que no lo dice su estado. */
+    val seSigue get() = siguiente?.escritura == "ready"
+
+    /** [p] no se escribe porque se dejó su madriguera. Lo que ya se estaba escribiendo se acaba. */
+    fun dejado(p: HiloPaso) = madriguera.dejada && !p.seEscribe
+}
+
+/** Una puerta que se ha abierto. [paso]: su lectura, si ya estaba escrita. */
+class HiloAbierta(val paso: String?)
 
 @Serializable
 private class HiloPagina(val items: List<HiloMadriguera> = emptyList(), @SerialName("next_cursor") val siguiente: String? = null)
@@ -293,6 +339,9 @@ private const val BORRA = "burrow.delete"
 private const val TOPE = "settings.update"
 private const val EMPIEZA = "hilo.start"
 private const val LAS_PUERTAS = "puertas"
+
+/** En [Rechazada.codigo]: se quiso empezar, y ya se había empezado en otro sitio. */
+const val HILO_YA_EMPEZADO = "ya_empezado"
 private const val POR_PAGINA = 60
 private const val FICHAS = 40
 
@@ -314,6 +363,7 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
     val dia: LocalDate get() = casa.reloj.instant().atZone(MADRID).toLocalDate()
 
     private suspend fun bajaMapa(): HiloMapa {
+        val tenia = fichas.guardadas()
         val filas = ArrayList<HiloMadriguera>()
         var cursor: String? = null
         for (i in 1..paginas) {
@@ -325,6 +375,8 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
             cursor = una.siguiente
             if (cursor == null) break
         }
+        // Con el mapa entero se sabe qué ya no existe, también si se borró en otro sitio.
+        if (cursor == null) fichas.borra(tenia - filas.flatMap { m -> m.pasos.map { it.id } }.toSet())
         return HiloMapa(filas, cursor != null)
     }
 
@@ -350,9 +402,20 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
 
     // ---- Lo que hace la persona ----
 
-    /** Se ha puesto a leerla: el servidor empieza a escribir la siguiente. [tras]: el que se acaba de leer, que tiene que salir antes. */
-    suspend fun abre(paso: String, tras: String? = null) {
-        escribe(ABRE, paso, junta = "", tras = listOfNotNull(tras)) { put("id", paso) }
+    /**
+     * Se está leyendo: el servidor empieza a escribir la siguiente, que cuesta dinero. Por eso se llama al enseñar su
+     * texto, y si no está en el móvil no se apunta nada: saldría más tarde por la cola sin que nadie la haya visto.
+     */
+    suspend fun abre(paso: String) {
+        val f = fichas[paso].loGuardado()
+        if (f?.lectura == null || !f.paso.lista || f.paso.abierta) return
+        escribe(ABRE, paso, junta = "") { put("id", paso) }
+    }
+
+    /** [paso] queda leído y se va al [siguiente]. Si nadie lo ha pedido o no salió, se pide; lo demás ya está en marcha. */
+    suspend fun sigue(paso: String, siguiente: HiloPaso) {
+        acaba(paso)
+        if (siguiente.escritura == "none" || siguiente.escritura == "failed") pideEscribir(siguiente.id, tras = paso)
     }
 
     /** Con una opinión o sin ella, queda leída. Se puede cambiar de opinión. */
@@ -374,8 +437,49 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
         }
     }
 
-    /** La madriguera que se ha abierto; null, si aún no ha salido. */
-    suspend fun elige(puerta: String): HiloMadriguera? = escribe(ELIGE, puerta, junta = "") { put("id", puerta) }?.uno("burrow", HiloMadriguera.serializer())
+    /**
+     * La madriguera que se ha abierto; null, si aún no ha salido. Es un alta: hasta que contesta, la madriguera lleva el
+     * id de la puerta, y lo que se haga con ella sale después con el suyo.
+     */
+    suspend fun elige(puerta: String): HiloMadriguera? {
+        rechazadas.value.find { it.op == ELIGE && it.cosa == puerta }?.let { descarta(it.clave) }
+        return escribe(ELIGE, puerta, Papel.CREA, junta = "") { put("id", puerta) }?.uno("burrow", HiloMadriguera.serializer())
+    }
+
+    override fun idDe(e: Escritura, respuesta: JsonObject): String? =
+        if (e.que == ELIGE) respuesta.uno("burrow", HiloMadriguera.serializer())?.id else super.idDe(e, respuesta)
+
+    private val puertaQueSeAbre = MutableStateFlow<String?>(null)
+    private val yaAbierta = MutableStateFlow<HiloAbierta?>(null)
+
+    /** El id de la puerta que se está abriendo. Está aquí y no en la pantalla porque al girar el móvil se hace otra. */
+    val abriendo: StateFlow<String?> = puertaQueSeAbre.asStateFlow()
+
+    /** La que se acaba de abrir: la pantalla que haya va a ella y la [recoge]. */
+    val abierta: StateFlow<HiloAbierta?> = yaAbierta.asStateFlow()
+
+    suspend fun abrePuerta(puerta: String) {
+        if (!puertaQueSeAbre.compareAndSet(null, puerta)) return
+        try {
+            val m = elige(puerta)
+            if (m?.camino == "ready") hoy.refresca()
+            yaAbierta.value = HiloAbierta(m?.let { hoy.estado.value.valor?.abiertas?.find { s -> s.madriguera.id == m.id }?.paso?.takeIf { it.lista }?.id })
+        } finally {
+            puertaQueSeAbre.value = null
+        }
+    }
+
+    fun recoge() {
+        yaAbierta.value = null
+    }
+
+    override fun olvida(porPedir: Boolean) {
+        super.olvida(porPedir)
+        recoge()
+    }
+
+    /** Una que se ha elegido y aún no ha salido del móvil: su puerta vuelve a donde estaba. false: ya ha podido salir. */
+    suspend fun noAbre(madriguera: String): Boolean = deshaz(ELIGE, madriguera)
 
     /** Otras tres. Con el día: si sale mañana, no puede tirar las de mañana. */
     suspend fun otrasPuertas() {
@@ -383,7 +487,9 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
     }
 
     suspend fun deja(madriguera: String) {
+        if (noAbre(madriguera)) return
         escribe(DEJA, madriguera) { put("id", madriguera) }
+        noAbre(madriguera) // estaba saliendo, y no llegó: no hay nada que abrir para dejarlo
     }
 
     /** Volver a una que se dejó, o probar otra vez un camino que no salió. */
@@ -391,20 +497,40 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
         escribe(VUELVE, madriguera) { put("id", madriguera) }
     }
 
+    /** Con sus lecturas, que no se quedan en el móvil. */
     suspend fun borra(madriguera: String) {
+        fichas.borra(mapa.loGuardado()?.filas?.find { it.id == madriguera }?.pasos.orEmpty().map { it.id })
         escribe(BORRA, madriguera, Papel.QUITA) { put("id", madriguera) }
     }
 
-    /** En céntimos: 0, o de 3 a 100 €. [id]: el de sus ajustes. */
-    suspend fun ponTope(id: String, centimos: Long) {
-        escribe(TOPE, id, Papel.CAMBIA, junta = "") {
-            put("id", id)
+    /** En céntimos: 0, o de 3 a 100 €. [suyos]: los ajustes que se veían al ponerlo. Si otro sitio lo cambia antes, decide la persona. */
+    suspend fun ponTope(suyos: HiloAjustes.Suyos, centimos: Long) {
+        escribe(TOPE, suyos.id, Papel.CAMBIA, junta = "") {
+            put("id", suyos.id)
+            put("if_rev", suyos.rev)
             put("monthly_cap_cents", centimos)
         }
     }
 
+    /** El tope que hay ahora y el que se quería poner, en céntimos. null: no va de eso. */
+    fun choqueDe(r: Rechazada): Pair<Long, Long>? {
+        if (r.op != TOPE || r.codigo != "conflict") return null
+        return (r.actual?.texto("monthly_cap_cents")?.toLongOrNull() ?: return null) to (r.cuerpo.texto("monthly_cap_cents")?.toLongOrNull() ?: return null)
+    }
+
+    /** Otra vez. En un choque gana lo de aquí: ya se ha visto lo que hay. */
+    suspend fun insiste(r: Rechazada) = reintenta(r.clave) { r.actual?.get("rev")?.takeIf { r.op == TOPE }?.let { put("if_rev", it) } }
+
     suspend fun empieza(centimos: Long) {
         escribe(EMPIEZA, "hilo", junta = "") { put("monthly_cap_cents", centimos) }
+    }
+
+    /** `hilo.start` pone el tope aunque ya se hubiera empezado, y no lleva `if_rev`: se mira justo antes. Si ya pudo llegar, se repite con su clave. */
+    override suspend fun manda(e: Escritura, alSalir: () -> Unit): JsonObject {
+        if (e.que == EMPIEZA && !e.salio && pide("settings.get", HiloAjustes.serializer()).suyos.empezado) throw Averia(
+            Fallo.Rechazado("Ya lo habías empezado en otro sitio. Se queda el tope que pusiste allí, y se cambia en Ajustes."), codigo = HILO_YA_EMPEZADO, definitiva = true,
+        )
+        return super.manda(e, alSalir)
     }
 
     override fun alRechazar(e: Escritura, r: Rechazada): TrasElNo = when {
@@ -429,8 +555,7 @@ class Hilo internal constructor(casa: Homeserver) : AppConCola(casa, "hilo", son
         if (e.que != ABRE && e.que != ACABA && e.que != ESCRIBE) return null
         e.respuesta?.uno("step", HiloPaso.serializer())?.let { nuevo -> return { it.con(nuevo) } }
         return when (e.que) {
-            // Si no está escrita, abrirla la pide.
-            ABRE -> { p -> if (p.lista) p.copy(abierta = true) else if (p.sinPedir || p.fallido) p.copy(estado = "queued", escritura = "queued") else p }
+            ABRE -> { p -> if (p.lista) p.copy(abierta = true) else p }
             ACABA -> { p -> p.acabado(e.texto("opinion")) }
             else -> { p -> if (p.sinPedir || p.fallido) p.copy(estado = "queued", escritura = "queued") else p }
         }

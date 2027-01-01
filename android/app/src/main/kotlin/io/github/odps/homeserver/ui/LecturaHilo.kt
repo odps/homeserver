@@ -281,7 +281,7 @@ private fun FinHilo(f: HiloFicha, l: HiloLectura, pasos: List<HiloPaso>, v: Hilo
     HiloTumbado(pasos, semillaHilo(f.madriguera.id), Modifier.padding(top = Medida.s2), toca = s?.id, dejada = f.madriguera.dejada)
     Titular(if (s != null) "¿Por dónde sigues?" else "Aquí acaba este hilo", Modifier.semantics { heading() }, Estilo.portada)
     // Si la siguiente aún no se puede leer, lo que manda es dejarlo por hoy.
-    val basta = s != null && !s.lista
+    val basta = s != null && !f.seSigue
     if (basta) Basta(p, manos, true)
     MasAdentro(f, l, v, manos)
     val c = l.contraria
@@ -324,11 +324,11 @@ private fun MasAdentro(f: HiloFicha, l: HiloLectura, v: HiloHoy?, manos: ManosHi
     val dentro = l.masAdentro.takeIf { !salta && it.pregunta.isNotEmpty() }
     SalidaHilo(if (salta) "Sigues en el paso ${s.n}" else "Más adentro", dentro?.pregunta ?: s.pregunta, dentro?.porque ?: s.deQueVa) {
         val d = v?.dinero ?: HiloDinero()
-        val sigue = { manos.sigue(f.paso.id, s) }
+        val sigue = { manos.sigue(f) }
         // Cerrado, lo que cuenta es cómo va escribirlo: al acabar esta se abre.
         val (boton, dato) = when {
-            s.escritura == "ready" -> return@SalidaHilo GestoHilo("Seguir", "Ya está escrita" + if (s.minutos > 0) ": ${s.minutos} minutos" else "", toca = sigue)
-            f.madriguera.dejada -> return@SalidaHilo Dato("Volver a ella", "Dejaste aquí esta madriguera: para que se escriba, vuelve a ella") { manos.vuelveA(f.madriguera.id) }
+            f.seSigue -> return@SalidaHilo GestoHilo("Seguir", "Ya está escrita" + if (s.minutos > 0) ": ${s.minutos} minutos" else "", toca = sigue)
+            f.dejado(s) -> return@SalidaHilo Dato("Volver a ella", "Dejaste aquí esta madriguera: para que se escriba, vuelve a ella") { manos.vuelveA(f.madriguera.id) }
             s.escritura == "writing" -> "Ver cómo va" to "Se está escribiendo. Suele tardar unos 20 minutos."
             d.alcanzado -> "Ver el paso ${s.n}" to (if (s.escritura == "failed") "No ha salido. " else "") + porQueParaHilo(d)
             s.escritura == "queued" -> "Ver cómo va" to "Está en la cola para escribirse. Suele tardar unos 20 minutos."

@@ -227,7 +227,12 @@ class Notas internal constructor(casa: Homeserver) : AppConCola(casa, "notas", s
 ## Hilo
 
 - Cada vez que cambia lo de hoy se bajan enteras la lectura del día y las demás que ya se pueden leer (`Hilo.prepara`),
-  aunque no se abran. Se quedan las últimas 40: se leen y se acaban sin red, y lo apuntado sale después por la cola.
+  aunque no se abran. Se quedan las últimas 40: se leen y se acaban sin red, y lo apuntado sale después por la cola. Las
+  de una madriguera borrada se quitan del móvil al borrarla o, si fue en otro sitio, al bajar el mapa.
+- Empezar una lectura (`step.open`) hace que se escriba la siguiente, que cuesta dinero. Por eso se apunta al enseñar su
+  texto y no al tocarla: lo que sale más tarde por la cola no puede dar por empezada una que nadie ha visto.
+- Elegir una puerta es un alta de la cola. Hasta que contesta el servidor, la madriguera lleva el id de la puerta; dejarla
+  o borrarla antes de que salga es no abrirla, y después va con el id bueno.
 - Los textos y el reparto de una lectura están en `HiloTextos.kt`, con las palabras de la web. El dibujo del hilo
   (`TrazoHilo.kt`) sale del id de la madriguera: siempre el mismo.
 - Mientras algo se escribe, la pantalla vuelve a preguntar; con la app cerrada no se pregunta nada.
