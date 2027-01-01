@@ -32,7 +32,7 @@ class DatosTest {
         val h = m.unido()
         assertTrue(h.inicio.refresca() && h.avisos.refresca() && h.archivo.refresca() && h.digest(null).refresca())
         val i = h.inicio.estado.value.valor!!
-        assertEquals(listOf("dossier", "noticias", "asistente", "hola"), i.apps.map { it.id })
+        assertEquals(listOf("dossier", "noticias", "asistente", "leer", "hola"), i.apps.map { it.id })
         assertTrue(i.chat)
         assertEquals(2, i.sinLeer)
         val a = h.avisos.estado.value.valor!!
@@ -225,7 +225,8 @@ class DatosTest {
         s.responde["leer/item.saved"] = { mal(503, "unavailable") }
         assertTrue(h.digest(null).refresca())
         assertEquals(1, h.guardadas.value.size)
-        // A quien no tiene Leer (el ejemplo del inicio) no se le pregunta.
+        // A quien no lo tiene no se le pregunta.
+        s.responde["hub/home.get"] = { bien("""{"user":"luis","name":"Luis","apps":[{"id":"noticias","title":"Noticias"}]}""") }
         h.inicio.refresca()
         s.pedidos.clear()
         h.digest(null).refresca()
