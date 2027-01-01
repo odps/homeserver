@@ -14,6 +14,7 @@ import io.github.odps.homeserver.ui.FilaHabito
 import io.github.odps.homeserver.ui.aHoraHabitos
 import io.github.odps.homeserver.ui.aNumeroHabitos
 import io.github.odps.homeserver.ui.cadaHabito
+import io.github.odps.homeserver.ui.deHoy
 import io.github.odps.homeserver.ui.dibujoHabito
 import io.github.odps.homeserver.ui.fallaHabito
 import io.github.odps.homeserver.ui.filasHabitos
@@ -83,6 +84,14 @@ class FilasHabitosTest {
         assertFalse("secreto" in v.toString() || "otro" in v.toString())
         // Al pasar la medianoche, sin nada nuevo del servidor.
         assertEquals(listOf(false, false, false, false, false), filasHabitos(v, hoy.plusDays(1)).map { it.hecho })
+    }
+
+    @Test
+    fun `en el dia de Agenda salen los que tocan, y la cuenta es la de Habitos`() {
+        val v = HabitosPantalla(hoy, listOf(agua, leer, ingles, correr))
+        assertEquals(listOf("1", "2", "4"), v.deHoy(hoy).map { it.id })
+        assertEquals(1 to 2, v.cuenta(hoy)) // correr puede esperar a otro día
+        assertEquals(emptyList<Habito>(), HabitosPantalla(hoy, listOf(ingles)).deHoy(hoy))
     }
 
     @Test

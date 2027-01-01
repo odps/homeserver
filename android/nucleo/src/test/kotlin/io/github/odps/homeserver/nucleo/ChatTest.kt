@@ -29,6 +29,7 @@ import org.junit.Test
 private const val GET = "asistente/chat.get"
 private const val SEND = "asistente/chat.send"
 private const val ATTACH = "asistente/chat.attach"
+private const val CLEAR = "asistente/chat.clear"
 
 /** El chat del servidor, en pequeño: compara lo que trae la app con lo que hay, y espera a que cambie. */
 private class Charla(private val s: Servidor) {
@@ -42,6 +43,7 @@ private class Charla(private val s: Servidor) {
 
     init {
         s.responde[GET] = ::pagina
+        s.responde[CLEAR] = ::borra
         s.responde[SEND] = { p -> bien("""{"turn":${dice(p.texto("id")!!, p.texto("text") ?: "opción ${p.texto("option")}")}}""") }
     }
 
@@ -69,6 +71,14 @@ private class Charla(private val s: Servidor) {
         haciendo = """{"turn":$ultimo,"text":"$que"}"""
     }
 
+    /** chat.clear. */
+    fun borra(p: Pedido): MockResponse = synchronized(candado) {
+        if (items.any { "espera" in it }) return mal(409, "ocupada", "Espera a que conteste, o páralo, y vuelve a probar.")
+        if (p.texto("keep") == "true") items = items + RAYA else items = emptyList()
+        mas = null
+        bien("""{"seq":${++seq}}""")
+    }
+
     fun pagina(mas: Long?, vararg e: String) = synchronized(candado) {
         this.mas = mas
         items = e.toList()
@@ -91,6 +101,8 @@ private class Charla(private val s: Servidor) {
 private fun mensaje(id: Long, de: String, texto: String, cliente: String? = null) =
     """{"mensaje":{"id":$id,"turno":$id,"de":"$de","via":"web","cuando":"2026-11-09T08:00:00+01:00","texto":[{"b":"p","t":[{"v":"$texto"}]}]""" +
         cliente?.let { ""","id_cliente":"$it"""" }.orEmpty() + "}}"
+
+private const val RAYA = """{"raya":"Conversación nueva"}"""
 
 private fun dia(d: String) = """{"dia":"$d"}"""
 
@@ -138,6 +150,7 @@ class ChatTest {
         c.ubicacion(1.5, 2.5)
         mirando(c) { c.hasta { it.pendientes.isEmpty() } }
         assertEquals(1, s.de(ATTACH).size)
+        assertTrue(c.empieza(borra = true).isSuccess)
 
         fun lee(f: String) = entiende(PaginaChat.serializer(), fixture("asistente/$f"))
         assertNull(lee("chat.get-igual").elementos)
@@ -507,6 +520,141 @@ class ChatTest {
             s.valen.clear()
         }
         assertEquals(listOf("answer", "action"), llegan.toList())
+    }
+
+    @Test fun `borrar no deja nada aqui, menos lo que se esta escribiendo`() = prueba {
+        val charla = Charla(s)
+        charla.pagina(3, mensaje(3, "talia", "secreto"))
+        val h = m.unido()
+        val c = h.chat
+        c.guardaBorrador("a medias")
+        mirando(c) {
+            c.hasta { "secreto" in it.textos() }
+            assertTrue("secreto" in m.almacen.lee("chat-pagina")!!.decodeToString())
+            assertTrue(c.empieza(borra = true).isSuccess)
+            val e = c.estado.value
+            assertTrue(e.elementos.isEmpty() && e.antes == null && e.de != null && !e.enMarcha && !e.vaciando)
+            assertEquals("false", s.de(CLEAR).single().texto("keep"))
+            assertTrue(m.almacen.ficheros.values.none { "secreto" in it.decodeToString() })
+            c.escribe("hola")
+            c.hasta { it.pendientes.isEmpty() && it.textos() == listOf("hola") }
+        }
+        assertEquals("a medias", m.otraVez().chat.borrador())
+        m.sinRed = true
+        val otra = m.otraVez().chat
+        mirando(otra) { assertEquals(listOf("hola"), otra.hasta { it.de != null }.textos()) }
+    }
+
+    @Test fun `una pagina pedida antes de borrar no devuelve lo borrado`() = prueba {
+        val vieja = """{"seq":9,"items":[${mensaje(3, "talia", "secreto")}],"more":3}"""
+        val seBorra = CountDownLatch(1)
+        fun vacia() = s.de(CLEAR).isNotEmpty() && seBorra.count == 0L
+        s.responde[CLEAR] = { bien("""{"seq":20}""") }
+        // La espera larga y el lote de antes contestan cuando el móvil ya está borrando lo suyo.
+        s.responde[GET] = { p ->
+            if (p.texto("before") == null && "seq" !in p.cuerpo) bien(if (vacia()) """{"seq":20,"items":[]}""" else vieja)
+            else if (p.texto("seq") == "20") bien("""{"seq":20}""")
+            else {
+                seBorra.await(10, TimeUnit.SECONDS)
+                bien(vieja.replace("\"seq\":9", "\"seq\":10"))
+            }
+        }
+        val c = m.unido().chat
+        mirando(c) {
+            c.hasta { it.antes == 3L }
+            withTimeout(5_000) { while (s.de(GET).none { "seq" in it.cuerpo }) delay(10) }
+            val lote = launch(Dispatchers.Default) { c.lote(3) }
+            withTimeout(5_000) { while (s.de(GET).none { "before" in it.cuerpo }) delay(10) }
+            m.almacen.alGuardar = {
+                if (it == "chat-pagina" && seBorra.count > 0) {
+                    seBorra.countDown()
+                    Thread.sleep(400) // que lleguen, y esperen al candado
+                }
+            }
+            val vistos = CopyOnWriteArrayList<EstadoChat>()
+            val mira = launch(Dispatchers.Default) { c.estado.collect { vistos += it } }
+            assertTrue(c.empieza(borra = true).isSuccess)
+            lote.join()
+            delay(300)
+            mira.cancelAndJoin()
+            assertEquals(0L, seBorra.count)
+            assertTrue(vistos.dropWhile { it.elementos.isNotEmpty() }.let { l -> l.isNotEmpty() && l.all { it.elementos.isEmpty() } })
+            assertTrue(m.almacen.ficheros.values.none { "secreto" in it.decodeToString() })
+        }
+    }
+
+    @Test fun `empezar sin borrar lo deja todo a la vista`() = prueba {
+        val charla = Charla(s)
+        charla.pon(mensaje(3, "talia", "lo de antes"))
+        val c = m.unido().chat
+        mirando(c) {
+            c.hasta { "lo de antes" in it.textos() }
+            assertTrue(c.empieza(borra = false).isSuccess)
+            assertEquals(listOf("lo de antes"), c.estado.value.textos())
+            c.hasta { it.elementos.last().raya == "Conversación nueva" }
+        }
+        assertEquals("true", s.de(CLEAR).single().texto("keep"))
+    }
+
+    @Test fun `con algo a medias o sin red no se borra, y se dice`() = prueba {
+        val charla = Charla(s)
+        charla.pon(mensaje(3, "talia", "secreto"))
+        val c = m.unido().chat
+        suspend fun no(que: String) {
+            assertTrue(c.empieza(borra = true).fallo()!!.texto.startsWith(que))
+            assertTrue("secreto" in c.estado.value.textos() && !c.estado.value.vaciando)
+            assertTrue("secreto" in m.almacen.lee("chat-pagina")!!.decodeToString())
+        }
+        mirando(c) {
+            c.hasta { "secreto" in it.textos() }
+            m.sinRed = true
+            no("No hay conexión")
+            c.escribe("sin salir")
+            m.sinRed = false
+        }
+        no("Hay algo sin mandar")
+        assertEquals(0, s.de(CLEAR).size) // ni ha salido, ni se ha quedado para luego
+        mirando(c) {
+            c.hasta { it.pendientes.isEmpty() && it.elementos.any { e -> e.espera != null } }
+            no("Espera a que conteste")
+            charla.contesta("Ya.")
+            c.hasta { !it.enMarcha }
+            s.responde[CLEAR] = { mal(404, "not_found", "Eso no existe.") }
+            no("Tu servidor aún no sabe borrar la conversación.")
+            // Lo que no ha querido el servidor tampoco se pierde: es de la persona.
+            s.responde[SEND] = { mal(413, "demasiado_largo") }
+            c.escribe("rechazado")
+            c.hasta { it.pendientes.singleOrNull()?.motivo != null }
+            no("Hay algo sin mandar")
+        }
+        assertEquals("rechazado", c.estado.value.pendientes.single().texto)
+    }
+
+    @Test fun `lo que se escribe mientras se borra es de la conversacion nueva`() = prueba {
+        val charla = Charla(s)
+        charla.pon(mensaje(3, "talia", "secreto"))
+        val c = m.unido().chat
+        val entra = CountDownLatch(1)
+        val suelta = CountDownLatch(1)
+        s.responde[CLEAR] = { p ->
+            entra.countDown()
+            suelta.await(5, TimeUnit.SECONDS)
+            charla.borra(p)
+        }
+        mirando(c) {
+            c.hasta { "secreto" in it.textos() }
+            val borra = async(Dispatchers.Default) { c.empieza(borra = true) }
+            assertTrue(withContext(Dispatchers.IO) { entra.await(5, TimeUnit.SECONDS) })
+            assertTrue(c.estado.value.vaciando && c.empieza(borra = true).isFailure)
+            c.escribe("hola")
+            delay(300)
+            assertEquals(0, s.de(SEND).size)
+            suelta.countDown()
+            assertTrue(borra.await().isSuccess)
+            assertEquals(listOf("hola"), c.hasta { it.pendientes.isEmpty() }.textos())
+        }
+        assertEquals(1, s.de(CLEAR).size)
+        assertEquals(listOf("hola"), charla.dichos.toList())
     }
 
     @Test fun `lo que se deja a medio escribir sigue ahi al volver, y en un solo sitio`() = prueba {

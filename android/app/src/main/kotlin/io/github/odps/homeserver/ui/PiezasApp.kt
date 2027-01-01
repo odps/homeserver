@@ -119,7 +119,6 @@ import kotlinx.coroutines.launch
 /** Lo de arriba de una app. [enLaWeb]: qué más se hace allí; con [aLaWeb], sale en el menú. */
 @Composable
 fun AltoApp(titulo: String, estado: String, vuelve: () -> Unit, enLaWeb: String = "Todo lo demás", aLaWeb: (() -> Unit)? = null) {
-    var menu by remember { mutableStateOf(false) }
     val juntos = bajo && !letraGrande // en una fila, y queda sitio para lo que se ha venido a ver
     Row(Modifier.fillMaxWidth().heightIn(min = if (bajo) Medida.tap else 64.dp).padding(horizontal = 4.dp, vertical = if (bajo) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BotonIcono(Iconos.vuelve, "Volver", onClick = vuelve)
@@ -130,23 +129,28 @@ fun AltoApp(titulo: String, estado: String, vuelve: () -> Unit, enLaWeb: String 
             Text(titulo, Modifier.semantics { heading() }, style = Estilo.seccion, color = color.ink)
             if (estado.isNotEmpty()) Text(estado, style = Estilo.menor, color = color.muted)
         }
-        if (aLaWeb != null) Box {
-            BotonIcono(Iconos.puntos, "Más opciones") { menu = true }
-            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(Medida.r), containerColor = color.card) {
-                DropdownMenuItem(
-                    text = {
-                        Column(Modifier.padding(vertical = 8.dp)) {
-                            Text("Abrir en la web", style = Estilo.fila, color = color.ink)
-                            Text(enLaWeb, style = Estilo.menor, color = color.muted)
-                        }
-                    },
-                    onClick = {
-                        menu = false
-                        aLaWeb()
-                    },
-                )
-            }
-        }
+        if (aLaWeb != null) MenuALaWeb(enLaWeb, aLaWeb)
+    }
+}
+
+/** El «⋯» de lo que se hace en la web: [que]. */
+@Composable
+fun MenuALaWeb(que: String, aLaWeb: () -> Unit) = Box {
+    var menu by remember { mutableStateOf(false) }
+    BotonIcono(Iconos.puntos, "Más opciones") { menu = true }
+    DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(Medida.r), containerColor = color.card) {
+        DropdownMenuItem(
+            text = {
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text("Abrir en la web", style = Estilo.fila, color = color.ink)
+                    Text(que, style = Estilo.menor, color = color.muted)
+                }
+            },
+            onClick = {
+                menu = false
+                aLaWeb()
+            },
+        )
     }
 }
 

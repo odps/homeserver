@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,6 +91,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val RATOS = listOf(5, 15) // minutos que se tienen para leer
+const val GUARDADOS_EN_LA_WEB = "Favoritos, etiquetas y buscar dentro de los textos"
 private const val PARA_BUSCAR = 8 // con menos se ven de un vistazo
 
 /** Lo que se hace con un artículo. En el ámbito de la app: no depende de seguir en la pantalla. */
@@ -137,8 +139,16 @@ class ManosLeer(val leer: Leer, private val ambito: CoroutineScope, private val 
     fun comparte(f: LeerFila) = contexto.comparte(f.titulo, f.enlace)
 }
 
+/** Suelta, para quien no la tiene dentro de Noticias. */
 @Composable
 fun PantallaLeer(nucleo: Homeserver, vuelve: () -> Unit) {
+    var abierto by rememberSaveable { mutableStateOf<String?>(null) }
+    Guardados(nucleo, abierto, { abierto = it }, vuelve)
+}
+
+/** Lo guardado o, con [abierto], uno para leerlo. [vuelve]: null dentro de Noticias, que ya lleva lo de arriba. */
+@Composable
+fun Guardados(nucleo: Homeserver, abierto: String?, abre: (String?) -> Unit, vuelve: (() -> Unit)?) {
     val leer = nucleo.leer
     val contexto = LocalContext.current
     val voz = LocalVoz.current
@@ -150,11 +160,10 @@ fun PantallaLeer(nucleo: Homeserver, vuelve: () -> Unit) {
     LaunchedEffect(e.de) { manos.haz { leer.preparaTextos() } } // sigue aunque se cierre la pantalla: es para el metro
     MiraLoQueBaja(leer, e.valor?.pendientes.orEmpty().any { !it.listo && !it.fallido })
 
-    var abierto by rememberSaveable { mutableStateOf<String?>(null) }
     // Se ha quitado, aquí o en otro sitio.
     val falta = abierto != null && e.valor?.filas?.none { it.id == abierto } == true
-    LaunchedEffect(falta) { if (falta) abierto = null }
-    BackHandler(abierto != null) { abierto = null }
+    LaunchedEffect(falta) { if (falta) abre(null) }
+    BackHandler(abierto != null) { abre(null) }
 
     // Desde el widget. Antes de abrirlo hay que saber por dónde iba.
     val app = contexto.aplicacion
@@ -162,14 +171,14 @@ fun PantallaLeer(nucleo: Homeserver, vuelve: () -> Unit) {
     LaunchedEffect(tocada) {
         val id = tocada?.takeIf { it.first == "leer" }?.second ?: return@LaunchedEffect
         leer.leeSitios()
-        if (leer.lista.loGuardado()?.filas?.any { it.id == id } == true) abierto = id
+        if (leer.lista.loGuardado()?.filas?.any { it.id == id } == true) abre(id)
         app.cosaTocada.value = null
     }
 
     val sitios = rememberSaveableStateHolder()
     Crossfade(abierto, animationSpec = corto(), label = "lector") { id ->
-        if (id == null) sitios.SaveableStateProvider("lista") { ListaLeer(nucleo, e, manos, vuelve) { abierto = it } }
-        else e.valor?.filas?.find { it.id == id }?.let { LectorLeer(it, manos) { abierto = null } }
+        if (id == null) sitios.SaveableStateProvider("lista") { ListaLeer(nucleo, e, manos, vuelve, abre) }
+        else e.valor?.filas?.find { it.id == id }?.let { LectorLeer(it, manos) { abre(null) } }
     }
 }
 
@@ -190,7 +199,7 @@ private fun MiraLoQueBaja(leer: Leer, hay: Boolean) {
 }
 
 @Composable
-private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer, vuelve: () -> Unit, abre: (String) -> Unit) {
+private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer, vuelve: (() -> Unit)?, abre: (String) -> Unit) {
     val leer = manos.leer
     val web = web(nucleo)
     val v = e.valor
@@ -218,12 +227,22 @@ private fun ListaLeer(nucleo: Homeserver, e: Estado<LeerLista>, manos: ManosLeer
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // Por qué se ve lo de antes va en su nota, con la hora.
-        AltoApp("Leer", comoVa(leer, e.copy(fallo = null)).orEmpty(), vuelve, enLaWeb = "Favoritos, etiquetas y buscar dentro de los textos") { web.abre(app = "leer") }
-        if (e.de != null) Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) {
-            Solapa("Pendientes", !archivo) { archivo = false }
-            Solapa("Archivo", archivo) { archivo = true }
+        val comoVa = comoVa(leer, e.copy(fallo = null)).orEmpty()
+        if (vuelve != null) {
+            AltoApp("Guardados", comoVa, vuelve, GUARDADOS_EN_LA_WEB) { web.abre(app = "leer") }
+            if (e.de != null) Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) {
+                Solapa("Pendientes", !archivo) { archivo = false }
+                Solapa("Archivados", archivo) { archivo = true }
+            }
+            Linea()
+        } else if (e.de != null) {
+            // Debajo de las solapas de Noticias, otras iguales se confundían.
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).padding(top = if (bajo) 0.dp else Medida.s1).selectableGroup(), Arrangement.spacedBy(7.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Pildora("Pendientes", !archivo, papel = Role.RadioButton) { archivo = false }
+                Pildora("Archivados", archivo, papel = Role.RadioButton) { archivo = true }
+                if (comoVa.isNotEmpty()) Text(comoVa, Modifier.padding(start = 5.dp), style = Estilo.menor, color = color.muted)
+            }
         }
-        Linea()
         Tirable({ leer.lista.refresca() }, Modifier.weight(1f)) {
             // Cada una guarda por dónde iba.
             rememberSaveableStateHolder().SaveableStateProvider(archivo) {

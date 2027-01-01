@@ -205,6 +205,8 @@ data class EstadoChat(
     val de: Instant? = null,
     val cargando: Boolean = false,
     val fallo: Fallo? = null,
+    /** Se está empezando de cero: [Chat.empieza]. */
+    val vaciando: Boolean = false,
 ) {
     /** Queda algo por salir o por contestar: al irse de la app hace falta [Chat.esperaRespuesta]. */
     val enMarcha: Boolean
@@ -324,6 +326,8 @@ class Chat internal constructor(
     private var saliendo: String? = null
     private var visto = 0L // el último mensaje que se ha visto o notificado
     private var vistas = emptySet<String>() // y las preguntas
+    private var vaciando = false
+    private var borradas = 0 // las veces que se ha borrado: lo pedido antes ya no vale
 
     private val mirando = MutableStateFlow(0) // cuántas pantallas
     private val motor = Mutex() // uno solo pide y manda a la vez
@@ -412,6 +416,37 @@ class Chat internal constructor(
         intenta { entiende(AvisoChat.serializer(), pide("chat.action") { put("data", dato) }) }
     }
 
+    /**
+     * Un chat nuevo. [borra]: lo de antes se quita del servidor y de aquí; si no, se sigue viendo, detrás de una raya.
+     * Necesita red, y con algo sin mandar no se hace: dejarlo para luego se llevaría lo que se hable entre medias.
+     */
+    suspend fun empieza(borra: Boolean): Result<Unit> = withContext(NonCancellable) {
+        intenta {
+            val v = enLocal {
+                val v = vinculo.value ?: throw desvinculado()
+                carga()
+                if (vaciando) throw rechazo("Un momento, que ya se está haciendo.")
+                if (cola.isNotEmpty()) throw rechazo("Hay algo sin mandar. Espera a que salga, o descártalo, y vuelve a probar.")
+                vaciando = true // lo que se escriba desde aquí espera: es ya de la conversación nueva
+                pinta()
+                v
+            }
+            try {
+                val r = entiende(Aceptada.serializer(), pide("chat.clear") { put("keep", !borra) })
+                if (borra) enLocal { if (vinculo.value == v) enLimpio(r.seq ?: 0) }
+            } catch (a: Averia) {
+                throw if (a.fallo == Fallo.ServidorAnterior) rechazo("Tu servidor aún no sabe borrar la conversación. Actualízalo.") else a
+            } finally {
+                enLocal {
+                    vaciando = false
+                    pinta()
+                }
+                hayQueMandar.update { it + 1 }
+                hayQuePedir.update { it + 1 }
+            }
+        }
+    }
+
     /** Pone otra vez en la cola, al final, algo RECHAZADO. */
     suspend fun reenvia(id: String): Result<Unit> = intenta {
         withContext(NonCancellable) {
@@ -487,6 +522,7 @@ class Chat internal constructor(
         saliendo = null
         visto = 0
         vistas = emptySet()
+        vaciando = false
         pinta()
     }
 
@@ -563,7 +599,9 @@ class Chat internal constructor(
     /** true: hay algo nuevo. */
     private suspend fun pidePagina(v: Vinculo, entera: Boolean): Boolean {
         var hechas = emptySet<String>()
+        var deAntes = 0
         val cuerpo = enLocal {
+            deAntes = borradas
             hechas = cola.filter { it.hecha }.mapTo(HashSet()) { it.id }
             buildJsonObject {
                 if (entera) return@buildJsonObject
@@ -580,6 +618,7 @@ class Chat internal constructor(
         val r = entiende(PaginaChat.serializer(), llama { sesion.manda("asistente/chat.get", cuerpo.enCuerpo(), plazo = PLAZO_ESPERA) })
         return enLocal {
             if (vinculo.value != v) throw desvinculado()
+            if (borradas != deAntes) return@enLocal true // trae lo que se acaba de borrar
             val cambia = r.elementos != null || r.haciendo != haciendo
             val vuelve = fallo != null
             r.elementos?.conSuHora()?.let { nueva ->
@@ -634,7 +673,7 @@ class Chat internal constructor(
     private suspend fun vacia(v: Vinculo): Boolean {
         while (true) {
             val e = enLocal {
-                cola.firstOrNull { it.sale }?.takeIf { vinculo.value == v }?.also {
+                cola.firstOrNull { it.sale }?.takeIf { vinculo.value == v && !vaciando }?.also {
                     saliendo = it.id
                     pinta()
                 }
@@ -817,6 +856,19 @@ class Chat internal constructor(
         if (mirando.value > 0 && apuntaVisto()) guardaPagina()
     }
 
+    /** La conversación se ha borrado. Lo que haya en la cola es de la nueva. */
+    private fun enLimpio(hasta: Long) {
+        borradas++
+        arriba = emptyList()
+        pagina = emptyList()
+        seq = hasta
+        haciendo = null
+        antes = null
+        de = reloj.instant()
+        guardaPagina()
+        pinta()
+    }
+
     private fun guardaPagina() {
         val cuando = de ?: return
         // Lo de arriba no se guarda: lo anterior vuelve a empezar en la página.
@@ -876,7 +928,7 @@ class Chat internal constructor(
                 }
                 Pendiente(it.id, it.texto, it.tipo, it.nombre, it.tamano, estado, it.motivo)
             },
-            haciendo, antes, falta, de, cargando, fallo,
+            haciendo, antes, falta, de, cargando, fallo, vaciando,
         )
     }
 

@@ -1,6 +1,7 @@
 package io.github.odps.homeserver
 
 import io.github.odps.homeserver.ui.Acento
+import io.github.odps.homeserver.ui.AcentoAgenda
 import io.github.odps.homeserver.ui.AcentoCompra
 import io.github.odps.homeserver.ui.AcentoInicio
 import io.github.odps.homeserver.ui.AcentoLibros
@@ -56,16 +57,18 @@ class TokensTest {
 
     @Test
     fun `los acentos son los de sus paginas`() {
-        fun compara(fichero: String, a: Acento) {
-            val (claro, oscuro) = Regex("""ui\.Accent\{Light: "(#\w+)", Dark: "(#\w+)"""").find(raiz.resolve(fichero).readText())!!.destructured
+        fun compara(fichero: String, a: Acento, desde: String = "") {
+            val (claro, oscuro) = Regex("""ui\.Accent\{Light: "(#\w+)", Dark: "(#\w+)"""").find(raiz.resolve(fichero).readText().substringAfter(desde))!!.destructured
             assertEquals(fichero, claro to oscuro, hex(a.claro.value.toLong()) to hex(a.oscuro.value.toLong()))
         }
         compara("internal/gateway/hub/hub.go", AcentoInicio)
-        compara("apps/noticias/web.go", AcentoNoticias)
+        // Las que llevan a otra dentro lo tienen donde lo ven las dos.
+        compara("platform/juntas/juntas.go", AcentoNoticias, "var Noticias =")
+        compara("platform/juntas/juntas.go", AcentoAgenda, "var Agenda =")
         compara("apps/asistente/app.go", AcentoTalia)
         compara("apps/compra/web.go", AcentoCompra)
-        // Dossier está en otro repositorio, y Libros tiene su propia hoja de estilo.
-        AppsNativas.values.filter { it.id != "dossier" && it.id != "libros" }.forEach { compara("apps/${it.id}/web.go", it.acento) }
+        // Dossier está en otro repositorio, Libros tiene su propia hoja de estilo, y Hábitos y Guardados van en la web con el de la que las lleva.
+        AppsNativas.values.filter { it.id !in setOf("dossier", "libros", "agenda", "habitos", "leer") }.forEach { compara("apps/${it.id}/web.go", it.acento) }
         val libros = Regex("""--accent: (#\w{6});""").findAll(raiz.resolve("apps/libros/web/assets/app.css").readText()).map { it.groupValues[1] }.distinct().toList()
         assertEquals(libros, listOf(AcentoLibros.claro, AcentoLibros.oscuro).map { hex(it.value.toLong()) })
     }

@@ -203,7 +203,7 @@ fun LineaHoy.dice(app: String): String = listOf(cuando, texto).filter { it.isNot
 
 // ---- Seguir leyendo ----
 
-/** Un [libro] o un artículo de Leer. */
+/** Un [libro] o un artículo de Guardados. */
 data class Leyendo(
     val app: String,
     val id: String,
@@ -223,7 +223,7 @@ fun quedaDeLeer(minutos: Int, parte: Float?): Int = if (minutos == 0) 0 else cei
 fun widgetLeyendo(libros: Estado<LibrosInicio>, leer: Estado<LeerLista>, sitios: Map<String, LeerSitio>, apps: Set<String>?, ahora: Instant): VistaWidget<Leyendo> {
     val medianoche = ahora.atZone(AGENDA_ZONA).medianoche()
     fun solo(frase: String) = VistaWidget<Leyendo>("", frase = frase, hasta = medianoche)
-    if (apps != null && "libros" !in apps && "leer" !in apps) return solo("Aquí sale lo que lees en Libros o en Leer, y no tienes ninguna de las dos.")
+    if (apps != null && "libros" !in apps && "leer" !in apps) return solo("Aquí sale lo que lees en Libros o en Guardados, y no tienes ninguna de las dos.")
     val deLibros = libros.valor.takeIf { apps == null || "libros" in apps }
     val deLeer = leer.valor.takeIf { apps == null || "leer" in apps }
     if (deLibros == null && deLeer == null) return solo("Abre lo que estés leyendo una vez, y lo tendrás aquí.")

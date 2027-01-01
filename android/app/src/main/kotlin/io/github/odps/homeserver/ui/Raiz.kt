@@ -207,9 +207,12 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         }
     }
 
+    val contexto = LocalContext.current
+    val app = contexto.aplicacion
     val hayChat = inicio.valor?.chat ?: (ruta == TALIA)
     // Del núcleo, y no de lo que se ve: al arrancar puede ir un dibujo por delante.
     fun suyas() = nucleo.inicio.estado.value.valor?.apps?.mapTo(HashSet()) { it.id }
+    fun dentroDe(id: String) = nucleo.inicio.estado.value.valor?.dentroDe(id)
     fun sitio(enlace: String) = sitioDe(enlace, suyas(), nucleo.inicio.estado.value.valor?.chat == true)
 
     fun ve(a: String) {
@@ -221,22 +224,39 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
             restoreState = true
         }
     }
-    /** Desde el inicio o desde fuera. false: no es de esta cuenta, y se ha dicho. */
+    /** A su portada, y no al día que se dejó abierto. [seccion]: la suya o la de la app que lleva dentro. */
+    fun aNoticias(seccion: String) {
+        app.seccionTocada.value = seccion
+        if (nav.currentDestination?.route == NOTICIAS) return
+        ve(NOTICIAS)
+        nav.popBackStack(NOTICIAS, inclusive = false)
+    }
+    /** Desde el inicio o desde fuera. La que va dentro de otra se abre allí. false: no es de esta cuenta, y se ha dicho. */
     fun aApp(id: String): Boolean {
         if (suyas()?.contains(id) == false) {
             voz.di("${AppsNativas[id]?.titulo ?: "Esa app"} no está en tu cuenta.")
             return false
         }
-        if (nav.currentBackStackEntry?.arguments?.getString("id") == id) return true
+        val donde = dentroDe(id) ?: id
+        if (donde == NOTICIAS) {
+            aNoticias(id)
+            return true
+        }
+        app.seccionTocada.value = id
+        if (nav.currentBackStackEntry?.arguments?.getString("id") == donde) return true
         nav.popBackStack(APP, inclusive = true)
         nav.popBackStack(INICIO, inclusive = false, saveState = true)
-        nav.navigate(Rutas.app(id)) { launchSingleTop = true }
+        nav.navigate(Rutas.app(donde)) { launchSingleTop = true }
         return true
     }
     fun abre(ruta: String) {
+        val id = ruta.substringAfter("app/", "")
+        val donde = dentroDe(id)
+        if (ruta == NOTICIAS || donde == NOTICIAS) return aNoticias(id.ifEmpty { NOTICIAS })
         if (ruta in RAICES) return ve(ruta)
         if (ruta.startsWith("$NOTICIAS/")) ve(NOTICIAS) // un día cuelga de su pestaña
-        nav.navigate(ruta) { launchSingleTop = true }
+        if (id.isNotEmpty()) app.seccionTocada.value = id
+        nav.navigate(donde?.let(Rutas::app) ?: ruta) { launchSingleTop = true }
     }
     /** Un enlace de un aviso o de Talia. Encima de donde se estaba: «atrás» vuelve ahí. false: es de la web. */
     fun enlaza(enlace: String): Boolean {
@@ -248,8 +268,6 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         return true
     }
 
-    val contexto = LocalContext.current
-    val app = contexto.aplicacion
     // Lo que se ha tocado fuera de la app espera a saber qué hay en la cuenta: recién abierta, aún se está leyendo del disco.
     // Se lee aquí, y no en el inicio, porque se puede volver a otra pestaña.
     var listo by remember { mutableStateOf(false) }
@@ -295,12 +313,13 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
         val id = appTocada ?: return@LaunchedEffect
         if (!listo) return@LaunchedEffect
         app.appTocada.value = null
-        if (id == INICIO || id == NOTICIAS && suyas()?.contains(id) != false) ve(id)
+        if (id == INICIO) ve(id)
+        else if (id == NOTICIAS && suyas()?.contains(id) != false) aNoticias(id)
         else if (!aApp(id)) {
             app.anadirEn.value = null
             app.cosaTocada.value = null
         }
-        // Lo de Leer lo abre su pantalla. Lo demás, encima, y solo si está en lo guardado.
+        // Lo de Guardados lo abre su pantalla. Lo demás, encima, y solo si está en lo guardado.
         val (de, cosa) = app.cosaTocada.value?.takeIf { it.first != "leer" } ?: return@LaunchedEffect
         app.cosaTocada.value = null
         ambito.launch {

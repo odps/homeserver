@@ -160,6 +160,9 @@ fun renglones(texto: String): List<List<Renglon>> {
 
 private fun tal(texto: String) = listOf(listOf(Renglon(null, texto)))
 
+/** La orden de borrar la conversación: aquí no se manda, se confirma. Se lee como en el servidor (parteOrden, hilo.go). */
+fun pideBorrar(texto: String) = texto.trim().substringBefore(' ').lowercase() == "/borrar"
+
 /** Cuándo sale lo que está en cola: si es el servidor el que no contesta, que nadie mire su wifi. */
 fun cuandoSale(fallo: Fallo?) = when (fallo) {
     Fallo.SinRed -> "Saldrá en cuanto haya conexión"

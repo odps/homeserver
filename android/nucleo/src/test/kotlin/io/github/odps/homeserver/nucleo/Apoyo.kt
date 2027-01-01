@@ -32,6 +32,7 @@ class AlmacenDePrueba : Almacen {
     @Volatile var lleno: String? = null // el que ya no cabe
     @Volatile var ilegible: String? = null // el que no se deja leer, solo una vez
     @Volatile var leQuedan: Int? = null // cuántas veces escribe antes de que muera la app
+    @Volatile var alGuardar: (String) -> Unit = {}
     val muerto get() = leQuedan == 0
     override fun lee(nombre: String): ByteArray? {
         if (nombre == ilegible) return null.also { ilegible = null }
@@ -40,6 +41,7 @@ class AlmacenDePrueba : Almacen {
 
     override fun guarda(nombre: String, datos: ByteArray) {
         check(nombre.matches(Regex("[a-z0-9-]+"))) { nombre }
+        alGuardar(nombre)
         if (nombre == lleno) throw java.io.IOException("lleno")
         if (muerto) return
         leQuedan = leQuedan?.dec()

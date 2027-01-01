@@ -69,9 +69,14 @@ puede bajar a tiempo, sale «Tienes un aviso nuevo» y se cambia por el de verda
 - Un enlace de un aviso o de Talia pasa por `sitioDe` (`ui/Enlaces.kt`): si es una app de la cuenta con pantalla
   aquí, va a ella; si es una página de dentro, a la web. Cartera y Papeles van siempre a su pantalla, detrás de la
   huella. Uno de fuera nunca abre una pantalla, y uno raro (`..`, `//`, `%2e`) no se abre.
+- Una app puede verse dentro de otra: Hábitos en Agenda y Guardados (`leer`) en Noticias. Lo dice el servidor con
+  `inside` en `home.get`, y solo si la cuenta tiene las dos; sin él, cada una en su pantalla y con su icono. Siguen siendo
+  apps aparte, con su cola y su caché, y por fuera se llaman igual: el `id` en enlaces, avisos, widgets y accesos no
+  cambia. `Raiz` abre la que la lleva y deja en `seccionTocada` qué parte enseñar. Una pareja nueva va en `JUNTAS`
+  (`nucleo/Modelos.kt`) y en la pantalla que la lleve.
 - Los accesos del icono (`xml/accesos.xml`) pasan por `AccesoActivity`: abiertos sobre la principal, Android la
   cerraría con lo que se estuviera escribiendo.
-- «Compartir» tiene cuatro destinos, que son alias de `CompartirActivity`: Leer después guarda el enlace; Talia y
+- «Compartir» tiene cuatro destinos, que son alias de `CompartirActivity`: Guardados guarda el enlace; Talia y
   Papeles se abren con lo compartido puesto, sin mandarlo; Compra pregunta antes. No se leen ficheros `file:` ni los
   de la propia app.
 
@@ -215,6 +220,8 @@ class Notas internal constructor(casa: Homeserver) : AppConCola(casa, "notas", s
 
 ## Hábitos
 
+- Se ve en tres sitios con las mismas piezas: suelta (`PantallaHabitos`), en su sección de Agenda (`SeccionHabitos`) y
+  en el día de hoy de Agenda (`habitosDeHoy`).
 - La racha se cuenta aquí con las marcas de los 14 días y, si llega hasta el principio, se le suma lo que dijo
   el servidor de antes: sale igual sin red y al pasar la medianoche.
 - Cada marca es su propia cosa en la cola, y no el hábito: su respuesta trae el `rev` del hábito, y un cambio

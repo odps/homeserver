@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,6 +71,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
@@ -90,6 +93,7 @@ import io.github.odps.homeserver.nucleo.AgendaSuceso
 import io.github.odps.homeserver.nucleo.AgendaTarea
 import io.github.odps.homeserver.nucleo.AgendaUnDia
 import io.github.odps.homeserver.nucleo.Fallo
+import io.github.odps.homeserver.nucleo.HabitosPantalla
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.agendaAhora
 import io.github.odps.homeserver.nucleo.agendaDe
@@ -106,13 +110,14 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val LINEAS_MANDA = 3 // las del título de lo que viene: más taparían el día
 private const val SE_QUEDA = 4_000L // la hecha, bajo el dedo, antes de irse
 
-private enum class Pestana(val nombre: String) { HOY("Hoy"), TAREAS("Tareas"), MES("Mes") }
+private enum class Pestana(val nombre: String) { HOY("Hoy"), TAREAS("Tareas"), MES("Mes"), HABITOS("Hábitos") }
 
 /** Lo que se hace con la agenda. En el ámbito de la app: no depende de seguir en la pantalla. */
 class ManosAgenda(
@@ -191,13 +196,25 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     val voz = LocalVoz.current
     val toque = LocalHapticFeedback.current
 
-    var pestana by rememberSaveable { mutableStateOf(Pestana.HOY) }
+    // Los hábitos, si van dentro. Son su app de siempre, con sus datos y su cola: aquí solo se ven.
+    val habitos = nucleo.habitos
+    val inicio by nucleo.inicio.estado.collectAsStateWithLifecycle()
+    val deHabitos = if (inicio.valor?.dentroDe("habitos") == "agenda") mira(habitos.pantalla) else null
+    if (deHabitos != null) AlVolverLaRed { habitos.pantalla.refresca() }
+    val noDeHabitos = if (deHabitos != null) noHabitos(habitos) else emptyList()
+    var hojaHabito by rememberSaveable { mutableStateOf<String?>(null) }
+    val manosHabitos = manosHabitos(habitos) { hojaHabito = it }
+
+    val tocada by app.seccionTocada.collectAsStateWithLifecycle()
+    var elegida by rememberSaveable { mutableStateOf(if (tocada == "habitos") Pestana.HABITOS else Pestana.HOY) }
+    val pestana = if (elegida == Pestana.HABITOS && deHabitos == null) Pestana.HOY else elegida
+    var deFuera by rememberSaveable { mutableStateOf(elegida == Pestana.HABITOS) } // se ha abierto por sus hábitos: «atrás» sale
     var mes by rememberSaveable { mutableStateOf(YearMonth.from(hoy)) }
     var elegido by rememberSaveable { mutableStateOf(hoy) } // en el mes
 
     AlVolverLaRed {
         agenda.hoy.refresca()
-        if (pestana == Pestana.MES) agenda.meses["$mes"].refresca()
+        if (elegida == Pestana.MES) agenda.meses["$mes"].refresca()
     }
 
     // Lo que hay abierto en una hoja, entero (ver enTexto). Lo rechazado, por su clave.
@@ -206,6 +223,7 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     var cambiandoEvento by rememberSaveable { mutableStateOf<String?>(null) }
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
     var nuevo by rememberSaveable { mutableStateOf<Pair<LocalDate, LocalTime?>?>(null) } // un evento, y para cuándo
+    var nuevaTarea by rememberSaveable { mutableStateOf(false) }
     val manos = remember(agenda, toque, voz, web) {
         ManosAgenda(agenda, app.ambito, toque, voz, web, { cambiando = it.enTexto() }, { viendo = it.enTexto() }, { corrigiendo = it.clave })
     }
@@ -219,14 +237,23 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     val texto = rememberTextFieldState()
     val lista = rememberLazyListState()
     fun ve(a: Pestana) {
-        pestana = a
+        elegida = a
+        deFuera = false
         lista.requestScrollToItem(0)
     }
-    BackHandler(pestana != Pestana.HOY) { ve(Pestana.HOY) }
+    BackHandler(pestana != Pestana.HOY && !deFuera) { ve(Pestana.HOY) }
+    LaunchedEffect(tocada) {
+        when (tocada) {
+            "habitos" -> if (elegida != Pestana.HABITOS) ve(Pestana.HABITOS)
+            "agenda" -> if (elegida == Pestana.HABITOS) ve(Pestana.HOY)
+            else -> return@LaunchedEffect
+        }
+        app.seccionTocada.value = null
+    }
     DiceLoNoQuerido(noes.size, lista)
 
     var apuntando by remember { mutableStateOf(false) }
-    val deSerie = when (pestana) { Pestana.HOY -> hoy; Pestana.TAREAS -> null; Pestana.MES -> elegido }
+    val deSerie = when (pestana) { Pestana.HOY -> hoy; Pestana.TAREAS, Pestana.HABITOS -> null; Pestana.MES -> elegido }
     // Aquí, y no en la caja, que al girar cambia de sitio.
     var cuando by rememberSaveable(deSerie) { mutableStateOf<Pair<LocalDate?, LocalTime?>>(deSerie to null) }
     val apunta = @Composable { m: Modifier ->
@@ -236,19 +263,30 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
     val anterior = e.fallo == Fallo.ServidorAnterior && e.de == null
     val conEvento = deSerie != null && !anterior
     val conMas = conEvento && (bajo || letraGrande)
+    val anadir = @Composable { m: Modifier, boton: @Composable (String, () -> Unit) -> Unit ->
+        Anadir(deHabitos != null, m, if (conMas) 0.dp else Medida.s3, { nuevo = deSerie!! to null }, { nuevaTarea = true }, { hojaHabito = NUEVO_HABITO }, boton)
+    }
     // Las que esperan al «Deshacer» no están pendientes de nada.
     val esperan = agenda.porMandar.collectAsStateWithLifecycle().value - agenda.enMargen.collectAsStateWithLifecycle().value
     Column(Modifier.fillMaxSize().imePadding()) {
-        AltoApp("Agenda", comoVa(esperan.size, e.copy(fallo = null)).orEmpty(), vuelve, enLaWeb = "Correo, contactos, rutinas y ajustes") { web.abre(app = "agenda") }
-        if (!anterior) {
-            Pestanas(pestana, tareas.count { !it.hecha }, ::ve)
-            if (!conApuntar) apunta(Modifier.padding(horizontal = Medida.s3))
+        if (pestana == Pestana.HABITOS) AltoApp("Agenda", comoVanHabitos(habitos, deHabitos!!), vuelve, HABITOS_EN_LA_WEB) { web.abre(app = "habitos") }
+        else {
+            val suyos = if (deHabitos != null) habitos.cambios.collectAsStateWithLifecycle().value else 0
+            AltoApp("Agenda", comoVa(esperan.size + suyos, e.copy(fallo = null)).orEmpty(), vuelve, enLaWeb = "Correo, contactos, rutinas y ajustes") { web.abre(app = "agenda") }
         }
+        if (!anterior) {
+            Pestanas(pestana, deHabitos != null, tareas.count { !it.hecha }, ::ve)
+            if (!conApuntar && pestana != Pestana.HABITOS) apunta(Modifier.padding(horizontal = Medida.s3))
+        }
+        if (pestana == Pestana.HABITOS) return@Column SeccionHabitos(habitos, deHabitos!!, web, Modifier.weight(1f))
         Linea()
         Box(Modifier.weight(1f)) {
             Tirable({
-                agenda.hoy.refresca()
-                if (pestana == Pestana.MES) agenda.meses["$mes"].refresca()
+                coroutineScope {
+                    if (deHabitos != null) launch { habitos.pantalla.refresca() }
+                    agenda.hoy.refresca()
+                    if (pestana == Pestana.MES) agenda.meses["$mes"].refresca()
+                }
             }) {
                 // Tumbado casi todo queda a la altura del «+»: va a su lado, y no encima.
                 LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(start = Medida.s3, end = Medida.s3 + if (conMas && bajo) AL_LADO_DEL_MAS else 0.dp)) {
@@ -273,7 +311,7 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
                             else -> item("espera") { Esperando() }
                         }
                     } else when (pestana) {
-                        Pestana.HOY -> hoy(v!!, tareas, ahora, manos)
+                        Pestana.HOY, Pestana.HABITOS -> hoy(v!!, tareas, ahora, manos) { if (deHabitos != null) habitosDeHoy(deHabitos, noDeHabitos.size, hoy, manosHabitos) { ve(Pestana.HABITOS) } }
                         Pestana.TAREAS -> tareas(tareas, v!!.mas, ahora, manos)
                         Pestana.MES -> {
                             val dias = agendaMes(mes, meses?.valor, v, tareas)
@@ -298,10 +336,10 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
                     item("pie") { Spacer(Modifier.height(if (conMas) DEBAJO_DEL_MAS else Medida.s4)) }
                 }
             }
-            if (conMas && !apuntando) Flotante("Apuntar evento", Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { nuevo = deSerie to null }
+            if (conMas && !apuntando) anadir(Modifier.align(Alignment.BottomEnd).alPie().padding(Medida.s3)) { que, toca -> Flotante(que, toca = toca) }
         }
         // Encima de la lista tapaba el «⋯» de la última fila.
-        if (conEvento && !conMas && !apuntando) BotonAlPie("Apuntar evento") { nuevo = deSerie to null }
+        if (conEvento && !conMas && !apuntando) anadir(Modifier) { que, toca -> BotonAlPie(que, onClick = toca) }
     }
 
     cambiando?.let { texto ->
@@ -330,6 +368,10 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
                 entero = !esProvisional(s.id), s.notas.takeIf { s.cortadas }, sigueEnLaWeb = { web.abre(ruta = s.ruta) },
             )
         }
+    }
+    if (nuevaTarea) HojaTareaAgenda("Tarea nueva", AgendaEscrito("", deSerie), hoy, { nuevaTarea = false }, { x -> manos.apunta(x, hoy, seVe = x.dia == deSerie) })
+    hojaHabito?.let { h ->
+        HojasHabitos(h, { hojaHabito = it }, deHabitos?.valor ?: HabitosPantalla(), noDeHabitos, hoy, hoy, manosHabitos) { voz.di("Hábito creado: ${it.nombre}", "Ver", { ve(Pestana.HABITOS) }) }
     }
     nuevo?.let { (dia, hora) ->
         val escrito = remember { "${texto.text}" }
@@ -369,13 +411,43 @@ private fun seVan(v: AgendaHoy?): Set<String> {
 }
 
 @Composable
-private fun Pestanas(esta: Pestana, pendientes: Int, ve: (Pestana) -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) {
-        Pestana.entries.forEach { p ->
+private fun Pestanas(esta: Pestana, conHabitos: Boolean, pendientes: Int, ve: (Pestana) -> Unit) =
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = Medida.s3).selectableGroup(), Arrangement.spacedBy(22.dp)) { // con la letra muy grande, en dos líneas
+        Pestana.entries.filter { it != Pestana.HABITOS || conHabitos }.forEach { p ->
             val cuantas = pendientes.takeIf { p == Pestana.TAREAS && it > 0 }
             Solapa(listOfNotNull(p.nombre, cuantas).joinToString(" "), p == esta, cuantas?.let { "${p.nombre}, $it pendientes" }) { ve(p) }
         }
     }
+
+/** El gesto de Agenda. Con los hábitos dentro se elige qué es; sin ellos, un evento. [sangra]: el botón de abajo ocupa de lado a lado, y su menú no. */
+@Composable
+private fun Anadir(conHabitos: Boolean, modifier: Modifier, sangra: Dp, evento: () -> Unit, tarea: () -> Unit, habito: () -> Unit, boton: @Composable (String, () -> Unit) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        boton(if (conHabitos) "Añadir" else "Apuntar evento") { if (conHabitos) menu = true else evento() }
+        DropdownMenu(menu, { menu = false }, offset = DpOffset(sangra, 0.dp), shape = RoundedCornerShape(Medida.r), containerColor = color.card) {
+            val cierra = { menu = false }
+            Opcion("Evento", "Pasa un día o a una hora", cierra, evento)
+            Opcion("Tarea", "Se hace una vez", cierra, tarea)
+            Opcion("Hábito", "Se repite, y lo marcas cada vez. Un horario fijo, como el trabajo, es una rutina: se pone en la web", cierra, habito)
+        }
+    }
+}
+
+/** Una de un menú. [pie]: qué es, si su nombre no basta. */
+@Composable
+private fun Opcion(nombre: String, pie: String?, cierra: () -> Unit, haz: () -> Unit) = DropdownMenuItem(
+    text = {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            Text(nombre, style = Estilo.fila, color = color.ink)
+            if (pie != null) Text(pie, style = Estilo.menor, color = color.muted)
+        }
+    },
+    onClick = {
+        cierra()
+        haz()
+    },
+)
 
 /** Una línea y listo. El día sale de la pestaña en la que se está, y se cambia ahí mismo. */
 @Composable
@@ -412,7 +484,8 @@ private fun DondeSeApunta(
 
 // ---- Hoy ----
 
-private fun LazyListScope.hoy(v: AgendaHoy, tareas: List<AgendaTarea>, ahora: LocalDateTime, manos: ManosAgenda) {
+/** [deHabitos]: los suyos, detrás de lo que hay hoy. */
+private fun LazyListScope.hoy(v: AgendaHoy, tareas: List<AgendaTarea>, ahora: LocalDateTime, manos: ManosAgenda, deHabitos: LazyListScope.() -> Unit) {
     val hoy = ahora.toLocalDate()
     val (vencidas, resto) = tareas.partition { it.vencida(ahora) }
     val dias = agendaDias(v, hoy, resto)
@@ -424,6 +497,7 @@ private fun LazyListScope.hoy(v: AgendaHoy, tareas: List<AgendaTarea>, ahora: Lo
     // Con su propio encabezado: debajo de «2 vencidas» parecían vencidas todas.
     if (!dias[0].vacio) item("hoy") { Cabecera("Hoy", Modifier.seMueve(this)) }
     delDia(dias[0], ahora, manos)
+    deHabitos()
     if (v.envios.isNotEmpty()) {
         item("envios") { Cabecera("En camino", Modifier.seMueve(this)) }
         items(v.envios.size, { "envio $it" }, { "envio" }) { FilaEnvio(v.envios[it], hoy, manos.web) }
@@ -664,18 +738,7 @@ private fun FilaTareaAgenda(t: AgendaTarea, pie: String?, hoy: LocalDate, manos:
                 BotonIcono(Iconos.puntos, "Posponer o cambiar ${t.titulo}", tinta = color.muted) { menu = true }
                 DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(Medida.r), containerColor = color.card) {
                     @Composable
-                    fun opcion(nombre: String, pie: String? = null, haz: () -> Unit) = DropdownMenuItem(
-                        text = {
-                            Column(Modifier.padding(vertical = 6.dp)) {
-                                Text(nombre, style = Estilo.fila, color = color.ink)
-                                if (pie != null) Text(pie, style = Estilo.menor, color = color.muted)
-                            }
-                        },
-                        onClick = {
-                            menu = false
-                            haz()
-                        },
-                    )
+                    fun opcion(nombre: String, pie: String? = null, haz: () -> Unit) = Opcion(nombre, pie, { menu = false }, haz)
                     // A hoy, con una hora que ya ha pasado, seguiría vencida.
                     if (t.dia != "$hoy") opcion("Hoy") { manos.mueve(t, hoy, hora?.takeIf { it > LocalTime.now(AGENDA_ZONA) }, hoy) }
                     if (t.dia != "${hoy.plusDays(1)}") opcion("Mañana") { manos.mueve(t, hoy.plusDays(1), hora, hoy) }

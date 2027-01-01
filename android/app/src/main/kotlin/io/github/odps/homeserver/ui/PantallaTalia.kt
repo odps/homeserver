@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -31,9 +32,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -139,6 +143,12 @@ fun PantallaTalia(nucleo: Homeserver, aqui: (String) -> Boolean) {
                 pulsa = { dato -> chat.pulsa(dato).also { r -> r.fallo()?.let { voz.di(it.texto) } }.getOrNull() },
                 reenvia = { haz { chat.reenvia(it) } },
                 descarta = { app.ambito.launch { chat.descarta(it) } },
+                empieza = { borra ->
+                    app.ambito.launch {
+                        val no = chat.empieza(borra).fallo()
+                        if (no != null) voz.di(no.texto) else if (borra) app.notificaciones.quitaChat()
+                    }
+                },
                 prueba = chat::hayRed,
                 abre = { u -> if (!u.startsWith("/")) web.fuera(u) else if (!aqui(u)) web.abre(ruta = u) },
             ),
@@ -160,6 +170,7 @@ class Manos(
     val pulsa: suspend (String) -> AvisoChat?,
     val reenvia: (String) -> Unit,
     val descarta: (String) -> Unit,
+    val empieza: (borra: Boolean) -> Unit,
     val prueba: () -> Unit,
     val abre: (String) -> Unit,
 )
@@ -197,7 +208,12 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
         if (aMano.haSalido) lista.scrollToItem(0)
         aMano.haSalido = false
     }
-    DisposableEffect(Unit) { onDispose { aMano.haSalido = pantalla?.isChangingConfigurations != true } }
+    DisposableEffect(Unit) {
+        onDispose {
+            aMano.haSalido = pantalla?.isChangingConfigurations != true
+            if (aMano.haSalido) aMano.vaciar = false
+        }
+    }
     val ultima = filas.lastOrNull()?.clave
     var habia by remember { mutableStateOf(ultima) }
     var alPie by remember { mutableStateOf(false) } // acaba de mandar algo
@@ -212,8 +228,17 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
         ambito.launch { if (lista.firstVisibleItemIndex > 12) lista.scrollToItem(0) else lista.animateScrollToItem(0) }
     }
 
+    val voz = LocalVoz.current
+    val nada = e.de != null && e.elementos.isEmpty()
+    LaunchedEffect(aMano.vaciar, nada) {
+        if (!aMano.vaciar || !nada) return@LaunchedEffect
+        aMano.vaciar = false
+        voz.di("Aquí no hay nada que borrar.")
+    }
+    if (aMano.vaciar && e.elementos.isNotEmpty()) ChatNuevo({ aMano.vaciar = false }, manos.empieza)
+
     Column(Modifier.fillMaxSize().imePadding()) {
-        Cabecera(e, ahora)
+        Cabecera(e, ahora) { aMano.vaciar = true }
         Box(Modifier.weight(1f)) {
             when {
                 filas.isNotEmpty() -> Hilo(filas, e, ahora, lista, manos)
@@ -243,8 +268,13 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
         Redactor(
             texto, foco, aMano,
             escribe = {
-                alPie = true
-                manos.escribe(it).also { si -> if (si) baja() }
+                if (pideBorrar(it)) {
+                    aMano.vaciar = true
+                    true
+                } else {
+                    alPie = true
+                    manos.escribe(it).also { si -> if (si) baja() }
+                }
             },
             manda = {
                 alPie = true
@@ -264,7 +294,7 @@ private fun Desplazable(dentro: @Composable () -> Unit) =
 
 /** Quién es y, si lo que se ve no es de ahora, por qué. */
 @Composable
-private fun Cabecera(e: EstadoChat, ahora: ZonedDateTime) {
+private fun Cabecera(e: EstadoChat, ahora: ZonedDateTime, chatNuevo: () -> Unit) {
     val bajo = bajo
     if (bajo && e.fallo == null && e.falta == null) return // tumbado y con el teclado, el sitio es para leer
     Column {
@@ -284,9 +314,43 @@ private fun Cabecera(e: EstadoChat, ahora: ZonedDateTime) {
                     )
                 }
             }
+            if (e.vaciando) Text("Un momento…", style = Estilo.menor, color = color.muted)
+            else if (!bajo && e.elementos.isNotEmpty()) BotonIcono(Iconos.chatNuevo, "Chat nuevo", onClick = chatNuevo)
         }
         Linea()
         e.falta?.let { Nota(it, Modifier.padding(horizontal = Medida.s3, vertical = Medida.s2)) }
+    }
+}
+
+/** Qué se hace con lo hablado. Todo se desplaza junto: con la letra grande o el móvil tumbado no cabe de una vez. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatNuevo(cierra: () -> Unit, empieza: (borra: Boolean) -> Unit) {
+    val hoja = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ambito = rememberCoroutineScope()
+    var ya by remember { mutableStateOf(false) }
+    // Al acabar de irse: si se vaciara antes, la hoja desaparecería de golpe.
+    fun sal(que: () -> Unit) {
+        if (ya) return
+        ya = true
+        ambito.launch { hoja.hide() }.invokeOnCompletion {
+            cierra()
+            que()
+        }
+    }
+    ModalBottomSheet(cierra, Modifier.statusBarsPadding(), hoja, containerColor = color.card, contentColor = color.ink) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = Medida.s3).padding(bottom = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
+            Text("¿Empezar un chat nuevo?", Modifier.semantics { heading() }, style = Estilo.seccion, color = color.ink)
+            Text(
+                "Borrar la conversación la quita de aquí y de la web, y no se puede deshacer. Lo que Talia recuerda de ti y tus notas se quedan. " +
+                    "Si usas Telegram, allí siguen los mensajes.",
+                style = Estilo.cuerpo, color = color.ink2,
+            )
+            Text("Sin borrar, lo de antes se sigue viendo, pero Talia ya no lo tiene en cuenta.", Modifier.padding(bottom = Medida.s1), style = Estilo.cuerpo, color = color.ink2)
+            Boton("Borrar y empezar", Modifier.fillMaxWidth(), Clase.PELIGRO) { sal { empieza(true) } }
+            Boton("Empezar sin borrar", Modifier.fillMaxWidth()) { sal { empieza(false) } }
+            Boton("Cancelar", Modifier.fillMaxWidth()) { sal {} }
+        }
     }
 }
 
