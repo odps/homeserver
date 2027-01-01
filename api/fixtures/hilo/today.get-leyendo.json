@@ -1,0 +1,82 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": false,
+  "reading": {
+    "step": {
+      "id": "019b5a60-0000-7000-8000-000000000008",
+      "rev": 69,
+      "burrow_id": "019b5a60-0000-7000-8000-000000000009",
+      "n": 1,
+      "state": "ready",
+      "work": "ready",
+      "opened": false,
+      "question": "¿Qué lee un perro cuando huele una farola?",
+      "about": "Un perro se para en una farola, olfatea varios puntos, se aparta, vuelve a oler y solo entonces decide si deja su propia marca. En ese gesto, que parece una manía sin más, hay rastro de quién pasó, si era macho o hembra, si iba tranquilo o tenso y hace cuánto dejó allí su señal.",
+      "field": "vida cotidiana / etología",
+      "explains": [
+        "Un olor puede quedarse un rato en un sitio y mezclarse con otros.",
+        "La orina de un perro deja moléculas que otros perros distinguen.",
+        "Al olfatear, un perro no busca un solo olor, sino diferencias entre capas de olor."
+      ],
+      "title": "Lo que un perro lee en una farola",
+      "minutes": 6
+    },
+    "burrow": {
+      "id": "019b5a60-0000-7000-8000-000000000009",
+      "rev": 59,
+      "state": "open",
+      "path": "ready",
+      "name": "Muchos mundos",
+      "question": "¿Qué lee un perro cuando huele una farola?",
+      "big_question": "¿Cómo es el mundo para otro ser vivo?",
+      "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+      "field": "historia"
+    }
+  },
+  "others": [
+    {
+      "step": {
+        "id": "019b5a60-0000-7000-8000-000000000010",
+        "rev": 56,
+        "burrow_id": "019b5a60-0000-7000-8000-000000000011",
+        "n": 1,
+        "state": "ready",
+        "work": "ready",
+        "opened": true,
+        "question": "¿Por qué una hora tiene 60 minutos?",
+        "about": "Miras el móvil: 7:30, 18:45, 22:10, y todo eso parece de lo más normal. Pero esa costumbre viene de una escena muy vieja: en la Babilonia antigua, un número que se dejaba repartir en muchos trozos sin restos hacía mucho más fácil organizar turnos, cuentas y observaciones del cielo, y ese número era el 60.",
+        "field": "historia y matemáticas",
+        "explains": [
+          "El día y el año vienen de ciclos del cielo, pero partirlos en horas y minutos es una decisión humana.",
+          "El 60 era muy práctico porque se divide bien entre 2, 3, 4, 5 y 6.",
+          "La manera babilónica de usar el 60 pasó, con muchos cambios, a los ángulos y de ahí a nuestros relojes."
+        ],
+        "title": "Por qué una hora tiene 60 minutos",
+        "minutes": 5
+      },
+      "burrow": {
+        "id": "019b5a60-0000-7000-8000-000000000011",
+        "rev": 45,
+        "state": "open",
+        "path": "ready",
+        "name": "Del reloj al tiempo",
+        "question": "¿Por qué una hora tiene 60 minutos?",
+        "big_question": "¿Qué es el tiempo?",
+        "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+        "field": "historia"
+      }
+    }
+  ],
+  "preparing": [],
+  "doors": {
+    "items": [],
+    "search": "none",
+    "can_refresh": true
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 0,
+    "reached": false
+  }
+}

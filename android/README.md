@@ -224,6 +224,16 @@ class Notas internal constructor(casa: Homeserver) : AppConCola(casa, "notas", s
   espera a la red, Android no le da el siguiente. Al desvincular se vacía al momento. A medianoche lo repinta una
   alarma que no despierta el móvil.
 
+## Hilo
+
+- Cada vez que cambia lo de hoy se bajan enteras la lectura del día y las demás que ya se pueden leer (`Hilo.prepara`),
+  aunque no se abran. Se quedan las últimas 40: se leen y se acaban sin red, y lo apuntado sale después por la cola.
+- Los textos y el reparto de una lectura están en `HiloTextos.kt`, con las palabras de la web. El dibujo del hilo
+  (`TrazoHilo.kt`) sale del id de la madriguera: siempre el mismo.
+- Mientras algo se escribe, la pantalla vuelve a preguntar; con la app cerrada no se pregunta nada.
+- Los enlaces de las fuentes los escribe un modelo o vienen de un buscador: solo se abren los `https`.
+- Un enlace a algo de dentro (`/hilo/paso/…`) y «Lo mismo, en grande» se abren por la web.
+
 ## Los widgets que solo enseñan
 
 Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Compra y Hábitos, que se tocan, van por su cuenta.

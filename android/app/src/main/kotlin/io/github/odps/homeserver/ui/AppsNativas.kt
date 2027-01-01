@@ -35,6 +35,7 @@ val AppsNativas = listOf(
     AppNativa("entreno", "Entreno", AcentoEntreno) { n, vuelve -> PantallaEntreno(n, vuelve) },
     AppNativa("gastos", "Gastos", AcentoGastos) { n, vuelve -> PantallaGastos(n, vuelve) },
     AppNativa("habitos", "Hábitos", AcentoHabitos) { n, vuelve -> PantallaHabitos(n, vuelve) },
+    AppNativa("hilo", "Hilo", AcentoHilo) { n, vuelve -> PantallaHilo(n, vuelve) },
     AppNativa("leer", "Leer", AcentoLeer) { n, vuelve -> PantallaLeer(n, vuelve) },
     AppNativa("libros", "Libros", AcentoLibros) { n, vuelve -> PantallaLibros(n, vuelve) },
     AppNativa("papeles", "Papeles", AcentoPapeles, candado = true) { n, vuelve -> PantallaPapeles(n, vuelve) },

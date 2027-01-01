@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El acento de Hilo en Tokens.kt, para lo que no pinta Compose: HiloTextosTest compara los dos. Aún no lo usa nada. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <color name="hilo">#ac1986</color>
+</resources>

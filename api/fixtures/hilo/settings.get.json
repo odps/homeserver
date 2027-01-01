@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "id": "019b5a60-0000-7000-8000-000000000035",
+    "rev": 31,
+    "started": true,
+    "monthly_cap_cents": 4000,
+    "previous_cap_cents": 4000
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 1240,
+    "reached": false
+  }
+}

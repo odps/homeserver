@@ -1,0 +1,49 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": false,
+  "others": [],
+  "preparing": [],
+  "doors": {
+    "items": [
+      {
+        "id": "019b5a60-0000-7000-8000-000000000022",
+        "rev": 248,
+        "state": "offered",
+        "question": "¿Qué lee un perro cuando huele una farola?",
+        "big_question": "¿Cómo es el mundo para otro ser vivo?",
+        "why": "Para un perro es un tablón de anuncios: quién ha pasado, hace cuánto y con qué ánimo.",
+        "field": "animales",
+        "kind": "world",
+        "ready": true
+      },
+      {
+        "id": "019b5a60-0000-7000-8000-000000000023",
+        "rev": 250,
+        "state": "offered",
+        "question": "¿Por qué el queso huele a pies?",
+        "big_question": "¿Quién vive encima de ti?",
+        "why": "La misma bacteria trabaja en los dos sitios, y en uno pagas por ella.",
+        "field": "biología",
+        "kind": "world"
+      },
+      {
+        "id": "019b5a60-0000-7000-8000-000000000024",
+        "rev": 251,
+        "state": "offered",
+        "question": "¿Por qué las tapas de alcantarilla son redondas?",
+        "big_question": "¿Cuándo es buena una respuesta?",
+        "why": "Hay seis razones, todas ciertas, y solo una es la que decidió la forma.",
+        "field": "pensamiento",
+        "kind": "thought"
+      }
+    ],
+    "search": "none",
+    "can_refresh": true
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 0,
+    "reached": false
+  }
+}

@@ -1,0 +1,306 @@
+{
+  "step": {
+    "id": "019b5a60-0000-7000-8000-000000000030",
+    "rev": 118,
+    "burrow_id": "019b5a60-0000-7000-8000-000000000031",
+    "n": 6,
+    "state": "ready",
+    "work": "ready",
+    "opened": true,
+    "question": "Si compartimos la calle, ¿compartimos de verdad el mismo mundo?",
+    "about": "Físicamente compartimos farolas, flores, coches y aire. Pero la experiencia no se reparte igual: una calle muy iluminada puede ser cómoda para ti y confusa para insectos nocturnos; una ciudad muy ruidosa puede ser fondo para ti y una barrera para un animal que depende del sonido fino.",
+    "field": "sociedad / filosofía",
+    "explains": [
+      "El mismo entorno físico puede convertirse en mundos distintos según quién lo habita.",
+      "Tomar la experiencia humana como medida de todo deja fuera parte de lo que pasa a otras especies.",
+      "Entender esos otros mundos cambia cómo pensamos luces, ruidos y espacios compartidos."
+    ],
+    "title": "Lo que un perro lee en una farola",
+    "minutes": 6
+  },
+  "burrow": {
+    "id": "019b5a60-0000-7000-8000-000000000031",
+    "rev": 117,
+    "state": "open",
+    "path": "ready",
+    "name": "Muchos mundos",
+    "question": "¿Qué lee un perro cuando huele una farola?",
+    "big_question": "¿Cómo es el mundo para otro ser vivo?",
+    "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+    "field": "historia"
+  },
+  "missing": [],
+  "reading": {
+    "title": "Lo que un perro lee en una farola",
+    "lead": "Para un perro, una farola puede guardar durante un rato una mezcla de marcas que no se huele como una sola cosa.",
+    "guess": {
+      "question": "¿Qué es lo mejor respaldado que un perro puede sacar de una marca de orina ajena?",
+      "options": [
+        "Si el otro era macho o hembra y si estaba en un momento en que podía aparearse",
+        "La edad exacta del otro perro",
+        "Su tamaño solo por la altura a la que cayó la orina"
+      ],
+      "correct": 0,
+      "why": "El sexo y el estado reproductivo sí aparecen descritos con apoyo claro. La edad está bastante menos demostrada, y la interpretación de la altura todavía no se ha probado en el perro que llega después."
+    },
+    "before": "Ya sabes leer señales de alguien que se ha ido: unas huellas en la arena, una taza todavía caliente. Un perro hace algo parecido con la nariz.",
+    "sections": [
+      {
+        "title": "La marca que sube",
+        "paragraphs": [
+          {
+            "text": "Un perro se para en una farola, olfatea, se aparta y vuelve. A veces, en los machos pequeños, la postura llama la atención: levantan la pata más de lo que les tocaría por tamaño y la orina llega más alto de lo esperado. Puede ser un farol para parecer mayores. Puede ser también que solo estén intentando tapar una marca que otro dejó más arriba. Lo que se ha medido es la postura y la altura. El motivo sigue discutido.",
+            "sources": [
+              4
+            ]
+          },
+          {
+            "text": "Los postes y farolas no son casuales. En los perros adultos, sobre todo los machos, hay preferencia por las superficies verticales. La marca queda más alta y se dispersa mejor; el aire puede arrastrarla más lejos. Un borde, una esquina o una farola funcionan así como buenos soportes para dejar una señal que no se queda pegada solo al suelo.",
+            "sources": [
+              1,
+              3
+            ]
+          },
+          {
+            "text": "Además, no cualquier punto vale igual. Los perros son bastante quisquillosos con estos hitos y suelen empezar con un olisqueo cuidadoso antes de decidir si añaden su propia marca. Si vuelven a un punto concreto, es posible que allí haya algo que les interese. La parada no es un gesto automático: primero leen el sitio y luego deciden si contestan.",
+            "sources": [
+              3,
+              4
+            ]
+          },
+          {
+            "text": "Lo que todavía falta por comprobar es la última pieza. Sabemos que algunos perros dejan la marca más arriba. No sabemos si el perro que llega después interpreta esa altura como una pista sobre el tamaño del que marcó, o si solo encuentra una marca colocada en un punto especialmente útil.",
+            "sources": [
+              4
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Lo que va dentro",
+        "paragraphs": [
+          {
+            "text": "La nariz del perro trabaja a otra escala, pero conviene contarlo bien. El famoso «40 veces» no habla de sensibilidad, sino de cerebro: la parte dedicada a los olores es, en proporción, unas 40 veces mayor que la nuestra. Cuánto mejor detecta un olor depende de la sustancia y de cómo se mida. En una comparación de 15 olores probados en ambas especies, los humanos fueron más sensibles en 5. No hay un multiplicador único.",
+            "sources": [
+              4
+            ]
+          },
+          {
+            "text": "Lo sólido es otra cosa: buena parte de la comunicación entre perros pasa por el olor. Cuando uno huele donde otro ha orinado no recoge un solo aroma, sino moléculas que actúan como señal. En esa marca puede sacar si quien pasó era macho o hembra y, en las hembras, si estaba en un momento en que podía aparearse. La orina no es un residuo sin más. También funciona como mensaje químico.",
+            "sources": [
+              1,
+              4
+            ]
+          },
+          {
+            "text": "Ese mensaje no parece limitarse al sexo o al celo. También se han descrito firmas químicas ligadas al estado del animal: miedo, enfado o confianza. Dicho en palabras corrientes, una farola puede guardar algo de quién pasó y algo de cómo iba. No una biografía completa, pero sí un perfil breve que otro perro puede aprovechar.",
+            "sources": [
+              1,
+              3
+            ]
+          },
+          {
+            "text": "El tiempo también entra en la lectura. Cuando una hembra está en celo, orina con más frecuencia, y esa orina informa de su estado y de su localización. Además, la frescura del olor da pistas sobre el estado actual de un sitio y sobre si se usa a menudo. Para un perro, la farola no guarda solo quién pasó: también hace cuánto.",
+            "sources": [
+              1,
+              3
+            ]
+          },
+          {
+            "text": "A menudo se añade otra promesa: que la orina revela también la edad. Puede que a veces ocurra, pero ahí el terreno es bastante más flojo. Se afirma mucho y está bastante peor demostrado que el sexo o el momento reproductivo. Conviene no ponerlo al mismo nivel.",
+            "sources": [
+              1,
+              4
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Una mezcla con capas",
+        "paragraphs": [
+          {
+            "text": "Una marca no desaparece en cuanto el perro se va. En el marcaje territorial se describen sustancias olorosas y proteínas que ayudan a estabilizar el olor y a mantenerlo más tiempo. Eso permite que otro llegue después y todavía encuentre algo. Como pasa con un olor de cocina que se queda un rato en una habitación, la señal puede persistir y mezclarse con otras nuevas.",
+            "sources": [
+              1,
+              2
+            ]
+          },
+          {
+            "text": "Además, en una farola rara vez hay una sola firma limpia. Puede haber olor de orina, de heces, de secreciones anales y de las patas. Si pasan varios perros, queda una mezcla. Leer ese punto quizá se parezca menos a detectar un olor aislado que a separar esa mezcla. En hámsteres y topillos se ha visto que distinguen qué marca quedó encima; en perros esa posibilidad es razonable, pero todavía no está demostrada con claridad.",
+            "sources": [
+              1,
+              4
+            ]
+          },
+          {
+            "text": "A veces la respuesta llega sin encuentro directo. Un perro tapa la marca ajena con la suya: eso es sobremarcar. Lo hacen machos y hembras, aunque más los machos, y se ha descrito como una forma de enviar información sobre posición social o competencia. En algunas situaciones, un macho sobremarca la orina de una hembra para guardarla frente a rivales.",
+            "sources": [
+              1
+            ]
+          },
+          {
+            "text": "Y si después de orinar rasca el suelo, no está tapando nada. Ese gesto añade una señal visible y más olor, porque también sale olor de las patas. Para el siguiente perro, el mensaje ya no está solo en el líquido que quedó. También está en la tierra movida y en esa señal extra que se añadió después.",
+            "sources": [
+              1,
+              4
+            ]
+          }
+        ]
+      },
+      {
+        "title": "No cada farola es una frontera",
+        "paragraphs": [
+          {
+            "text": "Todo esto no significa que cada farola sea una frontera. Una cosa es el territorio, la parte del espacio que un animal defiende, y otra la zona por la que se mueve habitualmente aunque no la proteja a cada paso. En muchas especies esas zonas se solapan, y lo normal es evitarse más que expulsarse continuamente.",
+            "sources": [
+              2
+            ]
+          },
+          {
+            "text": "Las señales de olor encajan bien en ese sistema porque no tienen que estar solo en una línea de frontera. A veces están en los bordes y otras, dispersas por dentro. Su función puede ser anunciar que un lugar está ocupado y añadir información sobre el animal que lo usa. Eso reduce la necesidad de verse cara a cara para cada desacuerdo.",
+            "sources": [
+              2
+            ]
+          },
+          {
+            "text": "Con los perros que viven sin dueño pasa algo parecido, con un matiz importante: sí defienden territorio, a menudo en grupo y sobre todo en los límites. En una observación de 21 perros repartidos en cuatro grupos vecinos, algo más de cinco por grupo, la defensa cooperativa apareció precisamente allí. Eso no equivale a que cada farola reciba guardia permanente. Las marcas sirven también como aviso previo, y la pelea queda como último recurso.",
+            "sources": [
+              2,
+              4
+            ]
+          },
+          {
+            "text": "Así que la lectura más útil no es «la farola huele a perro», sino «la farola guarda una mezcla de señales que siguen ahí cuando el perro ya no está». Si una sola puede reunir sexo, momento, frescura, respuesta y quizá varias capas de marcas, queda la pregunta buena: ¿cómo convierte un perro una calle entera en un mapa mientras camina?",
+            "sources": [
+              1,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "objection": {
+      "title": "La lectura más simple",
+      "paragraphs": [
+        {
+          "text": "También se puede contar de forma más austera: un perro huele, marca y está diciendo sobre todo «esto es mío». Esa lectura no sale de la nada. La orina es el modo más común de marcaje territorial y, ante marcas ajenas, se han descrito respuestas territoriales más fuertes en machos. Si un perro insiste mucho en los mismos puntos, a veces la explicación más sobria puede ser esa, sin convertir cada parada en un retrato detallado del ausente.",
+          "sources": [
+            1,
+            4
+          ]
+        }
+      ]
+    },
+    "try_it": "En el próximo paseo, fíjate en si el perro olfatea antes de marcar, si busca bordes o superficies verticales y si rasca después. Ese rascado probablemente no tapa: añade una marca visible y el olor de sus patas.",
+    "words": [
+      {
+        "word": "territorio",
+        "meaning": "la parte del espacio que un animal intenta mantener frente a otros."
+      },
+      {
+        "word": "área de uso",
+        "meaning": "la zona por la que se mueve habitualmente aunque no la defienda cada metro."
+      },
+      {
+        "word": "sobremarcar",
+        "meaning": "dejar tu marca encima de la de otro."
+      }
+    ],
+    "deeper": {
+      "question": "¿Cómo es una calle para un perro que se orienta con la nariz?",
+      "why": "Si una farola ya guarda varias pistas, falta ver cómo las encadena mientras avanza."
+    },
+    "against": {
+      "question": "¿Y si tu perro no está diciendo «esto es mío», sino solo «he pasado por aquí»?",
+      "why": "Porque muchas marcas sirven para avisar y coordinarse sin verse, no solo para reclamar un sitio."
+    },
+    "bridge": {
+      "question": "¿Por qué una cueva sin luz del día te cambia la hora?",
+      "why": "Un perro se guía por olores que otros dejaron; tu cuerpo, por la luz del día. Si quitas esa señal, cambia la orientación."
+    },
+    "sources": [
+      {
+        "title": "Dog communication",
+        "url": "https://en.wikipedia.org/w/index.php?title=Dog_communication&oldid=1394031378",
+        "check": false
+      },
+      {
+        "title": "Territory (animal)",
+        "url": "https://en.wikipedia.org/w/index.php?title=Territory_(animal)&oldid=1393034210",
+        "check": false
+      },
+      {
+        "title": "Dog behavior",
+        "url": "https://en.wikipedia.org/w/index.php?title=Dog_behavior&oldid=1388016407",
+        "check": false
+      },
+      {
+        "title": "pbs.org",
+        "url": "https://www.pbs.org/wgbh/nova/article/dogs-sense-of-smell",
+        "check": true
+      },
+      {
+        "title": "firstnerve.com",
+        "url": "https://www.firstnerve.com/2015/07/",
+        "check": true
+      },
+      {
+        "title": "link.springer.com",
+        "url": "https://link.springer.com/article/10.1007/s10211-014-0208-2",
+        "check": true
+      },
+      {
+        "title": "petsaspests.blogspot.com",
+        "url": "https://petsaspests.blogspot.com/2014/12/intergroup-agonistic-behaviour-in-free.html",
+        "check": true
+      },
+      {
+        "title": "arxiv.org",
+        "url": "https://arxiv.org/abs/2409.12247v1",
+        "check": true
+      },
+      {
+        "title": "improbable.com",
+        "url": "https://www.improbable.com/2018/08/03/do-small-dogs-urinate-dishonestly-research-study/",
+        "check": true
+      },
+      {
+        "title": "news.cornell.edu",
+        "url": "https://news.cornell.edu/node/302671",
+        "check": true
+      },
+      {
+        "title": "improbable.com",
+        "url": "https://www.improbable.com/2018/08/03/do-small-dogs-urinate-dishonestly-research-study/:",
+        "check": true
+      },
+      {
+        "title": "mdpi.com",
+        "url": "https://www.mdpi.com/2076-2615/8/8/131",
+        "check": true
+      },
+      {
+        "title": "digitalcommons.memphis.edu",
+        "url": "https://digitalcommons.memphis.edu/facpubs/512",
+        "check": true
+      },
+      {
+        "title": "link.springer.com",
+        "url": "https://link.springer.com/doi/10.1007/978-1-4615-4733-4_18",
+        "check": true
+      },
+      {
+        "title": "popsci.com",
+        "url": "https://www.popsci.com/environment/why-dogs-kick-ground-after-potty/",
+        "check": true
+      },
+      {
+        "title": "nigms.nih.gov",
+        "url": "https://www.nigms.nih.gov/education/fact-sheets/Pages/circadian-rhythms",
+        "check": true
+      }
+    ],
+    "checked": true,
+    "minutes": 6
+  }
+}

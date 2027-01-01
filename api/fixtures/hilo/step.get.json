@@ -1,0 +1,266 @@
+{
+  "step": {
+    "id": "019b5a60-0000-7000-8000-000000000003",
+    "rev": 23,
+    "burrow_id": "019b5a60-0000-7000-8000-000000000004",
+    "n": 2,
+    "state": "ready",
+    "work": "ready",
+    "opened": false,
+    "question": "Si la hora es una división humana, ¿de qué trozo real del mundo sale?",
+    "about": "Antes de los relojes mecánicos, la gente miraba sombras, amaneceres y mediodías. Lo que estaban partiendo era, sobre todo, el ciclo con el que la Tierra hace que el Sol parezca volver al mismo sitio en el cielo.",
+    "field": "astronomía e historia",
+    "explains": [
+      "Un día nace de la rotación de la Tierra, que hace que el Sol parezca cruzar el cielo y regresar.",
+      "El mediodía ocurre cuando el Sol está más alto en tu lugar, así que no pasa a la vez en todas partes.",
+      "Como el Sol aparente no marca intervalos perfectamente iguales, acabamos usando un tiempo solar medio para tener horas regulares."
+    ],
+    "title": "El Sol te da el día, no la hora",
+    "minutes": 5
+  },
+  "burrow": {
+    "id": "019b5a60-0000-7000-8000-000000000004",
+    "rev": 21,
+    "state": "open",
+    "path": "ready",
+    "name": "Del reloj al tiempo",
+    "question": "¿Por qué una hora tiene 60 minutos?",
+    "big_question": "¿Qué es el tiempo?",
+    "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+    "field": "historia"
+  },
+  "missing": [],
+  "next": {
+    "id": "019b5a60-0000-7000-8000-000000000028",
+    "rev": 6,
+    "burrow_id": "019b5a60-0000-7000-8000-000000000004",
+    "n": 3,
+    "state": "closed",
+    "work": "none",
+    "opened": false,
+    "question": "Si cada lugar tiene su propio mediodía, ¿cómo acabamos compartiendo la misma hora oficial?",
+    "about": "Cuando llegaron el ferrocarril y el telégrafo, ya no bastaba con que cada campanario llevase su hora local. Hacía falta que trenes, oficinas y ciudades enteras se sincronizaran aunque el Sol no estuviera exactamente en el mismo punto.",
+    "field": "sociedad y tecnología",
+    "explains": [
+      "Si te mueves hacia el este o el oeste, tu hora solar local cambia poco a poco con la longitud.",
+      "Los husos horarios son acuerdos para que zonas grandes usen una misma hora oficial.",
+      "Ferrocarril, telégrafo y trabajo coordinado hicieron necesaria esa unificación del reloj."
+    ],
+    "minutes": 0
+  },
+  "reading": {
+    "title": "El Sol te da el día, no la hora",
+    "lead": "El cielo pone un ciclo diario reconocible; partirlo y volverlo regular fue cosa nuestra.",
+    "guess": {
+      "question": "Si durante varias semanas compararas el mediodía que marca la sombra de un palo con un reloj muy preciso, ¿qué descubrirías?",
+      "options": [
+        "Que siempre cae exactamente al mismo minuto del reloj",
+        "Que el mediodía solar se adelanta y se retrasa un poco, y al cabo de semanas acumula minutos",
+        "Que todas las ciudades comparten de forma natural el mismo mediodía"
+      ],
+      "correct": 1,
+      "why": "La sombra te deja ver el ciclo del Sol. El reloj preciso deja ver algo menos intuitivo: que ese ciclo no se repite con intervalos perfectamente iguales de un día al siguiente."
+    },
+    "before": "Ya viste que horas y minutos no vienen dados por la naturaleza, sino que los elegimos. Lo que sí ofrece el mundo es un ritmo que vuelve cada día, y de ahí salen luego nuestras divisiones.",
+    "sections": [
+      {
+        "title": "Primero, la sombra",
+        "paragraphs": [
+          {
+            "text": "Clavar un palo en el suelo y mirar su sombra cada poco rato basta para notar un orden. A primera hora es larga, luego se acorta, y más tarde vuelve a alargarse al otro lado. Sin engranajes ni pantallas, ahí ya hay una forma de leer el paso del día. Durante mucho tiempo, medir el tiempo fue, antes que nada, mirar cómo se movía esa sombra.",
+            "sources": [
+              1,
+              2
+            ]
+          },
+          {
+            "text": "Pero al principio no se estaban partiendo todavía 24 horas iguales. Muchas veces se partía algo más inmediato: el tramo de luz entre la salida y la puesta del Sol, dividido en doce partes que en verano salían más largas y en invierno más cortas. Debajo de esa costumbre había un ciclo mayor, el que va de un mediodía al siguiente. Ese es el trozo real del mundo del que arranca esta historia.",
+            "sources": [
+              5
+            ]
+          }
+        ]
+      },
+      {
+        "title": "De dónde sale el día",
+        "paragraphs": [
+          {
+            "text": "Ese ciclo existe porque la Tierra gira. Visto desde aquí, ese giro hace que el Sol parezca recorrer el cielo y completar una vuelta en unas 24 horas. Si repartes los 360 grados de la vuelta entre esas 24 horas, sale una relación sencilla: 15 grados por hora. No es aún la hora civil de tu reloj, pero sí la pauta geométrica que permite relacionar la posición del Sol con el paso del día.",
+            "sources": [
+              1,
+              2
+            ]
+          },
+          {
+            "text": "El hito más limpio de esa vuelta es el mediodía aparente local: el instante en que la sombra apunta exactamente norte-sur, o incluso desaparece si el Sol pasa justo por encima. Un día después, la sombra vuelve a esa misma posición. Por eso el día solar se puede describir como el intervalo entre dos regresos seguidos del Sol a esa referencia de tu lugar.",
+            "sources": [
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Cada sitio, su mediodía",
+        "paragraphs": [
+          {
+            "text": "Aquí entra una palabra útil: longitud. Es la posición este-oeste de un lugar sobre la Tierra, medida en grados a lo largo de la vuelta completa. Como la Tierra gira 360 grados en 24 horas, cada grado equivale a 4 minutos. De modo que el mediodía no llega a la vez a todas partes: llega antes a quien está más al este y después a quien está más al oeste.",
+            "sources": [
+              1
+            ]
+          },
+          {
+            "text": "En Madrid se nota bien. La línea norte-sur que usa la hora oficial como referencia queda casi 19 grados al este, y solo por esa diferencia ya salen unos 75 minutos. Por eso allí el Sol suele estar más alto hacia la una y cuarto en invierno y hacia las dos y cuarto en verano, no a las 12 del reloj. El mediodía del cielo y el de la hora oficial no son la misma cosa.",
+            "sources": [
+              5
+            ]
+          }
+        ]
+      },
+      {
+        "title": "El Sol no va a compás",
+        "paragraphs": [
+          {
+            "text": "Y aun así el Sol real no marca intervalos idénticos de un día al siguiente. Si comparas durante semanas el mediodía de la sombra con un reloj muy preciso, verás que unas veces ese día solar dura un poco menos de 24 horas y otras un poco más. La diferencia diaria no es grande, pero existe: puede quedarse 21 segundos corta o alargarse 29 segundos.",
+            "sources": [
+              2
+            ]
+          },
+          {
+            "text": "Las dos causas son conocidas. Una es que la órbita terrestre no es un círculo perfecto, así que la Tierra no avanza siempre igual de deprisa alrededor del Sol. La otra es que gira inclinada, como una peonza ladeada. No hace falta seguir toda la geometría: basta con saber que, por esas dos razones, el Sol vuelve a tu mediodía unas veces un poco antes y otras un poco después de lo que marcaría un reloj regular.",
+            "sources": [
+              2
+            ]
+          },
+          {
+            "text": "Como los días algo largos y los algo cortos vienen en rachas de semanas, sus segundos se amontonan antes de compensarse. A principios de noviembre, el reloj de sol va unos 16 minutos y 26 segundos por delante de un reloj regular; a mediados de febrero, unos 14 minutos por detrás. A esa diferencia acumulada entre el Sol real y una referencia uniforme se la llama ecuación del tiempo.",
+            "sources": [
+              5
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Hacer regular el cielo",
+        "paragraphs": [
+          {
+            "text": "Dividir el día en 24 horas iguales es una idea antigua, y se volvió corriente con los relojes mecánicos. Pero eso no bastaba para que cada día tuviera exactamente la misma duración. Para conseguir una referencia regular hizo falta otra idea: un Sol medio, imaginario, que no copia el cielo de hoy, sino el promedio del año. De ahí sale el tiempo solar medio.",
+            "sources": [
+              2,
+              5
+            ]
+          },
+          {
+            "text": "El cambio no fue instantáneo. Desde el péndulo del siglo XVII, los relojeros y los astrónomos empezaron a valorar esa regularidad nueva, pero muchas ciudades siguieron poniendo en hora sus relojes públicos con el Sol verdadero hasta el siglo XIX. Durante mucho tiempo convivieron dos intuiciones: el Sol visible parecía el juez natural, y el reloj regular era el instrumento práctico.",
+            "sources": [
+              5
+            ]
+          },
+          {
+            "text": "Así que la hora cotidiana descansa sobre dos capas distintas. Abajo está el ciclo natural del Sol, que te da el día y el mediodía de tu lugar; encima está la regularidad que fabricamos para que las horas duren igual y se puedan compartir. Hasta el siglo XIX, muchas ciudades vivían cada una con su propio mediodía. ¿Qué las obligó a ponerse de acuerdo?",
+            "sources": [
+              2,
+              5
+            ]
+          }
+        ]
+      }
+    ],
+    "objection": {
+      "title": "La rotación sola no cuenta toda la historia",
+      "paragraphs": [
+        {
+          "text": "Decir que el día sale del giro de la Tierra es útil, pero se queda corto. Durante mucho tiempo se partió sobre todo la franja de luz entre amanecer y ocaso, no el día completo. Y el día solar que usamos aquí —de un mediodía al siguiente— tampoco depende solo de la rotación: también lo cambian la órbita y la inclinación del eje. La rotación pone el gran ritmo, pero no entrega por sí sola un reloj perfecto.",
+          "sources": [
+            2,
+            5
+          ]
+        }
+      ]
+    },
+    "try_it": "Un día soleado, fíjate en cuándo la sombra de un poste deja de acortarse y empieza a alargarse. Si luego lo comparas con tu reloj, verás que tu mediodía solar no suele caer a las 12 y que tampoco cae exactamente igual todo el año.",
+    "words": [
+      {
+        "word": "longitud",
+        "meaning": "La posición este-oeste de un lugar sobre la Tierra, medida en grados."
+      },
+      {
+        "word": "mediodía aparente local",
+        "meaning": "El momento en que el Sol está más alto en tu sitio y la sombra marca el centro del día allí."
+      },
+      {
+        "word": "tiempo solar medio",
+        "meaning": "La versión regularizada del tiempo del Sol, basada en un Sol imaginario que promedia el año."
+      },
+      {
+        "word": "ecuación del tiempo",
+        "meaning": "La diferencia cambiante entre lo que marca el Sol real y lo que marca esa referencia regular."
+      }
+    ],
+    "deeper": {
+      "question": "Si cada ciudad tiene su propio mediodía, ¿cómo acabamos mirando todos la misma hora?",
+      "why": "Acabas de ver que el Sol no pone el mediodía a la vez ni siquiera dentro de un mismo país."
+    },
+    "against": {
+      "question": "¿Y no bastaría con seguir el Sol real, en vez de inventarnos un Sol medio?",
+      "why": "Sirve para discutir qué se gana y qué se pierde cuando pasas del cielo al reloj."
+    },
+    "bridge": {
+      "question": "Si nosotros leemos horas en una sombra, ¿qué lee un perro en un olor?",
+      "why": "En los dos casos se saca información útil de una señal física del mundo."
+    },
+    "sources": [
+      {
+        "title": "Sundial",
+        "url": "https://en.wikipedia.org/w/index.php?title=Sundial&oldid=1390399583",
+        "check": false
+      },
+      {
+        "title": "Solar time",
+        "url": "https://en.wikipedia.org/w/index.php?title=Solar_time&oldid=1367555612",
+        "check": false
+      },
+      {
+        "title": "Solar time",
+        "url": "https://en.wikipedia.org/w/index.php?title=Solar_time&oldid=1367555612",
+        "check": false
+      },
+      {
+        "title": "Solar time",
+        "url": "https://en.wikipedia.org/w/index.php?title=Solar_time&oldid=1367555612",
+        "check": false
+      },
+      {
+        "title": "thenauticalalmanac.com",
+        "url": "https://thenauticalalmanac.com/2019_Bowditch-_American_Practical_Navigator/Volume-_1/05-%20Part%203-%20Celestial%20Navigation/Chapter%2016-%20Time.pdf",
+        "check": true
+      },
+      {
+        "title": "sundialsoc.org.uk",
+        "url": "https://sundialsoc.org.uk/documents/publications/theEOT/The_Equation_of_Time_AEquarto_Dierum.pdf",
+        "check": true
+      },
+      {
+        "title": "aa.usno.navy.mil",
+        "url": "https://aa.usno.navy.mil/faq/eqtime",
+        "check": true
+      },
+      {
+        "title": "scientificamerican.com",
+        "url": "https://www.scientificamerican.com/article/experts-time-division-days-hours-minutes/",
+        "check": true
+      },
+      {
+        "title": "rmg.co.uk",
+        "url": "https://www.rmg.co.uk/stories/time/sundials",
+        "check": true
+      },
+      {
+        "title": "arxiv.org",
+        "url": "https://arxiv.org/pdf/2103.07694v1",
+        "check": true
+      }
+    ],
+    "checked": true,
+    "minutes": 5
+  }
+}

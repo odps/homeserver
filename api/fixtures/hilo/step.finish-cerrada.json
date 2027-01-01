@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "Este paso necesita algo que aún no has leído.",
+    "request_id": "ejemplo-1234"
+  }
+}

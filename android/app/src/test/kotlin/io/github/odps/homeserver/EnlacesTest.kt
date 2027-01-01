@@ -30,7 +30,7 @@ class EnlacesTest {
 
     @Test
     fun `lo que no tiene pantalla se abre en la web`() {
-        listOf("/agenda/correo/3", "/agenda/?dia=2026-12-30", "/agenda/#hoy", "/noticias/dia/ayer", "/administracion/#security", "/_cuenta", "/otra/")
+        listOf("/agenda/correo/3", "/agenda/?dia=2026-12-30", "/agenda/#hoy", "/hilo/paso/3", "/noticias/dia/ayer", "/administracion/#security", "/_cuenta", "/otra/")
             .forEach { assertEquals(it, Sitio.EnLaWeb, va(it)) }
         assertEquals(Sitio.EnLaWeb, va("/asistente/", chat = false))
     }

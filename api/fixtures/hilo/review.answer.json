@@ -1,0 +1,12 @@
+{
+  "review": {
+    "id": "019b5a60-0000-7000-8000-000000000001",
+    "rev": 735,
+    "step_id": "019b5a60-0000-7000-8000-000000000002",
+    "stage": 2,
+    "due_on": "2026-11-16",
+    "done": false,
+    "question": "¿Por qué una hora tiene 60 minutos?",
+    "answer": "Porque la subdivisión moderna de la hora heredó la base 60 que usaban los astrónomos desde una tradición mesopotámica; esa base era muy útil para fracciones, aunque no sepamos con certeza por qué se eligió al principio."
+  }
+}

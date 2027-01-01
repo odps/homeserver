@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "Eso se pidió otro día, y no se ha cambiado nada. Si quieres otras puertas, vuelve a pedirlas.",
+    "request_id": "ejemplo-1234"
+  }
+}

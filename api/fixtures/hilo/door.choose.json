@@ -1,0 +1,23 @@
+{
+  "door": {
+    "id": "019b5a60-0000-7000-8000-000000000005",
+    "rev": 750,
+    "state": "chosen",
+    "question": "¿Qué lee un perro cuando huele una farola?",
+    "big_question": "¿Cómo es el mundo para otro ser vivo?",
+    "why": "Para un perro es un tablón de anuncios: quién ha pasado, hace cuánto y con qué ánimo.",
+    "field": "animales",
+    "kind": "world"
+  },
+  "burrow": {
+    "id": "019b5a60-0000-7000-8000-000000000036",
+    "rev": 749,
+    "state": "open",
+    "path": "ready",
+    "name": "Muchos mundos",
+    "question": "¿Qué lee un perro cuando huele una farola?",
+    "big_question": "¿Cómo es el mundo para otro ser vivo?",
+    "why": "Para un perro es un tablón de anuncios: quién ha pasado, hace cuánto y con qué ánimo.",
+    "field": "animales"
+  }
+}

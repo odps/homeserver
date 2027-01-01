@@ -1,0 +1,48 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": true,
+  "reading": {
+    "step": {
+      "id": "019b5a60-0000-7000-8000-000000000016",
+      "rev": 213,
+      "burrow_id": "019b5a60-0000-7000-8000-000000000017",
+      "n": 2,
+      "state": "failed",
+      "work": "failed",
+      "opened": false,
+      "question": "Si la hora es una división humana, ¿de qué trozo real del mundo sale?",
+      "about": "Antes de los relojes mecánicos, la gente miraba sombras, amaneceres y mediodías. Lo que estaban partiendo era, sobre todo, el ciclo con el que la Tierra hace que el Sol parezca volver al mismo sitio en el cielo.",
+      "field": "astronomía e historia",
+      "explains": [
+        "Un día nace de la rotación de la Tierra, que hace que el Sol parezca cruzar el cielo y regresar.",
+        "El mediodía ocurre cuando el Sol está más alto en tu lugar, así que no pasa a la vez en todas partes.",
+        "Como el Sol aparente no marca intervalos perfectamente iguales, acabamos usando un tiempo solar medio para tener horas regulares."
+      ],
+      "minutes": 0
+    },
+    "burrow": {
+      "id": "019b5a60-0000-7000-8000-000000000017",
+      "rev": 209,
+      "state": "open",
+      "path": "ready",
+      "name": "Del reloj al tiempo",
+      "question": "¿Por qué una hora tiene 60 minutos?",
+      "big_question": "¿Qué es el tiempo?",
+      "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+      "field": "historia"
+    }
+  },
+  "others": [],
+  "preparing": [],
+  "doors": {
+    "items": [],
+    "search": "none",
+    "can_refresh": true
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 640,
+    "reached": false
+  }
+}

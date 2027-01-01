@@ -1,0 +1,17 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": false,
+  "others": [],
+  "preparing": [],
+  "doors": {
+    "items": [],
+    "search": "writing",
+    "can_refresh": false
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 0,
+    "reached": false
+  }
+}

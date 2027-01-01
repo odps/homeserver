@@ -1,0 +1,48 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": false,
+  "others": [],
+  "preparing": [],
+  "doors": {
+    "items": [
+      {
+        "id": "019b5a60-0000-7000-8000-000000000025",
+        "rev": 267,
+        "state": "offered",
+        "question": "¿Por qué el queso huele a pies?",
+        "big_question": "¿Quién vive encima de ti?",
+        "why": "La misma bacteria trabaja en los dos sitios, y en uno pagas por ella.",
+        "field": "biología",
+        "kind": "world"
+      },
+      {
+        "id": "019b5a60-0000-7000-8000-000000000026",
+        "rev": 269,
+        "state": "offered",
+        "question": "¿Por qué las tapas de alcantarilla son redondas?",
+        "big_question": "¿Cuándo es buena una respuesta?",
+        "why": "Hay seis razones, todas ciertas, y solo una es la que decidió la forma.",
+        "field": "pensamiento",
+        "kind": "thought"
+      },
+      {
+        "id": "019b5a60-0000-7000-8000-000000000027",
+        "rev": 270,
+        "state": "offered",
+        "question": "¿Cómo se ponían de acuerdo dos pueblos sin idioma común?",
+        "big_question": "¿Qué hace falta para entenderse?",
+        "why": "En los puertos bastaban unas trescientas palabras y nadie las había inventado.",
+        "field": "lenguaje",
+        "kind": "world"
+      }
+    ],
+    "search": "none",
+    "can_refresh": true
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 0,
+    "reached": false
+  }
+}

@@ -183,6 +183,7 @@ class Homeserver(
     val entreno = Entreno(this)
     val gastos = Gastos(this)
     val habitos = Habitos(this)
+    val hilo = Hilo(this)
     val leer = Leer(this)
     val libros = Libros(this)
     val papeles = Papeles(this)
@@ -192,7 +193,7 @@ class Homeserver(
     val ficheros = Ficheros(this, carpeta)
 
     internal val apps: MutableMap<String, AppConCola> =
-        listOf(agenda, cartera, casa, coche, dossier, entreno, gastos, habitos, leer, libros, papeles, series).associateByTo(ConcurrentHashMap()) { it.nombre }
+        listOf(agenda, cartera, casa, coche, dossier, entreno, gastos, habitos, hilo, leer, libros, papeles, series).associateByTo(ConcurrentHashMap()) { it.nombre }
 
     private fun appDe(e: Escritura) = apps[e.op.substringBefore('/')]
 
@@ -696,7 +697,7 @@ class Homeserver(
 
     // De cada app, lo que se ve en el inicio o se busca desde allí. Lo de Cartera, Papeles, Gastos y Dossier no baja si no se abren.
     private val deHoy: Map<String, Lectura<*>> = mapOf("agenda" to agenda.hoy, "entreno" to entreno.hoy, "habitos" to habitos.pantalla, "libros" to libros.inicio)
-    private val deCada = deHoy + mapOf("casa" to casa.hoy, "coche" to coche.todo, "leer" to leer.lista, "series" to series.lista)
+    private val deCada = deHoy + mapOf("casa" to casa.hoy, "coche" to coche.todo, "hilo" to hilo.hoy, "leer" to leer.lista, "series" to series.lista)
 
     private suspend fun baja(app: String) {
         when (app) {
@@ -704,6 +705,8 @@ class Homeserver(
             "compra" -> compra.refresca()
             else -> deCada[app]?.pide()
         }
+        // La lectura de hoy, para que esté aunque luego no haya red.
+        if (app == "hilo") hilo.prepara()
     }
 
     private fun susApps(): Set<String>? = portada.estado.value.valor?.apps?.mapTo(HashSet()) { it.id }

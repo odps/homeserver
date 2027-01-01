@@ -136,7 +136,7 @@ tasks.withType<Test>().configureEach {
     // Tokens.kt se compara con lo que pone la web.
     val raiz = rootDir.resolve("..")
     listOf("platform/ui/tokens.json", "internal/gateway/hub/hub.go", "apps/noticias/web.go", "apps/asistente/app.go", "apps/compra/web.go", "apps/libros/web/assets/app.css",
-        "apps/agenda/web.go", "apps/cartera/web.go", "apps/casa/web.go", "apps/coche/web.go", "apps/entreno/web.go", "apps/gastos/web.go", "apps/habitos/web.go", "apps/leer/web.go", "apps/papeles/web.go", "apps/series/web.go").forEach {
+        "apps/agenda/web.go", "apps/cartera/web.go", "apps/casa/web.go", "apps/coche/web.go", "apps/entreno/web.go", "apps/gastos/web.go", "apps/habitos/web.go", "apps/hilo/web.go", "apps/leer/web.go", "apps/papeles/web.go", "apps/series/web.go").forEach {
         inputs.file(raiz.resolve(it)).withPathSensitivity(PathSensitivity.RELATIVE)
     }
     systemProperty("raiz", raiz.path)

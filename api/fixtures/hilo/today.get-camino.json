@@ -1,0 +1,28 @@
+{
+  "day": "2026-11-09",
+  "started": true,
+  "read_today": false,
+  "others": [],
+  "preparing": [
+    {
+      "id": "019b5a60-0000-7000-8000-000000000020",
+      "rev": 241,
+      "state": "open",
+      "path": "writing",
+      "question": "¿Por qué una hora tiene 60 minutos?",
+      "big_question": "¿Qué es el tiempo?",
+      "why": "Miras el reloj veinte veces al día y nunca te ha extrañado.",
+      "field": "historia"
+    }
+  ],
+  "doors": {
+    "items": [],
+    "search": "none",
+    "can_refresh": true
+  },
+  "budget": {
+    "cap_cents": 4000,
+    "spent_cents": 0,
+    "reached": false
+  }
+}

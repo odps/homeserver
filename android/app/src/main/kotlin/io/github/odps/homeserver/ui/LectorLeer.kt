@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -80,8 +81,17 @@ private const val QUIETO = 3 * 60_000L // sin mover el texto, se deja apagar la 
 private val MEDIDA = 620.dp // unas 65 letras por línea
 
 /** Los tamaños de la web. Encima va la letra que se haya elegido en Ajustes de Android. */
-private enum class LetraLeer(val nombre: String, val cuerpo: Float) {
+enum class LetraLeer(val nombre: String, val cuerpo: Float) {
     PEQUENA("Letra pequeña", 16f), NORMAL("Letra normal", 18.4f), GRANDE("Letra grande", 21f), ENORME("Letra muy grande", 25f)
+}
+
+/** La elegida, que se queda para la próxima vez y vale también en Hilo. */
+@Composable
+fun rememberLetraLeer(): MutableState<LetraLeer> {
+    val ajustes = LocalContext.current.let { c -> remember(c) { c.getSharedPreferences("leer", Context.MODE_PRIVATE) } }
+    val letra = remember { mutableStateOf(LetraLeer.entries.find { it.name == ajustes.getString("letra", null) } ?: LetraLeer.NORMAL) }
+    LaunchedEffect(letra.value) { ajustes.edit { putString("letra", letra.value.name) } }
+    return letra
 }
 
 /** Un artículo, solo con su texto. */
@@ -96,18 +106,14 @@ fun LectorLeer(f: LeerFila, manos: ManosLeer, cierra: () -> Unit) {
     val articulo = e.valor
     val texto = remember(articulo) { articulo?.let { TextoLeer(it.bloques) }?.takeIf { it.trozos.isNotEmpty() } }
 
-    val ajustes = LocalContext.current.let { c -> remember(c) { c.getSharedPreferences("leer", Context.MODE_PRIVATE) } }
-    var letra by remember { mutableStateOf(LetraLeer.entries.find { it.name == ajustes.getString("letra", null) } ?: LetraLeer.NORMAL) }
+    var letra by rememberLetraLeer()
 
     @Composable
     fun Alto(queda: String, avance: () -> Float) {
         Row(Modifier.fillMaxWidth().heightIn(min = if (bajo) Medida.tap else 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BotonIcono(Iconos.vuelve, "Volver a la lista", onClick = cierra)
             Text(queda, Modifier.weight(1f).padding(horizontal = 4.dp), style = Estilo.menor, color = color.muted)
-            if (texto != null) EligeLetra(letra) {
-                letra = it
-                ajustes.edit { putString("letra", it.name) }
-            }
+            if (texto != null) EligeLetra(letra) { letra = it }
             BotonIcono(Iconos.compartir, "Compartir") { manos.comparte(f) }
             MenuLeer(f, manos, enElLector = true)
         }
@@ -184,7 +190,7 @@ private fun RecuerdaSitio(lista: LazyListState, visto: State<Float>, guarda: (Le
 }
 
 @Composable
-private fun EncendidaMientrasLee(lista: LazyListState) {
+fun EncendidaMientrasLee(lista: LazyListState) {
     val vista = LocalView.current
     LaunchedEffect(lista) {
         snapshotFlow { lista.firstVisibleItemIndex to lista.firstVisibleItemScrollOffset }.collectLatest {
@@ -206,7 +212,7 @@ fun AvanceLeer(parte: () -> Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EligeLetra(letra: LetraLeer, elige: (LetraLeer) -> Unit) {
+fun EligeLetra(letra: LetraLeer, elige: (LetraLeer) -> Unit) {
     var abierta by remember { mutableStateOf(false) }
     Box {
         Box(
