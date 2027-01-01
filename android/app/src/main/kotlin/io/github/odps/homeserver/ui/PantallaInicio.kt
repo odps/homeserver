@@ -188,12 +188,18 @@ private fun Pregunta(nucleo: Homeserver, texto: TextFieldState, aTalia: () -> Un
     val voz = LocalVoz.current
     // Con el de la app: si se gira o se cambia de pantalla justo al mandarlo, no se pierde.
     val ambito = LocalContext.current.aplicacion.ambito
+    val aMano = LocalContext.current.aplicacion.aMano
     var mandando by remember { mutableStateOf(false) }
     var dentro by remember { mutableStateOf(false) }
     fun manda() {
         val escrito = texto.text.toString()
         if (mandando) return
         if (escrito.isBlank()) return aTalia()
+        if (pideBorrar(escrito)) {
+            aMano.vaciar = true
+            texto.clearText()
+            return aTalia()
+        }
         mandando = true
         ambito.launch {
             val r = nucleo.chat.escribe(escrito.trim())

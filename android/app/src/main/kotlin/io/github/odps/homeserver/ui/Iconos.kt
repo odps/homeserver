@@ -48,6 +48,7 @@ object Iconos {
     val vuelve = linea("M14.5 5.5 8 12l6.5 6.5")
     val abre = linea("M6 9.5 12 15.5 18 9.5")
     val talia = linea("M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12.5L8 20.5v-4H6.5A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5ZM8.5 10.8h.01M12 10.8h.01M15.5 10.8h.01")
+    val chatNuevo = linea("M6.5 5h11A2.5 2.5 0 0 1 20 7.5v6.5a2.5 2.5 0 0 1-2.5 2.5H12.5L8 20.5v-4H6.5A2.5 2.5 0 0 1 4 14V7.5A2.5 2.5 0 0 1 6.5 5ZM12 8v5.5M9.2 10.8h5.6")
     val mas = linea("M12 5v14M5 12h14")
     val cierra = linea("M6.5 6.5l11 11M17.5 6.5l-11 11")
     val manda = linea("M12 19V5M5.5 11.5 12 5l6.5 6.5")

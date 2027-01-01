@@ -12,6 +12,7 @@ import io.github.odps.homeserver.nucleo.TipoPendiente
 import io.github.odps.homeserver.nucleo.Trozo
 import io.github.odps.homeserver.ui.cuandoSale
 import io.github.odps.homeserver.ui.filas
+import io.github.odps.homeserver.ui.pideBorrar
 import io.github.odps.homeserver.ui.quePaso
 import io.github.odps.homeserver.ui.queQuedo
 import io.github.odps.homeserver.ui.renglones
@@ -48,6 +49,12 @@ class FilasTest {
         val e = EstadoChat(listOf(Elemento(espera = 4), Elemento(espera = 5)), haciendo = Haciendo(4, "Mirando la agenda…"))
         assertEquals(listOf("Mirando la agenda…", "En cola…"), filas(e).map { it.espera })
         assertEquals(listOf("Pensando…", "Pensando…"), filas(e.copy(haciendo = null)).map { it.espera })
+    }
+
+    @Test
+    fun `borrar la conversacion es una orden, y borrar una nota es otra`() {
+        assertEquals(listOf(true, true, true), listOf("/borrar", " /Borrar\n", "/borrar todo").map(::pideBorrar))
+        assertEquals(listOf(false, false, false), listOf("/borrarnota 3", "borrar", "¿qué hace /borrar?").map(::pideBorrar))
     }
 
     @Test

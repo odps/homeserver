@@ -86,6 +86,9 @@ class AMano(private val app: Context) {
     /** Lo que ha traído «Compartir», hasta que el chat lo pone en su caja. */
     var compartido by mutableStateOf<Compartido?>(null)
 
+    /** Se ha pedido un chat nuevo, y falta confirmarlo. */
+    var vaciar by mutableStateOf(false)
+
     /** El chat se está viendo: lo que conteste Talia no hace falta notificarlo. */
     @Volatile var aLaVista = false
 
@@ -134,6 +137,7 @@ class AMano(private val app: Context) {
         listo = null
         texto.clearText()
         compartido = null
+        vaciar = false
         borraCamara()
     }
 
