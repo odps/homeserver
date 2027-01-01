@@ -450,32 +450,76 @@ func TestStartedAt(t *testing.T) {
 	times("a repetir", false)
 }
 
+// La puerta que se prepara sola no hace esperar a la que se ha elegido.
+func TestChosenGoesFirst(t *testing.T) {
+	e := newTestApp(t)
+	if _, err := e.ops.start.Do(t.Context(), who("ana"), startIn{40_00}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // las puertas y el camino de la primera; su lectura se queda en la cola
+		if did, err := e.svc.work(t.Context()); err != nil || !did {
+			t.Fatal(did, err)
+		}
+	}
+	e.loom.took()
+	e.c.Add(time.Minute)
+	out, err := e.ops.doorChoose.Do(t.Context(), who("ana"), idIn{e.today("ana").Doors.Items[1].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tx("ana", func(p person) error {
+		line, err := p.line(t.Context())
+		if err == nil && (len(line) != 2 || line[0].Spare || !line[1].Spare) {
+			t.Errorf("la cola: %+v", line)
+		}
+		return err
+	})
+	for range 2 {
+		if did, err := e.svc.work(t.Context()); err != nil || !did {
+			t.Fatal(did, err)
+		}
+	}
+	if got := e.burrow("ana", out.Burrow.ID).Steps[0].Work; got != workReady {
+		t.Errorf("la elegida: %s", got)
+	}
+	if n := e.scan(`SELECT count(*) FROM jobs j JOIN burrows b ON b.id = j.burrow_id WHERE b.state = 'offered' AND j.state = 'queued'`); n != 1 {
+		t.Errorf("la otra ya no espera: %d", n)
+	}
+}
+
 // La cola se hace de mentira para saber cuánto falta.
 func TestReadyIn(t *testing.T) {
 	doors, path, write := measured[jobDoors].Takes, measured[jobPath].Takes, measured[jobWrite].Takes
-	job := func(id int64, kind string) turn { return turn{id, kind, measured[kind].Takes} }
+	job := func(id int64, kind string) turn { return turn{ID: id, Kind: kind, Left: measured[kind].Takes} }
+	spare := func(id int64, kind string) turn { return turn{id, kind, measured[kind].Takes, true} }
 	for name, c := range map[string]struct {
 		line []turn
 		want time.Duration
 	}{
 		"sola":                         {[]turn{job(1, jobWrite)}, write},
-		"en marcha, a mitad":           {[]turn{{1, jobWrite, time.Minute}, job(2, jobWrite)}, time.Minute},
-		"en marcha y tarde":            {[]turn{{1, jobWrite, -time.Minute}}, -time.Minute},
-		"detrás de otra":               {[]turn{{2, jobWrite, time.Minute}, job(1, jobWrite), job(3, jobWrite)}, time.Minute + write},
-		"detrás de una que va tarde":   {[]turn{{2, jobWrite, -time.Hour}, job(1, jobWrite)}, write},
+		"en marcha, a mitad":           {[]turn{{ID: 1, Kind: jobWrite, Left: time.Minute}, job(2, jobWrite)}, time.Minute},
+		"en marcha y tarde":            {[]turn{{ID: 1, Kind: jobWrite, Left: -time.Minute}}, -time.Minute},
+		"detrás de otra":               {[]turn{{ID: 2, Kind: jobWrite, Left: time.Minute}, job(1, jobWrite), job(3, jobWrite)}, time.Minute + write},
+		"detrás de una que va tarde":   {[]turn{{ID: 2, Kind: jobWrite, Left: -time.Hour}, job(1, jobWrite)}, write},
 		"un camino y su lectura":       {[]turn{job(1, jobPath)}, path + write},
 		"su lectura, detrás de otras":  {[]turn{job(1, jobPath), job(2, jobWrite)}, path + write + write},
 		"detrás de un camino":          {[]turn{job(2, jobPath), job(1, jobWrite)}, path + write},
 		"dos caminos":                  {[]turn{job(2, jobPath), job(1, jobPath)}, path + path + write + write},
-		"detrás de unas puertas":       {[]turn{job(2, jobDoors), job(1, jobWrite)}, doors + path + write},
-		"unas puertas, tras una larga": {[]turn{{2, jobWrite, time.Minute}, job(1, jobDoors)}, time.Minute + doors},
+		"la elegida, antes que otra":   {[]turn{job(1, jobPath), spare(2, jobWrite)}, path + write},
+		"detrás de unas puertas":       {[]turn{job(2, jobDoors), job(1, jobWrite)}, doors + write},
+		"la que se prepara sola":       {[]turn{job(2, jobPath), spare(1, jobWrite)}, path + write + write},
+		"y la de unas puertas":         {[]turn{job(2, jobDoors), spare(1, jobWrite)}, doors + path + write},
+		"unas puertas, tras una larga": {[]turn{{ID: 2, Kind: jobWrite, Left: time.Minute}, job(1, jobDoors)}, time.Minute + doors},
 	} {
 		if got := readyIn(c.line, 1); got != c.want {
 			t.Errorf("%s: %s, quiero %s", name, got, c.want)
 		}
 	}
-	if got := ifChosen([]turn{{1, jobWrite, time.Minute}, job(2, jobWrite)}); got != time.Minute+path+write+write {
+	if got := ifChosen([]turn{{ID: 1, Kind: jobWrite, Left: time.Minute}, job(2, jobWrite)}); got != time.Minute+path+write+write {
 		t.Errorf("una puerta que se elige: %s", got)
+	}
+	if got := ifChosen([]turn{{ID: 1, Kind: jobWrite, Left: time.Minute}, spare(2, jobWrite)}); got != time.Minute+path+write {
+		t.Errorf("una puerta que se elige, con otra que se prepara sola: %s", got)
 	}
 	for d, want := range map[time.Duration]string{doors: "medio minuto", write: "unos 20 minutos", path + write: "unos 25 minutos", time.Hour: "unos 60 minutos", 61 * time.Minute: "más de una hora"} {
 		if got := aboutFor(d); got != want {

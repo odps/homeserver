@@ -501,7 +501,7 @@ func TestFirstReadingIsAnnounced(t *testing.T) {
 	for _, path := range []string{"/", "/puertas"} {
 		page := b.get(path)
 		b.has(page, "Se está escribiendo: estará hacia las 12:25", "Mirar si ya está")
-		if n := strings.Count(page, "Lista en unos 45 minutos"); n != 2 {
+		if n := strings.Count(page, "Lista en unos 30 minutos"); n != 2 {
 			t.Errorf("%s: %d por escribir", path, n)
 		}
 	}

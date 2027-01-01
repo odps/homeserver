@@ -295,9 +295,11 @@ const (
 	withMoney  = ` FROM jobs j JOIN people p USING (owner) LEFT JOIN spending m ON m.owner = j.owner AND m.month = $1`
 	affordable = ` coalesce(m.micros, 0) + CASE j.kind WHEN 'path' THEN $2::bigint
 		WHEN 'write' THEN greatest(1, $3::bigint - (SELECT coalesce(sum(d.micros), 0) FROM drafts d WHERE d.job_id = j.id)) ELSE 1 END <= p.cap_cents * 10000`
-	// inTurn es en qué orden se cogen. Escribir va detrás de lo demás: tarda minutos, y las puertas y
-	// los caminos los espera alguien delante de la pantalla.
-	inTurn = ` j.kind = 'write', j.run_at, j.id`
+	// spare son los de la puerta que se prepara sola: aún no la ha elegido nadie.
+	spare = ` EXISTS (SELECT FROM burrows b WHERE b.id = j.burrow_id AND b.state = 'offered')`
+	// inTurn es en qué orden se cogen. Lo que nadie ha elegido va detrás de todo. Y escribir, detrás
+	// de lo demás: tarda minutos, y las puertas y los caminos los espera alguien delante de la pantalla.
+	inTurn = spare + `, j.kind = 'write', j.run_at, j.id`
 )
 
 func prices(now time.Time, more ...any) []any {
@@ -652,20 +654,29 @@ func (s *service) draft(ctx context.Context, j job, phase string, micros int64, 
 
 // turn es un trabajo de la cola, y lo que le queda. Al que ya va tarde le queda menos que nada.
 type turn struct {
-	ID   int64
-	Kind string
-	Left time.Duration
+	ID    int64
+	Kind  string
+	Left  time.Duration
+	Spare bool // de la puerta que se prepara sola
+}
+
+// after dice si va detrás de otro que se pidió más tarde, como en inTurn.
+func (t turn) after(o turn) bool {
+	if t.Spare != o.Spare {
+		return t.Spare
+	}
+	return t.Kind == jobWrite && o.Kind != jobWrite
 }
 
 // line es la cola como se va a ir haciendo, de la que está en marcha a la última. Es la de todos,
 // porque los trabajos de los demás también se esperan, y por eso solo dice qué clase de trabajo es
 // cada uno: ni de quién, ni sobre qué.
 func (p person) line(ctx context.Context) ([]turn, error) {
-	rows, _ := p.tx.Query(ctx, `SELECT j.id, j.kind, j.started_at`+withMoney+` WHERE j.state = 'running' OR j.state = 'queued' AND j.run_at <= $4 AND`+affordable+`
+	rows, _ := p.tx.Query(ctx, `SELECT j.id, j.kind, j.started_at,`+spare+withMoney+` WHERE j.state = 'running' OR j.state = 'queued' AND j.run_at <= $4 AND`+affordable+`
 		ORDER BY j.state = 'queued',`+inTurn, prices(p.now, p.now)...)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (t turn, err error) {
 		var started *time.Time
-		err = row.Scan(&t.ID, &t.Kind, &started)
+		err = row.Scan(&t.ID, &t.Kind, &started, &t.Spare)
 		if t.Left = measured[t.Kind].Takes; started != nil {
 			t.Left -= p.now.Sub(*started)
 		}
@@ -687,18 +698,19 @@ func readyIn(line []turn, id int64) (total time.Duration) {
 		total += t.Left
 		switch {
 		case t.Kind == jobPath:
-			line = append(line, turn{t.ID, jobWrite, measured[jobWrite].Takes})
+			line = inLine(line, turn{t.ID, jobWrite, measured[jobWrite].Takes, t.Spare})
 		case t.ID == id:
 			return total
 		case t.Kind == jobDoors:
-			line = aheadOfWriting(line, turn{Kind: jobPath, Left: measured[jobPath].Takes})
+			line = inLine(line, turn{Kind: jobPath, Left: measured[jobPath].Takes, Spare: true})
 		}
 	}
 	return total
 }
 
-func aheadOfWriting(line []turn, t turn) []turn {
-	i := slices.IndexFunc(line, func(t turn) bool { return t.Kind == jobWrite })
+// inLine pone un trabajo nuevo donde le toca.
+func inLine(line []turn, t turn) []turn {
+	i := slices.IndexFunc(line, func(o turn) bool { return o.after(t) })
 	if i < 0 {
 		i = len(line)
 	}
@@ -709,7 +721,7 @@ func aheadOfWriting(line []turn, t turn) []turn {
 func ifChosen(line []turn) time.Duration {
 	const new = -1
 	i := min(1, len(line)) // lo que está en marcha no se deja a medias
-	return readyIn(append(slices.Clone(line[:i]), aheadOfWriting(slices.Clone(line[i:]), turn{new, jobPath, measured[jobPath].Takes})...), new)
+	return readyIn(append(slices.Clone(line[:i]), inLine(slices.Clone(line[i:]), turn{ID: new, Kind: jobPath, Left: measured[jobPath].Takes})...), new)
 }
 
 // ---- Lo que cuesta ----
