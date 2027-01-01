@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"homeserver/platform/httpx"
 	"homeserver/platform/identidad"
 	"homeserver/platform/servicios"
 	"homeserver/platform/ui"
@@ -73,6 +74,9 @@ type appSpec struct {
 	// Hidden: no se ofrece (ni tarjeta en el panel ni casilla al crear una
 	// cuenta), pero se sigue vigilando y quien la tenga puede abrirla.
 	Hidden bool `json:"hidden,omitempty"`
+	// Inside: la app se ve dentro de otra («habitos», en «agenda»). Quien tiene las dos no ve su
+	// tarjeta. En todo lo demás es una app más: su puerto, sus datos, su permiso y sus avisos.
+	Inside string `json:"inside,omitempty"`
 }
 
 // healthPath es dónde responde la app si está bien.
@@ -495,8 +499,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 			// Las redirecciones absolutas de la app («/x») se corrigen al prefijo.
 			if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
-				resp.Header.Set("Location", prefix+loc)
+				resp.Header.Set("Location", g.vuelve(resp, name, r)+loc)
 			}
+			resp.Header.Del(httpx.VuelveHeader)
 			if resp.Header.Get("Content-Security-Policy") == "" {
 				resp.Header.Set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 			}

@@ -12,8 +12,8 @@
     { "name": "gastos", "port": 8110, "title": "Gastos" },
     { "name": "casa", "port": 8111, "title": "Casa" },
     { "name": "coche", "port": 8112, "title": "Coche" },
-    { "name": "habitos", "port": 8113, "title": "Hábitos" },
-    { "name": "leer", "port": 8114, "title": "Leer después" },
+    { "name": "habitos", "port": 8113, "title": "Hábitos", "inside": "agenda" },
+    { "name": "leer", "port": 8114, "title": "Guardados", "inside": "noticias" },
     { "name": "series", "port": 8115, "title": "Series y pelis" },
     { "name": "hilo", "port": 8117, "title": "Hilo" },
     {

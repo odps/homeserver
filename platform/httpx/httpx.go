@@ -158,6 +158,7 @@ func (s *Site) prepare(r *http.Request, d ui.Data) *ui.Page {
 	if !who.IsUser() {
 		who.Name = "" // sin cuenta no hay menú de cuenta
 	}
+	d.Shell().Juntas = Juntas(r)
 	return s.kit.Prepare(d, Base(r), who.Name)
 }
 
@@ -198,6 +199,27 @@ func Base(r *http.Request) string {
 		return ""
 	}
 	return b
+}
+
+// JuntasHeader lleva, de las apps que van metidas en esta o en las que va metida («inside» en
+// deploy/apps.json), las que tiene la cuenta, separadas por comas. La pone la pasarela y solo
+// decide qué se enseña: quien abre una app sin permiso se queda en la puerta igual.
+const JuntasHeader = "Hs-Juntas"
+
+// Juntas son las de JuntasHeader.
+func Juntas(r *http.Request) []string {
+	return strings.FieldsFunc(r.Header.Get(JuntasHeader), func(c rune) bool { return c == ',' })
+}
+
+// VuelveHeader dice a la pasarela que la redirección es a otra app de las que van con esta: sin
+// ella, le pondría delante la ruta de esta.
+const VuelveHeader = "Hs-Vuelve"
+
+// BackTo es Back, a una página de otra app que va con esta. Si la cuenta no la tiene, la
+// pasarela lo deja en el inicio de esta.
+func BackTo(rw http.ResponseWriter, r *http.Request, name, to, ok string) error {
+	rw.Header().Set(VuelveHeader, name)
+	return Back(rw, r, to, ok)
 }
 
 // Back lleva a otra página de la app después de guardar algo, con un aviso (una clave de

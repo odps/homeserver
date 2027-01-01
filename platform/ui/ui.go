@@ -50,9 +50,21 @@ type App struct {
 	// Home es adónde lleva la marca, si no es a la raíz de la app: la de
 	// Administración no está en la suya, que es la del inicio.
 	Home string
+	// Host es la app en la que va metida esta (platform/juntas): a quien tiene las dos se le
+	// pinta con la barra y las pestañas de ella, y las suyas (Tabs) quedan debajo, como secciones.
+	Host *Host
 	// IsHub es para las páginas del propio inicio (internal/gateway/hub): su marca ya
 	// lleva a él, así que no se les pone el botón.
 	IsHub bool
+}
+
+// Host es una app que lleva otras dentro. Cada una sigue siendo una app, con su ruta, sus datos
+// y su permiso: lo que se junta es lo que se ve.
+type Host struct {
+	App    string // su nombre en las rutas: «agenda»
+	Title  string
+	Accent Accent // el de las que lleva dentro también
+	Tabs   []Tab  // las suyas y, con Tab.App, una por cada app que lleva dentro
 }
 
 // Accent es el color de una app, en claro y en oscuro («#1f6a66»). Lo que se pone
@@ -65,6 +77,9 @@ type Tab struct {
 	Label string        // corta: en el móvil caben unas 12 letras
 	Path  string        // dentro de la app, con la barra: «/presupuesto»
 	Icon  template.HTML // el interior de un <svg viewBox="0 0 24 24"> de línea
+	// App: lleva a otra app, que va dentro de esta («habitos»), y Path es de ella. Solo sale si
+	// la cuenta la tiene (Page.Juntas).
+	App string
 }
 
 // Page es lo común a todas las páginas. Se mete (sin nombre) en los datos de cada
@@ -91,8 +106,9 @@ type Page struct {
 	Manifest string
 
 	// Esto lo pone httpx al pintarla.
-	Base    string // donde está la app: «/gastos» detrás de la pasarela
-	Name    string // el nombre visible de la persona
+	Juntas  []string // de las apps que van con esta, las que tiene la cuenta; sin la pasarela, ninguna
+	Base    string   // donde está la app: «/gastos» detrás de la pasarela
+	Name    string   // el nombre visible de la persona
 	Version string
 	Confirm bool // ha pulsado «Borrar…» (?borrar=1)
 
@@ -132,9 +148,20 @@ func (p *Page) FieldError(name string) template.HTML {
 	return template.HTML(`<span class="mal" id="mal-` + template.HTMLEscapeString(name) + `">` + template.HTMLEscapeString(p.Error.Error()) + `</span>`)
 }
 
+// inside es la app en la que se está viendo esta, o nil si va suelta: nadie tiene que tener las dos.
+func (p *Page) inside() *Host {
+	if h := p.kit.Host; h != nil && p.Base != "" && slices.Contains(p.Juntas, h.App) {
+		return h
+	}
+	return nil
+}
+
 // Brand es adónde lleva la marca de la barra.
 func (p *Page) Brand() string {
+	h := p.inside()
 	switch {
+	case h != nil:
+		return "/" + h.App + "/"
 	case p.kit.Home != "":
 		return p.kit.Home
 	case p.kit.IsHub && p.Hub != "":
@@ -143,15 +170,48 @@ func (p *Page) Brand() string {
 	return p.Base + "/"
 }
 
+// AppTitle es el nombre que va en la barra.
+func (p *Page) AppTitle() string {
+	if h := p.inside(); h != nil {
+		return h.Title
+	}
+	return p.kit.Title
+}
+
+// Icon es el dibujo de la barra.
+func (p *Page) Icon() string {
+	if h := p.inside(); h != nil {
+		return "/" + h.App + "/static/icon.svg"
+	}
+	return p.Static("icon.svg")
+}
+
+// TouchIconURL es el icono para el móvil; vacío, no tiene.
+func (p *Page) TouchIconURL() string {
+	h := p.inside()
+	switch {
+	case h != nil:
+		return "/" + h.App + "/assets/icon-maskable.png"
+	case !p.kit.TouchIcon:
+		return ""
+	case p.Manifest != "":
+		return p.Static("icon-maskable.png")
+	}
+	return p.Base + "/assets/icon-maskable.png"
+}
+
 // ManifestURL es la dirección del manifiesto; vacía, no se enlaza ninguno.
 func (p *Page) ManifestURL() string {
-	switch p.Manifest {
-	case "":
-		return p.Base + "/manifest.webmanifest"
-	case "-":
+	h := p.inside()
+	switch {
+	case p.Manifest == "-":
 		return ""
+	case p.Manifest != "":
+		return p.Manifest
+	case h != nil:
+		return "/" + h.App + "/manifest.webmanifest"
 	}
-	return p.Manifest
+	return p.Base + "/manifest.webmanifest"
 }
 
 // App es la app de la página, para la carcasa.
@@ -164,15 +224,51 @@ type TabLink struct {
 	On   bool
 }
 
-// TabLinks son las pestañas de la página, con la suya marcada.
+// TabLinks son las pestañas de la barra, con la suya marcada. Dentro de otra app son las de esa.
 func (p *Page) TabLinks() []TabLink {
-	tabs := p.Tabs
-	if tabs == nil {
-		tabs = p.kit.Tabs
+	h := p.inside()
+	if h == nil {
+		return p.links(p.own())
 	}
+	if len(p.own()) == 0 {
+		return nil // una página que no quiere pestañas: se está leyendo
+	}
+	out := make([]TabLink, 0, len(h.Tabs))
+	for _, t := range h.Tabs {
+		switch {
+		case t.App == "":
+			out = append(out, TabLink{t, "/" + h.App + t.Path, false})
+		case "/"+t.App == p.Base || slices.Contains(p.Juntas, t.App):
+			out = append(out, TabLink{t, "/" + t.App + t.Path, "/"+t.App == p.Base})
+		}
+	}
+	return out
+}
+
+// Sections son las pestañas de una app que se está viendo dentro de otra: van debajo de la barra.
+func (p *Page) Sections() []TabLink {
+	if p.inside() == nil {
+		return nil
+	}
+	return p.links(p.own())
+}
+
+func (p *Page) own() []Tab {
+	if p.Tabs != nil {
+		return p.Tabs
+	}
+	return p.kit.Tabs
+}
+
+func (p *Page) links(tabs []Tab) []TabLink {
 	out := make([]TabLink, 0, len(tabs))
 	for _, t := range tabs {
-		out = append(out, TabLink{t, p.Base + t.Path, t.Key == p.Tab})
+		switch {
+		case t.App == "":
+			out = append(out, TabLink{t, p.Base + t.Path, t.Key == p.Tab})
+		case p.Base != "" && slices.Contains(p.Juntas, t.App):
+			out = append(out, TabLink{t, "/" + t.App + t.Path, false})
+		}
 	}
 	return out
 }

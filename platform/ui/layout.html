@@ -11,10 +11,10 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
 <meta name="theme-color" content="{{$app.Theme.Dark}}" media="(prefers-color-scheme: dark)">
 <meta name="referrer" content="same-origin">
 {{if gt .Refresh 0}}<meta http-equiv="refresh" content="{{.Refresh}}">
-{{end}}<title>{{with .Title}}{{.}} · {{end}}{{$app.Title}}</title>
+{{end}}<title>{{with .Title}}{{.}} · {{end}}{{.AppTitle}}</title>
 <link rel="stylesheet" href="{{.Static "app.css"}}">
-<link rel="icon" href="{{.Static "icon.svg"}}" type="image/svg+xml">
-{{if $app.TouchIcon}}<link rel="apple-touch-icon" href="{{if .Manifest}}{{.Static "icon-maskable.png"}}{{else}}{{.Base}}/assets/icon-maskable.png{{end}}">
+<link rel="icon" href="{{.Icon}}" type="image/svg+xml">
+{{with .TouchIconURL}}<link rel="apple-touch-icon" href="{{.}}">
 {{end}}{{with .ManifestURL}}<link rel="manifest" href="{{.}}">
 {{end}}{{if $app.JS}}<script src="{{.Static "hs.js"}}" defer></script>
 {{end}}{{with .Script}}<script src="{{$.Shell.Static .}}" defer></script>
@@ -24,8 +24,8 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
 <header class="bar">
   <div class="bar-in">
     {{if and .Hub (not $app.IsHub)}}<a class="hub" href="{{.Hub}}" aria-label="Inicio, con todas las apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm9 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm-9 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm9 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"/></svg></a>{{end}}
-    <a class="brand" href="{{.Brand}}" aria-label="{{$app.Title}}, inicio"><img src="{{.Static "icon.svg"}}" alt="" width="30" height="30">{{$app.Title}}</a>
-    {{with .TabLinks}}<nav class="tabs" aria-label="Secciones de {{$app.Title}}">
+    <a class="brand" href="{{.Brand}}" aria-label="{{.AppTitle}}, inicio"><img src="{{.Icon}}" alt="" width="30" height="30">{{.AppTitle}}</a>
+    {{with .TabLinks}}<nav class="tabs" aria-label="Secciones de {{$.Shell.AppTitle}}">
       {{range .}}<a href="{{.Href}}"{{if .On}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true">{{.Icon}}</svg><span>{{.Label}}</span></a>
       {{end}}</nav>{{end}}
     {{template "bar-extra" .}}
@@ -41,7 +41,8 @@ página entera (un ui.Data); de ella solo usan su ui.Page, que da .Shell. */ -}}
   </div>
 </header>
 <main id="contenido">
-{{with .Flash}}<p class="toast" role="status">{{.}}</p>
+{{with .Sections}}<nav class="chips secciones" aria-label="Secciones de {{$app.Title}}">{{range .}}<a class="chip" href="{{.Href}}"{{if .On}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>
+{{end}}{{with .Flash}}<p class="toast" role="status">{{.}}</p>
 {{end}}{{with .Error}}<p class="toast error" role="alert">{{.}}</p>
 {{end}}{{end}}{{end}}
 

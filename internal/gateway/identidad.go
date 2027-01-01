@@ -3,8 +3,10 @@ package gateway
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	"homeserver/platform/httpx"
 	"homeserver/platform/identidad"
 	"homeserver/platform/proxykey"
 )
@@ -15,7 +17,7 @@ import (
 // hasta que ninguna la necesite, que es lo que cuenta usoIdentidad.
 
 // deIdentidad son las cabeceras que solo pone la pasarela o, HS-Interna, una app a otra.
-var deIdentidad = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role", identidad.Header, identidad.HeaderInterna, proxykey.Header}
+var deIdentidad = []string{"X-Auth-User", "X-Auth-Name", "X-Auth-Role", identidad.Header, identidad.HeaderInterna, proxykey.Header, httpx.JuntasHeader}
 
 // limpiaIdentidad quita lo que haya mandado un cliente haciéndose pasar por la pasarela.
 func (g *gateway) limpiaIdentidad(h http.Header) {
@@ -38,6 +40,9 @@ func (g *gateway) firmar(h http.Header, app string, q quien) {
 	h.Set("X-Auth-User", q.User)
 	h.Set("X-Auth-Name", url.QueryEscape(q.Name)) // puede llevar tildes
 	h.Set("X-Auth-Role", q.Role)
+	if j := g.juntas(app, q.User); len(j) > 0 {
+		h.Set(httpx.JuntasHeader, strings.Join(j, ","))
+	}
 	// Las de otro repositorio (Dossier) aún no la entienden.
 	if g.firma == nil || g.apps[app].Kind == "node" {
 		return

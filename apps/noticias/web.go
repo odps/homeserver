@@ -19,6 +19,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
+	"homeserver/platform/juntas"
 	"homeserver/platform/ui"
 )
 
@@ -160,13 +161,7 @@ type web struct {
 
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
-		Title:  "Noticias",
-		Accent: ui.Accent{Light: "#48443a", Dark: "#c6c1b5"},
-		Tabs: []ui.Tab{
-			{Key: "hoy", Label: "Hoy", Path: "/", Icon: `<path d="M4 5h13v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 9h3v9a1.9 1.9 0 0 1-1 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5"/>`},
-			{Key: "dias", Label: "Archivo", Path: "/dias", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},
-			{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>`},
-		},
+		Title: juntas.Noticias.Title, Accent: juntas.Noticias.Accent, Tabs: juntas.Noticias.Tabs,
 		Foot: "Cada titular enlaza al medio que lo publica. Selección automática por cobertura, sin algoritmos de enganche.",
 		Web:  webFS,
 		Funcs: template.FuncMap{

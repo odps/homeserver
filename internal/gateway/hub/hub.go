@@ -206,7 +206,8 @@ type LineaHoy struct {
 }
 
 // Tarjeta es una app del inicio. App es su nombre en las rutas. Letra es lo que se ve si no hay icono o no llega.
-type Tarjeta struct{ App, Titulo, Href, Icono, Letra, Nota string }
+// Dentro es la app en la que se ve, si va en otra: esa no se pinta, pero la app del móvil la tiene que conocer.
+type Tarjeta struct{ App, Titulo, Href, Icono, Letra, Nota, Dentro string }
 
 // Avisos es «avisos»: la bandeja. No tiene nada que ver con el chat, ni al revés.
 type Avisos struct {

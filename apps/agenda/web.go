@@ -20,6 +20,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
+	"homeserver/platform/juntas"
 	"homeserver/platform/ui"
 )
 
@@ -150,18 +151,9 @@ type web struct {
 	dav *davServer
 }
 
-// Las pestañas, con el interior de su icono, y el título de sus páginas.
-var tabs = []ui.Tab{
-	{Key: "agenda", Label: "Agenda", Path: "/", Icon: `<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`},
-	{Key: "tareas", Label: "Tareas", Path: "/tareas", Icon: `<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/>`},
-	{Key: "contactos", Label: "Contactos", Path: "/contactos", Icon: `<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>`},
-	{Key: "correo", Label: "Correo", Path: "/correo", Icon: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7 8.2 6 8.2-6"/>`},
-	{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>`},
-}
-
 func newWeb(env *app.Env, svc *service, dav *davServer) (*web, error) {
 	site, err := httpx.New(env, ui.App{
-		Title: "Agenda", Accent: ui.Accent{Light: "#ad411d", Dark: "#fb7a3c"}, Tabs: tabs,
+		Title: juntas.Agenda.Title, Accent: juntas.Agenda.Accent, Tabs: juntas.Agenda.Tabs,
 		Foot: "Tu agenda, tus contactos y tu correo, en tu servidor. Talia solo deja borradores: nunca envía nada.",
 		Web:  webFS, Flashes: flashes,
 		Funcs: template.FuncMap{
@@ -239,7 +231,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 	case "tareas.html":
 		d.group(now)
 	}
-	for _, t := range tabs[1:] { // en la primera, el título es el de la app
+	for _, t := range juntas.Agenda.Tabs[1:] { // en la primera, el título es el de la app
 		if t.Key == d.Tab {
 			d.Title = t.Label
 		}

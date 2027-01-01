@@ -60,6 +60,8 @@ type (
 		ID    string `json:"id"`
 		Title string `json:"title"`
 		Note  string `json:"note,omitempty"`
+		// Inside es la app en la que se ve, si la cuenta tiene las dos: no lleva icono.
+		Inside string `json:"inside,omitempty"`
 	}
 	inicioApp struct {
 		User   string      `json:"user"`
@@ -310,7 +312,7 @@ func (g *gateway) hubInicio(w http.ResponseWriter, r *http.Request, m movilVivo,
 	out := inicioApp{User: m.user, Name: cmp.Or(m.u.Name, m.user), Apps: []appInicio{}, Web: true}
 	// Como quien no abre Administración: así no sale lo que el inicio manda allí.
 	for _, t := range g.tarjetas(r, m.user, m.u, false) {
-		out.Apps = append(out.Apps, appInicio{t.App, t.Titulo, t.Nota})
+		out.Apps = append(out.Apps, appInicio{t.App, t.Titulo, t.Nota, t.Dentro})
 		out.Chat = out.Chat || t.App == assistantApp // tarjetas ya mira de quién es
 	}
 	if list, err := g.avisosDe(m); err != nil { // las apps se ven igual

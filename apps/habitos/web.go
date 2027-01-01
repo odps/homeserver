@@ -18,6 +18,7 @@ import (
 	"homeserver/platform/app"
 	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
+	"homeserver/platform/juntas"
 	"homeserver/platform/ui"
 )
 
@@ -197,7 +198,7 @@ type web struct {
 func newWeb(env *app.Env, svc *service) (*web, error) {
 	site, err := httpx.New(env, ui.App{
 		Title:  "Hábitos",
-		Accent: ui.Accent{Light: "#3f5808", Dark: "#94b964"},
+		Accent: juntas.Agenda.Accent, Host: &juntas.Agenda,
 		Tabs: []ui.Tab{
 			{Key: "hoy", Label: "Hoy", Path: "/", Icon: `<circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.8 2.8L16.2 9.5"/>`},
 			{Key: "habitos", Label: "Hábitos", Path: "/habitos", Icon: `<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><path d="M14 17l2 2 4-4.5"/>`},

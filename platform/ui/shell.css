@@ -108,7 +108,7 @@ main, .foot { margin: 0 auto; padding-inline: max(var(--gutter), env(safe-area-i
   .tabs { border: 1px solid CanvasText; }
 }
 @media print {
-  .bar, .tabs, .cuenta, .skip, .foot, .fallo-ir { display: none; }
+  .bar, .tabs, .secciones, .cuenta, .skip, .foot, .fallo-ir { display: none; }
   main, main > * { max-width: none; }
   main { padding: 0; }
 }

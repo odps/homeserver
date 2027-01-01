@@ -35,7 +35,7 @@ var ordenInicio = []string{"libros", "dossier", "agenda", "entreno", "noticias",
 func (g *gateway) inicio(w http.ResponseWriter, r *http.Request) {
 	v, _ := g.visitaDe(r)
 	u, _ := g.users.get(v.User)
-	d := &hub.Inicio{Marco: g.marco(r, ""), Saludo: saludoDe(g.clock()), Nombre: v.Name, Hoy: g.franjaHoy(r, v), Apps: g.tarjetas(r, v.User, u, v.administra()), Recomienda: !v.Factor}
+	d := &hub.Inicio{Marco: g.marco(r, ""), Saludo: saludoDe(g.clock()), Nombre: v.Name, Hoy: g.franjaHoy(r, v), Apps: sueltas(g.tarjetas(r, v.User, u, v.administra())), Recomienda: !v.Factor}
 	// Con «Por Telegram», la tarjeta es de quien lleva el servidor y el chat, de otra cuenta.
 	if slices.ContainsFunc(d.Apps, func(t hub.Tarjeta) bool { return t.App == assistantApp && t.Nota == "" }) {
 		d.Charla = randomToken(16)
@@ -78,6 +78,11 @@ func (g *gateway) iconoSuyo(app string) string {
 	return ""
 }
 
+// sueltas quita las que se ven dentro de otra.
+func sueltas(list []hub.Tarjeta) []hub.Tarjeta {
+	return slices.DeleteFunc(list, func(t hub.Tarjeta) bool { return t.Dentro != "" })
+}
+
 // tarjetas son las apps de la cuenta user, en su orden. Las ocultas y las retiradas, no.
 func (g *gateway) tarjetas(r *http.Request, user string, u appUser, administra bool) (out []hub.Tarjeta) {
 	type puesta struct {
@@ -92,7 +97,7 @@ func (g *gateway) tarjetas(r *http.Request, user string, u appUser, administra b
 		}
 		title := g.appTitle(name)
 		letra, _ := utf8.DecodeRuneInString(title)
-		c := hub.Tarjeta{App: name, Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra)), Icono: g.iconoSuyo(name)}
+		c := hub.Tarjeta{App: name, Titulo: title, Href: "/" + name + "/", Letra: strings.ToUpper(string(letra)), Icono: g.iconoSuyo(name), Dentro: g.dentroDe(name, u)}
 		if a.Site != nil {
 			c.Href = siteURL(r, a.Site)
 		}

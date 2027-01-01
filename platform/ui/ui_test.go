@@ -30,6 +30,59 @@ func TestErrorBelowTitle(t *testing.T) {
 	}
 }
 
+// Una app metida en otra lleva la barra de la otra, y las suyas debajo; suelta, se ve como siempre.
+func TestInside(t *testing.T) {
+	host := &Host{App: "agenda", Title: "Agenda", Tabs: []Tab{{Key: "hoy", Label: "Día", Path: "/"}, {App: "prueba", Label: "Metida", Path: "/"}, {App: "otra", Label: "Otra", Path: "/"}}}
+	a := testApp()
+	a.Tabs, a.Host = []Tab{{Key: "uno", Label: "Uno", Path: "/"}, {Key: "dos", Label: "Dos", Path: "/dos"}}, host
+	guest, err := New(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := testApp()
+	b.Title, b.Tabs = "Agenda", host.Tabs
+	own, err := New(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type page struct{ Page }
+	paint := func(k *Kit, base string, p Page) string {
+		d := &page{p}
+		k.Prepare(d, base, "Ana")
+		var out strings.Builder
+		if err := k.Execute(&out, "pagina.html", d); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	for _, c := range []struct {
+		name     string
+		page     string
+		has, not []string
+	}{
+		{"dentro", paint(guest, "/prueba", Page{Tab: "dos", Juntas: []string{"agenda"}}),
+			[]string{"<title>Agenda</title>", `<a class="brand" href="/agenda/"`, `src="/agenda/static/icon.svg"`, `href="/agenda/manifest.webmanifest"`, `<a href="/agenda/"><svg`, `<a href="/prueba/" aria-current="page"><svg`, `aria-label="Secciones de Prueba"><a class="chip" href="/prueba/">Uno</a><a class="chip" href="/prueba/dos" aria-current="page">Dos</a></nav>`, `href="/prueba/static/`}, []string{"/otra/"}},
+		{"leyendo", paint(guest, "/prueba", Page{Tabs: []Tab{}, Juntas: []string{"agenda"}}), []string{`href="/agenda/"`}, []string{"<nav"}},
+		{"suelta", paint(guest, "/prueba", Page{Tab: "dos"}),
+			[]string{"<title>Prueba</title>", `<a class="brand" href="/prueba/"`, `<a href="/prueba/dos" aria-current="page"><svg`}, []string{"secciones", "/agenda/"}},
+		{"sin pasarela", paint(guest, "", Page{Juntas: []string{"agenda"}}), []string{`<a class="brand" href="/"`}, []string{"secciones", "/agenda/"}},
+		{"la que lleva", paint(own, "/agenda", Page{Tab: "hoy", Juntas: []string{"prueba"}}),
+			[]string{`<a href="/agenda/" aria-current="page"><svg`, `<a href="/prueba/"><svg`}, []string{"secciones", "/otra/"}},
+		{"la que lleva, sola", paint(own, "/agenda", Page{Tab: "hoy"}), []string{`<a href="/agenda/" aria-current="page"><svg`}, []string{"/prueba/", "/otra/"}},
+	} {
+		for _, s := range c.has {
+			if !strings.Contains(c.page, s) {
+				t.Errorf("%s: falta %s en\n%s", c.name, s, c.page)
+			}
+		}
+		for _, s := range c.not {
+			if strings.Contains(c.page, s) {
+				t.Errorf("%s: sobra %s", c.name, s)
+			}
+		}
+	}
+}
+
 func TestTokens(t *testing.T) {
 	tk, err := loadTokens()
 	if err != nil {
