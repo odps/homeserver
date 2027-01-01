@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Leer después",
+    "title": "Guardados",
     "version": "1",
     "description": "Todo se pide con POST y se contesta en JSON. En una respuesta puede haber campos nuevos: quien la lee no hace caso de los que no conoce. Lo genera `hs openapi`: no se edita."
   },

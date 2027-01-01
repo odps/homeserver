@@ -11,7 +11,7 @@ Lo que ha leído de fuera (un correo, una web, algo reenviado) deja marca en el 
 
 | Se guarda, cifrado | Cuánto |
 |---|---|
-| Mensajes, turnos, resumen, preguntas | 30 días |
+| Mensajes, turnos, resumen, preguntas | 30 días, o hasta «Chat nuevo» o `/borrar` (los turnos se quedan: no dicen nada) |
 | Lo que devuelven las herramientas | 7 días |
 | Eventos de la página | 48 horas |
 | Fotos, PDF y audios, vengan de donde vengan | No se guardan: solo su etiqueta (`[foto]`, `[PDF: …]`), el pie y lo transcrito. Por eso una foto o un PDF que falla hay que mandarlo otra vez |
@@ -43,6 +43,7 @@ Es la misma conversación, con los mismos límites. La app la pide a la pasarela
 | `chat.stop`, `chat.retry` | Parar un turno o reintentarlo |
 | `chat.answer` | Confirmar o negar lo que pregunta Talia |
 | `chat.action` | El botón de un aviso del programa, «Olvidar» |
+| `chat.clear` | Borra la conversación y empieza en limpio; con `keep`, solo empieza otra, como `/nuevo`. Con un turno a medias, 409 `ocupada` |
 
 Repetir un envío con el mismo `id` no lo hace dos veces: la app lo repite si se queda sin la respuesta. Lo que falla cinco veces mientras el servidor sí contesta a `chat.get` se queda a la vista, con «Mandar otra vez», y deja pasar a lo de detrás. De las órdenes y la ubicación solo se recuerdan las 20 últimas, y hasta que se reinicia. Los ejemplos de lo que contesta están en `api/fixtures/asistente`, y los comparan los tests de los dos lados.
 

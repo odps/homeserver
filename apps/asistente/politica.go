@@ -1,6 +1,7 @@
 package asistente
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -611,7 +612,7 @@ func noDelete(c config) string {
 		except = " La excepción es Gastos: si tienes gastos_borrar y gastos_suscripcion_borrar, úsalas como se dice arriba."
 	}
 	return `
-- Ahora mismo no puedes borrar nada desde el chat, aunque otras líneas de arriba hablen de borrar: no tienes herramientas para ello. Si te piden borrar, eliminar o quitar algo, no pidas confirmación ni digas que lo has hecho: di en una línea que se borra en la web y pon el enlace de su app escribiendo exactamente [[web:APP]] con el nombre de la app (` + strings.Join(c.Apps, ", ") + `), por ejemplo [[web:` + firstApp(c) + `]]; el programa lo cambia por la dirección. Las notas se borran con la orden /borrarnota y su número (sale en /notas). No vacíes ni sobrescribas algo para que parezca borrado.` + except + ` Tachar, completar, archivar o marcar sí puedes.`
+- Ahora mismo no puedes borrar nada desde el chat, aunque otras líneas de arriba hablen de borrar: no tienes herramientas para ello. Si te piden borrar, eliminar o quitar algo, no pidas confirmación ni digas que lo has hecho: di en una línea que se borra en la web y pon el enlace de su app escribiendo exactamente [[web:APP]] con el nombre de la app (` + strings.Join(c.Apps, ", ") + `), por ejemplo [[web:` + firstApp(c) + `]]; el programa lo cambia por la dirección. Las notas se borran con la orden /borrarnota y su número (sale en /notas); esta conversación, con «Chat nuevo» o /borrar. No vacíes ni sobrescribas algo para que parezca borrado.` + except + ` Tachar, completar, archivar o marcar sí puedes.`
 }
 
 func firstApp(c config) string {
@@ -633,6 +634,9 @@ func whereToDelete(name, app string) string {
 
 var reWebMark = lazyRe(`\[\[\s*web\s*:\s*([A-Za-z0-9_-]+)\s*\]\]`)
 
+// dentroDe es dónde se ven las apps que van dentro de otra (platform/juntas).
+var dentroDe = map[string]string{"habitos": "Hábitos, en Agenda", "leer": "Guardados, en Noticias"}
+
 // webLinks cambia las marcas [[web:app]] por la dirección de la app. La pone
 // el programa: así el modelo no la inventa ni el proveedor sabe cuál es.
 func (a *agent) webLinks(c config, text string) string {
@@ -646,7 +650,7 @@ func (a *agent) webLinks(c config, text string) string {
 		case !slices.Contains(c.Apps, app):
 			return "la web del homeserver"
 		case base == "":
-			return "la web del homeserver, apartado " + strings.ToUpper(app[:1]) + app[1:]
+			return "la web del homeserver, apartado " + cmp.Or(dentroDe[app], strings.ToUpper(app[:1])+app[1:])
 		}
 		return base + "/" + app + "/"
 	})

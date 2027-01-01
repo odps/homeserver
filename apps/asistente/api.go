@@ -26,6 +26,7 @@ func apiRutas(site *httpx.Site, s *subidas) {
 	site.HandleFunc("POST /api/v1/chat.retry", opAPI(s, s.apiTurno("reintentar")))
 	site.HandleFunc("POST /api/v1/chat.answer", opAPI(s, s.apiAnswer))
 	site.HandleFunc("POST /api/v1/chat.action", opAPI(s, s.apiAction))
+	site.HandleFunc("POST /api/v1/chat.clear", opAPI(s, s.apiClear))
 	site.HandleFunc("/api/v1/", func(rw http.ResponseWriter, r *http.Request) {
 		_, err := s.movil(r)
 		if err == nil {
@@ -276,4 +277,14 @@ type pideAccion struct {
 func (s *subidas) apiAction(ctx context.Context, c config, in pideAccion) (any, error) {
 	v, err := s.a.sobreAviso(ctx, c, in.Data)
 	return vistaAviso{Texto: trozos(v.Texto, c.Apps), Botones: botones(v.Botones)}, err
+}
+
+// apiClear es chat.clear: borra la conversación o, con keep, solo empieza otra.
+func (s *subidas) apiClear(ctx context.Context, c config, in struct {
+	Keep bool `json:"keep"`
+}) (any, error) {
+	seq, err := s.a.chatNuevo(ctx, c, in.Keep)
+	return struct {
+		Seq int64 `json:"seq"`
+	}{seq}, err
 }

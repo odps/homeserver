@@ -479,7 +479,7 @@ func weeklyText(n int) string {
 	case 0:
 		return ""
 	case 1:
-		return "📚 Tienes 1 artículo pendiente en Leer después."
+		return "📚 Tienes 1 artículo pendiente en Guardados."
 	}
-	return fmt.Sprintf("📚 Tienes %d artículos pendientes en Leer después.", n)
+	return fmt.Sprintf("📚 Tienes %d artículos pendientes en Guardados.", n)
 }

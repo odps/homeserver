@@ -19,7 +19,7 @@ p a:not(.btn, .link) { color: var(--accent); font-weight: 600; }
 .portada .lead { margin-top: .4rem; }
 .portada .quiet { margin: .3rem 0 0; }
 .portada .hero .actions { margin: 0; }
-.portada .hero .actions > .btn { flex: 1 1 6rem; width: auto; min-height: 3.375rem; }
+.portada .hero .actions > .btn { flex: 1 1 auto; width: auto; min-height: 3.375rem; padding-inline: .7rem; white-space: nowrap; }
 .portada .hero .actions > .acento { flex-grow: 3; }
 .plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem 3rem; align-items: start; }
 /* Si caben dos, se leen de arriba abajo: por filas, un día corto deja un hueco al lado de uno largo. */
@@ -71,7 +71,20 @@ p a:not(.btn, .link) { color: var(--accent); font-weight: 600; }
 .tick { display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 .tick svg { width: 1.6rem; height: 1.6rem; border: 2px solid var(--field); border-radius: 50%; fill: none; stroke: transparent; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; transition: var(--fast) var(--ease); transition-property: background, border-color, stroke; }
 .tick.on svg { border-color: var(--ok); background: var(--ok); stroke: var(--card); }
+/* Los hábitos de hoy: el cuadro es el de su app (apps/habitos/web/static/app.css) */
+.hoy .de-habitos { margin: 1rem 0 0; }
+.de-habitos a { display: inline-flex; align-items: center; min-height: var(--tap); text-decoration: none; }
+.de-habitos a::after { content: "→"; margin-left: .4em; color: var(--accent); }
+.habito { grid-template-columns: 2.1rem minmax(0, 1fr) auto; align-items: center; }
+.emoji { font-size: 1.5rem; line-height: 1; text-align: center; }
+.emoji b { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font: 600 1.15rem/1 var(--serif); }
+.cuadro { display: grid; place-items: center; min-width: var(--tap); height: var(--tap); padding: 0 .3rem; border: 2px solid var(--field); border-radius: 11px; background: var(--card); color: var(--ink); font: 650 .9rem/1 var(--sans); cursor: pointer; transition: transform var(--fast) var(--ease); }
+.cuadro:active { transform: scale(.94); }
+.cuadro.on { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.cuadro svg { width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
 @media (hover: hover) {
+  .cuadro:hover { border-color: var(--accent); }
+  .de-habitos a:hover { text-decoration: underline; }
   .nombre:hover, .manda a:hover { color: var(--accent); }
   .add:hover { background: var(--accent-soft); color: var(--accent); }
   .tick:not(.on):hover svg { border-color: var(--ok); stroke: var(--ok); }
@@ -79,7 +92,7 @@ p a:not(.btn, .link) { color: var(--accent); font-weight: 600; }
 
 @media (min-width: 48rem) {
   .manda-y-boton { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-  .portada .hero .actions > .btn { flex: none; }
+  .portada .hero .actions > .btn { flex: none; padding-inline: 1.1rem; }
 }
 @media (min-width: 64rem) {
   .plan { grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto 1fr; }
@@ -192,6 +205,10 @@ p a:not(.btn, .link) { color: var(--accent); font-weight: 600; }
   .raya { grid-column: 1; grid-row: 1 / span 3; }
   .que, .fila form { grid-column: 2; }
   .suelta > * { grid-column: 1 / -1; }
+  .habito { grid-template-columns: minmax(0, 1fr) auto; }
+  .habito > .emoji { display: none; }
+  .habito > .que { grid-column: 1; }
+  .habito > form { grid-column: 2; }
 }
 @media (max-width: 22em) {
   .dt, :is(.msg-meta, .facts, .creds) > div { grid-template-columns: minmax(0, 1fr); }
@@ -200,7 +217,7 @@ p a:not(.btn, .link) { color: var(--accent); font-weight: 600; }
 @media (max-height: 30rem) and (orientation: landscape) {
   .portada .hero { padding-top: .3rem; }
   .manda-y-boton { grid-template-columns: minmax(0, 1fr) auto; margin-top: 0; }
-  .portada .hero .actions > .btn { flex: none; }
+  .portada .hero .actions > .btn { flex: none; padding-inline: 1.1rem; }
   .manda { font-size: 1.5rem; }
   .portada .lead { margin-top: .1rem; }
   .portada .hero .quiet { display: none; }

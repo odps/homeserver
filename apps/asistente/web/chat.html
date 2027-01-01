@@ -2,17 +2,33 @@
 
 {{define "trozos"}}{{range .}}{{if .U}}<a href="{{.U}}"{{if ne (slice .U 0 1) "/"}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}</a>{{else if .N}}<strong>{{.V}}</strong>{{else}}{{.V}}{{end}}{{end}}{{end}}
 
-{{define "chat.html"}}{{template "head" .}}
-<h1 class="vh">Talia</h1>
-<div class="entero charla"><div class="conversacion">
-{{with .Falta}}<p class="note warn">{{.}}</p>{{end}}
-{{if .Antes}}<p class="mas"><a class="btn small" href="{{.Base}}/?antes={{.Antes}}">Ver lo anterior</a></p>{{end}}
-<div class="hilo" id="hilo" role="log" aria-label="Conversación" aria-live="off" data-base="{{.Base}}" data-seq="{{.Seq}}" data-cuenta="{{.Cuenta}}"{{if .Viejos}} data-viejos{{end}}>
-{{if .Vacio}}<section class="empty" id="vacia">
+{{define "bar-extra"}}{{if eq .Tab "chat"}}<a class="btn small chat-nuevo" id="chat-nuevo" href="{{.Base}}/?vaciar=1#vaciar" title="Chat nuevo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V12M10 14l.6-2.9 7.3-7.3 2.3 2.3-7.3 7.3z"/></svg><span>Chat nuevo</span></a>{{end}}{{end}}
+
+{{define "bienvenida"}}<section class="empty" id="vacia">
   <p class="big">¿En qué te ayudo?</p>
   <p>Escríbeme como a cualquiera, o toca una para empezar:</p>
   <div class="ejemplos">{{range ejemplos}}<button class="btn" form="escribe" name="texto" value="{{.}}">{{.}}</button>{{end}}</div>
 </section>{{end}}
+
+{{define "chat.html"}}{{template "head" .}}
+<h1 class="vh">Talia</h1>
+<div class="entero charla"><div class="conversacion">
+{{with .Falta}}<p class="note warn">{{.}}</p>{{end}}
+{{if not .Viejos}}<dialog class="vaciar" id="vaciar" aria-labelledby="vaciar-h"{{if .Vaciar}} open{{end}}>
+  <h2 class="titulo" id="vaciar-h">¿Borrar la conversación?</h2>
+  <p>Se borra de aquí y de la app del móvil, y no se puede deshacer. Lo que recuerdo de ti y tus notas se quedan.{{if .Telegram}} Los mensajes de Telegram siguen en Telegram.{{end}}</p>
+  <p>Si empiezas sin borrar, lo de antes se sigue viendo, pero ya no lo tengo en cuenta.</p>
+  <p class="mal" id="vaciar-mal" role="alert"></p>
+  <form class="actions" method="post" action="{{.Base}}/vaciar">
+    <a class="btn" id="vaciar-no" href="{{.Base}}/#fin">Cancelar</a>
+    <button class="btn" name="que" value="guardar">Empezar sin borrar</button>
+    <button class="btn borra" name="que" value="borrar">Borrar y empezar</button>
+  </form>
+</dialog>
+<template id="bienvenida">{{template "bienvenida" .}}</template>{{end}}
+{{if .Antes}}<p class="mas"><a class="btn small" href="{{.Base}}/?antes={{.Antes}}">Ver lo anterior</a></p>{{end}}
+<div class="hilo" id="hilo" role="log" aria-label="Conversación" aria-live="off" data-base="{{.Base}}" data-seq="{{.Seq}}" data-cuenta="{{.Cuenta}}"{{if .Viejos}} data-viejos{{end}}>
+{{if .Vacio}}{{template "bienvenida" .}}{{end}}
 {{range .Hilo}}{{if .Dia}}<p class="raya" data-dia="{{.Dia}}"><span>{{.Dia}}</span></p>
 {{else if .Raya}}<p class="raya nueva"><span>{{.Raya}}</span></p>
 {{else if .Mensaje}}{{with .Mensaje}}<article class="msj {{.De}}" data-id="{{.ID}}" data-turno="{{.Turno}}">

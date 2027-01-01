@@ -92,6 +92,9 @@ func TestExtrasInSummary(t *testing.T) {
 		{Name: "series", Title: "📺 Series", today: fake("Hoy: un episodio nuevo")},
 	}
 	text, err := svc.summary(ctx, "ana", monday, false)
+	if strings.Count(text, "Hábitos") != 1 {
+		t.Errorf("los hábitos no salen una sola vez:\n%s", text)
+	}
 	h, s := strings.Index(text, "✅ Hábitos\n• Leer: racha de 3 días"), strings.Index(text, "📺 Series\n• Hoy: un episodio nuevo")
 	if err != nil || h < 0 || s < h || strings.Contains(text, "Coche") {
 		t.Fatalf("resumen:\n%s\n%v", text, err)
@@ -144,16 +147,16 @@ func TestNewsInSummary(t *testing.T) {
 	}
 	asked, lines := 0, []string{"Titular (El País y 3 más)", "Otro (BBC)"}
 	svc.extras = []extra{
-		{Name: "leer", Title: "📚 Leer después", today: func(context.Context, string) ([]string, error) { return []string{"Uno"}, nil }},
+		{Name: "leer", Title: "📚 Guardados", today: func(context.Context, string) ([]string, error) { return []string{"Uno"}, nil }},
 		{Name: newsApp, Title: "📰 Noticias", today: func(context.Context, string) ([]string, error) { asked++; return lines, nil }},
 	}
 	text, err := svc.summary(ctx, "ana", monday, false)
 	if err != nil || !strings.HasSuffix(text, "\n\n🔜 Mañana\n• 07:00 · Dentista\n\n📰 Noticias\n• Titular (El País y 3 más)\n• Otro (BBC)") ||
-		strings.Count(text, "📰") != 1 || strings.Index(text, "📚 Leer después") > strings.Index(text, "🔜 Mañana") {
+		strings.Count(text, "📰") != 1 || strings.Index(text, "📚 Guardados") > strings.Index(text, "🔜 Mañana") {
 		t.Fatalf("resumen:\n%s\n%v", text, err)
 	}
 	asked = 0
-	if text, _ := svc.buildSummary(ctx, "ana", monday, false, true); strings.Contains(text, "Noticias") || !strings.Contains(text, "Leer después") || asked != 0 {
+	if text, _ := svc.buildSummary(ctx, "ana", monday, false, true); strings.Contains(text, "Noticias") || !strings.Contains(text, "Guardados") || asked != 0 {
 		t.Fatalf("lo que queda (%d):\n%s", asked, text)
 	}
 	lines = nil
@@ -192,9 +195,9 @@ func TestAppsAskedAtOnce(t *testing.T) {
 		}
 	}
 	svc.gym, svc.wallet = fake("Pierna", nil), fake("Valor: 1 €", nil)
-	svc.extras = []extra{{Name: "casa", Title: "🏠 Casa", today: fake("", errors.New("caída"))}, {Name: "leer", Title: "📚 Leer después", today: fake("Uno", nil)}}
+	svc.extras = []extra{{Name: "casa", Title: "🏠 Casa", today: fake("", errors.New("caída"))}, {Name: "leer", Title: "📚 Guardados", today: fake("Uno", nil)}}
 	text, err := svc.summary(ctx, "ana", time.Date(2027, 3, 1, 7, 0, 0, 0, madrid), false)
-	if err != nil || !strings.Contains(text, "🏋️ Entreno\n• Pierna\n\n💰 Cartera\n• Valor: 1 €\n\n📚 Leer después\n• Uno") || strings.Contains(text, "Casa") {
+	if err != nil || !strings.Contains(text, "🏋️ Entreno\n• Pierna\n\n💰 Cartera\n• Valor: 1 €\n\n📚 Guardados\n• Uno") || strings.Contains(text, "Casa") {
 		t.Fatalf("resumen:\n%s\n%v", text, err)
 	}
 }
@@ -205,9 +208,9 @@ func TestAppPanicKeepsSummary(t *testing.T) {
 	ctx := context.Background()
 	svc.store.ensureUser(ctx, "ana")
 	svc.gym = func(context.Context, string) ([]string, error) { panic("roto") }
-	svc.extras = []extra{{Name: "leer", Title: "📚 Leer después", today: func(context.Context, string) ([]string, error) { return []string{"Uno"}, nil }}}
+	svc.extras = []extra{{Name: "leer", Title: "📚 Guardados", today: func(context.Context, string) ([]string, error) { return []string{"Uno"}, nil }}}
 	text, err := svc.summary(ctx, "ana", time.Date(2027, 3, 1, 7, 0, 0, 0, madrid), false)
-	if err != nil || !strings.Contains(text, "📚 Leer después\n• Uno") || strings.Contains(text, "Entreno") {
+	if err != nil || !strings.Contains(text, "📚 Guardados\n• Uno") || strings.Contains(text, "Entreno") {
 		t.Fatalf("resumen:\n%s\n%v", text, err)
 	}
 }

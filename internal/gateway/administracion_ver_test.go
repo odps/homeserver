@@ -37,6 +37,7 @@ func panelDeMuestra(mal bool) *panelData {
 		d.Uso = append(d.Uso, usoVista{App: n, Estado: "lista", Lista: true})
 	}
 	d.Offered = d.AppNames
+	d.Dentro = map[string]string{"habitos": "Hábitos, en Agenda", "leer": "Guardados, en Noticias"}
 	for i := range d.Services {
 		d.Services[i].Memory = "212 MB"
 	}

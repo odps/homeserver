@@ -15,6 +15,11 @@
       "title": "Talia"
     },
     {
+      "id": "leer",
+      "title": "Guardados",
+      "inside": "noticias"
+    },
+    {
       "id": "hola",
       "title": "Hola"
     }

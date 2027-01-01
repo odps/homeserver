@@ -293,7 +293,7 @@ func mayuscula(s string) string {
 // yaDicho busca una nota que ya se transcribió: hacerlo otra vez daría quizá otro texto.
 func (a *agent) yaDicho(ctx context.Context, c config, id string) (r recibo, texto string, err error) {
 	var sealed []byte
-	err = a.store.db.QueryRow(ctx, `SELECT t.id, m.sealed FROM turns t JOIN messages m ON m.turn_id = t.id AND m.role = 'user'
+	err = a.store.db.QueryRow(ctx, `SELECT t.id, m.sealed FROM turns t LEFT JOIN messages m ON m.turn_id = t.id AND m.role = 'user'
 		WHERE t.chat_id = $1 AND t.client_id = $2 AND t.owner = $3 ORDER BY m.id LIMIT 1`,
 		conversacion(c), id, c.AppsUser).Scan(&r.Turno, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -301,6 +301,9 @@ func (a *agent) yaDicho(ctx context.Context, c config, id string) (r recibo, tex
 	}
 	if err != nil {
 		return recibo{}, "", err
+	}
+	if sealed == nil { // se borró la conversación después
+		return recibo{Turno: r.Turno, Repetido: true, Borrado: true, Fin: yaEsta}, "", nil
 	}
 	guardado, err := a.store.box.OpenString(sealTurn, sealed)
 	if err != nil {
@@ -348,6 +351,9 @@ func (s *subidas) adjunta(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"turno": rec.Turno, "seq": 0}
+	if rec.Borrado {
+		out["borrado"] = true
+	}
 	if in.tipo == subeVoz {
 		out["texto"] = texto
 	}

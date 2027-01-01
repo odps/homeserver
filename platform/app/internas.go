@@ -26,6 +26,7 @@ var internalCalls = []struct {
 	{[]string{"hilo"}, []string{"asistente"}, "/interno/buscar"},
 	{[]string{"hilo"}, []string{"asistente"}, "/interno/pagina"},
 	{[]string{"agenda"}, []string{"cartera", "casa", "coche", "entreno", "gastos", "habitos", "hilo", "leer", "noticias", "series"}, "/interno/hoy"},
+	{[]string{"agenda"}, []string{"habitos"}, "/interno/dia"},
 	{[]string{"noticias"}, []string{"leer"}, "/interno/guardar"},
 	{[]string{"noticias"}, []string{"leer"}, "/interno/guardados"},
 	{[]string{"entreno"}, []string{"agenda"}, "/interno/entreno/rutinas"},

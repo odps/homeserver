@@ -92,7 +92,7 @@ func TestExportar(t *testing.T) {
 	const nadie = 1
 	i.g.apps = map[string]appSpec{
 		"gastos":  {Name: "gastos", Title: "Gastos", Port: appExportable(t, i, "gastos")},
-		"leer":    {Name: "leer", Title: "Leer después", Port: appExportable(t, i, "leer")},
+		"leer":    {Name: "leer", Title: "Guardados", Port: appExportable(t, i, "leer")},
 		"casa":    {Name: "casa", Title: "Casa", Port: contesta(500)}, // no la tiene: no se le pide
 		"vieja":   {Name: "vieja", Port: contesta(404)},
 		"ajena":   {Name: "ajena", Port: contesta(403)},
@@ -116,7 +116,7 @@ func TestExportar(t *testing.T) {
 	if z["gastos.json"] != `{"de": "luis", "app": "gastos"}` || z["leer.json"] == "" || z["FALTA-vieja.txt"] == "" || z["FALTA-caida.txt"] == "" || z["LEEME.txt"] == "" || len(z) != 5 {
 		t.Errorf("%v", z)
 	}
-	for _, want := range []string{"- Gastos: 1.234 filas.\r\n", "- Leer después: 1.234 filas. No se han podido abrir: 2", "- Ajena: nada de esta cuenta.", "- Caida: FALTA. "} {
+	for _, want := range []string{"- Gastos: 1.234 filas.\r\n", "- Guardados: 1.234 filas. No se han podido abrir: 2", "- Ajena: nada de esta cuenta.", "- Caida: FALTA. "} {
 		if !strings.Contains(z["LEEME.txt"], want) {
 			t.Errorf("LEEME sin %q:\n%s", want, z["LEEME.txt"])
 		}

@@ -22,7 +22,7 @@ import (
 )
 
 // Páginas servidas desde el servidor con formularios POST y sin JavaScript:
-// pendientes (con el formulario para guardar), favoritos, archivo, el lector
+// pendientes (con el formulario para guardar), favoritos, archivados, el lector
 // y los ajustes. Las búsquedas y los filtros por etiqueta también van por
 // POST: lo que busca la persona no queda en ninguna URL. El texto de los
 // artículos son bloques de texto plano que las plantillas escapan: nunca se
@@ -114,8 +114,8 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 		Tabs: []ui.Tab{
 			{Key: "pendientes", Label: "Pendientes", Path: "/", Icon: `<path d="M6.5 4.5h11v15.5L12 16l-5.5 4z"/>`},
 			{Key: "favoritos", Label: "Favoritos", Path: "/favoritos", Icon: `<path d="M12 4.5l2.3 4.8 5.2.7-3.8 3.6.9 5.2L12 16.3l-4.6 2.5.9-5.2-3.8-3.6 5.2-.7z"/>`},
-			{Key: "archivo", Label: "Archivo", Path: "/archivo", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},
-			{Key: "ajustes", Label: "Ajustes", Path: "/ajustes", Icon: `<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>`},
+			{Key: "archivo", Label: "Archivados", Path: "/archivo", Icon: `<path d="M4 5.5h16v4H4z"/><path d="M5.5 9.5v9h13v-9"/><path d="M10 13h4"/>`},
+			{Key: "ajustes", Label: "Ajustes de lectura", Path: "/ajustes", Icon: `<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/>`},
 		},
 		Foot: "Tus lecturas, cifradas en tu servidor. Solo se guarda el texto: sin anuncios, sin rastreadores.",
 		Web:  webFS,
@@ -168,6 +168,9 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, d pag
 		d.Size = "m"
 	}
 	d.Class = "size-" + d.Size
+	if d.Title == "" && slices.Contains(httpx.Juntas(r), juntas.Noticias.App) {
+		d.Title = "Guardados" // la portada: dentro de otra, el nombre de la app es el de esa
+	}
 	if d.Art != nil { // al leer, sin pestañas
 		d.Class, d.Tabs = d.Class+" leyendo", []ui.Tab{}
 	}
@@ -256,7 +259,7 @@ func (w *web) rowOf(a article, now time.Time) row {
 		Failed: a.State == stateError, Queued: a.State == stateQueued}
 }
 
-var headings = map[string]string{listPending: "Pendientes", listFavorite: "Favoritos", listArchive: "Archivo", listAll: "Resultados"}
+var headings = map[string]string{listPending: "Pendientes", listFavorite: "Favoritos", listArchive: "Archivados", listAll: "Resultados"}
 
 const listLimit = 300
 
@@ -397,9 +400,9 @@ func (w *web) artViewOf(a article, blocks []block) *artView {
 	v := &artView{ID: a.ID, Title: a.title(), Site: a.site(), Author: a.Author, Date: publishedES(a.Published),
 		Saved: savedES(a.Created, w.svc.clock()), URL: a.original(), Minutes: a.Minutes, Tags: a.Tags, TagsText: strings.Join(a.Tags, ", "),
 		Read: a.Read, Favorite: a.Favorite, Archived: a.Archived, Failed: a.State == stateError, Queued: a.State == stateQueued,
-		Err: a.Err, Blocks: blocks, Truncated: a.Truncated, Back: "/", BackLabel: "Pendientes", Lang: langTag(a.Lang)}
+		Err: a.Err, Blocks: blocks, Truncated: a.Truncated, Back: "/", BackLabel: "Guardados", Lang: langTag(a.Lang)}
 	if a.Archived {
-		v.Back, v.BackLabel = "/archivo", "Archivo"
+		v.Back, v.BackLabel = "/archivo", "Archivados"
 	}
 	return v
 }
@@ -581,7 +584,7 @@ func (w *web) prefsPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.Fail(rw, r, "ajustes", err)
 		return
 	}
-	w.render(rw, r, "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes"}, Prefs: p, Size: p.Size, Sizes: sizeOptions(p.Size)})
+	w.render(rw, r, "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes de lectura"}, Prefs: p, Size: p.Size, Sizes: sizeOptions(p.Size)})
 }
 
 func (w *web) prefsPost(rw http.ResponseWriter, r *http.Request, who app.Identity) {

@@ -99,6 +99,7 @@ var (
 type recibo struct {
 	Turno    int64
 	Repetido bool            // ya se había recibido: no se ha hecho nada
+	Borrado  bool            // y después se borró la conversación: no está en ninguna página
 	Fin      <-chan struct{} // se cierra cuando se ha contestado, o no se ha podido
 }
 
@@ -113,6 +114,17 @@ func (a *agent) recibe(ctx context.Context, c config, e entrada, d destino) (rec
 	if e.Dicho.IsZero() {
 		e.Dicho = a.ahora()
 	}
+	q := &a.piezas().cola
+	q.entra.Lock() // ya: las etiquetas que ponga no se pueden borrar antes de guardarlo (chatNuevo)
+	defer q.entra.Unlock()
+	antes, antesSealed, err := a.repetido(ctx, chat, e.IDCliente)
+	if err != nil {
+		return recibo{}, err
+	}
+	// Borrado después: antes de ocultar, que volvería a apuntar sus datos.
+	if antes != 0 && antesSealed == nil {
+		return recibo{Turno: antes, Repetido: true, Borrado: true, Fin: yaEsta}, nil
+	}
 	// Antes de la transacción: ocultar también usa la base, y puede haber una sola conexión.
 	p := newPseudonyms(a.store, chat, false)
 	t := turno{Chat: chat, Dueno: c.AppsUser, entrada: e, Oculto: p.hideText(ctx, e.Texto), Intento: 1}
@@ -121,20 +133,13 @@ func (a *agent) recibe(ctx context.Context, c config, e entrada, d destino) (rec
 		guardado = p.hideText(ctx, strings.ReplaceAll(e.Etiqueta, "_", " ")) + " " + t.Oculto
 	}
 	guardado = cutClean(guardado, maxTurn)
-
-	q := &a.piezas().cola
-	q.entra.Lock()
-	defer q.entra.Unlock()
-	if e.IDCliente != "" {
-		r, err := a.repetido(ctx, p, chat, e.IDCliente, guardado)
-		if r.Repetido || err != nil {
-			return r, err
-		}
+	if antes != 0 {
+		return a.comoAntes(ctx, p, antes, antesSealed, guardado)
 	}
 	if e.Via != viaTelegram && q.esperando(chat) >= maxEspera {
 		return recibo{}, errColaLlena
 	}
-	err := pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
 		if err := a.store.ponDueno(ctx, tx, chat, c.AppsUser); err != nil {
 			return err
 		}
@@ -159,18 +164,22 @@ func (a *agent) recibe(ctx context.Context, c config, e entrada, d destino) (rec
 	return recibo{Turno: t.ID, Fin: n.fin}, nil
 }
 
-// repetido busca un mensaje que ya llegó con ese id_cliente.
-func (a *agent) repetido(ctx context.Context, p *pseudonyms, chat int64, id, guardado string) (recibo, error) {
-	var turno int64
-	var sealed []byte
-	err := a.store.db.QueryRow(ctx, `SELECT t.id, m.sealed FROM turns t JOIN messages m ON m.turn_id = t.id AND m.role = 'user'
+// repetido busca un mensaje que ya llegó con ese id_cliente. Si luego se borró la conversación, de
+// él solo queda su turno, que basta para no hacerlo otra vez.
+func (a *agent) repetido(ctx context.Context, chat int64, id string) (turno int64, sealed []byte, err error) {
+	if id == "" {
+		return 0, nil, nil
+	}
+	err = a.store.db.QueryRow(ctx, `SELECT t.id, m.sealed FROM turns t LEFT JOIN messages m ON m.turn_id = t.id AND m.role = 'user'
 		WHERE t.chat_id = $1 AND t.client_id = $2 ORDER BY m.id LIMIT 1`, chat, id).Scan(&turno, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return recibo{}, nil
+		return 0, nil, nil
 	}
-	if err != nil {
-		return recibo{}, err
-	}
+	return turno, sealed, err
+}
+
+// comoAntes es el recibo de un mensaje repetido, si dice lo mismo.
+func (a *agent) comoAntes(ctx context.Context, p *pseudonyms, turno int64, sealed []byte, guardado string) (recibo, error) {
 	antes, err := a.store.box.OpenString(sealTurn, sealed)
 	if err != nil {
 		return recibo{}, err

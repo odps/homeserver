@@ -1,0 +1,28 @@
+{
+  "dia": "2026-11-12",
+  "hay": true,
+  "habitos": [
+    {
+      "id": 1,
+      "nombre": "Beber agua",
+      "emoji": "💧",
+      "va": "3 de 8 vasos",
+      "aviso": "10:00",
+      "paso": "1",
+      "hecho": false
+    },
+    {
+      "id": 2,
+      "nombre": "Estirar",
+      "inicial": "E",
+      "hecho": true
+    },
+    {
+      "id": 3,
+      "nombre": "Correr",
+      "emoji": "🏃",
+      "va": "1 de 3 esta semana",
+      "hecho": false
+    }
+  ]
+}

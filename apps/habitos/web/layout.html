@@ -47,6 +47,7 @@
 </fieldset>{{end}}
 
 {{define "habitform"}}{{$f := .Form}}<form class="panel" method="post" action="{{.Base}}/habito/{{if $f.ID}}{{$f.ID}}{{else}}nuevo{{end}}">
+  {{with $f.From}}<input type="hidden" name="desde" value="{{.}}">{{end}}
   <div class="form-grid">
     <label class="field">Nombre<input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Beber agua" {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
     <label class="field">Emoji <span class="help">opcional</span><input name="emoji" value="{{$f.Emoji}}" maxlength="16" autocomplete="off" placeholder="💧" {{.Invalid "emoji"}}>{{.FieldError "emoji"}}</label>
@@ -71,6 +72,6 @@
   <label class="field">Recordatorio <span class="help">opcional: te avisa a esa hora si aún no está hecho</span><input type="time" name="recordatorio" value="{{$f.Remind}}" {{.Invalid "recordatorio"}}>{{.FieldError "recordatorio"}}</label>
   <div class="actions">
     <button class="btn primary big">{{if $f.ID}}Guardar{{else}}Crear hábito{{end}}</button>
-    <a class="btn ghost" href="{{.Base}}/{{if $f.ID}}habito/{{$f.ID}}{{else}}habitos{{end}}">Cancelar</a>
+    <a class="btn ghost" href="{{if $f.From}}/agenda/{{else}}{{.Base}}/{{if $f.ID}}habito/{{$f.ID}}{{else}}habitos{{end}}{{end}}">Cancelar</a>
   </div>
 </form>{{end}}

@@ -15,7 +15,7 @@ import (
 	"homeserver/platform/textx"
 )
 
-// «Guardar» manda el titular a Leer después, que es quien lo guarda: aquí no queda copia.
+// «Guardar» manda el titular a la app leer (Guardados), que es quien lo guarda: aquí no queda copia.
 // Las dos apps hablan por 127.0.0.1, sin pasar por la pasarela.
 
 type leerClient struct {
@@ -32,7 +32,7 @@ const (
 	maxAsk = 300
 )
 
-const errLeerDown = app.Bad("Leer después no responde. Prueba otra vez dentro de un rato.")
+const errLeerDown = app.Bad("Guardados no responde. Prueba otra vez dentro de un rato.")
 
 // call hace una petición a Leer. Un error app.Bad es de los que se le pueden enseñar a la
 // persona; los demás no llevan nada de lo que se ha mandado.

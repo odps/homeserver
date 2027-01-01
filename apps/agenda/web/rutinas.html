@@ -2,7 +2,7 @@
 <section class="hero">
   <p class="eyebrow"><a href="{{.Base}}/">Agenda</a></p>
   <h1>Rutinas</h1>
-  <p class="lead">Lo de cada semana: trabajo, club, prácticas. Cuenta como ocupado al buscar huecos.</p>
+  <p class="lead">Lo de cada semana: trabajo, club, prácticas. Cuenta como ocupado al buscar huecos.{{if .HasHabits}} Si es algo que quieres marcar al hacerlo, es un <a href="/habitos/habito/nuevo?desde=agenda">hábito</a>.{{end}}</p>
 </section>
 
 <div class="reparto">

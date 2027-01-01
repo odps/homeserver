@@ -486,6 +486,7 @@ const ayuda = `Hola, soy Talia. Puedes preguntarme por tu agenda, tus libros o t
 /gasto — apuntar un gasto: /gasto 3,20 café
 /compra — añadir a la lista de la compra: /compra leche y pan
 /nuevo — empezar una conversación nueva (olvido el hilo, no lo que recuerdo de ti)
+/borrar — borrar la conversación y empezar en limpio
 /memoria — lo que recuerdo de ti, y olvidarlo
 /notas — ver tus últimas notas
 /borrarnota — borrar una nota por su número: /borrarnota 12
@@ -523,7 +524,9 @@ func (a *agent) orden(ctx context.Context, c config, v via, texto string) (r avi
 			a.log.Error("conversación nueva", "err", app.Cause(err))
 			return say("No he podido empezar de nuevo. Prueba en un momento.")
 		}
-		return say("Conversación nueva. ¿En qué te ayudo?")
+		return say("Conversación nueva. Lo de antes ya no lo tengo en cuenta, pero sigue ahí: con /borrar se borra del todo. ¿En qué te ayudo?")
+	case "/borrar":
+		return a.ordenBorrar(ctx, v, arg), true
 	case "/gasto":
 		return say(a.ordenGasto(ctx, c, arg))
 	case "/compra":
@@ -576,12 +579,7 @@ func (a *agent) hiloNuevo(ctx context.Context, c config) error {
 		if err := a.store.ponDueno(ctx, tx, chat, c.AppsUser); err != nil {
 			return err
 		}
-		for _, q := range []string{`UPDATE chats SET reset_at = now() WHERE chat_id = $1`, `DELETE FROM summaries WHERE chat_id = $1`, `DELETE FROM tool_results WHERE chat_id = $1`} {
-			if _, err := tx.Exec(ctx, q, chat); err != nil {
-				return err
-			}
-		}
-		_, err := a.store.publica(ctx, tx, chat, c.AppsUser, 0, evNueva, struct{}{})
+		_, err := a.store.empiezaOtra(ctx, tx, chat, c.AppsUser)
 		return err
 	})
 	if err != nil {
@@ -590,6 +588,15 @@ func (a *agent) hiloNuevo(ctx context.Context, c config) error {
 	a.forgetFound(chat)
 	a.avisaPaginas(chat)
 	return nil
+}
+
+func (s store) empiezaOtra(ctx context.Context, tx pgx.Tx, chat int64, dueno string) (seq int64, err error) {
+	for _, q := range []string{`UPDATE chats SET reset_at = now() WHERE chat_id = $1`, `DELETE FROM summaries WHERE chat_id = $1`, `DELETE FROM tool_results WHERE chat_id = $1`} {
+		if _, err := tx.Exec(ctx, q, chat); err != nil {
+			return 0, err
+		}
+	}
+	return s.publica(ctx, tx, chat, dueno, 0, evNueva, struct{}{})
 }
 
 // atiende recibe un mensaje de Telegram y espera a que se conteste: los de Telegram siguen

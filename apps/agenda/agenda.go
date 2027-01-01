@@ -27,11 +27,12 @@ type service struct {
 	store      store
 	mail       *mailer
 	log        *slog.Logger
-	summarizer func(ctx context.Context, prompt string) (string, error)  // nil: sin resumen de la IA
-	geo        *geo.Client                                               // nil: sin el tiempo en el resumen
-	gym        func(ctx context.Context, owner string) ([]string, error) // nil: sin Entreno en el resumen
-	wallet     func(ctx context.Context, owner string) ([]string, error) // nil: sin Cartera en el resumen
-	extras     []extra                                                   // secciones de otras apps en el resumen
+	summarizer func(ctx context.Context, prompt string) (string, error)   // nil: sin resumen de la IA
+	geo        *geo.Client                                                // nil: sin el tiempo en el resumen
+	gym        func(ctx context.Context, owner string) ([]string, error)  // nil: sin Entreno en el resumen
+	wallet     func(ctx context.Context, owner string) ([]string, error)  // nil: sin Cartera en el resumen
+	extras     []extra                                                    // secciones de otras apps en el resumen
+	habits     func(ctx context.Context, owner string) (habitsDay, error) // nil: sin hábitos en la portada
 	now        func() time.Time
 	once       func(string, func(context.Context)) // env.Once: lo que sigue después de responder
 	summaries  sync.Map                            // usuario → día cuyo resumen se está preparando

@@ -75,13 +75,13 @@
     } catch { /* sin conexión, o no ha contestado Noticias */ }
     b.removeAttribute('aria-busy');
     if (!out.estado) {
-      name(b, 'Guardar en Leer después');
+      name(b, 'Guardar');
       return fail(form, out.error || why(status, 'No se ha podido guardar.'));
     }
     const a = document.createElement('a');
     a.href = '/leer/';
     a.className = 'icono guardada';
-    name(a, 'Guardada en Leer después');
+    name(a, 'Guardada. Ver Guardados');
     a.append(...b.childNodes);
     a.setAttribute('aria-describedby', b.getAttribute('aria-describedby'));
     const focused = document.activeElement === b;

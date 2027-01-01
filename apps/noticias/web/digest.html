@@ -9,7 +9,6 @@
   <div class="mancheta-pie">
     {{if .Today}}<span class="hace">{{ago $d.Created}}</span>{{end}}
     <span id="leidas" data-total="{{.Total}}"{{if not .Read}} hidden{{end}}>{{with .Read}}{{len .}} de {{$.Total}} leídas{{end}}</span>
-    {{if .Save}}<a href="/leer/">Leer después</a>{{end}}
     {{if .Today}}<form method="post" action="{{.Base}}/rehacer"><button class="icono" title="Actualizar" aria-label="Actualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v5h-5M18.6 10A7.5 7.5 0 1 0 19.4 13.5"/></svg></button></form>{{end}}
   </div>
   {{end}}
@@ -78,7 +77,7 @@
           <p class="meta"><span class="src">{{.Source}}</span>{{if .Rank}}{{with .Summary}} · {{.}}{{end}}{{else}}{{with .Others}} · <span title="También: {{join . ", "}}">{{inc (len .)}} medios</span>{{end}} · {{ago .Time}}{{end}}</p>
           {{$leida := "Marcar como leída"}}{{if .Read}}{{$leida = "Leída. Marcar como no leída"}}{{end -}}
           <button class="icono hacer-leida" name="leida" value="{{if .Read}}0{{else}}1{{end}}" title="{{$leida}}" aria-label="{{$leida}}" aria-describedby="{{.ID}}t"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.7 2.7 5-5.6"/></svg></button>
-          {{if .Saved}}<a class="icono guardada" href="/leer/" title="Guardada en Leer después" aria-label="Guardada en Leer después" aria-describedby="{{.ID}}t">{{template "marcador"}}</a>{{else if .Page.Save}}<button class="icono hacer-guardar" formaction="{{.Page.Base}}/guardar" title="Guardar en Leer después" aria-label="Guardar en Leer después" aria-describedby="{{.ID}}t">{{template "marcador"}}</button>{{end}}
+          {{if .Saved}}<a class="icono guardada" href="/leer/" title="Guardada. Ver Guardados" aria-label="Guardada. Ver Guardados" aria-describedby="{{.ID}}t">{{template "marcador"}}</a>{{else if .Page.Save}}<button class="icono hacer-guardar" formaction="{{.Page.Base}}/guardar" title="Guardar" aria-label="Guardar" aria-describedby="{{.ID}}t">{{template "marcador"}}</button>{{end}}
           {{if eq .ID .Page.Failed.ID}}<p class="hacer-fallo">{{.Page.Failed.Err}}</p>{{end}}
         </form>{{end}}
 {{define "marcador"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5h11v15.3L12 15.6l-5.5 4.2z"/></svg>{{end}}

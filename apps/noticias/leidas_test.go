@@ -21,7 +21,7 @@ import (
 
 func today() string { return time.Now().In(madrid).Format(time.DateOnly) }
 
-// fakeLeer hace de Leer después y apunta lo que se le pide.
+// fakeLeer hace de Guardados y apunta lo que se le pide.
 type fakeLeer struct {
 	saved  map[string]string // enlace → título
 	fail   string            // el error que da al guardar
@@ -296,8 +296,8 @@ func TestSaveToLeer(t *testing.T) {
 	h := newHarness(t)
 	leer := h.withLeer(t)
 	h.svc.collect(t.Context(), readAll)
-	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardar en Leer después"`) != 3 || strings.Contains(body, "Guardada") || !strings.Contains(body, `<a href="/leer/">Leer después</a>`) {
-		t.Fatal("faltan los botones de guardar o el acceso a Leer")
+	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardar"`) != 3 || strings.Contains(body, "Guardada") {
+		t.Fatal("faltan los botones de guardar")
 	}
 	form := url.Values{"dia": {today()}, "enlace": {rain}, "titulo": {"Título del navegador"}}
 	resp, _ := h.do(t, "POST", "/guardar", form)
@@ -307,7 +307,7 @@ func TestSaveToLeer(t *testing.T) {
 	if got := leer.saved[rain]; got != "Lluvias torrenciales en Valencia" {
 		t.Fatalf("título: %q", got)
 	}
-	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardada en Leer después"`) != 1 || strings.Count(body, `aria-label="Guardar en Leer después"`) != 2 {
+	if _, body := h.do(t, "GET", "/", nil); strings.Count(body, `aria-label="Guardada. Ver Guardados"`) != 1 || strings.Count(body, `aria-label="Guardar"`) != 2 {
 		t.Fatal("no sale como guardada")
 	}
 	if resp, body := h.do(t, "POST", "/guardar", form, "Accept", asScript); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"estado":"ya"}` {

@@ -11,6 +11,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
+	"homeserver/platform/httpx"
 	"homeserver/platform/ui"
 )
 
@@ -28,6 +29,7 @@ func (p samplePage) get(w *web) *httptest.ResponseRecorder {
 		r.Header.Set("X-Auth-Name", p.data.Name)
 	}
 	r.Header.Set("X-Forwarded-Prefix", "/agenda")
+	r.Header.Set(httpx.JuntasHeader, habitsApp)
 	rec := httptest.NewRecorder()
 	w.render(rec, r, p.tmpl, p.data)
 	return rec
@@ -113,10 +115,20 @@ func samplePages(t *testing.T) (*web, []samplePage) {
 	}
 	settings := pageData{Page: ui.Page{Tab: "ajustes"}, User: "olga", Prefs: defaultPrefs(), Accounts: accts, DAVURL: "https://casa.example.net/agenda/dav/"}
 
+	habits := &habitsDay{Day: ymd(0), Any: true, Habits: []habitView{
+		{ID: 1, Name: "Beber agua", Emoji: "💧", How: "3 de 8 vasos", Remind: "10:00", Step: "1"},
+		{ID: 2, Name: "Estirar la espalda con un nombre bastante largo para ver cómo se parte", Letter: "E", Remind: "08:30"},
+		{ID: 3, Name: "Leer", Emoji: "📖", How: "25 de 20 min", Step: "5", Done: true},
+		{ID: 4, Name: "Correr", Emoji: "🏃", How: "1 de 3 esta semana", Done: true},
+	}}
 	with := func(d pageData, f func(*pageData)) pageData { f(&d); return d }
+	hoy := pageData{Page: ui.Page{Tab: "agenda"}, From: ymd(0), Days: []dayView{{Date: ymd(0), Label: "hoy", Today: true}}}
 	return w, []samplePage{
 		{"agenda", "agenda.html", pageData{Page: ui.Page{Tab: "agenda", Name: "Olga", Flash: "Evento guardado."}, Days: days, From: ymd(0), Prev: ymd(-14), Next: ymd(14),
-			Tasks: []entry{overdue, undated}, Unread: 7, Mails: mails[:2]}},
+			Tasks: []entry{overdue, undated}, Unread: 7, Mails: mails[:2], Habits: habits}},
+		{"agenda-solo-habitos", "agenda.html", with(hoy, func(d *pageData) { d.Habits = habits })},
+		{"agenda-sin-habitos", "agenda.html", with(hoy, func(d *pageData) { d.Habits = &habitsDay{Day: ymd(0)} })},
+		{"agenda-habitos-caidos", "agenda.html", with(hoy, func(d *pageData) { d.Habits = &habitsDay{Down: true} })},
 		{"agenda-vacia", "agenda.html", pageData{Page: ui.Page{Tab: "agenda", Error: app.Bad("no se pudo leer el calendario")}, Days: func() []dayView {
 			var out []dayView
 			for i := 20; i < 34; i++ {

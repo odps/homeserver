@@ -146,6 +146,8 @@ func (a *agent) chatRutas(site *httpx.Site) {
 	site.HandleFunc("POST /preguntas/{id}", w.formPregunta)
 	site.HandleFunc("POST /turnos/{id}/{que}", w.formTurno)
 	site.HandleFunc("POST /acciones", w.formAccion)
+	site.HandleFunc("POST /vaciar", w.formVacia)
+	site.HandleFunc("POST /chat/vaciar", w.vacia)
 	site.HandleFunc("POST /chat/mensajes", w.escribe)
 	s := &subidas{chatWeb: w, marcha: map[string]chan struct{}{}}
 	adjuntosRutas(site, s)
@@ -329,7 +331,11 @@ func (w chatWeb) escribe(rw http.ResponseWriter, r *http.Request) {
 	if rec.Repetido {
 		status = http.StatusOK
 	}
-	daJSON(rw, status, map[string]any{"turno": rec.Turno, "seq": seq})
+	out := map[string]any{"turno": rec.Turno, "seq": seq}
+	if rec.Borrado { // que no se quede esperando a verlo en el hilo
+		out["borrado"] = true
+	}
+	daJSON(rw, status, out)
 }
 
 // formEscribe es el formulario sin JavaScript: espera un rato a la respuesta y vuelve a la
@@ -340,6 +346,10 @@ func (w chatWeb) formEscribe(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := pedido{IDCliente: r.PostForm.Get("id_cliente"), Texto: r.PostForm.Get("texto")}
+	if cmd, resto := parteOrden(in.Texto); cmd == "/borrar" && resto == "" {
+		httpx.Back(rw, r, "/?vaciar=1#vaciar", "")
+		return
+	}
 	if m, n, ok := strings.Cut(r.PostForm.Get("opcion"), ":"); ok {
 		id, _ := strconv.ParseInt(m, 10, 64)
 		num, err := strconv.Atoi(n)
@@ -985,6 +995,8 @@ type paginaChat struct {
 	IDCliente string
 	Falta     string // qué falta por configurar
 	Vacio     bool
+	Vaciar    bool       // pregunta si se borra (?vaciar=1)
+	Telegram  bool       // está conectado
 	Recuerdos []recuerdo // los últimos, al lado en una pantalla ancha
 }
 
@@ -1006,7 +1018,7 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 	if mal != nil {
 		p.Status = http.StatusUnprocessableEntity
 	}
-	p.Falta = c.falta()
+	p.Falta, p.Telegram = c.falta(), c.TelegramToken != "" && c.TelegramUser != 0
 	antes := int64(0)
 	if r.Method == http.MethodGet {
 		antes = numero(r.URL.Query().Get("antes"))
@@ -1015,6 +1027,10 @@ func (w chatWeb) pinta(rw http.ResponseWriter, r *http.Request, c config, mal er
 		w.site.Fail(rw, r, "chat", err)
 		return
 	}
+	if p.Vacio {
+		p.Class += " chat-vacio"
+	}
+	p.Vaciar = !p.Vacio && !p.Viejos && r.URL.Query().Get("vaciar") == "1"
 	if list, err := w.a.store.recuerdos(r.Context(), c.AppsUser); err != nil {
 		w.a.log.Error("recuerdos al lado del chat", "err", app.Cause(err)) // el chat sale igual
 	} else {
@@ -1171,6 +1187,9 @@ func (a *agent) monta(ctx context.Context, c config, d *paginaChat, antes int64)
 		}
 	}
 	ponOrdenes(time.Now().Add(time.Hour))
+	if !d.Viejos { // recién empezada, aún sin nada detrás
+		nuevo(time.Now().Add(time.Hour))
+	}
 	d.Vacio = len(d.Hilo) == 0
 	// Sin JavaScript, la página se recarga hasta que esté la respuesta (chat.html).
 	return nil

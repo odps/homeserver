@@ -19,6 +19,28 @@ func (g *gateway) dentroDe(name string, u appUser) string {
 	return in
 }
 
+// tituloEn es el título de una app diciendo dónde la ve esa cuenta, para las listas que no son
+// el inicio: «Guardados, en Noticias».
+func (g *gateway) tituloEn(name string, u appUser) string {
+	title := g.appTitle(name)
+	if in := g.dentroDe(name, u); in != "" {
+		title += ", en " + g.appTitle(in)
+	}
+	return title
+}
+
+// dentros es lo mismo para Administración, que llama a las apps por su nombre interno: lo de
+// las que van dentro de otra, sin mirar ninguna cuenta.
+func (g *gateway) dentros() map[string]string {
+	out := map[string]string{}
+	for name, a := range g.apps {
+		if u := (appUser{Apps: []string{a.Inside}}); g.dentroDe(name, u) != "" {
+			out[name] = g.tituloEn(name, u)
+		}
+	}
+	return out
+}
+
 // juntas son las apps de la cuenta que van con app: la que la lleva dentro y las que lleva.
 func (g *gateway) juntas(app, user string) (out []string) {
 	lleva := func(name string) bool { return g.apps[name].Inside == app || g.apps[app].Inside == name }

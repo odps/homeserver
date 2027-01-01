@@ -87,7 +87,7 @@ var frases = sync.OnceValue(func() map[string]frase {
 
 		"hola_saludar": {uno: "Saludar", varios: "Saludar %d veces"},
 
-		"leer_guardar": {uno: "Guardar un enlace para leerlo después", varios: "Guardar estos %d enlaces para leerlos después"},
+		"leer_guardar": {uno: "Guardar un enlace en Guardados", varios: "Guardar estos %d enlaces en Guardados"},
 		"leer_marcar":  {uno: "Cambiar un artículo guardado", varios: "Cambiar %d artículos guardados", de: "leer_"},
 
 		"libros_anadir":          {uno: "Añadir un libro a tu biblioteca", varios: "Añadir estos %d libros a tu biblioteca", de: "libros_catalogo_buscar"},

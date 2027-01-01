@@ -213,7 +213,7 @@ func TestWebFlows(t *testing.T) {
 func TestNoticesAndToday(t *testing.T) {
 	e := newTestApp(t)
 	ctx := context.Background()
-	e.svc.store.addNotice(ctx, "ana", "📚 Tienes 2 artículos pendientes en Leer después.", e.svc.clock())
+	e.svc.store.addNotice(ctx, "ana", "📚 Tienes 2 artículos pendientes en Guardados.", e.svc.clock())
 	code, _, body := e.post("/api/avisos", "ana", nil)
 	var got []notice
 	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got) != 1 || got[0].Kind != "leer" {

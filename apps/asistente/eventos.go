@@ -90,6 +90,7 @@ const (
 	evResuelta     tipoEvento = "aprobacion.resuelta"
 	evOrden        tipoEvento = "orden"
 	evNueva        tipoEvento = "conversacion.nueva"
+	evBorrada      tipoEvento = "conversacion.borrada"
 	evOlvidado     tipoEvento = "recuerdo.olvidado"
 	// De progreso.
 	evTurnoInicio tipoEvento = "turno.inicio"
@@ -273,7 +274,7 @@ var progresoApp = sync.OnceValue(func() map[string]string {
 		"rutinas": "Mirando las rutinas…", "mapa": "Buscando cómo llegar…", "libros": "Mirando los libros…", "comics": "Mirando los cómics…", "noticias": "Leyendo las noticias…",
 		"entreno": "Mirando el entreno…", "papeles": "Mirando los papeles…", "compra": "Mirando la lista de la compra…", "cartera": "Mirando la cartera…",
 		"gastos": "Mirando los gastos…", "casa": "Mirando la casa…", "coche": "Mirando el coche…", "habitos": "Mirando los hábitos…", "diario": "Mirando el diario…",
-		"leer": "Mirando lo guardado para leer…", "series": "Mirando las series…", "pelis": "Mirando las pelis…", "hilo": "Mirando Hilo…", "juegos": "Mirando los juegos…",
+		"leer": "Mirando lo que tienes en Guardados…", "series": "Mirando las series…", "pelis": "Mirando las pelis…", "hilo": "Mirando Hilo…", "juegos": "Mirando los juegos…",
 		"notas": "Mirando las notas…", "memoria": "Haciendo memoria…", "web": "Buscando en internet…", "dossier": "Mirando Dossier…",
 		"bus": "Mirando el autobús…", "metro": "Mirando el metro…", "paradas": "Buscando paradas…",
 	}
@@ -366,7 +367,8 @@ func (s store) eventosDesde(ctx context.Context, chat int64, dueno string, seq i
 	if len(evs) == 0 {
 		return nil, seq < ultimo, nil
 	}
-	return evs, evs[0].Seq != seq+1, nil
+	// Con la conversación borrada, lo de antes no falta: ya no hay que enseñarlo.
+	return evs, evs[0].Seq != seq+1 && evs[0].Tipo != evBorrada, nil
 }
 
 func (s store) abreEvento(e evento, v any) error { return s.box.OpenJSON(sealEvento, e.sealed, v) }
@@ -420,7 +422,7 @@ func (a *agent) vista(ctx context.Context, c config, p *pseudonyms, e evento) (a
 			return nil, err
 		}
 		return g, nil
-	case evNueva:
+	case evNueva, evBorrada:
 		return map[string]any{"cuando": e.Cuando.In(madrid)}, nil
 	}
 	return nil, nil

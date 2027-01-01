@@ -86,7 +86,7 @@ func TestAPISoloLaApp(t *testing.T) {
 	x.espera(x.manda("primero-1", "el código del portal es SECRETO"))
 	ct, form := formularioCon("a.pdf", []byte("%PDF-1.4"), "id_cliente", "otro-uno-3", "tipo", "pdf")
 	rutas := map[string]string{"chat.get": `{}`, "chat.send": `{"id":"otro-uno-1","text":"hola"}`, "chat.location": `{"id":"otro-uno-2","lat":1,"lon":1}`,
-		"chat.stop": `{"turn":1}`, "chat.retry": `{"turn":1}`, "chat.answer": `{"ask":"` + nuevoUUID() + `","yes":true}`, "chat.action": `{"data":"m:t"}`,
+		"chat.stop": `{"turn":1}`, "chat.retry": `{"turn":1}`, "chat.answer": `{"ask":"` + nuevoUUID() + `","yes":true}`, "chat.action": `{"data":"m:t"}`, "chat.clear": `{"keep":false}`,
 		"chat.attach": form, "otra.cosa": `{}`}
 	malos := map[string]quien{"otra cuenta": movilDe("eva"), "navegador": movilDe("ana").con("X-Auth-Via", "web").con("Sec-Fetch-Site", "same-origin"),
 		"token": movilDe("ana").con("X-Auth-Via", "token"), "DAV": movilDe("ana").con("X-Auth-Via", "dav"), "avisos": movilDe("ana").con("X-Auth-Via", "avisos"),
@@ -646,6 +646,7 @@ func TestEjemplosDeEscribir(t *testing.T) {
 	x.ejemplo("chat.send-orden", "chat.send", campos{"id": "ejemplo-orden", "text": "/ayuda"})
 	x.sql(`UPDATE chats SET last_seq = 218`)
 	x.ejemplo("chat.location", "chat.location", campos{"id": "ejemplo-sitio", "lat": 40.1, "lon": -3.1})
+	x.ejemplo("chat.clear", "chat.clear", campos{"keep": false})
 }
 
 func escribeFichero(t *testing.T, dir, nombre, texto string) {

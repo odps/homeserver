@@ -45,6 +45,8 @@ type panelData struct {
 	Recovery  int
 	AppNames  []string
 	Offered   []string // AppNames sin las ocultas: las que se ofrecen a una cuenta nueva
+	// Dentro dice de las apps que van dentro de otra cómo se ven: «leer», «Guardados, en Noticias».
+	Dentro    map[string]string
 	Users     []userView
 	Cuentas   map[string]cuentaVista // por usuario: su código y si abre Administración
 	Vinculada string                 // la cuenta que abre Administración; vacía, ninguna
@@ -170,7 +172,7 @@ func (g *gateway) base(r *http.Request) *panelData {
 	if tag == "" {
 		tag = version.Version
 	}
-	return &panelData{Version: tag, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Page: ui.Page{
+	return &panelData{Version: tag, CSRF: taparCSRF(s.CSRF), SessionID: s.ID, Dentro: g.dentros(), Page: ui.Page{
 		Flash: flashText(r.URL.Query().Get("ok")), Script: "panel.js", Hub: "/", Manifest: manifiestoInicio}}
 }
 

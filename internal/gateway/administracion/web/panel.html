@@ -168,6 +168,8 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 {{/* Solo cuando no es la versión activa, que está en el resumen. */}}
 {{define "app-version"}}{{if .Unchanged}}sin cambios desde {{end}}<span class="mono">{{.Other}}</span>{{end}}
 
+{{define "dentro-pista"}}{{if .Dentro}}<p class="hint">Las que van en otra llevan su propio permiso. A quien le falte la otra, le salen sueltas.</p>{{end}}{{end}}
+
 {{/* Lo que se pregunta antes de reiniciar: con una app van las de su proceso. */}}
 {{define "restart-ask"}}{{if .Unit}}¿Reiniciar la unidad {{.Unit}} entera? Son {{len .With}} apps en un solo proceso: {{join .With ", "}}.{{else}}¿Reiniciar {{.Name}}?{{end}}{{end}}
 
@@ -179,7 +181,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
   <article class="card app{{if not (or .OK .Off)}} is-bad{{end}}">
     <div class="app-head">
       <span class="avatar" aria-hidden="true">{{printf "%.1s" .Name}}</span>
-      <div class="grow"><h3>{{.Name}}</h3></div>
+      <div class="grow"><h3>{{.Name}}</h3>{{with index $.Dentro .Name}}<span class="muted small">{{.}}</span>{{end}}</div>
       <span class="pill{{if .OK}} ok{{else if not .Off}} bad{{end}}"><span class="dot" aria-hidden="true"></span>{{if .OK}}Funcionando{{else if .Off}}Apagada{{else}}Caída{{end}}</span>
     </div>
     {{if .Other}}<p class="small muted">{{template "app-version" .}}</p>{{end}}
@@ -241,7 +243,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
 <h3 class="sub">Cuánto se abren</h3>
 <p class="hint">{{if .Desde}}Contado desde el {{dia .Desde}}, entre todas las cuentas.{{else}}Aún no se ha abierto ninguna desde que se cuenta.{{end}} Solo se guarda el número de cada día, durante 180 días. De la app de Android cuenta lo que se apunta, no lo que se mira.</p>
 <ul class="list compact">
-  {{range .Aperturas}}<li><span class="grow">{{.App}}<br><span class="muted small">{{if .Mes}}{{if .Hoy}}hoy {{.Hoy}} · {{end}}7 días {{.Semana}} · 30 días {{.Mes}} (en {{.Dias}} {{if eq .Dias 1}}día{{else}}días{{end}}){{else if .Ultima}}la última vez, el {{dia .Ultima}}{{else}}ninguna vez{{end}}</span></span></li>
+  {{range .Aperturas}}<li><span class="grow">{{.App}}{{with index $.Dentro .App}} <span class="muted small">{{.}}</span>{{end}}<br><span class="muted small">{{if .Mes}}{{if .Hoy}}hoy {{.Hoy}} · {{end}}7 días {{.Semana}} · 30 días {{.Mes}} (en {{.Dias}} {{if eq .Dias 1}}día{{else}}días{{end}}){{else if .Ultima}}la última vez, el {{dia .Ultima}}{{else}}ninguna vez{{end}}</span></span></li>
   {{end}}
 </ul>
 {{end}}
@@ -379,7 +381,7 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
         <label class="field"><span class="field-label">Nombre</span><input name="name" required maxlength="40" pattern="[A-Za-z0-9_\-]+" placeholder="agente" autocapitalize="none" spellcheck="false"><span class="hint">Letras, números, guion o guion bajo.</span></label>
         <fieldset class="group"><legend>Apps</legend>
           <div class="checks">
-            {{range .AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{.}}"> {{.}}</label>{{end}}
+            {{range .AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{.}}"> {{.}}{{with index $.Dentro .}} <span class="muted small">{{.}}</span>{{end}}</label>{{end}}
             <label class="check"><input type="checkbox" name="apps" value="*"> todas</label>
           </div>
         </fieldset>
@@ -675,7 +677,8 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
             </label>{{end}}
           </div>
           <fieldset class="group"><legend>Apps</legend>
-            <div class="checks">{{$u := .}}{{range $app := $.AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{range $u.Apps}}{{if eq . $app}} checked{{end}}{{end}}> {{$app}}</label>{{end}}</div>
+            <div class="checks">{{$u := .}}{{range $app := $.AppNames}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{range $u.Apps}}{{if eq . $app}} checked{{end}}{{end}}> {{$app}}{{with index $.Dentro $app}} <span class="muted small">{{.}}</span>{{end}}</label>{{end}}</div>
+            {{template "dentro-pista" $}}
           </fieldset>
           <div class="form-actions"><button class="primary">Guardar</button></div>
         </form>
@@ -704,7 +707,8 @@ menú: sale desde aquí. Las páginas de la prueba y los fragmentos no llevan ba
       <label class="field"><span class="field-label">Nombre visible</span><input name="name" value="{{$a.Nombre}}" maxlength="60" placeholder="María"></label>
     </div>
     <fieldset class="group"><legend>Apps</legend>
-      <div class="checks">{{range $app := .Offered}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{if $a.Usuario}}{{range $a.Apps}}{{if eq . $app}} checked{{end}}{{end}}{{else}} checked{{end}}> {{$app}}</label>{{end}}</div>
+      <div class="checks">{{range $app := .Offered}}<label class="check"><input type="checkbox" name="apps" value="{{$app}}"{{if $a.Usuario}}{{range $a.Apps}}{{if eq . $app}} checked{{end}}{{end}}{{else}} checked{{end}}> {{$app}}{{with index $.Dentro $app}} <span class="muted small">{{.}}</span>{{end}}</label>{{end}}</div>
+      {{template "dentro-pista" .}}
     </fieldset>
     <label class="field"><span class="field-label">Rol en las apps</span>
       <select name="role"><option value="usuario">Usuario</option><option value="admin"{{if eq $a.Rol "admin"}} selected{{end}}>Admin (gestiona el contenido de todos)</option></select>

@@ -1,8 +1,8 @@
-// Package leer es «Leer después»: enlaces que cada persona guarda para leerlos con
+// Package leer es «Guardados», que se ve dentro de Noticias: enlaces que cada persona guarda para leerlos con
 // calma, desde la web o mandándoselos a Talia. El servidor descarga la página
 // (solo HTTPS, nunca de la red local), saca el texto limpio con
 // go-readability y lo guarda como bloques de texto: nunca se sirve el HTML
-// descargado. Listas de pendientes, favoritos y archivo, etiquetas y
+// descargado. Listas de pendientes, favoritos y archivados, etiquetas y
 // búsqueda. Todo lo de cada persona va cifrado (platform/seal).
 package leer
 
@@ -19,7 +19,7 @@ var migrations embed.FS
 
 // Spec describe la app para cmd/hs.
 func Spec() app.App {
-	return app.App{Name: "leer", Title: "Leer después", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup, Exports: exports, API: describe}
+	return app.App{Name: "leer", Title: "Guardados", Migrations: migrations, Keys: &app.Keys{Contexts: map[string]string{"articles.body": sealBody}}, Setup: setup, Exports: exports, API: describe}
 }
 
 func setup(env *app.Env) error {

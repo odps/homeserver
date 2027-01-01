@@ -12,6 +12,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"homeserver/platform/juntas"
 	"homeserver/platform/ui"
 )
 
@@ -32,6 +33,25 @@ func ficheroWeb(t *testing.T, app, name string) string {
 
 var acento = regexp.MustCompile(`ui\.Accent\{(?:Light: )?"(#[0-9a-f]{6})", (?:Dark: )?"(#[0-9a-f]{6})"\}`)
 
+// Las que van juntas no lo escriben: usan el de platform/juntas.
+var (
+	acentoJuntas = regexp.MustCompile(`Accent: +juntas\.(\w+)\.Accent`)
+	lasJuntas    = map[string]ui.Accent{"Agenda": juntas.Agenda.Accent, "Noticias": juntas.Noticias.Accent}
+)
+
+func acentoDe(t *testing.T, app, src string) ui.Accent {
+	t.Helper()
+	code := ficheroWeb(t, app, src)
+	if m := acentoJuntas.FindStringSubmatch(code); m != nil {
+		return lasJuntas[m[1]]
+	}
+	m := acento.FindStringSubmatch(code)
+	if m == nil {
+		t.Fatalf("%s: no se encuentra su acento", app)
+	}
+	return ui.Accent{Light: m[1], Dark: m[2]}
+}
+
 // hoja es la hoja de estilos que llega al navegador: los colores comunes con el acento de la
 // app, la carcasa y, detrás, lo suyo.
 func hoja(t *testing.T, app string) string {
@@ -41,11 +61,7 @@ func hoja(t *testing.T, app string) string {
 	if app == "asistente" {
 		src = "../app.go"
 	}
-	m := acento.FindStringSubmatch(ficheroWeb(t, app, src))
-	if m == nil {
-		t.Fatalf("%s: no se encuentra su acento", app)
-	}
-	kit, err := ui.New(ui.App{Title: app, Accent: ui.Accent{Light: m[1], Dark: m[2]}, Web: fstest.MapFS{
+	kit, err := ui.New(ui.App{Title: app, Accent: acentoDe(t, app, src), Web: fstest.MapFS{
 		"web/vacia.html":      {Data: []byte(`{{define "vacia"}}{{end}}`)}, // tiene que haber alguna
 		"web/static/icon.svg": {Data: []byte(ficheroWeb(t, app, "static/icon.svg"))},
 		"web/static/app.css":  {Data: []byte(css)},

@@ -93,7 +93,7 @@
   function pon(n, siempreAbajo) {
     var abajo = siempreAbajo || cercaDelFinal();
     var vacia = document.getElementById('vacia');
-    if (vacia) vacia.remove();
+    if (vacia) { vacia.remove(); document.body.classList.remove('chat-vacio'); }
     hilo.appendChild(n);
     if (abajo) alFinal();
   }
@@ -237,6 +237,16 @@
       c.closest('.orden').querySelector('.aviso').replaceWith(cajaAviso(enBloque('Lo que recuerdo ha cambiado. Con /memoria lo vuelves a ver.')));
     });
   }
+  // borrada deja la página como recién estrenada. Lo que esté sin mandar se queda: no ha salido de aquí.
+  function borrada() {
+    hilo.textContent = '';
+    document.querySelectorAll('.conversacion > .mas').forEach(function (n) { n.remove(); });
+    hilo.appendChild(document.getElementById('bienvenida').content.cloneNode(true));
+    document.body.classList.add('chat-vacio');
+    window.scrollTo(0, 0);
+    di('Conversación borrada.', true);
+    pintaCola();
+  }
   function enBloque(texto) { return { texto: [{ b: 'p', t: [{ v: texto }] }] }; }
 
   // recibe un evento, venga por donde venga.
@@ -254,6 +264,7 @@
       case 'aprobacion.resuelta': pintaPregunta(d); break;
       case 'orden': pintaOrden(d); break;
       case 'recuerdo.olvidado': olvida(d); break;
+      case 'conversacion.borrada': borrada(); break;
       case 'conversacion.nueva':
         quitaOpciones();
         var r = nodo('p', 'raya nueva');
@@ -413,7 +424,7 @@
       if (estado.dataset.fijo) di('');
       var n = busca('[data-cliente="' + id + '"]');
       if (n) {
-        if (busca('.msj[data-id][data-turno="' + d.turno + '"]')) n.remove(); // el evento ha llegado antes
+        if (d.borrado || busca('.msj[data-id][data-turno="' + d.turno + '"]')) n.remove(); // se borró después, o el evento ha llegado antes
         else { n.dataset.turno = d.turno; pie(id, 'Enviado'); }
       }
       if (!directo && !larga) abre();
@@ -467,6 +478,12 @@
       return campo.focus();
     }
     var texto = campo.value.trim();
+    if (texto.toLowerCase() === '/borrar') {
+      campo.value = '';
+      guarda('borrador', '');
+      crece();
+      return pregunta();
+    }
     if (fich && !fich.pide) return subeFichero(texto);
     if (!texto) {
       if (b && enviar.classList.contains('voz')) graba();
@@ -629,7 +646,7 @@
       if (x.status === 401 || !d && x.status < 400) { vuelve('', true); return caducada(); }
       if (x.status < 300) {
         hecho();
-        if (d.turno && !busca('.msj[data-id][data-turno="' + d.turno + '"]')) pensando(d.turno);
+        if (d.turno && !d.borrado && !busca('.msj[data-id][data-turno="' + d.turno + '"]')) pensando(d.turno);
         if (!directo && !larga) abre();
         return;
       }
@@ -775,10 +792,42 @@
     }, { timeout: 20000, maximumAge: 60000 });
   });
 
+  // ---- Chat nuevo ----
+
+  var vaciar = document.getElementById('vaciar'), nuevo = document.getElementById('chat-nuevo'), mal = document.getElementById('vaciar-mal');
+  function pregunta() {
+    if (document.body.classList.contains('chat-vacio')) return avisa('No hay nada que borrar.');
+    if (porMandar(cola()).length || fich && fich.pide) return avisa('Hay algo tuyo mandándose. Cuando salga, vuelve a probar.');
+    mal.textContent = '';
+    if (vaciar.open) vaciar.close(); // sin JavaScript viene ya abierta
+    vaciar.showModal();
+  }
+  nuevo.addEventListener('click', function (e) { e.preventDefault(); pregunta(); });
+  document.getElementById('vaciar-no').addEventListener('click', function (e) { e.preventDefault(); vaciar.close(); });
+  vaciar.addEventListener('submit', function (e) {
+    var b = e.submitter, guardar = b.value === 'guardar';
+    e.preventDefault();
+    if (vaciar.getAttribute('aria-busy') === 'true') return;
+    vaciar.setAttribute('aria-busy', 'true');
+    mal.textContent = '';
+    pide('/chat/vaciar', { guardar: guardar }).then(function (d) {
+      vaciar.removeAttribute('aria-busy');
+      vaciar.close();
+      // Si el evento ha llegado antes, ya está hecho, y puede que se haya escrito algo después.
+      if (!guardar && d.seq > seq) { seq = d.seq; borrada(); }
+      if (!directo && !larga) abre();
+      campo.focus();
+    }, function (e) {
+      vaciar.removeAttribute('aria-busy');
+      if (e.sesion) return vaciar.close();
+      mal.textContent = e.red ? 'Sin conexión. Prueba cuando haya red.' : e.mensaje;
+    });
+  });
+
   // ---- En directo ----
 
   var directo = null, larga = null, rotos = [], reabre = 0;
-  var tipos = ['mensaje.nuevo', 'mensaje.fin', 'turno.error', 'aprobacion.pedida', 'aprobacion.resuelta', 'orden', 'conversacion.nueva', 'recuerdo.olvidado',
+  var tipos = ['mensaje.nuevo', 'mensaje.fin', 'turno.error', 'aprobacion.pedida', 'aprobacion.resuelta', 'orden', 'conversacion.nueva', 'conversacion.borrada', 'recuerdo.olvidado',
     'turno.inicio', 'herramienta.inicio', 'herramienta.fin'];
 
   function cierra() {
@@ -884,10 +933,17 @@
 
   if (!campo.value) campo.value = lee('borrador');
   crece();
-  cola().forEach(function (m) {
-    if (m.motivo) rechaza(m);
-    else if (m.ve.charAt(0) !== '/') { provisional(m); pie(m.cuerpo.id_cliente, 'Se enviará al volver la red'); }
-  });
+  function pintaCola() {
+    cola().forEach(function (m) {
+      if (m.motivo) rechaza(m);
+      else if (m.ve.charAt(0) !== '/') { provisional(m); pie(m.cuerpo.id_cliente, 'Se enviará al volver la red'); }
+    });
+  }
+  pintaCola();
+  if (vaciar.open) {
+    history.replaceState(null, '', base + '/'); // que al recargar no vuelva a preguntar
+    pregunta();
+  }
   ponCola(cola());
   // Vacía se lee desde arriba: con la letra grande no cabe entera.
   if (!document.getElementById('vacia')) alFinal();

@@ -19,7 +19,7 @@ const (
 	errNotFound = app.Bad("ese artículo no existe")
 	errFull     = app.Bad("has llegado al máximo de artículos guardados: borra alguno antiguo")
 	// errNoReader es para quien guarda desde otra app sin haber entrado nunca aquí.
-	errNoReader = app.Bad("Para guardar noticias, entra antes una vez en Leer después. Si no te aparece, pide que te la activen.")
+	errNoReader = app.Bad("Para guardar noticias, entra antes una vez en Guardados. Si no te aparece, pide que te la activen.")
 )
 
 const (

@@ -98,7 +98,7 @@ func TestWeeklyRetries(t *testing.T) {
 				t.Fatalf("sin %s: no se recupera: %v", table, err)
 			}
 		}
-		if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != 1 || n[0].Text != "📚 Tienes 1 artículo pendiente en Leer después." {
+		if n, err := svc.store.takeNotices(ctx, "ana", c.Now()); err != nil || len(n) != 1 || n[0].Text != "📚 Tienes 1 artículo pendiente en Guardados." {
 			t.Fatalf("sin %s: %+v %v", table, n, err)
 		}
 		// A quien no tenía nada no le llega más tarde ese día.

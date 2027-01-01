@@ -126,6 +126,16 @@ w.Delete("/nota/{id}", w.remove) // POST /nota/{id}/borrar, que pregunta antes
 - Tras marcar algo se vuelve al mismo sitio, con ancla (`httpx.Back(rw, r, "/hoy#h-3", "guardado")`): la frase sale entonces abajo, a la vista, y se va sola a los 5 s. La pieza `confirm` dice «Borrar…»; si no es eso, el texto del botón va detrás del último: `… "Sí, quitar" "Quitar…"`.
 - `ui.App.ShellOnly` pone solo la barra, las pestañas, el pie, los errores y los colores, para una app que aún lleva su hoja. No es para las nuevas.
 
+## Una dentro de otra
+
+Hábitos se ve dentro de Agenda y Guardados (`leer`), dentro de Noticias. Lo dicen `"inside": "agenda"`, en `deploy/apps.json`, y `platform/juntas`, con la barra que pintan las dos. Solo cambia lo que se ve: cada una conserva su puerto, sus datos, su permiso, sus avisos, su API, sus tools y sus direcciones.
+
+- La que lleva a otra tiene en `juntas` una pestaña con `App: "habitos"`. La que va dentro pone `ui.App.Host` y el acento de la otra, y sus `Tabs` salen como chips debajo de la barra: que no se llamen como las de arriba.
+- La pasarela dice a cada app, en `Hs-Juntas`, cuáles de las que van con ella tiene la cuenta (`httpx.Juntas(r)`). A quien le falta la otra, cada una se le ve suelta, con su icono en el inicio.
+- Para volver a la otra después de guardar, `httpx.BackTo(rw, r, "agenda", "/#h3", "")`. La pasarela solo lo acepta entre las que van juntas.
+- `home.get` da las de dentro con `"inside"`, para la app de Android. En Administración y en Exportar salen todas, diciendo dónde van: se administran aparte.
+- Para separarlas, quita `inside`.
+
 ## Quién llama
 
 Antes de que un handler o una tool lea la petición, `platform/app` ya ha comprobado de quién viene. A la app le basta con `app.Identity` (la que recibe una página o una tool, o `app.User(r)`): vacía, es anónima.

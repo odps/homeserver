@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
-	"io"
 	"math"
 	"mime"
 	"net/http"
@@ -128,6 +127,7 @@ type dayOpt struct {
 
 type habitForm struct {
 	ID                      int64
+	From                    string // fromAgenda, si se vuelve allí
 	Name, Emoji, Kind       string
 	Target, Unit            string
 	FreqKind, Times, Remind string
@@ -235,6 +235,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /api/avisos", w.User(w.notices))
 	w.HandleFunc("POST /api/avisos/hecho", w.User(w.noticeDone))
 	w.HandleFunc("POST /interno/hoy", w.internalToday)
+	w.HandleFunc("POST /interno/dia", w.internalDay)
 	return w, nil
 }
 
@@ -279,6 +280,20 @@ func fieldOf(err error) string {
 	}
 	return ""
 }
+
+// fromAgenda es el valor de «desde» en lo que se hace sin salir de la Agenda: se vuelve a ella.
+const fromAgenda = "agenda"
+
+// origin es ese valor si la petición lo trae y la cuenta tiene la Agenda; si no, nada.
+func origin(r *http.Request, v string) string {
+	if v == fromAgenda && slices.Contains(httpx.Juntas(r), juntas.Agenda.App) {
+		return v
+	}
+	return ""
+}
+
+// InAgenda dice si se está viendo dentro de la Agenda.
+func (d *pageData) InAgenda() bool { return slices.Contains(d.Juntas, juntas.Agenda.App) }
 
 func idStr(id int64) string { return strconv.FormatInt(id, 10) }
 
@@ -432,8 +447,11 @@ func (w *web) todayPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 	}
 	day := w.pickDay(r.URL.Query().Get("dia"))
 	d := pageData{Page: ui.Page{Tab: "hoy"}, Day: navOf(day, v.today)}
-	if !d.Day.IsToday {
+	switch {
+	case !d.Day.IsToday:
 		d.Title = d.Day.Label
+	case slices.Contains(httpx.Juntas(r), juntas.Agenda.App): // ahí el título de la app es «Agenda»
+		d.Title = "Hábitos"
 	}
 	d.Field, d.Error = problemOf(r)
 	for _, h := range v.active() {
@@ -540,8 +558,13 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 	w.markBack(rw, r, h.ID, day, "")
 }
 
-// markBack vuelve a donde se pulsó: Hoy o la ficha del hábito.
+// markBack vuelve a donde se pulsó: Hoy, la ficha del hábito o la portada de la Agenda. Un
+// error lo cuenta Hoy.
 func (w *web) markBack(rw http.ResponseWriter, r *http.Request, id int64, day time.Time, problem string) {
+	if problem == "" && origin(r, r.PostForm.Get("desde")) != "" {
+		httpx.BackTo(rw, r, juntas.Agenda.App, "/#h"+idStr(id), "")
+		return
+	}
 	fromHabit := r.PostForm.Get("desde") == "ficha"
 	v := url.Values{}
 	if fromHabit || !day.Equal(w.svc.today()) {
@@ -632,7 +655,7 @@ func readHabit(r *http.Request) (*habitForm, habitInput, error) {
 }
 
 func (w *web) newHabitPage(rw http.ResponseWriter, r *http.Request, who app.Identity) {
-	f := &habitForm{Kind: kindYesNo, FreqKind: freqDaily, Times: "3", Days: dayOpts(nil)}
+	f := &habitForm{Kind: kindYesNo, FreqKind: freqDaily, Times: "3", Days: dayOpts(nil), From: origin(r, r.URL.Query().Get("desde"))}
 	w.render(rw, r, "habito-form.html", pageData{Page: ui.Page{Tab: "habitos", Title: "Nuevo hábito"}, Form: f})
 }
 
@@ -641,6 +664,7 @@ func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	}
 	f, in, err := readHabit(r)
+	f.From = origin(r, r.PostForm.Get("desde"))
 	var h habit
 	if err == nil {
 		h, err = w.svc.createHabit(r.Context(), who.User, in)
@@ -650,6 +674,10 @@ func (w *web) newHabitPost(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	} else if err != nil {
 		w.Fail(rw, r, "crear hábito", err)
+		return
+	}
+	if f.From != "" && statsOf(h, nil, w.svc.today()).ScheduledToday { // si hoy no toca, allí no sale
+		httpx.BackTo(rw, r, juntas.Agenda.App, "/#h"+idStr(h.ID), "creado")
 		return
 	}
 	back(rw, r, "/habito/"+idStr(h.ID)+"?ok=creado")
@@ -1120,32 +1148,4 @@ func (w *web) noticeDone(rw http.ResponseWriter, r *http.Request, who app.Identi
 		rw.Header().Set("Content-Type", "application/json")
 		rw.Write([]byte("{}"))
 	}
-}
-
-// internalToday es POST /interno/hoy, solo para la Agenda (por 127.0.0.1,
-// sin pasar por la pasarela): las líneas del resumen de la mañana. El
-// usuario va en el cuerpo, no en la URL.
-func (w *web) internalToday(rw http.ResponseWriter, r *http.Request) {
-	if !app.Internal(r) {
-		http.Error(rw, "solo para las apps del servidor", http.StatusForbidden)
-		return
-	}
-	var in struct {
-		User string `json:"usuario"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil || in.User == "" {
-		http.Error(rw, "petición no válida", http.StatusBadRequest)
-		return
-	}
-	lines, err := w.svc.todayLines(r.Context(), in.User)
-	if err != nil {
-		w.svc.log.Warn("resumen de hoy", "err", app.Cause(err))
-		http.Error(rw, "error", http.StatusInternalServerError)
-		return
-	}
-	if lines == nil {
-		lines = []string{}
-	}
-	rw.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(rw).Encode(map[string]any{"lineas": lines})
 }

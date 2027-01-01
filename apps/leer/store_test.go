@@ -238,7 +238,7 @@ func TestFlowAndPrivacy(t *testing.T) {
 	}
 
 	// Nada de lo de ana en claro, en ninguna tabla.
-	svc.store.addNotice(ctx, "ana", "📚 Tienes 3 artículos pendientes en Leer después.", c.Now())
+	svc.store.addNotice(ctx, "ana", "📚 Tienes 3 artículos pendientes en Guardados.", c.Now())
 	words := []string{"tomates", "balcón", "balcon", "Huerto de Ejemplo", "masa madre", "Ana Ejemplo", "127.0.0.1", "articulo/", "https://",
 		"huerto", "Verano", "jardín", "deporte", "paciencia", "Solo un título", "Canción", "pendientes"}
 	for _, tb := range []string{"articles", "notices"} {

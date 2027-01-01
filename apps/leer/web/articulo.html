@@ -71,7 +71,7 @@
     </form>
   </details>
   <p class="quiet">Guardado {{.Saved}}{{if .Read}} · leído{{end}}{{if .Archived}} · archivado{{end}}</p>
-  {{template "confirm" (confirm $ (printf "/articulo/%d" .ID) "¿No lo quieres ni en el archivo?" "¿Borrar este artículo?" "Se borran el enlace y el texto guardado, y no se puede deshacer." "Sí, borrarlo")}}
+  {{template "confirm" (confirm $ (printf "/articulo/%d" .ID) "¿No lo quieres ni archivado?" "¿Borrar este artículo?" "Se borran el enlace y el texto guardado, y no se puede deshacer." "Sí, borrarlo")}}
 </aside>
 </div>
 {{end}}

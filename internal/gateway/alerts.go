@@ -742,7 +742,7 @@ var noticeApps = []noticeApp{
 	{"casa", "Casa", "Mantenimiento de la casa y, si lo activas en la app, el precio de la luz", false},
 	{"coche", "Coche", "Mantenimiento del coche por fecha o por kilómetros", false},
 	{"habitos", "Hábitos", "Recordatorios de los hábitos que aún no has hecho", false},
-	{"leer", "Leer después", "Recordatorios de lo que tienes pendiente de leer, si los activas en la app", false},
+	{"leer", "Guardados", "Recordatorios de lo que has guardado en Noticias y no has leído, si los activas en sus ajustes", false},
 	{"dossier", "Dossier", "Ofertas nuevas del agente, respuestas, entrevistas y seguimientos de candidaturas", true},
 	{"series", "Series y pelis", "Episodios nuevos y estrenos de temporada de las series que sigues", false},
 }

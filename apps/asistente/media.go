@@ -171,7 +171,7 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 		a.answerAsk(ctx, tg, cb, act, app, id)
 		return
 	}
-	if strings.HasPrefix(cb.Data, "m:") || strings.HasPrefix(cb.Data, botonReintenta) {
+	if strings.HasPrefix(cb.Data, "m:") || strings.HasPrefix(cb.Data, botonReintenta) || strings.HasPrefix(cb.Data, botonBorra) {
 		a.pressedAviso(ctx, tg, cb)
 		return
 	}
@@ -183,11 +183,16 @@ func (a *agent) pressed(ctx context.Context, tg telegram, c config, cb *tgCallba
 	tg.call(ctx, "editMessageReplyMarkup", map[string]any{"chat_id": chat, "message_id": cb.Message.MessageID,
 		"reply_markup": map[string]any{"inline_keyboard": [][]map[string]string{}}}, nil)
 	choice := strings.TrimPrefix(cb.Data, "b:")
+	if reLabel().MatchString(choice) && a.store.deLoBorrado(ctx, chat, cb.Message.Date) {
+		tg.send(ctx, chat, "Ese botón ya no vale. Escríbemelo.")
+		return
+	}
 	tg.send(ctx, chat, "👉 "+newPseudonyms(a.store, chat, false).revealAnswer(ctx, choice))
 	a.atiende(ctx, tg, c, chat, entrada{Texto: choice, Dicho: a.ahora(), Via: viaTelegram, Etiqueta: buttonLabel})
 }
 
-// pressedAviso atiende los botones de lo que dice el programa: un recuerdo, o reintentar.
+// pressedAviso atiende los botones de lo que dice el programa: un recuerdo, reintentar o borrar
+// la conversación.
 func (a *agent) pressedAviso(ctx context.Context, tg telegram, cb *tgCallback) {
 	c := a.cfg() // la de ahora, no la de cuando se empezó a escuchar
 	m := cb.Message
@@ -219,6 +224,11 @@ func (a *agent) pressedAviso(ctx context.Context, tg telegram, cb *tgCallback) {
 			case <-ctx.Done():
 			}
 		}
+		return
+	}
+	if s, ok := strings.CutPrefix(cb.Data, botonBorra); ok {
+		v := a.pulsaBorrar(ctx, c, s)
+		edita(v.Texto, v.Botones)
 		return
 	}
 	if v, ok := a.accionMemoria(ctx, c, cb.Data); ok {

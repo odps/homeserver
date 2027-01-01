@@ -105,7 +105,7 @@ type operations struct{ svc *service }
 
 // describe da el OpenAPI, sin base de datos ni nada en marcha.
 func describe() ([]byte, error) {
-	return newOps(&app.Env{Name: "leer", Title: "Leer después"}, &service{}).OpenAPI()
+	return newOps(&app.Env{Name: "leer", Title: "Guardados"}, &service{}).OpenAPI()
 }
 
 func newOps(env *app.Env, svc *service) *ops.Registry {

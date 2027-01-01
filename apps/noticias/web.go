@@ -44,8 +44,8 @@ type pageData struct {
 	Reddit  string
 	Subs    []subView
 	Read    map[string]bool // enlaces del digest ya leídos
-	Saved   map[string]bool // y los que están en Leer después
-	Save    bool            // se puede guardar en Leer después
+	Saved   map[string]bool // y los que están en Guardados
+	Save    bool            // se pueden guardar
 	Failed  saveFailure     // lo que no se ha podido guardar
 
 	// En Ajustes: el interés que sale abierto, el que se pregunta si borrar y lo escrito en
@@ -177,8 +177,8 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"feed":     "Feed añadido.",
 			"borrado":  "Borrado.",
 			"rehecho":  "Preparado de nuevo con lo último.",
-			"guardada": "Guardada en Leer después.",
-			"ya":       "Ya la tenías en Leer después.",
+			"guardada": "Guardada. Está en Guardados.",
+			"ya":       "Ya la tenías en Guardados.",
 		},
 	})
 	if err != nil {
@@ -300,7 +300,7 @@ func (w *web) markRead(rw http.ResponseWriter, r *http.Request, who app.Identity
 	return backToItem(rw, r, d, sec, n, "")
 }
 
-// save manda una noticia a Leer después, con el título que tiene en el digest.
+// save manda una noticia a Guardados, con el título que tiene en el digest.
 func (w *web) save(rw http.ResponseWriter, r *http.Request, who app.Identity) error {
 	d, sec, n, err := w.formItem(r, who)
 	if err != nil {

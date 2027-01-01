@@ -16,6 +16,7 @@
     <div class="actions">
       <a class="btn acento" href="{{.Base}}/evento/nuevo{{if not $live}}?fecha={{.From}}{{end}}"><span aria-hidden="true">+</span> Evento</a>
       <a class="btn" href="{{.Base}}/evento/nuevo?tipo=tarea">Tarea</a>
+      {{if .HasHabits}}<a class="btn" href="/habitos/habito/nuevo?desde=agenda">Hábito</a>{{end}}
     </div>
   </div>
 </section>
@@ -27,7 +28,8 @@
     <ul class="filas vencidas">{{range .}}{{template "fila" (fila $ .)}}{{end}}</ul>{{end}}
     {{if and .Hoy .Hoy.Rows}}{{if .Late}}<h3>Para hoy</h3>
     {{end}}<ul class="filas">{{range .Hoy.Rows}}{{template "fila" (fila $ .)}}{{end}}</ul>
-    {{else if not .Late}}<p class="quiet">Nada apuntado para hoy.</p>{{end}}{{end}}
+    {{else if not .Late}}<p class="quiet">{{if and .Habits .Habits.Habits}}Sin eventos ni tareas para hoy.{{else}}Nada apuntado para hoy.{{end}}</p>{{end}}
+    {{with .Habits}}{{template "habitos" .}}{{end}}{{end}}
     <p class="atajos">
       {{with .Loose}}<a class="link" href="#pendiente">{{len .}} {{if $live}}sin fecha{{else}}por hacer{{end}}</a>{{end}}
       {{if .Unread}}<a class="link" href="#sin-leer">{{.Unread}} {{if eq .Unread 1}}correo{{else}}correos{{end}} sin leer</a>{{end}}
@@ -67,6 +69,25 @@
   </aside>
 </div>
 {{template "foot" .}}{{end}}
+
+{{- /* Los hábitos de hoy: recibe un *habitsDay. Se marcan en su app, que vuelve aquí. */ -}}
+{{define "habitos"}}{{if .Down}}<p class="quiet">Tus hábitos no han cargado. <a class="link" href="/habitos/">Verlos</a></p>
+    {{else if .Habits}}<h3 class="de-habitos"><a href="/habitos/">Hábitos · {{.Done}} de {{len .Habits}}</a></h3>
+    <ul class="filas">{{$day := .Day}}{{range .Habits}}
+      <li class="fila habito" id="h{{.ID}}">
+        <span class="emoji" aria-hidden="true">{{with .Emoji}}{{.}}{{else}}<b>{{.Letter}}</b>{{end}}</span>
+        <div class="que"><a class="nombre" href="/habitos/habito/{{.ID}}">{{.Name}}</a>{{if or .How .Remind}}
+          <p class="donde tnum">{{.How}}{{if and .How .Remind}} · {{end}}{{with .Remind}}aviso a las {{.}}{{end}}</p>{{end}}</div>
+        <form method="post" action="/habitos/marcar">
+          <input type="hidden" name="desde" value="agenda"><input type="hidden" name="habito" value="{{.ID}}"><input type="hidden" name="dia" value="{{$day}}">
+          {{if .Step}}<input type="hidden" name="accion" value="sumar"><input type="hidden" name="cantidad" value="{{.Step}}">
+          <button class="cuadro{{if .Done}} on{{end}}" aria-label="Sumar {{.Step}} a {{.Name}}">+{{.Step}}</button>
+          {{- else}}<input type="hidden" name="accion" value="{{if .Done}}deshacer{{else}}hecho{{end}}">
+          <button class="cuadro{{if .Done}} on{{end}}" aria-pressed="{{if .Done}}true{{else}}false{{end}}" aria-label="{{.Name}}, hecho">{{if .Done}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}</button>{{end}}
+        </form>
+      </li>{{end}}
+    </ul>
+    {{else if not .Any}}<p class="quiet">¿Algo que quieras hacer a menudo? <a class="link" href="/habitos/habito/nuevo?desde=agenda">Crea tu primer hábito</a></p>{{end}}{{end}}
 
 {{- /* Una fila del carril de horas o de las tareas: recibe lo que da la función «fila».
 El color del calendario va en un SVG, que la CSP no deja ponerlo en un style. */ -}}

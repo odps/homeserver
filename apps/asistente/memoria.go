@@ -145,6 +145,11 @@ var (
 	errSinCuenta = said("falta elegir tu cuenta de las apps en Administración: sin ella no puedo recordar nada")
 )
 
+func cogeRecuerdos(ctx context.Context, tx pgx.Tx, dueno string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('memories/' || $1, 0))`, dueno)
+	return err
+}
+
 // enRecuerdos hace algo con los recuerdos de una cuenta, de uno en uno: el número y el tope
 // salen de contar los que hay.
 func (s store) enRecuerdos(ctx context.Context, dueno string, f func(tx pgx.Tx, hay []recuerdo) error) error {
@@ -152,7 +157,7 @@ func (s store) enRecuerdos(ctx context.Context, dueno string, f func(tx pgx.Tx, 
 		return errSinCuenta
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('memories/' || $1, 0))`, dueno); err != nil {
+		if err := cogeRecuerdos(ctx, tx, dueno); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM memories WHERE expires_at < now()`); err != nil {
@@ -300,7 +305,7 @@ func (s store) cierraPreguntas(ctx context.Context, tx pgx.Tx, dueno string, que
 const (
 	malLargo  = said("un recuerdo es una frase: 300 caracteres como mucho; para algo más largo, una nota")
 	malCorto  = said("falta lo que hay que recordar")
-	malEnlace = said("un recuerdo no lleva direcciones web: guarda el enlace en una nota o en Leer después")
+	malEnlace = said("un recuerdo no lleva direcciones web: guarda el enlace en una nota o en Guardados, en Noticias")
 	malDato   = said("los teléfonos, direcciones, correos y números de documentos o de cuentas no van en los recuerdos: guárdalo en Contactos, en Papeles o en una nota")
 )
 
@@ -891,7 +896,7 @@ const (
 	botonTodoNo = "m:n"
 )
 
-const quedaHilo = "Lo que hayas dicho puede seguir en la conversación hasta 30 días; con /nuevo dejo de tenerla en cuenta."
+const quedaHilo = "Lo que hayas dicho puede seguir en la conversación hasta 30 días; con /nuevo dejo de tenerla en cuenta y con /borrar se borra."
 
 // ordenMemoria atiende /memoria [olvidar <n>|olvidar todo].
 func (a *agent) ordenMemoria(ctx context.Context, c config, arg string) aviso {

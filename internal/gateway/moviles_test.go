@@ -720,10 +720,11 @@ func (c *conMovil) ejemplo(op string, r contesta, cambia ...string) {
 func TestEjemplosDelHub(t *testing.T) {
 	c := movilDeLuis(t)
 	c.g.apps["noticias"] = appSpec{Name: "noticias", Title: "Noticias", Port: 1}
+	c.g.apps["leer"] = appSpec{Name: "leer", Title: "Guardados", Port: 1, Inside: "noticias"}
 	c.g.apps["oculta"] = appSpec{Name: "oculta", Port: 1, Hidden: true}
 	c.g.apps[assistantApp] = appSpec{Name: assistantApp, Title: "Talia", Port: 1}
 	c.g.users.update("luis", func(u *appUser) error {
-		u.Apps = []string{"hola", "noticias", "oculta", assistantApp, "dossier"}
+		u.Apps = []string{"hola", "noticias", "leer", "oculta", assistantApp, "dossier"}
 		return nil
 	})
 	tel := c.telefono()

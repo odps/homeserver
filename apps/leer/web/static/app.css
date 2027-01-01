@@ -1,10 +1,16 @@
-/* Leer después: los minutos delante, y un lector tranquilo. */
+/* Guardados: los minutos delante, y un lector tranquilo. */
 
 :root { --read: 1.15rem; }
 .size-s, .s-s { --read: 1rem; }
 .s-m { --read: 1.15rem; }
 .size-l, .s-l { --read: 1.32rem; }
 .size-xl, .s-xl { --read: 1.55rem; }
+
+/* Dentro de Noticias, las secciones van en una línea, que se desliza si no cabe */
+@media (max-width: 47.99rem) {
+  .secciones { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(var(--gutter) * -1); padding: .2rem var(--gutter); }
+  .secciones .chip { flex: none; }
+}
 
 /* La lista. En el móvil, guardar y buscar van encima, en una línea cada uno */
 .guardar .btn { width: var(--tap); padding: 0; font-size: 1.4rem; }

@@ -46,7 +46,7 @@ func (g *gateway) verExportar(w http.ResponseWriter, r *http.Request, status int
 	v, _ := g.visitaDe(r)
 	d := &hub.Exportar{Marco: g.marco(r, "Exportar mis datos"), SinCodigo: !v.Factor}
 	for _, name := range g.exportables(v.usuario) {
-		d.Apps = append(d.Apps, hub.AppExportar{Nombre: name, Titulo: g.appTitle(name)})
+		d.Apps = append(d.Apps, hub.AppExportar{Nombre: name, Titulo: g.tituloEn(name, v.usuario)})
 	}
 	d.Dossier = v.usuario.allows(appDossier) && g.apps[appDossier].Name != ""
 	d.Error = fallo
@@ -101,7 +101,7 @@ func (g *gateway) exporta(w http.ResponseWriter, r *http.Request, v visita) {
 			dice = "FALTA. " + falta.Error()
 			var f io.Writer
 			if f, err = entrada("FALTA-" + name + ".txt"); err == nil {
-				_, err = io.WriteString(f, "No está lo de "+g.appTitle(name)+". "+falta.Error()+"\r\n")
+				_, err = io.WriteString(f, "No está lo de "+g.tituloEn(name, v.usuario)+". "+falta.Error()+"\r\n")
 			}
 		}
 		if err != nil {
@@ -110,7 +110,7 @@ func (g *gateway) exporta(w http.ResponseWriter, r *http.Request, v visita) {
 			}
 			panic(http.ErrAbortHandler) // a medias, que la descarga falle: un ZIP cortado no puede parecer entero
 		}
-		leeme = append(leeme, "- "+g.appTitle(name)+": "+dice)
+		leeme = append(leeme, "- "+g.tituloEn(name, v.usuario)+": "+dice)
 	}
 	leeme = append(leeme, "", "Son textos en JSON: se abren con cualquier editor o navegador. Van sin contraseña; guárdalos donde no los vea nadie.",
 		"No van los ficheros: las fotos de Entreno, los archivos de Papeles y los libros se descargan en su app.",

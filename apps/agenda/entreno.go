@@ -193,24 +193,12 @@ func gymToday(base string, sign func(*http.Request)) func(ctx context.Context, o
 // el resumen de la mañana, por POST /interno/hoy (el usuario va en el
 // cuerpo, no en la URL). sign es env.SignTo(name).
 func appToday(name, base string, sign func(*http.Request)) func(ctx context.Context, owner string) ([]string, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
+	ask := appAsk(name, base+"/interno/hoy", sign, 15*time.Second, 16<<10)
 	return func(ctx context.Context, owner string) ([]string, error) {
-		body, _ := json.Marshal(map[string]string{"usuario": owner})
-		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/interno/hoy", strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/json")
-		sign(req)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("%s no responde: %w", name, err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, &statusError{name, resp.StatusCode}
-		}
 		var out struct {
 			Lines []string `json:"lineas"`
 		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&out); err != nil {
+		if err := ask(ctx, owner, &out); err != nil {
 			return nil, err
 		}
 		if len(out.Lines) > 12 {
@@ -220,5 +208,26 @@ func appToday(name, base string, sign func(*http.Request)) func(ctx context.Cont
 			out.Lines[i] = truncate(strings.TrimSpace(l), 200)
 		}
 		return slices.DeleteFunc(out.Lines, func(l string) bool { return l == "" }), nil
+	}
+}
+
+// appAsk pide a otra app del servidor algo de una persona, y lo deja en out. Si tarda más de
+// wait, da un error.
+func appAsk(name, url string, sign func(*http.Request), wait time.Duration, size int64) func(ctx context.Context, owner string, out any) error {
+	client := &http.Client{Timeout: wait}
+	return func(ctx context.Context, owner string, out any) error {
+		body, _ := json.Marshal(map[string]string{"usuario": owner})
+		req, _ := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		sign(req)
+		resp, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s no responde: %w", name, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return &statusError{name, resp.StatusCode}
+		}
+		return json.NewDecoder(io.LimitReader(resp.Body, size)).Decode(out)
 	}
 }

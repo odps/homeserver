@@ -1,6 +1,6 @@
 # Las apps que van juntas
 
-Agenda, Cartera, Casa, Coche, Compra, Entreno, Gastos, Hábitos, Leer, Noticias, Papeles y Series comparten un proceso, la unidad `suite`, para gastar menos memoria. Lo dice `units`, en `deploy/apps.json`. Libros, el asistente y Dossier van cada una en el suyo. Por qué se hace así, en el [ADR 3](adr/003-varias-apps-en-un-proceso.md).
+Agenda, Cartera, Casa, Coche, Compra, Entreno, Gastos, Hábitos, Guardados (`leer`), Noticias, Papeles y Series comparten un proceso, la unidad `suite`, para gastar menos memoria. Lo dice `units`, en `deploy/apps.json`. Libros, el asistente y Dossier van cada una en el suyo. Por qué se hace así, en el [ADR 3](adr/003-varias-apps-en-un-proceso.md).
 
 Ese proceso está en el servicio de la primera de la lista, **`agenda`**. Los de las demás existen, pero están apagados con un fichero `down` que dice `homeserver-updater`: no lo borres.
 
@@ -32,6 +32,10 @@ Pon `"retired": true` en su línea de `deploy/apps.json`, sin quitarla de la lis
 ```json
 { "name": "hola", "port": 8101, "title": "Hola", "hidden": true, "retired": true }
 ```
+
+## Que una se vea dentro de otra
+
+Es otra cosa: `"inside"` no junta procesos, solo lo que se ve ([cómo](CONVENTIONS.md#una-dentro-de-otra)). Da igual en qué unidad esté cada una. Si se retira la de fuera, la de dentro vuelve a salir suelta.
 
 ## Si juntas no van
 

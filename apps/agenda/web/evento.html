@@ -15,7 +15,12 @@
 {{else}}
 <section class="hero">
   <h1>{{if $f.ID}}{{if $task}}Editar tarea{{else}}Editar evento{{end}}{{else}}{{if $task}}Nueva tarea{{else}}Nuevo evento{{end}}{{end}}</h1>
-  {{if $f.ID}}<div class="hero-meta">{{with $f.RepeatText}}<span>Se repite {{.}}</span>{{end}}{{if $f.Done}}<span>Hecha</span>{{end}}{{if $f.Route}}<a href="{{$f.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{if $f.Maps}}<a href="{{$f.Maps}}" target="_blank" rel="noopener">Ver en el mapa</a>{{end}}</div>{{end}}
+  {{if $f.ID}}<div class="hero-meta">{{with $f.RepeatText}}<span>Se repite {{.}}</span>{{end}}{{if $f.Done}}<span>Hecha</span>{{end}}{{if $f.Route}}<a href="{{$f.Route}}" target="_blank" rel="noopener">Cómo llegar</a>{{end}}{{if $f.Maps}}<a href="{{$f.Maps}}" target="_blank" rel="noopener">Ver en el mapa</a>{{end}}</div>
+  {{else}}<nav class="chips" aria-label="Qué añades">
+    <a class="chip" href="{{.Base}}/evento/nuevo?tipo=evento{{with $f.Asked}}&amp;fecha={{.}}{{end}}"{{if not $task}} aria-current="true"{{end}}>Evento</a>
+    <a class="chip" href="{{.Base}}/evento/nuevo?tipo=tarea{{with $f.Asked}}&amp;fecha={{.}}{{end}}"{{if $task}} aria-current="true"{{end}}>Tarea</a>
+    {{if .HasHabits}}<a class="chip" href="/habitos/habito/nuevo?desde=agenda">Hábito</a>{{end}}
+  </nav>{{end}}
 </section>
 
 <form class="panel" method="post" action="{{if $f.ID}}{{.Base}}/evento/{{$f.ID}}{{else}}{{.Base}}/evento{{end}}">
@@ -75,6 +80,7 @@
         {{if not (eq $f.Alarm "" "0" "5" "10" "15" "30" "60" "120" "1440" "ninguno")}}<option value="{{$f.Alarm}}" selected>{{$f.Alarm}} minutos antes</option>{{end}}
       </select></label>
   </div>
+  {{if and $task .HasHabits (not $f.ID)}}<p class="help">Si se repite y quieres marcarlo cada vez y ver tu racha, mejor un <a href="/habitos/habito/nuevo?desde=agenda">hábito</a>.</p>{{end}}
   {{with $f.Others}}<p class="help">También avisa {{range $i, $o := .}}{{if $i}}; {{end}}{{$o}}{{end}}. {{if eq (len .) 1}}Ese aviso se conserva{{else}}Esos avisos se conservan{{end}} salvo que elijas «Quitar todos los avisos».</p>{{end}}
 
   {{if not $f.ID}}{{if gt (len .Calendars) 1}}

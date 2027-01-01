@@ -109,9 +109,10 @@ main > .hoy { max-width: none; }
 .stats:not(:has(.main)) { gap: 1rem .6rem; }
 .stats:not(:has(.main)) .stat { padding: 0 0 0 .9rem; border-width: 0 0 0 1px; border-color: var(--rule); border-radius: 0; background: none; }
 .chart .mood { fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
-.chart .energy { fill: none; stroke: var(--warn); stroke-width: 2.2; stroke-dasharray: 5 4; }
+/* La energía, sin color: el de los avisos se confunde con el acento. */
+.chart .energy { fill: none; stroke: var(--ink-2); stroke-width: 2.2; stroke-dasharray: 5 4; }
 .chart .pt-mood { fill: var(--accent); }
-.chart .pt-energy { fill: var(--warn); }
+.chart .pt-energy { fill: var(--ink-2); }
 .chart .sleep { fill: color-mix(in srgb, var(--accent) 55%, var(--card)); }
 .data.cumple th[scope=row] { white-space: normal; overflow-wrap: anywhere; }
 .cumple a { display: flex; align-items: center; min-height: var(--tap); font-weight: 650; text-decoration: none; }

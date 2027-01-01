@@ -13,6 +13,7 @@ import (
 
 	"homeserver/platform/app"
 	"homeserver/platform/apptest"
+	"homeserver/platform/httpx"
 	"homeserver/platform/ui"
 )
 
@@ -82,7 +83,7 @@ func TestWebRender(t *testing.T) {
 	fav := pageData{Page: ui.Page{Tab: listFavorite, Title: "Favoritos"}, List: listFavorite, Heading: "Favoritos", Lead: "1 artículo", Rows: rows(arts[1]), Total: 1, Counts: cts}
 	archived := arts[0]
 	archived.Archived, archived.Read = true, true
-	archive := pageData{Page: ui.Page{Tab: listArchive, Title: "Archivo"}, List: listArchive, Heading: "Archivo", Lead: "1 artículo", Rows: rows(archived), Total: 1, Counts: cts}
+	archive := pageData{Page: ui.Page{Tab: listArchive, Title: "Archivados"}, List: listArchive, Heading: "Archivados", Lead: "1 artículo", Rows: rows(archived), Total: 1, Counts: cts}
 
 	blocks := sampleBlocks(t)
 	reader := func(a article, b []block, size string, confirm bool, problem error) pageData {
@@ -115,14 +116,14 @@ func TestWebRender(t *testing.T) {
 		{"favoritos", "lista.html", fav},
 		{"favoritos-vacio", "lista.html", pageData{Page: ui.Page{Tab: listFavorite}, List: listFavorite, Heading: "Favoritos", Lead: "0 artículos"}},
 		{"archivo", "lista.html", archive},
-		{"archivo-vacio", "lista.html", pageData{Page: ui.Page{Tab: listArchive}, List: listArchive, Heading: "Archivo", Lead: "0 artículos"}},
+		{"archivo-vacio", "lista.html", pageData{Page: ui.Page{Tab: listArchive}, List: listArchive, Heading: "Archivados", Lead: "0 artículos"}},
 		{"articulo", "articulo.html", reader(full, blocks, "m", false, nil)},
 		{"articulo-grande", "articulo.html", reader(big, blocks, "xl", false, nil)},
 		{"articulo-error", "articulo.html", reader(arts[3], nil, "m", false, nil)},
 		{"articulo-cola", "articulo.html", reader(arts[4], nil, "s", false, nil)},
 		{"articulo-borrar", "articulo.html", reader(full, blocks[:2], "l", true, nil)},
 		{"articulo-etiquetas-mal", "articulo.html", reader(full, blocks[:2], "m", false, app.Bad("Como mucho 10 etiquetas por artículo."))},
-		{"ajustes", "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes", Flash: "Ajustes guardados."}, Prefs: defaultPrefs(), Sizes: sizeOptions("m")}},
+		{"ajustes", "ajustes.html", pageData{Page: ui.Page{Tab: "ajustes", Title: "Ajustes de lectura", Flash: "Ajustes guardados."}, Prefs: defaultPrefs(), Sizes: sizeOptions("m")}},
 	}
 	wants := map[string][]string{
 		"pendientes": {"7 por leer", `action="/leer/guardar"`, `name="url"`, `action="/leer/buscar"`, `name="etiqueta" value="huerto"`,
@@ -138,7 +139,7 @@ func TestWebRender(t *testing.T) {
 		"favoritos":                 {"Favoritos", "Quitar de favoritos", `name="volver" value="favoritos"`},
 		"favoritos-vacio":           {"Sin favoritos"},
 		"archivo":                   {"archivado", `name="volver" value="archivo"`},
-		"archivo-vacio":             {"El archivo está vacío"},
+		"archivo-vacio":             {"Nada archivado."},
 		"articulo": {"Cómo cultivar tomates en el balcón", "Huerto de Ejemplo", "Ana Ejemplo", "20 oct 2026", "4 min de lectura", "Marcar leído",
 			`href="https://huertodeejemplo.ejemplo.es/articulo" rel="noopener noreferrer nofollow"`, "<h2>Lo básico de los tomates del balcón</h2>",
 			"<blockquote>Lo que bien empieza\nbien acaba.</blockquote>", "<pre tabindex=\"0\">paso 1:  regar", "&lt;script&gt;alert(&#34;escapado&#34;)&lt;/script&gt;",
@@ -204,6 +205,46 @@ func TestWebRender(t *testing.T) {
 	}
 	if os.Getenv("HS_VER") != "" {
 		apptest.See(t, "/leer", "Ana", env.Mux)
+	}
+}
+
+// Dentro de Noticias lleva su barra, y las suyas debajo con nombres que no se repiten; sin
+// Noticias va suelta, con el suyo.
+func TestInsideNoticias(t *testing.T) {
+	env := &app.Env{Log: slog.New(slog.DiscardHandler), Mux: http.NewServeMux()}
+	w, err := newWeb(env, newService(env, newFetcher(), testNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paint := func(with, tmpl string, d pageData) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-Prefix", "/leer")
+		r.Header.Set(httpx.JuntasHeader, with)
+		rec := httptest.NewRecorder()
+		w.render(rec, r, tmpl, d)
+		return rec.Body.String()
+	}
+	list := func() pageData { return pageData{Page: ui.Page{Tab: listPending}, List: listPending} }
+	art := pageData{Page: ui.Page{Title: "Tomates"}, Art: w.artViewOf(sampleArticles()[0], nil)}
+	for _, c := range []struct {
+		name, page string
+		has, not   []string
+	}{
+		{"dentro", paint("noticias", "lista.html", list()), []string{"<title>Guardados · Noticias</title>", `<a class="brand" href="/noticias/"`,
+			`<a href="/leer/" aria-current="page"><svg`, `<a class="chip" href="/leer/archivo">Archivados</a>`, `<a class="chip" href="/leer/ajustes">Ajustes de lectura</a>`}, []string{`href="/leer/archivo">Archivo<`}},
+		{"suelta", paint("", "lista.html", list()), []string{"<title>Guardados</title>", `<a class="brand" href="/leer/"`, "<span>Archivados</span>"}, []string{"/noticias/", "secciones"}},
+		{"leyendo", paint("noticias", "articulo.html", art), []string{"<title>Tomates · Noticias</title>", `<a href="/leer/">Guardados</a>`}, []string{`class="tabs"`, "secciones"}},
+	} {
+		for _, s := range c.has {
+			if !strings.Contains(c.page, s) {
+				t.Errorf("%s: falta %s", c.name, s)
+			}
+		}
+		for _, s := range append(c.not, "Leer después") {
+			if strings.Contains(c.page, s) {
+				t.Errorf("%s: sobra %s", c.name, s)
+			}
+		}
 	}
 }
 

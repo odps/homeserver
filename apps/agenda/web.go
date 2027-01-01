@@ -45,7 +45,8 @@ type pageData struct {
 	// Lo que saca de ahí arrange (web_dia.go)
 	Up          *nextView
 	Hoy         *dayView
-	Late, Loose []rowView // tareas: las vencidas, y las demás que no están en ningún día
+	Late, Loose []rowView  // tareas: las vencidas, y las demás que no están en ningún día
+	Habits      *habitsDay // los de hoy; nil, si no se ve hoy o la cuenta no los tiene
 
 	// Tareas (también en la agenda: las vencidas y las que no tienen fecha)
 	Tasks  []entry
@@ -111,6 +112,7 @@ type formView struct {
 	Calendar   string   // slug
 	Proposed   string   // en uno nuevo, el comienzo y el fin que propone el formulario
 	Done       bool
+	Asked      string // en uno nuevo, el día que se ha pedido
 	Maps       string
 	Route      string
 	Source     string // papeles: solo se enseña, y se cambia en SourceAt
@@ -246,7 +248,7 @@ var flashes = map[string]string{
 	"ajustes": "Ajustes guardados.", "cuenta": "Cuenta conectada: el correo llegará en unos minutos.",
 	"borrador": "Borrador guardado en tu correo. No se ha enviado.", "sincronizado": "Correo al día.",
 	"hecha": "Tarea marcada.", "rutina": "Rutina creada.", "clasificacion": "Clasificación guardada: el correo ya se ha reordenado.",
-	"envio": "Envío quitado de la lista.",
+	"envio": "Envío quitado de la lista.", "creado": "Hábito creado.",
 }
 
 // explain es lo que se le dice a la persona de un error; lo interno queda en el log,
@@ -272,6 +274,10 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	to := from.AddDate(0, 0, 14)
 	data := pageData{Page: ui.Page{Tab: "agenda", Class: "portada"}, From: from.Format("2006-01-02"),
 		Prev: from.AddDate(0, 0, -14).Format("2006-01-02"), Next: to.Format("2006-01-02")}
+	habits := func() *habitsDay { return nil }
+	if from.Equal(dayStart(w.svc.now())) {
+		habits = w.askHabits(r, who.User)
+	}
 	items, err := w.svc.agenda(ctx, who.User, from, to)
 	if err != nil {
 		data.Error = w.explain("leer la agenda", err)
@@ -298,6 +304,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 			data.Unread = 0
 		}
 	}
+	data.Habits = habits()
 	w.render(rw, r, "agenda.html", data)
 }
 
@@ -353,6 +360,7 @@ func (w *web) newEntry(rw http.ResponseWriter, r *http.Request, who app.Identity
 		}
 		f.Proposed = f.Date + " " + f.Start + "/" + f.EndDate + " " + f.End
 	}
+	f.Asked = q.Get("fecha")
 	w.formPage(rw, r, who, f, "", nil)
 }
 

@@ -46,12 +46,12 @@
   <p>Se busca por palabras enteras o por su comienzo, desde 3 letras.</p>
 </section>
 {{else if $portada}}
-{{if .Counts.Archive}}<section class="empty"><p class="big">Nada pendiente.</p><a class="btn" href="{{.Base}}/archivo">Ver el archivo</a></section>
+{{if .Counts.Archive}}<section class="empty"><p class="big">Nada pendiente.</p><a class="btn" href="{{.Base}}/archivo">Ver los archivados</a></section>
 {{else}}<section class="empty"><p class="big">Aún no has guardado nada. Pega un enlace, o dile a Talia «guárdame esto para luego».</p></section>{{end}}
 {{else if eq .List "favoritos"}}
 <section class="empty"><p class="big">Sin favoritos. Se ponen con la estrella, y aquí siguen aunque los archives.</p><a class="btn" href="{{.Base}}/">Ver los pendientes</a></section>
 {{else}}
-<section class="empty"><p class="big">El archivo está vacío. Aquí queda lo que termines de leer.</p><a class="btn" href="{{.Base}}/">Ver los pendientes</a></section>
+<section class="empty"><p class="big">Nada archivado. Aquí queda lo que termines de leer.</p><a class="btn" href="{{.Base}}/">Ver los pendientes</a></section>
 {{end}}
 </div>
 </div>

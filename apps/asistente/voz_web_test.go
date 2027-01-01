@@ -31,7 +31,7 @@ func TestChatVacio(t *testing.T) {
 	if code, out := x.pide(ana(), "POST", "/", "application/x-www-form-urlencoded", in); code != 303 {
 		t.Fatal(code, out)
 	}
-	if _, pag = x.pide(ana(), "GET", "/", "", ""); !strings.Contains(pag, `<div class="burbuja"><p>`+ejemplos[0]) || strings.Contains(pag, `class="ejemplos"`) {
+	if _, pag = x.pide(ana(), "GET", "/", "", ""); !strings.Contains(pag, `<div class="burbuja"><p>`+ejemplos[0]) || strings.Count(pag, `class="ejemplos"`) != 1 { // el de la plantilla, para cuando se borre
 		t.Error("el ejemplo no se ha mandado")
 	}
 }

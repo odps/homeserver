@@ -1,6 +1,7 @@
 package asistente
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func trozos(s string, apps []string) []bloque {
 		if !slices.Contains(apps, app) {
 			return "la web del homeserver"
 		}
-		return marcaTexto + "la web de " + strings.ToUpper(app[:1]) + app[1:] + marcaURL + "/" + app + "/" + marcaFin
+		return marcaTexto + cmp.Or(dentroDe[app], "la web de "+strings.ToUpper(app[:1])+app[1:]) + marcaURL + "/" + app + "/" + marcaFin
 	})
 	s = mdLink().ReplaceAllStringFunc(s, func(m string) string {
 		p := mdLink().FindStringSubmatch(m)

@@ -13,8 +13,7 @@ html { scroll-padding-top: 7.5rem; } /* la barra y el índice de secciones */
 :is(.fecha, .hace, .hacer-fallo, .dias a)::first-letter { text-transform: uppercase; }
 .mancheta-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .9rem; min-height: var(--tap); color: var(--muted); font-size: .88rem; }
 .mancheta-pie:not(:has(> :not([hidden]))) { display: none; }
-.mancheta-pie form { margin: 0; }
-.mancheta-pie a { display: inline-flex; align-items: center; min-height: var(--tap); margin-left: auto; font-weight: 600; color: var(--accent); }
+.mancheta-pie form { margin: 0 0 0 auto; }
 .mancheta-pie .icono { margin: 0 -.65rem; }
 
 /* Índice: una línea, que se desliza si no cabe */

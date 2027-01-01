@@ -45,7 +45,7 @@ func muestras(t testing.TB) []muestra {
 	bien := func(m Marco, texto string) Marco { m.Flash = texto; return m }
 	now := time.Now()
 	apps := func(n int) (out []Tarjeta) {
-		for _, a := range []string{"Libros", "Dossier", "Agenda", "Entreno", "Noticias", "Cartera", "Casa", "Coche", "Compra", "Gastos", "Hábitos", "Leer después", "Papeles", "Series y pelis"} {
+		for _, a := range []string{"Libros", "Dossier", "Agenda", "Entreno", "Noticias", "Cartera", "Casa", "Coche", "Compra", "Gastos", "Papeles", "Series y pelis", "Hilo"} {
 			c := Tarjeta{Titulo: a, Href: "/" + strings.ToLower(a) + "/", Letra: a[:1]}
 			if c.Icono = "/static/dossier.svg"; a != "Dossier" {
 				c.Icono = "/iconos/" + strings.ToLower(strings.Fields(strings.ReplaceAll(a, "á", "a"))[0]) + ".svg"
@@ -87,22 +87,22 @@ func muestras(t testing.TB) []muestra {
 		{"avisos", "avisos", "", "Ana", avisos(func(*Avisos) {})},
 		{"avisos-vacio", "avisos", "", "Ana", avisos(func(a *Avisos) { a.Dias, a.Push, a.SinLeer, a.Ultimo, a.Telegram = nil, nil, 0, "", false })},
 		{"inicio", "inicio", "", "Ana", func() ui.Data {
-			return &Inicio{Marco: marco(""), Saludo: "Buenas noches", Nombre: "Ana", Apps: apps(15), Avisos: true, AvisosSinLeer: 3, Charla: "id-de-muestra", Hoy: []LineaHoy{
+			return &Inicio{Marco: marco(""), Saludo: "Buenas noches", Nombre: "Ana", Apps: apps(14), Avisos: true, AvisosSinLeer: 3, Charla: "id-de-muestra", Hoy: []LineaHoy{
 				{App: "Agenda", Cuando: "17:00", Texto: "Dentista", Href: "/agenda/evento/1"}, {App: "Agenda", Texto: "2 tareas vencidas", Href: "/agenda/", Mal: true},
 				{App: "Entreno", Cuando: "hoy", Texto: "Toca Torso", Href: "/entreno/gimnasio"}}}
 		}},
 		{"inicio-largo", "inicio", "", "Ana", func() ui.Data {
-			return &Inicio{Marco: marco(""), Saludo: "Buenos días", Nombre: "Ana", Apps: apps(14), Avisos: true, Charla: "id-de-muestra", Hoy: []LineaHoy{
+			return &Inicio{Marco: marco(""), Saludo: "Buenos días", Nombre: "Ana", Apps: apps(13), Avisos: true, Charla: "id-de-muestra", Hoy: []LineaHoy{
 				{App: "Agenda", Cuando: "mañana", Texto: "Reunión con quien lleva la reforma del cuarto de baño, a las 9:30", Href: "/agenda/evento/1"},
 				{App: "Hábitos", Cuando: "2 de 12", Texto: "Faltan Beber agua, Meditar y 8 más", Href: "/habitos/"},
 				{App: "Libros", Cuando: "42 %", Texto: "Relación verdadera de los sucesos <b>que</b> acontecieron en la muy noble villa", Href: "/libros/#/libros/2"}}}
 		}},
 		{"inicio-sin-hoy", "inicio", "", "Ana", func() ui.Data {
-			return &Inicio{Marco: marco(""), Saludo: "Buenas tardes", Nombre: "Ana", Apps: apps(14), Avisos: true}
+			return &Inicio{Marco: marco(""), Saludo: "Buenas tardes", Nombre: "Ana", Apps: apps(13), Avisos: true}
 		}},
 		{"inicio-recomienda", "inicio", "", "Luis", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Luis", Apps: apps(4), Recomienda: true} }},
 		{"inicio-notas", "inicio", "", largo, func() ui.Data {
-			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(15), Recomienda: true, Avisos: true, AvisosSinLeer: 120,
+			return &Inicio{Marco: marco(""), Nombre: largo, Apps: apps(14), Recomienda: true, Avisos: true, AvisosSinLeer: 120,
 				Notas: []string{"Las cuentas necesitan una reparación: mira Administración, Seguridad."}}
 		}},
 		{"inicio-vacio", "inicio", "", "Eva", func() ui.Data { return &Inicio{Marco: marco(""), Nombre: "Eva"} }},
@@ -128,7 +128,7 @@ func muestras(t testing.TB) []muestra {
 			return &Codigo{Marco: marco("Código de recuperación"), Accion: "/_codigo", Cancelar: "/_login", Recuperacion: true}
 		}},
 		{"exportar", "cuenta-exportar", "", "Ana", func() ui.Data {
-			return &Exportar{Marco: marco("Exportar mis datos"), Dossier: true, Apps: []AppExportar{{"agenda", "Agenda"}, {"casa", "Casa"}, {"gastos", "Gastos"}, {"leer", "Leer después"}, {"asistente", "Talia"}}}
+			return &Exportar{Marco: marco("Exportar mis datos"), Dossier: true, Apps: []AppExportar{{"agenda", "Agenda"}, {"casa", "Casa"}, {"gastos", "Gastos"}, {"leer", "Guardados, en Noticias"}, {"asistente", "Talia"}}}
 		}},
 		{"exportar-mal", "cuenta-exportar", "", "Ana", func() ui.Data {
 			return &Exportar{Marco: mal(marco("Exportar mis datos"), "Ya se está preparando otra descarga. Espera a que acabe y vuelve a probar."), Apps: []AppExportar{{"casa", "Casa"}}}

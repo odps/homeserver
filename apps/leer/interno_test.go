@@ -44,7 +44,7 @@ func TestSaveFromNews(t *testing.T) {
 	tomatoes, news, bread := e.site.url("/articulo/tomates"), "https://news.google.com/rss/articles/canario", e.site.url("/articulo/pan")
 
 	// Quien nunca ha entrado: se le dice, y no se guarda nada.
-	if code, body := save("ana", tomatoes, "x"); code != 422 || !strings.Contains(body, "entra antes una vez en Leer después") {
+	if code, body := save("ana", tomatoes, "x"); code != 422 || !strings.Contains(body, "entra antes una vez en Guardados") {
 		t.Fatalf("sin haber entrado: %d %s", code, body)
 	}
 	e.get("/", "ana")

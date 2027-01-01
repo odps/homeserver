@@ -31,7 +31,7 @@ Es el único aviso de la mañana. Lo compone Agenda (`buildSummary`, en `apps/ag
 |---|---|---|
 | 1 | Tiempo y lo de hoy | El tiempo, sin ciudad ni dirección en Ajustes |
 | 2 | Entreno | No se quita: sale si hay algo |
-| 3 | Cartera, Hábitos, Gastos, Casa, Coche, Series y Leer después | Agenda, Ajustes, cada una con su interruptor |
+| 3 | Cartera, Hábitos, Gastos, Casa, Coche, Series y Guardados | Agenda, Ajustes, cada una con su interruptor |
 | 4 | Tareas, envíos, cumpleaños y correo | No se quitan: salen si hay algo |
 | 5 | Mañana | No se quita: sale si hay algo |
 | 6 | Noticias: los titulares del día | Agenda, Ajustes, «Con los titulares del día» |

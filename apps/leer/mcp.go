@@ -148,7 +148,7 @@ func listName(l, def string) (string, error) {
 }
 
 func addTools(env *app.Env, svc *service) {
-	app.AddTool(env, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace en «Leer después» para leerlo más tarde. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
+	app.AddTool(env, &mcp.Tool{Name: "leer_guardar", Description: "Guarda un enlace para leerlo más tarde, en «Guardados» de Noticias. El servidor descarga la página y saca el texto limpio y el tiempo de lectura; si no puede, el enlace queda guardado igualmente con el error. Si ya estaba, lo devuelve (y lo saca del archivo)"},
 		func(ctx context.Context, who app.Identity, in saveIn) (saveOut, error) {
 			a, existed, err := svc.save(ctx, who.User, in.URL, in.Etiquetas, "asistente")
 			if err != nil {
@@ -162,7 +162,7 @@ func addTools(env *app.Env, svc *service) {
 			return out, nil
 		})
 
-	app.AddTool(env, &mcp.Tool{Name: "leer_lista", Description: "Los artículos guardados en «Leer después» de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
+	app.AddTool(env, &mcp.Tool{Name: "leer_lista", Description: "Los artículos de «Guardados», en Noticias, de una lista (pendientes por defecto, favoritos, archivo o todos), del más reciente al más antiguo, con su tiempo de lectura y etiquetas"},
 		func(ctx context.Context, who app.Identity, in listIn) (listOut, error) {
 			list, err := listName(in.Lista, listPending)
 			if err != nil {
@@ -171,7 +171,7 @@ func addTools(env *app.Env, svc *service) {
 			return listResult(ctx, svc, who.User, list, filter{List: list, Tag: in.Etiqueta, Limit: limitOf(in.Limite)}, true)
 		})
 
-	app.AddTool(env, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Leer después» por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
+	app.AddTool(env, &mcp.Tool{Name: "leer_buscar", Description: "Busca en «Guardados», de Noticias, por palabras (en el título, el sitio, el autor, las etiquetas y el texto de cada artículo)"},
 		func(ctx context.Context, who app.Identity, in searchIn) (listOut, error) {
 			if strings.TrimSpace(in.Texto) == "" {
 				return listOut{}, app.Bad("di qué buscar")

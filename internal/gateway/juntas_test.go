@@ -44,6 +44,23 @@ func TestAppsJuntas(t *testing.T) {
 		t.Errorf("en el inicio: %+v", got)
 	}
 
+	// Fuera del inicio se dice dónde está; la que va suelta, sin más. Su permiso sigue siendo aparte.
+	if a, b := h.g.tituloEn("habitos", todas), h.g.tituloEn("habitos", appUser{Apps: []string{"habitos"}}); a != "Habitos, en Agenda" || b != "Habitos" {
+		t.Errorf("títulos: %q y %q", a, b)
+	}
+	admin := h.client()
+	h.login(t, admin)
+	for _, sec := range []string{"users", "apps", "security"} {
+		resp, err := admin.Get(h.gw.URL + "/panel/frag/" + sec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := body(t, resp)
+		if !strings.Contains(html, "Habitos, en Agenda") || sec != "apps" && !strings.Contains(html, `name="apps" value="habitos"`) {
+			t.Errorf("Administración, %s: no dice dónde va o no tiene su casilla", sec)
+		}
+	}
+
 	ana, luis := h.client(), h.client()
 	h.appLogin(t, ana, "ana", todas.Apps, "usuario")
 	h.appLogin(t, luis, "luis", []string{"habitos"}, "usuario")
