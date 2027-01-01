@@ -110,6 +110,8 @@ apunta, para un minuto después: por si la app muere sin llegar a salir.
 - Lo que hay en la caja sin mandar está en memoria (`AMano.texto`) y, cifrado, en `chat-borrador`: actualizar la app se lleva
   el estado de las pantallas. Se borra al enviar, al vaciarla, al desvincular y a la semana de la última letra. No es un
   mensaje: Talia no lo ve hasta que se manda.
+- «Chat nuevo» (o `/borrar`, que no se manda) llama a `chat.clear`. Necesita red y la cola vacía, y no se deja
+  para luego: se llevaría lo que se hable entre medias. Una página pedida antes de borrar se tira al llegar.
 - Mientras se espera a Talia laten tres puntos, y `uiautomator dump` no acaba nunca: quita antes las
   animaciones con `adb shell settings put global animator_duration_scale 0`.
 
