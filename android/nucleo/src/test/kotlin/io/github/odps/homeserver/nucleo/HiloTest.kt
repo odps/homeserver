@@ -279,6 +279,46 @@ class HiloTest {
         }
     }
 
+    @Test fun `la misma puerta elegida dos veces es una sola`() = runBlocking {
+        // Sin contestar, y tras tantos fallos que ya no sale sola.
+        for (fallos in listOf(1, 5)) aparte {
+            val h = ana()
+            s.responde["hilo/door.choose"] = { mal(500, "internal") } // hecho o no, no se sabe
+            h.elige(OTRA)
+            repeat(fallos - 1) { h.hoy.refresca() }
+            assertEquals(fallos == 5, h.rechazadas.value.isNotEmpty())
+            m.sinRed = true
+            assertNull(h.elige(OTRA))
+            h.deja(OTRA)
+            s.responde.remove("hilo/door.choose")
+            m.sinRed = false
+            assertTrue(h.hoy.refresca())
+            assertEquals(1, s.de("hilo/door.choose").map { it.clave }.distinct().size)
+            assertEquals(id(36), s.de("hilo/burrow.pause").single().texto("id"))
+            assertEquals(emptySet<String>(), h.porMandar.value)
+        }
+        aparte { // y si a la segunda contesta, se va a lo que se ha abierto
+            val h = ana()
+            s.responde["hilo/door.choose"] = { mal(500, "internal") }
+            h.elige(LISTA)
+            s.responde["hilo/door.choose"] = { p -> bien(fixture(p.op).replace(id(36), id(9))) }
+            contesta("today.get", "today.get-leyendo")
+            h.abrePuerta(LISTA)
+            assertEquals(id(8), h.abierta.value!!.paso)
+        }
+    }
+
+    @Test fun `una puerta ya elegida no se ofrece otra vez en su puente`() = runBlocking {
+        s.responde["hilo/step.get"] = { bien(fixture(it.op).replace("\"bridge\": {", "\"bridge\": {\"door_id\": \"$OTRA\",")).takeIf { _ -> it.token in s.valen } }
+        val h = ana()
+        val puerta = OTRA
+        m.sinRed = true
+        h.elige(puerta)
+        assertEquals(null to puerta, h.ficha(SEGUNDO).lectura!!.puente.run { this.puerta to madriguera })
+        assertTrue(h.noAbre(puerta))
+        assertEquals(puerta to null, h.ficha(SEGUNDO).lectura!!.puente.run { this.puerta to madriguera })
+    }
+
     @Test fun `una puerta que no se pudo abrir se puede elegir otra vez`() = runBlocking {
         val h = ana()
         s.responde["hilo/door.choose"] = { mal(409, "conflict") }
@@ -359,6 +399,21 @@ class HiloTest {
         assertEquals(4000L, h.ve.dinero.tope)
     }
 
+    @Test fun `empezar que salio y no llego no pisa el tope puesto despues en otro sitio`() = runBlocking {
+        contesta("today.get", "today.get-nueva")
+        val h = m.unido().hilo
+        assertTrue(h.hoy.refresca())
+        sinEmpezar()
+        s.responde["hilo/hilo.start"] = { mal(500, "internal") }
+        h.empieza(10_000)
+        assertEquals(1, s.de("hilo/hilo.start").size)
+        s.responde.clear() // se ha empezado en la web, con 40 €
+        h.hoy.refresca()
+        assertEquals(1, s.de("hilo/hilo.start").size)
+        assertEquals(HILO_YA_EMPEZADO, h.rechazadas.value.single().codigo)
+        assertEquals(4000L, h.ve.dinero.tope)
+    }
+
     @Test fun `empezar que se quedo a medias se repite con su clave`() = runBlocking {
         contesta("today.get", "today.get-nueva")
         val h = m.unido().hilo
@@ -410,9 +465,11 @@ class HiloTest {
         val seca = HiloDinero(4000, 4000, true)
         for (d in listOf(parada, seca)) {
             for (v in listOf(hoy(d, paso = "writing"), hoy(d, camino = "writing"), hoy(d, busqueda = "writing"))) assertTrue(v.seEspera && !v.parado)
-            hoy(d, paso = "queued").let { assertTrue(!it.seEspera && it.parado) }
+            assertTrue(hoy(d, paso = "queued").parado)
             assertFalse(hoy(d, camino = "failed").seEspera)
         }
+        assertTrue(hoy(parada, paso = "queued").seEspera) // puede ser una a medias, y esa se acaba
+        assertFalse(hoy(seca, paso = "queued").seEspera)
         for (v in listOf(hoy(parada, camino = "queued"), hoy(parada, busqueda = "queued"))) assertTrue(v.seEspera && !v.parado)
         for (v in listOf(hoy(seca, camino = "queued"), hoy(seca, busqueda = "queued"))) assertTrue(!v.seEspera && v.parado)
         assertFalse(hoy(parada, camino = "failed").parado) // queda para probar otra vez

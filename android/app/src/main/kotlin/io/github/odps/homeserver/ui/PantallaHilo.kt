@@ -449,7 +449,7 @@ private fun LoDeHoy(v: HiloHoy, mapa: HiloMapa?, abriendo: String?, manos: Manos
             GestoHilo(if (p.abierta) "Seguir leyendo" else "Leer", "${p.minutos} minutos" + if (espera) ". Hoy ya has leído: esta puede esperar" else "") { manos.lee(p.id) }
         }
         HiloManda.FALLO -> NoHaSalido(v.lectura!!.paso, d, manos)
-        HiloManda.ESPERAR -> if (v.parado) ParadoHilo(topeHilo(d, hoy), d, manos) else EsperaHilo(vaHilo(v.lectura!!.paso))
+        HiloManda.ESPERAR -> if (v.parado) ParadoHilo(topeHilo(d, hoy, enCola = true), d, manos) else EsperaHilo(vaHilo(v.lectura!!.paso))
         HiloManda.PEDIR -> if (v.parado) ParadoHilo(topeHilo(d, hoy), d, manos) else Pidela(v.lectura!!.paso, manos)
         HiloManda.CAMINO, HiloManda.SIN_CAMINO -> v.preparando.first().let { m ->
             Text("Una madriguera nueva", style = Estilo.menor, color = color.muted)
@@ -730,7 +730,7 @@ private fun PortadaHilo(f: HiloFicha, pasos: List<HiloPaso>, v: HiloHoy?, mapa: 
             GestoHilo("Volver a ella", "") { manos.vuelveA(m.id) }
         }
         p.fallido -> NoHaSalido(p, d, manos)
-        d.alcanzado && !p.seEscribe -> ParadoHilo(topeHilo(d, manos.hilo.dia), d, manos)
+        d.alcanzado && !p.seEscribe -> ParadoHilo(topeHilo(d, manos.hilo.dia, enCola = p.esperando), d, manos)
         p.esperando -> EsperaHilo(vaHilo(p))
         else -> Pidela(p, manos)
     }

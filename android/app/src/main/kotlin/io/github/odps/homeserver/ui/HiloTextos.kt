@@ -38,9 +38,11 @@ fun sePuedeSubirHilo(d: HiloDinero) = d.tope < TOPES_HILO.last
 /** «1 de diciembre»: cuando empieza la cuenta otra vez. */
 fun vuelveEnHilo(hoy: LocalDate) = "1 de ${mesHilo.format(hoy.plusMonths(1))}"
 
-fun topeHilo(d: HiloDinero, hoy: LocalDate): String {
+/** [enCola]: se dice de una que está en la cola. Si es una a medias puede acabarse, y el servidor no dice cuál lo es. */
+fun topeHilo(d: HiloDinero, hoy: LocalDate, enCola: Boolean = false): String {
     val sigue = if (d.tope == 0L) "" else " Se sigue el ${vuelveEnHilo(hoy)}${if (sePuedeSubirHilo(d)) ", o antes si subes el tope" else ""}."
-    return "${porQueParaHilo(d)}$sigue Lo que ya está escrito se puede leer."
+    val medias = if (enCola && d.quedaAlgo) " Si esta ya estaba a medias y llega para lo que le falta, se acaba." else ""
+    return "${porQueParaHilo(d)}$sigue$medias Lo que ya está escrito se puede leer."
 }
 
 /** Por qué no se puede probar otra vez lo que no ha salido. */

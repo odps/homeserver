@@ -46,6 +46,11 @@ class HiloTextosTest {
         assertEquals("Lo que queda este mes, 0,80 €, no llega para otra lectura. Se sigue el 1 de enero. Lo que ya está escrito se puede leer.", topeHilo(HiloDinero(100_00, 99_20, true), hoy).liso())
         assertEquals("Tienes el tope a 0 €, así que no se escribe nada más. Lo que ya está escrito se puede leer.", topeHilo(HiloDinero(0, 0, true), hoy).liso())
         assertEquals("Tienes el tope a 0 €, así que no se escribe nada más.", sinProbarHilo(HiloDinero(0, 5_00, true), hoy).liso())
+        assertEquals(
+            "Lo que queda este mes, 1,70 €, no llega para otra lectura. Se sigue el 1 de enero, o antes si subes el tope. Si esta ya estaba a medias y llega para lo que le falta, se acaba. Lo que ya está escrito se puede leer.",
+            topeHilo(HiloDinero(40_00, 38_30, true), hoy, enCola = true).liso(),
+        )
+        assertEquals(topeHilo(HiloDinero(0, 0, true), hoy), topeHilo(HiloDinero(0, 0, true), hoy, enCola = true))
         assertEquals("Este mes llevas 12,40 €", gastadoHilo(HiloDinero(40_00, 12_40), hoy).first.liso())
         assertEquals("Este mes no has gastado nada", gastadoHilo(HiloDinero(40_00), hoy).first)
         assertEquals("No se escribe nada más", gastadoHilo(HiloDinero(0, 12_40, true), hoy).first)
