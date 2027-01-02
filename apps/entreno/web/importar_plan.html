@@ -1,0 +1,131 @@
+{{define "importar_plan.html"}}{{template "head" .}}
+{{if .Draft}}{{$d := .Draft}}{{$v := .View}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/plan/importar">Importar un plan</a></p>
+  <h1 class="titular">{{with $d.Name}}{{.}}{{else}}Un plan sin nombre{{end}}</h1>
+  <div class="hero-meta">
+    <span>{{$v.Starts}}</span>
+    <span>{{$d.Weeks}} semana{{if ne $d.Weeks 1}}s{{end}}</span>
+    <span>{{len $v.Sessions}} {{if eq (len $v.Sessions) 1}}sesión{{else}}sesiones{{end}}</span>
+    <span>{{$v.Counts}}</span>
+  </div>
+</section>
+
+<div class="reparto">
+<div>
+  {{if .Target}}
+  <h2 class="label">Qué cambia</h2>
+  {{with $v.Changes}}<ul class="notas">{{range .}}<li>{{.}}</li>{{end}}</ul>{{else}}<p class="help">Nada: es igual que el que tienes.</p>{{end}}
+  {{end}}
+  {{with $v.Phases}}
+  <h2 class="label">Fases</h2>
+  <dl class="tramos">{{range .}}<div><dt>{{.Weeks}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>
+  {{end}}
+  <h2 class="label">Sesiones</h2>
+  {{range $v.Sessions}}
+  <details class="fold plan-sesion">
+    <summary><span>{{.Name}}{{if .Optional}} <span class="chip">opcional</span>{{end}} <span class="muted">{{with .Days}}{{.}} · {{end}}{{len .Items}} ejercicio{{if ne (len .Items) 1}}s{{end}}</span></span></summary>
+    {{with .Warmup}}<p class="help">Calentamiento: {{join . "; "}}.</p>{{end}}
+    <ul class="plan-items">{{range .Items}}
+      <li><strong>{{.Name}}</strong> <span class="chip{{if eq .State "exacto"}} ok{{else if eq .State "parecido"}} warn{{end}}">{{.State}}</span>
+        {{with .Written}}<p class="help">En el plan: {{.}}</p>{{end}}
+        <dl class="tramos">{{range .Goals}}<div><dt>{{.Weeks}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>
+        <p class="help">{{join .More " · "}}</p>
+      </li>{{end}}
+    </ul>
+    {{with .Mobility}}<p class="help">Al acabar: {{join . "; "}}.</p>{{end}}
+  </details>
+  {{end}}
+  {{if $d.Skipped}}
+  <h2 class="label">Lo que no se importa</h2>
+  <ul class="notas">{{range $d.Skipped}}<li>{{.}}</li>{{end}}</ul>
+  {{end}}
+</div>
+
+<form class="lado" method="post" action="{{.Base}}/plan/importar/guardar">
+  {{/* El primer botón es el que pulsa Intro. */}}<button class="vh" name="accion" value="guardar" tabindex="-1" aria-hidden="true">Guardar</button>
+  <input type="hidden" name="texto" value="{{.Text}}">
+  <input type="hidden" name="plan" value="{{.Target}}">
+  {{if or $d.AskName $d.AskFrom $d.AskWeeks}}
+  <section class="group">
+    <h2 class="label">Lo que el plan no dice</h2>
+    {{if $d.AskName}}<label class="field">Nombre<input name="nombre" value="{{$d.Name}}" maxlength="80" required autocomplete="off" {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>{{end}}
+    <div class="form-grid">
+      {{if $d.AskFrom}}<label class="field">Empieza el<input type="date" name="desde" value="{{$d.From}}" required {{.Invalid "desde"}}>{{.FieldError "desde"}}</label>{{end}}
+      {{if $d.AskWeeks}}<label class="field">Semanas<input name="semanas" value="{{$d.Weeks}}" inputmode="numeric" maxlength="2" required {{.Invalid "semanas"}}>{{.FieldError "semanas"}}</label>{{end}}
+    </div>
+  </section>
+  {{end}}
+
+  {{with $v.Ask}}
+  <section class="group">
+    <h2 class="label">¿Qué ejercicio es?</h2>
+    <p class="help">Confirma cada uno. Lo que elijas se recuerda para la próxima vez.</p>
+    <datalist id="ejercicios">{{range $.Names}}<option value="{{.}}">{{end}}</datalist>
+    {{range .}}{{$p := .}}{{$e := printf "e_%s" .ID}}{{$o := printf "o_%s" .ID}}
+    <fieldset class="item elige">
+      <legend class="vh">{{.Name}}</legend>
+      <p class="elige-que"><strong>{{.Name}}</strong> <span class="chip{{if eq .State "parecido"}} warn{{end}}">{{.State}}</span></p>
+      {{with .Why}}<p class="help">{{.}}</p>{{end}}
+      {{range .Options}}<label class="check-line"><input type="radio" name="{{$e}}" value="{{.Key}}" required{{if eq $p.Sel .Key}} checked{{end}}><span>Es {{.Name}}</span></label>{{end}}
+      {{with .New}}<label class="check-line"><input type="radio" name="{{$e}}" value="nuevo" required{{if eq $p.Sel "nuevo"}} checked{{end}}><span>Crear «{{.}}»</span></label>{{end}}
+      <label class="check-line"><input type="radio" name="{{$e}}" value="otro" required{{if eq $p.Sel "otro"}} checked{{end}}><span>Es otro</span></label>
+      {{$.FieldError $e}}
+      <label class="field otro"><span class="vh">Cuál</span><input name="{{$o}}" value="{{.Other}}" list="ejercicios" maxlength="120" autocomplete="off" placeholder="Escríbelo y elígelo de la lista" {{$.Invalid $o}}>{{$.FieldError $o}}</label>
+    </fieldset>
+    {{end}}
+  </section>
+  {{end}}
+
+  <section class="group">
+    <h2 class="label">Al guardarlo</h2>
+    <ul class="notas">{{range $v.Effects}}<li>{{.}}</li>{{end}}</ul>
+    <div class="actions">
+      <button class="btn acento" name="accion" value="guardar">Guardar el plan</button>
+      <button class="btn" name="accion" value="texto" formnovalidate>Cambiar el texto</button>
+      <a class="btn ghost" href="{{.Base}}/rutinas">Cancelar</a>
+    </div>
+  </section>
+</form>
+</div>
+{{else}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
+  <h1 class="titular">Importar un plan</h1>
+  <div class="hero-meta"><span>Antes de guardar nada verás cómo queda</span></div>
+</section>
+
+<form class="panel" method="post" action="{{.Base}}/plan/importar" enctype="multipart/form-data">
+  <label class="field">Pega el plan <span class="help">en JSON o en texto</span>
+    <textarea name="texto" rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="# Semanas 1 y 2
+## Torso A
+Press de banca: 3×6–10 · 60 kg · RIR 3
+
+# Desde la semana 3
+## Torso A
+Press de banca: 4×6–10 · 62,5 kg · RIR 2" {{.Invalid "texto"}}>{{.Text}}</textarea>{{.FieldError "texto"}}</label>
+  <label class="field">O elige el fichero <span class="help">hasta 256 KB; si lo eliges, manda sobre lo pegado</span>
+    <input type="file" name="fichero" accept=".json,.txt,.md,application/json,text/plain,text/markdown"></label>
+  {{with .Plans}}
+  <label class="field">Qué es
+    <select name="plan">
+      <option value="">Un plan nuevo</option>
+      {{range .}}<option value="{{.UID}}"{{if eq .UID $.Target}} selected{{end}}>Un cambio de «{{.Name}}»</option>{{end}}
+    </select></label>
+  <p class="help">Si el plan trae el id de uno que ya tienes, se cambia ese.</p>
+  {{end}}
+  <div class="actions"><button class="btn acento">Ver el plan</button></div>
+  <details class="fold">
+    <summary>Cómo se escribe</summary>
+    <ul class="steps">
+      <li><code>#</code> para las semanas: <code># Semanas 1 y 2</code>, <code># Semanas 8 a 11</code>, <code># Semana 12</code> o <code># Desde la semana 3</code>. Sin semanas, el mismo objetivo para todo el plan.</li>
+      <li><code>##</code> para cada sesión y, debajo, un ejercicio por línea: <code>Remo: 3×8–12 · 20 kg por mano · RIR 2 · codos pegados</code>.</li>
+      <li>Por tiempo o distancia, con su unidad: <code>Plancha: 3×30–40 s</code>, <code>Paseo del granjero: 2×30 m</code>.</li>
+      <li>El texto no lleva días, descansos ni parejas. Para eso, el JSON.</li>
+    </ul>
+  </details>
+  <p class="help">Se lee en memoria y no se guarda: solo el plan, cifrado, y cuando lo confirmes.</p>
+</form>
+<nav class="enlaces" aria-label="Más sobre los planes"><a class="link" href="{{.Base}}/ia">Pedírselo a una IA</a></nav>
+{{end}}
+{{template "foot" .}}{{end}}
