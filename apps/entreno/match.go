@@ -144,6 +144,21 @@ func (m *matcher) terms(text string) (n int) {
 	return n
 }
 
+// resembles dice si un texto es el nombre de un ejercicio que habría que preguntar. Muchas notas
+// también se parecen a uno («agarre ancho», «dolor lumbar»): tiene que empezar como un ejercicio.
+func (m *matcher) resembles(text string) bool {
+	words := strings.Fields(fold(text))
+	if len(words) < 2 || !slices.Contains(moveWords, root(words[0])) && (words[0] != "peso" || root(words[1]) != "muerto") {
+		return false
+	}
+	_, how := m.match(text)
+	return how == matchLikely
+}
+
+// moveWords son las palabras (root) con las que empieza el nombre de un ejercicio.
+var moveWords = strings.Fields("pres remo row curl sentadila squat jalon pulldown elevacion raise extension flexion zancada lunge deadlift " +
+	"fondo dip dominada plancha plank apertura fly maquina machine prensa crunch encogimiento shrug patada kickback puente bridge cruce rotacion aducion abducion")
+
 func (m *matcher) name(key string) string { return exerciseName(key, m.customs[key].Name, nil) }
 
 // resolve es match para guardar sin preguntar: lo que solo se parece no vale.
@@ -431,7 +446,9 @@ func neutral(e exercise, w string, all []word) bool {
 	case has(gearWords[e.Equipment], w), slices.Contains(e.Muscles, muscleWords[w]):
 		return true
 	case has("plano plana flat piana banco banca", w):
-		flat := !strings.Contains(e.Key, "cline") || w == "banco" || w == "banca"
+		// «Press banca inclinado», sin decir mancuernas, suele ser con barra.
+		flat := !strings.Contains(e.Key, "cline") || w == "banco" ||
+			w == "banca" && (e.Equipment != "mancuerna" || slices.ContainsFunc(all, func(o word) bool { return o.text == "mancuerna" }))
 		return flat && strings.Contains(e.Key, "press") && slices.Contains(e.Muscles, "pecho")
 	}
 	return false

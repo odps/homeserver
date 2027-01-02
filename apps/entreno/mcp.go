@@ -74,7 +74,7 @@ type historyRow struct {
 
 type aliasIn struct {
 	Nombre    string `json:"nombre" jsonschema:"como lo escribe la persona («Pressa»)"`
-	Ejercicio string `json:"ejercicio" jsonschema:"clave del catálogo (de entreno_catalogo) o «nuevo» para crear un ejercicio propio con ese nombre"`
+	Ejercicio string `json:"ejercicio" jsonschema:"clave del catálogo (de entreno_catalogo), la que viene en parecidos o «nuevo» para crear un ejercicio propio con ese nombre"`
 }
 
 type catalogIn struct {
@@ -165,10 +165,11 @@ func addTools(env *app.Env, svc *service) {
 			out := historyOut{Ejercicio: exerciseName(key, in.Ejercicio, custom), Veces: []historyRow{}}
 			record := 0.0
 			for i, d := range list {
-				_, v := best(d.Entry)
+				e := d.Entry.inKind(nm.kind(key))
+				_, v := best(e)
 				record = max(record, v)
 				if i < n {
-					row := historyRow{Dia: d.Day.Format("2006-01-02"), Series: summarize(d.Entry), Nota: d.Entry.Note}
+					row := historyRow{Dia: d.Day.Format("2006-01-02"), Series: summarize(e), Nota: e.Note}
 					if v > 0 {
 						row.E1RM = trimNum(v) + " kg"
 					}
@@ -334,7 +335,9 @@ func addTools(env *app.Env, svc *service) {
 				if key, err = svc.store.addCustom(ctx, who.User, in.Nombre, "reps"); err != nil {
 					return nil, err
 				}
-			} else if _, ok := lookup(key); !ok {
+			} else if ok, err := svc.validExercise(ctx, who.User, key); err != nil {
+				return nil, err
+			} else if !ok {
 				return nil, app.Bad(fmt.Sprintf("«%s» no es una clave del catálogo: búscala con entreno_catalogo", key))
 			}
 			if err := svc.store.setAlias(ctx, who.User, in.Nombre, key); err != nil {

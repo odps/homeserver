@@ -139,6 +139,61 @@ func TestAnalysisSides(t *testing.T) {
 	}
 }
 
+// Las planchas y los paseos de antes se guardaron como repeticiones: se leen en su medida, también
+// los propios, y lo guardado no cambia.
+func TestOldKinds(t *testing.T) {
+	e := newWebEnv(t)
+	ctx, now := t.Context(), e.svc.clock()
+	own, err := e.svc.store.addCustom(ctx, "ana", "Banco isométrico", "time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first int64
+	for i, reps := range []int{40, 45, 60} {
+		id, err := e.svc.store.saveSession(ctx, "ana", now.AddDate(0, 0, i-9), "web", nil, []exerciseLog{{Key: "plank", Name: "Plancha", Sets: sets("", 3, reps, 0)},
+			{Key: own, Name: "Banco isométrico", Sets: sets("", 2, reps, 0)}, {Key: "farmer_carry", Name: "Paseo", Sets: sets("", 2, 30, 20)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == 0 {
+			first = id
+		}
+	}
+	if _, err := e.svc.record(ctx, "ana", "Plancha 3x30\nBanco isométrico 2x30\nFarmer carry 2x30 20kg", now, "web"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"plank", own} {
+		if _, body := e.get("/ejercicio/"+key, "ana"); !strings.Contains(body, "60 s (") || !strings.Contains(body, "×45 s") || !strings.Contains(body, "Evolución de 4 sesiones") {
+			t.Errorf("%s:\n%s", key, body)
+		}
+	}
+	var out historyOut
+	if msg := apptest.Call(t, apptest.Session(t, e.env.MCP, "ana"), "entreno_historial", map[string]any{"ejercicio": "Plancha"}, &out); msg != "" || len(out.Veces) != 4 || out.Veces[3].Series != "3×40 s" {
+		t.Errorf("Talia: %q %+v", msg, out)
+	}
+	list, err := e.svc.store.sessions(ctx, "ana", time.Time{}, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom, _ := e.svc.store.customs(ctx, "ana")
+	for _, s := range analyze(list, dayOf(now).AddDate(0, 0, -20), dayOf(now), byWeek, custom).Exercises {
+		if s.Total.Sessions != 4 || s.Total.Reps != 0 || s.Total.Volume != 0 || s.Total.TopReps != 0 {
+			t.Errorf("análisis de %s: %+v", s.Name, s.Total)
+		}
+	}
+	// Al corregirla se ve lo guardado.
+	if x, err := e.svc.store.session(ctx, "ana", first); err != nil || x.Exercises[0].Sets[0].Reps != 40 {
+		t.Errorf("guardado: %+v %v", x, err)
+	}
+	if _, body := e.get("/sesion/"+strconv.FormatInt(first, 10), "ana"); !strings.Contains(body, `name="reps"`) || strings.Contains(body, "3×40 s") {
+		t.Errorf("sesión:\n%s", body)
+	}
+	st := setLog{Reps: 30, Seconds: 5}
+	if got := (exerciseLog{Sets: []setLog{st}}).inKind("distance").Sets[0]; got != st {
+		t.Errorf("con su unidad no se toca: %+v", got)
+	}
+}
+
 // Una marca corta de una sesión no tapa la progresión de las demás.
 func TestChangeKeepsData(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 10, d, 0, 0, 0, 0, madrid) }
@@ -224,6 +279,44 @@ func between(s, a, b string) string {
 		return ""
 	}
 	return s[strings.LastIndex(s[:i], a)+len(a) : i]
+}
+
+// Lo que se sugiere puede ser un ejercicio propio, y se puede elegir: al importar y con Talia.
+func TestLikelyOwn(t *testing.T) {
+	e := newWebEnv(t)
+	ctx := t.Context()
+	own, err := e.svc.store.addCustom(ctx, "ana", "Maquinón raro", "reps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chat = "## 5 May 2026\n\n[19:00] **You:** Press banca 3x8 60kg\nMaquinón raro azul 2x30\n"
+	_, _, body := e.upload("/importar", "ana", "chat.md", chat)
+	if !strings.Contains(body, "Se parece a «Maquinón raro»") || !strings.Contains(body, `<optgroup label="Tus ejercicios">`) {
+		t.Errorf("página:\n%s", body)
+	}
+	page := "/importar/" + reImportForm.FindStringSubmatch(body)[1]
+	if code, _, body := e.post(page, "ana", url.Values{"m_0": {"u99999"}}); code != 200 || !strings.Contains(body, "Ese ejercicio no existe") || !strings.Contains(body, `<optgroup label="Tus ejercicios">`) {
+		t.Errorf("uno que no existe: %d", code)
+	}
+	if code, loc, _ := e.post(page, "ana", url.Values{"m_0": {own}}); code != http.StatusSeeOther || loc != "/importar?hechas=1&ya=0" {
+		t.Errorf("elegir el propio: %d %s", code, loc)
+	}
+
+	sess := apptest.Session(t, e.env.MCP, "ana")
+	var out recordOut
+	if msg := apptest.Call(t, sess, "entreno_registrar", map[string]any{"texto": "Press banca 3x8 60kg\nMaquinón raro verde 2x30"}, &out); msg != "" || len(out.Parecidos) != 1 || out.Parecidos[0].Key != own {
+		t.Fatalf("registrar: %q %+v", msg, out)
+	}
+	alias := map[string]any{"nombre": "Maquinón raro verde", "ejercicio": own}
+	if msg := apptest.Call(t, sess, "entreno_alias", alias, nil); msg != "" {
+		t.Errorf("alias: %q", msg)
+	}
+	if msg := apptest.Call(t, sess, "entreno_registrar", map[string]any{"texto": "Maquinón raro verde 2x30"}, &out); msg != "" || len(out.Apuntados) != 1 {
+		t.Errorf("registrar después: %q %+v", msg, out)
+	}
+	if msg := apptest.Call(t, apptest.Session(t, e.env.MCP, "luis"), "entreno_alias", alias, nil); !strings.Contains(msg, "no es una clave del catálogo") {
+		t.Errorf("el de otra persona: %q", msg)
+	}
 }
 
 // Al importar, lo parecido se dice pero no se elige solo; y al decir qué es, se mide como él.

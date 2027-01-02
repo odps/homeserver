@@ -93,7 +93,7 @@ func addAnalysisTool(env *app.Env, svc *service) {
 			if err != nil {
 				return analysisOut{}, err
 			}
-			custom, _ := svc.store.customNames(ctx, who.User)
+			custom, _ := svc.store.customs(ctx, who.User)
 			a := analyze(list, from, to, by, custom)
 			var only string
 			if e := strings.TrimSpace(in.Ejercicio); e != "" {

@@ -93,9 +93,9 @@
       <span class="rec-v tnum">{{.Value}}</span>
     </a></li>{{end}}
   </ul>
-  <p class="quiet">1RM estimado: el mejor de las últimas 4 semanas, cuando supera todo lo anterior.</p>
+  <p class="quiet">El mejor 1RM estimado de las últimas 4 semanas, cuando supera todo lo anterior. Si no se puede estimar (más de 12 repeticiones), la carga.</p>
   {{else}}
-  <p class="quiet">Sin récords en las últimas 4 semanas: ningún ejercicio ha superado su mejor 1RM estimado.</p>
+  <p class="quiet">Sin récords en las últimas 4 semanas: ningún ejercicio ha superado su mejor 1RM estimado ni, si no se puede estimar, su carga.</p>
   {{end}}
 </section>
 {{template "foot" .}}{{end}}

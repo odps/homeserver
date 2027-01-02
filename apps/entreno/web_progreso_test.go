@@ -1,6 +1,7 @@
 package entreno
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -142,6 +143,40 @@ func TestRecentRecords(t *testing.T) {
 	got = recentRecords(many, now, nil)
 	if len(got) != progressRecords || got[0].Key != "romanian_deadlift" || got[7].Key != "lat_pulldown" {
 		t.Errorf("límite y orden: %d %+v", len(got), got)
+	}
+}
+
+// Sin 1RM a los dos lados se compara la carga; y no es récord lo que ya se superó con más
+// repeticiones.
+func TestRecentMarksLoad(t *testing.T) {
+	now := time.Date(2026, 11, 3, 19, 30, 0, 0, madrid)
+	one := func(ago int, key string, n, reps int, kg float64) session {
+		return session{Day: utcDay(2026, 11, 3-ago), Exercises: []exerciseLog{{Key: key, Sets: sets("", n, reps, kg)}}}
+	}
+	for _, c := range []struct {
+		name string
+		list []session
+		want string
+	}{
+		{"de 15, más carga", []session{one(2, "standing_calf_raise", 3, 15, 80), one(40, "standing_calf_raise", 3, 15, 60)}, "80 60 true"},
+		{"de 15, la misma", []session{one(2, "standing_calf_raise", 3, 15, 60), one(40, "standing_calf_raise", 3, 15, 60)}, ""},
+		{"de 15 a 5", []session{one(2, "bench_press", 3, 5, 80), one(40, "bench_press", 3, 15, 60)}, "80 60 true"},
+		{"antes levantó el doble más veces", []session{one(2, "bench_press", 3, 10, 50), one(45, "bench_press", 1, 10, 40), one(50, "bench_press", 3, 15, 100)}, ""},
+		{"una larga y ligera de antes no lo tapa", []session{one(2, "bench_press", 3, 5, 80), one(45, "bench_press", 1, 8, 60), one(50, "bench_press", 3, 50, 45)}, "93.3 76 false"},
+		{"un paseo guardado como repeticiones", []session{one(2, "farmer_carry", 2, 10, 24), one(40, "farmer_carry", 2, 12, 22)}, "24 22 true"},
+		{"la primera vez", []session{one(2, "bench_press", 3, 15, 80)}, ""},
+		{"sin carga", []session{one(2, "push_up", 3, 20, 0), one(40, "push_up", 3, 15, 0)}, ""},
+	} {
+		got := ""
+		for _, r := range recentMarks(c.list, now, nil) {
+			got += fmt.Sprint(r.Kg, r.Prev, r.Load)
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, y no %q", c.name, got, c.want)
+		}
+		if l := recentRecords(c.list, now, nil); len(l) > 0 && l[0].Load {
+			t.Errorf("%s: a la app no van los de carga: %+v", c.name, l)
+		}
 	}
 }
 

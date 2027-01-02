@@ -45,6 +45,61 @@ func TestReadLine(t *testing.T) {
 		"Press banca 3x8 aprox 60kg":                      "bench_press[Press banca] 3×8 · 60 kg | aprox",
 		"Press banca 3x8 60kg rir 2 aprox":                "bench_press[Press banca] 3×8 · 60 kg · RIR 2 | aprox",
 		"Press banca 3x8 60kg tras un buen calentamiento": "bench_press[Press banca] 3×8 · 60 kg | tras un buen calentamiento",
+		// Si va aparte, la marca es de las de detrás o una nota; las de trabajo siguen contando.
+		"Squat 3x5 70kg, calentamiento en cinta":            "back_squat[Squat] 3×5 · 70 kg | calentamiento en cinta",
+		"Squat 3x5 70kg calentamiento en cinta":             "back_squat[Squat] 3×5 · 70 kg | calentamiento en cinta",
+		"Squat 3x5 70kg (+ calentamiento)":                  "back_squat[Squat] 3×5 · 70 kg | (+ calentamiento)",
+		"Squat 3x5 70kg. Calentamiento: bici 10 min":        "back_squat[Squat] 3×5 · 70 kg | Calentamiento: bici 10 min",
+		"Squat 3x5 70kg, calentamiento - bici 10 min":       "back_squat[Squat] 3×5 · 70 kg | calentamiento - bici 10 min",
+		"Squat 3x5 70kg calentamiento 10 min":               "back_squat[Squat] 3×5 · 70 kg | calentamiento 10 min",
+		"Squat 3x5 70kg, calentamiento con 40kg":            "back_squat[Squat] 3×5 · 70 kg | calentamiento con 40kg",
+		"Squat 3x5 70kg, calentamiento hecho, rir 2":        "back_squat[Squat] 3×5 · 70 kg · RIR 2 | calentamiento hecho",
+		"Squat 3x5 70kg, 2 series de calentamiento":         "back_squat[Squat] 3×5 · 70 kg | 2 series de calentamiento",
+		"Squat 3x5 70kg, warm up on bike":                   "back_squat[Squat] 3×5 · 70 kg | warm up on bike",
+		"Squat 3x5 70kg, calentamiento 1x8 40kg":            "back_squat[Squat] 3×5 · 70 kg + 1×8 · 40 kg · aproximación",
+		"Squat 3x5 70kg calentamiento 1x8 40kg":             "back_squat[Squat] 3×5 · 70 kg + 1×8 · 40 kg · aproximación",
+		"Squat 3x5 70kg + calentamiento 1x8 40kg":           "back_squat[Squat] 3×5 · 70 kg + 1×8 · 40 kg · aproximación",
+		"Squat 3x5 70kg (aprox: 1x10 20kg, 2x8 40kg)":       "back_squat[Squat] 3×5 · 70 kg + 1×10 · 20 kg · aproximación + 2×8 · 40 kg · aproximación",
+		"Squat 3x5 70kg (warmup 1x10 40kg)":                 "back_squat[Squat] 3×5 · 70 kg + 1×10 · 40 kg · aproximación",
+		"Squat 3x5 70kg, 1x12 30kg calentamiento":           "back_squat[Squat] 3×5 · 70 kg + 1×12 · 30 kg · aproximación",
+		"Squat 3x5 80kg, 2x10 20kg, 1x8 40kg calentamiento": "back_squat[Squat] 3×5 · 80 kg + 2×10 · 20 kg · aproximación + 1×8 · 40 kg · aproximación",
+		"Squat 3x5 70kg, 1x10 aprox":                        "back_squat[Squat] 3×5 · 70 kg + 1×10 · aproximación",
+		"Squat 1x8 40kg, 1x5 60kg aprox, 3x5 70kg":          "back_squat[Squat] 1×8 · 40 kg · aproximación + 1×5 · 60 kg · aproximación + 3×5 · 70 kg",
+		"Squat 40kg 1x8 aprox, 70kg 3x5":                    "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 70 kg",
+		"Squat 1x8 40kg (calentamiento) 3x5 70kg":           "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 70 kg",
+		"Squat 1x8 40kg, aprox. 3x5 70kg":                   "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 70 kg",
+		"Squat 1x3 90kg aprox, 3x8 80kg":                    "back_squat[Squat] 1×3 · 90 kg · aproximación + 3×8 · 80 kg",
+		"Squat 2x8 40kg, aproximación":                      "back_squat[Squat] 2×8 · 40 kg · aproximación",
+		"Squat 1x8 40kg aprox fácil rir 5":                  "back_squat[Squat] 1×8 · 40 kg · RIR 5 · aproximación | fácil",
+		"Squat 1x8 40kg calentamiento, bici 10 min":         "back_squat[Squat] 1×8 · 40 kg · aproximación | bici 10 min",
+		"3x5 70kg squat, calentamiento en cinta":            "back_squat[squat] 3×5 · 70 kg | calentamiento en cinta",
+		"Plancha 20s aprox, 40s":                            "plank[Plancha] 1×20 s · aproximación + 1×40 s",
+		"Dominadas 3x8, calentamiento 1x5":                  "pull_up[Dominadas] 3×8 + 1×5 · aproximación",
+		// Cada grupo, con su carga.
+		"Squat 3x5 70kg, 1x12 30kg":    "back_squat[Squat] 3×5 · 70 kg + 1×12 · 30 kg",
+		"Squat 70kg 3x5 + 40kg 1x12":   "back_squat[Squat] 3×5 · 70 kg + 1×12 · 40 kg",
+		"Squat 3x10 50kg, 3x10 40kg":   "back_squat[Squat] 3×10 · 50 kg + 3×10 · 40 kg",
+		"Squat 1x8 3x6 40kg":           "back_squat[Squat] 1×8 · 40 kg + 3×6 · 40 kg",
+		"Squat 4x6 50kg 4x6":           "back_squat[Squat] 4×6 · 50 kg",
+		"Squat 1x8 1x6 1x4 50/60/70kg": "back_squat[Squat] 1×8 · 50 kg + 1×6 · 60 kg + 1×4 · 70 kg",
+		// Detrás del guion, con kilos, es la carga y no un rango.
+		"Squat 3x10-20 kg":       "back_squat[Squat] 3×10 · 20 kg",
+		"Squat 4x8–60 kg":        "back_squat[Squat] 4×8 · 60 kg",
+		"Squat 3x10-45 kg rir 2": "back_squat[Squat] 3×10 · 45 kg · RIR 2",
+		"Squat 3x8-10/12 kg":     "back_squat[Squat] 3×8 · 12 kg",
+		"Squat 3x10-50kg":        "back_squat[Squat] 3×10 · 50 kg",
+		"Squat 3x10-12,5 kg":     "back_squat[Squat] 3×10 · 12,5 kg",
+		"Squat 4x6-10 · 20 kg":   "back_squat[Squat] 4×6 · 20 kg",
+		"Squat 3x8-12 60kg":      "back_squat[Squat] 3×8 · 60 kg",
+		"Squat 3x8-10 12 kg":     "back_squat[Squat] 3×8 · 12 kg",
+		"Squat 3x8-12, 20 kg":    "back_squat[Squat] 3×8 · 20 kg",
+		// Un paréntesis suelto no es una nota.
+		"Squat 3x10 50kg (rir 2)":        "back_squat[Squat] 3×10 · 50 kg · RIR 2",
+		"Squat 3x10 50kg (rir 2) lento":  "back_squat[Squat] 3×10 · 50 kg · RIR 2 | lento",
+		"Squat 3x10 50kg (rir 2, lento)": "back_squat[Squat] 3×10 · 50 kg · RIR 2 | lento",
+		"Squat 3x10 50kg (lento, rir 2)": "back_squat[Squat] 3×10 · 50 kg · RIR 2 | lento",
+		"Squat 3x10 50kg (lento)":        "back_squat[Squat] 3×10 · 50 kg | (lento)",
+		"Squat 3x10 50kg bien (creo)":    "back_squat[Squat] 3×10 · 50 kg | bien (creo)",
 	} {
 		p := parseLine(line, nm)
 		if got := show(p.Ex); p.Kind != lineExercise || got != want {
@@ -61,8 +116,31 @@ func TestReadLine(t *testing.T) {
 			t.Errorf("%q: %q y luego %q", line, summarize(p.Ex), got)
 		}
 	}
+	for _, line := range []string{"Squat 50x50 calentamiento 10 s", "Squat 0x5 aprox, 3x5", "50x50 aprox 10 min"} { // sin series que marcar
+		parseLine(line, nm)
+	}
 	if p := parseLine("20 min de calentamiento", nm); len(p.Ex.Sets) > 0 && p.Kind == lineExercise {
 		t.Errorf("calentar no es una serie: %+v", p)
+	}
+}
+
+// Con los números delante, lo que se parece a un ejercicio se pregunta; una nota sigue siendo del
+// anterior, aunque también se parezca a alguno.
+func TestReadNumbersFirst(t *testing.T) {
+	m := newMatcher(nil)
+	for _, name := range []string{"press hombros", "press plano", "maquina hombro", "máquina de pecho", "jalon cerrado", "curl en polea baja", "fondos con goma",
+		"peso muerto una pierna", "sentadilla profunda", "squat with pause", "machine row wide", "press francés barra z"} {
+		exs, _ := assemble([]string{"Hip thrust 3x5 70kg", "3x10 20kg " + name + ", lento"}, m)
+		if len(exs) != 2 || exs[1].Key != "" || exs[1].Name != name || exs[1].Note != "lento" || len(m.likely([]string{name})) != 1 {
+			t.Errorf("%q tenía que preguntarse: %+v", name, exs)
+		}
+	}
+	for _, note := range []string{"agarre ancho", "agarre neutro", "una pierna", "peso corporal", "dolor lumbar", "hombro cargado", "rodilla molesta", "pausa arriba", "duele el codo",
+		"máquina rota", "máquina nueva", "extensión completa", "press suave", "con goma", "banco inclinado", "barra z", "espalda recta", "codos pegados", "cada pierna"} {
+		exs, _ := assemble([]string{"Hip thrust 3x5 70kg", "3x10 20kg " + note}, m)
+		if len(exs) != 1 || len(exs[0].Sets) != 6 || exs[0].Note != note {
+			t.Errorf("%q es una nota: %+v", note, exs)
+		}
 	}
 }
 

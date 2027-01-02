@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -208,49 +209,74 @@ type record struct {
 	Key, Name string
 	Day       time.Time
 	Kg, Prev  float64
+	Load      bool // de carga, y no de 1RM estimado
 }
 
-// recentRecords son los ejercicios cuyo mejor 1RM estimado (el de la
-// gráfica de cada ejercicio, e1RM) de los últimos 28 días supera todo lo
-// anterior. Hace falta algo anterior con lo que comparar: la primera vez que
-// se hace un ejercicio no es un récord. Del más reciente al más antiguo.
-func recentRecords(list []session, today time.Time, custom map[string]string) []record {
+// recentMarks son los ejercicios que en los últimos 28 días superan todo lo anterior: en el 1RM
+// estimado (el de la gráfica de cada uno, e1RM) o, si de antes o de ahora no se puede sacar, en la
+// carga. Hace falta algo anterior con lo que comparar: la primera vez que se hace un ejercicio no
+// es un récord. Tampoco lo que se queda corto ante una serie de antes con más carga y más
+// repeticiones, aunque de aquella no se saque el 1RM. Del más reciente al más antiguo.
+func recentMarks(list []session, today time.Time, custom map[string]string) []record {
 	from := fmtes.ISODay(dayOf(today).AddDate(0, 0, -(progressRecent - 1)))
+	type top struct {
+		v   float64
+		day time.Time
+	}
 	type acc struct {
-		name       string
-		best, prev float64
-		day        time.Time
+		name             string
+		before           []setLog
+		prevRM, prevLoad float64
+		rm, load         top
 	}
 	by := map[string]*acc{}
-	e1 := func(st setLog) float64 { return e1RM(st) }
-	for _, x := range list {
-		for _, e := range x.Exercises {
-			if e.Key == "" {
+	each := func(recent bool, f func(a *acc, x session, e exerciseLog, st setLog)) {
+		for _, x := range list {
+			if (fmtes.ISODay(x.Day) >= from) != recent {
 				continue
 			}
-			v := maxOf(e, e1)
-			if v <= 0 {
-				continue
-			}
-			a := by[e.Key]
-			if a == nil {
-				a = &acc{}
-				by[e.Key] = a
-			}
-			if fmtes.ISODay(x.Day) < from {
-				a.prev = math.Max(a.prev, v)
-				continue
-			}
-			// El primer día que se llegó a la mejor marca.
-			if v > a.best || (v == a.best && x.Day.Before(a.day)) {
-				a.best, a.day, a.name = v, x.Day, e.Name
+			for _, e := range x.Exercises {
+				if e.Key == "" {
+					continue
+				}
+				ex, _ := lookup(e.Key)
+				for _, st := range e.inKind(ex.Kind).Sets {
+					if st.Type == setRamp || st.Kg <= 0 {
+						continue
+					}
+					if by[e.Key] == nil {
+						by[e.Key] = &acc{}
+					}
+					f(by[e.Key], x, e, st)
+				}
 			}
 		}
 	}
+	each(false, func(a *acc, _ session, _ exerciseLog, st setLog) {
+		a.before = append(a.before, st)
+		a.prevRM, a.prevLoad = math.Max(a.prevRM, e1RM(st)), math.Max(a.prevLoad, st.Kg)
+	})
+	// El primer día que se llegó a la mejor marca.
+	better := func(t *top, v float64, day time.Time) {
+		if v > t.v || v == t.v && day.Before(t.day) {
+			*t = top{v, day}
+		}
+	}
+	each(true, func(a *acc, x session, e exerciseLog, st setLog) {
+		a.name = e.Name
+		better(&a.load, st.Kg, x.Day)
+		if !slices.ContainsFunc(a.before, func(was setLog) bool { return was.Kg >= st.Kg && was.reserve() >= st.reserve() }) {
+			better(&a.rm, e1RM(st), x.Day)
+		}
+	})
 	var out []record
 	for k, a := range by {
-		if a.best > a.prev && a.prev > 0 {
-			out = append(out, record{Key: k, Name: exerciseName(k, a.name, custom), Day: a.day, Kg: a.best, Prev: a.prev})
+		r := record{Key: k, Name: exerciseName(k, a.name, custom), Day: a.rm.day, Kg: a.rm.v, Prev: a.prevRM}
+		if r.Kg == 0 || r.Prev == 0 {
+			r.Day, r.Kg, r.Prev, r.Load = a.load.day, a.load.v, a.prevLoad, true
+		}
+		if r.Kg > r.Prev && r.Prev > 0 {
+			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -259,10 +285,13 @@ func recentRecords(list []session, today time.Time, custom map[string]string) []
 		}
 		return out[i].Name < out[j].Name
 	})
-	if len(out) > progressRecords {
-		out = out[:progressRecords]
-	}
 	return out
+}
+
+// recentRecords son los de 1RM estimado: la app del móvil no sabe decir otros.
+func recentRecords(list []session, today time.Time, custom map[string]string) []record {
+	out := slices.DeleteFunc(recentMarks(list, today, custom), func(r record) bool { return r.Load })
+	return out[:min(len(out), progressRecords)]
 }
 
 // ---- La página ----
@@ -379,9 +408,13 @@ func (w *web) progressOf(now time.Time, list []session, logs []bodyLog, meals []
 	}
 	p.Protein = proteinText(meals, today, g)
 
-	for _, r := range recentRecords(list, now, custom) {
-		p.Records = append(p.Records, recordRow{Key: r.Key, Name: r.Name, Date: w.dayMonth(r.Day),
-			Value: trimNum(r.Kg) + " kg", Prev: trimNum(r.Prev) + " kg"})
+	records := recentMarks(list, now, custom)
+	for _, r := range records[:min(len(records), progressRecords)] {
+		unit := mark1RM
+		if r.Load {
+			unit = markKg
+		}
+		p.Records = append(p.Records, recordRow{Key: r.Key, Name: r.Name, Date: w.dayMonth(r.Day), Value: trimNum(r.Kg) + " kg", Prev: unit.text(r.Prev)})
 	}
 	return p
 }

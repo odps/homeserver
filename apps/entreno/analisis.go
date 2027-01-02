@@ -1,8 +1,10 @@
 package entreno
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +46,7 @@ type cell struct {
 }
 
 func (c *cell) add(e exerciseLog, ex exercise) {
+	e = e.inKind(ex.Kind)
 	c.Sessions++
 	for _, st := range workingSets(e, ex) {
 		c.Sets++
@@ -64,6 +67,35 @@ func (c *cell) add(e exerciseLog, ex exercise) {
 			c.TopReps = max(c.TopReps, st.Reps)
 		}
 	}
+}
+
+// inKind es lo apuntado, para echar cuentas y enseñarlo, en la medida del ejercicio: las planchas
+// y los paseos de antes se guardaron como repeticiones. Lo guardado no cambia, así que no vale
+// para corregirlo.
+func (e exerciseLog) inKind(kind string) exerciseLog {
+	if kind != "time" && kind != "distance" {
+		return e
+	}
+	e.Sets = slices.Clone(e.Sets)
+	for i := range e.Sets {
+		st := &e.Sets[i]
+		switch {
+		case st.Seconds > 0 || st.Meters > 0:
+		case kind == "time":
+			st.Seconds, st.Reps = st.Reps, 0
+		default:
+			st.Meters, st.Reps = float64(st.Reps), 0
+		}
+	}
+	return e
+}
+
+// exerciseFor es el ejercicio de una clave; de los propios se sabe cómo se miden.
+func exerciseFor(key string, custom map[string]customData) exercise {
+	if e, ok := lookup(key); ok {
+		return e
+	}
+	return exercise{Kind: custom[key].Kind}
 }
 
 // workingSets son las series de una vez que cuentan para el volumen.
@@ -252,7 +284,7 @@ func periodsOf(from, to time.Time, by string) []period {
 
 // analyze hace el desglose con todas las sesiones de la persona (las de
 // fuera del periodo no cuentan, salvo las del anterior para comparar).
-func analyze(list []session, from, to time.Time, by string, custom map[string]string) *analysis {
+func analyze(list []session, from, to time.Time, by string, custom map[string]customData) *analysis {
 	a := &analysis{From: from, To: to, By: by, Spans: periodsOf(from, to, by)}
 	days := int(math.Round(to.Sub(from).Hours()/24)) + 1
 	a.Weeks = float64(days) / 7
@@ -279,7 +311,7 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 		if d >= pf && d <= pt {
 			a.Prev.Sessions++
 			for _, e := range x.Exercises {
-				ex, _ := lookup(e.Key)
+				ex := exerciseFor(e.Key, custom)
 				var c cell
 				c.add(e, ex)
 				a.Prev.Sets += c.Sets
@@ -301,14 +333,14 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 			if len(e.Sets) == 0 {
 				continue
 			}
-			ex, _ := lookup(e.Key)
+			ex := exerciseFor(e.Key, custom)
 			key := e.Key
 			if key == "" {
 				key = "?" + strings.ToLower(e.Name)
 			}
 			s := byKey[key]
 			if s == nil {
-				s = &exerciseStats{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Muscles: ex.Muscles, Spans: make([]cell, len(a.Spans))}
+				s = &exerciseStats{Key: e.Key, Name: exerciseName(e.Key, cmp.Or(custom[e.Key].Name, e.Name), nil), Muscles: ex.Muscles, Spans: make([]cell, len(a.Spans))}
 				byKey[key] = s
 			}
 			var c cell
