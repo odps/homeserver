@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -604,7 +605,7 @@ private fun LazyListScope.delDia(d: AgendaUnDia, ahora: LocalDateTime, manos: Ma
 private fun Raya(ahora: LocalDateTime) {
     val h = horaAgenda(ahora.toLocalTime().toString().take(5))
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clearAndSetSemantics { contentDescription = "Ahora, $h" }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Text(h, Modifier.width(anchoHora), style = Estilo.cifra.copy(fontWeight = FontWeight.Bold), color = aspecto.accent)
+        Text(h, Modifier.widthIn(min = anchoHora), softWrap = false, style = Estilo.cifra.copy(fontWeight = FontWeight.Bold), color = aspecto.accent)
         Linea(Modifier.weight(1f), aspecto.accent, 2.dp)
     }
 }
