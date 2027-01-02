@@ -47,6 +47,9 @@ type gymView struct {
 	Chosen      bool // elegida a mano, no la de hoy
 	Done, Total int  // series
 	Others      []routineLink
+	Warm        []warmStep
+	WarmOpen    bool   // hoy no se ha hecho nada aún: se empieza por ahí, y no hay ejercicio abierto
+	First       string // el ejercicio que abre «Empezar»
 	Items       []gymItem
 }
 
@@ -65,6 +68,7 @@ type gymItem struct {
 	Rest         string
 	Done, Total  int
 	Open         bool // el que toca: uno, como mucho
+	Ramp         []rampSet
 	Sets         []gymSet
 }
 
@@ -206,7 +210,7 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 		return
 	}
 	g := d.Gym
-	g.RoutineID, g.Name, g.Days = cur.ID, cur.Name, daysText(cur.Days)
+	g.RoutineID, g.Name, g.Days, g.Warm = cur.ID, cur.Name, daysText(cur.Days), cur.warmup(plan)
 	for _, x := range list {
 		g.Others = append(g.Others, routineLink{ID: x.ID, Name: x.Name, Current: x.ID == cur.ID})
 	}
@@ -218,6 +222,9 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 			it.Sets[i].Open = it.Sets[i].Done && it.Sets[i].ID == r.URL.Query().Get("serie")
 		}
 		g.Items = append(g.Items, it)
+		if g.First == "" && it.Done < it.Total {
+			g.First = it.Key
+		}
 	}
 	if bad != nil {
 		d.Error, d.Field = bad.Err, bad.Field
@@ -232,8 +239,13 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 		g.open(bad.Key, true)
 	} else if ver := r.URL.Query().Get("ver"); ver != "" {
 		g.open(ver, true)
-	} else {
-		g.open(r.URL.Query().Get("en"), false)
+	} else if en := r.URL.Query().Get("en"); en != "" || len(g.Warm) == 0 {
+		g.open(en, false)
+	} else if done, err := w.svc.store.sessions(ctx, who.User, w.now(), w.now(), 1); err != nil {
+		w.fail(rw, r, "gimnasio", err)
+		return
+	} else if g.WarmOpen = len(done) == 0; !g.WarmOpen {
+		g.open("", false)
 	}
 	w.render(rw, r, "gimnasio.html", d)
 }
@@ -255,7 +267,7 @@ func (g *gymView) open(key string, just bool) {
 }
 
 func (w *web) gymItemOf(p planItem) gymItem {
-	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec), Total: p.Sets}
+	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec), Total: p.Sets, Ramp: p.Ramp}
 	if p.Last != nil {
 		it.Last = w.shortDate(p.Last.Day) + ": " + summarize(p.Last.Entry)
 	} else {

@@ -35,6 +35,24 @@
   </fieldset>
   {{end}}
   <button class="btn" name="accion" value="filas">Guardar y añadir filas</button>
+  <fieldset class="dias calienta-ed">
+    <legend class="label">Calentamiento</legend>
+    <div class="chips">
+      <label class="chip"><input class="vh" type="radio" name="calienta" value="auto"{{if eq $f.Warm "auto"}} checked{{end}}>Automático</label>
+      <label class="chip"><input class="vh" type="radio" name="calienta" value="mio"{{if eq $f.Warm "mio"}} checked{{end}}>El mío</label>
+      <label class="chip"><input class="vh" type="radio" name="calienta" value="no"{{if eq $f.Warm "no"}} checked{{end}}>Sin calentamiento</label>
+    </div>
+    <p class="help">El automático sale de los ejercicios de la rutina. Con él y con el tuyo, los de más carga llevan antes series de aproximación. Nada de esto cuenta en tus series.</p>
+    <div class="mio">
+      <datalist id="calentamientos">{{range .Warmups}}<option value="{{.Name}}">{{.Amount}}</option>{{end}}</datalist>
+      {{range $i, $l := $f.Warms}}
+      <div class="mio-paso">
+        <label class="field"><span class="vh">Paso {{add $i 1}}</span><input name="c_{{$i}}" value="{{$l.Name}}" list="calentamientos" maxlength="60" autocomplete="off" placeholder="{{if $i}}Otro paso{{else}}Elige uno o escribe el tuyo{{end}}" {{$.Invalid (printf "c_%d" $i)}}></label>
+        <label class="field"><span class="vh">Cantidad del paso {{add $i 1}}</span><input name="q_{{$i}}" value="{{$l.Amount}}" maxlength="30" autocomplete="off"{{if not $i}} placeholder="10 por lado"{{end}}></label>
+      </div>
+      {{$.FieldError (printf "c_%d" $i)}}{{end}}
+    </div>
+  </fieldset>
 </div>
 <div class="lado">
   <fieldset class="dias">

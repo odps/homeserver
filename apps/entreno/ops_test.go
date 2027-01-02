@@ -809,7 +809,8 @@ func TestFixtures(t *testing.T) {
 			{Key: custom, Sets: 4, Min: 10, Max: 12, RIR: 1, RestSec: 90},
 			{Key: "hollow_hold", Sets: 3, Min: 30, Max: 45, RIR: 1, RestSec: 60},
 			{Key: "farmer_carry", Sets: 3, Min: 20, Max: 30, RIR: 2, RestSec: 90}}},
-		{Name: "Tirón", Items: []routineItem{{Key: "lat_pulldown", Sets: 3, Min: 8, Max: 10, RIR: 2, RestSec: 90}}},
+		{Name: "Tirón", Warmup: &[]warmLine{{Name: "Remo suave", Amount: "500 m"}, {Name: "gato y camello"}, {Name: "Colgarse de la barra", Amount: "40 s"}, {Name: "Lo de la fisio"}},
+			Items: []routineItem{{Key: "lat_pulldown", Sets: 3, Min: 8, Max: 10, RIR: 2, RestSec: 90}}},
 		{Name: "Pierna larga de los sábados, también con cadena posterior", Days: []int{6}, Items: []routineItem{{Key: "back_squat", Sets: 3, Min: 5, Max: 7, RIR: 2, RestSec: 180}}},
 	} {
 		if _, err := e.svc.store.saveRoutine(ctx, "ana", r); err != nil {

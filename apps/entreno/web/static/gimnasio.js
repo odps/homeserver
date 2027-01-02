@@ -10,7 +10,8 @@
   var API = raiz.getAttribute("data-api");
   // La cola es de cada cuenta: en un móvil compartido, lo que dejó pendiente una
   // persona no se apunta en el entreno de la que entra después.
-  var COLA = "entreno-cola:" + (raiz.getAttribute("data-user") || "");
+  var USUARIO = raiz.getAttribute("data-user") || "";
+  var COLA = "entreno-cola:" + USUARIO;
   var MAX_COLA = 200;
 
   function $(id) { return document.getElementById(id); }
@@ -281,6 +282,75 @@
     });
   }
 
+  // ---- Calentamiento ----
+  // No cuenta ni se manda: lo marcado se recuerda ese día, en este navegador y con esta cuenta.
+
+  var CALIENTA = "entreno-calienta:", DIA = raiz.getAttribute("data-dia");
+  var calienta = $("calienta"), marcados = [];
+
+  function leerMarcados() {
+    try {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf(CALIENTA) === 0 && JSON.parse(localStorage.getItem(k)).dia !== DIA) localStorage.removeItem(k);
+      });
+      marcados = JSON.parse(localStorage.getItem(CALIENTA + USUARIO) || "{}").pasos || [];
+    } catch (e) { /* sin almacenamiento: mientras dure la página */ }
+  }
+
+  function recordarPaso(id, si) {
+    marcados = marcados.filter(function (x) { return x !== id; });
+    if (si) marcados.push(id);
+    try {
+      localStorage.setItem(CALIENTA + USUARIO, JSON.stringify({ dia: DIA, pasos: marcados }));
+    } catch (e) { /* sin almacenamiento */ }
+  }
+
+  // pintarCalienta dice cuántos van, y si están todos.
+  function pintarCalienta() {
+    var pasos = [].slice.call(calienta.querySelectorAll("[data-paso]"));
+    var n = pasos.filter(function (p) { return p.checked; }).length, todos = n === pasos.length;
+    if (!pintarCalienta.texto) pintarCalienta.texto = $("calienta-n").textContent;
+    $("calienta-n").textContent = n ? n + "/" + pasos.length : pintarCalienta.texto;
+    calienta.classList.toggle("hecho", todos);
+    return todos;
+  }
+
+  // empezar pliega el calentamiento y abre el primer ejercicio sin acabar.
+  function empezar() {
+    var art = document.querySelector(".gym-ex:not(.hecho)");
+    calienta.open = false;
+    if (art) art.open = true;
+    return art;
+  }
+
+  function irAlPrimero() {
+    var art = empezar();
+    if (!art) return;
+    art.scrollIntoView({ block: "start" });
+    art.querySelector("summary").focus({ preventScroll: true });
+  }
+
+  function prepararCalienta() {
+    leerMarcados();
+    [].forEach.call(document.querySelectorAll("[data-paso]"), function (p) {
+      p.checked = marcados.indexOf(p.getAttribute("data-paso")) >= 0;
+    });
+    if (!calienta) return;
+    // Ya acabado, saltado o con series que aún esperan en la cola: no se vuelve a abrir.
+    if ((pintarCalienta() || marcados.indexOf("empezar") >= 0 || document.querySelector(".serie.hecha")) && calienta.open) empezar();
+    document.addEventListener("change", function (ev) {
+      var id = ev.target.getAttribute("data-paso");
+      if (!id) return;
+      recordarPaso(id, ev.target.checked);
+      if (calienta.contains(ev.target) && pintarCalienta()) irAlPrimero();
+    });
+    if ($("empezar")) $("empezar").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      recordarPaso("empezar", true);
+      irAlPrimero();
+    });
+  }
+
   // ---- Descanso ----
 
   var fin = 0, tic = null, cierre = null, nombre = "";
@@ -416,6 +486,7 @@
   setInterval(vaciar, 30000);
 
   marcarCola();
+  prepararCalienta();
   pintarCola();
   retomar();
   pedirPantalla();

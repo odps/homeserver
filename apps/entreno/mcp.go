@@ -210,7 +210,7 @@ func addTools(env *app.Env, svc *service) {
 				}
 			}
 			items, err := svc.plan(ctx, who.User, r, now)
-			out := todayOut{Rutina: r.Name, Ejercicios: items}
+			out := todayOut{Rutina: r.Name, Calentamiento: r.warmup(items), Ejercicios: items}
 			for _, it := range items {
 				out.HechasHoy += len(it.DoneToday)
 			}
@@ -232,7 +232,7 @@ func addTools(env *app.Env, svc *service) {
 				for _, it := range r.Items {
 					exs = append(exs, fmt.Sprintf("%s: %d × %d–%d · RIR %d · %d s de descanso", exerciseName(it.Key, "", custom), it.Sets, it.Min, it.Max, it.RIR, it.RestSec))
 				}
-				x := map[string]any{"id": r.ID, "nombre": r.Name, "dias": ds, "ejercicios": exs}
+				x := map[string]any{"id": r.ID, "nombre": r.Name, "dias": ds, "ejercicios": exs, "calentamiento": r.warmupText()}
 				if r.Hour != "" && len(r.Days) > 0 {
 					x["hora"] = fmt.Sprintf("%s (%d min)", r.Hour, r.Minutes)
 				}
@@ -354,7 +354,8 @@ type todayIn struct {
 }
 
 type todayOut struct {
-	Rutina     string     `json:"rutina"`
-	Ejercicios []planItem `json:"ejercicios"`
-	HechasHoy  int        `json:"series_hechas_hoy"`
+	Rutina        string     `json:"rutina"`
+	Calentamiento []warmStep `json:"calentamiento,omitempty"`
+	Ejercicios    []planItem `json:"ejercicios"`
+	HechasHoy     int        `json:"series_hechas_hoy"`
 }

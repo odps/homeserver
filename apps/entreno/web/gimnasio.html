@@ -50,12 +50,27 @@
   </details>
 </section>
 
-<div class="gym" data-api="{{.Base}}/api/serie" data-user="{{.User}}" data-corregir="{{.Base}}/gimnasio?rutina={{$g.RoutineID}}">
+<div class="gym" data-api="{{.Base}}/api/serie" data-user="{{.User}}" data-dia="{{.Today}}" data-corregir="{{.Base}}/gimnasio?rutina={{$g.RoutineID}}">
+  {{with $g.Warm}}
+  <details class="calienta" name="ejercicio" id="calienta"{{if $g.WarmOpen}} open{{end}}>
+    <summary><h2>Calentamiento</h2><span class="gym-n" id="calienta-n">{{len .}} paso{{if ne (len .) 1}}s{{end}}</span></summary>
+    <div>
+      <ul class="series">{{range .}}
+        <li class="serie"><label class="paso"><input type="checkbox" data-paso="{{.ID}}"><span><strong>{{.Name}}</strong>{{with .Amount}} {{.}}{{end}}{{with .How}}<span class="como">{{.}}</span>{{end}}</span></label></li>{{end}}
+      </ul>
+      {{with $g.First}}<div class="actions"><a class="btn acento" id="empezar" href="{{$.Base}}/gimnasio?rutina={{$g.RoutineID}}&amp;en={{.}}#toca">Empezar</a></div>{{end}}
+    </div>
+  </details>
+  {{end}}
   {{range $g.Items}}{{$it := .}}
   <details class="gym-ex{{if ge .Done .Total}} hecho{{end}}" name="ejercicio" id="ex-{{.Key}}" data-key="{{.Key}}" data-rest="{{.RestSec}}" data-name="{{.Name}}"{{if .Open}} open{{end}}>
     <summary><h2>{{.Name}}</h2><span class="gym-n" title="Series hechas hoy"><span class="gym-count">{{.Done}}</span>/{{.Total}}</span></summary>
     <div{{if .Open}} id="toca"{{end}}>
       <p class="antes">{{with .Last}}<span class="muted">La última vez</span> {{.}}{{else}}Primera vez.{{end}}</p>
+      {{with .Ramp}}<fieldset class="aprox">
+        <legend>Aproximación, antes de la serie 1</legend>
+        {{range .}}<label class="paso"><input type="checkbox" data-paso="{{$it.Key}}:{{.Kg}}">{{.Text}}</label>{{end}}
+      </fieldset>{{end}}
       <ol class="series">
         {{range .Sets}}{{if .Done}}{{template "serie-hecha" (serie $ .)}}
         {{else}}<li class="serie pend" data-n="{{.N}}">

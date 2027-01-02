@@ -108,6 +108,7 @@ type pageData struct {
 	Routines []routineView
 	Suggest  []routineView
 	Form     *routineForm
+	Warmups  []warmMove // los conocidos, para elegir
 
 	// Gimnasio
 	Gym *gymView

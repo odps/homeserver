@@ -810,6 +810,35 @@
                             "type": "integer",
                             "description": "lo que dura, si la persona lo ha dicho"
                           },
+                          "warmup": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "description": "no cambia: con él se recuerda lo marcado, que no se manda"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "description": "«10 por lado», «30 s»; vacío si la persona no lo ha puesto"
+                                },
+                                "how": {
+                                  "type": "string",
+                                  "description": "cómo se hace, en una frase; falta en lo escrito por la persona"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "amount"
+                              ]
+                            },
+                            "description": "el calentamiento, en orden; no se apunta ni cuenta. Falta si no lleva"
+                          },
                           "items": {
                             "type": "array",
                             "items": {
@@ -894,6 +923,25 @@
                                     "day",
                                     "summary"
                                   ]
+                                },
+                                "ramp": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "reps": {
+                                        "type": "integer"
+                                      },
+                                      "kg": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "reps",
+                                      "kg"
+                                    ]
+                                  },
+                                  "description": "series de aproximación, antes de la primera y de menos a más; no se apuntan ni cuentan"
                                 }
                               },
                               "required": [
