@@ -39,6 +39,7 @@ type planItem struct {
 	Stalled   bool        `json:"estancado,omitempty"`
 	DoneToday []setLog    `json:"-"`
 	RestSec   int         `json:"descanso_s"`
+	Ramp      []rampSet   `json:"aproximacion,omitempty" jsonschema:"series suaves antes de la primera; no cuentan"` // lo pone routine.warmup
 }
 
 // plan prepara la rutina para hoy: por ejercicio, lo de la última vez, lo

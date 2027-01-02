@@ -4,6 +4,7 @@ import io.github.odps.homeserver.nucleo.EntrenoConocido
 import io.github.odps.homeserver.nucleo.EntrenoEjercicio
 import io.github.odps.homeserver.nucleo.EntrenoHoy
 import io.github.odps.homeserver.nucleo.EntrenoMesa
+import io.github.odps.homeserver.nucleo.EntrenoPaso
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
@@ -24,6 +25,7 @@ import io.github.odps.homeserver.ui.faltaEntreno
 import io.github.odps.homeserver.ui.faltanSeries
 import io.github.odps.homeserver.ui.hechasDe
 import io.github.odps.homeserver.ui.leeNumEntreno
+import io.github.odps.homeserver.ui.marcaDe
 import io.github.odps.homeserver.ui.masPeso
 import io.github.odps.homeserver.ui.menosPeso
 import io.github.odps.homeserver.ui.minutosEntreno
@@ -122,6 +124,22 @@ class FilasEntrenoTest {
         assertEquals(listOf("remo"), claves(rutinaAhora(v(), "t", hoy, mesa)))
         assertEquals(emptyList<EntrenoPlan>(), mesa.empieza("e").anadidos)
         assertEquals(mesa, mesa.empieza(LIBRE))
+    }
+
+    @Test fun `el calentamiento no cuenta y sigue con la rutina`() {
+        val banca = plan("banca").copy(aproximacion = listOf(EntrenoSerie(repes = 10, kg = 20.0), EntrenoSerie(repes = 6, kg = 37.5)))
+        val r = empuje.copy(calentamiento = listOf(EntrenoPaso("bici", "Bici", "5 min")), ejercicios = listOf(banca, plan("militar", 3)))
+        val v = EntrenoHoy("$hoy", rutinas = listOf(r))
+        val mesa = EntrenoMesa("$hoy", "e", listOf(plan("remo", 0)), setOf("bici", marcaDe(banca, banca.aproximacion[0])))
+        val ahora = rutinaAhora(v, null, hoy, mesa)
+        assertEquals(r.calentamiento, ahora.calentamiento)
+        assertEquals("0 de 5 series", vanEntreno(ahora, v))
+        assertEquals(0, faltaEntreno(ahora, v))
+        assertEquals(minutosEntreno(empuje), minutosEntreno(ahora))
+        assertEquals(listOf("banca 10 × 20 kg", "banca 6 × 37,5 kg"), banca.aproximacion.map { marcaDe(banca, it) })
+        // Al pasar a otra rutina, lo que se ha calentado sigue hecho; una sesión libre no lleva calentamiento.
+        assertEquals(mesa.calentado, mesa.empieza("t").calentado)
+        assertEquals(emptyList<EntrenoPaso>(), rutinaAhora(v, LIBRE, hoy, mesa).calentamiento)
     }
 
     @Test fun `se busca por el principio de las palabras, sin tildes`() {

@@ -50,13 +50,15 @@ type (
 		RestS    int       `json:"rest_s" jsonschema:"descanso entre series, en segundos"`
 		Note     string    `json:"note,omitempty" jsonschema:"la de la rutina"`
 		Last     *lastDTO  `json:"last,omitempty" jsonschema:"la última vez antes de hoy; falta si es la primera"`
+		Ramp     []rampSet `json:"ramp,omitempty" jsonschema:"series de aproximación, antes de la primera y de menos a más; no se apuntan ni cuentan"`
 	}
 	routineDTO struct {
-		ID      string    `json:"id"`
-		Name    string    `json:"name"`
-		Days    []int     `json:"days" jsonschema:"0 domingo … 6 sábado; vacío, sin día fijo"`
-		Minutes int       `json:"minutes,omitzero" jsonschema:"lo que dura, si la persona lo ha dicho"`
-		Items   []planDTO `json:"items"`
+		ID      string     `json:"id"`
+		Name    string     `json:"name"`
+		Days    []int      `json:"days" jsonschema:"0 domingo … 6 sábado; vacío, sin día fijo"`
+		Minutes int        `json:"minutes,omitzero" jsonschema:"lo que dura, si la persona lo ha dicho"`
+		Warmup  []warmStep `json:"warmup,omitempty" jsonschema:"el calentamiento, en orden; no se apunta ni cuenta. Falta si no lleva"`
+		Items   []planDTO  `json:"items"`
 	}
 	dayDTO struct {
 		Day       string `json:"day"`
@@ -235,10 +237,10 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 		if err != nil {
 			return out, err
 		}
-		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days, Minutes: r.Minutes}
+		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days, Minutes: r.Minutes, Warmup: r.warmup(plan)}
 		for _, p := range plan {
 			it := planDTO{Exercise: p.Key, Name: p.Name, Kind: p.Kind, Sets: p.Sets, Target: doneDTO(p.Target), Goal: p.Goal,
-				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note}
+				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note, Ramp: p.Ramp}
 			if p.Last != nil {
 				it.Last = &lastDTO{fmtes.ISODay(p.Last.Day), summarize(p.Last.Entry)}
 			}

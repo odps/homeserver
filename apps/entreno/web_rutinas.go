@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -50,7 +51,9 @@ type routineForm struct {
 	Minutes string
 	Agenda  bool // ponerla en la agenda (si tiene días)
 	Rows    []itemRow
-	Field   string // el campo que está mal
+	Warm    string     // calentamiento: auto, mio o no
+	Warms   []warmLine // los pasos de «El mío»; mientras no lo sea, los automáticos, para partir de ellos
+	Field   string     // el campo que está mal
 }
 
 type dayBox struct {
@@ -282,6 +285,18 @@ func formOf(x routine) routineForm {
 		f.Rows = append(f.Rows, itemRow{Key: it.Key, Sets: strconv.Itoa(it.Sets), Min: strconv.Itoa(it.Min), Max: strconv.Itoa(it.Max),
 			RIR: strconv.Itoa(it.RIR), Rest: strconv.Itoa(it.RestSec), Note: it.Note})
 	}
+	f.Warm = "auto"
+	if x.Warmup != nil {
+		f.Warm, f.Warms = "mio", slices.Clone(*x.Warmup)
+		if len(f.Warms) == 0 {
+			f.Warm = "no"
+		}
+	}
+	if f.Warm != "mio" && len(x.Items) > 0 {
+		for _, s := range autoWarmup(x.Items) {
+			f.Warms = append(f.Warms, warmLine{s.Name, s.Amount})
+		}
+	}
 	return f
 }
 
@@ -292,12 +307,13 @@ func (w *web) renderRoutineForm(rw http.ResponseWriter, r *http.Request, who app
 		return
 	}
 	f.fill(custom)
-	d.Form, d.Groups = &f, append(customGroup(custom), catalogGroups()...)
+	d.Form, d.Groups, d.Warmups = &f, append(customGroup(custom), catalogGroups()...), knownWarmups()
 	w.render(rw, r, "rutina.html", d)
 }
 
 // fill numera las filas, les pone el nombre y añade las vacías.
 func (f *routineForm) fill(custom map[string]string) {
+	f.Warms = append(slices.Clone(f.Warms), make([]warmLine, max(0, maxWarmLines-len(f.Warms)))...)
 	f.Rows = append(slices.Clone(f.Rows), make([]itemRow, emptyRows)...)
 	for i := range f.Rows {
 		row := &f.Rows[i]
@@ -310,13 +326,15 @@ func (f *routineForm) fill(custom map[string]string) {
 // routineSave guarda el formulario (id 0 = nueva).
 func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	ctx := r.Context()
-	var id int64
+	var old routine
 	if r.PathValue("id") != "0" {
-		if id = pathID(r); id <= 0 {
+		id := pathID(r)
+		if id <= 0 {
 			w.NotFound(rw, r)
 			return
 		}
-		if _, err := w.svc.store.routine(ctx, who.User, id); errors.Is(err, errNotFound) {
+		var err error
+		if old, err = w.svc.store.routine(ctx, who.User, id); errors.Is(err, errNotFound) {
 			w.NotFound(rw, r)
 			return
 		} else if err != nil {
@@ -337,10 +355,10 @@ func (w *web) routineSave(rw http.ResponseWriter, r *http.Request, who app.Ident
 		w.fail(rw, r, "rutina", err)
 		return
 	}
-	x, f, msg := readRoutineForm(r, id, custom, names)
+	x, f, msg := readRoutineForm(r, old, custom, names)
 	d := pageData{Page: ui.Page{Tab: "rutinas"}}
 	if msg == "" {
-		id, err = w.svc.store.saveRoutine(ctx, who.User, x)
+		id, err := w.svc.store.saveRoutine(ctx, who.User, x)
 		switch {
 		case errors.Is(err, errNotFound):
 			w.NotFound(rw, r)
@@ -383,13 +401,14 @@ func keyOfName(name string, custom map[string]string, names *matcher) string {
 	return ""
 }
 
-// readRoutineForm lee y valida el formulario. Devuelve la rutina, el
-// formulario tal como vino (para volver a enseñarlo) y el error para la
+// readRoutineForm lee y valida el formulario; old es la rutina que se cambia. Devuelve la
+// rutina, el formulario tal como vino (para volver a enseñarlo) y el error para la
 // persona («» si está bien).
-func readRoutineForm(r *http.Request, id int64, custom map[string]string, names *matcher) (routine, routineForm, string) {
+func readRoutineForm(r *http.Request, old routine, custom map[string]string, names *matcher) (routine, routineForm, string) {
 	pf := r.PostForm
-	x := routine{ID: id, Name: strings.TrimSpace(pf.Get("nombre")), Hour: strings.TrimSpace(pf.Get("hora")), NoAgenda: pf.Get("agenda") != "1"}
-	f := routineForm{ID: id, Name: x.Name, Hour: x.Hour, Minutes: strings.TrimSpace(pf.Get("minutos")), Agenda: !x.NoAgenda}
+	x := routine{ID: old.ID, Warmup: old.Warmup, Name: strings.TrimSpace(pf.Get("nombre")), Hour: strings.TrimSpace(pf.Get("hora")), NoAgenda: pf.Get("agenda") != "1"}
+	was := formOf(old)
+	f := routineForm{ID: old.ID, Name: x.Name, Hour: x.Hour, Minutes: strings.TrimSpace(pf.Get("minutos")), Agenda: !x.NoAgenda, Warm: was.Warm, Warms: was.Warms}
 	msg := ""
 	// bad se queda con el primer fallo y su campo.
 	bad := func(field, m string) {
@@ -470,6 +489,9 @@ func readRoutineForm(r *http.Request, id int64, custom map[string]string, names 
 		}
 		x.Items = append(x.Items, it)
 	}
+	if pf.Has("calienta") { // sin él (una página de antes), se queda el que había
+		x.Warmup = readWarmup(pf, &f, bad)
+	}
 	switch {
 	case msg != "":
 	case x.Name == "":
@@ -482,6 +504,34 @@ func readRoutineForm(r *http.Request, id int64, custom map[string]string, names 
 		bad("", "Como mucho 20 ejercicios por rutina.")
 	}
 	return x, f, msg
+}
+
+// readWarmup lee el calentamiento elegido y deja en f lo escrito.
+func readWarmup(pf url.Values, f *routineForm, bad func(field, msg string)) *[]warmLine {
+	f.Warm, f.Warms = pf.Get("calienta"), nil
+	lines := []warmLine{}
+	for i := range maxWarmLines {
+		l := warmLine{strings.TrimSpace(pf.Get(fmt.Sprintf("c_%d", i))), strings.TrimSpace(pf.Get(fmt.Sprintf("q_%d", i)))}
+		f.Warms = append(f.Warms, l)
+		if l == (warmLine{}) {
+			continue
+		}
+		if msg := l.bad(); msg != "" && f.Warm == "mio" {
+			bad(fmt.Sprintf("c_%d", i), msg)
+		}
+		lines = append(lines, l)
+	}
+	switch f.Warm {
+	case "no":
+		return &[]warmLine{}
+	case "mio":
+		if len(lines) == 0 {
+			bad("c_0", "Escribe al menos un paso del calentamiento, o elige otra opción.")
+		}
+		return &lines
+	}
+	f.Warm = "auto"
+	return nil
 }
 
 func (w *web) routineDelete(rw http.ResponseWriter, r *http.Request, who app.Identity) {

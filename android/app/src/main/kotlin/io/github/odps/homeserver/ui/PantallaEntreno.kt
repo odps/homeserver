@@ -151,8 +151,8 @@ fun PantallaEntreno(nucleo: Homeserver, vuelve: () -> Unit) {
         donde == DondeEntreno.GIMNASIO && v != null && r != null && r.ejercicios.isNotEmpty() ->
             gimnasios.SaveableStateProvider(entrada) {
                 GimnasioEntreno(
-                    v, r, hoy, empiezaEn, manos, estado, ::atras, ::busca,
-                    mesa?.anadidos?.takeIf { mesa.rutina == r.id }?.let { suyos -> { p -> if (suyos.any { it.clave == p.clave }) manos.haz { entreno.prepara(jornada) { m -> m.copy(anadidos = m.anadidos.filter { it.clave != p.clave }) } } } },
+                    v, r, hoy, empiezaEn, mesa!!.calentado, { que, si -> manos.calienta(jornada, que, si) }, manos, estado, ::atras, ::busca,
+                    mesa.anadidos.takeIf { mesa.rutina == r.id }?.let { suyos -> { p -> if (suyos.any { it.clave == p.clave }) manos.haz { entreno.prepara(jornada) { m -> m.copy(anadidos = m.anadidos.filter { it.clave != p.clave }) } } } },
                     { if (faltaEntreno(r, v) != null) pregunta = true else termina() }, noQueridas,
                 )
             }

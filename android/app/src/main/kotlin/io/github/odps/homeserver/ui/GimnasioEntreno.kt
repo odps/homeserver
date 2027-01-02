@@ -4,12 +4,18 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +59,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +70,7 @@ import io.github.odps.homeserver.notificaciones
 import io.github.odps.homeserver.nucleo.Entreno
 import io.github.odps.homeserver.nucleo.EntrenoDescanso
 import io.github.odps.homeserver.nucleo.EntrenoHoy
+import io.github.odps.homeserver.nucleo.EntrenoPaso
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
@@ -104,16 +113,23 @@ class ManosEntreno(private val entreno: Entreno, private val app: Aplicacion, pr
         DescansoEntreno.quita(app)
         haz { entreno.quita(s.id) }
     }
+
+    /** Marca algo del calentamiento, solo aquí. */
+    fun calienta(dia: String, que: String, si: Boolean) {
+        toque.performHapticFeedback(HapticFeedbackType.ContextClick)
+        haz { entreno.prepara(dia) { it.copy(calentado = if (si) it.calentado + que else it.calentado - que) } }
+    }
 }
 
 /**
  * Un ejercicio cada vez: arriba lo de la última vez y lo de hoy; abajo, al alcance del pulgar, la serie. Con el móvil
- * tumbado, el ejercicio a la izquierda y sus series a la derecha. [quita]: saca uno que se ha añadido.
+ * tumbado, el ejercicio a la izquierda y sus series a la derecha. [quita]: saca uno que se ha añadido. Antes de la
+ * primera serie, el calentamiento, que se puede saltar: [calentado] es lo marcado.
  */
 @Composable
 fun GimnasioEntreno(
-    v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: String?, manos: ManosEntreno, estado: String, vuelve: () -> Unit,
-    busca: () -> Unit, quita: ((EntrenoPlan) -> Unit)?, termina: () -> Unit, noQueridas: @Composable () -> Unit,
+    v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate, empiezaEn: String?, calentado: Set<String>, calienta: (String, Boolean) -> Unit,
+    manos: ManosEntreno, estado: String, vuelve: () -> Unit, busca: () -> Unit, quita: ((EntrenoPlan) -> Unit)?, termina: () -> Unit, noQueridas: @Composable () -> Unit,
 ) {
     // Por su clave y no por su sitio, que cambia al añadir otros.
     var cual by rememberSaveable(r.id) { mutableStateOf(empiezaEn ?: (r.ejercicios.getOrNull(faltaEntreno(r, v) ?: -1) ?: r.ejercicios.lastOrNull { v.hechas(it.clave).isNotEmpty() } ?: r.ejercicios[0]).clave) }
@@ -128,8 +144,13 @@ fun GimnasioEntreno(
         mutableStateOf(deshecha.takeIf { it.cantidad > 0 } ?: propuestaEntreno(p, ultima))
     }
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
+    val empezado = v.sesion?.series ?: 0 > 0
+    val caliente = r.calentamiento.all { it.id in calentado }
+    var calentando by rememberSaveable(r.id) { mutableStateOf(!empezado && !caliente) }
+    LaunchedEffect(empezado, caliente) { if (empezado || caliente) calentando = false }
     fun ve(i: Int) {
         cual = r.ejercicios[i].clave
+        calentando = false
     }
 
     val vista = LocalView.current
@@ -155,6 +176,21 @@ fun GimnasioEntreno(
             manos.quita(s)
         }
     }
+    val calentamiento = @Composable {
+        // Con algo ya hecho, solo en el primero: en los demás estorba.
+        if (r.calentamiento.isNotEmpty() && (donde == 0 || !empezado)) Calentamiento(r.calentamiento, calentado, calienta, calentando) { calentando = it }
+    }
+    val aproximacion = @Composable {
+        if (hechas.isEmpty() && p.aproximacion.isNotEmpty()) Column {
+            Etiqueta("Aproximación")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Medida.s3)) {
+                p.aproximacion.forEach { s ->
+                    val marca = marcaDe(p, s)
+                    Paso(marca in calentado, { calienta(marca, it) }) { Text(textoSerie(s), Modifier.semantics { contentDescription = "Aproximación, ${textoSerie(s)}" }, style = Estilo.cuerpo, color = color.ink2) }
+                }
+            }
+        }
+    }
     val consejo: @Composable () -> Unit = {
         if (p.porque.isNotEmpty()) Text((if (p.estancado) "Estancado. " else "") + conComas(p.porque), style = Estilo.cuerpo, color = if (p.estancado) color.warn else color.ink2)
         p.nota?.let { Text(it, style = Estilo.cuerpo, color = color.muted) }
@@ -174,7 +210,7 @@ fun GimnasioEntreno(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Donde no cabe todo, lo único fijo es el botón.
-        val justo = maxHeight < 620.dp || letraGrande
+        val justo = maxHeight < 620.dp || letraGrande || calentando
         val muyJusto = maxHeight < 420.dp || letraGrande // de lado, o con la letra al 200 %
         val aLosLados = bajo && !letraGrande && maxWidth >= 560.dp
         val rayas = @Composable { Avance(r, v, donde, ::ve) }
@@ -185,6 +221,8 @@ fun GimnasioEntreno(
                 Column(Modifier.padding(horizontal = Medida.s3, vertical = if (bajo) 8.dp else 12.dp), Arrangement.spacedBy(Medida.s2)) {
                     if (apuntando) {
                         if (!justo) ajustes()
+                        // Con el calentamiento abierto, el ejercicio queda más abajo: de cuál es la serie.
+                        if (calentando) Text(p.nombre, style = Estilo.menor, color = color.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         BotonEntreno(if (justo) sinPartir("Hecha · ${textoSerie(a.serie(p.tipo))}") else "Hecha", vale = a.cantidad > 0) {
                             manos.apunta(r, v, donde, a.serie(p.tipo))?.let {
                                 mia = it
@@ -201,7 +239,7 @@ fun GimnasioEntreno(
         Column(Modifier.fillMaxSize()) {
             AltoApp(r.nombre, listOf(vanEntreno(r, v), estado).filter { it.isNotEmpty() }.joinToString(" · "), vuelve)
             val rueda = rememberScrollState()
-            LaunchedEffect(p.clave) { rueda.scrollTo(0) }
+            LaunchedEffect(p.clave, calentando) { rueda.scrollTo(0) }
             if (aLosLados) Row(Modifier.weight(1f)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     descanso?.let { TiraDescanso(it) }
@@ -209,8 +247,10 @@ fun GimnasioEntreno(
                         rayas()
                         Column(Modifier.padding(horizontal = Medida.s3).padding(bottom = Medida.s3), Arrangement.spacedBy(Medida.s2)) {
                             noQueridas()
+                            calentamiento()
                             nombre()
                             Antes(p, hoy)
+                            aproximacion()
                             consejo()
                             loDemas()
                         }
@@ -234,8 +274,10 @@ fun GimnasioEntreno(
                     }
                     Column(Modifier.padding(horizontal = Medida.s3).padding(bottom = Medida.s3), Arrangement.spacedBy(Medida.s3)) {
                         noQueridas()
+                        calentamiento()
                         nombre()
                         Antes(p, hoy)
+                        aproximacion()
                         if (justo && apuntando) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) { ajustes() }
                         series()
                         consejo()
@@ -253,6 +295,43 @@ fun GimnasioEntreno(
             else HojaSerieEntreno(p.nombre, s, p.tipo, { corrigiendo = null }, { manos.corrige(p.clave, it) }) { manos.quita(s) }
         }
     }
+}
+
+@Composable
+private fun Calentamiento(pasos: List<EntrenoPaso>, hecho: Set<String>, marca: (String, Boolean) -> Unit, abierto: Boolean, abre: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(color.card, RoundedCornerShape(Medida.r)).padding(horizontal = 14.dp, vertical = Medida.s1)) {
+        val van = pasos.count { it.id in hecho }
+        Plegable("Calentamiento · " + if (van == pasos.size) "hecho" else "$van de ${pasos.size}", abierto) { abre(!abierto) }
+        AnimatedVisibility(abierto, enter = expandVertically(corto()), exit = shrinkVertically(corto(120))) {
+            Column {
+                pasos.forEach { x ->
+                    Linea()
+                    Paso(x.id in hecho, { marca(x.id, it) }, Modifier.fillMaxWidth()) {
+                        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                            Text(x.nombre, Modifier.padding(end = Medida.s2), style = Estilo.fila, color = color.ink)
+                            if (x.cantidad.isNotEmpty()) Text(x.cantidad, style = Estilo.cuerpo, color = aspecto.accent)
+                        }
+                        x.como?.let { Text(it, style = Estilo.menor, color = color.ink2) }
+                    }
+                }
+                Boton("Empezar", Modifier.fillMaxWidth().padding(vertical = Medida.s2)) { abre(false) }
+            }
+        }
+    }
+}
+
+/** Algo del calentamiento. Todo ello es la casilla. */
+@Composable
+private fun Paso(hecho: Boolean, marca: (Boolean) -> Unit, modifier: Modifier = Modifier, que: @Composable () -> Unit) = Row(
+    modifier.clip(RoundedCornerShape(Medida.rS)).toggleable(hecho, role = Role.Checkbox, onValueChange = marca).heightIn(min = Medida.tap).padding(vertical = 7.dp),
+    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    val lleno by animateColorAsState(if (hecho) aspecto.accent else color.card, corto(120), label = "casilla")
+    val forma = RoundedCornerShape(7.dp)
+    Box(Modifier.size(24.dp * crece).background(lleno, forma).border(2.dp, if (hecho) aspecto.accent else color.field, forma), Alignment.Center) {
+        if (hecho) Icon(Iconos.hecho, null, Modifier.size(18.dp * crece), aspecto.accentInk)
+    }
+    Column(Modifier.weight(1f, fill = false), Arrangement.spacedBy(1.dp)) { que() }
 }
 
 /** Una raya por ejercicio, que se llena con sus series. Tocarla va a él. */

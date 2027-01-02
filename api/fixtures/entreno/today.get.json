@@ -38,6 +38,38 @@
         2,
         5
       ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "inchworm",
+          "name": "Oruga",
+          "amount": "6 veces",
+          "how": "Agáchate, camina con las manos hasta la plancha y vuelve con los pies hacia ellas."
+        },
+        {
+          "id": "arm_circles",
+          "name": "Círculos de brazos",
+          "amount": "10 por sentido",
+          "how": "Con los brazos estirados, de pequeños a grandes, hacia delante y hacia atrás."
+        },
+        {
+          "id": "wrist_rocks",
+          "name": "Muñecas en el suelo",
+          "amount": "10 por lado",
+          "how": "A cuatro patas con las manos apoyadas, lleva el peso adelante, atrás y a los lados."
+        },
+        {
+          "id": "wall_slides",
+          "name": "Brazos por la pared",
+          "amount": "10 veces",
+          "how": "Con la espalda en la pared, sube y baja los brazos sin despegarlos."
+        }
+      ],
       "items": [
         {
           "exercise": "bench_press",
@@ -57,7 +89,21 @@
           "last": {
             "day": "2026-10-27",
             "summary": "3×8 · 60 kg · RIR 2"
-          }
+          },
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 20
+            },
+            {
+              "reps": 6,
+              "kg": 37.5
+            },
+            {
+              "reps": 3,
+              "kg": 52.5
+            }
+          ]
         },
         {
           "exercise": "overhead_press",
@@ -76,7 +122,13 @@
           "last": {
             "day": "2026-10-27",
             "summary": "3×6 · 40 kg · RIR 0"
-          }
+          },
+          "ramp": [
+            {
+              "reps": 6,
+              "kg": 20
+            }
+          ]
         },
         {
           "exercise": "u1",
@@ -135,6 +187,30 @@
       "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
       "name": "Tirón",
       "days": [],
+      "warmup": [
+        {
+          "id": "t65a69408817f",
+          "name": "Remo suave",
+          "amount": "500 m"
+        },
+        {
+          "id": "cat_cow",
+          "name": "Gato y camello",
+          "amount": "8 veces",
+          "how": "A cuatro patas, redondea la espalda y luego arquéala, al ritmo de la respiración."
+        },
+        {
+          "id": "dead_hang",
+          "name": "Colgarse de la barra",
+          "amount": "40 s",
+          "how": "Con los brazos estirados y los hombros sueltos; si cuesta, apoya los pies."
+        },
+        {
+          "id": "tb8d6cc233ad0",
+          "name": "Lo de la fisio",
+          "amount": ""
+        }
+      ],
       "items": [
         {
           "exercise": "lat_pulldown",
@@ -153,7 +229,21 @@
           "last": {
             "day": "2026-10-29",
             "summary": "3×8 · 50 kg · RIR 2"
-          }
+          },
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 15
+            },
+            {
+              "reps": 6,
+              "kg": 30
+            },
+            {
+              "reps": 3,
+              "kg": 40
+            }
+          ]
         }
       ]
     },
@@ -162,6 +252,32 @@
       "name": "Pierna larga de los sábados, también con cadena posterior",
       "days": [
         6
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "ankle_rocks",
+          "name": "Balanceo de tobillo",
+          "amount": "10 por lado",
+          "how": "Con un pie delante, lleva la rodilla más allá de la punta sin levantar el talón."
+        },
+        {
+          "id": "leg_swings",
+          "name": "Balanceo de pierna",
+          "amount": "10 por lado",
+          "how": "Agarrado a algo, lleva la pierna adelante y atrás, cada vez un poco más alto."
+        },
+        {
+          "id": "bodyweight_squat",
+          "name": "Sentadilla sin peso",
+          "amount": "10 veces",
+          "how": "Baja en tres segundos y sube, con todo el pie apoyado."
+        }
       ],
       "items": [
         {

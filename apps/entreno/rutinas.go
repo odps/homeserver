@@ -40,6 +40,7 @@ type routine struct {
 	Minutes  int           `json:"minutos,omitempty"`    // duración, si hay hora
 	NoAgenda bool          `json:"sin_agenda,omitempty"` // no ponerla en el calendario
 	Items    []routineItem `json:"ejercicios"`
+	Warmup   *[]warmLine   `json:"calentamiento,omitempty"` // nil, automático; vacío, ninguno
 	Position int           `json:"-"`
 }
 
@@ -93,7 +94,7 @@ func (r *routine) check() error {
 		it.RestSec = clamp(it.RestSec, 15, 600)
 		it.Note = strings.TrimSpace(it.Note)
 	}
-	return nil
+	return r.checkWarmup()
 }
 
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }

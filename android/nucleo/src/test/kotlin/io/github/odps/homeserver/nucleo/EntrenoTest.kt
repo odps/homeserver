@@ -234,6 +234,48 @@ class EntrenoTest {
         assertEquals(EntrenoMesa("2026-11-04"), e.mesa.value)
     }
 
+    @Test fun `el calentamiento se marca sin red, aguanta que maten la app y no va al servidor`() = runBlocking {
+        val hoy = json.parseToJsonElement(
+            """{"day":"2026-11-03","routines":[{"id":"e","name":"Empuje","warmup":[
+            {"id":"easy_cardio","name":"Bici, remo o cinta","amount":"5 min","how":"Suave: que puedas hablar."},{"id":"x1","name":"Lo mío","amount":""}],
+            "items":[{"exercise":"$BANCA","name":"Press de banca","sets":3,"ramp":[{"reps":10,"kg":20},{"reps":6,"kg":37.5}]},{"exercise":"$MILITAR","name":"Press militar","sets":2}]},
+            {"id":"t","name":"Tirón","warmup":null,"items":[]}]}""",
+        )
+        s.responde["entreno/today.get"] = { p -> if (p.token !in s.valen) null else bien("$hoy") }
+        var e = abierto()
+        val r = e.ve.rutinas[0]
+        assertEquals(listOf(EntrenoPaso("easy_cardio", "Bici, remo o cinta", "5 min", "Suave: que puedas hablar."), EntrenoPaso("x1", "Lo mío")), r.calentamiento)
+        assertEquals(listOf(listOf(rep(10, 20.0), rep(6, 37.5)), emptyList()), r.ejercicios.map { it.aproximacion })
+        assertTrue(e.ve.rutinas[1].calentamiento.isEmpty())
+        m.sinRed = true
+        e.prepara("2026-11-03") { it.copy(rutina = "e") }
+        listOf("easy_cardio", "x1").forEach { x -> e.prepara("2026-11-03") { it.copy(calentado = it.calentado + x) } }
+        e.prepara("2026-11-03") { it.copy(calentado = it.calentado - "x1") }
+        e = otra()
+        assertEquals(r, e.ve.rutinas[0])
+        e.prepara("2026-11-03")
+        assertEquals(EntrenoMesa("2026-11-03", "e", calentado = setOf("easy_cardio")), e.mesa.value)
+        assertNull(e.ve.sesion)
+        m.sinRed = false
+        assertTrue(e.casa.vaciaCola())
+        assertTrue(escritas().isEmpty())
+        // Ni otro día, ni en otra cuenta.
+        e.prepara("2026-11-04")
+        assertTrue(e.mesa.value!!.calentado.isEmpty())
+        e.prepara("2026-11-04") { it.copy(calentado = setOf("x1")) }
+        e.casa.desvincula()
+        e = m.unido().entreno
+        e.prepara("2026-11-04")
+        assertEquals(EntrenoMesa("2026-11-04"), e.mesa.value)
+    }
+
+    @Test fun `lo elegido con la version de antes vale`() = runBlocking {
+        val e = abierto()
+        m.almacen.guarda("entreno-mesa", """{"dia":"2026-11-03","rutina":"e"}""".toByteArray())
+        e.prepara("2026-11-03")
+        assertEquals(EntrenoMesa("2026-11-03", "e"), e.mesa.value)
+    }
+
     @Test fun `con un servidor sin catalogo se sigue entrenando`() = runBlocking {
         s.responde["entreno/exercises.get"] = { p -> if (p.token !in s.valen) null else mal(404, "not_found") }
         val e = abierto()
