@@ -272,7 +272,7 @@ func (r routine) falls(day time.Time) bool { return containsInt(r.Days, int(day.
 // due es lo que toca hoy y los seis días siguientes; nil, nada.
 type due struct {
 	days [7]*routine
-	free bool // hoy no es de los días del plan: lo de hoy es lo siguiente, sin prisa
+	free bool // hoy no es de los días del plan, ni se ha empezado: lo de hoy es lo siguiente, sin prisa
 }
 
 // planDue reparte las sesiones del plan en marcha desde hoy.
@@ -313,7 +313,6 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 			pick = onDay(list, keys, day)
 		}
 		if i == 0 { // no cambia a media sesión: manda la que se ha empezado
-			d.free = !uses
 			most := 0
 			if pick >= 0 {
 				most = common(keys[pick], started)
@@ -324,6 +323,7 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 				}
 			}
 			uses = uses || most > 0
+			d.free = !uses
 		}
 		if pick < 0 {
 			continue

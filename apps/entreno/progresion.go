@@ -61,11 +61,12 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 	for i, it := range r.Items {
 		keys[i] = it.Key
 	}
-	times := pastTimes
+	times, from := pastTimes, today
 	if r.turn != nil {
 		times *= 2 // las de una descarga no cuentan
+		from = r.turn.start(1)
 	}
-	pasts, err := s.store.pastFor(ctx, owner, keys, today, times)
+	pasts, err := s.store.pastFor(ctx, owner, keys, from, today, times)
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +157,8 @@ func (it routineItem) reserve() string {
 	return fmt.Sprintf(" dejando %d en reserva", it.RIR)
 }
 
-// progress es la propuesta con el objetivo de la semana. Con carga en el plan, la primera vez es
-// justo esa, aunque antes levantara más: es una vuelta. Al cambiar de tramo, la mayor entre la
+// progress es la propuesta con el objetivo de la semana. Con carga en el plan, la primera vez en
+// esa sesión es justo esa, aunque antes levantara más: es una vuelta. Al cambiar de tramo, la mayor entre la
 // del plan y la que toque. En una descarga, un tanto por ciento de la última, y lo hecho en ella
 // no cuenta después.
 func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
@@ -191,7 +192,7 @@ func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string,
 			}
 		}
 		return target, msg, false
-	case g.Kg != nil && len(within) == 0:
+	case g.Kg != nil && (len(within) == 0 || within[0].other):
 		return target, "El plan empieza " + withLoad(*g.Kg) + ": busca " + rangeText(it, e) + it.reserve() + ".", false
 	}
 	same := 0 // veces en este tramo, que son las primeras
@@ -207,6 +208,9 @@ func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string,
 	case advice == it.harder(): // costó lo que se pedía entonces
 		target.Kg = next.Kg
 		return target, "Objetivo nuevo, con la misma carga: busca " + rangeText(it, e) + it.reserve() + ".", false
+	case next.Kg == 0 && next.Reps > it.Max: // venía de un tramo de más repeticiones
+		next.Reps = it.Max
+		return next, "Objetivo nuevo: busca " + rangeText(it, e) + it.reserve() + ". Si te sobra, añade peso.", false
 	}
 	return next, advice, stuck
 }

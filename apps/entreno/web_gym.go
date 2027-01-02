@@ -335,21 +335,20 @@ func (g *gymView) pair() {
 	}
 }
 
-// pending es el ejercicio que toca desde at, incluido: el primero sin acabar y, si va en pareja,
-// el de ella que menos series lleve. -1, ninguno.
+// pending es el ejercicio que toca desde at, incluido: el primero sin acabar o, si va en pareja,
+// el de ella que menos series lleve, aunque él ya esté. -1, ninguno.
 func (g *gymView) pending(at int) int {
 	for i := range g.Items {
 		i = (at + i) % len(g.Items)
-		it := g.Items[i]
-		if it.Done >= it.Total {
-			continue
-		}
+		pick := -1
 		for j, o := range g.Items {
-			if least := g.Items[i].Done; it.Group != "" && o.Group == it.Group && o.Done < o.Total && (o.Done < least || o.Done == least && j < i) {
-				i = j
+			if paired := o.Group != "" && o.Group == g.Items[i].Group; (j == i || paired) && o.Done < o.Total && (pick < 0 || o.Done < g.Items[pick].Done) {
+				pick = j
 			}
 		}
-		return i
+		if pick >= 0 {
+			return pick
+		}
 	}
 	return -1
 }

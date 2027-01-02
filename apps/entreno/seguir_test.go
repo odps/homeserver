@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"reflect"
 	"regexp"
 	"slices"
@@ -126,15 +127,15 @@ func TestPlanSequence(t *testing.T) {
 		done        map[string]string // qué se hizo
 		want        string            // desde hoy, siete días
 	}{
-		{"antes de empezar, la primera, y nada antes de ese día", "2026-10-31", nil, "Torso - Torso - Pierna - -"},
+		{"antes de empezar, la primera, y nada antes de ese día", "2026-10-31", nil, "- - Torso - Pierna - -"},
 		{"el primer día", "2026-11-02", nil, "Torso - Pierna - - - -"},
 		{"lo de antes del plan no cuenta", "2026-11-02", map[string]string{"2026-10-30": torso}, "Torso - Pierna - - - -"},
 		{"saltado el lunes, sigue tocando", "2026-11-04", nil, "Torso - - - - Pierna -"},
-		{"hecha, la siguiente aunque no sea día", "2026-11-03", map[string]string{"2026-11-02": torso}, "Pierna Pierna - - - - Torso"},
+		{"hecha, hoy no es día", "2026-11-03", map[string]string{"2026-11-02": torso}, "- Pierna - - - - Torso"},
 		{"lo de hoy no cambia al acabarlo", "2026-11-02", map[string]string{"2026-11-02": torso}, "Torso - Pierna - - - -"},
 		{"a medias manda la empezada", "2026-11-03", map[string]string{"2026-11-02": torso, "2026-11-03": "Bench press 1x8 40kg"}, "Torso Pierna - - - - Torso"},
-		{"con una suelta no se da por hecha", "2026-11-03", map[string]string{"2026-11-02": "Bench press 3x8 40kg"}, "Torso Torso - - - - Pierna"},
-		{"dos el mismo día", "2026-11-03", map[string]string{"2026-11-02": torso + "\n" + pierna}, "Torso Torso - - - - Pierna"},
+		{"con una suelta no se da por hecha", "2026-11-03", map[string]string{"2026-11-02": "Bench press 3x8 40kg"}, "- Torso - - - - Pierna"},
+		{"dos el mismo día", "2026-11-03", map[string]string{"2026-11-02": torso + "\n" + pierna}, "- Torso - - - - Pierna"},
 		{"algo que no es del plan no la mueve", "2026-11-04", map[string]string{"2026-11-02": torso, "2026-11-03": "Deadlift 3x5 80kg"}, "Pierna - - - - Torso -"},
 		{"la opcional, en su turno y en su día", "2026-11-13", map[string]string{"2026-11-09": torso, "2026-11-11": pierna}, "Extra - - Torso - Pierna -"},
 		{"una semana sin ir", "2026-11-18", map[string]string{"2026-11-02": torso}, "Pierna - Extra - - Torso -"},
@@ -223,6 +224,23 @@ func TestPlanLoads(t *testing.T) {
 			t.Errorf("%s: %+v %q %v", c.name, got, says, stuck)
 		}
 	}
+	// Sin carga, las repeticiones del tramo nuevo; después, como siempre.
+	chin := routine{Items: []routineItem{{Key: "pull_up", Goals: []goal{{Weeks: [2]int{1, 2}, Sets: 4, Min: 10, Max: 12, RIR: rir(2)}, {Weeks: [2]int{3, 6}, Sets: 4, Min: 5, Max: 6, RIR: rir(2)}}}}}
+	for _, c := range []struct {
+		today string
+		past  []done
+		reps  int
+		says  string
+	}{
+		{"2026-11-16", []done{past("2026-11-09", 0, 12, rir(2))}, 6, "Objetivo nuevo: busca 5–6 repeticiones dejando 2 en reserva. Si te sobra, añade peso."},
+		{"2026-11-18", []done{past("2026-11-16", 0, 6, rir(2)), past("2026-11-09", 0, 12, rir(2))}, 7, "hoy un poco más"},
+		{"2026-11-09", []done{past("2026-11-02", 0, 12, rir(2))}, 13, "hoy un poco más"},
+	} {
+		r := chin.on(p.turn(apptest.Day(c.today)))
+		if got, says, _ := r.turn.progress(r.Items[0], ex, c.past); got.Reps != c.reps || got.Kg != 0 || !strings.Contains(says, c.says) {
+			t.Errorf("sin carga, %s: %+v %q", c.today, got, says)
+		}
+	}
 	// Estancarse se cuenta dentro de un tramo: tres veces costando y sin mejorar.
 	hard := []done{past("2026-11-18", 60, 5, rir(1)), past("2026-11-11", 60, 5, rir(1)), past("2026-11-04", 60, 5, rir(1))}
 	r := routine{Items: []routineItem{squat}}.on(p.turn(apptest.Day("2026-11-25")))
@@ -275,12 +293,12 @@ func TestPlanTodayOp(t *testing.T) {
 		t.Error("el plan de ana cambia lo de luis")
 	}
 
-	for day, want := range map[string]followDTO{
+	for day, want := range map[string]followDTO{ // ninguno es día del plan
 		"2026-10-28": {"Ciclo de prueba", 1, 6, "Vuelta", "2026-11-02", planWaiting},
 		"2026-12-20": {"Ciclo de prueba", 6, 6, "", "2026-11-02", planDone},
 	} {
 		e.at(day)
-		if d := e.today("ana"); d.Plan == nil || *d.Plan != want || d.Week[0].RoutineID != r.ID {
+		if d := e.today("ana"); d.Plan == nil || *d.Plan != want || d.Week[0].RoutineID != "" || !slices.ContainsFunc(d.Week, func(w dayDTO) bool { return w.RoutineID == r.ID }) {
 			t.Errorf("%s: %+v %s", day, d.Plan, weekNames(d))
 		}
 	}
@@ -541,6 +559,166 @@ func TestPlanGym(t *testing.T) {
 	extra := e.saved("ana")["Extra"]
 	if code, body := e.get(fmt.Sprintf("/gimnasio?rutina=%d", extra.ID), "ana"); code != 200 || !strings.Contains(body, "Esta semana no toca.") {
 		t.Errorf("extra: %d", code)
+	}
+}
+
+// Tras una serie de uno de la pareja toca el otro, aunque no lleven las mismas ni vayan seguidos.
+func TestPlanPairs(t *testing.T) {
+	item := func(key, group string, sets int) routineItem {
+		return routineItem{Key: key, Group: group, RestSec: 60, Goals: []goal{{Weeks: [2]int{1, 4}, Sets: sets, Min: 8, Max: 10}}}
+	}
+	for want, items := range map[string][]routineItem{
+		"lat_pulldown dumbbell_row lat_pulldown dumbbell_row lat_pulldown dumbbell_row lat_pulldown bench_press bench_press": {item("lat_pulldown", "1", 4), item("dumbbell_row", "1", 3), item("bench_press", "", 2)},
+		"lat_pulldown dumbbell_row lat_pulldown dumbbell_row bench_press bench_press":                                        {item("lat_pulldown", "1", 2), item("bench_press", "", 2), item("dumbbell_row", "1", 2)},
+	} {
+		e := newWebEnv(t)
+		e.at("2026-11-02")
+		e.follow("ana", plan{Name: "Ciclo", From: "2026-11-02", Weeks: 4, Order: orderSequence}, []routine{{Slot: "a", Name: "Torso", Items: items}})
+		_, loc, _ := e.post("/gimnasio/serie", "ana", url.Values{"key": {items[0].Key}, "reps": {"8"}, "id": {newSetID()}})
+		got := []string{items[0].Key}
+		for range len(strings.Fields(want)) - 1 {
+			_, body := e.get(loc, "ana")
+			m := regexp.MustCompile(`<details class="gym-ex[^>]*data-key="([^"]*)"[^>]* open>`).FindStringSubmatch(body)
+			if m == nil {
+				t.Fatalf("ninguno abierto tras %q", got)
+			}
+			got = append(got, m[1])
+			_, loc, _ = e.post("/gimnasio/serie", "ana", url.Values{"key": {m[1]}, "reps": {"8"}, "id": {newSetID()}})
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%s, y no %s", s, want)
+		}
+	}
+	// Lo mismo sin recargar (testdata/pareja_prueba.mjs).
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("sin node")
+	}
+	if out, err := exec.Command(node, "testdata/pareja_prueba.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Con un plan en marcha manda lo hecho en él: lo de antes, aunque aquella sesión se parezca más a
+// la de hoy, solo cuenta si no hay otra cosa.
+func TestPlanPast(t *testing.T) {
+	item := func(key string, goals ...goal) routineItem { return routineItem{Key: key, RestSec: 90, Goals: goals} }
+	g := func(from, to, lo, hi int, kg float64) goal {
+		x := goal{Weeks: [2]int{from, to}, Sets: 3, Min: lo, Max: hi}
+		if kg > 0 {
+			x.Kg = &kg
+		}
+		return x
+	}
+	const before = "Bench press 3x10 70kg\nLat machine 3x10 70kg\nDumbbell row 3x10 30kg"
+	const legs = "Squat 3x5 60kg\nLeg press 3x10 80kg\nLeg curl 3x10 30kg\nLeg extension 3x10 30kg\nCalf raise 3x10 40kg"
+	torso := []routine{{Slot: "a", Name: "Torso", Items: []routineItem{item("bench_press", g(1, 6, 8, 10, 40)), item("lat_pulldown", g(1, 6, 8, 10, 0)), item("dumbbell_row", g(1, 6, 10, 12, 20))}}}
+	grows := []routine{{Slot: "a", Name: "Torso", Items: []routineItem{item("bench_press", g(1, 2, 8, 10, 40), g(3, 6, 6, 8, 0)), item("lat_pulldown", g(1, 6, 8, 10, 0)),
+		item("dumbbell_row", g(3, 6, 10, 12, 0)), item("lateral_raise", g(3, 6, 10, 12, 0)), item("face_pull", g(3, 6, 10, 12, 0))}}}
+	ab := []routine{{Slot: "a", Name: "A", Items: []routineItem{item("bench_press", g(1, 6, 3, 5, 80)), item("back_squat", g(1, 6, 3, 5, 60)), item("face_pull", g(1, 6, 10, 12, 15))}},
+		{Slot: "b", Name: "B", Items: []routineItem{item("bench_press", g(1, 6, 10, 12, 50)), item("lat_pulldown", g(1, 6, 8, 10, 40)), item("dumbbell_row", g(1, 6, 10, 12, 20))}}}
+	heavy := "Bench press 3x5 80kg\nSquat 3x5 60kg\nFace pull 3x12 15kg"
+	for _, c := range []struct {
+		name, today string
+		list        []routine
+		done        map[string]string
+		want        string // del último: la carga del press y del jalón, y de cuándo es la última vez
+	}{
+		{"la semana 3 lleva más ejercicios", "2026-11-16", grows, map[string]string{"2026-10-20": before + "\nLateral raise 3x10 10kg\nFace pull 3x10 15kg",
+			"2026-11-02": "Bench press 3x10 40kg\nLat machine 3x10 40kg", "2026-11-09": "Bench press 3x10 42.5kg\nLat machine 3x9 45kg"}, "45 2026-11-09 45 2026-11-09"},
+		{"se hizo algo más el mismo día", "2026-11-09", torso, map[string]string{"2026-10-20": before,
+			"2026-11-02": "Bench press 3x10 40kg\nLat machine 3x9 40kg\nDumbbell row 3x10 20kg\n" + legs}, "42.5 2026-11-02 40 2026-11-02"},
+		{"lo de otra sesión del plan no es lo de esta", "2026-11-04", ab, map[string]string{"2026-11-02": heavy}, "50 2026-11-02 40 "},
+		{"tampoco con historial", "2026-11-04", ab, map[string]string{"2026-10-20": before, "2026-11-02": heavy}, "50 2026-11-02 40 2026-10-20"},
+		{"y desde la segunda vez, lo suyo", "2026-11-11", ab, map[string]string{"2026-11-02": heavy, "2026-11-04": "Bench press 3x12 50kg\nLat machine 3x9 40kg\nDumbbell row 3x10 20kg",
+			"2026-11-09": heavy}, "52.5 2026-11-04 40 2026-11-04"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at(c.today)
+			for day, text := range c.done {
+				e.did("ana", day, text)
+			}
+			e.follow("ana", plan{Name: "Ciclo", From: "2026-11-02", Weeks: 6, Order: orderSequence}, c.list)
+			d := e.today("ana")
+			var got []string
+			for _, it := range d.Routines[len(d.Routines)-1].Items {
+				if it.Exercise == "bench_press" || it.Exercise == "lat_pulldown" {
+					last := ""
+					if it.Last != nil {
+						last = it.Last.Day
+					}
+					got = append(got, fmt.Sprint(it.Target.Kg), last)
+				}
+			}
+			if s := strings.Join(got, " "); s != c.want {
+				t.Errorf("%q, y no %q", s, c.want)
+			}
+		})
+	}
+}
+
+// La página dice qué queda al acabar el plan: no siempre hay una descarga que deshacer.
+func TestPlanLastWeek(t *testing.T) {
+	p, list := cycle("2026-11-02")
+	next := func(p plan, list []routine) string {
+		s, _ := nextWeek(p.turn(p.start(p.Weeks)), list, nil)
+		return strings.TrimPrefix(s, "La semana que viene el plan se ha acabado: si sigues, ")
+	}
+	if got := next(p, list); got != "queda como esta semana." {
+		t.Errorf("semana normal: %q", got)
+	}
+	short := p
+	short.Weeks = 5
+	if got := next(short, list); got != "vuelve lo de antes de la descarga." {
+		t.Errorf("descarga: %q", got)
+	}
+	// Una sesión que acabó antes que el plan vuelve con lo suyo.
+	list[1].Items[0].Goals = list[1].Items[0].Goals[:1]
+	if got := next(p, list); got != "vuelve lo último de cada sesión." {
+		t.Errorf("acabada antes: %q", got)
+	}
+}
+
+// La app recuerda la molestia en cada ejercicio que carga la zona, sea cual sea la rutina.
+func TestPlanPains(t *testing.T) {
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	e.follow("ana", first(cycle("2026-11-02")), second(cycle("2026-11-02")))
+	for _, zone := range []string{"codo", "rodilla"} {
+		if err := e.svc.store.addPain(t.Context(), "ana", pain{Day: e.svc.now(), Zone: zone, Level: 6}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.follow("luis", first(cycle("2026-11-02")), second(cycle("2026-11-02")))
+	const elbow, knee = "Apuntaste molestia en el codo: 6 de 10, hoy.", "Apuntaste molestia en la rodilla: 6 de 10, hoy."
+	d := e.today("ana")
+	if it := d.Routines[0].Items; it[0].Pain != elbow || it[1].Pain != elbow || it[2].Pain != elbow || d.Routines[1].Items[0].Pain != knee {
+		t.Errorf("%+v", d.Routines)
+	}
+	if body := e.op("luis", "today.get", obj{}, 200, nil); strings.Contains(body, `"pain"`) {
+		t.Error("luis ve la de ana")
+	}
+
+	// «Hoy» solo si hoy toca: ni antes de empezar ni en un día libre, salvo que se empiece.
+	says := func(day, want string) {
+		t.Helper()
+		list, err := e.svc.notices(t.Context(), "ana", apptest.Day(day).Add(19*time.Hour))
+		if err != nil || len(list) == 0 || list[0].Exercise == "" || !strings.Contains(list[0].Text, want) {
+			t.Errorf("%s: %+v %v", day, list, err)
+		}
+	}
+	says("2026-11-02", " Hoy lo cargan Press de banca con barra")
+	says("2026-11-03", " En la próxima sesión lo cargan Press de banca con barra")
+	e.did("ana", "2026-11-03", "Bench press 1x8 40kg")
+	says("2026-11-03", " Hoy lo cargan Press de banca con barra")
+	if err := e.svc.store.addPain(t.Context(), "ana", pain{Day: apptest.Day("2026-10-31"), Zone: "hombro", Level: 6}); err != nil {
+		t.Fatal(err)
+	}
+	e.at("2026-10-31")
+	list, err := e.svc.notices(t.Context(), "ana", e.svc.now())
+	if err != nil || !strings.Contains(texts(list), "En la próxima sesión") || strings.Contains(texts(list), "Hoy") {
+		t.Errorf("antes de empezar: %+v %v", list, err)
 	}
 }
 

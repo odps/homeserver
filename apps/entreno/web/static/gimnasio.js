@@ -186,15 +186,18 @@
   function total(art) { return parseInt(art.querySelector(".gym-n").textContent.split("/")[1], 10) || 0; }
 
   // pendiente es el ejercicio que toca después de una serie de art: él mismo o el siguiente sin
-  // acabar y, en una pareja, el de ella que menos series lleve (como gymView.pending).
+  // acabar o, en una pareja, el de ella que menos series lleve (como gymView.pending).
   function pendiente(art) {
-    var arts = [].slice.call(document.querySelectorAll(".gym-ex")), i = arts.indexOf(art);
-    function falta(a) { return !a.classList.contains("hecho"); }
-    var otro = arts.slice(i).concat(arts.slice(0, i)).filter(falta)[0];
-    var pareja = otro && otro.getAttribute("data-pareja");
-    if (!pareja) return otro;
-    return arts.filter(function (a) { return falta(a) && a.getAttribute("data-pareja") === pareja; })
-      .reduce(function (a, b) { return hechas(b) < hechas(a) ? b : a; });
+    var arts = [].slice.call(document.querySelectorAll(".gym-ex")), i = arts.indexOf(art), otro = null;
+    arts.slice(i).concat(arts.slice(0, i)).some(function (a) {
+      var pareja = a.getAttribute("data-pareja");
+      arts.forEach(function (b) {
+        if (b !== a && (!pareja || b.getAttribute("data-pareja") !== pareja) || b.classList.contains("hecho")) return;
+        if (!otro || hechas(b) < hechas(otro)) otro = b;
+      });
+      return otro;
+    });
+    return otro;
   }
 
   // seguir pasa a la serie siguiente: la de este ejercicio (la enseña el CSS), la de otro o, si
@@ -329,9 +332,9 @@
     return todos;
   }
 
-  // empezar pliega el calentamiento y abre el primer ejercicio sin acabar.
+  // empezar pliega el calentamiento y abre el ejercicio que toca.
   function empezar() {
-    var art = document.querySelector(".gym-ex:not(.hecho)");
+    var art = pendiente(document.querySelector(".gym-ex"));
     calienta.open = false;
     if (art) art.open = true;
     return art;

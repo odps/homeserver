@@ -309,7 +309,7 @@ func addRamps(plan []planItem) {
 // ramp son las series hasta kg, con lo que se puede poner. Con poca carga, menos o ninguna; con
 // el propio peso ya levantado (fondos con lastre), solo una.
 func ramp(e exercise, kg float64, one bool) []rampSet {
-	if kg < 10 || e.Key == "assisted_pull_up" { // ahí los kg ayudan: con menos, cuesta más
+	if kg < 10 || e.Assisted {
 		return nil
 	}
 	parts := []float64{1. / 3, .58, .83}
