@@ -379,8 +379,13 @@ func (s store) aliases(ctx context.Context, owner string) (map[string]string, er
 	return out, err
 }
 
+var errNoName = app.Bad("el nombre de un ejercicio tiene que llevar letras")
+
 // setAlias recuerda que la persona llama así a ese ejercicio.
 func (s store) setAlias(ctx context.Context, owner, alias, key string) error {
+	if !named(alias) { // «10» se llevaría las series de cualquier otro
+		return errNoName
+	}
 	sealed, err := s.box.SealJSON(sealAlias, aliasData{Alias: alias, Key: key})
 	if err != nil {
 		return err

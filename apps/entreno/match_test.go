@@ -70,6 +70,7 @@ func TestMatchGym(t *testing.T) {
 		"arnol press": "arnold_press", "cruces de polea": "cable_fly", "patada triceps": "triceps_kickback", "fondos lastrados": "dip", "dominadas lastradas": "pull_up",
 		"curl muñeca inverso": "reverse_wrist_curl", "Flexión de rodilla": "lying_leg_curl", "flexion de rodillas": "lying_leg_curl", "flexiones de rodillas": "w1218", "Flexiones en rodillas": "w1218", "flexiones con rodillas": "w1218", "flexiones rodillas": "w1218", "flexiones apoyando las rodillas": "w1218", "flexiones en rodillas lento": "w1218", "flexion de rodillas en maquina": "lying_leg_curl", "remo en maquina del fondo": "seated_row",
 		"bench press incline": "incline_dumbbell_press", "press banco inclinado": "incline_dumbbell_press", "bulgarian split squad": "bulgarian_split_squat", "Press banca (la de siempre)": "bench_press",
+		"Bench press (partido)": "bench_press", "Military dumbbell (estabilidad)": "dumbbell_shoulder_press", "Press banca (fraccionado)": "bench_press",
 	} {
 		if key, how := m.match(name); key != want || how < matchSure {
 			t.Errorf("%q: %s (%d), y no %s", name, key, how, want)
@@ -88,6 +89,7 @@ func TestMatchGym(t *testing.T) {
 		"estiramiento de pecho", "sentadilla profunda", "sentadilla con salto", "sentadilla con pausa", "press militar sentado", "press inclinado en maquina",
 		"press banca inclinado", "press de banca inclinado pesado", "press declinado mancuernas", "hip thrust a una pierna", "curl femoral de pie", "elevacion lateral inclinado", "curl martillo en polea", "aductores en polea", "remo polea agarre estrecho",
 		"jalón al pecho cerrado", "dominadas con goma", "plancha con rotacion", "extension cuadriceps unilateral", "press frances barra z", "puente de gluteo con barra",
+		"press banca (inclinado)", "press banca (inclnado)", "press banca (inclindo)", "press banca (una mano)", "press banca (bola de estabilidad)",
 	} {
 		if key, how := m.match(name); how != matchLikely || key == "" {
 			t.Errorf("%q: %s (%d): tenía que preguntarse", name, key, how)

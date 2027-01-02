@@ -334,6 +334,8 @@ func addTools(env *app.Env, svc *service) {
 				return nil, app.Bad("falta el nombre del ejercicio")
 			case utf8.RuneCountInString(in.Nombre) > maxExName:
 				return nil, errLongName
+			case !named(in.Nombre): // antes de crear nada
+				return nil, errNoName
 			}
 			key := in.Ejercicio
 			if key == "nuevo" {

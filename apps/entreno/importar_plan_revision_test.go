@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,25 @@ func (e *webEnv) importPlan(user, text string) (string, []routine) {
 	body := e.planUpload(user, text, "", "")
 	_, list := e.planSaved(user, formOfPlan(body, text))
 	return body, list
+}
+
+// «90/90» no lleva letras, pero es un ejercicio: se crea o se elige otro, y no se recuerda.
+func TestImportNameWithoutLetters(t *testing.T) {
+	doc := planDoc(planSes("A", planEx("90/90", "1,8")))
+	for _, key := range []string{newKey, "back_squat"} {
+		e := newWebEnv(t)
+		e.at("2026-11-02")
+		body := e.planUpload("ana", doc, "", "")
+		form, field := formOfPlan(body, doc), regexp.MustCompile(`name="(e_\w+)"`).FindStringSubmatch(body)
+		if field == nil {
+			t.Fatal("no lo pregunta")
+		}
+		form.Set(field[1], key)
+		_, list := e.planSaved("ana", form)
+		if got := list[0].Items[0].Key; got != key && (key != newKey || got[0] != 'u') {
+			t.Errorf("%s: %s", key, got)
+		}
+	}
 }
 
 // Cambiar un plan empezado no borra lo que pedían las semanas ya hechas: de ahí sale lo que toca.

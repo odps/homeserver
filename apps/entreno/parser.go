@@ -24,6 +24,8 @@ import (
 //	Seated calf 20x2 15kg            repeticiones × series (cuando el primero es grande)
 //	Military 1x8 3x6 Max 10kg        varios grupos; «Max» = la carga más alta
 //	Bench 3x8 50/55/60kg rpe 8       carga por serie; RPE 8 = RIR 2
+//	Bench 8/8/7 60kg                 las repeticiones de cada serie, con los kilos al lado (findReps)
+//	Bench 60kg x 10                  una serie de 10 (findReps)
 //	3x8 8kg                          sin nombre: más series del ejercicio anterior
 //	Rir 2 / Rir lat 2                el RIR en otra línea, para el anterior o el nombrado
 //	Squat 1x8 40kg aprox, 3x5 70kg   las de «aprox» o «calentamiento» no cuentan (parseWarm)
@@ -86,6 +88,12 @@ type parsedLine struct {
 // effortRe es el RIR o el RPE de una serie.
 const effortRe = `r(?:[ií]r|pe)\s*\d+(?:[.,]5)?(?:[-–—]\d+(?:[.,]5)?)?`
 
+// barRe es calentar sin kilos.
+const barRe = `\b(?:s[oó]lo\s+)?(?:(?:con|de)\s+)?(?:la\s+)?(?:barra(?:\s+(?:sola|vac[ií]a|ol[ií]mpica(?:\s+(?:sola|vac[ií]a))?))?|sin\s+(?:peso|carga|lastre)|vac[ií]o)\b`
+
+// gapSigns son los signos que puede haber entre unas repeticiones y sus kilos.
+const gapSigns = `[\s,;:.·•|()–—-]*`
+
 // lazyRe es una expresión regular que se compila al usarla: son muchas, y este paquete
 // va en un binario del que casi todos los procesos ejecutan otra app.
 func lazyRe(expr string) func() *regexp.Regexp {
@@ -136,10 +144,36 @@ var (
 		`aprox(?:imaci[oó]n(?:es)?)?|calenta(?:miento|r|ndo)|warm[ -]?up|tempo|cadencia|descanso|rest|series?|sets?|top set|back[ -]?off|trabajo|working|work sets|` +
 		`super ?serie|superset|drop ?set|amrap|1rm|pr|récord|test|objetivo|fuerza|hipertrofia|volumen|bien|hoy|día \d|otra vez|de nuevo|again|en casa)(?:[^\p{L}].*)?$|` +
 		`(?:con|sin|with|no)\s+(?:cintur[oó]n|straps|belt)(?:[^\p{L}].*)?$|(?:por|cada)\s+(?:lado|mano|brazo|pierna)$)`)
+	// Calentar con la barra sola o sin peso: la serie que lo dice al lado no toma los kilos de otra.
+	reBarNext = lazyRe(`(?i)^\s*(?:\(` + barRe + `\)|` + barRe + `)`)
+	reBarPrev = lazyRe(`(?i)` + barRe + `\s*$`)
+	// Las repeticiones de cada serie (findReps). Se buscan con los kilos en blanco, \x00, y el esfuerzo, \x01.
+	reReps = lazyRe(`(?i)(\d+(?:\s*/\s*\d+)+|\d+(?:[-–—]\d+)+|\d+(?:\s*,\s*\d+)*\s+y\s+\d+|\d+(?:\s*,\s*\d+)+|\d+)` +
+		`(\s*(?:reps?|repeticiones)\b)?(?:\s+por\s+(?:lado|mano|brazo|pierna)\b)?`)
+	// Ni detrás ni delante de esto son repeticiones: «descanso 60/90 s», «rir: 3, 2, 2», «60kg x 3 series».
+	reNoRepsAfter  = lazyRe(`(?i)(?:[\p{L}\d.,/–—-]|\b(?:(?:r[ií]r|rpe)[\s:=(]+(?:\p{L}+\s+)?|(?:el|del|d[ií]a)\s+))$`)
+	reNoRepsBefore = lazyRe(`(?i)^(?:[\p{L}\d°º%]|[.,]\d|[/–—-]\s*\d|\s+/\s*\d|[/–—-]\x00|\s*(?:cm|r[ií]r|rpe|series?|sets?|aproximaciones|mancuernas?|discos?|lados?|manos?|brazos?|piernas?)\b|\s*(?:de\s+)?(?:tempo|cadencia)\b)`)
+	reEffortList   = lazyRe(`(?i)\x01\s*([,/]|y\b)\s*$`) // «rir 3, 2, 1»
+	reKgNext       = lazyRe(`(?i)^(` + gapSigns + `(?:\x01+(?:\s*(?:[,/–—-]|y\s)\s*\d+)*` + gapSigns + `)?)(?:([x×]\s*)|(?:a|at|con|with|de|max|máx|@)\s*)?(\x00+)`)
+	reKgPrev       = lazyRe(`(?i)(\x00+)(` + gapSigns + `(?:\x01+(?:\s*(?:[,/–—-]|y\s)\s*\d+)*` + gapSigns + `)?)((?:x|×|@|a|de|por)\s*)?$`)
+	reTimesKg      = lazyRe(`(?i)\x00\s*[x×]\s*$`) // «60kg x 10»
+	reRepsNext     = lazyRe(`(?i)^(?:\x00*` + gapSigns + `\x01+)?` + gapSigns + `(?:(?:x|×|@|a|de|por)\s*)?\d`)
+	reAndMore      = lazyRe(`^\s*(?:,|y\s)\s*\d`)
+	reMarkNext     = lazyRe(`(?i)^\s*\(?(?:de\s+)?(?:aprox|calentamiento|warm)`)
+	reNextTimes    = lazyRe(`(?i)^\s*(?:[x×]\s*\d|\d+\s*rep)`)
+	reInList       = lazyRe(`^(?:\s*/\s*|[-–—])\d`)
+	reKgTimes      = lazyRe(`(?i)(\dkg|\d\s+kg)([x×]\s*\d)`) // «60kgx10»
+	reMeters       = lazyRe(`(?i)\d\s*m(?:etros?|ts?)?(?:[^\p{L}]|$)`)
+	// Los números que se entienden sin ser series: con su unidad, el tempo, el descanso, el día.
+	reSaid = lazyRe(`(?i)\b(?:descanso|pausa|rest|tempo|cadencia|r[ií]r|rpe|el|del|d[ií]a)[\s:]+(?:de\s+)?\d+(?:[.,/–—-]\d+)*|\b\d+[/-]\d+[/-]\d{4}\b|\b\d+\s+(?:series?\s+)?(?:de\s+)?(?:aprox|calentamiento|warm)|` +
+		`\d+(?:\s*[.,/–—-]\s*\d+)*\s*(?:[°º%]|(?:kg|kilos?|grados|min|minutos?|seg|segundos?|s|m|cm|h|d|discos?)\b)`)
+	reCounts = lazyRe(`(?i)\b(?:x|y|a|con|de|reps?|repeticiones|series?|sets?)\b`)
+	reDigits = lazyRe(`(?:^|[^\p{L}\d])[x×]?\s*(\d(?:.*\d)?)`)
 	// Así no empieza un nombre: «con prisa», «agarre martillo».
 	reHow = lazyRe(`(?i)^(?:con|sin|hasta|with|agarre)\s`)
 	// «4x8x60kg» y «4 series de 8 con 60kg» son «4x8 60kg».
 	reTimes  = lazyRe(`(?i)(\d\s*[x×]\s*\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?\s*kg)`)
+	reSolo   = lazyRe(`(?i)(\d\s*s)ó(lo\s+` + barRe + `)`) // «1x10 sólo barra» no son 10 segundos
 	reSeries = lazyRe(`(?i)\b(\d+)\s*(?:series?|sets?)\s+(?:de|of|x)\s+(\d+)(?:\s*(?:reps|repeticiones))?(?:\s+(?:con|a|at|with))?(\s+\d+(?:[.,]\d+)?\s*kg)`)
 )
 
@@ -180,6 +214,195 @@ func findGroups(line string) (out []group) {
 		}
 	}
 	return out
+}
+
+// listBase es el número con el que se apunta la primera lista de findReps: nadie hace tantas.
+const listBase = 9001
+
+// findReps busca las repeticiones escritas serie a serie, con sus kilos al lado («8/8/7 60kg», «60kg 8, 8
+// y 7»), y las de una sola («60kg x 10»), y las deja en la línea como un «AxB»: «3x9001 60kg», donde 9001
+// es la primera lista. Lo que puede ser un rango, un tempo o una fecha se queda como está, y si no se sabe
+// de qué kilos es alguna, todo. Solo para las líneas que dice parseLine.
+func findReps(line string) (out string, lists []list) {
+	line = reKgTimes().ReplaceAllString(line, "$1 $2")
+	text := line // con los kilos y el esfuerzo en blanco, del mismo largo
+	for with, re := range []*regexp.Regexp{reLoad(), reEffort()} {
+		text = re.ReplaceAllStringFunc(text, func(s string) string { return strings.Repeat(string(rune(with)), len(s)) })
+	}
+	if !strings.Contains(text, "\x00") {
+		return line, nil
+	}
+	var sb strings.Builder
+	done, taken := 0, 0 // hasta dónde está copiada la línea, y hasta dónde tiene dueño
+	for at := 0; ; {
+		m := reReps().FindStringSubmatchIndex(text[at:])
+		if m == nil {
+			break
+		}
+		for i := range m {
+			m[i] += at // el que no está se queda antes de m[0]
+		}
+		if last := strings.LastIndexAny(text[m[0]:m[3]], ",y"); last > 0 && reInList().MatchString(text[m[3]:]) {
+			m[3] = m[0] + len(strings.TrimRight(text[m[0]:m[0]+last], " ")) // «x 10, 8/8/7»: el 8 es de la otra
+			m[1] = m[3]
+		}
+		at = m[1]
+		before, after := text[:m[0]], text[m[1]:]
+		said, times := subm(text, m, 1), reTimesKg().MatchString(before)
+		if !times && reNoRepsAfter().MatchString(before) || reNoRepsBefore().MatchString(after) || reRest().MatchString(before) {
+			continue
+		}
+		if sep := reEffortList().FindStringSubmatch(before); sep != nil && (sep[1] != "," || strings.ContainsAny(said, ",y")) {
+			continue
+		}
+		if strings.Contains(said, "y") && reAndMore().MatchString(after) {
+			return line, nil // «x 10 y 8, 8 y 7»
+		}
+		prev, next := reKgPrev().FindStringSubmatchIndex(before), reKgNext().FindStringSubmatchIndex(after)
+		if prev != nil && prev[2] < taken {
+			prev = nil
+		}
+		if next != nil && reNextTimes().MatchString(after[next[7]:]) {
+			next = nil // «12/10: 60kg x 10»
+		}
+		reps := []int{int(num(said))}
+		if one := strings.Trim(said, "0123456789") == ""; one {
+			if !times && m[5] <= m[3] || len(said) > 3 || reps[0] == 0 {
+				continue
+			}
+			if times {
+				next = nil
+			}
+		} else {
+			tail := strings.ReplaceAll(after, " ", "")
+			var ok bool
+			if reps, ok = eachReps(said, strings.HasPrefix(tail, ",\x00") || strings.HasPrefix(tail, "y\x00")); !ok {
+				continue
+			}
+		}
+		if prev != nil && next != nil {
+			// Entre dos kilos, los suyos son los que no separa una coma; a igualdad, los de delante si los
+			// otros ya tienen sus repeticiones. Con los que llevan la marca se calentó.
+			near := func(gap string) bool { return strings.Trim(gap, " \x01") == "" }
+			switch a, b := near(subm(before, prev, 2)), near(subm(after, next, 1)); {
+			case a && !b:
+				next = nil
+			case b && !a:
+				prev = nil
+			case reRepsNext().MatchString(after[next[7]:]), reMarkNext().MatchString(after[next[7]:]):
+				next = nil
+			case !times && reRamp().MatchString(line[taken:prev[2]]):
+				prev = nil
+			default:
+				return line, nil // «20kg x 10, 8,8,7 60kg»
+			}
+		}
+		if prev == nil && next == nil {
+			continue
+		}
+		set := strconv.Itoa(len(reps)) + "x" + strconv.Itoa(listBase+len(lists)) + line[m[3]:m[1]]
+		var load []int
+		if prev != nil { // delante de sus kilos, como las demás
+			sb.WriteString(line[done:prev[2]] + set + " " + line[prev[2]:prev[5]])
+			done, taken, load = m[1], m[1], prev[2:4]
+		} else {
+			sb.WriteString(line[done:m[0]] + set)
+			done, taken, load = m[1], m[1]+next[7], []int{m[1] + next[6], m[1] + next[7]}
+			if next[4] >= 0 { // «8/8/7 x 60kg»
+				sb.WriteString(line[m[1] : m[1]+next[4]])
+				done = m[1] + next[5]
+			}
+		}
+		at = taken
+		lists = append(lists, list{said, reps, block{load: load}.kgs(line)})
+	}
+	if len(lists) == 0 {
+		return line, nil
+	}
+	return strings.ReplaceAll(sb.String()+line[done:], "()", ""), lists
+}
+
+// list son las repeticiones de cada serie, cómo se escribieron y los kilos que tienen al lado.
+type list struct {
+	said string
+	reps []int
+	kg   []float64
+}
+
+// putReps pone en las series y en la nota lo que findReps apartó. Si alguna se ha quedado con los kilos
+// de otra, no vale.
+func (e *exerciseLog) putReps(lists []list) (ok bool) {
+	n := make([]int, len(lists))
+	ok = true
+	take := func(v int, kg float64) int {
+		i := v - listBase
+		if i < 0 || i >= len(lists) || n[i] == len(lists[i].reps) {
+			return v
+		}
+		n[i]++
+		ok = ok && slices.Contains(lists[i].kg, kg)
+		return lists[i].reps[n[i]-1]
+	}
+	for i := range e.Sets {
+		s := &e.Sets[i]
+		s.Reps, s.Seconds, s.Meters = take(s.Reps, s.Kg), take(s.Seconds, s.Kg), float64(take(int(s.Meters), s.Kg))
+	}
+	for i, l := range lists {
+		e.Note = strings.ReplaceAll(e.Note, strconv.Itoa(len(l.reps))+"x"+strconv.Itoa(listBase+i), l.said)
+		ok = ok && n[i] == len(l.reps)
+	}
+	return ok
+}
+
+// hasLoads dice si todos los kilos de la línea están en alguna serie o en la nota.
+func (e *exerciseLog) hasLoads(line string) bool {
+	for _, l := range reLoad().FindAllStringIndex(line, -1) {
+		for _, kg := range (block{load: l}).kgs(line) {
+			if !strings.Contains(e.Note, line[l[0]:l[1]]) && !slices.ContainsFunc(e.Sets, func(s setLog) bool { return s.Kg == kg }) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// eachReps lee una lista de repeticiones. comma: detrás van unos kilos con otra coma o una «y», y
+// podrían ser los primeros de ellos («20, 40, 50kg»).
+func eachReps(said string, comma bool) (reps []int, ok bool) {
+	parts := strings.FieldsFunc(said, func(r rune) bool { return !unicode.IsDigit(r) })
+	falls, same := true, true
+	for i, s := range parts {
+		if s[0] == '0' || len(s) > 3 { // «12/01»
+			return nil, false
+		}
+		reps = append(reps, int(num(s)))
+		falls = falls && (i == 0 || reps[i] <= reps[i-1])
+		same = same && reps[i] == reps[0]
+	}
+	if len(reps) < 2 {
+		return nil, false
+	}
+	a, b, last := reps[0], reps[1], reps[len(reps)-1]
+	commas := strings.ContainsAny(said, ",y")
+	switch {
+	case len(reps) > 20, commas && a == 1, !commas && slices.Contains(reps, 1): // «3-1-1»
+		return nil, false
+	case len(reps) == 2 && (!falls || a > 2*b || strings.Contains(said, ",") && !strings.Contains(said, " ")): // «8-10», «12/1», «22,5»
+		return nil, false
+	case strings.ContainsAny(said, "-–—") && !same && slices.Max(reps) <= 4: // «3-2-2»
+		return nil, false
+	case len(reps) == 3 && !commas && a <= 31 && b <= 12 && last >= 20 && last > a: // «12/10/26»
+		return nil, false
+	}
+	return reps, !comma || !commas || falls
+}
+
+// unread son los números de un texto que no se han entendido, y que podrían ser las repeticiones.
+func unread(text string) string {
+	if m := reDigits().FindStringSubmatch(reSaid().ReplaceAllString(text, " ")); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 type weight struct {
@@ -273,7 +496,53 @@ type names interface {
 type span struct{ a, b int }
 
 // parseLine interpreta una línea.
+//
+// Un «AxB», unos segundos o unos metros ya dicen lo que se hizo: con ellos, la línea la lee readLine y
+// nadie más, y una lista suelta es una nota («3x8 60kg 8/8/7» son tres series, y no seis). Las listas de
+// repeticiones y «60kg x 10» (findReps), y las preguntas por los números que sobran, son solo para las
+// líneas que sin eso se quedarían sin repeticiones. Así no hay que distinguir unas de otras: no añadir
+// aquí casos de líneas con «AxB».
 func parseLine(line string, nm names) parsedLine {
+	if said := asGroups(line); reGroup().MatchString(said) || reHold().MatchString(said) || reMeters().MatchString(said) {
+		return readLine(line, nm)
+	}
+	if text, lists := findReps(line); len(lists) > 0 {
+		if p := readLine(text, nm); p.Ex.putReps(lists) && p.Ex.hasLoads(text) {
+			return p
+		}
+	}
+	p := readLine(line, nm)
+	if p.Kind == lineExercise && len(p.Ex.Sets) > 0 {
+		p.Ex.ask(nm)
+	}
+	return p
+}
+
+// ask deja por reconocer un ejercicio con kilos, sin repeticiones y con números sin leer («8 8 7 60kg»),
+// para que se pregunte: los números van en el nombre y en la nota. Si ese nombre ya se conoce, es que
+// está contestado.
+func (e *exerciseLog) ask(nm names) {
+	name, inName, inNote := e.Name, unread(e.Name), unread(e.Note)
+	switch {
+	case inName != "":
+		e.Note = joinNote([]string{inName, e.Note})
+	case inNote != "":
+		name += " " + inNote
+	default:
+		return
+	}
+	e.Name = name
+	e.Key, _ = nm.exact(name)
+}
+
+// asGroups escribe como «4x8 60kg» lo que se puede decir de otra forma: «4 series de 8 con 60kg».
+func asGroups(line string) string {
+	line = reSolo().ReplaceAllString(line, "${1}o$2")
+	return reSeries().ReplaceAllString(reTimes().ReplaceAllString(line, "$1 $2"), "${1}x$2$3")
+}
+
+// readLine lee una línea con sus series escritas como «AxB».
+func readLine(line string, nm names) parsedLine {
 	line = strings.TrimSpace(strings.Trim(line, "*_ "))
 	letters := strings.IndexFunc(line, unicode.IsLetter) >= 0
 	if line == "" || (!letters && !strings.ContainsAny(line, "0123456789")) {
@@ -282,7 +551,7 @@ func parseLine(line string, nm names) parsedLine {
 	if len([]rune(line)) <= 2 && !strings.ContainsAny(line, "0123456789") {
 		return parsedLine{} // «A», «B»: marca de rutina
 	}
-	line = reSeries().ReplaceAllString(reTimes().ReplaceAllString(line, "$1 $2"), "${1}x$2$3")
+	line = asGroups(line)
 	if p, ok := parseWarm(line, nm); ok {
 		return p
 	}
@@ -366,6 +635,11 @@ func parseLine(line string, nm names) parsedLine {
 	if !numbersFirst {
 		name = cleanName(parts[0])
 		note = joinNote(parts[1:])
+		if !named(name) { // «2. 3x8 60kg remo con barra»: el nombre va detrás
+			if n, rem, ok := leadingName(note, nm); ok {
+				name, note = n, joinNote([]string{name, rem})
+			}
+		}
 	} else {
 		// «3x6 14kg bench press rir 2», «4x15 15kg semitese»: el nombre va
 		// detrás; se toma el trozo más largo que se reconozca.
@@ -399,6 +673,9 @@ func parseLine(line string, nm names) parsedLine {
 		return parsedLine{Kind: lineNote, Text: strings.TrimSpace(line)}
 	}
 
+	if !named(name) { // «12 3x8 60kg»: más series del anterior
+		name, note = "", joinNote([]string{name, note})
+	}
 	ex := exerciseLog{Name: name, Note: note, PerSide: perSide}
 	if name != "" {
 		ex.Key, _ = nm.resolve(name)
@@ -425,6 +702,7 @@ type block struct {
 	sets   int
 	kg     float64
 	load   []int // dónde están sus kilos; nil, no los dice
+	bar    bool  // dice que es con la barra sola o sin peso
 	far    bool  // no van pegados: «3x5 rir 2 70kg», «70kg, 3x5»
 }
 
@@ -478,6 +756,20 @@ func blocks(line string, marks [][]int) (out []block, loose [][]int) {
 		loose = append(loose, l)
 		from = l[1]
 	}
+	beside := make([]bool, len(out)) // lo dice pegado, y no detrás de la marca
+	for i := range out {
+		g := &out[i]
+		beside[i] = reBarNext().MatchString(line[g.b:])
+		g.bar = beside[i]
+		prev := reBarPrev().FindStringIndex(line[:g.a]) // detrás de la marca: «remo con barra 1x10» es el nombre
+		for _, m := range marks {
+			g.bar = g.bar || prev != nil && prev[0] >= m[1] && closeness(line[m[1]:prev[0]]) > 1 ||
+				m[0] >= g.b && closeness(line[g.b:m[0]]) > 0 && reBarNext().MatchString(line[m[1]:])
+		}
+		if g.bar && prev != nil && slices.ContainsFunc(marks, func(m []int) bool { return m[1] <= prev[0] }) {
+			g.a = prev[0]
+		}
+	}
 	own := assign(line, out, loose, marks)
 	for i := range out {
 		g := &out[i]
@@ -488,6 +780,11 @@ func blocks(line string, marks [][]int) (out []block, loose [][]int) {
 				g.kg = max(g.kg, kg)
 			}
 			g.a, g.b = min(g.a, g.load[0]), max(g.b, g.load[1])
+		}
+		if g.bar = g.bar && g.load == nil && (beside[i] || slices.ContainsFunc(own, func(l int) bool { return l >= 0 })); g.bar {
+			if m := reBarNext().FindStringIndex(line[g.b:]); m != nil {
+				g.b += m[1]
+			}
 		}
 		if m := reOwnEffort().FindStringIndex(line[g.b:]); m != nil {
 			g.b += m[1]
@@ -551,7 +848,7 @@ func glued(line string, g block, l []int) bool { return reGlue().MatchString(gap
 // unirlos: que una serie se quede sin los suyos es lo peor, y que sobren unos que no son de un
 // calentamiento, casi.
 func assign(line string, sets []block, loads, marks [][]int) []int {
-	const nothing, orphan, never = 6, 3, 100
+	const nothing, orphan, bare, never = 6, 3, 3, 100
 	between := func(a, b int) bool { // hay una marca
 		return slices.ContainsFunc(marks, func(m []int) bool { return m[0] >= a && m[1] <= b })
 	}
@@ -601,6 +898,9 @@ func assign(line string, sets []block, loads, marks [][]int) []int {
 		}
 		if (len(sets) == 1 || len(loads) == 1) && cost >= 1 && ofWarm(g, l) {
 			cost += nothing // «3x8, 20kg de calentamiento»
+		}
+		if g.bar {
+			cost += bare // «barra 1x8 70kg, 3x5»
 		}
 		if at[1] <= g.a {
 			cost += .3
@@ -724,23 +1024,27 @@ func parseWarm(line string, nm names) (parsedLine, bool) {
 			if line[b-1] != ')' {
 				b = withEffort(line, a, b, false)
 			}
-			p := parseLine(without(line, a, b), nm)
+			cut, said := asideOf(line, a, b, all, nm)
+			p := readLine(without(cut, a, b), nm)
 			if total > 0 && len(p.Ex.Sets) > total || slices.ContainsFunc(all, func(g block) bool { return g.b > a && g.a < b }) {
 				continue // ni una serie de más, ni una sin sus kilos
 			}
-			p.Ex.Note = joinNote([]string{strings.Trim(line[a:b], "()"), p.Ex.Note})
+			p.Ex.Note = joinNote([]string{strings.Trim(line[a:b], "()"), said, p.Ex.Note})
 			return p, true
 		}
 		if i < 0 {
 			continue
 		}
 		if len(all) == 1 && len(loose) == 0 {
-			p := parseLine(strings.TrimLeft(line[:counted(line, m[0])]+" "+strings.TrimLeft(line[m[1]:], " "), separators), nm)
+			p := readLine(strings.TrimLeft(line[:counted(line, m[0])]+" "+strings.TrimLeft(line[m[1]:], " "), separators), nm)
 			p.Ex.ramp()
 			return p, true
 		}
 		g := all[i]
 		a, b = min(counted(line, m[0]), g.a), max(m[1], g.b)
+		if g.bar && b == m[1] {
+			b += len(reBarNext().FindString(line[b:])) // «1x10 calentamiento con barra»
+		}
 		if m[1] <= g.a && strings.HasSuffix(strings.TrimSpace(line[:a]), "(") { // «(aprox: 1x10 20kg, 2x8 40kg)»
 			if end := strings.IndexByte(line[b:], ')'); end >= 0 {
 				b += end
@@ -755,20 +1059,26 @@ func parseWarm(line string, nm names) (parsedLine, bool) {
 		if g.load != nil && g.load[0] > g.a && i > 0 && all[i-1].load == nil && strings.TrimSpace(line[all[i-1].b:g.a]) == "" {
 			rest = line[:a] + line[g.load[0]:g.load[1]] + " " + line[b:] // «3x8 1x5 40kg aprox»: los kilos son de las dos
 		}
-		p, warm := parseLine(rest, nm), parseLine(line[a:counted(line, m[0])]+" "+line[m[1]:b], nm)
+		said := ""
+		if rest == without(line, a, b) {
+			var cut string
+			cut, said = asideOf(line, a, b, all, nm)
+			rest = without(cut, a, b)
+		}
+		p, warm := readLine(rest, nm), readLine(line[a:counted(line, m[0])]+" "+line[m[1]:b], nm)
 		if len(p.Ex.Sets) == 0 || len(warm.Ex.Sets) == 0 || len(p.Ex.Sets)+len(warm.Ex.Sets) > total {
 			continue
 		}
 		warm.Ex.ramp()
 		at := 0
 		if i > 0 {
-			at = min(len(parseLine(reRamp().ReplaceAllString(line[:a], " "), nm).Ex.Sets), len(p.Ex.Sets))
+			at = min(len(readLine(reRamp().ReplaceAllString(line[:a], " "), nm).Ex.Sets), len(p.Ex.Sets))
 		}
 		p.Ex.Sets = slices.Insert(p.Ex.Sets, at, warm.Ex.Sets...)
 		p.Ex.PerSide = p.Ex.PerSide || warm.Ex.PerSide
 		p.Ex.plain = p.Ex.plain || warm.Ex.plain
 		p.Ex.measure(nm.kind(p.Ex.Key))
-		p.Ex.Note = joinNote([]string{p.Ex.Note, warm.Ex.Name, warm.Ex.Note})
+		p.Ex.Note = joinNote([]string{p.Ex.Note, warm.Ex.Name, warm.Ex.Note, said})
 		return p, true
 	}
 	return parsedLine{}, false
@@ -786,6 +1096,22 @@ func (e *exerciseLog) ramp() {
 // without quita line[a:b] de la línea, y lo que lo unía con lo de detrás («y luego»).
 func without(line string, a, b int) string {
 	return strings.TrimLeft(line[:a]+" "+line[b+len(reThen().FindString(line[b:])):], separators)
+}
+
+// asideOf quita de la línea lo que se comenta entre el calentamiento, line[a:b], y las series de
+// detrás, si delante solo está el nombre: «squat calentamiento 1x8 40kg dolor ingle, 3x5 60kg».
+func asideOf(line string, a, b int, all []block, nm names) (rest, said string) {
+	i := slices.IndexFunc(all, func(g block) bool { return g.a >= b })
+	if i < 0 || slices.ContainsFunc(all, func(g block) bool { return g.b <= a }) {
+		return line, ""
+	}
+	between := line[b:all[i].a]
+	said = strings.Trim(between, separators+"()")
+	if _, ok := nm.resolve(cleanName(line[:a])); !ok || reLoad().MatchString(between) || reEffort().MatchString(between) || reRamp().MatchString(between) ||
+		reThen().FindString(between) == between || strings.HasPrefix(" "+said, cmp.Or(reBeside().FindString(" "+said), "\x00")) {
+		return line, ""
+	}
+	return line[:b] + " " + line[all[i].a:], said
 }
 
 // withEffort alarga line[a:b] con el RIR de detrás si es suyo: seguro, o porque las de trabajo van
@@ -891,8 +1217,14 @@ func marked(line string, m []int, all []block, nm names) int {
 	}
 	a, b := 0, 0
 	mark, text := line[m[0]:m[1]], strings.TrimLeft(line[m[1]:], " :-–—")
+	// «1x10 calentamiento con barra»: la de delante.
+	light := before >= 0 && all[before].bar && reBarNext().MatchString(text)
+	unknown := func(i int) bool { return all[i].kg == 0 && !all[i].bar }
 	if after >= 0 {
 		gap := line[m[1]:all[after].a]
+		if light {
+			gap = gap[len(reBarNext().FindString(gap)):]
+		}
 		a = closeness(gap)
 		switch {
 		case len(all) > 1 && reWith().MatchString(gap):
@@ -922,7 +1254,7 @@ func marked(line string, m []int, all []block, nm names) int {
 	if before >= 0 && !enclosed && all[before].b <= m[0] {
 		b = closeness(line[all[before].effort:max(m[0], all[before].effort)])
 	}
-	if r, _ := utf8.DecodeRuneInString(text); b > 0 && a == 0 && !strings.Contains(mark, ")") && (unicode.IsLetter(r) || unicode.IsDigit(r)) && !reOwnEffort().MatchString(text) &&
+	if r, _ := utf8.DecodeRuneInString(text); b > 0 && a == 0 && !light && !strings.Contains(mark, ")") && (unicode.IsLetter(r) || unicode.IsDigit(r)) && !reOwnEffort().MatchString(text) &&
 		!(b == 3 && isAbout(line, m) && reEasy().MatchString(line[m[1]:])) {
 		b = 0 // «calentamiento en cinta», «calentamiento 10 min»
 	}
@@ -936,7 +1268,7 @@ func marked(line string, m []int, all []block, nm names) int {
 	switch {
 	case a == 0 && b == 0:
 		return -1
-	case a == b && (all[before].kg == 0 || all[after].kg == 0 || all[before].kg == all[after].kg):
+	case a == b && (unknown(before) || unknown(after) || all[before].kg == all[after].kg):
 		return -1
 	case a > b && b > 0 && all[after].kg > all[before].kg:
 		return -1 // «1x8 40kg, aprox 3x5 70kg»: no está claro
@@ -1038,6 +1370,11 @@ func overlaps(spans []span, a, b int) bool {
 // separators son los signos que separan y no dicen nada en una punta, también los de lo que
 // escribe la app («4×6–10 · 20 kg · RIR 2», «1×8 + 3×5», «Remo — 3×8»).
 const separators = " \t.,;:|·•+/-–—"
+
+// named dice si un texto puede ser el nombre de un ejercicio: «10», «x 10» o «8 reps», no.
+func named(s string) bool {
+	return strings.ContainsFunc(reCounts().ReplaceAllString(s, ""), unicode.IsLetter)
+}
 
 // cleanName quita al nombre la puntuación de las puntas.
 func cleanName(s string) string { return strings.Trim(s, separators+"(") }
