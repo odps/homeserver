@@ -35,6 +35,7 @@ type routineItem struct {
 	NoRIR    bool   `json:"sin_rir,omitempty"`   // no se busca ningún RIR
 	EachSide bool   `json:"cada_lado,omitempty"` // las repeticiones son de cada lado
 	Group    string `json:"pareja,omitempty"`    // los que comparten valor se hacen alternando
+	Hand     string `json:"carga,omitempty"`     // qué dice el fichero que son los kg; solo para volver a sacarlo
 
 	goal *goal  // el de la semana, si se está siguiendo (routine.on)
 	kind string // cómo se mide, si es uno propio (store.routines)

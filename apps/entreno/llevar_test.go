@@ -345,3 +345,50 @@ func TestAIPage(t *testing.T) {
 		}
 	}
 }
+
+// Lo que se lleva se puede volver a importar: el mismo plan, sin nada que confirmar ni que cambiar.
+func TestPlanRoundTrip(t *testing.T) {
+	e := newWebEnv(t)
+	p, list := outPlanFor("")
+	p.UID, p.ID = "", "ida-y-vuelta"
+	key, err := e.svc.store.addCustom(t.Context(), "ana", "Plancha rara", "time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list[0].Items[1].Key = key
+	list[0].Items = slices.Delete(list[0].Items, 2, 3) // el formato no admite dos veces el mismo
+	list[0].Items[0].Hand = "total"
+	for i := range list {
+		list[i].ID, list[i].UID, list[i].Plan = 0, "", ""
+	}
+	if _, err := e.svc.store.savePlan(t.Context(), "ana", p, list); err != nil {
+		t.Fatal(err)
+	}
+	take := func() string {
+		t.Helper()
+		active, err := e.svc.store.activePlan(t.Context(), "ana")
+		if err != nil || active == nil {
+			t.Fatal(err)
+		}
+		all, _ := e.svc.store.routines(t.Context(), "ana")
+		custom, _ := e.svc.store.customs(t.Context(), "ana")
+		out, err := exportPlan(*active, slices.DeleteFunc(all, func(r routine) bool { return r.Plan != active.UID }), custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	first := take()
+	body := e.planUpload("ana", first, "", "")
+	wants(t, body, "Cambia el plan que sigues", "reconocidos")
+	if strings.Contains(body, "por confirmar") {
+		t.Error("pregunta lo que ya sabe")
+	}
+	e.planSaved("ana", formOfPlan(body, first))
+	if again := take(); again != first {
+		t.Errorf("sale\n%s\nvuelve\n%s", first, again)
+	}
+	if list, _ := e.svc.store.plans(t.Context(), "ana"); len(list) != 1 {
+		t.Error("hay dos planes")
+	}
+}

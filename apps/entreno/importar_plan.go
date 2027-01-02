@@ -333,7 +333,9 @@ func (f *planFile) step(it fileItem, session string) warmLine {
 		}
 		l.Amount = goalText(g, kind, it.EachSide, false)
 	}
-	if it.Note != "" || len(it.Goals) > 1 {
+	if len(it.Goals) == 0 && utf8.RuneCountInString(it.Note) <= maxWarmAmount { // «5 de cada una»
+		l.Amount = it.Note
+	} else if it.Note != "" || len(it.Goals) > 1 {
 		f.skipped = append(f.skipped, fmt.Sprintf("De «%s», en «%s», la nota o los cambios por semanas: un paso solo lleva nombre y cantidad.", l.Name, session))
 	}
 	return l

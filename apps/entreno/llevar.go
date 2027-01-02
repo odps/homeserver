@@ -112,6 +112,7 @@ func exportPlan(p plan, sessions []routine, custom map[string]customData) ([]byt
 			if e.Load == "" && slices.ContainsFunc(goals, func(g goal) bool { return g.Kg != nil }) { // cero kilos, dicho
 				e.Load = "sin_carga"
 			}
+			e.Load = cmp.Or(it.Hand, e.Load)
 			s.Items = append(s.Items, outItem{e, it.EachSide, it.Group, it.RestSec, it.Note, goals})
 		}
 		for _, l := range r.Mobility {

@@ -1,6 +1,7 @@
 package entreno
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -236,6 +237,7 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	for _, fi := range f.items {
 		p := d.pick(fi, in, bad)
 		it := fi.routineItem
+		it.Hand = fi.hand
 		it.Key = p.key
 		name := p.appName(d.custom)
 		if seen[fold(name)] != "" {
@@ -259,7 +261,7 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 		}
 		if k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key }); d.file.short && k >= 0 {
 			b := was.Items[k]
-			it.RestSec, it.Group, it.EachSide = b.RestSec, b.Group, b.EachSide || it.EachSide
+			it.RestSec, it.Group, it.EachSide, it.Hand = b.RestSec, b.Group, b.EachSide || it.EachSide, cmp.Or(it.Hand, b.Hand)
 		}
 		groups[it.Group]++
 		r.Items, of = append(r.Items, it), append(of, p)

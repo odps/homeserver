@@ -535,6 +535,7 @@ func readRoutineForm(r *http.Request, old routine, custom map[string]string, nam
 			for i := range it.Goals {
 				it.Goals[i].Kg = nil
 			}
+			it.Hand = ""
 		}
 		it.Key, it.Note = row.Key, row.Note
 		wrong := ""
