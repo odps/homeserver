@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,12 +51,30 @@ type recordResult struct {
 	SessionID int64         `json:"sesion"`
 	Saved     []exerciseLog `json:"apuntados"`
 	Unknown   []string      `json:"sin_reconocer,omitempty"`
+	Likely    []likeness    `json:"parecidos,omitempty"` // de Unknown, los que se parecen a alguno
 	Notes     []string      `json:"notas,omitempty"`
 }
 
+// likeness es un nombre que no se ha reconocido, pero se parece a un ejercicio: hay que preguntar.
+type likeness struct {
+	Name     string `json:"escrito"`
+	Key      string `json:"clave"`
+	Exercise string `json:"se_parece_a"`
+}
+
+// likely son, de unos nombres sin reconocer, los que se parecen a un ejercicio.
+func (m *matcher) likely(names []string) (out []likeness) {
+	for _, n := range dedupe(names) {
+		if key, how := m.match(n); how != matchNone {
+			out = append(out, likeness{n, key, m.name(key)})
+		}
+	}
+	return out
+}
+
 // record apunta un texto en el formato de las notas en la sesión de ese día
-// (la crea si no hay). Los nombres que no reconoce no se guardan: se
-// devuelven para asignarlos.
+// (la crea si no hay). Los nombres que no reconoce, o que solo se parecen, no se
+// guardan: se devuelven para asignarlos.
 func (s *service) record(ctx context.Context, owner, text string, at time.Time, source string) (recordResult, error) {
 	nm, err := s.store.matcherFor(ctx, owner)
 	if err != nil {
@@ -71,9 +90,14 @@ func (s *service) record(ctx context.Context, owner, text string, at time.Time, 
 		res.Saved = append(res.Saved, e)
 	}
 	res.Notes = notes
+	res.Likely = nm.likely(res.Unknown)
 	if len(res.Saved) == 0 {
 		if len(res.Unknown) > 0 {
-			return res, app.Bad(fmt.Sprintf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", ")))
+			msg := fmt.Sprintf("no reconozco %s: dime a qué ejercicio corresponde", strings.Join(res.Unknown, ", "))
+			for _, l := range res.Likely {
+				msg += fmt.Sprintf(". «%s» se parece a «%s» (%s): ¿es ese?", l.Name, l.Exercise, l.Key)
+			}
+			return res, app.Bad(msg)
 		}
 		return res, app.Bad("no he encontrado ningún ejercicio (escribe, por ejemplo: «Lat machine 3x10 50kg rir 2»)")
 	}
@@ -101,7 +125,8 @@ type importPreview struct {
 	Created  time.Time
 	Sessions []importSession
 	Unknown  map[string]int // nombre → veces
-	Already  int            // días que ya estaban importados
+	Likely   []likeness
+	Already  int // días que ya estaban importados
 }
 
 // imports guarda las vistas previas media hora (en memoria: el fichero no
@@ -161,6 +186,7 @@ func (s *service) previewImport(ctx context.Context, owner, text string) (*impor
 			p.Already++
 		}
 	}
+	p.Likely = nm.likely(sortedKeys(p.Unknown))
 	s.imports.put(p)
 	return p, nil
 }
@@ -172,6 +198,10 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 	p, ok := s.imports.get(owner, id)
 	if !ok {
 		return 0, 0, app.Bad("la vista previa ha caducado: vuelve a subir el fichero")
+	}
+	custom, err := s.store.customs(ctx, owner)
+	if err != nil {
+		return 0, 0, err
 	}
 	keys := map[string]string{}
 	for name := range p.Unknown {
@@ -185,7 +215,7 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 			keys[name] = key
 			s.store.setAlias(ctx, owner, name, key)
 		default:
-			if _, ok := lookup(to); !ok {
+			if _, ok := lookup(to); !ok && custom[to].Name == "" {
 				return 0, 0, app.Bad(fmt.Sprintf("ejercicio desconocido: %s", to))
 			}
 			keys[name] = to
@@ -203,6 +233,8 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 		for _, e := range x.Exercises {
 			if e.Key == "" {
 				e.Key = keys[e.Name]
+				e.Sets = slices.Clone(e.Sets) // la vista previa se puede confirmar otra vez
+				e.measure((&matcher{customs: custom}).kind(e.Key))
 			}
 			if e.Key != "" {
 				exs = append(exs, e)
@@ -222,40 +254,68 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 
 // ---- Cálculos ----
 
-// e1RM es el máximo estimado a una repetición (Epley), contando el RIR como
-// repeticiones que quedaban.
+// max1RM son las repeticiones, con las que quedaban, hasta las que se estima el 1RM: con más, la
+// fórmula se dispara (50 con 45 kg darían 120).
+const max1RM = 12
+
+// e1RM es el máximo estimado a una repetición, o 0 si de esa serie no se puede sacar.
 func e1RM(st setLog) float64 {
-	if st.Kg <= 0 || st.Reps <= 0 {
+	if st.Type == setRamp || st.reserve() > max1RM {
 		return 0
 	}
-	reps := st.Reps
-	if st.RIR != nil {
-		reps += *st.RIR
-	}
-	if reps == 1 {
-		return st.Kg
-	}
-	return math.Round(st.Kg*(1+float64(reps)/30)*10) / 10
+	return epley(st)
 }
 
-// best es la mejor serie de un ejercicio (por 1RM estimado; sin carga, por
-// repeticiones, segundos o metros).
+// reserve son las repeticiones que se podían hacer: las hechas y el RIR.
+func (st setLog) reserve() int {
+	if st.RIR != nil {
+		return st.Reps + *st.RIR
+	}
+	return st.Reps
+}
+
+// epley es la fórmula del 1RM, sin tope: para comparar un ejercicio consigo mismo.
+func epley(st setLog) float64 {
+	switch {
+	case st.Kg <= 0 || st.Reps <= 0:
+		return 0
+	case st.reserve() == 1:
+		return st.Kg
+	}
+	return math.Round(st.Kg*(1+float64(st.reserve())/30)*10) / 10
+}
+
+// best es la mejor serie de un ejercicio y su 1RM estimado. Si de ninguna se puede sacar, la de
+// más carga y, a igual carga, más repeticiones, segundos o metros.
 func best(e exerciseLog) (setLog, float64) {
 	var top setLog
-	topV := -1.0
+	topRM, topV := 0.0, -1.0
 	for _, st := range e.Sets {
-		v := e1RM(st)
-		if v == 0 {
-			v = float64(st.Reps) + float64(st.Seconds) + st.Meters
-			if st.Kg > 0 {
-				v += st.Kg * 1000
-			}
+		if st.Type == setRamp {
+			continue
 		}
-		if v > topV {
-			top, topV = st, v
+		rm, v := e1RM(st), st.Kg*100000+float64(st.Reps)+float64(st.Seconds)+st.Meters
+		if rm > topRM || rm == topRM && v > topV {
+			top, topRM, topV = st, rm, v
 		}
 	}
-	return top, e1RM(top)
+	return top, topRM
+}
+
+// countWork son las series sin las de aproximación.
+func countWork(sets []setLog) (n int) {
+	for _, st := range sets {
+		if st.Type != setRamp {
+			n++
+		}
+	}
+	return n
+}
+
+// sided dice si la carga es de cada lado: lo dice el catálogo y, en los demás, lo escrito.
+func (e exerciseLog) sided() bool {
+	ex, _ := lookup(e.Key)
+	return ex.PerSide || e.PerSide
 }
 
 // summarize resume las series: «3×10 · 50 kg · RIR 2», juntando las iguales.
@@ -269,7 +329,7 @@ func summarize(e exerciseLog) string {
 		for j < len(e.Sets) && sameSet(e.Sets[i], e.Sets[j]) {
 			j++
 		}
-		parts = append(parts, setText(j-i, e.Sets[i], e.PerSide))
+		parts = append(parts, setText(j-i, e.Sets[i], e.sided()))
 		i = j
 	}
 	return strings.Join(parts, " + ")
@@ -283,10 +343,14 @@ func sameSet(a, b setLog) bool {
 	if b.RIR != nil {
 		rb = *b.RIR
 	}
-	return a.Reps == b.Reps && a.Seconds == b.Seconds && a.Meters == b.Meters && a.Kg == b.Kg && ra == rb
+	return a.Reps == b.Reps && a.Seconds == b.Seconds && a.Meters == b.Meters && a.Kg == b.Kg && ra == rb && a.Type == b.Type
 }
 
 func setText(n int, st setLog, perSide bool) string {
+	if st.Type == setRamp {
+		st.Type = ""
+		return setText(n, st, perSide) + rampText
+	}
 	var s string
 	switch {
 	case st.Reps == 0 && st.Seconds == 0 && st.Meters == 0:
@@ -321,6 +385,9 @@ func setText(n int, st setLog, perSide bool) string {
 	}
 	return s
 }
+
+// rampText va detrás de una serie que no cuenta; parseRamp lo lee.
+const rampText = " · aproximación"
 
 // trimNum es una cifra con los decimales que tenga (dos como mucho) y coma. Sin punto de
 // miles: también va en los campos y en los botones, que se vuelven a leer.

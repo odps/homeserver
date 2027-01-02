@@ -268,7 +268,7 @@ func TestPlanTodayOp(t *testing.T) {
 	if b := r.Items[0]; b.Sets != 3 || b.Target.Kg != 40 || b.Target.RIR == nil || *b.Target.RIR != 3 || b.Goal != "3×8 · 40 kg · RIR 3" || b.Group != "" || b.EachSide {
 		t.Errorf("press: %+v", b)
 	}
-	if x := r.Items[2]; x.Group != "1" || !x.EachSide || x.Target.RIR != nil || x.Goal != "3×10 por lado · 20 kg" || r.Items[1].Group != "1" {
+	if x := r.Items[2]; x.Group != "1" || !x.EachSide || x.Target.RIR != nil || x.Goal != "3×10 por lado · 20 kg por lado" || r.Items[1].Group != "1" {
 		t.Errorf("remo: %+v", x)
 	}
 	if got := e.op("luis", "today.get", obj{}, 200, nil); got != luis {
@@ -593,7 +593,7 @@ func TestPlanTools(t *testing.T) {
 		return out, msg
 	}
 	d, msg := hoy(nil)
-	if msg != "" || d.Plan != "Ciclo de prueba: Semana 1 de 6 · Vuelta" || d.Rutina != "Torso" || d.Aviso != "" || len(d.Movilidad) != 2 || d.Ejercicios[1].Group != "1" || d.Ejercicios[2].Goal != "3×10 por lado · 20 kg" {
+	if msg != "" || d.Plan != "Ciclo de prueba: Semana 1 de 6 · Vuelta" || d.Rutina != "Torso" || d.Aviso != "" || len(d.Movilidad) != 2 || d.Ejercicios[1].Group != "1" || d.Ejercicios[2].Goal != "3×10 por lado · 20 kg por lado" {
 		t.Errorf("%s %+v", msg, d)
 	}
 	if _, msg = hoy(obj{"rutina": "Extra"}); !strings.Contains(msg, "no toca") {

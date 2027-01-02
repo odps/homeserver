@@ -109,7 +109,7 @@ func TestAnalyze(t *testing.T) {
 		t.Fatalf("por lado: %v", f.Total.Volume)
 	}
 	own := by["u7"]
-	if ch, ok := own.Change(); own.Name != "Blorpo propio" || !ok || own.FirstReps != 10 || own.LastReps != 13 || math.Round(ch) != 30 {
+	if ch, ok := own.Change(); own.Name != "Blorpo propio" || !ok || own.Unit != markReps || own.First != 10 || own.Last != 13 || math.Round(ch) != 30 {
 		t.Fatalf("propio sin carga: %+v %v", own, ch)
 	}
 	if a.Exercises[0].Key != "bench_press" && a.Exercises[0].Key != "u7" {

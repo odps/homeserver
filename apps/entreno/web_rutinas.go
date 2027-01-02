@@ -1,6 +1,7 @@
 package entreno
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -147,7 +148,7 @@ func itemText(it routineItem) string { return aimText(it) + " · descanso " + re
 
 // aimText es lo que se busca: «3 × 8–10 por lado · 20 kg · RIR 2».
 func aimText(it routineItem) string {
-	s := fmt.Sprintf("%d × %s%s", it.Sets, amountRange(it), unitSuffix(kindOfKey(it.Key)))
+	s := fmt.Sprintf("%d × %s%s", it.Sets, amountRange(it), unitSuffix(cmp.Or(it.kind, kindOfKey(it.Key))))
 	if it.EachSide {
 		s += " por lado"
 	}

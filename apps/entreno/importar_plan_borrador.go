@@ -32,14 +32,6 @@ const (
 	usualWeeks = 12
 )
 
-// planMatch es el ejercicio de un nombre, y si es seguro.
-func planMatch(m *matcher, name string) (key string, sure bool) {
-	if key, sure = m.exact(name); !sure {
-		key, _ = m.resolve(name)
-	}
-	return key, sure
-}
-
 // planPick es un ejercicio del fichero y cuál es en la app.
 type planPick struct {
 	ID, Name string
@@ -299,8 +291,8 @@ func (d *planDraft) pick(it fileItem, in planForm, bad *firstBad) *planPick {
 			p.Name = e.Name
 		}
 	}
-	found, sure := planMatch(d.names, p.Name)
-	sure = sure || valid && fold(p.Name) == fold(e.Name)
+	found, how := d.names.match(p.Name)
+	sure := how >= matchSure || valid && fold(p.Name) == fold(e.Name)
 	switch {
 	case valid && (found == it.key && sure || fold(p.Name) == fold(e.Name)):
 		p.State, p.key = stateExact, it.key
@@ -309,23 +301,23 @@ func (d *planDraft) pick(it fileItem, in planForm, bad *firstBad) *planPick {
 		if found == "" || found == it.key {
 			p.Why = "La clave es de este ejercicio, pero el nombre no me suena."
 		}
-		p.offer(it.key, e.Name)
-		p.offer(found, exerciseName(found, "", d.custom))
+		d.offer(p, it.key, e.Name)
+		d.offer(p, found, exerciseName(found, "", d.custom))
 	case sure:
 		p.State, p.key = stateExact, found
 	case found != "":
-		p.offer(found, exerciseName(found, "", d.custom))
+		d.offer(p, found, exerciseName(found, "", d.custom))
 	default:
 		p.State = stateUnknown
 	}
-	if p.State == stateExact && !p.fits(p.key) {
+	if p.State == stateExact && !d.fits(p, p.key) {
 		// La plancha por repeticiones no es la de la app: 10 serían segundos.
 		p.New = fmt.Sprintf("%s (por %s)", p.Name, kindWords[p.kind])
 		if key, ok := d.names.exact(p.New); ok {
 			p.key = key
 			return p
 		}
-		p.Why = fmt.Sprintf("En la app va por %s, y el plan lo pide por %s.", kindWords[kindOfKey(p.key)], kindWords[p.kind])
+		p.Why = fmt.Sprintf("En la app va por %s, y el plan lo pide por %s.", kindWords[d.names.kind(p.key)], kindWords[p.kind])
 		p.State, p.key, p.Sel = stateLikely, "", pickNew
 	} else if p.State == stateExact {
 		return p
@@ -343,13 +335,12 @@ func (d *planDraft) pick(it fileItem, in planForm, bad *firstBad) *planPick {
 var kindWords = map[string]string{"reps": "repeticiones", "time": "segundos", "distance": "metros"}
 
 // fits dice si un ejercicio se mide como pide el plan. De los propios no se sabe.
-func (p *planPick) fits(key string) bool {
-	e, ok := lookup(key)
-	return p.kind == "" || !ok || e.Kind == p.kind
+func (d *planDraft) fits(p *planPick, key string) bool {
+	return p.kind == "" || d.names.kind(key) == p.kind
 }
 
-func (p *planPick) offer(key, name string) {
-	if key != "" && p.fits(key) && !slices.Contains(p.Options, option{key, name}) {
+func (d *planDraft) offer(p *planPick, key, name string) {
+	if key != "" && d.fits(p, key) && !slices.Contains(p.Options, option{key, name}) {
 		p.Options = append(p.Options, option{key, name})
 	}
 }
@@ -369,8 +360,8 @@ func (d *planDraft) choose(p *planPick, in planForm, bad *firstBad) {
 	case p.Sel == pickOther:
 		if p.key = keyOfName(p.Other, d.custom, d.names); p.key == "" {
 			bad.add("o_"+p.ID, fmt.Sprintf("No conozco «%s»: elige uno de la lista.", p.Other))
-		} else if !p.fits(p.key) {
-			bad.add("o_"+p.ID, fmt.Sprintf("«%s» va por %s, y el plan lo pide por %s.", p.Other, kindWords[kindOfKey(p.key)], kindWords[p.kind]))
+		} else if !d.fits(p, p.key) {
+			bad.add("o_"+p.ID, fmt.Sprintf("«%s» va por %s, y el plan lo pide por %s.", p.Other, kindWords[d.names.kind(p.key)], kindWords[p.kind]))
 		}
 	case slices.ContainsFunc(p.Options, func(o option) bool { return o.Key == p.Sel }):
 		p.key = p.Sel

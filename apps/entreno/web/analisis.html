@@ -34,7 +34,7 @@
   <dl class="stats">{{range $a.Cards}}
     <div class="stat"><dt class="stat-label">{{.Label}}</dt><dd class="stat-value tnum">{{.Value}}</dd>{{with .Note}}<dd class="stat-meta">{{.}}</dd>{{end}}{{if .Delta}}<dd class="stat-meta chg{{if .Down}} down{{else}} up{{end}}">{{.Delta}}</dd>{{end}}</div>{{end}}
   </dl>
-  <p class="quiet">El periodo anterior es uno igual de largo justo antes. Las series de trabajo son las que llevan al menos el 80 % de la carga más alta de ese ejercicio ese día (sin carga, todas); el volumen suma kg × repeticiones de esas series (con carga por lado, los dos lados).</p>
+  <p class="quiet">El periodo anterior es uno igual de largo justo antes. Las series de trabajo son las que llevan al menos el 80 % de la carga más alta de ese ejercicio ese día (sin carga, todas), salvo lo que digas al corregir cada una; el volumen suma kg × repeticiones de esas series (con carga por lado, los dos lados).</p>
 </section>
 
 <section class="group">
@@ -52,7 +52,7 @@
     </tbody>
   </table>
   </div>
-  <p class="quiet">«Mejor» y «Progresión» usan el 1RM estimado (Epley, con el RIR); sin carga, las repeticiones de la mejor serie. La progresión compara la primera y la última sesión del periodo.</p>
+  <p class="quiet">«Mejor» y «Progresión» usan el 1RM estimado (Epley, con el RIR, hasta 12 repeticiones); si no lo hay, la carga y, sin carga, las repeticiones de la mejor serie. La progresión compara la primera y la última sesión del periodo.</p>
 </section>
 
 <section class="group">
@@ -68,7 +68,7 @@
     </tbody>
   </table>
   </div>
-  <p class="quiet">En cada ejercicio, la mejor marca de cada {{if eq $a.By "mes"}}mes{{else}}semana{{end}} (1RM estimado o repeticiones); «·», no se hizo.{{if $a.More}} Salen los ejercicios más frecuentes; los otros {{$a.More}} están en la tabla de arriba y en el CSV.{{end}}</p>
+  <p class="quiet">En cada ejercicio, la mejor marca de cada {{if eq $a.By "mes"}}mes{{else}}semana{{end}} (1RM estimado, carga o repeticiones); «·», no se hizo.{{if $a.More}} Salen los ejercicios más frecuentes; los otros {{$a.More}} están en la tabla de arriba y en el CSV.{{end}}</p>
 </section>
 
 {{with $a.Muscles}}

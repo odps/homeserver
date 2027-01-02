@@ -1,7 +1,7 @@
 {{define "apuntar.html"}}{{template "head" .}}
 {{if .Unknown}}
 <section class="hero">
-  <h1 class="titular">{{if eq (len .Unknown) 1}}Un nombre sin reconocer{{else}}{{len .Unknown}} nombres sin reconocer{{end}}</h1>
+  <h1 class="titular">{{if eq (len .Unknown) 1}}Falta un ejercicio{{else}}Faltan {{len .Unknown}} ejercicios{{end}}</h1>
   <div class="hero-meta">
     {{if .Partial}}<span>Lo demás ya está apuntado</span><a href="{{.Base}}/sesion/{{.SessionID}}">Ver la sesión</a>{{else}}<span>Aún no se ha apuntado nada</span>{{end}}
   </div>
@@ -15,18 +15,19 @@
 {{end}}
 
 <form class="panel" method="post" action="{{.Base}}/alias">
-  <h2 class="titulo">¿Qué ejercicio es?</h2>
-  <p class="help">Elige a cuál corresponde cada nombre. Se recuerda: la próxima vez ya lo reconoce.</p>
+  <h2 class="titulo">¿Qué ejercicio{{if eq (len .Unknown) 1}} es{{else}}s son{{end}}?</h2>
+  <p class="help">Mira cada nombre y cambia el que no sea. Se recuerda: la próxima vez ya lo reconoce.</p>
   <input type="hidden" name="texto" value="{{.Text}}">
   <input type="hidden" name="fecha" value="{{.Date}}">
   {{if .Partial}}<input type="hidden" name="parcial" value="1"><input type="hidden" name="sesion" value="{{.SessionID}}">{{end}}
-  {{range .Unknown}}{{$sel := .Sel}}
+  {{range .Unknown}}
   <input type="hidden" name="n_{{.Index}}" value="{{.Name}}">
-  <label class="field">«{{.Name}}»
+  <label class="field">«{{.Name}}» <span class="help">{{if .Like}}¿Es este? {{.Like.Exercise}}. Si no, elige otro o créalo.{{else}}No lo conozco.{{end}}</span>
     <select name="m_{{.Index}}">
-      <option value=""{{if eq $sel ""}} selected{{end}}>No apuntar</option>
-      <option value="nuevo"{{if eq $sel "nuevo"}} selected{{end}}>Crear como ejercicio propio</option>
-      {{range $.Groups}}<optgroup label="{{.Label}}">{{range .Options}}<option value="{{.Key}}"{{if eq .Key $sel}} selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+      {{with .Like}}<option value="{{.Key}}" selected>{{.Exercise}}</option>{{end}}
+      <option value="">No apuntar</option>
+      <option value="nuevo">Nuevo: crear como ejercicio propio</option>
+      {{range $.Groups}}<optgroup label="{{.Label}}">{{range .Options}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</optgroup>{{end}}
     </select></label>
   {{end}}
   <div class="actions">
@@ -59,6 +60,7 @@ Rir 2" {{.Invalid "texto"}}>{{.Text}}</textarea>{{.FieldError "texto"}}</label>
         <li><code>3x10 50kg</code>: series × repeticiones y carga. <code>50/55/60kg</code>, una carga por serie.</li>
         <li><code>3x45s</code>, <code>2min</code>: por tiempo. <code>3x20m</code>: por distancia.</li>
         <li><code>12kg/ea</code>: carga por lado o por mano.</li>
+        <li><code>1x8 40kg aprox</code> o <code>calentamiento</code>: esa serie no cuenta.</li>
         <li><code>rir 2</code> o <code>rpe 8</code> en la línea; <code>Rir 2</code> solo, para el ejercicio de arriba.</li>
         <li>Una línea con solo series (<code>3x8 8kg</code>) se suma al ejercicio anterior. El texto suelto queda como nota.</li>
       </ul>

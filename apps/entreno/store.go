@@ -443,14 +443,16 @@ func (s store) matcherFor(ctx context.Context, owner string) (*matcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	custom, err := s.customNames(ctx, owner)
+	custom, err := s.customs(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	for key, name := range custom {
-		al[name] = key
+	for key, c := range custom {
+		al[c.Name] = key
 	}
-	return newMatcher(al), nil
+	m := newMatcher(al)
+	m.customs = custom
+	return m, nil
 }
 
 // sortedKeys es un ayudante para listados estables.
@@ -554,12 +556,13 @@ func (st setLog) seen() string {
 	if st.RIR != nil {
 		rir = strconv.Itoa(*st.RIR)
 	}
-	return fmt.Sprint(st.Reps, " ", st.Seconds, " ", st.Meters, " ", st.Kg, " ", rir)
+	return strings.TrimSpace(fmt.Sprint(st.Reps, " ", st.Seconds, " ", st.Meters, " ", st.Kg, " ", rir, " ", st.Type))
 }
 
 // editSet busca la serie con ese id y la cambia por st, o la quita si es nil. found dice si
 // estaba. Mira todos los ejercicios: el suyo puede haber cambiado de clave (moveExercise).
-// was es lo que se veía al corregirla («» si da igual): si ya no es eso, errSetChanged.
+// Con sameType, en st queda el tipo que tenía. was es lo que se veía al corregirla («» si da
+// igual): si ya no es eso, errSetChanged.
 func (s store) editSet(ctx context.Context, owner, id, was string, st *setLog, now time.Time) (day time.Time, found bool, err error) {
 	err = s.change(ctx, owner, func(tx pgx.Tx) error {
 		type row struct {
@@ -591,6 +594,9 @@ func (s store) editSet(ctx context.Context, owner, id, was string, st *setLog, n
 				return errSetChanged
 			}
 			if st != nil {
+				if st.sameType {
+					st.Type = x.e.Sets[i].Type
+				}
 				x.e.Sets[i] = *st
 			} else if x.e.Sets = slices.Delete(x.e.Sets, i, i+1); len(x.e.Sets) == 0 && x.e.Note == "" {
 				return s.dropEntry(ctx, tx, owner, x.e.row, x.sid)

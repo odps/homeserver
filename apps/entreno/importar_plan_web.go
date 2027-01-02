@@ -264,7 +264,7 @@ func (d *planDraft) viewItem(i, j int, it routineItem) planItemView {
 	}
 	kind := p.kind
 	if kind == "" {
-		kind = kindOfKey(it.Key)
+		kind = d.names.kind(it.Key)
 	}
 	kilos := false
 	for _, g := range it.Goals {

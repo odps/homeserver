@@ -30,14 +30,14 @@ var catalog = []exercise{
 	// --- Pecho ---
 	{
 		Key: "bench_press", Name: "Press de banca con barra",
-		Aliases: []string{"bench press", "bench", "banca", "banca pecho", "press banca", "press de banca", "barbell bench press", "bb bench", "flat bench", "panca piana", "distensioni su panca"},
+		Aliases: []string{"bench press", "bench", "banca", "banca pecho", "press banca", "press de banca", "barbell bench press", "bb bench", "flat bench", "panca piana", "distensioni su panca", "press plano con barra"},
 		Kind:    "reps", Equipment: "barra", Step: 2.5,
 		Muscles: []string{"pecho"}, Secondary: []string{"triceps", "hombro"},
 		Wger: 73, Fedb: "Barbell_Bench_Press_-_Medium_Grip",
 	},
 	{
 		Key: "dumbbell_bench_press", Name: "Press de banca con mancuernas",
-		Aliases: []string{"dumbbell bench press", "dumbell bench press", "db bench", "db bench press", "dumbbell press", "flat dumbbell press", "press banca mancuernas", "press con mancuernas", "panca piana manubri"},
+		Aliases: []string{"dumbbell bench press", "dumbell bench press", "db bench", "db bench press", "dumbbell press", "flat dumbbell press", "press banca mancuernas", "press con mancuernas", "panca piana manubri", "press plano con mancuernas"},
 		Kind:    "reps", Equipment: "mancuerna", Step: 2, PerSide: true,
 		Muscles: []string{"pecho"}, Secondary: []string{"triceps", "hombro"},
 		Wger: 75, Fedb: "Dumbbell_Bench_Press",
@@ -145,7 +145,7 @@ var catalog = []exercise{
 	// --- Espalda ---
 	{
 		Key: "lat_pulldown", Name: "Jalón al pecho",
-		Aliases: []string{"lat", "lat machine", "lat pulldown", "lat pull down", "pulldown", "wide grip pulldown", "jalon", "jalon polea alta", "polea al pecho", "lat machine avanti"},
+		Aliases: []string{"lat", "lat machine", "lat pulldown", "lat pull down", "pulldown", "wide grip pulldown", "jalon", "jalon polea alta", "polea al pecho", "lat machine avanti", "jalon prono"},
 		Kind:    "reps", Equipment: "polea", Step: 5,
 		Muscles: []string{"espalda"}, Secondary: []string{"biceps"},
 		Wger: 1702, Fedb: "Wide-Grip_Lat_Pulldown",
@@ -166,7 +166,7 @@ var catalog = []exercise{
 	},
 	{
 		Key: "pull_up", Name: "Dominadas",
-		Aliases: []string{"pull up", "pull ups", "pullups", "pullup", "dominada", "trazioni", "trazioni alla sbarra"},
+		Aliases: []string{"pull up", "pull ups", "pullups", "pullup", "dominada", "trazioni", "trazioni alla sbarra", "dominadas pronas", "dominadas agarre prono"},
 		Kind:    "reps", Equipment: "peso corporal", Step: 2.5, Bodyweight: true,
 		Muscles: []string{"espalda"}, Secondary: []string{"biceps", "antebrazo"},
 		Wger: 475, Fedb: "Pullups",
@@ -817,7 +817,7 @@ var catalog = []exercise{
 	},
 	{
 		Key: "preacher_curl", Name: "Curl en banco Scott",
-		Aliases: []string{"preacher curl", "preacher curls", "scott curl", "curl scott", "curl predicador", "panca scott"},
+		Aliases: []string{"preacher curl", "preacher curls", "scott curl", "curl scott", "curl predicador", "panca scott", "banco predicador", "curl banco predicador", "banco scott"},
 		Kind:    "reps", Equipment: "barra", Step: 2.5,
 		Muscles: []string{"biceps"},
 		Wger:    465, Fedb: "Preacher_Curl",
@@ -845,7 +845,7 @@ var catalog = []exercise{
 	},
 	{
 		Key: "reverse_curl", Name: "Curl inverso (agarre prono)",
-		Aliases: []string{"reverse curl", "reverse curls", "curl prono", "curl invertito"},
+		Aliases: []string{"reverse curl", "reverse curls", "curl prono", "curl invertito", "curl inverso"},
 		Kind:    "reps", Equipment: "barra", Step: 2.5,
 		Muscles: []string{"antebrazo", "biceps"},
 		Wger:    1290, Fedb: "Reverse_Barbell_Curl",

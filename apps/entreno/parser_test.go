@@ -13,6 +13,12 @@ type fakeNames map[string]string
 
 func (f fakeNames) exact(name string) (string, bool) { k, ok := f[fold(name)]; return k, ok }
 
+func (f fakeNames) kind(key string) string {
+	return map[string]string{"farmer_carry": "distance", "hollow_hold": "time", "side_plank": "time"}[key]
+}
+
+func (f fakeNames) terms(string) int { return 0 }
+
 func (f fakeNames) resolve(name string) (string, bool) {
 	w := strings.Fields(fold(name))
 	for n := len(w); n >= 1; n-- {
@@ -36,7 +42,7 @@ func show(e exerciseLog) string {
 func TestParseLine(t *testing.T) {
 	cases := map[string]string{
 		"Lat machine 3x10 50kg rir 2":               "lat_pulldown[Lat machine] 3×10 · 50 kg · RIR 2",
-		"Farmer Carry 3x20m 22kg":                   "farmer_carry[Farmer Carry] 3×20 m · 22 kg",
+		"Farmer Carry 3x20m 22kg":                   "farmer_carry[Farmer Carry] 3×20 m · 22 kg por lado",
 		"Hollow hold 3x45s":                         "hollow_hold[Hollow hold] 3×45 s",
 		"Scapular push 3x15":                        "scapular_push[Scapular push] 3×15",
 		"Bulgarian 3x8 12kg/ea rir 2":               "bulgarian_split_squat[Bulgarian] 3×8 · 12 kg por lado · RIR 2",
@@ -55,7 +61,7 @@ func TestParseLine(t *testing.T) {
 		"4x15 15kg semitese":                        "stiff_leg_deadlift[semitese] 4×15 · 15 kg",
 		"3x8 push ups":                              "push_up[push ups] 3×8",
 		"Lumbar 2x20 Max 5kg , despacio":            "back_extension[Lumbar] 2×20 · 5 kg | despacio",
-		"Military dumbbell (estabilidad). 3x8 10kg": "overhead_press[Military dumbbell] 3×8 · 10 kg",
+		"Military dumbbell (estabilidad). 3x8 10kg": "overhead_press[Military dumbbell (estabilidad)] 3×8 · 10 kg",
 		"Bench press 3x8 10kg bien, buena técnica":  "bench_press[Bench press] 3×8 · 10 kg | bien, buena técnica",
 		"3x30s side plank ea":                       "side_plank[side plank] 3×30 s",
 	}
@@ -93,7 +99,7 @@ func TestAssemble(t *testing.T) {
 	want := []string{
 		"lat_pulldown[Lat] 3×8 · 40 kg · RIR 2",
 		"bench_press[Bench press] 3×8 · 14 kg · RIR 1",
-		"overhead_press[Military dumbbell] 3×8 · 10 kg · RIR 4 + 3×8 · 8 kg · RIR 4",
+		"overhead_press[Military dumbbell (estabilidad)] 3×8 · 10 kg · RIR 4 + 3×8 · 8 kg · RIR 4",
 		"back_extension[Lumbar] 2×20 · 5 kg · RIR 4",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

@@ -2,7 +2,6 @@ package entreno
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -105,9 +104,9 @@ func addAnalysisTool(env *app.Env, svc *service) {
 				if err != nil {
 					return analysisOut{}, err
 				}
-				key, ok := nm.resolve(e)
-				if !ok {
-					return analysisOut{}, app.Bad(fmt.Sprintf("no reconozco «%s»: búscalo con entreno_catalogo", e))
+				key, err := nm.ask(e)
+				if err != nil {
+					return analysisOut{}, err
 				}
 				only = key
 			}
@@ -121,7 +120,7 @@ func analysisToOut(a *analysis, only string) analysisOut {
 		Series: a.Total.Sets, VolumenKg: math.Round(a.Total.Volume),
 		Anterior:   analysisPrevOut{Desde: fmtes.ISODay(a.PrevFrom), Hasta: fmtes.ISODay(a.PrevTo), Sesiones: a.Prev.Sessions, Series: a.Prev.Sets, VolumenKg: math.Round(a.Prev.Volume)},
 		Ejercicios: []analysisExOut{}, Musculos: []analysisMuscOut{},
-		Nota: "Series de trabajo: las de al menos el 80 % de la carga más alta del ejercicio ese día. e1RM: 1RM estimado (Epley con RIR). cambio_pct: de la primera a la última sesión del periodo."}
+		Nota: "Series de trabajo: las de al menos el 80 % de la carga más alta del ejercicio ese día, salvo lo que se haya dicho de cada una. e1RM: 1RM estimado (Epley con RIR), de series de hasta 12 repeticiones. cambio_pct: de la primera a la última sesión del periodo."}
 	for _, s := range a.Spans {
 		out.Franjas = append(out.Franjas, s.Label)
 	}
@@ -139,8 +138,8 @@ func analysisToOut(a *analysis, only string) analysisOut {
 			e.Grupos = append(e.Grupos, muscleLabel(m))
 		}
 		if !s.FirstDay.IsZero() {
-			e.Primera = fmtes.ISODay(s.FirstDay) + " " + markText(s.First, s.FirstReps)
-			e.Ultima = fmtes.ISODay(s.LastDay) + " " + markText(s.Last, s.LastReps)
+			e.Primera = fmtes.ISODay(s.FirstDay) + " " + s.Unit.text(s.First)
+			e.Ultima = fmtes.ISODay(s.LastDay) + " " + s.Unit.text(s.Last)
 		}
 		if v, ok := s.Change(); ok {
 			v = round1(v)

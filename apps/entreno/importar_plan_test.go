@@ -266,8 +266,8 @@ func TestImportPlanPicks(t *testing.T) {
 		{"back_squat", "Sentadila honda", "repeticiones", stateLikely, ""},
 		{"no_existe", "Press de banca con barra", "repeticiones", stateExact, ""},
 		{"", "Press de banca con barra", "repeticiones", stateExact, ""},
-		{"", "Sentadila", "repeticiones", stateLikely, pickNew}, // dice que no está en el catálogo
-		{"no_existe", "Sentadila", "repeticiones", stateLikely, ""},
+		{"", "Sentadila honda", "repeticiones", stateLikely, pickNew}, // dice que no está en el catálogo
+		{"no_existe", "Sentadila honda", "repeticiones", stateLikely, ""},
 		{"", "Zzyzx", "distancia", stateUnknown, pickNew},
 		{"plank", "Plancha", "repeticiones", stateLikely, pickNew},
 	} {
@@ -284,7 +284,7 @@ func TestImportPlanPicks(t *testing.T) {
 		t.Errorf("%+v", d.picks[0])
 	}
 
-	text := doc(item("", "Sentadila", "repeticiones"), item("", "Zzyzx", "tiempo"))
+	text := doc(item("", "Sentadila honda", "repeticiones"), item("", "Zzyzx", "tiempo"))
 	d, _ := draft(text, nil)
 	squat, odd := d.picks[0].ID, d.picks[1].ID
 	for name, pick := range map[string]map[string][2]string{
@@ -309,7 +309,7 @@ func TestImportPlanPicks(t *testing.T) {
 	if err != nil || d.picks[0].State != stateExact || d.picks[0].key != "leg_press" || d.picks[1].State != stateExact {
 		t.Errorf("no lo recuerda: %+v %+v %v", d.picks[0], d.picks[1], err)
 	}
-	if k, ok := newMatcher(nil).exact("Sentadila"); ok {
+	if k, ok := newMatcher(nil).exact("Sentadila honda"); ok {
 		t.Error("para todos", k)
 	}
 }

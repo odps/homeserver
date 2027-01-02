@@ -36,7 +36,8 @@ type routineItem struct {
 	EachSide bool   `json:"cada_lado,omitempty"` // las repeticiones son de cada lado
 	Group    string `json:"pareja,omitempty"`    // los que comparten valor se hacen alternando
 
-	goal *goal // el de la semana, si se está siguiendo (routine.on)
+	goal *goal  // el de la semana, si se está siguiendo (routine.on)
+	kind string // cómo se mide, si es uno propio (store.routines)
 }
 
 // routine es una rutina.
@@ -140,7 +141,7 @@ func (s store) routineOwners(ctx context.Context) ([]string, error) {
 
 func (s store) routines(ctx context.Context, owner string) ([]routine, error) {
 	rows, _ := s.db.Query(ctx, `SELECT id, uid::text, position, sealed FROM routines WHERE owner = $1 ORDER BY position, id`, owner)
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (routine, error) {
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (routine, error) {
 		var r routine
 		var id int64
 		var uid string
@@ -153,6 +154,24 @@ func (s store) routines(ctx context.Context, owner string) ([]routine, error) {
 		r.ID, r.UID, r.Position = id, uid, pos
 		return r, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	var custom map[string]customData // solo se leen si hay alguno propio
+	for _, r := range list {
+		for i, it := range r.Items {
+			if _, ok := lookup(it.Key); ok {
+				continue
+			}
+			if custom == nil {
+				if custom, err = s.customs(ctx, owner); err != nil {
+					return nil, err
+				}
+			}
+			r.Items[i].kind = custom[it.Key].Kind
+		}
+	}
+	return list, nil
 }
 
 func (s store) routine(ctx context.Context, owner string, id int64) (routine, error) {
@@ -397,7 +416,7 @@ func routineFrom(sessions []session) routine {
 	count, pos := map[string]int{}, map[string]float64{}
 	for _, x := range sessions {
 		for i, e := range x.Exercises {
-			if len(e.Sets) > 0 {
+			if countWork(e.Sets) > 0 {
 				count[e.Key]++
 				pos[e.Key] += float64(i)
 			}
@@ -425,11 +444,15 @@ func routineFrom(sessions []session) routine {
 		var sets, reps, rirs = map[int]int{}, map[int]int{}, map[int]int{}
 		for _, x := range sessions {
 			for _, e := range x.Exercises {
-				if e.Key != k || len(e.Sets) == 0 {
+				n := countWork(e.Sets)
+				if e.Key != k || n == 0 {
 					continue
 				}
-				sets[len(e.Sets)]++
+				sets[n]++
 				for _, st := range e.Sets {
+					if st.Type == setRamp {
+						continue
+					}
 					reps[amount(st)]++
 					if st.RIR != nil {
 						rirs[*st.RIR]++

@@ -35,7 +35,7 @@ type period struct {
 // cell es lo de un ejercicio (o del total) en una franja.
 type cell struct {
 	Sessions int
-	Sets     int     // de trabajo (countedSets)
+	Sets     int     // de trabajo (workingSets)
 	Reps     int     // de las series de trabajo
 	Volume   float64 // kg × repeticiones de las series de trabajo (por lado: ×2)
 	TopKg    float64 // la carga más alta
@@ -49,12 +49,15 @@ func (c *cell) add(e exerciseLog, ex exercise) {
 		c.Sets++
 		c.Reps += st.Reps
 		v := st.Kg * float64(st.Reps)
-		if e.PerSide {
+		if ex.PerSide || e.PerSide {
 			v *= 2
 		}
 		c.Volume += v
 	}
 	for _, st := range e.Sets {
+		if st.Type == setRamp {
+			continue
+		}
 		c.TopKg = math.Max(c.TopKg, st.Kg)
 		c.E1RM = math.Max(c.E1RM, e1RM(st))
 		if st.Kg == 0 {
@@ -63,22 +66,36 @@ func (c *cell) add(e exerciseLog, ex exercise) {
 	}
 }
 
-// workingSets son las series que cuentan (las mismas que countedSets).
+// workingSets son las series de una vez que cuentan para el volumen.
+//
+// Decisión: ni todas ni solo working(). Todas inflarían el volumen con el
+// calentamiento (tres o cuatro series ligeras antes del press cuentan como
+// pecho); working() se queda solo con las de la carga más alta y dejaría
+// fuera las pirámides y las series de bajada, que también son series duras.
+// Manda lo que se haya dicho de cada serie. De las demás, cuentan las que llevan
+// al menos el 80 % de la carga más alta de ese ejercicio ese día. Sin carga (peso
+// corporal, por tiempo o por distancia) o en ejercicios de peso corporal (con
+// lastre en alguna serie), todas.
 func workingSets(e exerciseLog, ex exercise) []setLog {
-	top := 0.0
-	for _, st := range e.Sets {
-		top = math.Max(top, st.Kg)
-	}
-	if top == 0 || ex.Bodyweight {
-		return e.Sets
-	}
+	top := topKg(e)
 	var out []setLog
 	for _, st := range e.Sets {
-		if st.Kg >= top*workingShare {
+		if st.Type == setWork || st.Type == "" && (ex.Bodyweight || st.Kg >= top*workingShare) {
 			out = append(out, st)
 		}
 	}
 	return out
+}
+
+// topKg es la carga más alta de una vez, sin las series que no cuentan.
+func topKg(e exerciseLog) float64 {
+	top := 0.0
+	for _, st := range e.Sets {
+		if st.Type != setRamp {
+			top = math.Max(top, st.Kg)
+		}
+	}
+	return top
 }
 
 // exerciseStats es un ejercicio en todo el periodo y en cada franja.
@@ -87,27 +104,61 @@ type exerciseStats struct {
 	Muscles   []string
 	Total     cell
 	Spans     []cell
-	// Progresión: el mejor 1RM estimado de la primera y la última sesión
-	// del periodo que lo tienen (0: sin carga). Sin carga, las repeticiones.
+	firstLast
+	by [3]firstLast // en cada marca; la buena (pick) es la de arriba
+}
+
+// firstLast es la primera y la última sesión del periodo en una marca.
+type firstLast struct {
+	Unit              markUnit
 	FirstDay, LastDay time.Time
 	First, Last       float64
-	FirstReps         int
-	LastReps          int
+	days              int
+}
+
+// markUnit es en qué se mide lo bien que fue un ejercicio, de lo mejor a lo que queda cuando
+// falta: el 1RM estimado, la carga o, sin carga, las repeticiones.
+type markUnit int
+
+const (
+	mark1RM markUnit = iota
+	markKg
+	markReps
+)
+
+func (c cell) marks() [3]float64 { return [3]float64{c.E1RM, c.TopKg, float64(c.TopReps)} }
+
+func (u markUnit) text(v float64) string {
+	switch {
+	case v <= 0:
+		return ""
+	case u == markKg:
+		return anKg(v) + " de carga"
+	case u == markReps:
+		return fmt.Sprintf("%.0f rep.", v)
+	}
+	return anKg(v)
+}
+
+// pick elige la marca: la primera que tenga dos sesiones que comparar o, si no, una.
+func (s *exerciseStats) pick() {
+	for _, want := range []int{2, 1} {
+		for _, p := range s.by {
+			if p.days >= want {
+				s.firstLast = p
+				return
+			}
+		}
+	}
 }
 
 // Change es el cambio de la primera a la última vez, en %; ok si hay dos
 // sesiones con qué comparar.
 func (s exerciseStats) Change() (float64, bool) {
-	if s.FirstDay.Equal(s.LastDay) {
+	if s.First == 0 || s.FirstDay.Equal(s.LastDay) {
 		return 0, false
 	}
-	if s.First > 0 && s.Last > 0 {
-		return (s.Last/s.First - 1) * 100, true
-	}
-	if s.First == 0 && s.FirstReps > 0 && s.LastReps > 0 {
-		return (float64(s.LastReps)/float64(s.FirstReps) - 1) * 100, true
-	}
-	return 0, false
+	return (s.Last/s.First - 1) * 100, true
 }
 
 type analysis struct {
@@ -270,11 +321,18 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 			a.SpanTot[i].Sets += c.Sets
 			a.SpanTot[i].Reps += c.Reps
 			a.SpanTot[i].Volume += c.Volume
-			if c.E1RM > 0 || c.TopReps > 0 {
-				if s.FirstDay.IsZero() {
-					s.FirstDay, s.First, s.FirstReps = x.Day, c.E1RM, c.TopReps
+			for u, v := range c.marks() {
+				p := &s.by[u]
+				if v == 0 {
+					continue
 				}
-				s.LastDay, s.Last, s.LastReps = x.Day, c.E1RM, c.TopReps
+				if p.days == 0 {
+					p.Unit, p.FirstDay, p.First = markUnit(u), x.Day, v
+				}
+				if p.LastDay != x.Day {
+					p.days++
+				}
+				p.LastDay, p.Last = x.Day, v
 			}
 			// Series de trabajo por grupo (los principales, como en Progreso).
 			seen := map[string]bool{}
@@ -290,6 +348,7 @@ func analyze(list []session, from, to time.Time, by string, custom map[string]st
 		}
 	}
 	for _, s := range byKey {
+		s.pick()
 		a.Exercises = append(a.Exercises, *s)
 	}
 	sort.Slice(a.Exercises, func(i, j int) bool {
@@ -355,17 +414,13 @@ func volumeText(v float64) string {
 	return thousands(v) + " kg"
 }
 
-// bestText es la mejor marca de una celda: el 1RM estimado o, sin carga, las
-// repeticiones.
+// bestText es la mejor marca de una celda: el 1RM estimado, la carga si no lo hay o, sin
+// carga, las repeticiones.
 func bestText(c cell) string {
-	if c.E1RM > 0 {
-		return anKg(c.E1RM)
-	}
-	if c.TopReps > 0 {
-		return fmt.Sprintf("%d rep.", c.TopReps)
-	}
-	if c.TopKg > 0 {
-		return anKg(c.TopKg)
+	for u, v := range c.marks() {
+		if v > 0 {
+			return markUnit(u).text(v)
+		}
 	}
 	return ""
 }

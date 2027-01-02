@@ -64,15 +64,19 @@ func (s *service) notices(ctx context.Context, owner string, now time.Time) ([]n
 	}
 	var out []notice
 	if hurt := hurting(pains, now, painDays); len(hurt) > 0 {
-		r, ok, err := s.todayRoutine(ctx, owner, now)
+		pr, err := s.program(ctx, owner, now)
 		if err != nil {
 			return nil, err
 		}
-		r.Items = slices.DeleteFunc(r.Items, func(it routineItem) bool { // los que esta semana no tocan
-			return len(it.Goals) > 0 && len(asked.sets) > 0 && asked.sets[it.Key] == 0
-		})
+		r, _, err := s.today(ctx, owner, pr, now)
+		if err != nil {
+			return nil, err
+		}
+		if r == nil {
+			r = &routine{} // hoy no toca nada
+		}
 		for _, p := range hurt {
-			if n := painNotice(p, r, custom, now); n.Exercise != "" || !ok && p.where() != "" { // sin rutinas no se sabe qué hará hoy
+			if n := painNotice(p, *r, custom, now); n.Exercise != "" || len(pr.mine) == 0 && p.where() != "" { // sin rutinas no se sabe qué hará hoy
 				out = append(out, n)
 			}
 		}

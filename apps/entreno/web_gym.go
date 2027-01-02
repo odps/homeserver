@@ -94,11 +94,11 @@ type gymSet struct {
 	N               int
 	Done            bool
 	Ramp            bool   // de aproximación: no cuenta ni lleva número
-	Work            bool   // la persona ha dicho que cuenta
 	Text            string // «8 × 80 kg · RIR 2»
 	Field, Unit     string // reps, seg o m, y su etiqueta
 	Amount, Kg, RIR string
 	ID, Key         string
+	Type            string // setWork, setRamp o nada
 	Seen            string // cómo estaba, por si cambia en otro sitio (setLog.seen)
 	Open            bool   // corrigiéndose
 	Fixed           bool   // es de hace demasiado para tocarla
@@ -136,6 +136,9 @@ func (b *badSet) paint(s *gymSet) {
 	s.Ramp = b.Type == setRamp
 	if b.Seen != "" {
 		s.Seen = b.Seen
+	}
+	if b.Edit {
+		s.Type = b.Type
 	}
 }
 
@@ -177,7 +180,7 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 	secs := 0
 	for _, p := range plan {
 		c.Total += p.Sets
-		c.Done += min(countSets(p.DoneToday), p.Sets)
+		c.Done += min(countWork(p.DoneToday), p.Sets)
 		secs += p.Sets * (setSecs + p.RestSec)
 		if p.Stalled {
 			c.Stalled = append(c.Stalled, p.Name)
@@ -187,16 +190,6 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 		c.Minutes = max(5, (secs+150)/300*5)
 	}
 	return c, nil
-}
-
-// countSets son las series hechas, sin las de aproximación.
-func countSets(sets []setLog) (n int) {
-	for _, st := range sets {
-		if st.Type != setRamp {
-			n++
-		}
-	}
-	return n
 }
 
 // setSecs es lo que se tarda en hacer una serie, para calcular lo que lleva una rutina.
@@ -386,9 +379,9 @@ func (w *web) gymItemOf(p planItem) gymItem {
 		it.Last = p.LastText
 	}
 	for i, st := range p.DoneToday {
-		it.Sets = append(it.Sets, doneSet(p.Key, countSets(p.DoneToday[:i+1]), st))
+		it.Sets = append(it.Sets, doneSet(p.Key, countWork(p.DoneToday[:i+1]), st))
 	}
-	it.Done = countSets(p.DoneToday)
+	it.Done = countWork(p.DoneToday)
 	for n := it.Done; n < p.Sets; n++ {
 		s := setOf(p.Key, p.Kind, n+1, p.Target)
 		s.ID = newSetID()
@@ -421,8 +414,8 @@ func doneSet(key string, n int, st setLog) gymSet {
 		kind = "distance"
 	}
 	s := setOf(key, kind, n, st)
-	s.Done, s.ID, s.Seen = true, st.ID, st.seen()
-	s.Ramp, s.Work = st.Type == setRamp, st.Type == setWork
+	s.Done, s.ID, s.Type, s.Seen = true, st.ID, st.Type, st.seen()
+	s.Ramp = st.Type == setRamp
 	return s
 }
 
@@ -476,8 +469,8 @@ type setInput struct {
 	Kg   *float64 `json:"kg"`
 	RIR  *int     `json:"rir"`
 	ID   string   `json:"id"`
-	T    int64    `json:"t"` // cuándo se hizo (ms), para las que esperaban sin conexión
 	Type string   `json:"tipo"`
+	T    int64    `json:"t"` // cuándo se hizo (ms), para las que esperaban sin conexión
 }
 
 // setErr es un error de la serie que se enseña a la persona.
@@ -686,6 +679,7 @@ func (w *web) setPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 			}
 			return
 		}
+		v.sameType = !r.PostForm.Has("tipo")
 		st, flash = &v, "serie-corregida"
 	}
 	_, found, err := w.svc.store.editSet(ctx, who.User, in.ID, r.PostForm.Get("antes"), st, w.now())

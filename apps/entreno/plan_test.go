@@ -4,7 +4,6 @@ import (
 	"context"
 	"math/rand/v2"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -105,45 +104,20 @@ func TestPastForMatchesFullHistory(t *testing.T) {
 	}
 }
 
-// matcherFromScratch es el reconocedor montado entero para una persona, con
-// sus alias encima de los del catálogo en el mismo mapa.
-func matcherFromScratch(user map[string]string) *matcher {
-	all := map[string]string{}
-	for a, key := range catalogAliases() {
-		all[a] = key
-	}
-	for a, key := range user {
-		all[fold(a)] = key
-	}
-	return &matcher{user: all}
-}
-
-// El catálogo se monta una vez y no cambia; los alias de cada persona mandan
-// sobre él y no pasan a otra.
+// El catálogo se monta una vez y no cambia; los nombres de cada persona mandan sobre él y no
+// pasan a otra.
 func TestMatcherSharesCatalog(t *testing.T) {
-	user := map[string]string{"Sentadilla": "u1", "Lat machin": "u2", "Maquinón raro": "u3", "Bench pres": "leg_press"}
-	ana, ref := newMatcher(user), matcherFromScratch(user)
+	ana := newMatcher(map[string]string{"Sentadilla": "u1", "Lat machin": "u2", "Maquinón raro": "u3", "Bench pres": "leg_press"})
 	if reflect.ValueOf(ana.catalog).Pointer() != reflect.ValueOf(newMatcher(nil).catalog).Pointer() {
 		t.Fatal("vuelve a montar el catálogo")
 	}
-	names := []string{"Sentadilla", "sentadila", "Sentadilla trasera", "Lat machine", "lat machin", "lat machinee", "Maquinon rara", "bench press", "bench pres",
-		"Front swuat", "Bsrbell row", "Incline bench press 30°", "zzzz", "", "press"}
-	for i, e := range allExercises() {
-		if i%9 != 0 || e.Name == "" {
-			continue
-		}
-		names = append(names, e.Name, strings.ToUpper(e.Name)+" 3", e.Name[:len(e.Name)-1])
-	}
-	for _, n := range names {
-		k1, ok1 := ana.resolve(n)
-		k2, ok2 := ref.resolve(n)
-		e1, x1 := ana.exact(n)
-		e2, x2 := ref.exact(n)
-		if k1 != k2 || ok1 != ok2 || e1 != e2 || x1 != x2 {
-			t.Errorf("%q: %q %v / %q %v, montado entero %q %v / %q %v", n, k1, ok1, e1, x1, k2, ok2, e2, x2)
+	for name, want := range map[string]string{"Sentadilla": "u1", "sentadila": "u1", "sentadillas": "back_squat", "Lat machine": "lat_pulldown", "lat machin": "u2",
+		"Maquinon raro": "u3", "maquinon azul": "", "bench press": "bench_press", "bench pres": "leg_press", "leg press": "leg_press"} {
+		if key, _ := ana.resolve(name); key != want {
+			t.Errorf("%q: %q, y no %q", name, key, want)
 		}
 	}
-	if key, _ := newMatcher(nil).resolve("Sentadilla"); key == "u1" || key == "" {
+	if key, _ := newMatcher(nil).resolve("Sentadilla"); key != "back_squat" {
 		t.Fatalf("el alias de una persona llega a otra: %q", key)
 	}
 }

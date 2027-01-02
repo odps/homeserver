@@ -414,6 +414,13 @@
                                         "integer"
                                       ],
                                       "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                                    },
+                                    "type": {
+                                      "type": [
+                                        "null",
+                                        "string"
+                                      ],
+                                      "description": "work, cuenta; ramp, es de aproximación y no cuenta. Falta si no se ha dicho. Al corregir: sin él, se queda el que tuviera; vacío, se quita"
                                     }
                                   },
                                   "required": [
@@ -611,6 +618,13 @@
                           "integer"
                         ],
                         "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                      },
+                      "type": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "work, cuenta; ramp, es de aproximación y no cuenta. Falta si no se ha dicho. Al corregir: sin él, se queda el que tuviera; vacío, se quita"
                       }
                     },
                     "description": "entera: lo que no se manda, se vacía",
@@ -634,7 +648,8 @@
                   "id": "019b5a603f1c7d2a8a510c9f6e2b7d14",
                   "reps": 8,
                   "kg": 62.5,
-                  "rir": 2
+                  "rir": 2,
+                  "type": "work"
                 }
               }
             }
@@ -682,6 +697,13 @@
                             "integer"
                           ],
                           "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                        },
+                        "type": {
+                          "type": [
+                            "null",
+                            "string"
+                          ],
+                          "description": "work, cuenta; ramp, es de aproximación y no cuenta. Falta si no se ha dicho. Al corregir: sin él, se queda el que tuviera; vacío, se quita"
                         }
                       },
                       "required": [
@@ -1073,6 +1095,13 @@
                                         "integer"
                                       ],
                                       "description": "repeticiones en reserva, de 0 a 10; falta si no se apuntó"
+                                    },
+                                    "type": {
+                                      "type": [
+                                        "null",
+                                        "string"
+                                      ],
+                                      "description": "work, cuenta; ramp, es de aproximación y no cuenta. Falta si no se ha dicho. Al corregir: sin él, se queda el que tuviera; vacío, se quita"
                                     }
                                   },
                                   "required": [
@@ -1179,14 +1208,14 @@
                         "properties": {
                           "kind": {
                             "type": "string",
-                            "description": "jump, idle o pain"
+                            "description": "jump (sube de golpe), idle (grupos sin trabajar) o pain (una molestia apuntada)"
                           },
                           "text": {
                             "type": "string"
                           },
                           "exercise": {
                             "type": "string",
-                            "description": "su clave, si es de uno"
+                            "description": "la clave del ejercicio, si va de uno"
                           }
                         },
                         "required": [

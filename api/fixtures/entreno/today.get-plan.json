@@ -129,7 +129,7 @@
             "reps": 10,
             "kg": 20
           },
-          "goal": "3×10 por lado · 20 kg",
+          "goal": "3×10 por lado · 20 kg por lado",
           "advice": "El plan empieza con 20 kg: busca 10–15 repeticiones por lado.",
           "stalled": false,
           "rest_s": 60,
@@ -418,7 +418,7 @@
             "kg": 22,
             "rir": 2
           },
-          "goal": "3×25 m · 22 kg · RIR 2",
+          "goal": "3×25 m · 22 kg por lado · RIR 2",
           "advice": "Misma carga y un poco más que la última vez.",
           "stalled": false,
           "rest_s": 90,

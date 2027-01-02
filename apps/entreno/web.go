@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -161,12 +162,23 @@ type exerciseDetail struct {
 	Best    string // 1RM estimado
 }
 
-// unknownRow es un nombre sin reconocer, con lo elegido para él.
+// unknownRow es un nombre sin reconocer.
 type unknownRow struct {
 	Index int
 	Name  string
 	Count int
-	Sel   string
+	Like  *likeness // a cuál se parece, si se parece a alguno
+}
+
+func unknownRows(names []string, likely []likeness) (out []unknownRow) {
+	for i, n := range names {
+		row := unknownRow{Index: i, Name: n}
+		if at := slices.IndexFunc(likely, func(l likeness) bool { return l.Name == n }); at >= 0 {
+			row.Like = &likely[at]
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 type optGroup struct {
@@ -429,7 +441,7 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 	for _, x := range list {
 		c := sessionCard{ID: x.ID, Date: w.shortDate(x.Day), Source: x.Source, Notes: x.Notes, day: x.Day.Format("2006-01-02"), at: x.Started}
 		for _, e := range x.Exercises {
-			c.Sets += len(e.Sets)
+			c.Sets += countWork(e.Sets)
 			c.Lines = append(c.Lines, exLine{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e)})
 		}
 		d.Sessions = append(d.Sessions, c)
@@ -580,9 +592,7 @@ func (w *web) recordPost(rw http.ResponseWriter, r *http.Request, who app.Identi
 		for _, e := range res.Saved {
 			d.Saved = append(d.Saved, exerciseName(e.Key, e.Name, custom)+" — "+summarize(e))
 		}
-		for i, n := range unknown[:min(len(unknown), maxUnknown)] {
-			d.Unknown = append(d.Unknown, unknownRow{Index: i, Name: n})
-		}
+		d.Unknown = unknownRows(unknown[:min(len(unknown), maxUnknown)], res.Likely)
 		d.Groups = append(customGroup(custom), catalogGroups()...)
 	default:
 		msg, ok := publicMsg(err) // «no he encontrado ningún ejercicio…»
@@ -867,16 +877,16 @@ func (w *web) renderSession(rw http.ResponseWriter, r *http.Request, who app.Ide
 			}
 		}
 		d.Session.Exercises = append(d.Session.Exercises, ed)
-		d.Session.Sets += len(ed.Sets)
+		d.Session.Sets += countWork(e.Sets)
 	}
 	w.render(rw, r, "sesion.html", d)
 }
 
 func detail(e exerciseLog, custom map[string]string) exerciseDetail {
 	e.nameSets()
-	ed := exerciseDetail{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e), PerSide: e.PerSide, Note: e.Note}
+	ed := exerciseDetail{Key: e.Key, Name: exerciseName(e.Key, e.Name, custom), Summary: summarize(e), PerSide: e.sided(), Note: e.Note}
 	for i, st := range e.Sets {
-		ed.Sets = append(ed.Sets, doneSet(e.Key, i+1, st))
+		ed.Sets = append(ed.Sets, doneSet(e.Key, countWork(e.Sets[:i+1]), st))
 	}
 	if _, v := best(e); v > 0 {
 		ed.Best = trimNum(v) + " kg"
@@ -972,22 +982,27 @@ type metric struct {
 func maxOf(e exerciseLog, f func(setLog) float64) float64 {
 	v := 0.0
 	for _, st := range e.Sets {
-		v = math.Max(v, f(st))
+		if st.Type != setRamp {
+			v = math.Max(v, f(st))
+		}
 	}
 	return v
 }
 
-// pickMetric: el 1RM estimado; si no hay, la carga máxima; si es sin carga,
-// las repeticiones, los segundos o los metros de la mejor serie.
+// pickMetric: el 1RM estimado, si lo tienen al menos la mitad de las veces con
+// carga (de una serie larga no se saca, y la gráfica se quedaría en los huesos); si no,
+// la carga máxima; si es sin carga, las repeticiones, los segundos o los metros de la
+// mejor serie.
 func pickMetric(list []done) metric {
-	has := func(f func(setLog) float64) bool {
+	times := func(f func(setLog) float64) (n int) {
 		for _, d := range list {
 			if maxOf(d.Entry, f) > 0 {
-				return true
+				n++
 			}
 		}
-		return false
+		return n
 	}
+	has := func(f func(setLog) float64) bool { return times(f) > 0 }
 	e1 := func(st setLog) float64 { return e1RM(st) }
 	kg := func(st setLog) float64 { return st.Kg }
 	sec := func(st setLog) float64 { return float64(st.Seconds) }
@@ -997,7 +1012,7 @@ func pickMetric(list []done) metric {
 		return func(e exerciseLog) float64 { return maxOf(e, f) }
 	}
 	switch {
-	case has(e1):
+	case has(e1) && 2*times(e1) >= times(kg):
 		return metric{"1RM estimado", "kg", by(e1)}
 	case has(kg):
 		return metric{"Carga máxima", "kg", by(kg)}
@@ -1281,8 +1296,9 @@ func (w *web) previewOf(p *importPreview, custom map[string]string) *previewView
 		v.Sample = append(v.Sample, row)
 	}
 	v.More = v.Count - len(v.Sample)
-	for i, n := range sortedKeys(p.Unknown) {
-		v.Unknown = append(v.Unknown, unknownRow{Index: i, Name: n, Count: p.Unknown[n]})
+	v.Unknown = unknownRows(sortedKeys(p.Unknown), p.Likely)
+	for i := range v.Unknown {
+		v.Unknown[i].Count = p.Unknown[v.Unknown[i].Name]
 	}
 	return v
 }
