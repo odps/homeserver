@@ -26,8 +26,9 @@ import (
 
 // Páginas servidas desde el servidor, sin JavaScript: las últimas sesiones,
 // apuntar, cada sesión, el historial de cada ejercicio (con su gráfica en
-// SVG), la importación del chat de WhatsApp y las rutinas. La única con
-// JavaScript es el modo gimnasio (web_gym.go), y funciona igual sin él.
+// SVG), la importación del chat de WhatsApp y las rutinas. Solo llevan
+// JavaScript el modo gimnasio (web_gym.go) y el botón «Copiar» de /ia, y
+// funcionan igual sin él.
 
 //go:embed web
 var webFS embed.FS
@@ -114,6 +115,10 @@ type pageData struct {
 
 	// Gimnasio
 	Gym *gymView
+
+	// Llevarse el historial y el texto para una IA
+	Take *takePage
+	AI   *aiPage
 }
 
 type sessionCard struct {
@@ -339,6 +344,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /nutricion/alimento/{id}/borrar", w.User(w.foodDelete))
 	w.HandleFunc("GET /nutricion/objetivos", w.User(w.goalsPage))
 	w.HandleFunc("POST /nutricion/objetivos", w.User(w.goalsPost))
+	w.HandleFunc("GET /llevar", w.User(w.takePage))
+	w.HandleFunc("GET /llevar/fichero", w.User(w.takeFile))
+	w.HandleFunc("GET /ia", w.User(w.aiPage))
 	return w, nil
 }
 

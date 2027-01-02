@@ -409,10 +409,10 @@ func (s store) addCustom(ctx context.Context, owner, name, kind string) (string,
 	return fmt.Sprintf("u%d", id), nil
 }
 
-// customNames son los ejercicios propios: clave → nombre.
-func (s store) customNames(ctx context.Context, owner string) (map[string]string, error) {
+// customs son los ejercicios propios, por su clave.
+func (s store) customs(ctx context.Context, owner string) (map[string]customData, error) {
 	rows, _ := s.db.Query(ctx, `SELECT id, sealed FROM custom_exercises WHERE owner = $1 ORDER BY id`, owner)
-	out := map[string]string{}
+	out := map[string]customData{}
 	var id int64
 	var sealed []byte
 	_, err := pgx.ForEachRow(rows, []any{&id, &sealed}, func() error {
@@ -420,9 +420,19 @@ func (s store) customNames(ctx context.Context, owner string) (map[string]string
 		if err := s.box.OpenJSON(sealCustom, sealed, &c); err != nil {
 			return err
 		}
-		out[fmt.Sprintf("u%d", id)] = c.Name
+		out[fmt.Sprintf("u%d", id)] = c
 		return nil
 	})
+	return out, err
+}
+
+// customNames son sus nombres: clave → nombre.
+func (s store) customNames(ctx context.Context, owner string) (map[string]string, error) {
+	list, err := s.customs(ctx, owner)
+	out := map[string]string{}
+	for key, c := range list {
+		out[key] = c.Name
+	}
 	return out, err
 }
 

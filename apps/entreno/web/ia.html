@@ -1,0 +1,32 @@
+{{define "ia.html"}}{{template "head" .}}
+{{$a := .AI}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
+  <h1 class="titular">Copiar para una IA</h1>
+  <div class="hero-meta"><span>Con este texto, la IA que uses te hace un plan que Entreno sabe leer</span></div>
+</section>
+
+<form class="panel" method="get" action="{{.Base}}/ia">
+  <h2 class="titulo">Qué añadir</h2>
+  {{if $a.Plan}}<label class="check-line"><input type="checkbox" name="plan" value="1"{{if $a.WithPlan}} checked{{end}}><span>Mi plan de ahora <span class="help">{{$a.Plan}}</span></span></label>
+  {{else}}<p class="help">Ahora no sigues ningún plan: cuando lo hagas, podrás añadirlo.</p>{{end}}
+  <label class="field">Mi historial <span class="help">sesiones y cardio, sin tus notas</span>
+    <select name="historial">
+      <option value=""{{if eq $a.Weeks 0}} selected{{end}}>No</option>
+      <option value="4"{{if eq $a.Weeks 4}} selected{{end}}>Las últimas 4 semanas</option>
+      <option value="8"{{if eq $a.Weeks 8}} selected{{end}}>Las últimas 8 semanas</option>
+      <option value="12"{{if eq $a.Weeks 12}} selected{{end}}>Las últimas 12 semanas</option>
+    </select></label>
+  <div class="actions"><button class="btn">Cambiar el texto</button></div>
+</form>
+
+<section class="group">
+  <label class="label" for="texto-ia">El texto</label>
+  <p class="help">Ocupa {{$a.Letters}} letras{{if $a.Weeks}}; si no cabe en tu chat, añade menos historial{{end}}. Entreno no manda nada: lo pegas tú en un servicio de fuera, que verá lo que lleve.</p>
+  <div class="actions"><button type="button" class="btn acento" id="copiar" hidden>Copiar</button></div>
+  <p class="help" id="copiado" role="status"></p>
+  <textarea class="texto-ia" id="texto-ia" rows="16" readonly spellcheck="false">{{$a.Text}}</textarea>
+  <p>Pégalo y escribe detrás lo que quieres: días por semana, objetivo, material, molestias. Cuando te dé el plan, <a href="{{.Base}}/plan/importar">impórtalo</a>: lo verás antes de guardar nada.</p>
+</section>
+<nav class="enlaces" aria-label="Más"><a class="link" href="{{.Base}}/llevar">Llevarte el historial</a></nav>
+{{template "foot" .}}{{end}}

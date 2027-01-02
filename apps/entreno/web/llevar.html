@@ -1,0 +1,37 @@
+{{define "llevar.html"}}{{template "head" .}}
+{{$t := .Take}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/rutinas">Rutinas</a></p>
+  <h1 class="titular">Llévate tu historial</h1>
+  <div class="hero-meta"><span>Un fichero con lo que has hecho, para guardarlo o revisarlo fuera de aquí</span></div>
+</section>
+
+<form class="panel" method="get" action="{{.Base}}/llevar/fichero">
+  <h2 class="titulo">Entre qué días</h2>
+  <nav class="chips" aria-label="Periodos rápidos">{{range $t.Presets}}<a class="chip" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+  <div class="form-grid">
+    <label class="field">Desde <input type="date" name="desde" value="{{$t.From}}" max="{{.Tomorrow}}" required {{.Invalid "desde"}}>{{.FieldError "desde"}}</label>
+    <label class="field">Hasta <input type="date" name="hasta" value="{{$t.To}}" max="{{.Tomorrow}}" required {{.Invalid "hasta"}}>{{.FieldError "hasta"}}</label>
+  </div>
+
+  <fieldset class="partes">
+    <legend class="titulo">Qué va dentro</legend>
+    {{.FieldError "con"}}
+    {{range $t.Main}}{{template "parte" .}}{{end}}
+    <p class="help">Lo demás sale sin marcar: es más personal, y para revisar tus entrenos casi nunca hace falta.</p>
+    {{range $t.Personal}}{{template "parte" .}}{{end}}
+  </fieldset>
+
+  <fieldset class="partes">
+    <legend class="titulo">En qué formato</legend>
+    <label class="check-line"><input type="radio" name="formato" value="json"{{if not $t.CSV}} checked{{end}}><span>JSON <span class="help">con todo lo marcado; lo lee una IA u otra app</span></span></label>
+    <label class="check-line"><input type="radio" name="formato" value="csv"{{if $t.CSV}} checked{{end}}><span>CSV <span class="help">para una hoja de cálculo: una fila por serie, solo de las sesiones</span></span></label>
+  </fieldset>
+  <div class="actions"><button class="btn acento">Descargar</button></div>
+  <p class="help">No lleva tu usuario ni tu correo. Las fotos no van aquí: se bajan en Cuerpo. Y todo lo tuyo junto, en «Exportar mis datos», en tu cuenta.</p>
+</form>
+<nav class="enlaces" aria-label="Más"><a class="link" href="{{.Base}}/ia">Copiar para una IA</a></nav>
+{{template "foot" .}}{{end}}
+
+{{define "parte"}}<label class="check-line"><input type="checkbox" name="con" value="{{.Key}}"{{if .On}} checked{{end}}><span>{{.Label}}{{with .Help}} <span class="help">{{.}}</span>{{end}}</span></label>
+{{end}}
