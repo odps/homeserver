@@ -68,7 +68,7 @@ func TestMatchGym(t *testing.T) {
 		"curl biceps barra z": "ez_bar_curl", "dumbel curl": "dumbbell_curl", "triceps en polea con cuerda": "triceps_pushdown", "elevacion laterales": "lateral_raise",
 		"face pulls con cuerda": "face_pull", "plancha copenhage": "copenhagen_plank", "farmer walks": "farmer_carry", "press palof": "pallof_press",
 		"arnol press": "arnold_press", "cruces de polea": "cable_fly", "patada triceps": "triceps_kickback", "fondos lastrados": "dip", "dominadas lastradas": "pull_up",
-		"curl muñeca inverso": "reverse_wrist_curl", "bulgarian split squad": "bulgarian_split_squat", "Press banca (la de siempre)": "bench_press",
+		"curl muñeca inverso": "reverse_wrist_curl", "Flexión de rodilla": "lying_leg_curl", "flexion de rodillas": "lying_leg_curl", "flexiones de rodillas": "w1218", "bench press incline": "incline_dumbbell_press", "press banco inclinado": "incline_dumbbell_press", "bulgarian split squad": "bulgarian_split_squat", "Press banca (la de siempre)": "bench_press",
 	} {
 		if key, how := m.match(name); key != want || how < matchSure {
 			t.Errorf("%q: %s (%d), y no %s", name, key, how, want)
@@ -85,7 +85,7 @@ func TestMatchGym(t *testing.T) {
 	for _, name := range []string{ // pueden ser otro
 		"rotacion interna de hombro con mancuerna", "flexion de cuello", "flexión de cuello con resistencia",
 		"estiramiento de pecho", "sentadilla profunda", "sentadilla con salto", "sentadilla con pausa", "press militar sentado", "press inclinado en maquina",
-		"press declinado mancuernas", "hip thrust a una pierna", "curl femoral de pie", "elevacion lateral inclinado", "curl martillo en polea", "aductores en polea", "remo polea agarre estrecho",
+		"press banca inclinado", "press de banca inclinado pesado", "press declinado mancuernas", "hip thrust a una pierna", "curl femoral de pie", "elevacion lateral inclinado", "curl martillo en polea", "aductores en polea", "remo polea agarre estrecho",
 		"jalón al pecho cerrado", "dominadas con goma", "plancha con rotacion", "extension cuadriceps unilateral", "press frances barra z", "puente de gluteo con barra",
 	} {
 		if key, how := m.match(name); how != matchLikely || key == "" {

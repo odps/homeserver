@@ -211,7 +211,7 @@ func (w *web) loadAnalysis(r *http.Request, who app.Identity) (*analysis, time.T
 	} else if err != nil {
 		return nil, first, "", err
 	}
-	custom, err := w.svc.store.customNames(r.Context(), who.User)
+	custom, err := w.svc.store.customs(r.Context(), who.User)
 	if err != nil {
 		return nil, first, "", err
 	}

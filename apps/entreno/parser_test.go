@@ -19,6 +19,8 @@ func (f fakeNames) kind(key string) string {
 
 func (f fakeNames) terms(string) int { return 0 }
 
+func (f fakeNames) resembles(string) bool { return false }
+
 func (f fakeNames) resolve(name string) (string, bool) {
 	w := strings.Fields(fold(name))
 	for n := len(w); n >= 1; n-- {

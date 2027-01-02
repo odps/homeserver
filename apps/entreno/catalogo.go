@@ -576,7 +576,7 @@ var catalog = []exercise{
 	// --- Isquios ---
 	{
 		Key: "lying_leg_curl", Name: "Curl femoral tumbado",
-		Aliases: []string{"leg curl", "leg curls", "lying leg curl", "hamstring curl", "curl femoral", "femoral tumbado", "curl femorale", "leg curl sdraiato"},
+		Aliases: []string{"leg curl", "leg curls", "lying leg curl", "hamstring curl", "curl femoral", "femoral tumbado", "flexion de rodilla", "flexion de rodillas", "curl femorale", "leg curl sdraiato"},
 		Kind:    "reps", Equipment: "maquina", Step: 5,
 		Muscles: []string{"isquios"}, Secondary: []string{"gemelo"},
 		Wger: 365, Fedb: "Lying_Leg_Curls",

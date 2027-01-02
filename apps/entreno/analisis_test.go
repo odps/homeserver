@@ -65,7 +65,7 @@ func analysisSessions() []session {
 	}
 	list = append(list, session{ID: 9, Day: time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC), Exercises: []exerciseLog{
 		{Key: "back_squat", Sets: []setLog{{Reps: 5, Kg: 60}, {Reps: 5, Kg: 100}, {Reps: 5, Kg: 100}}},
-		{Key: "farmer_carry", PerSide: true, Sets: []setLog{{Reps: 1, Kg: 20}}},
+		{Key: "dumbbell_row", PerSide: true, Sets: []setLog{{Reps: 1, Kg: 20}}},
 	}})
 	// Del periodo anterior (para comparar) y de antes (no cuenta).
 	list = append(list, session{ID: 20, Day: time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC), Exercises: []exerciseLog{
@@ -76,7 +76,7 @@ func analysisSessions() []session {
 }
 
 func TestAnalyze(t *testing.T) {
-	a := analyze(analysisSessions(), madDay(2026, 11, 2), madDay(2026, 11, 29), byWeek, map[string]string{"u7": "Blorpo propio"})
+	a := analyze(analysisSessions(), madDay(2026, 11, 2), madDay(2026, 11, 29), byWeek, map[string]customData{"u7": {Name: "Blorpo propio"}})
 	if len(a.Spans) != 4 || a.Total.Sessions != 5 || a.SpanSess[0] != 2 {
 		t.Fatalf("sesiones: %d %v", a.Total.Sessions, a.SpanSess)
 	}
@@ -105,7 +105,7 @@ func TestAnalyze(t *testing.T) {
 	if _, ok := sq.Change(); ok {
 		t.Fatal("una sola vez no es progresión")
 	}
-	if f := by["farmer_carry"]; f.Total.Volume != 40 {
+	if f := by["dumbbell_row"]; f.Total.Volume != 40 {
 		t.Fatalf("por lado: %v", f.Total.Volume)
 	}
 	own := by["u7"]
@@ -140,7 +140,7 @@ func TestAnalyze(t *testing.T) {
 
 // analysisRenderCases son las páginas para TestWebRender (y la vista previa).
 func analysisRenderCases(t *testing.T, w *web) ([]renderCase, map[string][]string) {
-	a := analyze(analysisSessions(), madDay(2026, 11, 2), madDay(2026, 11, 29), byWeek, map[string]string{"u7": "Blorpo propio"})
+	a := analyze(analysisSessions(), madDay(2026, 11, 2), madDay(2026, 11, 29), byWeek, map[string]customData{"u7": {Name: "Blorpo propio"}})
 	p := w.analysisOf(a)
 	p.CSV = "./analisis.csv?desde=2026-11-02"
 	p.Presets = w.analysisPresets(".", madDay(2026, 12, 8), madDay(2026, 6, 1), p.Desde, p.Hasta)

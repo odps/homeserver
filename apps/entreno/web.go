@@ -942,7 +942,7 @@ func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Iden
 		w.NotFound(rw, r)
 		return
 	}
-	custom, err := w.svc.store.customNames(ctx, who.User)
+	custom, err := w.svc.store.customs(ctx, who.User)
 	if err != nil {
 		w.fail(rw, r, "ejercicio", err)
 		return
@@ -958,8 +958,8 @@ func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Iden
 			ms = append(ms, strings.ToLower(muscleLabel(m)))
 		}
 		h.Muscles = strings.Join(ms, ", ")
-	} else if n, ok := custom[key]; ok {
-		h.Name, h.Muscles = n, "Ejercicio propio"
+	} else if c, ok := custom[key]; ok {
+		h.Name, h.Muscles = c.Name, "Ejercicio propio"
 	} else {
 		w.NotFound(rw, r)
 		return
@@ -968,6 +968,10 @@ func (w *web) exercisePage(rw http.ResponseWriter, r *http.Request, who app.Iden
 	if err != nil {
 		w.fail(rw, r, "ejercicio", err)
 		return
+	}
+	kind := exerciseFor(key, custom).Kind
+	for i := range list {
+		list[i].Entry = list[i].Entry.inKind(kind)
 	}
 	w.fillHistory(&h, list)
 	w.render(rw, r, "ejercicio.html", pageData{Page: ui.Page{Tab: "ejercicios"}, Exercise: h})
@@ -1204,7 +1208,7 @@ func (w *web) importUpload(rw http.ResponseWriter, r *http.Request, who app.Iden
 		return
 	}
 	custom, _ := w.svc.store.customNames(r.Context(), who.User)
-	d.Preview, d.Groups = w.previewOf(p, custom), catalogGroups()
+	d.Preview, d.Groups = w.previewOf(p, custom), append(customGroup(custom), catalogGroups()...)
 	w.render(rw, r, "importar.html", d)
 }
 
@@ -1320,13 +1324,17 @@ func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Ide
 		w.render(rw, r, "importar.html", d)
 		return
 	}
+	custom, err := w.svc.store.customNames(ctx, who.User)
+	if err != nil {
+		w.fail(rw, r, "importar", err)
+		return
+	}
 	mapping := map[string]string{}
 	for i, name := range sortedKeys(p.Unknown) {
 		to := r.PostForm.Get(fmt.Sprintf("m_%d", i))
-		if _, ok := lookup(to); !ok && to != "" && to != "nuevo" {
+		if _, ok := lookup(to); !ok && to != "" && to != "nuevo" && custom[to] == "" {
 			d.Error = app.Bad("Ese ejercicio no existe: elige uno de la lista.")
-			custom, _ := w.svc.store.customNames(ctx, who.User)
-			d.Preview, d.Groups = w.previewOf(p, custom), catalogGroups()
+			d.Preview, d.Groups = w.previewOf(p, custom), append(customGroup(custom), catalogGroups()...)
 			w.render(rw, r, "importar.html", d)
 			return
 		}
