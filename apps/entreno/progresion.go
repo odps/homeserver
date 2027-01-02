@@ -285,20 +285,20 @@ func advance(it routineItem, e exercise, past, same []done) (setLog, string, boo
 	switch {
 	case allTop && !harder:
 		setAmount(&target, it.Min)
-		if e.Kind == "time" || e.Kind == "distance" || kg == 0 {
-			setAmount(&target, minAmt+5)
-			if e.Kind == "reps" || e.Kind == "" {
-				setAmount(&target, minAmt+1)
-			}
-			target.Kg = kg
+		if timed := e.Kind == "time" || e.Kind == "distance"; kg == 0 && timed {
+			setAmount(&target, it.Max) // sumar sin fin no es progresar
+			return target, "Ya llegas a lo más alto del rango: mantenlo con buena técnica. Para progresar, añade peso o cambia de variante.", false
+		} else if kg == 0 {
+			setAmount(&target, minAmt+1)
 			return target, "Llegaste arriba del rango: hoy un poco más.", false
 		}
 		target.Kg = kg + step
-		msg := fmt.Sprintf("Llegaste a %d con RIR %d o más en todas las series: sube a %s y vuelve a %d.", it.Max, it.RIR, loadText(target.Kg), it.Min)
+		top, low := fmt.Sprint(it.Max)+unitSuffix(e.Kind), fmt.Sprint(it.Min)+unitSuffix(e.Kind)
+		msg := fmt.Sprintf("Llegaste a %s con RIR %d o más en todas las series: sube a %s y vuelve a %s.", top, it.RIR, loadText(target.Kg), low)
 		if it.NoRIR {
-			msg = fmt.Sprintf("Llegaste a %d en todas las series: sube a %s y vuelve a %d.", it.Max, loadText(target.Kg), it.Min)
+			msg = fmt.Sprintf("Llegaste a %s en todas las series: sube a %s y vuelve a %s.", top, loadText(target.Kg), low)
 		} else if !anyRIR {
-			msg = fmt.Sprintf("Llegaste a %d en todas las series: sube a %s y vuelve a %d (apunta el RIR para afinar).", it.Max, loadText(target.Kg), it.Min)
+			msg = fmt.Sprintf("Llegaste a %s en todas las series: sube a %s y vuelve a %s (apunta el RIR para afinar).", top, loadText(target.Kg), low)
 		}
 		return target, msg, false
 	case harder:

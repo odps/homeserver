@@ -254,13 +254,16 @@ func (s *service) confirmImport(ctx context.Context, owner, id string, mapping m
 
 // ---- Cálculos ----
 
-// max1RM son las repeticiones, con las que quedaban, hasta las que se estima el 1RM: con más, la
-// fórmula se dispara (50 con 45 kg darían 120).
-const max1RM = 12
+// Hasta dónde se estima el 1RM: repeticiones hechas, y con las que quedaban. Con más, la fórmula
+// se dispara (50 con 45 kg darían 120).
+const (
+	max1RM        = 12
+	max1RMReserve = 15
+)
 
 // e1RM es el máximo estimado a una repetición, o 0 si de esa serie no se puede sacar.
 func e1RM(st setLog) float64 {
-	if st.Type == setRamp || st.reserve() > max1RM {
+	if st.Type == setRamp || st.Reps > max1RM || st.reserve() > max1RMReserve {
 		return 0
 	}
 	return epley(st)

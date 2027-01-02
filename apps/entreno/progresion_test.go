@@ -136,3 +136,26 @@ func TestRoutinesDetectPlanAndLog(t *testing.T) {
 		t.Fatal("acepta un ejercicio propio que no existe")
 	}
 }
+
+// Por metros o segundos, arriba del rango sube la carga; sin carga, se queda ahí.
+func TestProgressTimed(t *testing.T) {
+	for _, c := range []struct {
+		key      string
+		min, max int
+		st       setLog
+		want     setLog
+		says     string
+	}{
+		{"farmer_carry", 30, 40, setLog{Meters: 35, Kg: 22}, setLog{Meters: 40, Kg: 22}, "Misma carga"},
+		{"farmer_carry", 30, 40, setLog{Meters: 40, Kg: 22}, setLog{Meters: 30, Kg: 24}, "Llegaste a 40 m en todas las series: sube a 24 kg y vuelve a 30 m."},
+		{"plank", 30, 45, setLog{Seconds: 45}, setLog{Seconds: 45}, "lo más alto del rango"},
+		{"plank", 30, 45, setLog{Seconds: 60}, setLog{Seconds: 45}, "lo más alto del rango"},
+		{"push_up", 10, 15, setLog{Reps: 15}, setLog{Reps: 16}, "un poco más"},
+	} {
+		e, _ := lookup(c.key)
+		got, says, stuck := progress(routineItem{Key: c.key, Sets: 1, Min: c.min, Max: c.max, NoRIR: true}, e, []done{{Entry: exerciseLog{Key: c.key, Sets: []setLog{c.st}}}})
+		if got != c.want || !strings.Contains(says, c.says) || stuck {
+			t.Errorf("%s %+v: %+v %q %v", c.key, c.st, got, says, stuck)
+		}
+	}
+}

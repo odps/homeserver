@@ -30,7 +30,7 @@ func join(l ...[]setLog) (out []setLog) {
 	return out
 }
 
-// El 1RM no sale de series de más de 12 repeticiones, contando las que quedaban, ni de las de
+// El 1RM no sale de series de más de 12 repeticiones (15 con las que quedaban), ni de las de
 // aproximación; sin él, la mejor es la de más carga.
 func TestBestSet(t *testing.T) {
 	for _, c := range []struct {
@@ -38,7 +38,7 @@ func TestBestSet(t *testing.T) {
 		want float64
 	}{
 		{setLog{Reps: 1, Kg: 100}, 100}, {setLog{Reps: 12, Kg: 60}, 84}, {setLog{Reps: 10, Kg: 60, RIR: rirP(2)}, 84},
-		{setLog{Reps: 10, Kg: 60, RIR: rirP(3)}, 0}, {setLog{Reps: 50, Kg: 45}, 0}, {setLog{Reps: 5}, 0}, {setLog{Kg: 50, Seconds: 30}, 0},
+		{setLog{Reps: 10, Kg: 60, RIR: rirP(3)}, 86}, {setLog{Reps: 12, Kg: 60, RIR: rirP(4)}, 0}, {setLog{Reps: 13, Kg: 60}, 0}, {setLog{Reps: 50, Kg: 45}, 0}, {setLog{Reps: 5}, 0}, {setLog{Kg: 50, Seconds: 30}, 0},
 		{setLog{Reps: 5, Kg: 60, Type: setRamp}, 0}, {setLog{Reps: 5, Kg: 60, Type: setWork}, 70},
 	} {
 		if got := e1RM(c.st); got != c.want {
