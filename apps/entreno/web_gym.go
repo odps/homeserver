@@ -80,6 +80,7 @@ type gymSet struct {
 	Field, Unit     string // reps, seg o m, y su etiqueta
 	Amount, Kg, RIR string
 	ID, Key         string
+	Type            string // setWork, setRamp o nada
 	Seen            string // cómo estaba, por si cambia en otro sitio (setLog.seen)
 	Open            bool   // corrigiéndose
 	Fixed           bool   // es de hace demasiado para tocarla
@@ -116,6 +117,9 @@ func (b *badSet) paint(s *gymSet) {
 	s.Amount, s.Kg, s.RIR, s.Bad, s.Open = b.Amount, b.Kg, b.RIR, b.Field, true
 	if b.Seen != "" {
 		s.Seen = b.Seen
+	}
+	if b.Edit {
+		s.Type = b.Type
 	}
 }
 
@@ -309,7 +313,10 @@ func doneSet(key string, n int, st setLog) gymSet {
 		kind = "distance"
 	}
 	s := setOf(key, kind, n, st)
-	s.Done, s.ID, s.Seen = true, st.ID, st.seen()
+	s.Done, s.ID, s.Type, s.Seen = true, st.ID, st.Type, st.seen()
+	if st.Type == setRamp {
+		s.Text += " · aprox." // cabe con la letra grande
+	}
 	return s
 }
 
@@ -363,6 +370,7 @@ type setInput struct {
 	Kg   *float64 `json:"kg"`
 	RIR  *int     `json:"rir"`
 	ID   string   `json:"id"`
+	Type string   `json:"tipo"`
 	T    int64    `json:"t"` // cuándo se hizo (ms), para las que esperaban sin conexión
 }
 
@@ -414,7 +422,10 @@ func (in setInput) set() (setLog, error) {
 	if in.ID != "" && !reSetID().MatchString(in.ID) {
 		return setLog{}, errSet
 	}
-	st := setLog{ID: in.ID}
+	if in.Type != "" && in.Type != setWork && in.Type != setRamp {
+		return setLog{}, errSet
+	}
+	st := setLog{ID: in.ID, Type: in.Type}
 	val := func(p *int) int {
 		if p == nil {
 			return 0
@@ -450,7 +461,7 @@ func badNum(v, hi float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) || v 
 // formSet lee la serie de un formulario; field es el campo que no es un número.
 func formSet(r *http.Request) (in setInput, field string) {
 	f := r.PostForm
-	in = setInput{Key: f.Get("key"), ID: f.Get("id")}
+	in = setInput{Key: f.Get("key"), ID: f.Get("id"), Type: f.Get("tipo")}
 	intP := func(name string) *int {
 		s := strings.TrimSpace(f.Get(name))
 		if s == "" {
@@ -569,6 +580,7 @@ func (w *web) setPost(rw http.ResponseWriter, r *http.Request, who app.Identity)
 			}
 			return
 		}
+		v.sameType = !r.PostForm.Has("tipo")
 		st, flash = &v, "serie-corregida"
 	}
 	_, found, err := w.svc.store.editSet(ctx, who.User, in.ID, r.PostForm.Get("antes"), st, w.now())

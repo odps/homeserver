@@ -14,9 +14,10 @@
   <h2 class="titulo">Nombres sin reconocer</h2>
   <p class="help">Di a qué ejercicio corresponde cada uno; se recuerda para la próxima vez. Lo que quede en «No importar» no se guarda.</p>
   {{range .}}
-  <label class="field">«{{.Name}}» <span class="help">{{.Count}} {{if eq .Count 1}}vez{{else}}veces{{end}}</span>
+  <label class="field">«{{.Name}}» <span class="help">{{.Count}} {{if eq .Count 1}}vez{{else}}veces{{end}}{{with .Like}}. Se parece a «{{.Exercise}}»{{end}}</span>
     <select name="m_{{.Index}}">
       <option value="" selected>No importar</option>
+      {{with .Like}}<option value="{{.Key}}">{{.Exercise}}</option>{{end}}
       <option value="nuevo">Crear como ejercicio propio</option>
       {{range $.Groups}}<optgroup label="{{.Label}}">{{range .Options}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</optgroup>{{end}}
     </select></label>

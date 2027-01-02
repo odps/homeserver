@@ -88,7 +88,7 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 			// Descarga: una serie menos.
 			p.Sets = max(1, it.Sets-1)
 		}
-		p.Goal = setText(p.Sets, p.Target, false)
+		p.Goal = setText(p.Sets, p.Target, e.PerSide)
 		out = append(out, p)
 	}
 	return out, nil
@@ -97,13 +97,10 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 // working son las series de trabajo de una vez: las de la carga más alta
 // (las de calentamiento o las bajadas no cuentan para decidir).
 func working(e exerciseLog) []setLog {
-	top := 0.0
-	for _, st := range e.Sets {
-		top = math.Max(top, st.Kg)
-	}
+	top := topKg(e)
 	var out []setLog
 	for _, st := range e.Sets {
-		if st.Kg == top {
+		if st.Kg == top && st.Type != setRamp {
 			out = append(out, st)
 		}
 	}
@@ -213,12 +210,18 @@ func stallRun(past []done, it routineItem) int {
 	if len(past) < 3 {
 		return 0
 	}
-	score := func(d done) float64 {
-		st, v := best(d.Entry)
-		if v == 0 {
-			v = float64(amount(st)) + st.Kg
+	score := func(d done) float64 { // sin el tope de e1RM: aquí solo se compara
+		top := 0.0
+		for _, st := range d.Entry.Sets {
+			v := epley(st)
+			if v == 0 {
+				v = float64(amount(st)) + st.Kg
+			}
+			if st.Type != setRamp {
+				top = max(top, v)
+			}
 		}
-		return v
+		return top
 	}
 	if !hard(past[0].Entry, it) {
 		return 0

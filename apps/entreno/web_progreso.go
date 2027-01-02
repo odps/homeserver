@@ -112,31 +112,8 @@ func gymWeeks(list []session, first time.Time, n int) []int {
 
 // ---- Series por grupo muscular ----
 
-// countedSets son las series de una vez que cuentan para el volumen.
-//
-// Decisión: ni todas ni solo working(). Todas inflarían el volumen con el
-// calentamiento (tres o cuatro series ligeras antes del press cuentan como
-// pecho); working() se queda solo con las de la carga más alta y dejaría
-// fuera las pirámides y las series de bajada, que también son series duras.
-// Cuentan las que llevan al menos el 80 % de la carga más alta de ese
-// ejercicio ese día. Sin carga (peso corporal, por tiempo o por distancia) o
-// en ejercicios de peso corporal (con lastre en alguna serie), todas.
-func countedSets(e exerciseLog, ex exercise) int {
-	top := 0.0
-	for _, st := range e.Sets {
-		top = math.Max(top, st.Kg)
-	}
-	if top == 0 || ex.Bodyweight {
-		return len(e.Sets)
-	}
-	n := 0
-	for _, st := range e.Sets {
-		if st.Kg >= top*workingShare {
-			n++
-		}
-	}
-	return n
-}
+// countedSets es cuántas series de una vez cuentan para el volumen (workingSets).
+func countedSets(e exerciseLog, ex exercise) int { return len(workingSets(e, ex)) }
 
 // muscleSets suma las series de cada grupo entre dos días (incluidos). Cada
 // serie cuenta entera para cada músculo principal del ejercicio (como en

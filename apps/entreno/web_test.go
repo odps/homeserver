@@ -91,10 +91,10 @@ func TestWebRender(t *testing.T) {
 	}
 
 	groups := append(customGroup(custom), catalogGroups()...)
-	unknown := []unknownRow{{Index: 0, Name: "Blorpo"}, {Index: 1, Name: "Pressa con nombre largo de verdad", Sel: "nuevo"}}
+	unknown := []unknownRow{{Index: 0, Name: "Blorpo"}, {Index: 1, Name: "Pressa con nombre largo de verdad", Like: &likeness{"Pressa con nombre largo de verdad", "leg_press", "Prensa de piernas"}}}
 	preview := &previewView{ID: "0123456789abcdef", Count: 143, From: "2 dic 2025", To: "3 nov", Already: 12, More: 131,
 		Sample:  []sampleRow{{Date: "mar 3 nov", Names: []nameTag{{Name: "Jalón al pecho"}, {Name: "Glorbix", Unknown: true}}}, {Date: "dom 1 nov", Names: []nameTag{{Name: "Sentadilla trasera con barra"}}}},
-		Unknown: []unknownRow{{Index: 0, Name: "Glorbix", Count: 14}, {Index: 1, Name: "Pressa", Count: 1}}}
+		Unknown: []unknownRow{{Index: 0, Name: "Glorbix", Count: 14}, {Index: 1, Name: "Pressa", Count: 1, Like: &likeness{"Pressa", "leg_press", "Prensa de piernas"}}}}
 
 	// Rutinas y modo gimnasio.
 	push := routine{ID: 5, Name: "Empuje", Days: []int{4, 1}, Items: []routineItem{

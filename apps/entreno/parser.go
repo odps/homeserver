@@ -3,6 +3,7 @@ package entreno
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,10 @@ import (
 //	Bench 3x8 50/55/60kg rpe 8       carga por serie; RPE 8 = RIR 2
 //	3x8 8kg                          sin nombre: más series del ejercicio anterior
 //	Rir 2 / Rir lat 2                el RIR en otra línea, para el anterior o el nombrado
+//	Squat 1x8 40kg aprox, 3x5 70kg   las de antes de «aprox» o «calentamiento» no cuentan
+//	4×6–10 · 20 kg por mano · RIR 2  un objetivo de la app: de un rango, lo de abajo
+//
+// Sin unidad, «2x30» de un ejercicio de distancia son metros, y de uno de tiempo, segundos.
 //
 // Lo que no es número ni marca queda como nota («partido», «dolor ingle»).
 
@@ -35,6 +40,8 @@ type setLog struct {
 	RIR     *int    `json:"rir,omitempty"`  // nil: no apuntado
 	Type    string  `json:"tipo,omitempty"` // setWork o setRamp; vacío, sale de la carga (workingSets)
 	ID      string  `json:"id,omitempty"`   // de la web en el gimnasio: evita duplicar al reenviar
+
+	sameType bool // al corregirla sin decir el tipo: el que tuviera (editSet)
 }
 
 // Los tipos de serie que se pueden decir. Sin decirlo, cuentan las del 80 % de la carga o más.
@@ -48,10 +55,11 @@ type exerciseLog struct {
 	Key     string   `json:"key,omitempty"` // del catálogo o «u<id>» (propio); "" sin reconocer
 	Name    string   `json:"name"`          // como se escribió
 	Sets    []setLog `json:"sets,omitempty"`
-	PerSide bool     `json:"lado,omitempty"` // carga por lado/mano
+	PerSide bool     `json:"lado,omitempty"` // carga por lado/mano, si se escribió (sided)
 	Note    string   `json:"note,omitempty"`
 
-	row int64 // su fila de entries, si se ha leído de ahí
+	row   int64 // su fila de entries, si se ha leído de ahí
+	plain bool  // recién leído, con cantidades sin unidad: las pone measure
 }
 
 // lineKind es lo que resulta de una línea.
@@ -80,12 +88,17 @@ func lazyRe(expr string) func() *regexp.Regexp {
 }
 
 var (
-	reGroup = lazyRe(`(?i)(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(min|seg|s|m)?\b`)
-	reLoad  = lazyRe(`(?i)(\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)*)\s*kg(\s*/\s*ea|\s+ea|\s+c/u|\s+por\s+lado)?\b`)
-	reRIR   = lazyRe(`(?i)\br[ií]r\s*(?:(n\s*/\s*a)|([a-zñ]+\s+)?(\d+))?`)
-	reRPE   = lazyRe(`(?i)\brpe\s*(\d+(?:[.,]5)?)`)
-	reHold  = lazyRe(`(?i)\b(\d+(?:[.,]\d+)?)\s*(min|seg|s)\b`)
-	reWords = lazyRe(`(?i)\b(max|máx|progresivo|ea|kg)\b`)
+	reGroup   = lazyRe(`(?i)(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)(?:[-–—](\d+))?(?:\s*(min|seg|s|m|reps?|repeticiones))?\b(?:\s+por\s+(?:lado|mano|brazo|pierna)\b)?`)
+	reLoad    = lazyRe(`(?i)(\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)*)\s*kg(\s*/\s*ea|\s+ea|\s+c/u|\s+por\s+(?:lado|mano|brazo|pierna|mancuerna))?\b`)
+	reRIR     = lazyRe(`(?i)\br[ií]r\s*(?:(n\s*/\s*a)|([a-zñ]+\s+)?(\d+)(?:[-–—]\d+)?)?`)
+	reRPE     = lazyRe(`(?i)\brpe\s*(\d+(?:[.,]5)?)`)
+	reHold    = lazyRe(`(?i)\b(\d+(?:[.,]\d+)?)\s*(min|seg|s)\b`)
+	reWords   = lazyRe(`(?i)\b(max|máx|progresivo|ea|kg)\b`)
+	reNoRange = lazyRe(`^[-–—.,]\d`)
+	// La marca de aproximación va justo detrás de la serie: «sin calentamiento» es una nota.
+	reRamp   = lazyRe(`(?i)\b(?:series?\s+)?(?:de\s+)?(?:aprox(?:imaci[oó]n(?:es)?)?|calentamiento|warm[ -]?up)\b[.)]*`)
+	reAbout  = lazyRe(`(?i)\br[ií]r\s*\d+\s+aprox\.?$`)
+	reSetEnd = lazyRe(`(?i)(?:\d(?:kg|s|seg|min|m)?|\b(?:kg|ea|c/u|s|seg|min|m|reps?|repeticiones|lado|mano|brazo|pierna|mancuerna|max))[\s.,;:·(+–—-]*$`)
 )
 
 // sensible para los números: «12,5» = 12.5
@@ -98,7 +111,23 @@ func num(s string) float64 {
 type group struct {
 	sets  int
 	value float64
-	unit  string // "", "s", "min", "m"
+	unit  string // "", "s", "min", "m", "reps"
+}
+
+// measure pone las cantidades escritas sin unidad en la medida del ejercicio.
+func (e *exerciseLog) measure(kind string) {
+	if !e.plain || kind == "" {
+		return
+	}
+	for i := range e.Sets {
+		switch st := &e.Sets[i]; kind {
+		case "time":
+			st.Seconds, st.Reps = st.Seconds+st.Reps, 0
+		case "distance":
+			st.Meters, st.Reps = st.Meters+float64(st.Reps), 0
+		}
+	}
+	e.plain = false
 }
 
 // orient decide qué número son las series: lo normal es series×reps
@@ -125,10 +154,13 @@ func parseRIR(s string) *int {
 
 // names reconoce nombres de ejercicio: resolve con tolerancia (erratas,
 // palabras de más al final) y exact solo si el nombre es tal cual uno
-// conocido.
+// conocido. kind es cómo se mide: reps, time, distance o "" si no se sabe. terms son cuántas
+// palabras de un texto salen en nombres de ejercicios.
 type names interface {
 	resolve(name string) (key string, ok bool)
 	exact(name string) (key string, ok bool)
+	kind(key string) string
+	terms(text string) int
 }
 
 type span struct{ a, b int }
@@ -143,6 +175,9 @@ func parseLine(line string, nm names) parsedLine {
 	if len([]rune(line)) <= 2 && !strings.ContainsAny(line, "0123456789") {
 		return parsedLine{} // «A», «B»: marca de rutina
 	}
+	if p, ok := parseRamp(line, nm); ok {
+		return p
+	}
 
 	// Dónde está cada cosa en la línea, para separar nombre, números y nota.
 	var used []span
@@ -150,9 +185,16 @@ func parseLine(line string, nm names) parsedLine {
 
 	var groups []group
 	for _, m := range reGroup().FindAllStringSubmatchIndex(line, -1) {
-		g := group{unit: strings.ToLower(subm(line, m, 3))}
-		if g.unit == "seg" {
+		g := group{unit: strings.ToLower(subm(line, m, 4))}
+		if to := subm(line, m, 3); to != "" && (num(to) < num(subm(line, m, 2)) || reNoRange().MatchString(line[m[7]:])) {
+			// «3x10-8-6» o «3x10-12,5kg» no son un rango.
+			m[1], g.unit = m[5], ""
+		}
+		switch {
+		case g.unit == "seg":
 			g.unit = "s"
+		case strings.HasPrefix(g.unit, "rep"):
+			g.unit = "reps"
 		}
 		g.sets, g.value = orient(num(subm(line, m, 1)), num(subm(line, m, 2)), g.unit)
 		if g.sets <= 0 || g.sets > 20 || g.value <= 0 {
@@ -264,10 +306,46 @@ func parseLine(line string, nm names) parsedLine {
 		ex.Key, _ = nm.resolve(name)
 	}
 	ex.Sets = expand(groups, loads, seconds, rir)
+	ex.plain = slices.ContainsFunc(groups, func(g group) bool { return g.unit == "" })
+	ex.measure(nm.kind(ex.Key))
 	if name == "" {
 		return parsedLine{Kind: lineMore, Ex: ex}
 	}
 	return parsedLine{Kind: lineExercise, Ex: ex}
+}
+
+// parseRamp interpreta una línea con series marcadas como de aproximación o de calentamiento:
+// lo son las de antes de la marca; las de después, no.
+func parseRamp(line string, nm names) (parsedLine, bool) {
+	loc := reRamp().FindStringIndex(line)
+	if loc == nil || !reGroup().MatchString(line[:loc[0]]) && !reHold().MatchString(line[:loc[0]]) || !reSetEnd().MatchString(line[:loc[0]]) {
+		return parsedLine{}, false
+	}
+	if reAbout().MatchString(line[:loc[1]]) { // «rir 2 aprox»: el RIR, más o menos
+		return parsedLine{}, false
+	}
+	tail := strings.TrimLeft(line[loc[1]:], " .,;:·|+-–—")
+	more := reGroup().MatchString(tail)
+	if !more && reLoad().MatchString(tail) { // «3x10 aprox 50kg»: unos 50
+		return parsedLine{}, false
+	}
+	p, rest := parseLine(line[:loc[0]], nm), parseLine(tail, nm)
+	if more && rest.Kind != lineMore {
+		return parsedLine{}, false
+	}
+	for i := range p.Ex.Sets {
+		st := &p.Ex.Sets[i]
+		st.Type = setRamp
+		if st.RIR == nil && rest.Kind == lineRIR {
+			st.RIR = rest.RIR
+		}
+	}
+	p.Ex.Sets = append(p.Ex.Sets, rest.Ex.Sets...)
+	p.Ex.PerSide = p.Ex.PerSide || rest.Ex.PerSide
+	p.Ex.plain = p.Ex.plain || rest.Ex.plain
+	p.Ex.measure(nm.kind(p.Ex.Key))
+	p.Ex.Note = joinNote([]string{p.Ex.Note, rest.Ex.Note, rest.Text})
+	return p, true
 }
 
 // expand convierte grupos y cargas en series.
@@ -334,38 +412,57 @@ func overlaps(spans []span, a, b int) bool {
 	return false
 }
 
-// cleanName quita al nombre la puntuación del final y lo que va entre
-// paréntesis («Military dumbbell (estabilidad).»).
-func cleanName(s string) string {
-	if i := strings.Index(s, "("); i > 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(s), ".,;:-|"))
-}
+// separators son los signos que separan y no dicen nada en una punta, también los de lo que
+// escribe la app («4×6–10 · 20 kg · RIR 2», «1×8 + 3×5», «Remo — 3×8»).
+const separators = " \t.,;:|·•+/-–—"
+
+// cleanName quita al nombre la puntuación de las puntas.
+func cleanName(s string) string { return strings.Trim(s, separators+"(") }
 
 func joinNote(parts []string) string {
 	var out []string
 	for _, p := range parts {
-		p = strings.TrimSpace(strings.Trim(strings.TrimSpace(p), ".,;:"))
-		if p != "" {
-			out = append(out, p)
+		for x := range strings.FieldsFuncSeq(p, func(r rune) bool { return strings.ContainsRune(";|·•", r) }) {
+			if x = strings.TrimRight(strings.Trim(x, separators), separators+"("); x != "" {
+				out = append(out, x)
+			}
 		}
 	}
 	return strings.Join(out, ", ")
 }
 
-// leadingName busca al principio del texto el nombre de un ejercicio (de
-// más a menos palabras) y devuelve el resto como nota.
+// leadingName busca al principio del texto el nombre de un ejercicio (de más a menos palabras)
+// y devuelve el resto como nota. Si hasta la coma sigue diciendo cosas de un ejercicio («puente
+// de glúteo con pausa»), el nombre es todo: puede ser otro.
 func leadingName(text string, nm names) (name, rest string, ok bool) {
 	words := strings.Fields(strings.ReplaceAll(text, ",", " , "))
-	for n := min(len(words), 5); n >= 1; n-- {
-		cand := strings.Join(words[:n], " ")
-		if strings.Contains(cand, ",") {
+	join := func(from, to int) string {
+		return strings.ReplaceAll(strings.Join(words[from:to], " "), " ,", ",")
+	}
+	clause := func(from int) int {
+		if i := slices.Index(words[from:], ","); i >= 0 {
+			return from + i
+		}
+		return len(words)
+	}
+	for n := min(len(words), maxNameWords); n >= 1; n-- {
+		key, found := nm.exact(join(0, n))
+		if !found || words[n-1] == "," {
 			continue
 		}
-		if _, found := nm.exact(cand); found {
-			return cand, joinNote([]string{strings.Join(words[n:], " ")}), true
+		if end := clause(n); end > n {
+			if all, sure := nm.resolve(join(0, end)); sure && all != key || !sure && nm.terms(join(n, end)) > 0 {
+				n = end
+			}
 		}
+		return join(0, n), joinNote([]string{join(n, len(words))}), true
+	}
+	end := clause(0)
+	if end == 0 {
+		return "", text, false
+	}
+	if _, sure := nm.resolve(join(0, end)); sure || nm.terms(join(0, end)) >= 3 {
+		return join(0, end), joinNote([]string{join(end, len(words))}), true
 	}
 	return "", text, false
 }

@@ -10,11 +10,8 @@ import (
 func assemble(lines []string, nm names) (exs []exerciseLog, notes []string) {
 	find := func(name string) int {
 		key, ok := nm.resolve(name)
-		if !ok {
-			return -1
-		}
 		for i := len(exs) - 1; i >= 0; i-- {
-			if exs[i].Key == key {
+			if ok && exs[i].Key == key || !ok && exs[i].Key == "" && fold(exs[i].Name) == fold(name) {
 				return i
 			}
 		}
@@ -37,6 +34,10 @@ func assemble(lines []string, nm names) (exs []exerciseLog, notes []string) {
 				continue
 			}
 			last := &exs[len(exs)-1]
+			if last.Key == "" {
+				last.plain = last.plain || p.Ex.plain
+			}
+			p.Ex.measure(nm.kind(last.Key))
 			last.Sets = append(last.Sets, p.Ex.Sets...)
 			last.PerSide = last.PerSide || p.Ex.PerSide
 			last.Note = joinNote([]string{last.Note, p.Ex.Note})

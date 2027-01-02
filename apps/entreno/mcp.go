@@ -43,6 +43,7 @@ type recordOut struct {
 	Sesion       int64          `json:"sesion"`
 	Apuntados    []exerciseView `json:"apuntados"`
 	SinReconocer []string       `json:"sin_reconocer,omitempty"`
+	Parecidos    []likeness     `json:"parecidos,omitempty"`
 }
 
 type lastIn struct {
@@ -108,7 +109,7 @@ func exView(e exerciseLog, custom map[string]string) exerciseView {
 
 func addTools(env *app.Env, svc *service) {
 	addAnalysisTool(env, svc)
-	app.AddTool(env, &mcp.Tool{Name: "entreno_registrar", Description: "Apunta ejercicios del gimnasio en la sesión de hoy (o de la fecha), en el formato de las notas de la persona. Lo interpreta el programa, no tú: pasa el texto tal cual lo dice o lo dicta. Devuelve lo apuntado y los nombres que no reconoce (pregúntale a cuál corresponden y usa entreno_alias)"},
+	app.AddTool(env, &mcp.Tool{Name: "entreno_registrar", Description: "Apunta ejercicios del gimnasio en la sesión de hoy (o de la fecha), en el formato de las notas de la persona. Lo interpreta el programa, no tú: pasa el texto tal cual lo dice o lo dicta. Devuelve lo apuntado y los nombres que no reconoce, que no se apuntan: pregúntale a cuál corresponden (si están en parecidos, si es ese), usa entreno_alias y apunta solo lo que faltaba"},
 		func(ctx context.Context, who app.Identity, in recordIn) (recordOut, error) {
 			if utf8.RuneCountInString(in.Texto) > maxText {
 				return recordOut{}, errLongText
@@ -118,7 +119,7 @@ func addTools(env *app.Env, svc *service) {
 				return recordOut{}, err
 			}
 			res, err := svc.record(ctx, who.User, in.Texto, at, "asistente")
-			out := recordOut{Sesion: res.SessionID, SinReconocer: res.Unknown, Apuntados: []exerciseView{}}
+			out := recordOut{Sesion: res.SessionID, SinReconocer: res.Unknown, Parecidos: res.Likely, Apuntados: []exerciseView{}}
 			custom, _ := svc.store.customNames(ctx, who.User)
 			for _, e := range res.Saved {
 				out.Apuntados = append(out.Apuntados, exView(e, custom))
@@ -148,9 +149,9 @@ func addTools(env *app.Env, svc *service) {
 			if err != nil {
 				return historyOut{}, err
 			}
-			key, ok := nm.resolve(in.Ejercicio)
-			if !ok {
-				return historyOut{}, app.Bad(fmt.Sprintf("no reconozco «%s»: búscalo con entreno_catalogo", in.Ejercicio))
+			key, err := nm.ask(in.Ejercicio)
+			if err != nil {
+				return historyOut{}, err
 			}
 			n := in.Veces
 			if n <= 0 || n > 60 {
@@ -252,9 +253,12 @@ func addTools(env *app.Env, svc *service) {
 			if err != nil {
 				return nil, err
 			}
-			key, ok := nm.resolve(in.Ejercicio)
-			e, found := lookup(key)
-			if !ok || !found {
+			key, err := nm.ask(in.Ejercicio)
+			if err != nil {
+				return nil, err
+			}
+			e, ok := lookup(key)
+			if !ok {
 				return nil, app.Bad(fmt.Sprintf("no tengo ficha de «%s»", in.Ejercicio))
 			}
 			d := details(e)

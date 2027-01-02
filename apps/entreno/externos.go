@@ -106,12 +106,21 @@ func loadExternal() {
 				e.Aliases = append(e.Aliases, w.EN.Name)
 				e.Aliases = append(e.Aliases, w.EN.Aliases...)
 			}
+			e.Aliases = append(e.Aliases, moreNames[w.ID]...)
 			e.Muscles = groupsOf(w.Muscles)
 			e.Secondary = groupsOf(w.Secondary)
 			ext.extra = append(ext.extra, e)
 			ext.extraKey[e.Key] = e
 		}
 	})
+}
+
+// moreNames son otros nombres, en español, para algunos de wger.
+var moreNames = map[int][]string{
+	1728: {"rotacion interna", "rotacion interna en polea"},
+	2676: {"flexion de cuello con peso"},
+	2687: {"estiramiento de cuadriceps"},
+	2696: {"sentadilla profunda con apoyo"},
 }
 
 // lookup da un ejercicio del catálogo propio o de los añadidos de wger.

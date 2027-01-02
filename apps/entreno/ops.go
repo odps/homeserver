@@ -33,6 +33,7 @@ type (
 	setDTO struct {
 		ID string `json:"id" jsonschema:"lo pone quien la apunta: de 8 a 32 letras de 0-9a-f"`
 		amountDTO
+		Type *string `json:"type,omitempty" jsonschema:"work, cuenta; ramp, es de aproximación y no cuenta. Falta si no se ha dicho. Al corregir: sin él, se queda el que tuviera; vacío, se quita"`
 	}
 	lastDTO struct {
 		Day     string `json:"day"`
@@ -156,7 +157,7 @@ func describe() ([]byte, error) {
 func newOps(env *app.Env, svc *service) *ops.Registry {
 	r := ops.New(env, func() time.Time { return svc.now() }, nil) // svc.now, y no su valor: un test para el reloj
 	o := &operations{svc}
-	set := setDTO{"019b5a603f1c7d2a8a510c9f6e2b7d14", amountDTO{Reps: 8, Kg: 62.5, RIR: new(2)}}
+	set := setDTO{"019b5a603f1c7d2a8a510c9f6e2b7d14", amountDTO{Reps: 8, Kg: 62.5, RIR: new(2)}, new("work")}
 	ops.Add(r, ops.Op[ops.Empty, getOut]{ID: "today.get", Title: "Ver lo que toca hoy", Kind: ops.Query,
 		Doc: "La rutina de hoy y las demás, con lo de la última vez y lo propuesto; lo apuntado hoy y el último peso", Handle: o.today})
 	ops.Add(r, ops.Op[saveSetIn, saveSetOut]{ID: "set.save", Title: "Apuntar o corregir una serie", Kind: ops.Command,
@@ -184,6 +185,17 @@ func (o *operations) in(c *ops.Call) *service {
 }
 
 func doneDTO(st setLog) amountDTO { return amountDTO{st.Reps, st.Seconds, st.Meters, st.Kg, st.RIR} }
+
+func (st setLog) dto() setDTO {
+	d := setDTO{ID: st.ID, amountDTO: doneDTO(st)}
+	switch st.Type {
+	case setWork:
+		d.Type = new("work")
+	case setRamp:
+		d.Type = new("ramp")
+	}
+	return d
+}
 
 // loggedKind es cómo se mide lo apuntado. En un ejercicio propio lo dicen sus series: el modo
 // gimnasio los trata todos por repeticiones (plan), y lo escrito a mano puede ir en segundos.
@@ -273,10 +285,10 @@ func (s *service) sessionOf(ctx context.Context, owner string, day time.Time) (*
 			out.FinishedAt = stamp(*x.Finished)
 		}
 		for _, e := range x.Exercises {
-			d := exerciseDTO{Exercise: e.Key, Name: exerciseName(e.Key, e.Name, custom), Kind: loggedKind(e), PerSide: e.PerSide}
+			d := exerciseDTO{Exercise: e.Key, Name: exerciseName(e.Key, e.Name, custom), Kind: loggedKind(e), PerSide: e.sided()}
 			e.nameSets()
 			for _, st := range e.Sets {
-				d.Sets = append(d.Sets, setDTO{st.ID, doneDTO(st)})
+				d.Sets = append(d.Sets, st.dto())
 			}
 			out.Exercises = append(out.Exercises, d)
 		}
@@ -322,7 +334,8 @@ func (o *operations) exercises(ctx context.Context, c *ops.Call, _ ops.Empty) (o
 		if was, ok := last[d.Exercise]; ok {
 			d.Kind = loggedKind(was.Entry)
 			d.Last = &lastDTO{fmtes.ISODay(was.Day), summarize(was.Entry)}
-			if st := working(was.Entry)[0]; measured(st) == d.Kind {
+			if sets := working(was.Entry); len(sets) > 0 && measured(sets[0]) == d.Kind {
+				st := sets[0]
 				st.RIR = nil // cómo de dura será hoy no se sabe
 				d.Start = new(doneDTO(st))
 			}
@@ -424,12 +437,19 @@ func (o *operations) saveSet(ctx context.Context, c *ops.Call, in saveSetIn) (ou
 	if err != nil {
 		return out, err
 	}
+	if st.sameType = a.Type == nil; !st.sameType {
+		i := slices.Index([]string{"", "work", "ramp"}, *a.Type)
+		if i < 0 {
+			return out, ops.Invalid("set", "El tipo de la serie es work o ramp.")
+		}
+		st.Type = []string{"", setWork, setRamp}[i]
+	}
 	day, found, err := svc.store.editSet(ctx, c.Owner(), st.ID, "", &st, c.Now)
 	if err == nil && !found {
 		day = dayOf(at)
 		_, err = svc.logSet(ctx, c.Owner(), in.Exercise, st, at)
 	}
-	return saveSetOut{fmtes.ISODay(day), setDTO{st.ID, doneDTO(st)}}, err
+	return saveSetOut{fmtes.ISODay(day), st.dto()}, err
 }
 
 func (o *operations) deleteSet(ctx context.Context, c *ops.Call, in deleteSetIn) (ops.Empty, error) {

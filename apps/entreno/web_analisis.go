@@ -148,7 +148,7 @@ func (w *web) analysisOf(a *analysis) *analysisPage {
 		}
 		if !s.FirstDay.IsZero() {
 			r.FirstDay, r.LastDay = w.dayMonth(s.FirstDay), w.dayMonth(s.LastDay)
-			r.First, r.Last = markText(s.First, s.FirstReps), markText(s.Last, s.LastReps)
+			r.First, r.Last = s.Unit.text(s.First), s.Unit.text(s.Last)
 		}
 		if v, ok := s.Change(); ok {
 			r.Change = signed(math.Round(v)) + " %"
@@ -178,16 +178,6 @@ func (w *web) analysisOf(a *analysis) *analysisPage {
 		p.Muscles = append(p.Muscles, row)
 	}
 	return p
-}
-
-func markText(kg float64, reps int) string {
-	if kg > 0 {
-		return anKg(kg)
-	}
-	if reps > 0 {
-		return fmt.Sprintf("%d rep.", reps)
-	}
-	return ""
 }
 
 // longDay es «18 ago 2026».

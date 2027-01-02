@@ -16,6 +16,12 @@
     <summary class="serie-linea"><span class="serie-n">{{$s.N}}</span><span class="serie-val">{{$s.Text}}</span><span class="serie-ok">Corregir</span></summary>
     <form method="post" action="{{.P.Base}}/serie/{{$s.ID}}">
       {{template "serie-campos" .}}
+      <label class="field">¿Cuenta?
+        <select name="tipo">
+          <option value="">Según la carga</option>
+          <option value="trabajo"{{if eq $s.Type "trabajo"}} selected{{end}}>Sí, de trabajo</option>
+          <option value="aproximacion"{{if eq $s.Type "aproximacion"}} selected{{end}}>No, de aproximación</option>
+        </select></label>
       <input type="hidden" name="antes" value="{{$s.Seen}}">
       {{with $s.Session}}<input type="hidden" name="sesion" value="{{.}}">{{end}}
       {{/* «Guardar» va antes en el orden, para que Intro guarde; se pinta a la derecha. */}}
