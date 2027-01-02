@@ -97,12 +97,30 @@ func (r routine) goalIn(it routineItem, t turn) *goal {
 	return nil
 }
 
+// asks dice si la sesión pide algo de esa semana.
+func (r routine) asks(week int) bool {
+	return slices.ContainsFunc(r.Items, func(it routineItem) bool { return it.goalAt(week) != nil })
+}
+
+// last es la última semana de la que pide algo.
+func (r routine) last() (week int) {
+	for _, it := range r.Items {
+		if n := len(it.Goals); n > 0 {
+			week = max(week, it.Goals[n-1].Weeks[1])
+		}
+	}
+	return week
+}
+
 // on es la sesión como toca en ese punto del plan: solo los ejercicios de la semana, con su
 // objetivo. Es para enseñarla y seguirla; guardarla así perdería los demás.
 func (r routine) on(t turn) routine {
 	r.turn = &t
-	all := r.Items
+	all, gone := r.Items, r.Left && !r.asks(t.week)
 	r.Items = nil
+	if gone {
+		return r
+	}
 	for _, it := range all {
 		if len(it.Goals) > 0 {
 			g := routine{Items: all}.goalIn(it, t)
@@ -277,11 +295,20 @@ type due struct {
 
 // planDue reparte las sesiones del plan en marcha desde hoy.
 func (s *service) planDue(ctx context.Context, owner string, pr program, now time.Time) (d due, err error) {
+	days, free, err := s.spread(ctx, owner, pr, now, len(d.days))
+	d.free = free
+	copy(d.days[:], days)
+	return d, err
+}
+
+// spread es planDue con los días que se quieran.
+func (s *service) spread(ctx context.Context, owner string, pr program, now time.Time, n int) (out []*routine, free bool, err error) {
 	p, list, today := pr.turn.plan, pr.mine, dayOf(now)
 	days, err := s.store.trainedDays(ctx, owner, list, p.start(1), today)
 	if err != nil || len(list) == 0 {
-		return d, err
+		return nil, false, err
 	}
+	out = make([]*routine, n)
 	weeks := map[int][]keySet{} // los ejercicios de cada sesión, por semana
 	keysOn := func(day time.Time) []keySet {
 		t := p.turn(day)
@@ -301,7 +328,7 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 			pc.trained(list, keysOn(x.day), x.keys)
 		}
 	}
-	for i := range d.days {
+	for i := range out {
 		day := today.AddDate(0, 0, i)
 		t, keys := p.turn(day), keysOn(day)
 		uses := t.state != planWaiting && usesDay(list, keys, day)
@@ -323,18 +350,18 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 				}
 			}
 			uses = uses || most > 0
-			d.free = !uses
+			free = !uses
 		}
 		if pick < 0 {
 			continue
 		}
 		r := list[pick].on(t)
-		d.days[i] = &r
+		out[i] = &r
 		if (i > 0 || !pc.trained(list, keys, started)) && uses {
 			pc.did(list, pick)
 		}
 	}
-	return d, nil
+	return out, free, nil
 }
 
 // onDay es la sesión de ese día de la semana, o -1.
@@ -347,9 +374,15 @@ func onDay(list []routine, keys []keySet, day time.Time) int {
 	return -1
 }
 
-// usesDay dice si el plan entrena ese día de la semana. Si no dice ninguno, cualquiera vale.
+// usesDay dice si el plan entrena ese día de la semana. Si las sesiones de esa semana no dicen
+// ninguno, cualquiera vale.
 func usesDay(list []routine, keys []keySet, day time.Time) bool {
-	return onDay(list, keys, day) >= 0 || !slices.ContainsFunc(list, func(r routine) bool { return len(r.Days) > 0 })
+	for i, r := range list {
+		if len(r.Days) > 0 && len(keys[i]) > 0 {
+			return onDay(list, keys, day) >= 0
+		}
+	}
+	return true
 }
 
 // label dice qué es lo de hoy, si no es que toca sin más.

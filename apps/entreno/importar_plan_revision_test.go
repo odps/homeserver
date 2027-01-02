@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"homeserver/platform/apptest"
 )
 
 // planDoc es un plan en secuencia de 8 semanas, que empezó el lunes 2 de noviembre.
@@ -114,6 +116,294 @@ func TestImportKeepsPastDeload(t *testing.T) {
 	}
 }
 
+// Un cambio desde más adelante deja como está todo lo anterior, también la semana en curso.
+func TestImportFromLaterWeek(t *testing.T) {
+	plans := func(goals string) string {
+		return planDoc(planSes("A", planEx("Press de banca", goals)), planSes("B", planEx("Sentadilla", goals)), planSes("C", planEx("Peso muerto", goals)))
+	}
+	const text = "# Revisado\n# Desde la semana 3\n## A\nPress de banca: 3×8–10\n## B\nSentadilla: 3×8–10\n## C\nPeso muerto: 3×8–10"
+	for name, c := range map[string]struct{ rev, kept string }{
+		"desde la que viene": {plans("3,8"), "Hasta la semana 2, se queda como estaba."},
+		"en texto":           {text, "Hasta la semana 2, se queda como estaba."},
+		"desde la cuarta":    {plans("4,8"), "Hasta la semana 3, se queda como estaba."},
+		"desde esta":         {plans("2,8"), "Las semanas ya hechas se quedan como estaban."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			_, list := e.importPlan("ana", plans("1,8"))
+			e.did("ana", "2026-11-02", "Press de banca 3x8 40kg")
+			e.did("ana", "2026-11-04", "Sentadilla 3x8 60kg")
+			e.did("ana", "2026-11-06", "Peso muerto 3x8 80kg")
+			e.did("ana", "2026-11-10", "Press de banca 3x8 40kg")
+			e.at("2026-11-11")
+			if got := weekNames(e.today("ana")); got != "B C A B C A B" {
+				t.Fatal(got)
+			}
+			body := e.planUpload("ana", c.rev, "", list[0].Plan)
+			wants(t, body, c.kept, "Nada: es igual que el que tienes")
+			e.planSaved("ana", formOfPlan(body, c.rev))
+			if got := weekNames(e.today("ana")); got != "B C A B C A B" {
+				t.Error("esta semana:", got)
+			}
+			e.at("2026-11-16")
+			if got := weekNames(e.today("ana")); got != "B C A B C A B" {
+				t.Error("el lunes:", got)
+			}
+		})
+	}
+	// Una descarga en curso sigue siéndolo.
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	e.importPlan("ana", planDoc(planSes("A", planEx("Press de banca", "1,1", `2,2,"carga_pct":60`, "3,8"))))
+	e.did("ana", "2026-11-02", "Press de banca 3x8 100kg")
+	e.did("ana", "2026-11-09", "Press de banca 3x8 60kg")
+	e.at("2026-11-13")
+	e.importPlan("ana", planDoc(planSes("A", planEx("Press de banca", "3,8"))))
+	e.at("2026-11-16")
+	if g := e.today("ana").Routines[0].Items[0].Goal; !strings.Contains(g, "100 kg") {
+		t.Error(g)
+	}
+}
+
+// Las sesiones que una revisión quita o renombra siguen hasta que empieza, y luego no se ven.
+func TestImportKeepsLeftSessions(t *testing.T) {
+	const same = "Nada: es igual que el que tienes"
+	ses := func(name, ex, goals, days string) string {
+		return strings.Replace(planSes(name, planEx(ex, goals)), `{`, `{`+days, 1)
+	}
+	abc := func(a, b, c string) string {
+		return planDoc(ses("A", "Press de banca", "1,8", a), ses("B", "Sentadilla", "1,8", b), ses("C", "Peso muerto", "1,8", c))
+	}
+	const text = "# Revisado\n# Desde la semana 3: Fuerza\n## Torso\nPress de banca: 3×8–10\n## Pierna\nSentadilla: 3×8–10\n## Tirón\nPeso muerto: 3×8–10"
+	a, b := planSes("A", planEx("Press de banca", "3,8")), planSes("B", planEx("Sentadilla", "3,8"), planEx("Peso muerto", "3,8"))
+	a8, c8 := planSes("A", planEx("Press de banca", "3,8")), planSes("C", planEx("Peso muerto", "3,8"))
+	days := abc(`"dias":[1],`, `"dias":[3],`, `"dias":[5],`)
+	for name, c := range map[string]struct {
+		plan, rev  string
+		onlyA      bool // en la semana 2 solo se ha hecho A
+		says       string
+		week, next string
+		names      string
+	}{
+		"quita la última":   {abc("", "", ""), planDoc(a, b), false, "Se quita la sesión C.", "C A B C A B A", "A B A B A B A", "A B"},
+		"quita la de medio": {abc("", "", ""), planDoc(a8, c8), true, "Se quita la sesión B.", "B C A B C A C", "C A C A C A C", "A C"},
+		"las renombra":      {abc("", "", ""), text, false, "Sesión nueva: Torso.", "C A B C A", "Torso Pierna Tirón Torso Pierna Tirón Torso", "Torso Pierna Tirón"},
+		"y tenían días":     {days, text, false, "Sesión nueva: Torso.", "C - A - -", "Torso Pierna Tirón Torso Pierna Tirón Torso", "Torso Pierna Tirón"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			_, list := e.importPlan("ana", c.plan)
+			e.did("ana", "2026-11-02", "Press de banca 3x8 40kg")
+			e.did("ana", "2026-11-04", "Sentadilla 3x8 60kg")
+			e.did("ana", "2026-11-06", "Peso muerto 3x8 80kg")
+			e.did("ana", "2026-11-09", "Press de banca 3x8 40kg")
+			if !c.onlyA {
+				e.did("ana", "2026-11-10", "Sentadilla 3x8 60kg")
+			}
+			e.at("2026-11-11")
+			again := func(when, text string) {
+				t.Helper()
+				body := e.planUpload("ana", text, "", list[0].Plan)
+				wants(t, body, same)
+				_, now := e.planSaved("ana", formOfPlan(body, text))
+				for _, r := range now {
+					if n := len(r.Items); n == 0 {
+						t.Error(when, r.Name, "se queda sin nada")
+					}
+				}
+			}
+			out := func() string {
+				t.Helper()
+				p, _ := e.svc.store.activePlan(t.Context(), "ana")
+				all, _ := e.svc.store.routines(t.Context(), "ana")
+				out, err := exportPlan(*p, all, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(out)
+			}
+			body := e.planUpload("ana", c.rev, "", list[0].Plan)
+			wants(t, body, c.says, "Hasta la semana 2, se queda como estaba.")
+			e.planSaved("ana", formOfPlan(body, c.rev))
+			check := func(when, want string) {
+				t.Helper()
+				// las de otra semana van sin nombre: esta no tocan
+				if got := strings.TrimSpace(weekNames(e.today("ana"))); got != want {
+					t.Errorf("%s: %s", when, got)
+				}
+			}
+			check("esta semana", c.week)
+			again("la misma", c.rev)
+			again("la que da la app", out())
+			check("otra vez", c.week)
+			if c.onlyA {
+				e.did("ana", "2026-11-11", "Sentadilla 3x8 60kg")
+			} else {
+				e.did("ana", "2026-11-11", "Peso muerto 3x8 80kg")
+			}
+			for _, day := range []string{"2026-11-16", "2027-01-04"} { // la siguiente y con el plan acabado
+				e.at(day)
+				if day == "2026-11-16" {
+					check("el lunes", c.next)
+				}
+				var got []string
+				for _, r := range e.today("ana").Routines {
+					got = append(got, r.Name)
+				}
+				if s := strings.Join(got, " "); s != c.names {
+					t.Errorf("%s: today.get da %s", day, s)
+				}
+				if _, page := e.get("/rutinas", "ana"); strings.Count(page, `Sin día fijo`)+strings.Count(page, "esta semana") != len(strings.Fields(c.names)) || strings.Contains(page, "esta semana no toca") {
+					t.Error(day, "salen de más en Rutinas")
+				}
+				var mcp struct {
+					Rutinas []struct{ Nombre string } `json:"rutinas"`
+				}
+				if msg := apptest.Call(t, apptest.Session(t, e.env.MCP, "ana"), "entreno_rutinas", nil, &mcp); msg != "" || len(mcp.Rutinas) != len(strings.Fields(c.names)) {
+					t.Error(day, msg, mcp)
+				}
+				pr, err := e.svc.program(t.Context(), "ana", e.svc.now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range agendaRoutines(pr, e.svc.now()) {
+					if !slices.Contains(strings.Fields(c.names), r.Name) {
+						t.Error(day, "va a la agenda", r.Name)
+					}
+				}
+				if n := strings.Count(out(), `"id":`); n != len(strings.Fields(c.names))+1 {
+					t.Error(day, n, "ids al sacarlo")
+				}
+				again(day, c.rev)
+			}
+		})
+	}
+}
+
+// Una sesión que vuelve es nueva, y deja de estar apartada.
+func TestImportLeftSessionComesBack(t *testing.T) {
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	a, b := planSes("A", planEx("Press de banca", "1,8")), planSes("B", planEx("Sentadilla", "1,8"))
+	e.importPlan("ana", planDoc(a, b))
+	e.at("2026-11-11")
+	_, list := e.importPlan("ana", planDoc(planSes("A", planEx("Press de banca", "3,8"))))
+	if len(list) != 2 || !list[1].Left || list[1].Items[0].goalAt(2) == nil || list[1].Items[0].goalAt(3) != nil {
+		t.Fatalf("%+v", list)
+	}
+	body, list := e.importPlan("ana", planDoc(a, b))
+	wants(t, body, "Sesión nueva: B.")
+	if len(list) != 2 || list[1].Left || list[1].Items[0].goalAt(8) == nil {
+		t.Fatalf("%+v", list)
+	}
+}
+
+// Si no caben todas, se dice cuáles dejan de tocar ya.
+func TestImportLeftSessionsLimit(t *testing.T) {
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	many := func(prefix, goals string) string {
+		var list []string
+		for i := range 8 {
+			list = append(list, planSes(fmt.Sprint(prefix, i), planEx("Press de banca", goals)))
+		}
+		return planDoc(list...)
+	}
+	e.importPlan("ana", many("v", "1,8"))
+	e.at("2026-11-11")
+	body, list := e.importPlan("ana", many("n", "3,8"))
+	wants(t, body, "Un plan lleva 14 sesiones como mucho: ya no tocan v6 y v7.")
+	if len(list) != maxPlanSessions || strings.Contains(body, "se queda como estaba") {
+		t.Error(len(list))
+	}
+}
+
+// Las fases de las semanas que se quedan, también.
+func TestImportKeepsPastPhases(t *testing.T) {
+	const same = "Nada: es igual que el que tienes"
+	plan := func(weeks string) string { return "# Revisado\n" + weeks + "\n## A\nPress de banca: 3×8–10" }
+	both := "# Revisado\n# Semanas 1 y 2: Vuelta\n## A\nPress de banca: 3×8–10\n# Semanas 3 a 8: Fuerza\n## A\nPress de banca: 3×8–10"
+	for name, c := range map[string]struct {
+		rev  string
+		want []planPhase
+		says string
+	}{
+		"otra desde la que viene": {plan("# Semanas 3 a 8: Fuerza nueva"), []planPhase{{"Vuelta", [2]int{1, 2}}, {"Fuerza nueva", [2]int{3, 8}}}, "Cambian las fases."},
+		"más adelante":            {plan("# Semanas 5 a 8: Pico"), []planPhase{{"Vuelta", [2]int{1, 2}}, {"Fuerza", [2]int{3, 4}}, {"Pico", [2]int{5, 8}}}, "Cambian las fases."},
+		"la misma":                {plan("# Semanas 5 a 8: Fuerza"), []planPhase{{"Vuelta", [2]int{1, 2}}, {"Fuerza", [2]int{3, 8}}}, same},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			_, list := e.importPlan("ana", both)
+			e.at("2026-11-11")
+			for _, says := range []string{c.says, same} {
+				body := e.planUpload("ana", c.rev, "", list[0].Plan)
+				wants(t, body, says)
+				if p, _ := e.planSaved("ana", formOfPlan(body, c.rev)); !slices.Equal(p.Phases, c.want) {
+					t.Errorf("%+v", p.Phases)
+				}
+			}
+			if p := e.today("ana").Plan; p.Phase != "Vuelta" {
+				t.Errorf("%+v", p)
+			}
+		})
+	}
+}
+
+// Un hueco puesto a propósito en el fichero se respeta.
+func TestImportKeepsGap(t *testing.T) {
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	e.importPlan("ana", planDoc(planSes("A", planEx("Press de banca", "1,8"))))
+	e.at("2026-11-11")
+	_, list := e.importPlan("ana", planDoc(planSes("A", planEx("Press de banca", "1,1", "3,8"))))
+	if it := list[0].Items[0]; it.goalAt(1) == nil || it.goalAt(2) != nil || it.goalAt(3) == nil {
+		t.Errorf("%+v", it.Goals)
+	}
+}
+
+// Lo que pide lo mismo no sale como cambiado, venga en los tramos que venga.
+func TestImportSameGoalsOtherSpans(t *testing.T) {
+	const same = "Nada: es igual que el que tienes"
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	doc := func(goals ...string) string {
+		return planDoc(planSes("A", planEx("Press de banca", goals...), planEx("Sentadilla", goals...)))
+	}
+	e.importPlan("ana", doc(`1,8,"kg":60,"rir":2`))
+	for day, goals := range map[string]string{"2026-11-09": `2,8,"kg":60,"rir":2`, "2026-11-16": `3,8,"kg":60,"rir":2`} {
+		e.at(day)
+		body, list := e.importPlan("ana", doc(goals))
+		wants(t, body, same)
+		if g := list[0].Items[0].Goals; len(g) != 1 || g[0].Weeks != [2]int{1, 8} {
+			t.Errorf("%+v", g)
+		}
+	}
+	// Lo que sí cambia se dice, y solo eso.
+	body := e.planUpload("ana", planDoc(planSes("A", planEx("Press de banca", `3,8,"kg":65,"rir":2`), planEx("Sentadilla", `3,8,"kg":60,"rir":2`))), "", "")
+	wants(t, body, "A: cambia Press de banca con barra.")
+	// Dos tramos iguales en el fichero, traídos otra vez.
+	two := doc("1,1", "2,8")
+	e.importPlan("ana", two)
+	body, list := e.importPlan("ana", two)
+	wants(t, body, same)
+	// Uno añadido a mano, sin semanas, sacado y vuelto a traer.
+	r := list[0]
+	r.Items = append(r.Items, routineItem{Key: "crunch", Sets: 3, Min: 10, Max: 15, RIR: 2})
+	if _, err := e.svc.store.saveRoutine(t.Context(), "ana", r); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := e.svc.store.activePlan(t.Context(), "ana")
+	out, err := exportPlan(*p, []routine{r}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants(t, e.planUpload("ana", string(out), "", ""), same)
+}
+
 // Los tramos pasados que no caben no impiden guardar el cambio.
 func TestImportPastWeeksLimits(t *testing.T) {
 	e := newWebEnv(t)
@@ -131,14 +421,17 @@ func TestImportPastWeeksLimits(t *testing.T) {
 		}
 		return strings.Replace(planDoc(planSes("A", items...)), `"semanas":8`, `"semanas":20`, 1)
 	}
-	e.importPlan("ana", session(names(0, 15), "1,1", "2,2", "3,3", "4,20"))
+	e.importPlan("ana", session(names(0, 15), "1,1", `2,2,"rir":3`, "3,3", `4,20,"rir":3`))
 	e.at("2026-11-23")
-	late := []string{"10,10", "11,11", "12,12", "13,13", "14,14", "15,15", "16,16", "17,17", "18,18", "19,19", "20,20"}
+	var late []string // todos distintos del de al lado: no se juntan
+	for w := 10; w <= 20; w++ {
+		late = append(late, fmt.Sprintf(`%d,%d,"rir":%d`, w, w, w%2))
+	}
 	_, list := e.importPlan("ana", session(names(5, 15), late...))
 	if n := len(list[0].Items); n != 20 {
 		t.Error(n, "ejercicios")
 	}
-	if it := list[0].Items[0]; len(it.Goals) != maxGoals || it.goalAt(3) == nil || it.goalAt(2) != nil {
+	if it := list[0].Items[0]; len(it.Goals) != maxGoals || it.goalAt(4) == nil || it.goalAt(9) == nil || it.goalAt(3) != nil {
 		t.Errorf("%+v", it.Goals)
 	}
 }
@@ -308,6 +601,11 @@ func TestReadPlanLoad(t *testing.T) {
 		"Fondos: 3×8 · con 5 kg":                           {5, ""},
 		"Fondos: 3×8 · Lastre 5 kg":                        {5, ""},
 		"Fondos: 3×8 · con 5 kg menos que la última vez":   {0, "con 5 kg menos que la última vez"},
+		"Fondos: 3×8 · con 5 kg por mano menos que ayer":   {0, "con 5 kg por mano menos que ayer"},
+		"Zancadas: 3×8 · con 20 kg por mano":               {20, ""},
+		"Zancadas: 3×8 · con 20 kg por lado":               {20, ""},
+		"Zancadas: 3×8 · con 20 kg en cada mano":           {20, ""},
+		"Zancadas: 3×8 · con 20 kg en total":               {20, ""},
 		"Fondos: 3×8 · 20 kg · +2 kg si sobra":             {20, "+2 kg si sobra"},
 		"Fondos: 3×8 · con 5 kg de sobra, para y descansa": {0, "con 5 kg de sobra, para y descansa"},
 	} {
@@ -318,6 +616,9 @@ func TestReadPlanLoad(t *testing.T) {
 		}
 		if msg != "" || kg != want.kg || it.Note != want.note {
 			t.Errorf("%s: %v %q %s", line, kg, it.Note, msg)
+		}
+		if hand := strings.Contains(line, "con 20") && !strings.Contains(line, "total"); hand != (it.hand == loadHand) {
+			t.Errorf("%s: %q", line, it.hand)
 		}
 	}
 	if _, msg := readPlanLine("Dominadas: 3×8 · +10–12 kg"); !strings.Contains(msg, "un solo número") {

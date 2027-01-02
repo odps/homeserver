@@ -33,7 +33,7 @@ var (
 	reWeeks    = lazyRe(`(?i)^(desde la semana|semanas?)\s+(\d+)(?:(\s+y\s+|\s+al?\s+|` + dash + `)(\d+))?(?:\s*[:·(—–-]\s*([^)]*)\)?)?$`)
 	reExercise = lazyRe(`^(.+?)\s*:\s*(\d+)\s*[x×X]\s*(\d+)(?:(?:` + dash + `|\s+a\s+)(\d+))?\s*(.*)$`)
 	rePlanKg   = lazyRe(`(?i)^\+?\s*(\d+(?:[.,]\d+)?)\s*kg\b\s*(.*)$`)
-	rePlanWith = lazyRe(`(?i)^(?:con|lastre)\s+(\d+(?:[.,]\d+)?\s*kg)$`) // y nada más: «con 5 kg menos» es una nota
+	rePlanWith = lazyRe(`(?i)^(?:con|lastre)\s+(\d+(?:[.,]\d+)?\s*kg(?:\s+(?:por\s+(?:mano|lado|mancuerna)|en\s+(?:cada\s+mano|total)))?)$`) // y nada más: «con 5 kg menos» es una nota
 	rePlanRIR  = lazyRe(`(?i)^rir\s*(.*)$`)
 	rePlanPct  = lazyRe(`(?i)^(?:al\s+)?(\d+)\s*%$`)
 )

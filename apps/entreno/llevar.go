@@ -86,11 +86,15 @@ type outItem struct {
 }
 
 // exportPlan es un plan con sus sesiones, que se puede volver a importar. Lo que es de la
-// persona y no del plan (hora, agenda) no sale; el calentamiento, solo si lo ha escrito ella.
+// persona y no del plan (hora, agenda) no sale; el calentamiento, solo si lo ha escrito ella. Las
+// sesiones que ya no son suyas, tampoco.
 func exportPlan(p plan, sessions []routine, custom map[string]customData) ([]byte, error) {
 	out := outPlan{Format: formatName, Version: formatVersion, Type: formatPlan, plan: p, Sessions: []outSession{}}
 	all := [2]int{1, p.Weeks}
 	for _, r := range sessions {
+		if r.Left {
+			continue
+		}
 		s := outSession{ID: r.Slot, Name: r.Name, Days: r.Days, Optional: r.Optional}
 		if r.Warmup != nil {
 			for _, l := range *r.Warmup {

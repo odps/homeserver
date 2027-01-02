@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/textx"
 )
 
@@ -66,8 +68,12 @@ type planDraft struct {
 	sessions                   []routine
 	picks                      []*planPick
 	kept                       [][]routineItem // de cada sesión, los que salen: se quedan con sus semanas ya hechas
-	past                       int             // las semanas hechas del plan que cambia
+	left                       []routine       // las que ya no vienen: siguen en las semanas que se quedan
+	lost                       []string        // y las que no caben y tocaban todavía
+	past                       int             // las semanas del plan que cambia que se quedan: las hechas y las de antes de la primera del fichero
 	keeps                      bool            // y alguna no venía en el fichero
+	moved                      bool            // pero en ellas no toca lo mismo que antes: los días y el orden valen desde que se guarda
+	soon                       []string        // y entonces, lo que toca: «el lunes, Torso»
 	of                         [][]*planPick   // de quién es cada ejercicio de sessions
 	AskName, AskFrom, AskWeeks bool            // lo que el plan no dice
 	field                      string          // el campo que está mal
@@ -132,7 +138,54 @@ func (s *service) draftPlan(ctx context.Context, owner, text string, in planForm
 			d.before = append(d.before, r)
 		}
 	}
-	return d, d.fill(in, s.now())
+	bad := d.fill(in, s.now())
+	if err := s.foresee(ctx, owner, d, s.now()); err != nil {
+		return nil, err
+	}
+	return d, bad
+}
+
+// foresee mira si hasta que empieza el fichero sigue tocando lo mismo: reparte esos días con lo de
+// antes y con lo nuevo.
+func (s *service) foresee(ctx context.Context, owner string, d *planDraft, now time.Time) error {
+	if !d.keeps || d.past < d.plan.week(now) {
+		return nil
+	}
+	if from := d.plan.start(1); now.Before(from) {
+		now = from
+	}
+	today := dayOf(now)
+	slots := func(p plan, list []routine) (slots, names []string, err error) {
+		t := p.turn(now)
+		days, free, err := s.spread(ctx, owner, program{turn: &t, mine: list}, now, fmtes.DaysBetween(today, p.start(d.past+1)))
+		for i, r := range days {
+			if r == nil || i == 0 && free {
+				slots = append(slots, "")
+				continue
+			}
+			slots = append(slots, r.Slot)
+			if i < 7 {
+				names = append(names, fmt.Sprintf("el %s, %s", weekdays[today.AddDate(0, 0, i).Weekday()], r.Name))
+			}
+		}
+		return slots, names, err
+	}
+	was, _, err := slots(*d.was, d.before)
+	if err != nil {
+		return err
+	}
+	will, names, err := slots(d.plan, d.withLeft(d.whole()))
+	d.moved, d.soon = !slices.Equal(was, will), names
+	return err
+}
+
+// whole son las sesiones como se guardan: también con los ejercicios que salen.
+func (d *planDraft) whole() []routine {
+	out := slices.Clone(d.sessions)
+	for i := range out {
+		out[i].Items = slices.Concat(out[i].Items, d.kept[i])
+	}
+	return out
 }
 
 // firstBad se queda con el primer fallo y su campo.
@@ -151,10 +204,17 @@ func (d *planDraft) fill(in planForm, now time.Time) error {
 	var bad firstBad
 	d.fillPlan(in, now, &bad)
 	if d.was != nil && d.was.From == d.plan.From {
-		d.past = min(d.plan.week(now)-1, d.plan.Weeks)
+		d.past = min(max(d.plan.week(now), d.file.firstWeek())-1, d.plan.Weeks)
+		d.keepPhases()
 	}
 	for i := range d.file.sessions {
 		d.addSession(i, in, &bad)
+	}
+	if d.plan.Order == orderDays && !slices.ContainsFunc(d.sessions, func(r routine) bool { return len(r.Days) > 0 }) {
+		d.plan.Order = orderSequence // por días, sin ninguno no tocaría nunca nada
+	}
+	if d.was != nil && d.was.From == d.plan.From {
+		d.leave(d.plan.week(now))
 	}
 	for _, p := range d.picks { // de uno que se crea, la medida puede venir solo en otra sesión
 		for _, q := range d.picks {
@@ -225,13 +285,122 @@ func (d *planDraft) fillPlan(in planForm, now time.Time, bad *firstBad) {
 	}
 }
 
+// keepPhases deja las fases de las semanas que se quedan, si el fichero empieza después.
+func (d *planDraft) keepPhases() {
+	end, list := d.past, slices.Clone(d.plan.Phases)
+	for _, f := range list {
+		end = min(end, f.Weeks[0]-1)
+	}
+	var past []planPhase
+	for _, f := range d.was.Phases {
+		if f.Weeks[0] > end {
+			continue
+		}
+		f.Weeks[1] = min(f.Weeks[1], end)
+		if i := slices.IndexFunc(list, func(n planPhase) bool { return n.Name == f.Name && n.Weeks[0] == f.Weeks[1]+1 }); i >= 0 {
+			list[i].Weeks[0] = f.Weeks[0] // es la misma, que sigue
+			continue
+		}
+		past = append(past, f)
+	}
+	d.plan.Phases = append(past, list...)
+}
+
+// leave aparta las sesiones que ya no vienen, con sus semanas que se quedan. Las que apartó otra
+// revisión siguen hasta donde decía, mientras el fichero no ponga nada nuevo en esas semanas.
+func (d *planDraft) leave(week int) {
+	until := d.past
+	for until < d.plan.Weeks && !slices.ContainsFunc(d.sessions, func(r routine) bool {
+		return r.asks(until+1) && !slices.ContainsFunc(d.before, func(b routine) bool { return b.Slot == r.Slot && !b.Left && b.asks(until+1) })
+	}) {
+		until++
+	}
+	for _, r := range d.before {
+		if hasSlot(d.sessions, r.Slot) {
+			continue
+		}
+		to := d.past
+		if r.Left {
+			to = until
+		}
+		var items []routineItem
+		for _, b := range r.Items {
+			it := b
+			if it.Goals = nil; d.keepPast(&it, b, to) {
+				it.sumUp()
+				items = append(items, it)
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		unpair(items)
+		r.Items, r.Left = items, true
+		d.left = append(d.left, r)
+	}
+	for len(d.left) > 0 && len(d.sessions)+len(d.left) > maxPlanSessions { // sobra la que acabó antes
+		n := 0
+		for i, r := range d.left {
+			if r.last() < d.left[n].last() || r.last() == d.left[n].last() && r.last() >= week {
+				n = i
+			}
+		}
+		if d.left[n].last() >= week {
+			d.lost = append([]string{d.left[n].Name}, d.lost...)
+		}
+		d.left = slices.Delete(d.left, n, n+1)
+	}
+}
+
+func hasSlot(list []routine, slot string) bool {
+	return slices.ContainsFunc(list, func(r routine) bool { return r.Slot == slot })
+}
+
+// withLeft mete las apartadas donde estaban, para que la secuencia siga por donde iba: delante de
+// la siguiente que queda del plan de antes. Si no queda ninguna, al final: tras ellas se empieza
+// por la primera.
+func (d *planDraft) withLeft(sessions []routine) []routine {
+	out := slices.Clone(sessions)
+	for n, b := range d.before {
+		i := slices.IndexFunc(d.left, func(r routine) bool { return r.Slot == b.Slot })
+		if i < 0 {
+			continue
+		}
+		at := slices.IndexFunc(d.before[n+1:], func(r routine) bool { return hasSlot(out, r.Slot) })
+		if at < 0 {
+			at = len(out)
+		} else {
+			next := d.before[n+1+at].Slot
+			at = slices.IndexFunc(out, func(r routine) bool { return r.Slot == next })
+		}
+		out = slices.Insert(out, at, d.left[i])
+	}
+	return out
+}
+
+// unpair quita la pareja de los que se han quedado solos.
+func unpair(items []routineItem) {
+	n := map[string]int{}
+	for _, it := range items {
+		n[it.Group]++
+	}
+	for i := range items {
+		if n[items[i].Group] == 1 {
+			items[i].Group = ""
+		}
+	}
+}
+
 func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	f := d.file.sessions[i]
 	r := f.routine
 	at := fmt.Sprintf("Sesión «%s»: ", r.Name)
 	n, name := -1, fold(r.Name)
 	if r.Slot == "" && name != "" {
-		n = slices.IndexFunc(d.before, func(b routine) bool { return fold(b.Name) == name })
+		n = slices.IndexFunc(d.before, func(b routine) bool { return fold(b.Name) == name && !b.Left })
+		if n < 0 {
+			n = slices.IndexFunc(d.before, func(b routine) bool { return fold(b.Name) == name })
+		}
 	}
 	if n < 0 {
 		if r.Slot == "" {
@@ -244,14 +413,14 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 		was = d.before[n]
 		r.Slot = was.Slot
 	}
-	if slices.ContainsFunc(d.sessions, func(x routine) bool { return x.Slot == r.Slot }) {
+	if hasSlot(d.sessions, r.Slot) {
 		bad.add("", at+"hay dos con el mismo id, o con el mismo nombre y sin id.")
 	}
 	if d.file.short { // lo que el texto no puede decir se queda como estaba
 		r.Days, r.Optional, r.Mobility = was.Days, was.Optional, was.Mobility
 	}
 	var of []*planPick
-	seen, groups := map[string]string{}, map[string]int{}
+	seen := map[string]string{}
 	for _, fi := range f.items {
 		p := d.pick(fi, in, bad)
 		it := fi.routineItem
@@ -272,20 +441,15 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 		}
 		if k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key }); k >= 0 {
 			b := was.Items[k]
-			d.keepPast(&it, b)
+			d.keepPast(&it, b, d.past)
 			if d.file.short {
 				it.RestSec, it.Group, it.EachSide, it.Hand = b.RestSec, b.Group, b.EachSide || it.EachSide, cmp.Or(it.Hand, b.Hand)
 			}
 		}
 		it.sumUp()
-		groups[it.Group]++
 		r.Items, of = append(r.Items, it), append(of, p)
 	}
-	for j := range r.Items { // una pareja de uno no es una pareja
-		if groups[r.Items[j].Group] == 1 {
-			r.Items[j].Group = ""
-		}
-	}
+	unpair(r.Items)
 	if err := r.check(); err != nil {
 		bad.add("", at+err.Error())
 	}
@@ -295,7 +459,7 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 			continue
 		}
 		it := b
-		if it.Goals = nil; d.keepPast(&it, b) {
+		if it.Goals = nil; d.keepPast(&it, b, d.past) {
 			it.Group = ""
 			it.sumUp()
 			kept = append(kept, it)
@@ -304,12 +468,12 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	d.sessions, d.of, d.kept = append(d.sessions, r), append(d.of, of), append(d.kept, kept)
 }
 
-// keepPast deja en it lo que pedía was en las semanas ya hechas de las que el fichero no habla:
-// de ellas salen la sesión que toca y qué fue una descarga. Si no caben todas, las últimas.
-func (d *planDraft) keepPast(it *routineItem, was routineItem) bool {
+// keepPast deja en it lo que pedía was hasta la semana to y de lo que el fichero no habla: de ahí
+// salen la sesión que toca y qué fue una descarga. Si no caben todas, las últimas.
+func (d *planDraft) keepPast(it *routineItem, was routineItem, to int) bool {
 	var past []goal
 	old, from := was.goals(d.was.Weeks), -1 // from es el tramo que se está copiando
-	for w := 1; w <= d.past; w++ {
+	for w := 1; w <= to; w++ {
 		i := slices.IndexFunc(old, func(g goal) bool { return g.Weeks[0] <= w && w <= g.Weeks[1] })
 		if i < 0 || it.goalAt(w) != nil {
 			from = -1
@@ -323,10 +487,29 @@ func (d *planDraft) keepPast(it *routineItem, was routineItem) bool {
 		past[len(past)-1].Weeks[1] = w
 	}
 	past = past[min(len(past), max(0, len(past)+len(it.Goals)-maxGoals)):]
+	if len(past) == 0 {
+		return false
+	}
 	it.Goals = append(past, it.Goals...)
 	slices.SortFunc(it.Goals, func(a, b goal) int { return a.Weeks[0] - b.Weeks[0] })
-	d.keeps = d.keeps || len(past) > 0
-	return len(past) > 0
+	it.Goals = joinGoals(it.Goals)
+	d.keeps = true
+	return true
+}
+
+// joinGoals hace uno de los tramos seguidos que piden lo mismo.
+func joinGoals(list []goal) (out []goal) {
+	for _, g := range list {
+		if n := len(out) - 1; n >= 0 && out[n].Weeks[1]+1 == g.Weeks[0] {
+			was := out[n]
+			if was.Weeks = g.Weeks; reflect.DeepEqual(was, g) {
+				out[n].Weeks[1] = g.Weeks[1]
+				continue
+			}
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // sumUp pone lo que vale sin mirar la semana: el primer objetivo y el primer RIR que se pida.
@@ -483,18 +666,24 @@ func (s *service) savePlanDraft(ctx context.Context, owner string, d *planDraft)
 			}
 		}
 	}
-	sessions := slices.Clone(d.sessions)
-	for i := range sessions {
-		items := slices.Concat(sessions[i].Items, d.kept[i])
+	sessions := d.whole()
+	for i, r := range sessions {
 		for j, p := range d.of[i] {
-			if items[j].Key = p.key; p.key == newKey {
-				items[j].Key = made[fold(p.New)]
+			if r.Items[j].Key = p.key; p.key == newKey {
+				r.Items[j].Key = made[fold(p.New)]
 			}
 		}
-		sessions[i].Items = items
 	}
-	_, err := s.store.savePlan(ctx, owner, d.plan, sessions)
+	_, err := s.store.savePlan(ctx, owner, d.plan, d.withLeft(sessions))
 	return err
+}
+
+// plain es el ejercicio para compararlo: sin tramos es lo mismo que uno con todo el plan, y dos
+// seguidos iguales, que uno.
+func (it routineItem) plain(weeks int) routineItem {
+	it.Goals = joinGoals(it.goals(weeks))
+	it.sumUp()
+	return it
 }
 
 // sameItem compara dos ejercicios como se guardan. Qué son los kilos no cuenta: solo sirve para

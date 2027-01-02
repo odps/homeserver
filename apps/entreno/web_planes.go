@@ -73,6 +73,9 @@ func (w *web) fillPlans(ctx context.Context, owner string, d *pageData, deleting
 		views[i], at[p.UID] = planView{UID: p.UID, Name: p.Name, Active: p.Active, Line: p.turn(now).text(now), Deleting: p.UID == deleting}, i
 	}
 	for _, r := range pr.all() {
+		if r.gone() {
+			continue
+		}
 		v := viewRoutine(r, custom)
 		v.Agenda = v.Agenda && pr.turn == nil
 		i, ok := at[r.Plan]

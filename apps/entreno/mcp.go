@@ -198,6 +198,9 @@ func addTools(env *app.Env, svc *service) {
 			var r routine
 			if in.Rutina != "" {
 				for _, x := range pr.all() {
+					if x.gone() {
+						continue
+					}
 					if strings.EqualFold(fold(x.Name), fold(in.Rutina)) || strings.Contains(fold(x.Name), fold(in.Rutina)) {
 						r = x
 						break
@@ -246,6 +249,9 @@ func addTools(env *app.Env, svc *service) {
 			custom, _ := svc.store.customNames(ctx, who.User)
 			var out []map[string]any
 			for _, r := range pr.all() {
+				if r.gone() {
+					continue
+				}
 				var ds, exs []string
 				for _, d := range r.Days {
 					ds = append(ds, weekdays[d])

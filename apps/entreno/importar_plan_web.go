@@ -221,8 +221,30 @@ func (w *web) viewPlan(d *planDraft) *importView {
 	default:
 		v.Effects = append(v.Effects, "Empiezas a seguirlo: lo que toca saldrá de sus sesiones.")
 	}
-	if d.keeps {
+	switch {
+	case len(d.lost) > 0:
+		v.Effects = append(v.Effects, fmt.Sprintf("Un plan lleva %d sesiones como mucho: ya no %s %s.", maxPlanSessions,
+			map[bool]string{true: "toca", false: "tocan"}[len(d.lost) == 1], listText(d.lost)))
+	case d.moved:
+		next := "hasta entonces no queda ninguna"
+		if len(d.soon) > 0 {
+			next = strings.Join(d.soon, "; ")
+		}
+		v.Effects = append(v.Effects, fmt.Sprintf("Hasta la semana %d los ejercicios son los de antes, pero los días y el orden nuevos valen ya: %s.", d.past, next))
+	case d.keeps && d.past >= d.plan.week(now):
+		v.Effects = append(v.Effects, fmt.Sprintf("Hasta la semana %d, se queda como estaba.", d.past))
+	case d.keeps:
 		v.Effects = append(v.Effects, "Las semanas ya hechas se quedan como estaban.")
+	}
+	var still []string // de una revisión anterior, que empezaba más tarde
+	until := max(d.past, d.plan.week(now)-1)
+	for _, r := range d.left {
+		if r.last() > until {
+			still = append(still, r.Name)
+		}
+	}
+	if len(still) > 0 {
+		v.Effects = append(v.Effects, fmt.Sprintf("Lo que quitaste para más adelante sigue hasta entonces: %s.", listText(still)))
 	}
 	if a := d.active; a != nil && (d.was == nil || d.was.UID != a.UID) {
 		v.Effects = append(v.Effects, fmt.Sprintf("Dejas de seguir «%s». No se borra.", a.Name))
@@ -236,9 +258,17 @@ func (w *web) viewPlan(d *planDraft) *importView {
 	for _, p := range d.plan.Phases {
 		v.Phases = append(v.Phases, planLineView{spanText(p.Weeks, 0), p.Name})
 	}
+	var days []int // los que usa el plan
+	free := false  // alguna no dice el suyo
 	for i, r := range d.sessions {
-		if r.Optional && len(r.Days) == 0 {
+		switch days = append(days, r.Days...); {
+		case len(r.Days) > 0:
+		case r.Optional:
 			v.Effects = append(v.Effects, fmt.Sprintf("«%s» es opcional y no tiene día: no te saldrá sola, ábrela tú.", r.Name))
+		case d.plan.Order == orderDays:
+			v.Effects = append(v.Effects, fmt.Sprintf("«%s» no tiene día y el plan va por días: no te saldrá sola, ábrela tú.", r.Name))
+		default:
+			free = true
 		}
 		x := planSessionView{Name: r.Name, Days: daysText(r.Days), Optional: r.Optional, Mobility: stepTexts(r.Mobility)}
 		if r.Warmup != nil {
@@ -248,6 +278,13 @@ func (w *web) viewPlan(d *planDraft) *importView {
 			x.Items = append(x.Items, d.viewItem(i, j, it))
 		}
 		v.Sessions = append(v.Sessions, x)
+	}
+	if d.file.plan.Order != "" && d.file.plan.Order != d.plan.Order {
+		v.Effects = append(v.Effects, "El plan va por días, pero ninguna sesión dice el suyo: van una detrás de otra.")
+	}
+	if free && len(days) > 0 {
+		slices.Sort(days)
+		v.Effects = append(v.Effects, fmt.Sprintf("Hay sesiones sin día: el plan solo toca los que dicen las demás, %s.", daysText(slices.Compact(days))))
 	}
 	return v
 }
@@ -327,7 +364,7 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 	for i, r := range d.sessions {
 		names = append(names, r.Name)
 		n := slices.IndexFunc(d.before, func(b routine) bool { return b.Slot == r.Slot })
-		if n < 0 {
+		if n < 0 || d.before[n].Left {
 			out = append(out, fmt.Sprintf("Sesión nueva: %s.", r.Name))
 			continue
 		}
@@ -337,7 +374,7 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 		}
 	}
 	for _, b := range d.before {
-		if !slices.ContainsFunc(d.sessions, func(r routine) bool { return r.Slot == b.Slot }) {
+		if !b.Left && !hasSlot(d.sessions, b.Slot) {
 			out = append(out, fmt.Sprintf("Se quita la sesión %s.", b.Name))
 		}
 	}
@@ -349,6 +386,7 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 
 func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 	r := d.sessions[i]
+	same := func(a, b routineItem) bool { return sameItem(a.plain(d.was.Weeks), b.plain(d.was.Weeks)) }
 	var in, changed, gone []string
 	last, moved := -1, false
 	for j, it := range r.Items {
@@ -358,16 +396,16 @@ func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 			in = append(in, name)
 			continue
 		}
-		if !sameItem(it, was.Items[n]) {
+		if !same(it, was.Items[n]) {
 			changed = append(changed, name)
 		}
 		moved, last = moved || n < last, n
 	}
 	for n, b := range was.Items {
-		same := func(it routineItem) bool { return b.Key == it.Key }
+		isIt := func(it routineItem) bool { return b.Key == it.Key }
 		switch {
-		case slices.ContainsFunc(d.kept[i], func(it routineItem) bool { return sameItem(it, b) }): // ya había salido
-		case !slices.ContainsFunc(r.Items, same), slices.ContainsFunc(was.Items[:n], same): // o estaba repetido
+		case slices.ContainsFunc(d.kept[i], func(it routineItem) bool { return same(it, b) }): // ya había salido
+		case !slices.ContainsFunc(r.Items, isIt), slices.ContainsFunc(was.Items[:n], isIt): // o estaba repetido
 			gone = append(gone, exerciseName(b.Key, "", d.custom))
 		}
 	}
