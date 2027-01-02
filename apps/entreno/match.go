@@ -301,8 +301,8 @@ func (m *matcher) read(main, aside string) []word {
 			w = m.look(root(f))
 			m.seen[f] = w
 		}
-		if i >= n && !w.known && len(w.typo)+len(w.far) == 0 {
-			continue
+		if i >= n && (f == "estabilidad" || !w.known && len(w.typo) == 0 && !slices.ContainsFunc(w.far, func(o string) bool { return o[0] == f[0] })) {
+			continue // «(partido)» no es «martillo», ni «(estabilidad)» una bola
 		}
 		if w.text == "" || slices.ContainsFunc(out, func(o word) bool { return o.text == w.text }) {
 			continue

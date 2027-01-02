@@ -731,7 +731,7 @@ func (s *service) savePlanDraft(ctx context.Context, owner string, d *planDraft)
 				return err
 			}
 			made[name] = key
-		} else if p.key != newKey && p.State != stateExact && p.remember {
+		} else if p.key != newKey && p.State != stateExact && p.remember && named(p.Name) {
 			if err := s.store.setAlias(ctx, owner, p.Name, p.key); err != nil {
 				return err
 			}

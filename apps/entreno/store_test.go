@@ -41,6 +41,11 @@ func TestRecordHistoryAndPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.store.setAlias(ctx, "ana", "Maquinón raro", key)
+	for _, name := range []string{"10", "x 10", "8/8/7", "8 reps", " "} {
+		if svc.store.setAlias(ctx, "ana", name, key) == nil {
+			t.Errorf("alias %q: no es un nombre", name)
+		}
+	}
 	if res, err := svc.record(ctx, "ana", "Maquinón raro 3x10 25kg", day.AddDate(0, 0, 7), "web"); err != nil || len(res.Saved) != 1 || res.Saved[0].Key != key {
 		t.Fatalf("propio: %+v %v", res, err)
 	}

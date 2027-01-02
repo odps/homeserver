@@ -252,6 +252,150 @@ func TestReadLine(t *testing.T) {
 		"Press banca calentamiento 1x10 20kg y 3x8 60kg":          "bench_press[Press banca] 1×10 · 20 kg · aproximación + 3×8 · 60 kg",
 		"Press banca calentamiento 1x10 20kg y luego 3x8 60kg":    "bench_press[Press banca] 1×10 · 20 kg · aproximación + 3×8 · 60 kg",
 		"Press banca 3x8 60kg, calentamiento con 1x10 20kg":       "bench_press[Press banca] 3×8 · 60 kg + 1×10 · 20 kg · aproximación",
+		// Una serie con sus kilos delante.
+		"Press banca 60kg x 10":                "bench_press[Press banca] 1×10 · 60 kg",
+		"Press banca 60kgx10 rir 2":            "bench_press[Press banca] 1×10 · 60 kg · RIR 2",
+		"Press banca 22,5 kg × 10 reps":        "bench_press[Press banca] 1×10 · 22,5 kg",
+		"Press banca 60kg 10 reps":             "bench_press[Press banca] 1×10 · 60 kg",
+		"Press banca 10 reps con 60kg":         "bench_press[Press banca] 1×10 · 60 kg",
+		"60kg x 10 press banca lento":          "bench_press[press banca] 1×10 · 60 kg | lento",
+		"Press banca 60kg x 10, 70kg x 8":      "bench_press[Press banca] 1×10 · 60 kg + 1×8 · 70 kg",
+		"Press banca 60kg x 10, 60kg x 10":     "bench_press[Press banca] 2×10 · 60 kg",
+		"Press banca 60kg x 10 70kg x 8/7":     "bench_press[Press banca] 1×10 · 60 kg + 1×8 · 70 kg + 1×7 · 70 kg",
+		"Press banca 8/8/7 60kg, 50kg x 10":    "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg + 1×10 · 50 kg",
+		"Press banca 60kg 8/8/7 50kg 10/8":     "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg + 1×10 · 50 kg + 1×8 · 50 kg",
+		"Press banca 60kg (8/8/7)":             "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 40kg x 10 calentamiento":  "bench_press[Press banca] 1×10 · 40 kg · aproximación",
+		"Squat 60kg (40kg x 8 calentamiento)":  "back_squat[Squat] 60 kg | 40kg x 8 calentamiento",
+		"Squat 8/8/7 70kg, 40kg x 8 de aprox":  "back_squat[Squat] 2×8 · 70 kg + 1×7 · 70 kg + 1×8 · 40 kg · aproximación",
+		"Press banca 50kg, 8/8/7 60kg":         "[Press banca 8/8/7] 60 kg | 8/8/7",
+		"Squat calentamiento 40kg, 8/8/7 70kg": "back_squat[Squat] 2×8 · 70 kg + 1×7 · 70 kg | calentamiento 40kg",
+		"Press banca 60kg x 3 series":          "[Press banca 3] 60 kg | x 3 series",
+		"Press banca 20kg x 10, 8,8,7 60kg":    "[Press banca 10, 8,8,7] 60 kg | x 10, 8,8,7",
+		"Squat 1x10 20kg, 3x5 60kg x 2":        "back_squat[Squat] 1×10 · 20 kg + 3×5 · 60 kg | x 2",
+		"Press banca 12/10: 60kg x 10":         "bench_press[Press banca 12/10] 1×10 · 60 kg",
+		// El RIR de cada serie no son series.
+		"Press banca 8/8/7 rpe 7, 8/8 x 60kg":  "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 8/8",
+		"Press banca 8/8/7 60kg rir 3, 2, 1":   "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 2, 1",
+		"Press banca 8/8/7 60kg, rir 3, 2 y 2": "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 2 y 2",
+		"Press banca 8/8/7 60kg rpe 7, 8, 8":   "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 8, 8",
+		"Press banca 8/8/7 60kg rpe 7 / 8 / 8": "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 8 / 8",
+		"Press banca 8/8/7 rpe 7, 8, 8 60kg":   "bench_press[Press banca] 2×8 · 60 kg · RIR 3 + 1×7 · 60 kg · RIR 3 | 8, 8",
+		"Press banca 60kg rir 2, 8/8/7":        "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 3x8 rir 3, 2, 1 60kg":     "bench_press[Press banca] 3×8 · 60 kg · RIR 3 | 2, 1",
+		"Press banca 3x8 a 60kg rir 3, 2, 1":   "bench_press[Press banca] 3×8 · 60 kg · RIR 3 | 2, 1",
+		// Si la línea tiene un «AxB», lo demás es una nota.
+		"Press banca 1x10 40kg, 3x8 60kg (8/8/7)":                 "bench_press[Press banca] 1×10 · 40 kg + 3×8 · 60 kg | (8/8/7)",
+		"Press banca 3x8 con 60kg (8/8/7)":                        "bench_press[Press banca] 3×8 · 60 kg | (8/8/7)",
+		"Press banca 3x8 a 60kg 8/8/7":                            "bench_press[Press banca] 3×8 · 60 kg | 8/8/7",
+		"Press banca 4x6-8 a 60kg, 8/8/7/6":                       "bench_press[Press banca] 4×6 · 60 kg | 8/8/7/6",
+		"Dominadas 3x8 +5kg (8/7/6)":                              "pull_up[Dominadas] 3×8 · 5 kg | (8/7/6)",
+		"Press banca 3x8 pausa 60kg (8/8/7)":                      "bench_press[Press banca] 3×8 · 60 kg | pausa, (8/8/7)",
+		"Press banca 3x8 - 60kg - 8/8/7":                          "bench_press[Press banca] 3×8 · 60 kg | 8/8/7",
+		"Press banca 2x8 60kg, 2x8 55kg (8/7)":                    "bench_press[Press banca] 2×8 · 60 kg + 2×8 · 55 kg | (8/7)",
+		"Press banca 1x10 40kg calentamiento, 3x8 a 60kg (8/8/7)": "bench_press[Press banca] 1×10 · 40 kg · aproximación + 3×8 · 60 kg | (8/8/7)",
+		"Press banca 1x10 40kg, 3x8 60kg 12/10":                   "bench_press[Press banca] 1×10 · 40 kg + 3×8 · 60 kg | 12/10",
+		"Press banca 5x5 - 5/5/5/4/3 - 100kg":                     "bench_press[Press banca] 5×5 · 100 kg | 5/5/5/4/3",
+		"Press banca 3x8 60kg, 10/8 40kg":                         "bench_press[Press banca] 3×8 · 40 kg | 10/8",
+		"Press banca 1x10 20kg aprox, 8/8/7 60kg":                 "bench_press[Press banca] 1×10 · 20 kg | aprox, 8/8/7",
+		// Lo que se comenta detrás del calentamiento es una nota, y no del nombre.
+		"Squat calentamiento 1x8 40kg dolor ingle, 3x5 60kg rir 2":    "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg · RIR 2 | dolor ingle",
+		"Squat 1x8 40kg calentamiento, dolor ingle, 3x5 60kg":         "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg | dolor ingle",
+		"Squat 1x10 20kg aprox fácil, 3x5 60kg":                       "back_squat[Squat] 1×10 · 20 kg · aproximación + 3×5 · 60 kg | fácil",
+		"Bench press aprox 1x10 10kg fraccionado, 3x8 16kg":           "bench_press[Bench press] 1×10 · 10 kg · aproximación + 3×8 · 16 kg | fraccionado",
+		"Bench press aprox 1x10 10kg partido, 3x8 16kg":               "bench_press[Bench press] 1×10 · 10 kg · aproximación + 3×8 · 16 kg | partido",
+		"Bench press aprox 1x10 10kg buena técnica, 3x8 16kg":         "bench_press[Bench press] 1×10 · 10 kg · aproximación + 3×8 · 16 kg | buena técnica",
+		"Leg press calentamiento 1x15 40kg rodilla rara, 4x10 90kg":   "leg_press[Leg press] 1×15 · 40 kg · aproximación + 4×10 · 90 kg | rodilla rara",
+		"Squat calentamiento con 40kg dolor ingle, 3x5 60kg":          "back_squat[Squat] 3×5 · 60 kg | calentamiento con 40kg, dolor ingle",
+		"Squat calentamiento 1x8 40kg rodilla bien, 3x5 60kg rir 2":   "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg · RIR 2 | rodilla bien",
+		"Squat calentamiento 1x8 40kg molestia ingle hoy, 3x5 60kg":   "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg | molestia ingle hoy",
+		"Squat calentamiento 1x8 40kg rodilla mal otra vez, 3x5 60kg": "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg | rodilla mal otra vez",
+		"Squat calentamiento 1x8 40kg me noto bien, 3x5 60kg":         "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg | me noto bien",
+		"Squat 1x8 40kg calentamiento, rodilla bien, 3x5 60kg":        "back_squat[Squat] 1×8 · 40 kg · aproximación + 3×5 · 60 kg | rodilla bien",
+		// Calentar con la barra sola o sin peso: esa serie no toma los kilos de las de trabajo.
+		"Squat calentamiento 1x10 sin peso, 3x5 60kg":                "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | sin peso",
+		"Squat calentamiento 1x10 barra sola, 3x5 60kg":              "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | barra sola",
+		"Squat 1x10 barra calentamiento, 3x5 60kg":                   "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | barra",
+		"Squat 1x10 barra sola calentamiento, 3x5 60kg":              "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | barra sola",
+		"Squat 1x10 con la barra de calentamiento, 3x5 60kg":         "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | con la barra",
+		"Squat 1x10 calentamiento con barra, 3x5 60kg":               "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | con barra",
+		"Squat 1x10 calentamiento sin peso, 3x5 60kg":                "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | sin peso",
+		"Squat 1x10 sin peso calentamiento, 3x5 60kg":                "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | sin peso",
+		"Squat 1x10 sin carga aprox, 3x5 60kg":                       "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | sin carga",
+		"Squat calentamiento barra 1x10, 3x5 60kg":                   "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | barra",
+		"Squat 1x10 barra calentamiento, 3x5 60kg rir 2":             "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg · RIR 2 | barra",
+		"Squat 3x5 60kg rir 2, 1x10 barra calentamiento":             "back_squat[Squat] 3×5 · 60 kg · RIR 2 + 1×10 · aproximación | barra",
+		"Bulgarian 1x8 sin peso calentamiento, 3x8 12kg/ea":          "bulgarian_split_squat[Bulgarian] 1×8 · aproximación + 3×8 · 12 kg por lado | sin peso",
+		"Remo con barra 1x10 calentamiento, 3x5 60kg":                "barbell_row[Remo con barra] 1×10 · aproximación + 3×5 · 60 kg",
+		"Squat 3x5 barra 60kg, calentamiento 1x8 40kg":               "back_squat[Squat] 3×5 · 60 kg + 1×8 · 40 kg · aproximación | barra",
+		"Squat 1x10 barra 20kg calentamiento, 3x5 60kg":              "back_squat[Squat] 1×10 · 20 kg · aproximación + 3×5 · 60 kg | barra",
+		"Squat 3x8 sin peso, 1x10 calentamiento":                     "back_squat[Squat] 3×8 + 1×10 · aproximación | sin peso",
+		"Squat 1x10 calentamiento solo con la barra, 3x5 60kg rir 2": "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg · RIR 2 | solo con la barra",
+		"Squat calentamiento solo barra 1x10, 3x5 60kg":              "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | solo barra",
+		"Squat 1x10 sólo barra calentamiento, 3x5 60kg":              "back_squat[Squat] 1×10 · aproximación + 3×5 · 60 kg | solo barra",
+		"Squat 1x10 barra calentamiento":                             "back_squat[Squat] 1×10 · aproximación | barra",
+		"Dominadas 3x8 calentamiento sin peso":                       "pull_up[Dominadas] 3×8 | calentamiento sin peso",
+		// Las repeticiones de cada serie, con los kilos al lado.
+		"Press banca 8/8/7 60kg":                          "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8,8,7 60kg":                          "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8-8-7 60kg":                          "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8–8–7 60 kg":                         "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8, 8, 7 60kg":                        "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8 / 8 / 7 60kg":                      "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8, 8 y 7 con 60kg":                   "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 60kg 8/8/7":                          "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 60kg x 8/8/7":                        "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 60kg: 8,8,7":                         "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 60kg 8-8-7":                          "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 con 60kg":                      "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 x 60kg":                        "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7, 60kg":                         "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8,8,7, 60kg":                         "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 (60kg)":                        "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 reps 60kg":                     "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 a 60kg":                        "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"8/8/7 60kg press banca":                          "bench_press[press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 8/8/7 60kg rir 2":                    "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 8,8,7 60kg rpe 8":                    "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 8-8-7 rir 2 60kg":                    "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 60kg rir 2 8/8/7":                    "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 8/8/7 60kg rir 2-3":                  "bench_press[Press banca] 2×8 · 60 kg · RIR 2 + 1×7 · 60 kg · RIR 2",
+		"Press banca 8/8/7 22,5kg":                        "bench_press[Press banca] 2×8 · 22,5 kg + 1×7 · 22,5 kg",
+		"Press banca 8,8,7 22,5kg":                        "bench_press[Press banca] 2×8 · 22,5 kg + 1×7 · 22,5 kg",
+		"Press banca 22,5kg 8,8,7":                        "bench_press[Press banca] 2×8 · 22,5 kg + 1×7 · 22,5 kg",
+		"Press banca 8/7 60kg":                            "bench_press[Press banca] 1×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 5-5-5-5-5 80kg":                      "bench_press[Press banca] 5×5 · 80 kg",
+		"Press banca 12/10/8 50/55/60kg":                  "bench_press[Press banca] 1×12 · 50 kg + 1×10 · 55 kg + 1×8 · 60 kg",
+		"Press banca 8/8/7 60kg, 12/10 40kg":              "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg + 1×12 · 40 kg + 1×10 · 40 kg",
+		"Farmer carry 30/30/20 22kg":                      "farmer_carry[Farmer carry] 2×30 m · 22 kg por lado + 1×20 m · 22 kg por lado",
+		"Press banca 10/8 30kg calentamiento, 8/8/7 60kg": "bench_press[Press banca] 1×10 · 30 kg · aproximación + 1×8 · 30 kg · aproximación + 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca 40kg 10-8 calentamiento, 60kg 8-8-7": "bench_press[Press banca] 1×10 · 40 kg · aproximación + 1×8 · 40 kg · aproximación + 2×8 · 60 kg + 1×7 · 60 kg",
+		// Un rango, un tempo, una fecha o lo que se hizo de las series ya dichas no son series.
+		"Press banca 3x8 8/8/7 60kg":                  "bench_press[Press banca] 3×8 · 60 kg | 8/8/7",
+		"Press banca 3x8 60kg 8/8/7":                  "bench_press[Press banca] 3×8 · 60 kg | 8/8/7",
+		"Press banca 3x8 60kg (8/8/7)":                "bench_press[Press banca] 3×8 · 60 kg | (8/8/7)",
+		"Press banca 3x8 60kg 3-1-1":                  "bench_press[Press banca] 3×8 · 60 kg | 3-1-1",
+		"Press banca 3x8 60kg tempo 2-2-2":            "bench_press[Press banca] 3×8 · 60 kg | tempo 2-2-2",
+		"Press banca 3x8 60kg 2-2-2":                  "bench_press[Press banca] 3×8 · 60 kg | 2-2-2",
+		"Press banca 3x8 60kg, 8-10":                  "bench_press[Press banca] 3×8 · 60 kg | 8-10",
+		"Press banca 3x8 60kg 12/10/2026":             "bench_press[Press banca] 3×8 · 60 kg | 12/10/2026",
+		"Press banca 3x8 60kg el 12/10":               "bench_press[Press banca] 3×8 · 60 kg | el 12/10",
+		"Press banca 3x8 22,5kg rir 1-2":              "bench_press[Press banca] 3×8 · 22,5 kg · RIR 1",
+		"Press banca 60kg rir 1-2":                    "bench_press[Press banca] 60 kg · RIR 1",
+		"Press banca 22,5kg":                          "bench_press[Press banca] 22,5 kg",
+		"Press banca 60kg tempo 3-1-1":                "bench_press[Press banca] 60 kg | tempo 3-1-1",
+		"Press banca 60kg 12/10/2026":                 "bench_press[Press banca] 60 kg | 12/10/2026",
+		"Press inclinado con mancuernas 30° 18kg":     "incline_dumbbell_press[Press inclinado con mancuernas 30°] 18 kg por lado",
+		"Press banca 60kg, 2 series de calentamiento": "bench_press[Press banca] 60 kg | 2 series de calentamiento",
+		// Con números sin leer y sin repeticiones, se pregunta.
+		"Press banca 8 8 7 60kg":        "[Press banca 8 8 7] 60 kg | 8 8 7",
+		"Press banca 60kg 8 8 7, lento": "[Press banca 8 8 7] 60 kg | 8 8 7, lento",
+		"Press banca 8-10 60kg":         "[Press banca 8-10] 60 kg | 8-10",
+		"Press banca 3-1-1 60kg":        "[Press banca 3-1-1] 60 kg | 3-1-1",
+		"Press banca 8/10 60kg":         "[Press banca 8/10] 60 kg | 8/10",
+		"Press banca 12/01 60kg":        "[Press banca 12/01] 60 kg | 12/01",
+		"Press banca 50-60-70kg":        "[Press banca 50-60] 70 kg | 50-60",
+		"Press banca 8/8/7 lento 60kg":  "[Press banca 8/8/7 lento] 60 kg | 8/8/7",
 	} {
 		p := parseLine(line, nm)
 		if got := show(p.Ex); p.Kind != lineExercise || got != want {
@@ -353,6 +497,11 @@ func TestReadWarmAnywhere(t *testing.T) {
 			phrases = append(phrases, phrase{strings.Replace(f, "S", set, 1), "1×8 · 40 kg"})
 		}
 	}
+	for _, bar := range []string{"barra", "sin peso", "barra sola", "con la barra", "solo barra", "solo con la barra", "sólo con la barra", "sin lastre", "barra olímpica"} {
+		for _, f := range []string{"1x8 B M", "1x8 (B) M", "1x8 M B", "M 1x8 B", "M B 1x8"} {
+			phrases = append(phrases, phrase{strings.Replace(f, "B", bar, 1), "1×8"})
+		}
+	}
 	marks := []string{"calentamiento", "aprox", "aproximación", "aprox.", "warm up"}
 	effort := regexp.MustCompile(` · RIR \d`)
 	n = 0
@@ -385,6 +534,91 @@ func TestReadWarmAnywhere(t *testing.T) {
 	}
 	if n < 15000 {
 		t.Errorf("solo %d frases", n)
+	}
+}
+
+// Las repeticiones serie a serie, con un calentamiento en cualquier sitio, mientras no haya un «AxB».
+func TestReadListWarm(t *testing.T) {
+	nm := newMatcher(nil)
+	const all = "2×8 · 70 kg + 1×7 · 70 kg"
+	joints := strings.Split("N P, W|N P; W|N P. W|N P + W|N (P) W|N P y W|N P y luego W|N P, luego W|N P W|N, P, W|N P - W|N: P, W|"+
+		"N W P|N W, P|N W (P)|N W; P|N W. P|N W + P|N W y P|N W, con P|N W - P|N W, P, lento|W N, P|W N (P)|P, N W", "|")
+	n, asked := 0, 0
+	for _, w := range []string{"8/8/7 70kg", "70kg 8-8-7", "8,8,7 con 70kg", "8,8,7, 70kg", "70kg x 8/8/7", "8/8/7 rir 2 70kg", "8, 8 y 7 a 70kg", "70kg: 8,8,7"} {
+		for _, mark := range []string{"calentamiento", "aprox", "aprox.", "aproximación", "warm up"} {
+			for p, warm := range map[string]string{"M 40kg": "", "M con 40kg": "", "40kg de M": "", "M: 40kg": "", "40kg M": "", "M en bici": "", "2 series de M": "", "M con 40kg y 50kg": "",
+				"M 20kg x 10": "1×10 · 20 kg", "20kg x 10 M": "1×10 · 20 kg", "M 10/10 40kg": "2×10 · 40 kg", "10/10 40kg M": "2×10 · 40 kg"} {
+				for _, joint := range joints {
+					line := strings.NewReplacer("N", "Squat", "P", strings.Replace(p, "M", mark, 1), "W", w).Replace(joint)
+					ex := parseLine(line, nm).Ex
+					n++
+					if ex.Key == "" && !strings.Contains(summarize(ex), "×") {
+						asked++ // «20kg x 10, 8,8,7 70kg»: no está claro de quién es el 10
+						continue
+					}
+					var work, ramp []string
+					for s := range strings.SplitSeq(strings.ReplaceAll(summarize(ex), " · RIR 2", ""), " + ") {
+						if set, ok := strings.CutSuffix(s, rampText); ok {
+							ramp = append(ramp, set)
+						} else {
+							work = append(work, s)
+						}
+					}
+					if strings.Join(work, " + ") != all || strings.Join(ramp, " + ") != warm {
+						t.Errorf("%q: %q; aproximación %q", line, work, ramp)
+					}
+				}
+			}
+		}
+	}
+	if n < 10000 || asked > n/50 {
+		t.Errorf("%d frases, y se preguntan %d", n, asked)
+	}
+}
+
+// Una línea con kilos y números sin leer se pregunta; contestada, se apunta con ellos en la nota.
+func TestReadUnread(t *testing.T) {
+	m := newMatcher(nil)
+	exs, _ := assemble([]string{"Squat 3x5 70kg", "Press banca 8 8 7 60kg"}, m)
+	if len(exs) != 2 || exs[1].Key != "" {
+		t.Fatalf("tenía que preguntarse: %+v", exs)
+	}
+	if l := m.likely([]string{exs[1].Name}); len(l) != 1 || l[0].Key != "bench_press" {
+		t.Errorf("sugiere %+v", l)
+	}
+	m = newMatcher(map[string]string{exs[1].Name: "bench_press"})
+	if p := parseLine("Press banca 8 8 7 60kg", m); p.Ex.Key != "bench_press" || p.Ex.Note != "8 8 7" {
+		t.Errorf("contestada: %+v", p.Ex)
+	}
+}
+
+// Debajo del nombre, los kilos y las repeticiones son más series de ese ejercicio: un número no es el
+// nombre de otro, ni aunque alguien lo hubiera contestado así.
+func TestReadNoNumberName(t *testing.T) {
+	m := newMatcher(map[string]string{"10": "back_squat", "x 10": "back_squat"})
+	for text, want := range map[string]string{
+		"Press banca\n60kg x 10\n70kg x 8":                     "bench_press[Press banca] 1×10 · 60 kg + 1×8 · 70 kg",
+		"Press banca\n60kg 10 reps":                            "bench_press[Press banca] 1×10 · 60 kg",
+		"Press banca\n10 reps 60kg":                            "bench_press[Press banca] 1×10 · 60 kg",
+		"Press banca 1x10 20kg\n40kg x 10":                     "bench_press[Press banca] 1×10 · 20 kg + 1×10 · 40 kg",
+		"Dominadas\n5kg x 6":                                   "pull_up[Dominadas] 1×6 · 5 kg",
+		"Press banca\n8/8/7 60kg":                              "bench_press[Press banca] 2×8 · 60 kg + 1×7 · 60 kg",
+		"Press banca\n60kg 10":                                 "bench_press[Press banca] 60 kg | 10",
+		"Press banca\n10 60kg":                                 "bench_press[Press banca] 60 kg | 10",
+		"Press banca\n60kg 8 8 7":                              "bench_press[Press banca] 60 kg | 8 8 7",
+		"Press banca\n1. 3x8 60kg\n2. 2x8 50kg":                "bench_press[Press banca] 3×8 · 60 kg + 2×8 · 50 kg | 1, 2",
+		"Squat 3x5 70kg\n2. 3x8 20kg Remo con barra":           "back_squat[Squat] 3×5 · 70 kg; barbell_row[Remo con barra] 3×8 · 20 kg | 2",
+		"1. 3x8 60kg press banca\n2) 3x10 50kg remo con barra": "bench_press[press banca] 3×8 · 60 kg | 1; barbell_row[remo con barra] 3×10 · 50 kg | 2",
+		"60kg 10": "", "60kg x 10": "", "12 3x8 60kg": "",
+	} {
+		exs, notes := parseText(text, m)
+		var got []string
+		for _, e := range exs {
+			got = append(got, show(e))
+		}
+		if strings.Join(got, "; ") != want || want == "" && len(notes) != 1 {
+			t.Errorf("%q\n  da     %q, notas %q\n  quiero %q", text, got, notes, want)
+		}
 	}
 }
 
