@@ -170,11 +170,29 @@ func (s store) activePlan(ctx context.Context, owner string) (*plan, error) {
 	return nil, err
 }
 
+// locked es change con el propio store dentro: lo que se lee ya no cambia hasta guardar.
+func (s store) locked(ctx context.Context, owner string, do func(st store) error) error {
+	return s.change(ctx, owner, func(tx pgx.Tx) error {
+		st := s
+		st.db, st.write = tx, nil
+		return do(st)
+	})
+}
+
 // savePlan guarda un plan y sus sesiones, y lo pone en marcha; el que hubiera se para. Con UID
 // cambia ese: sus rutinas se emparejan por Slot y conservan lo que es de la persona y no del
 // plan (calentamiento, hora, duración y si va a la agenda); las que ya no vienen se quitan. Lo
 // entrenado no se toca nunca. Todo o nada.
-func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []routine) (string, error) {
+func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []routine) (uid string, err error) {
+	err = s.locked(ctx, owner, func(st store) error {
+		uid, err = st.putPlan(ctx, owner, p, sessions)
+		return err
+	})
+	return uid, err
+}
+
+// putPlan es savePlan ya dentro de su transacción.
+func (s store) putPlan(ctx context.Context, owner string, p plan, sessions []routine) (string, error) {
 	if err := p.check(); err != nil {
 		return "", err
 	}
@@ -195,6 +213,7 @@ func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []ro
 			byslot[r.Slot] = r
 		}
 	}
+	stays := map[int64]bool{}
 	sessions = slices.Clone(sessions)
 	for i := range sessions {
 		r := &sessions[i]
@@ -205,6 +224,7 @@ func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []ro
 		r.ID, r.Hour, r.Minutes, r.NoAgenda = 0, "", 0, false
 		if was, ok := byslot[r.Slot]; ok {
 			r.ID, r.Hour, r.Minutes, r.NoAgenda = was.ID, was.Hour, was.Minutes, was.NoAgenda
+			stays[was.ID] = true
 			if r.Warmup == nil {
 				r.Warmup = was.Warmup
 			}
@@ -226,45 +246,41 @@ func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []ro
 		return "", err
 	}
 	uid := p.UID
-	err = s.change(ctx, owner, func(tx pgx.Tx) error {
-		uid = p.UID
-		if _, err := tx.Exec(ctx, `UPDATE plans SET active = false, updated_at = now() WHERE owner = $1 AND active AND uid::text <> $2`, owner, uid); err != nil {
-			return err
+	if _, err := s.db.Exec(ctx, `UPDATE plans SET active = false, updated_at = now() WHERE owner = $1 AND active AND uid::text <> $2`, owner, uid); err != nil {
+		return "", err
+	}
+	if uid == "" {
+		if err := s.db.QueryRow(ctx, `INSERT INTO plans (owner, sealed) VALUES ($1, $2) RETURNING uid::text`, owner, sealed).Scan(&uid); err != nil {
+			return "", err
 		}
-		if uid == "" {
-			if err := tx.QueryRow(ctx, `INSERT INTO plans (owner, sealed) VALUES ($1, $2) RETURNING uid::text`, owner, sealed).Scan(&uid); err != nil {
-				return err
-			}
-		} else if tag, err := tx.Exec(ctx, `UPDATE plans SET active = true, sealed = $3, updated_at = now() WHERE owner = $1 AND uid::text = $2`, owner, uid, sealed); err != nil {
-			return err
-		} else if tag.RowsAffected() == 0 {
-			return errNotFound
-		}
-		for slot, r := range byslot {
-			if !slots[slot] {
-				if _, err := tx.Exec(ctx, `DELETE FROM routines WHERE owner = $1 AND id = $2`, owner, r.ID); err != nil {
-					return err
-				}
+	} else if tag, err := s.db.Exec(ctx, `UPDATE plans SET active = true, sealed = $3, updated_at = now() WHERE owner = $1 AND uid::text = $2`, owner, uid, sealed); err != nil {
+		return "", err
+	} else if tag.RowsAffected() == 0 {
+		return "", errNotFound
+	}
+	for _, r := range old {
+		if r.Plan == uid && !stays[r.ID] { // también una que se repitiera
+			if _, err := s.db.Exec(ctx, `DELETE FROM routines WHERE owner = $1 AND id = $2`, owner, r.ID); err != nil {
+				return "", err
 			}
 		}
-		for i, r := range sessions {
-			r.Plan = uid
-			sealed, err := s.box.SealJSON(sealRoutine, r)
-			if err != nil {
-				return err
-			}
-			if r.ID != 0 {
-				_, err = tx.Exec(ctx, `UPDATE routines SET sealed = $3, position = $4, updated_at = now() WHERE owner = $1 AND id = $2`, owner, r.ID, sealed, i)
-			} else {
-				_, err = tx.Exec(ctx, `INSERT INTO routines (owner, position, sealed) VALUES ($1, $2, $3)`, owner, i, sealed)
-			}
-			if err != nil {
-				return err
-			}
+	}
+	for i, r := range sessions {
+		r.Plan = uid
+		sealed, err := s.box.SealJSON(sealRoutine, r)
+		if err != nil {
+			return "", err
 		}
-		return nil
-	})
-	return uid, err
+		if r.ID != 0 {
+			_, err = s.db.Exec(ctx, `UPDATE routines SET sealed = $3, position = $4, updated_at = now() WHERE owner = $1 AND id = $2`, owner, r.ID, sealed, i)
+		} else {
+			_, err = s.db.Exec(ctx, `INSERT INTO routines (owner, position, sealed) VALUES ($1, $2, $3)`, owner, i, sealed)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return uid, nil
 }
 
 // setPlanActive sigue un plan (y para el que hubiera) o lo deja.
@@ -285,12 +301,12 @@ func (s store) setPlanActive(ctx context.Context, owner, uid string, active bool
 
 // deletePlan borra un plan con sus rutinas. Lo entrenado se queda.
 func (s store) deletePlan(ctx context.Context, owner, uid string) error {
-	list, err := s.routines(ctx, owner)
-	if err != nil {
-		return err
-	}
-	return s.change(ctx, owner, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM plans WHERE owner = $1 AND uid::text = $2`, owner, uid)
+	return s.locked(ctx, owner, func(s store) error {
+		list, err := s.routines(ctx, owner)
+		if err != nil {
+			return err
+		}
+		tag, err := s.db.Exec(ctx, `DELETE FROM plans WHERE owner = $1 AND uid::text = $2`, owner, uid)
 		if err != nil {
 			return err
 		}
@@ -299,7 +315,7 @@ func (s store) deletePlan(ctx context.Context, owner, uid string) error {
 		}
 		for _, r := range list {
 			if r.Plan == uid {
-				if _, err := tx.Exec(ctx, `DELETE FROM routines WHERE owner = $1 AND id = $2`, owner, r.ID); err != nil {
+				if _, err := s.db.Exec(ctx, `DELETE FROM routines WHERE owner = $1 AND id = $2`, owner, r.ID); err != nil {
 					return err
 				}
 			}

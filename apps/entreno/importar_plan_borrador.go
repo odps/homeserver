@@ -65,9 +65,12 @@ type planDraft struct {
 	routines                   int // las que no son de ningún plan
 	sessions                   []routine
 	picks                      []*planPick
-	of                         [][]*planPick // de quién es cada ejercicio de sessions
-	AskName, AskFrom, AskWeeks bool          // lo que el plan no dice
-	field                      string        // el campo que está mal
+	kept                       [][]routineItem // de cada sesión, los que salen: se quedan con sus semanas ya hechas
+	past                       int             // las semanas hechas del plan que cambia
+	keeps                      bool            // y alguna no venía en el fichero
+	of                         [][]*planPick   // de quién es cada ejercicio de sessions
+	AskName, AskFrom, AskWeeks bool            // lo que el plan no dice
+	field                      string          // el campo que está mal
 	custom                     map[string]string
 	names                      *matcher
 }
@@ -147,8 +150,18 @@ func (b *firstBad) add(field, msg string) {
 func (d *planDraft) fill(in planForm, now time.Time) error {
 	var bad firstBad
 	d.fillPlan(in, now, &bad)
+	if d.was != nil && d.was.From == d.plan.From {
+		d.past = min(d.plan.week(now)-1, d.plan.Weeks)
+	}
 	for i := range d.file.sessions {
 		d.addSession(i, in, &bad)
+	}
+	for _, p := range d.picks { // de uno que se crea, la medida puede venir solo en otra sesión
+		for _, q := range d.picks {
+			if p.kind == "" && p.key == newKey && q.key == newKey && fold(p.New) == fold(q.New) {
+				p.kind = q.kind
+			}
+		}
 	}
 	if bad.err == nil && (in.sent || d.plan.Name != "") {
 		bad.err = d.plan.check()
@@ -216,15 +229,20 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	f := d.file.sessions[i]
 	r := f.routine
 	at := fmt.Sprintf("Sesión «%s»: ", r.Name)
-	n := slices.IndexFunc(d.before, func(b routine) bool {
-		return b.Slot == r.Slot || r.Slot == "" && fold(b.Name) == fold(r.Name)
-	})
+	n, name := -1, fold(r.Name)
+	if r.Slot == "" && name != "" {
+		n = slices.IndexFunc(d.before, func(b routine) bool { return fold(b.Name) == name })
+	}
+	if n < 0 {
+		if r.Slot == "" {
+			r.Slot = cmp.Or(strings.ReplaceAll(name, " ", "-"), fmt.Sprintf("sesion-%d", i+1)) // «💪» no tiene letras
+		}
+		n = slices.IndexFunc(d.before, func(b routine) bool { return b.Slot == r.Slot })
+	}
 	var was routine
 	if n >= 0 {
 		was = d.before[n]
 		r.Slot = was.Slot
-	} else if r.Slot == "" {
-		r.Slot = strings.ReplaceAll(fold(r.Name), " ", "-")
 	}
 	if slices.ContainsFunc(d.sessions, func(x routine) bool { return x.Slot == r.Slot }) {
 		bad.add("", at+"hay dos con el mismo id, o con el mismo nombre y sin id.")
@@ -252,17 +270,14 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 		if err := it.checkGoals(); err != nil { // los deja en orden
 			bad.add("", fmt.Sprintf("%s«%s», %s.", at, name, err))
 		}
-		g := it.Goals[0]
-		it.Sets, it.Min, it.Max, it.NoRIR = g.Sets, g.Min, g.Max, true
-		for _, g := range slices.Backward(it.Goals) {
-			if g.RIR != nil {
-				it.RIR, it.NoRIR = *g.RIR, false
+		if k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key }); k >= 0 {
+			b := was.Items[k]
+			d.keepPast(&it, b)
+			if d.file.short {
+				it.RestSec, it.Group, it.EachSide, it.Hand = b.RestSec, b.Group, b.EachSide || it.EachSide, cmp.Or(it.Hand, b.Hand)
 			}
 		}
-		if k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key }); d.file.short && k >= 0 {
-			b := was.Items[k]
-			it.RestSec, it.Group, it.EachSide, it.Hand = b.RestSec, b.Group, b.EachSide || it.EachSide, cmp.Or(it.Hand, b.Hand)
-		}
+		it.sumUp()
 		groups[it.Group]++
 		r.Items, of = append(r.Items, it), append(of, p)
 	}
@@ -274,7 +289,55 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	if err := r.check(); err != nil {
 		bad.add("", at+err.Error())
 	}
-	d.sessions, d.of = append(d.sessions, r), append(d.of, of)
+	var kept []routineItem
+	for _, b := range was.Items {
+		if slices.ContainsFunc(r.Items, func(it routineItem) bool { return it.Key == b.Key }) || len(r.Items)+len(kept) >= maxPlanItems {
+			continue
+		}
+		it := b
+		if it.Goals = nil; d.keepPast(&it, b) {
+			it.Group = ""
+			it.sumUp()
+			kept = append(kept, it)
+		}
+	}
+	d.sessions, d.of, d.kept = append(d.sessions, r), append(d.of, of), append(d.kept, kept)
+}
+
+// keepPast deja en it lo que pedía was en las semanas ya hechas de las que el fichero no habla:
+// de ellas salen la sesión que toca y qué fue una descarga. Si no caben todas, las últimas.
+func (d *planDraft) keepPast(it *routineItem, was routineItem) bool {
+	var past []goal
+	old, from := was.goals(d.was.Weeks), -1 // from es el tramo que se está copiando
+	for w := 1; w <= d.past; w++ {
+		i := slices.IndexFunc(old, func(g goal) bool { return g.Weeks[0] <= w && w <= g.Weeks[1] })
+		if i < 0 || it.goalAt(w) != nil {
+			from = -1
+			continue
+		}
+		if i != from {
+			g := old[i]
+			g.Weeks[0] = w
+			past, from = append(past, g), i
+		}
+		past[len(past)-1].Weeks[1] = w
+	}
+	past = past[min(len(past), max(0, len(past)+len(it.Goals)-maxGoals)):]
+	it.Goals = append(past, it.Goals...)
+	slices.SortFunc(it.Goals, func(a, b goal) int { return a.Weeks[0] - b.Weeks[0] })
+	d.keeps = d.keeps || len(past) > 0
+	return len(past) > 0
+}
+
+// sumUp pone lo que vale sin mirar la semana: el primer objetivo y el primer RIR que se pida.
+func (it *routineItem) sumUp() {
+	g := it.Goals[0]
+	it.Sets, it.Min, it.Max, it.RIR, it.NoRIR = g.Sets, g.Min, g.Max, 0, true
+	for _, g := range slices.Backward(it.Goals) {
+		if g.RIR != nil {
+			it.RIR, it.NoRIR = *g.RIR, false
+		}
+	}
 }
 
 // pick dice qué ejercicio es uno del fichero. Con la clave y el nombre de acuerdo, o con uno de
@@ -325,6 +388,11 @@ func (d *planDraft) pick(it fileItem, in planForm, bad *firstBad) *planPick {
 		return p
 	} else if !sure {
 		p.New, p.remember = p.Name, true
+		if slices.ContainsFunc(d.picks, func(q *planPick) bool {
+			return fold(q.New) == fold(p.Name) && q.kind != "" && p.kind != "" && q.kind != p.kind
+		}) { // el mismo nombre con otra medida: son dos, y el nombre es del primero
+			p.New, p.remember = fmt.Sprintf("%s (por %s)", p.Name, kindWords[p.kind]), false
+		}
 	}
 	if p.New != "" && (it.own || p.State == stateUnknown) {
 		p.Sel = pickNew // un parecido no sale elegido: se confirma tocándolo
@@ -383,38 +451,56 @@ func (p *planPick) appName(custom map[string]string) string {
 	return exerciseName(p.key, p.Name, custom)
 }
 
+// importPlan lee el plan con lo elegido y lo guarda. Va todo con el mismo cerrojo: el segundo de
+// dos envíos a la vez encuentra lo del primero, y si algo falla no queda nada a medias.
+func (s *service) importPlan(ctx context.Context, owner, text string, in planForm) (d *planDraft, err error) {
+	err = s.store.locked(ctx, owner, func(st store) error {
+		svc := *s
+		svc.store = st
+		var err error
+		if d, err = svc.draftPlan(ctx, owner, text, in); err != nil {
+			return err
+		}
+		return svc.savePlanDraft(ctx, owner, d)
+	})
+	return d, err
+}
+
 // savePlanDraft crea los ejercicios propios que falten, recuerda los nombres confirmados y guarda
-// el plan. Un borrador sin errores solo puede fallar por la base de datos, y repetirlo no crea
-// los ejercicios otra vez: ya se reconocen por su nombre.
+// el plan. El borrador no cambia: si no se guarda, se vuelve a enseñar.
 func (s *service) savePlanDraft(ctx context.Context, owner string, d *planDraft) error {
 	made := map[string]string{}
 	for _, p := range d.picks {
-		if p.key == newKey {
-			if made[fold(p.New)] == "" {
-				key, err := s.store.addCustom(ctx, owner, p.New, p.kind)
-				if err != nil {
-					return err
-				}
-				made[fold(p.New)] = key
+		if name := fold(p.New); p.key == newKey && made[name] == "" {
+			key, err := s.store.addCustom(ctx, owner, p.New, p.kind)
+			if err != nil {
+				return err
 			}
-			p.key = made[fold(p.New)]
-		} else if p.State != stateExact && p.remember {
+			made[name] = key
+		} else if p.key != newKey && p.State != stateExact && p.remember {
 			if err := s.store.setAlias(ctx, owner, p.Name, p.key); err != nil {
 				return err
 			}
 		}
 	}
-	for i := range d.sessions {
-		for j := range d.sessions[i].Items {
-			d.sessions[i].Items[j].Key = d.of[i][j].key
+	sessions := slices.Clone(d.sessions)
+	for i := range sessions {
+		items := slices.Concat(sessions[i].Items, d.kept[i])
+		for j, p := range d.of[i] {
+			if items[j].Key = p.key; p.key == newKey {
+				items[j].Key = made[fold(p.New)]
+			}
 		}
+		sessions[i].Items = items
 	}
-	_, err := s.store.savePlan(ctx, owner, d.plan, d.sessions)
+	_, err := s.store.savePlan(ctx, owner, d.plan, sessions)
 	return err
 }
 
-// sameItem compara dos ejercicios como se guardan.
+// sameItem compara dos ejercicios como se guardan. Qué son los kilos no cuenta: solo sirve para
+// volver a sacarlo, y la app lo pone aunque nadie lo dijera.
 func sameItem(a, b routineItem) bool {
+	a.Hand, b.Hand = "", ""
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)

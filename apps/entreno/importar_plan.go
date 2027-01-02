@@ -19,7 +19,10 @@ import (
 // se recorta y se enseña, y nada de ello se obedece. Lo que no se entiende no se adivina: es un
 // error que dice dónde.
 
-const maxPlanText = 256 << 10
+const (
+	maxPlanText  = 256 << 10
+	maxPlanItems = 20 // ejercicios por sesión, los de routine.check
+)
 
 // planFile es un plan tal como viene. Lo que no dice va a cero.
 type planFile struct {
@@ -343,8 +346,8 @@ func (f *planFile) step(it fileItem, session string) warmLine {
 
 // fault dice qué le pasa a una sesión.
 func (s fileSession) fault(at string) error {
-	if n := len(s.items); n == 0 || n > 20 {
-		return app.Bad(at + ": lleva de 1 a 20 ejercicios.")
+	if n := len(s.items); n == 0 || n > maxPlanItems {
+		return app.Bad(fmt.Sprintf("%s: lleva de 1 a %d ejercicios.", at, maxPlanItems))
 	}
 	return nil
 }

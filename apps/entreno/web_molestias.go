@@ -18,6 +18,7 @@ const painsShown = 100
 type painPage struct {
 	List    []painRow
 	More    bool // hay más antiguas que no salen
+	All     bool // se han pedido todas
 	Form    painForm
 	Zones   []painZone
 	Confirm *painRow // la que se va a borrar
@@ -41,23 +42,37 @@ func (w *web) painsPage(rw http.ResponseWriter, r *http.Request, who app.Identit
 }
 
 func (w *web) renderPains(rw http.ResponseWriter, r *http.Request, who app.Identity, d pageData, f painForm) {
-	list, err := w.svc.store.pains(r.Context(), who.User, time.Time{}, painsShown+1)
+	p := &painPage{Form: f, Zones: painZones, All: r.URL.Query().Get("todas") != ""}
+	limit := painsShown + 1
+	if p.All {
+		limit = 0
+	}
+	list, err := w.svc.store.pains(r.Context(), who.User, time.Time{}, limit)
 	if err != nil {
 		w.fail(rw, r, "molestias", err)
 		return
 	}
-	p := &painPage{Form: f, Zones: painZones, More: len(list) > painsShown}
-	borrar := r.URL.Query().Get("borrar")
-	for _, x := range list[:min(len(list), painsShown)] {
-		z, _ := zoneOf(x.Zone)
-		row := painRow{x.UID, w.shortDate(x.Day), strings.TrimSpace(z.Label + " " + x.sideText()), x.Note, x.Level}
-		if p.List = append(p.List, row); x.UID == borrar {
-			p.Confirm = &row
-		}
+	if p.More = !p.All && len(list) > painsShown; p.More {
+		list = list[:painsShown]
 	}
-	if borrar != "" && p.Confirm == nil {
-		w.NotFound(rw, r)
-		return
+	row := func(x pain) painRow {
+		z, _ := zoneOf(x.Zone)
+		return painRow{x.UID, w.shortDate(x.Day), strings.TrimSpace(z.Label + " " + x.sideText()), x.Note, x.Level}
+	}
+	for _, x := range list {
+		p.List = append(p.List, row(x))
+	}
+	if uid := r.URL.Query().Get("borrar"); uid != "" { // puede no estar entre las que salen
+		x, err := w.svc.store.pain(r.Context(), who.User, uid)
+		if errors.Is(err, errNotFound) {
+			w.NotFound(rw, r)
+			return
+		}
+		if err != nil {
+			w.fail(rw, r, "molestias", err)
+			return
+		}
+		p.Confirm = new(row(x))
 	}
 	d.Tab, d.Title, d.Pains = "cuerpo", "Molestias", p
 	w.render(rw, r, "molestias.html", d)

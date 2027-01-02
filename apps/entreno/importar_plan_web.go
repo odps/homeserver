@@ -159,10 +159,7 @@ func (w *web) planSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 	}
 	in := planForm{sent: true, target: pf.Get("plan"), name: pf.Get("nombre"), from: pf.Get("desde"), weeks: pf.Get("semanas"),
 		pick: func(id string) (string, string) { return pf.Get("e_" + id), pf.Get("o_" + id) }}
-	draft, err := w.svc.draftPlan(r.Context(), who.User, text, in)
-	if err == nil {
-		err = w.svc.savePlanDraft(r.Context(), who.User, draft)
-	}
+	draft, err := w.svc.importPlan(r.Context(), who.User, text, in)
 	if errors.Is(err, errNotFound) {
 		err = app.Bad("Ese plan ya no está. Vuelve a mirar qué se guardaría.")
 	}
@@ -223,6 +220,9 @@ func (w *web) viewPlan(d *planDraft) *importView {
 		v.Effects = append(v.Effects, fmt.Sprintf("Cambia «%s», que ya tenías, y vuelves a seguirlo.", d.was.Name))
 	default:
 		v.Effects = append(v.Effects, "Empiezas a seguirlo: lo que toca saldrá de sus sesiones.")
+	}
+	if d.keeps {
+		v.Effects = append(v.Effects, "Las semanas ya hechas se quedan como estaban.")
 	}
 	if a := d.active; a != nil && (d.was == nil || d.was.UID != a.UID) {
 		v.Effects = append(v.Effects, fmt.Sprintf("Dejas de seguir «%s». No se borra.", a.Name))
@@ -319,12 +319,16 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 	if !slices.Equal(p.Phases, was.Phases) {
 		out = append(out, "Cambian las fases.")
 	}
+	var names []string
+	last, moved := -1, false
 	for i, r := range d.sessions {
+		names = append(names, r.Name)
 		n := slices.IndexFunc(d.before, func(b routine) bool { return b.Slot == r.Slot })
 		if n < 0 {
 			out = append(out, fmt.Sprintf("Sesión nueva: %s.", r.Name))
 			continue
 		}
+		moved, last = moved || n < last, n
 		if parts := d.sessionChanges(i, d.before[n]); len(parts) > 0 {
 			out = append(out, d.before[n].Name+": "+strings.Join(parts, "; ")+".")
 		}
@@ -334,23 +338,33 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 			out = append(out, fmt.Sprintf("Se quita la sesión %s.", b.Name))
 		}
 	}
+	if moved {
+		out = append(out, fmt.Sprintf("Cambia el orden de las sesiones: %s.", strings.Join(names, ", ")))
+	}
 	return out
 }
 
 func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 	r := d.sessions[i]
 	var in, changed, gone []string
+	last, moved := -1, false
 	for j, it := range r.Items {
 		n := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key })
-		switch name := d.of[i][j].appName(d.custom); {
-		case n < 0:
+		name := d.of[i][j].appName(d.custom)
+		if n < 0 {
 			in = append(in, name)
-		case !sameItem(it, was.Items[n]):
+			continue
+		}
+		if !sameItem(it, was.Items[n]) {
 			changed = append(changed, name)
 		}
+		moved, last = moved || n < last, n
 	}
-	for _, b := range was.Items {
-		if !slices.ContainsFunc(r.Items, func(it routineItem) bool { return b.Key == it.Key }) {
+	for n, b := range was.Items {
+		same := func(it routineItem) bool { return b.Key == it.Key }
+		switch {
+		case slices.ContainsFunc(d.kept[i], func(it routineItem) bool { return sameItem(it, b) }): // ya había salido
+		case !slices.ContainsFunc(r.Items, same), slices.ContainsFunc(was.Items[:n], same): // o estaba repetido
 			gone = append(gone, exerciseName(b.Key, "", d.custom))
 		}
 	}
@@ -361,6 +375,9 @@ func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 		if len(x.names) > 0 {
 			parts = append(parts, x.what+strings.Join(x.names, ", "))
 		}
+	}
+	if moved {
+		parts = append(parts, "cambia el orden de los ejercicios")
 	}
 	if r.Name != was.Name {
 		parts = append(parts, "se llama "+r.Name)
