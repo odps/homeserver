@@ -219,6 +219,54 @@ class EntrenoTest {
         assertEquals("vieja", toca(1, v.copy(semana = emptyList(), rutinas = listOf(r("vacia", n = 0), r("vieja", listOf(3), plan = false)))))
     }
 
+    @Test fun `antes de empezar y en los dias de descanso, lo que toca es lo que viene`() {
+        fun r(id: String, dia: Int, opcional: Boolean = false) = EntrenoRutina(id, id, listOf(dia), listOf(EntrenoPlan(id, id, series = 3)), enPlan = true, opcional = opcional)
+        val rutinas = listOf(r("extra", 6, opcional = true), r("torso", 1), r("pierna", 3))
+        val sabado = LocalDate.parse("2026-10-31")
+        /** [hoyVa]: un servidor anterior pone hoy la siguiente, aunque no toque. */
+        fun v(hoy: LocalDate, hoyVa: String?, luego: Map<Long, String>, c: EntrenoCiclo) =
+            EntrenoHoy("$hoy", (0..6L).map { EntrenoDia("${hoy.plusDays(it)}", if (it == 0L) hoyVa else luego[it]) }, rutinas, ciclo = c)
+        fun EntrenoHoy.toca(hoy: LocalDate) = en(hoy).run { semana.find { it.dia == "$hoy" }?.rutina to rutinaDe(hoy)?.id }
+        val espera = EntrenoCiclo("x", 1, 6, empieza = "2026-11-02", estado = EntrenoCiclo.EN_ESPERA)
+        val marcha = espera.copy(estado = EntrenoCiclo.EN_MARCHA)
+        listOf("torso", null).forEach { va ->
+            val antes = v(sabado, va, mapOf(2L to "torso", 4L to "pierna"), espera)
+            assertEquals(null to "torso", antes.toca(sabado))
+            assertEquals(null to "torso", antes.toca(sabado.plusDays(1))) // sin red, al día siguiente
+            assertEquals("torso" to "torso", antes.toca(sabado.plusDays(2)))
+            // Empieza dentro de más de una semana: la primera, y no la del día de la semana en que se mira.
+            val lejos = v(sabado.plusDays(4), va, emptyMap(), espera.copy(empieza = "2026-11-16"))
+            assertEquals(null to "torso", lejos.toca(sabado.plusDays(4)))
+            assertEquals(null to "torso", lejos.toca(sabado.plusDays(7)))
+        }
+        listOf("pierna", null).forEach { va -> assertEquals(null to "pierna", v(HOY, va, mapOf(1L to "pierna"), marcha).toca(HOY)) }
+        val lunes = HOY.minusDays(1)
+        assertEquals("torso" to "torso", v(lunes, "torso", mapOf(2L to "pierna"), marcha).toca(lunes))
+        // Empezada en un día de descanso, es la de hoy.
+        val hecha = EntrenoSesion("$HOY", Instant.EPOCH, ejercicios = listOf(EntrenoEjercicio("pierna", "pierna", series = listOf(rep(6)))))
+        assertEquals("pierna" to "pierna", v(HOY, "pierna", emptyMap(), marcha).copy(sesion = hecha).toca(HOY))
+        // Sin días, cualquiera vale; y sin plan no se toca nada.
+        val sinDias = v(HOY, "pierna", emptyMap(), marcha).let { x -> x.copy(rutinas = x.rutinas.map { it.copy(dias = emptyList()) }) }
+        assertEquals("pierna" to "pierna", sinDias.toca(HOY))
+        assertEquals("pierna" to "pierna", v(HOY, "pierna", emptyMap(), marcha).copy(ciclo = null).toca(HOY))
+    }
+
+    @Test fun `los avisos y las molestias de otro dia no salen, tampoco tras apuntar sin red`() = runBlocking {
+        val codo = "Apuntaste molestia en el codo: 6 de 10, hoy."
+        val sinSesion = PLAN.substringBefore(",\n\"session\"").replace(""""rest_s":120""", """"rest_s":120,"pain":"$codo"""") + "}"
+        s.responde["entreno/today.get"] = { p -> if (p.token !in s.valen) null else bien(sinSesion) }
+        val e = abierto()
+        fun EntrenoHoy.dicen() = avisos.size to rutinas.flatMap { it.ejercicios }.mapNotNull { it.molestia }
+        assertEquals(2 to listOf(codo), e.ve.en(HOY).dicen())
+        val nada = 0 to emptyList<String>()
+        assertEquals(nada, e.ve.en(HOY.plusDays(1)).dicen())
+        m.sinRed = true
+        m.reloj.ahora = m.reloj.ahora.plusSeconds(24 * 3600)
+        e.apunta(BANCA, rep(6))
+        assertEquals(listOf("6x60.0"), e.hechas(BANCA))
+        assertEquals(nada, e.ve.en(HOY.plusDays(1)).dicen())
+    }
+
     @Test fun `la semana del plan se sabe tambien sin red`() {
         val c = EntrenoCiclo("x", 2, 4, "Base", "2027-03-22", "running") // el 28 cambia la hora
         fun en(dia: String, de: EntrenoCiclo = c) = de.en(LocalDate.parse(dia)).run { listOf(semana, estado, fase, atrasada) }

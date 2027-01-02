@@ -183,7 +183,7 @@ fun GimnasioEntreno(
                 style = Estilo.portada.copy(fontSize = if (bajo) Letra.value else Letra.head), color = color.ink,
             )
             if (pareja != null) Text(pareja, style = Estilo.cuerpo, color = aspecto.accent)
-            if (van == 0) v.avisos.filter { it.ejercicio == p.clave }.forEach { AvisoEnEntreno(it) } // con una hecha ya se ha leído
+            if (van == 0) avisosDe(v, p).forEach { AvisoEnEntreno(it) } // con una hecha ya se ha leído
         }
     }
     val series: @Composable () -> Unit = {

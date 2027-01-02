@@ -1,5 +1,6 @@
 package io.github.odps.homeserver.ui
 
+import io.github.odps.homeserver.nucleo.EntrenoAviso
 import io.github.odps.homeserver.nucleo.EntrenoCatalogo
 import io.github.odps.homeserver.nucleo.EntrenoCiclo
 import io.github.odps.homeserver.nucleo.EntrenoConocido
@@ -184,6 +185,12 @@ fun objetivoEntreno(p: EntrenoPlan): String {
     return listOf(if (p.cadaLado && hace.isNotEmpty() && "lado" !in hace) "$hace por lado" else hace, resto).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
+/** Lo que conviene saber al llegar a [p]. La molestia, la de su ejercicio en las rutinas; un servidor anterior solo la manda en los avisos. */
+fun avisosDe(v: EntrenoHoy, p: EntrenoPlan): List<EntrenoAviso> {
+    val molestia = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == p.clave }?.molestia }
+    return listOfNotNull(molestia?.let { EntrenoAviso("pain", it) }) + v.avisos.filter { it.ejercicio == p.clave && (molestia == null || it.que != "pain") }
+}
+
 /** Si el plan no busca ningún RIR, no se habla de él. */
 val EntrenoPlan.conRir get() = libre || propuesta.rir != null
 
@@ -199,7 +206,10 @@ fun semanaEntreno(c: EntrenoCiclo, hoy: LocalDate): String {
 /** Qué es [r] hoy: «Hoy toca», «Toca el jueves», «Otra rutina». Las de un plan, con su día si lo tienen esta semana. */
 fun cuandoToca(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate): String {
     val esta = r.id == v.rutinaDe(hoy)?.id
-    if (v.delPlan.none { it.id == r.id }) return if (esta && v.ciclo == null) "Hoy toca" else "Otra rutina" // con un plan solo tocan las suyas
+    if (v.delPlan.none { it.id == r.id }) { // con un plan solo tocan las suyas
+        val dia = v.semana.find { it.dia == "$hoy" } // null: lo guardado es de hace más de una semana
+        return if (esta && v.ciclo == null && (dia == null || dia.rutina == r.id)) "Hoy toca" else "Otra rutina"
+    }
     val dia = v.semana.find { it.rutina == r.id && it.dia >= "$hoy" }?.let { runCatching { LocalDate.parse(it.dia) }.getOrNull() }
     val cuando = when {
         r.ejercicios.isEmpty() -> "Esta semana no toca"

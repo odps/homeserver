@@ -1,5 +1,6 @@
 package io.github.odps.homeserver
 
+import io.github.odps.homeserver.nucleo.EntrenoAviso
 import io.github.odps.homeserver.nucleo.EntrenoCiclo
 import io.github.odps.homeserver.nucleo.EntrenoConocido
 import io.github.odps.homeserver.nucleo.EntrenoDia
@@ -16,6 +17,7 @@ import io.github.odps.homeserver.nucleo.EntrenoUltima
 import io.github.odps.homeserver.ui.IndiceEntreno
 import io.github.odps.homeserver.ui.LIBRE
 import io.github.odps.homeserver.ui.ajuste
+import io.github.odps.homeserver.ui.avisosDe
 import io.github.odps.homeserver.ui.cambioEntreno
 import io.github.odps.homeserver.ui.comoAproximacion
 import io.github.odps.homeserver.ui.conComas
@@ -234,6 +236,41 @@ class FilasEntrenoTest {
         assertEquals("Otra rutina", cuandoToca(EntrenoHoy("$hoy", rutinas = listOf(tiron), ciclo = c), tiron, hoy)) // de él no toca nada esta semana
         // Hacer a mano una de las otras: es la que se ve, también con el plan en marcha.
         assertEquals("t", rutinaAhora(v, null, hoy, EntrenoMesa("$hoy", "t")).id)
+    }
+
+    @Test fun `hoy toca solo si es de hoy`() {
+        fun r(id: String, dia: Int) = empuje.copy(id = id, dias = listOf(dia), enPlan = true)
+        val rutinas = listOf(r("a", 1), r("b", 3), tiron)
+        /** [va]: lo que pone hoy un servidor anterior. */
+        fun dice(hoy: LocalDate, estado: String, va: String?, luego: Map<Long, String>) = rutinas.map { x ->
+            val semana = (0..6L).map { EntrenoDia("${hoy.plusDays(it)}", if (it == 0L) va else luego[it]) }
+            cuandoToca(EntrenoHoy("$hoy", semana, rutinas, ciclo = EntrenoCiclo("x", 1, 6, empieza = "2026-11-02", estado = estado)).en(hoy), x, hoy)
+        }
+        listOf("a", null).forEach { va ->
+            assertEquals(listOf("Toca el lunes", "Toca el miércoles", "Otra rutina"), dice(hoy.minusDays(3), "waiting", va, mapOf(2L to "a", 4L to "b")))
+        }
+        listOf("b", null).forEach { va -> assertEquals(listOf("Toca el lunes", "Toca mañana", "Otra rutina"), dice(hoy, "running", va, mapOf(1L to "b", 6L to "a"))) }
+        assertEquals(listOf("Hoy toca", "Toca el miércoles", "Otra rutina"), dice(hoy.minusDays(1), "running", "a", mapOf(2L to "b")))
+        // Se ha dejado el plan y no hay otras: hoy no toca nada.
+        val dejado = EntrenoHoy("$hoy", (0..6L).map { EntrenoDia("${hoy.plusDays(it)}") }, listOf(empuje))
+        assertEquals("Otra rutina", cuandoToca(dejado.en(hoy), empuje, hoy))
+        assertEquals("Hoy toca", cuandoToca(dejado.copy(semana = emptyList()), empuje, hoy)) // lo guardado es de hace más
+    }
+
+    @Test fun `la molestia se recuerda en cada ejercicio que carga la zona`() {
+        val codo = EntrenoAviso("pain", "Apuntaste molestia en el codo: 6 de 10, hoy. Hoy lo cargan banca y 1 ejercicio más.", "banca")
+        val sube = EntrenoAviso("jump", "banca: 5.120 kg movidos en los últimos 7 días; antes, 2.400 por semana de media.", "banca")
+        val (banca, militar) = listOf("banca", "militar").map { plan(it).copy(molestia = "Apuntaste molestia en el codo: 6 de 10, hoy.") }
+        val v = EntrenoHoy("$hoy", rutinas = listOf(tiron, empuje.copy(ejercicios = listOf(banca, militar))), avisos = listOf(codo, sube))
+        fun dicen(v: EntrenoHoy, p: EntrenoPlan) = avisosDe(v, p).map { it.texto }
+        assertEquals(listOf(banca.molestia, sube.texto), dicen(v, banca)) // los miles, con su punto
+        assertEquals(listOf(banca.molestia), dicen(v, militar))
+        assertEquals(emptyList<String>(), dicen(v, tiron.ejercicios[0]))
+        // Añadido a otra sesión, también; y vale lo que diga la rutina ahora, no lo que se copió al añadirlo.
+        assertEquals(listOf(banca.molestia), dicen(v, plan("militar", 0)))
+        assertEquals(emptyList<String>(), dicen(v.copy(rutinas = listOf(tiron), avisos = emptyList()), militar))
+        // Un servidor anterior solo manda el aviso del primero.
+        assertEquals(listOf(codo.texto, sube.texto), dicen(v.copy(rutinas = listOf(empuje)), plan("banca")))
     }
 
     @Test fun `la movilidad se marca aparte del calentamiento`() {

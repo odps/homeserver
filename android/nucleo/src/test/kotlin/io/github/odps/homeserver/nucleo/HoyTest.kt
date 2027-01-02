@@ -81,6 +81,18 @@ class HoyTest {
         assertEquals(emptyList<String>(), lineas(a("09:00"), libros = """{"reading":[{"id":"1","title":"La isla"}]}""").dichas())
     }
 
+    @Test fun `de un plan solo se dice lo que toca hoy`() {
+        fun plan(estado: String, dia: Int, rutina: String = ""","routine_id":"r"""") = lineas(
+            a("09:00"), // martes
+            entreno = """{"day":"2026-03-10","week":[{"day":"2026-03-10"$rutina},{"day":"2026-03-12","routine_id":"r"}],"plan":{"name":"x","weeks":6,"starts":"${if (estado == "waiting") "2026-03-12" else "2026-03-02"}","state":"$estado"},
+            "routines":[{"id":"r","name":"Torso","days":[$dia],"in_plan":true,"items":[{"exercise":"a","name":"A","sets":3}]}]}""",
+        ).dichas()
+        assertEquals(listOf("hoy|Toca Torso"), plan("running", 2))
+        assertEquals(emptyList<String>(), plan("running", 4)) // de un servidor anterior: hoy se descansa
+        assertEquals(emptyList<String>(), plan("waiting", 2))
+        assertEquals(emptyList<String>(), plan("running", 4, rutina = ""))
+    }
+
     private fun libro(parte: Double) = """{"reading":[{"id":"1","title":"La isla","progress":{"location":"x","fraction":$parte,"at":"2026-03-09T08:00:00Z"}}]}"""
 
     @Test fun `tres como mucho, por su orden, y solo las de la cuenta`() {

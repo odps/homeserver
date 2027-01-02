@@ -36,8 +36,23 @@ data class EntrenoHoy(
     @SerialName("plan") val ciclo: EntrenoCiclo? = null,
     @SerialName("notes_for_you") val avisos: List<EntrenoAviso> = emptyList(),
 ) {
-    /** Como se ve [hoy]: lo que se hizo otro día no cuenta, y puede haber empezado otra semana. */
-    fun en(hoy: LocalDate) = copy(sesion = sesion.takeIf { dia == "$hoy" }, ciclo = ciclo?.en(hoy))
+    /** Como se ve [hoy]: lo de otro día no cuenta, puede haber empezado otra semana, y lo que solo es lo siguiente no toca hoy. */
+    fun en(hoy: LocalDate): EntrenoHoy {
+        val v = (if (dia == "$hoy") this else sinLoDelDia()).copy(ciclo = ciclo?.en(hoy))
+        return if (v.sinPrisa(hoy)) v.copy(semana = listOf(EntrenoDia("$hoy")) + v.semana.drop(1)) else v
+    }
+
+    /** Sin lo que solo vale para su día: lo hecho, los avisos y las molestias, que dicen «hoy». */
+    internal fun sinLoDelDia() = copy(
+        sesion = null, avisos = emptyList(), rutinas = rutinas.map { r -> r.copy(ejercicios = r.ejercicios.map { it.copy(molestia = null) }) },
+    )
+
+    /** Un servidor anterior pone hoy la siguiente del plan aunque no haya empezado o hoy se descanse. Si ya se ha empezado, es la de hoy. */
+    private fun sinPrisa(hoy: LocalDate): Boolean {
+        val suya = semana.firstOrNull()?.takeIf { it.dia == "$hoy" }?.rutina
+        if (ciclo == null || suya == null || rutinas.find { it.id == suya }?.ejercicios.orEmpty().any { hechas(it.clave).isNotEmpty() }) return false
+        return ciclo.estado == EntrenoCiclo.EN_ESPERA || delPlan.any { it.dias.isNotEmpty() } && delPlan.none { it.ejercicios.isNotEmpty() && hoy.dayOfWeek.value % 7 in it.dias }
+    }
 
     /** Las sesiones del plan que se sigue, en su orden. */
     val delPlan get() = if (ciclo == null) emptyList() else rutinas.filter { it.enPlan }
@@ -48,6 +63,7 @@ data class EntrenoHoy(
         una(semana.find { it.dia == "$hoy" }?.rutina)?.let { return it }
         val suyas = delPlan.filter { it.ejercicios.isNotEmpty() } // sin ninguno, esta semana no toca
         if (suyas.isNotEmpty()) semana.firstNotNullOfOrNull { d -> una(d.rutina)?.takeIf { d.dia > "$hoy" } }?.let { return it }
+        if (ciclo?.estado == EntrenoCiclo.EN_ESPERA) suyas.find { !it.opcional }?.let { return it } // empieza dentro de más de una semana
         return suyas.ifEmpty { rutinas }.let { de -> de.find { hoy.dayOfWeek.value % 7 in it.dias } ?: de.firstOrNull() }
     }
 
@@ -157,6 +173,8 @@ data class EntrenoPlan(
     @SerialName("group") val pareja: String? = null,
     /** Las repeticiones son de cada lado. */
     @SerialName("each_side") val cadaLado: Boolean = false,
+    /** Lo que se recuerda de una molestia, si carga esa zona. */
+    @SerialName("pain") val molestia: String? = null,
 )
 
 @Serializable
@@ -436,7 +454,7 @@ class Entreno internal constructor(casa: Homeserver) : AppConCola(casa, "entreno
         }
         val dia = e.respuesta?.texto("day") ?: "${hecha.dia()}"
         // Lo guardado es de ayer y esto, de hoy: ya es hoy, aunque el servidor no haya podido contarlo.
-        val base = if (dia > v.dia) v.copy(dia = dia, sesion = null) else v
+        val base = if (dia > v.dia) v.sinLoDelDia().copy(dia = dia) else v
         if (dia != base.dia) return v
         val clave = e.texto("exercise").orEmpty()
         val sesion = base.sesion ?: EntrenoSesion(dia, hecha)

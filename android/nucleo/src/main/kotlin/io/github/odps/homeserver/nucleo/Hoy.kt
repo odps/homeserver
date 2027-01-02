@@ -98,7 +98,7 @@ private fun vencidas(v: AgendaHoy, t: ZonedDateTime, soloHoras: Boolean, linea: 
 private fun rutina(v: EntrenoHoy, hoy: LocalDate, soloHoras: Boolean, linea: (String, String, Boolean) -> LineaHoy): LineaHoy? {
     if (v.dia != "$hoy") return null
     if (v.sesion != null) return if (v.sesion.acaba != null) null else linea("ahora", "Entreno a medias", false)
-    val toca = v.semana.firstOrNull()?.rutina ?: return null
+    val toca = v.en(hoy).semana.find { it.dia == "$hoy" }?.rutina ?: return null
     return v.rutinas.find { it.id == toca }?.nombre?.ifEmpty { null }?.let { linea("hoy", if (soloHoras) "Toca entrenar" else "Toca $it", false) }
 }
 

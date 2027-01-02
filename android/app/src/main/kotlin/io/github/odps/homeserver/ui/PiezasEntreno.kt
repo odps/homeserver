@@ -229,11 +229,11 @@ fun PasosEntreno(
     }
 }
 
-/** Un aviso del servidor, en una línea con su punto. */
+/** Un aviso del servidor, en una línea con su punto. Tal cual: sus números ya van con coma, y los miles, con punto. */
 @Composable
 fun AvisoEnEntreno(a: EntrenoAviso, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
     Punto(if (a.que == "idle") color.muted else color.warn, 8.dp, Estilo.cuerpo)
-    Text(conComas(a.texto), Modifier.weight(1f), style = Estilo.cuerpo, color = color.ink2)
+    Text(a.texto, Modifier.weight(1f), style = Estilo.cuerpo, color = color.ink2)
 }
 
 /** El peso de hoy, con el último ya puesto. */
