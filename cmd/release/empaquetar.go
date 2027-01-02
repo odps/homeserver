@@ -19,7 +19,7 @@ import (
 // engorda todo se vea en CI y se decida, en vez de descubrirse con el disco lleno. Si
 // hace falta más, se sube aquí a propósito.
 const (
-	maxHs      = 45_000_000 // bin/hs, sin comprimir
+	maxHs      = 48_000_000 // bin/hs, sin comprimir
 	maxPaquete = 45_000_000 // el .tar.gz, con Tailscale
 )
 

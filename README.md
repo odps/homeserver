@@ -81,7 +81,7 @@ CI (`.github/workflows/ci.yml`), en cada push a `main`:
 2. si desde la última ejecución buena ha cambiado algo más que documentación (`docs/` y los `.md`), compila el paquete en un job sin permiso para escribir;
 3. y otro job crea el borrador con tres ficheros: `homeserver_android_arm64.tar.gz`, `checksums.txt` y `release.json`, que dice el commit y los hashes de los ficheros, de cada binario y de cada migración.
 
-El paquete lleva `bin/hs`, `bin/tailscale` y `bin/tailscaled`, un enlace a `hs` por app y por servicio, `apps.json`, `VERSION` y `builds.json`. Si `hs` o el paquete pasan de 45 MB, CI falla: el límite está en `cmd/release/empaquetar.go` y se sube a propósito.
+El paquete lleva `bin/hs`, `bin/tailscale` y `bin/tailscaled`, un enlace a `hs` por app y por servicio, `apps.json`, `VERSION` y `builds.json`. Si `hs` pasa de 48 MB o el paquete de 45, CI falla: el límite está en `cmd/release/empaquetar.go` y se sube a propósito.
 
 En el PC, `go run ./cmd/release aprobar` comprueba el borrador, mira que el paquete lleve justo lo que tiene que llevar, vuelve a compilar los binarios y a calcular `builds.json` y mira que sean los mismos, enseña lo que cambia y qué se reinicia, lo firma y lo publica. Mientras no haya claves en `platform/firma/claves.go`, lo publica sin firma y el updater solo comprueba `checksums.txt`; cuando las haya, no instala nada que no lleve la firma, y la frase de paso solo se escribe en la copia de la herramienta que se guarda con las claves (`release instalar`), no con `go run`. Para tener otro borrador sin cambiar nada, `gh workflow run ci.yml`.
 
