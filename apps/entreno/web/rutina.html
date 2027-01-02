@@ -12,28 +12,36 @@
 <div>
   <label class="field">Nombre
     <input name="nombre" value="{{$f.Name}}" maxlength="60" required autocomplete="off" placeholder="Empuje, Pierna, Torso A…" {{.Invalid "nombre"}}>{{.FieldError "nombre"}}</label>
+  {{if $f.Plan}}<input type="hidden" name="semana" value="{{$f.Week}}">{{end}}
   <input type="hidden" name="filas" value="{{len $f.Rows}}">
   <h2 class="label">Ejercicios</h2>
+  {{with $f.Plan}}<p class="gym-plan">{{.}}</p>
+  <p class="help">Es una sesión de tu plan. Cambias lo de las semanas que pone en cada ejercicio; lo de las demás se queda como está.</p>{{end}}
   <p class="help">Escribe el nombre y elígelo de la lista. Al llegar al máximo con el RIR puesto, sube la carga.</p>
   <datalist id="ejercicios">{{range .Groups}}{{range .Options}}<option value="{{.Name}}">{{end}}{{end}}</datalist>
   {{range $f.Rows}}{{$i := .I}}
   <fieldset class="item">
     <legend class="vh">{{if .Name}}Ejercicio {{add .I 1}}{{else}}Añadir ejercicio{{end}}</legend>
-    {{with .Key}}<input type="hidden" name="k_{{$i}}" value="{{.}}">{{end}}
+    {{with .Key}}<input type="hidden" name="k_{{$i}}" value="{{.}}">{{end}}{{with .Was}}<input type="hidden" name="o_{{$i}}" value="{{.}}">{{end}}
     <label class="field">{{if .Name}}Ejercicio {{add .I 1}}{{else}}Otro más{{end}}
       <input name="e_{{.I}}" value="{{.Name}}" list="ejercicios" maxlength="120" autocomplete="off" placeholder="Press de banca, remo…" {{$.Invalid (printf "e_%d" .I)}}>{{$.FieldError (printf "e_%d" .I)}}</label>
-    <div class="nums cinco">
+    {{if or .Weeks .Tags}}<p class="muted item-plan">{{.Weeks}}{{range $n, $t := .Tags}}{{if or $n $.Form.Plan}} · {{end}}{{$t}}{{end}}</p>{{end}}
+    {{if .Pct}}<p class="muted item-plan">Con el {{.Pct}} % de tu última carga.</p>{{end}}
+    {{$goal := .Goal}}
+    {{if .Off}}<input type="hidden" name="d_{{.I}}" value="{{.Rest}}">{{else}}<div class="nums{{if not (and .Goal (not .Pct))}} cinco{{end}}">
       <label class="num">Series<input name="s_{{.I}}" value="{{.Sets}}" inputmode="numeric" maxlength="3" placeholder="3" {{$.Invalid (printf "s_%d" .I)}}></label>
       <label class="num">Mín.<input name="mn_{{.I}}" value="{{.Min}}" inputmode="numeric" maxlength="3" placeholder="8" {{$.Invalid (printf "mn_%d" .I)}}></label>
       <label class="num">Máx.<input name="mx_{{.I}}" value="{{.Max}}" inputmode="numeric" maxlength="3" placeholder="10" {{$.Invalid (printf "mx_%d" .I)}}></label>
-      <label class="num">RIR<input name="r_{{.I}}" value="{{.RIR}}" inputmode="numeric" maxlength="2" placeholder="2" {{$.Invalid (printf "r_%d" .I)}}></label>
+      {{if and .Goal (not .Pct)}}<label class="num">Kg<input name="kg_{{.I}}" value="{{.Kg}}" inputmode="decimal" maxlength="7" placeholder="—" {{$.Invalid (printf "kg_%d" .I)}}></label>{{end}}
+      <label class="num">RIR<input name="r_{{.I}}" value="{{.RIR}}" inputmode="numeric" maxlength="2" placeholder="{{if $goal}}—{{else}}2{{end}}" {{$.Invalid (printf "r_%d" .I)}}></label>
       <label class="num">Pausa, s<input name="d_{{.I}}" value="{{.Rest}}" inputmode="numeric" maxlength="3" placeholder="90" {{$.Invalid (printf "d_%d" .I)}}></label>
-    </div>
+    </div>{{end}}
     {{range $.FormErrs $i}}{{.}}{{end}}
     {{if .Name}}<div class="item-pie"><label class="field"><span class="vh">Nota</span><input name="n_{{.I}}" value="{{.Note}}" maxlength="200" autocomplete="off" placeholder="Nota: agarre neutro, pausa abajo…"></label>
     <label class="check-line"><input type="checkbox" name="quitar_{{.I}}" value="1"> Quitar</label></div>{{end}}
   </fieldset>
   {{end}}
+  {{with $f.Mobility}}<p class="help"><strong>Movilidad al acabar:</strong> {{.}}</p>{{end}}
   <button class="btn" name="accion" value="filas">Guardar y añadir filas</button>
   <fieldset class="dias calienta-ed">
     <legend class="label">Calentamiento</legend>

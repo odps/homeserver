@@ -836,6 +836,8 @@ func TestFixtures(t *testing.T) {
 	save("set.delete", "set.delete", obj{"set_id": setB}, 200)
 	save("session.finish", "session.finish", obj{"day": "2026-11-03", "at": "2026-11-03T19:25:00+01:00"}, 200)
 	save("progress.get", "progress.get", obj{}, 200)
+	e.follow("ana", first(cycle("2026-10-19")), second(cycle("2026-10-19")))
+	save("today.get-plan", "today.get", obj{}, 200)
 
 	// El catálogo, con unos pocos: entero son cientos, y cambia con cada uno que se añade.
 	var all exercisesOut

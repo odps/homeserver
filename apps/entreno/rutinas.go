@@ -35,6 +35,8 @@ type routineItem struct {
 	NoRIR    bool   `json:"sin_rir,omitempty"`   // no se busca ningún RIR
 	EachSide bool   `json:"cada_lado,omitempty"` // las repeticiones son de cada lado
 	Group    string `json:"pareja,omitempty"`    // los que comparten valor se hacen alternando
+
+	goal *goal // el de la semana, si se está siguiendo (routine.on)
 }
 
 // routine es una rutina.
@@ -54,6 +56,8 @@ type routine struct {
 	Slot     string     `json:"sesion,omitempty"`    // cuál es dentro de él
 	Optional bool       `json:"opcional,omitempty"`  // no retrasa a las demás si no se hace
 	Mobility []warmLine `json:"movilidad,omitempty"` // al acabar
+
+	turn *turn // en qué semana se está viendo (routine.on)
 }
 
 const errRoutine = app.Bad("la rutina necesita un nombre y al menos un ejercicio")
@@ -202,17 +206,35 @@ func (s store) deleteRoutine(ctx context.Context, owner string, id int64) error 
 
 // ---- Qué toca hoy ----
 
-// todayRoutine es la rutina de hoy: la del día de la semana y, si no hay,
-// la siguiente a la última que se hizo (rotación).
+// todayRoutine es la rutina de hoy: con un plan en marcha, la sesión que toca; si no, la del día
+// de la semana y, si no hay, la siguiente a la última que se hizo (rotación).
 func (s *service) todayRoutine(ctx context.Context, owner string, now time.Time) (routine, bool, error) {
-	list, err := s.store.routines(ctx, owner)
+	pr, err := s.program(ctx, owner, now)
 	if err != nil {
 		return routine{}, false, err
 	}
-	return s.pickToday(ctx, owner, list, now)
+	r, _, err := s.today(ctx, owner, pr, now)
+	if r == nil {
+		return routine{}, false, err
+	}
+	return *r, true, err
 }
 
-// pickToday es todayRoutine con las rutinas ya leídas. No cambia a media sesión: la rotación
+// today es todayRoutine con las rutinas ya leídas, y lo que viene si hay un plan. nil, hoy no
+// toca nada.
+func (s *service) today(ctx context.Context, owner string, pr program, now time.Time) (*routine, due, error) {
+	if pr.turn != nil {
+		d, err := s.planDue(ctx, owner, pr, now)
+		return d.days[0], d, err
+	}
+	r, ok, err := s.pickToday(ctx, owner, pr.mine, now)
+	if !ok {
+		return nil, due{}, err
+	}
+	return &r, due{}, err
+}
+
+// pickToday es la de hoy sin plan. No cambia a media sesión: la rotación
 // mira hasta la víspera (la serie recién apuntada pasaría a la siguiente), y si lo hecho hoy
 // se parece más a otra rutina, la de hoy es esa, que es la que se empezó.
 func (s *service) pickToday(ctx context.Context, owner string, list []routine, now time.Time) (routine, bool, error) {

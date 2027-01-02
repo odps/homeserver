@@ -36,7 +36,12 @@ type todayCard struct {
 	Done, Total int // series
 	Minutes     int // lo que suele llevar, a ojo
 	Stalled     []string
-	None        bool // aún no hay rutinas
+	None        bool   // aún no hay rutinas
+	Plan        string // «Semana 3 de 12 · Acumulación», si se sigue uno
+	Label       string // si no es «Hoy toca»
+	Waiting     bool   // el plan no ha empezado: se ve, sin prisa
+	Rest        bool   // hoy no toca nada
+	Next        string // y lo que viene: «Torso B, el jueves»
 }
 
 type gymView struct {
@@ -44,13 +49,21 @@ type gymView struct {
 	RoutineID   int64
 	Name        string
 	Days        string
-	Chosen      bool // elegida a mano, no la de hoy
-	Done, Total int  // series
-	Others      []routineLink
+	Chosen      bool          // elegida a mano, no la de hoy
+	Label       string        // si no es «Hoy toca esta»
+	Plan        string        // «Semana 3 de 12 · Acumulación», si es de uno
+	Rest        bool          // hoy no toca nada: se elige
+	Next        string        // y lo que viene
+	Off         bool          // es de un plan y esta semana no toca
+	Done, Total int           // series
+	Others      []routineLink // las que deciden lo que toca: con un plan, sus sesiones
+	Free        []routineLink // las demás
 	Warm        []warmStep
 	WarmOpen    bool   // hoy no se ha hecho nada aún: se empieza por ahí, y no hay ejercicio abierto
 	First       string // el ejercicio que abre «Empezar»
 	Items       []gymItem
+	After       []warmStep // la movilidad del final
+	AfterOpen   bool       // ya están todas las series: se sigue por ahí
 }
 
 type routineLink struct {
@@ -70,12 +83,17 @@ type gymItem struct {
 	Open         bool // el que toca: uno, como mucho
 	Ramp         []rampSet
 	Sets         []gymSet
+	Group        string // los que tienen el mismo se alternan
+	Partners     string // «Curl martillo», los otros de su pareja
+	EachSide     bool
 }
 
 // gymSet es una serie: pendiente (con lo propuesto) o hecha, que se corrige o se quita.
 type gymSet struct {
 	N               int
 	Done            bool
+	Ramp            bool   // de aproximación: no cuenta ni lleva número
+	Work            bool   // la persona ha dicho que cuenta
 	Text            string // «8 × 80 kg · RIR 2»
 	Field, Unit     string // reps, seg o m, y su etiqueta
 	Amount, Kg, RIR string
@@ -114,6 +132,7 @@ type badSet struct {
 // paint pone en la serie lo que se escribió y dónde está el error.
 func (b *badSet) paint(s *gymSet) {
 	s.Amount, s.Kg, s.RIR, s.Bad, s.Open = b.Amount, b.Kg, b.RIR, b.Field, true
+	s.Ramp = b.Type == setRamp
 	if b.Seen != "" {
 		s.Seen = b.Seen
 	}
@@ -131,22 +150,33 @@ var reSetID = lazyRe(`^[0-9a-f]{8,32}$`)
 
 // todayCard prepara la tarjeta del inicio (nil si falla: el inicio sigue).
 func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
-	r, ok, err := w.svc.todayRoutine(ctx, owner, w.now())
+	pr, err := w.svc.program(ctx, owner, w.now())
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		return &todayCard{None: true}, nil
-	}
-	plan, err := w.svc.plan(ctx, owner, r, w.now())
+	r, d, err := w.svc.today(ctx, owner, pr, w.now())
 	if err != nil {
 		return nil, err
 	}
-	c := &todayCard{ID: r.ID, Name: r.Name, Count: len(r.Items), Minutes: r.Minutes}
+	c := &todayCard{}
+	if t := pr.turn; t != nil {
+		c.Plan, c.Waiting, c.Next = t.text(w.now()), t.state == planWaiting, d.next(w.now())
+		c.Label = t.label(d)
+	}
+	if r == nil {
+		c.Rest = len(pr.mine)+len(pr.rest) > 0
+		c.None = !c.Rest
+		return c, nil
+	}
+	plan, err := w.svc.plan(ctx, owner, *r, w.now())
+	if err != nil {
+		return nil, err
+	}
+	c.ID, c.Name, c.Count, c.Minutes = r.ID, r.Name, len(r.Items), r.Minutes
 	secs := 0
 	for _, p := range plan {
 		c.Total += p.Sets
-		c.Done += min(len(p.DoneToday), p.Sets)
+		c.Done += min(countSets(p.DoneToday), p.Sets)
 		secs += p.Sets * (setSecs + p.RestSec)
 		if p.Stalled {
 			c.Stalled = append(c.Stalled, p.Name)
@@ -156,6 +186,16 @@ func (w *web) todayCard(ctx context.Context, owner string) (*todayCard, error) {
 		c.Minutes = max(5, (secs+150)/300*5)
 	}
 	return c, nil
+}
+
+// countSets son las series hechas, sin las de aproximación.
+func countSets(sets []setLog) (n int) {
+	for _, st := range sets {
+		if st.Type != setRamp {
+			n++
+		}
+	}
+	return n
 }
 
 // setSecs es lo que se tarda en hacer una serie, para calcular lo que lleva una rutina.
@@ -171,15 +211,29 @@ func (w *web) gymPage(rw http.ResponseWriter, r *http.Request, who app.Identity)
 func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identity, q string, bad *badSet) {
 	ctx := r.Context()
 	d := pageData{Page: ui.Page{Tab: "gimnasio", Script: "gimnasio.js"}, User: who.User, Gym: &gymView{}}
-	list, err := w.svc.store.routines(ctx, who.User)
+	pr, err := w.svc.program(ctx, who.User, w.now())
 	if err != nil {
 		w.fail(rw, r, "gimnasio", err)
 		return
 	}
+	list := pr.all()
 	if len(list) == 0 && q == "" {
 		d.Gym.Empty = true
 		w.render(rw, r, "gimnasio.html", d)
 		return
+	}
+	g := d.Gym
+	links := func(cur int64) {
+		for i, x := range list {
+			if len(x.Items) == 0 && x.ID != cur { // esta semana no toca
+				continue
+			}
+			to := &g.Others
+			if i >= len(pr.mine) {
+				to = &g.Free
+			}
+			*to = append(*to, routineLink{ID: x.ID, Name: x.Name, Current: x.ID == cur})
+		}
 	}
 	var cur routine
 	if q != "" { // una de la persona; si no, no existe
@@ -194,14 +248,23 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 			w.NotFound(rw, r)
 			return
 		}
-		d.Gym.Chosen = true
+		g.Chosen = true
 	} else {
-		var ok bool
-		if cur, ok, err = w.svc.pickToday(ctx, who.User, list, w.now()); err != nil {
+		x, due, err := w.svc.today(ctx, who.User, pr, w.now())
+		if err != nil {
 			w.fail(rw, r, "gimnasio", err)
 			return
-		} else if !ok {
-			cur = list[0]
+		}
+		if x == nil {
+			links(0)
+			if g.Rest, g.Next = true, due.next(w.now()); pr.turn != nil {
+				g.Plan = pr.turn.text(w.now())
+			}
+			w.render(rw, r, "gimnasio.html", d)
+			return
+		}
+		if cur = *x; pr.turn != nil {
+			g.Label = pr.turn.label(due)
 		}
 	}
 	plan, err := w.svc.plan(ctx, who.User, cur, w.now())
@@ -209,11 +272,19 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 		w.fail(rw, r, "gimnasio", err)
 		return
 	}
-	g := d.Gym
-	g.RoutineID, g.Name, g.Days, g.Warm = cur.ID, cur.Name, daysText(cur.Days), cur.warmup(plan)
-	for _, x := range list {
-		g.Others = append(g.Others, routineLink{ID: x.ID, Name: x.Name, Current: x.ID == cur.ID})
+	links(cur.ID)
+	g.RoutineID, g.Name, g.Days, g.After = cur.ID, cur.Name, daysText(cur.Days), cur.mobility()
+	if t := cur.turn; t != nil {
+		if g.Plan = t.text(w.now()); t.Order == orderSequence { // puede tocar otro día
+			g.Days = ""
+		}
 	}
+	if g.Off = len(cur.Items) == 0; g.Off {
+		g.After = nil
+		w.render(rw, r, "gimnasio.html", d)
+		return
+	}
+	g.Warm = cur.warmup(plan)
 	for _, p := range plan {
 		it := w.gymItemOf(p)
 		g.Done, g.Total = g.Done+min(it.Done, it.Total), g.Total+it.Total
@@ -222,10 +293,11 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 			it.Sets[i].Open = it.Sets[i].Done && it.Sets[i].ID == r.URL.Query().Get("serie")
 		}
 		g.Items = append(g.Items, it)
-		if g.First == "" && it.Done < it.Total {
-			g.First = it.Key
-		}
 	}
+	if i := g.pending(0); i >= 0 {
+		g.First = g.Items[i].Key
+	}
+	g.pair()
 	if bad != nil {
 		d.Error, d.Field = bad.Err, bad.Field
 		for _, it := range g.Items {
@@ -247,36 +319,70 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 	} else if g.WarmOpen = len(done) == 0; !g.WarmOpen {
 		g.open("", false)
 	}
+	g.AfterOpen = g.Done >= g.Total && len(g.After) > 0 && !slices.ContainsFunc(g.Items, func(it gymItem) bool { return it.Open })
 	w.render(rw, r, "gimnasio.html", d)
 }
 
+// pair pone en cada ejercicio con quién se alterna.
+func (g *gymView) pair() {
+	for i := range g.Items {
+		var names []string
+		for j, o := range g.Items {
+			if j != i && o.Group != "" && o.Group == g.Items[i].Group {
+				names = append(names, o.Name)
+			}
+		}
+		g.Items[i].Partners = listText(names)
+	}
+}
+
+// pending es el ejercicio que toca desde at, incluido: el primero sin acabar y, si va en pareja,
+// el de ella que menos series lleve. -1, ninguno.
+func (g *gymView) pending(at int) int {
+	for i := range g.Items {
+		i = (at + i) % len(g.Items)
+		it := g.Items[i]
+		if it.Done >= it.Total {
+			continue
+		}
+		for j, o := range g.Items {
+			if least := g.Items[i].Done; it.Group != "" && o.Group == it.Group && o.Done < o.Total && (o.Done < least || o.Done == least && j < i) {
+				i = j
+			}
+		}
+		return i
+	}
+	return -1
+}
+
 // open abre un ejercicio y deja los demás cerrados: key si le quedan series (o si se pide ese
-// justo) y, si no, el siguiente sin acabar. Sin key, el que se dejó a medias.
+// justo) y, si no, el siguiente sin acabar. En una pareja, el que toque de ella. Sin key, el que
+// se dejó a medias.
 func (g *gymView) open(key string, just bool) {
 	at := slices.IndexFunc(g.Items, func(it gymItem) bool { return it.Key == key })
 	if at < 0 {
 		just = false
 		at = max(0, slices.IndexFunc(g.Items, func(it gymItem) bool { return it.Done > 0 && it.Done < it.Total }))
 	}
-	for i := range g.Items {
-		if it := &g.Items[(at+i)%len(g.Items)]; just || it.Done < it.Total {
-			it.Open = true
-			return
-		}
+	if !just {
+		at = g.pending(at)
+	}
+	if at >= 0 {
+		g.Items[at].Open = true
 	}
 }
 
 func (w *web) gymItemOf(p planItem) gymItem {
-	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec), Total: p.Sets, Ramp: p.Ramp}
+	it := gymItem{Key: p.Key, Name: p.Name, Goal: p.Goal, Advice: p.Advice, Stalled: p.Stalled, RestSec: p.RestSec, Rest: restText(p.RestSec), Total: p.Sets, Ramp: p.Ramp, Group: p.Group, EachSide: p.Item.EachSide}
 	if p.Last != nil {
 		it.Last = w.shortDate(p.Last.Day) + ": " + summarize(p.Last.Entry)
 	} else {
 		it.Last = p.LastText
 	}
 	for i, st := range p.DoneToday {
-		it.Sets = append(it.Sets, doneSet(p.Key, i+1, st))
+		it.Sets = append(it.Sets, doneSet(p.Key, countSets(p.DoneToday[:i+1]), st))
 	}
-	it.Done = len(p.DoneToday)
+	it.Done = countSets(p.DoneToday)
 	for n := it.Done; n < p.Sets; n++ {
 		s := setOf(p.Key, p.Kind, n+1, p.Target)
 		s.ID = newSetID()
@@ -310,6 +416,7 @@ func doneSet(key string, n int, st setLog) gymSet {
 	}
 	s := setOf(key, kind, n, st)
 	s.Done, s.ID, s.Seen = true, st.ID, st.seen()
+	s.Ramp, s.Work = st.Type == setRamp, st.Type == setWork
 	return s
 }
 
@@ -364,6 +471,7 @@ type setInput struct {
 	RIR  *int     `json:"rir"`
 	ID   string   `json:"id"`
 	T    int64    `json:"t"` // cuándo se hizo (ms), para las que esperaban sin conexión
+	Type string   `json:"tipo"`
 }
 
 // setErr es un error de la serie que se enseña a la persona.
@@ -414,7 +522,10 @@ func (in setInput) set() (setLog, error) {
 	if in.ID != "" && !reSetID().MatchString(in.ID) {
 		return setLog{}, errSet
 	}
-	st := setLog{ID: in.ID}
+	if in.Type != "" && in.Type != setWork && in.Type != setRamp {
+		return setLog{}, errSet
+	}
+	st := setLog{ID: in.ID, Type: in.Type}
 	val := func(p *int) int {
 		if p == nil {
 			return 0
@@ -450,7 +561,7 @@ func badNum(v, hi float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) || v 
 // formSet lee la serie de un formulario; field es el campo que no es un número.
 func formSet(r *http.Request) (in setInput, field string) {
 	f := r.PostForm
-	in = setInput{Key: f.Get("key"), ID: f.Get("id")}
+	in = setInput{Key: f.Get("key"), ID: f.Get("id"), Type: f.Get("tipo")}
 	intP := func(name string) *int {
 		s := strings.TrimSpace(f.Get(name))
 		if s == "" {

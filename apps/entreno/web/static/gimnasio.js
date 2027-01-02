@@ -181,20 +181,34 @@
     if (van) van.textContent = String((parseInt(van.textContent, 10) || 0) + delta);
   }
 
+  function hechas(art) { return parseInt(art.querySelector(".gym-count").textContent, 10) || 0; }
+
   function total(art) { return parseInt(art.querySelector(".gym-n").textContent.split("/")[1], 10) || 0; }
 
-  // seguir pasa a la serie siguiente: la de este ejercicio (la enseña el CSS) o, si era la
-  // última, la del siguiente sin acabar.
+  // pendiente es el ejercicio que toca después de una serie de art: él mismo o el siguiente sin
+  // acabar y, en una pareja, el de ella que menos series lleve (como gymView.pending).
+  function pendiente(art) {
+    var arts = [].slice.call(document.querySelectorAll(".gym-ex")), i = arts.indexOf(art);
+    function falta(a) { return !a.classList.contains("hecho"); }
+    var otro = arts.slice(i).concat(arts.slice(0, i)).filter(falta)[0];
+    var pareja = otro && otro.getAttribute("data-pareja");
+    if (!pareja) return otro;
+    return arts.filter(function (a) { return falta(a) && a.getAttribute("data-pareja") === pareja; })
+      .reduce(function (a, b) { return hechas(b) < hechas(a) ? b : a; });
+  }
+
+  // seguir pasa a la serie siguiente: la de este ejercicio (la enseña el CSS), la de otro o, si
+  // no queda ninguna, la movilidad y el final.
   function seguir(art) {
     if (!art) return;
-    if (art.classList.contains("hecho")) {
-      var arts = [].slice.call(document.querySelectorAll(".gym-ex")), i = arts.indexOf(art);
-      var otro = arts.slice(i + 1).concat(arts.slice(0, i)).filter(function (a) { return !a.classList.contains("hecho"); })[0];
+    var otro = pendiente(art);
+    if (otro !== art) {
+      var mov = $("movilidad");
       art.open = false;
       $("gym-fin").hidden = !!otro;
-      art = otro || $("gym-fin");
-      if (otro) otro.open = true;
-      art.scrollIntoView({ block: otro ? "start" : "center" });
+      art = otro || (mov && !mov.classList.contains("hecho") ? mov : $("gym-fin"));
+      if (art !== $("gym-fin")) art.open = true;
+      art.scrollIntoView({ block: art === $("gym-fin") ? "center" : "start" });
     }
     var b = art.querySelector(".pend .serie-btn");
     if (b) b.focus({ preventScroll: true });
@@ -282,11 +296,11 @@
     });
   }
 
-  // ---- Calentamiento ----
+  // ---- Calentamiento y movilidad ----
   // No cuenta ni se manda: lo marcado se recuerda ese día, en este navegador y con esta cuenta.
 
   var CALIENTA = "entreno-calienta:", DIA = raiz.getAttribute("data-dia");
-  var calienta = $("calienta"), marcados = [];
+  var calienta = $("calienta"), movilidad = $("movilidad"), marcados = [];
 
   function leerMarcados() {
     try {
@@ -305,13 +319,13 @@
     } catch (e) { /* sin almacenamiento */ }
   }
 
-  // pintarCalienta dice cuántos van, y si están todos.
-  function pintarCalienta() {
-    var pasos = [].slice.call(calienta.querySelectorAll("[data-paso]"));
+  // pintarPasos dice cuántos van de una lista, y si están todos.
+  function pintarPasos(lista) {
+    var pasos = [].slice.call(lista.querySelectorAll("[data-paso]")), cuenta = lista.querySelector(".gym-n");
     var n = pasos.filter(function (p) { return p.checked; }).length, todos = n === pasos.length;
-    if (!pintarCalienta.texto) pintarCalienta.texto = $("calienta-n").textContent;
-    $("calienta-n").textContent = n ? n + "/" + pasos.length : pintarCalienta.texto;
-    calienta.classList.toggle("hecho", todos);
+    if (!lista.texto) lista.texto = cuenta.textContent;
+    cuenta.textContent = n ? n + "/" + pasos.length : lista.texto;
+    lista.classList.toggle("hecho", todos);
     return todos;
   }
 
@@ -335,15 +349,17 @@
     [].forEach.call(document.querySelectorAll("[data-paso]"), function (p) {
       p.checked = marcados.indexOf(p.getAttribute("data-paso")) >= 0;
     });
-    if (!calienta) return;
-    // Ya acabado, saltado o con series que aún esperan en la cola: no se vuelve a abrir.
-    if ((pintarCalienta() || marcados.indexOf("empezar") >= 0 || document.querySelector(".serie.hecha")) && calienta.open) empezar();
     document.addEventListener("change", function (ev) {
       var id = ev.target.getAttribute("data-paso");
       if (!id) return;
       recordarPaso(id, ev.target.checked);
-      if (calienta.contains(ev.target) && pintarCalienta()) irAlPrimero();
+      if (calienta && calienta.contains(ev.target) && pintarPasos(calienta)) irAlPrimero();
+      if (movilidad && movilidad.contains(ev.target) && pintarPasos(movilidad)) movilidad.open = false;
     });
+    if (movilidad && pintarPasos(movilidad)) movilidad.open = false;
+    if (!calienta) return;
+    // Ya acabado, saltado o con series que aún esperan en la cola: no se vuelve a abrir.
+    if ((pintarPasos(calienta) || marcados.indexOf("empezar") >= 0 || document.querySelector(".serie.hecha")) && calienta.open) empezar();
     if ($("empezar")) $("empezar").addEventListener("click", function (ev) {
       ev.preventDefault();
       recordarPaso("empezar", true);

@@ -179,19 +179,23 @@ func addTools(env *app.Env, svc *service) {
 			}
 			return out, nil
 		})
-	app.AddTool(env, &mcp.Tool{Name: "entreno_hoy", Description: "Qué toca hoy en el gimnasio: la rutina del día (o la indicada) y, por ejercicio, lo de la última vez, lo propuesto para hoy (doble progresión con RIR, calculada por el programa) y si está estancado"},
+	app.AddTool(env, &mcp.Tool{Name: "entreno_hoy", Description: "Qué toca hoy en el gimnasio: la rutina del día (o la indicada) y, por ejercicio, lo de la última vez, lo propuesto para hoy (doble progresión con RIR, calculada por el programa) y si está estancado. Si sigue un plan, en qué semana va y la sesión que toca, con lo de esa semana"},
 		func(ctx context.Context, who app.Identity, in todayIn) (todayOut, error) {
 			if utf8.RuneCountInString(in.Rutina) > maxExName {
 				return todayOut{}, app.Bad("el nombre de la rutina es demasiado largo")
 			}
 			now := svc.clock()
+			pr, err := svc.program(ctx, who.User, now)
+			if err != nil {
+				return todayOut{}, err
+			}
+			var out todayOut
+			if pr.turn != nil {
+				out.Plan = pr.turn.Name + ": " + pr.turn.text(now)
+			}
 			var r routine
 			if in.Rutina != "" {
-				list, err := svc.store.routines(ctx, who.User)
-				if err != nil {
-					return todayOut{}, err
-				}
-				for _, x := range list {
+				for _, x := range pr.all() {
 					if strings.EqualFold(fold(x.Name), fold(in.Rutina)) || strings.Contains(fold(x.Name), fold(in.Rutina)) {
 						r = x
 						break
@@ -201,47 +205,72 @@ func addTools(env *app.Env, svc *service) {
 					return todayOut{}, app.Bad(fmt.Sprintf("no hay ninguna rutina «%s»", in.Rutina))
 				}
 			} else {
-				var ok bool
-				var err error
-				if r, ok, err = svc.todayRoutine(ctx, who.User, now); err != nil {
+				x, d, err := svc.today(ctx, who.User, pr, now)
+				switch {
+				case err != nil:
 					return todayOut{}, err
-				} else if !ok {
+				case x != nil:
+					r = *x
+				case len(pr.mine)+len(pr.rest) == 0:
 					return todayOut{}, app.Bad("aún no hay rutinas: créalas en Entreno → Rutinas (pueden detectarse del historial)")
+				default:
+					out.Aviso, out.Ejercicios = "Hoy no toca nada.", []planItem{}
+					if next := d.next(now); next != "" {
+						out.Aviso += " Lo siguiente: " + next + "."
+					}
+					return out, nil
+				}
+				if d.free && pr.turn.state == planRunning {
+					out.Aviso = "Hoy no es día de ir según el plan: esto es lo siguiente."
 				}
 			}
+			if len(r.Items) == 0 {
+				return todayOut{}, app.Bad(fmt.Sprintf("esta semana «%s» no toca", r.Name))
+			}
 			items, err := svc.plan(ctx, who.User, r, now)
-			out := todayOut{Rutina: r.Name, Calentamiento: r.warmup(items), Ejercicios: items}
+			out.Rutina, out.Calentamiento, out.Ejercicios, out.Movilidad = r.Name, r.warmup(items), items, r.mobility()
 			for _, it := range items {
-				out.HechasHoy += len(it.DoneToday)
+				out.HechasHoy += countSets(it.DoneToday)
 			}
 			return out, err
 		})
-	app.AddTool(env, &mcp.Tool{Name: "entreno_rutinas", Description: "Las rutinas de la persona, con sus días y ejercicios (series, rango, RIR objetivo y descanso)"},
+	app.AddTool(env, &mcp.Tool{Name: "entreno_rutinas", Description: "Las rutinas de la persona, con sus días y ejercicios (series, rango, RIR objetivo y descanso). Si sigue un plan, sus sesiones van primero, en orden y con lo de esta semana"},
 		func(ctx context.Context, who app.Identity, _ struct{}) (map[string]any, error) {
-			list, err := svc.store.routines(ctx, who.User)
+			now := svc.clock()
+			pr, err := svc.program(ctx, who.User, now)
 			if err != nil {
 				return nil, err
 			}
 			custom, _ := svc.store.customNames(ctx, who.User)
 			var out []map[string]any
-			for _, r := range list {
+			for _, r := range pr.all() {
 				var ds, exs []string
 				for _, d := range r.Days {
 					ds = append(ds, weekdays[d])
 				}
 				for _, it := range r.Items {
-					exs = append(exs, fmt.Sprintf("%s: %d × %d–%d · RIR %d · %d s de descanso", exerciseName(it.Key, "", custom), it.Sets, it.Min, it.Max, it.RIR, it.RestSec))
+					exs = append(exs, exerciseName(it.Key, "", custom)+": "+itemText(it))
 				}
 				x := map[string]any{"id": r.ID, "nombre": r.Name, "dias": ds, "ejercicios": exs, "calentamiento": r.warmupText()}
 				if r.Hour != "" && len(r.Days) > 0 {
 					x["hora"] = fmt.Sprintf("%s (%d min)", r.Hour, r.Minutes)
+				}
+				if pr.inPlan(r) {
+					x["del_plan"] = true
+					if r.Optional {
+						x["opcional"] = true
+					}
 				}
 				out = append(out, x)
 			}
 			if out == nil {
 				out = []map[string]any{}
 			}
-			return map[string]any{"rutinas": out}, nil
+			res := map[string]any{"rutinas": out}
+			if pr.turn != nil {
+				res["plan"] = pr.turn.Name + ": " + pr.turn.text(now)
+			}
+			return res, nil
 		})
 	app.AddTool(env, &mcp.Tool{Name: "entreno_ficha", Description: "Cómo se hace un ejercicio: explicación (de wger o free-exercise-db), músculos y material. Cita la fuente si la usas"},
 		func(ctx context.Context, who app.Identity, in historyIn) (map[string]any, error) {
@@ -354,8 +383,11 @@ type todayIn struct {
 }
 
 type todayOut struct {
-	Rutina        string     `json:"rutina"`
+	Plan          string     `json:"plan,omitempty"`
+	Aviso         string     `json:"aviso,omitempty"`
+	Rutina        string     `json:"rutina,omitempty"`
 	Calentamiento []warmStep `json:"calentamiento,omitempty"`
 	Ejercicios    []planItem `json:"ejercicios"`
+	Movilidad     []warmStep `json:"movilidad,omitempty" jsonschema:"al acabar"`
 	HechasHoy     int        `json:"series_hechas_hoy"`
 }

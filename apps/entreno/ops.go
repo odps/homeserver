@@ -51,6 +51,8 @@ type (
 		Note     string    `json:"note,omitempty" jsonschema:"la de la rutina"`
 		Last     *lastDTO  `json:"last,omitempty" jsonschema:"la última vez antes de hoy; falta si es la primera"`
 		Ramp     []rampSet `json:"ramp,omitempty" jsonschema:"series de aproximación, antes de la primera y de menos a más; no se apuntan ni cuentan"`
+		Group    string    `json:"group,omitempty" jsonschema:"los de la rutina que tienen el mismo se hacen alternando: una serie de cada uno, con su descanso"`
+		EachSide bool      `json:"each_side,omitzero" jsonschema:"lo de target es de cada lado"`
 	}
 	routineDTO struct {
 		ID      string     `json:"id"`
@@ -59,10 +61,27 @@ type (
 		Minutes int        `json:"minutes,omitzero" jsonschema:"lo que dura, si la persona lo ha dicho"`
 		Warmup  []warmStep `json:"warmup,omitempty" jsonschema:"el calentamiento, en orden; no se apunta ni cuenta. Falta si no lleva"`
 		Items   []planDTO  `json:"items"`
+
+		InPlan   bool       `json:"in_plan,omitzero" jsonschema:"es una sesión de plan"`
+		Optional bool       `json:"optional,omitzero" jsonschema:"si no se hace, no retrasa a las demás"`
+		Mobility []warmStep `json:"mobility,omitempty" jsonschema:"al acabar, en orden; no se apunta ni cuenta"`
+	}
+	followDTO struct {
+		Name   string `json:"name"`
+		Week   int    `json:"week" jsonschema:"la de day: 1 también antes de empezar, y la última si se ha acabado"`
+		Weeks  int    `json:"weeks"`
+		Phase  string `json:"phase,omitempty"`
+		Starts string `json:"starts"`
+		State  string `json:"state" jsonschema:"waiting (aún no ha empezado), running o done"`
+	}
+	noteDTO struct {
+		Kind     string `json:"kind" jsonschema:"jump, idle o pain"`
+		Text     string `json:"text"`
+		Exercise string `json:"exercise,omitempty" jsonschema:"su clave, si es de uno"`
 	}
 	dayDTO struct {
 		Day       string `json:"day"`
-		RoutineID string `json:"routine_id,omitempty" jsonschema:"la que toca; falta si no hay rutinas"`
+		RoutineID string `json:"routine_id,omitempty" jsonschema:"la que toca; falta si no toca ninguna"`
 	}
 	exerciseDTO struct {
 		Exercise string   `json:"exercise"`
@@ -87,9 +106,11 @@ type (
 	getOut struct {
 		Day      string       `json:"day"`
 		Week     []dayDTO     `json:"week" jsonschema:"7 días desde day"`
-		Routines []routineDTO `json:"routines" jsonschema:"todas, con lo propuesto para hoy"`
+		Routines []routineDTO `json:"routines" jsonschema:"con lo propuesto para hoy, las del plan primero y en su orden; las suyas que esta semana no tocan, no salen"`
 		Session  *sessionDTO  `json:"session,omitempty" jsonschema:"lo apuntado en day; falta si no hay nada"`
 		Weight   *weightDTO   `json:"weight,omitempty" jsonschema:"el último de los 60 días anteriores"`
+		Plan     *followDTO   `json:"plan,omitempty" jsonschema:"el plan en marcha; falta si no se sigue ninguno"`
+		Notes    []noteDTO    `json:"notes_for_you,omitempty" jsonschema:"avisos, 3 como mucho"`
 	}
 	saveSetIn struct {
 		Exercise string `json:"exercise"`
@@ -214,33 +235,54 @@ func measured(st setLog) string {
 func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out getOut, err error) {
 	svc, owner, now := o.in(c), c.Owner(), c.Now.In(madrid)
 	out.Day = fmtes.ISODay(now)
-	list, err := svc.store.routines(ctx, owner)
+	pr, err := svc.program(ctx, owner, now)
 	if err != nil {
 		return out, err
 	}
+	var d due
+	if t := pr.turn; t != nil {
+		week := min(t.week, t.Weeks)
+		out.Plan = &followDTO{t.Name, week, t.Weeks, t.phase(t.week), t.From, t.state}
+		if d, err = svc.planDue(ctx, owner, pr, now); err != nil {
+			return out, err
+		}
+	}
 	for i := range 7 {
 		day := now.AddDate(0, 0, i)
+		if pr.turn != nil {
+			w := dayDTO{Day: fmtes.ISODay(day)}
+			if d.days[i] != nil {
+				w.RoutineID = d.days[i].UID
+			}
+			out.Week = append(out.Week, w)
+			continue
+		}
 		pick := svc.pickToday
 		if i > 0 {
 			pick = func(ctx context.Context, owner string, list []routine, day time.Time) (routine, bool, error) {
 				return svc.pickOn(ctx, owner, list, day, day.AddDate(0, 0, -1))
 			}
 		}
-		r, _, err := pick(ctx, owner, list, day)
+		r, _, err := pick(ctx, owner, pr.mine, day)
 		if err != nil {
 			return out, err
 		}
 		out.Week = append(out.Week, dayDTO{fmtes.ISODay(day), r.UID})
 	}
-	for _, r := range list {
+	for _, r := range pr.all() {
+		if len(r.Items) == 0 { // esta semana no toca
+			continue
+		}
 		plan, err := svc.plan(ctx, owner, r, now)
 		if err != nil {
 			return out, err
 		}
-		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days, Minutes: r.Minutes, Warmup: r.warmup(plan)}
+		d := routineDTO{ID: r.UID, Name: r.Name, Days: r.Days, Minutes: r.Minutes, Warmup: r.warmup(plan),
+			InPlan: pr.inPlan(r), Optional: r.Optional, Mobility: r.mobility()}
 		for _, p := range plan {
 			it := planDTO{Exercise: p.Key, Name: p.Name, Kind: p.Kind, Sets: p.Sets, Target: doneDTO(p.Target), Goal: p.Goal,
-				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note, Ramp: p.Ramp}
+				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note, Ramp: p.Ramp,
+				Group: p.Group, EachSide: p.Item.EachSide}
 			if p.Last != nil {
 				it.Last = &lastDTO{fmtes.ISODay(p.Last.Day), summarize(p.Last.Entry)}
 			}

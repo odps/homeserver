@@ -105,6 +105,8 @@ type pageData struct {
 	Done    *importDone
 
 	// Rutinas
+	Plan     *planView  // el que se sigue
+	Plans    []planView // los dejados
 	Routines []routineView
 	Suggest  []routineView
 	Form     *routineForm
@@ -236,6 +238,8 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"muscle": func(m string) string { return strings.ToLower(muscleLabel(m)) },
 			"join":   strings.Join,
 			"serie":  func(p *pageData, s gymSet) setCtx { return setCtx{s, p} },
+			"lista":  func(p *pageData, r []routineView) listCtx { return listCtx{r, p} },
+			"plan":   func(p *pageData, v planView) planCtx { return planCtx{v, p} },
 			"add":    func(a, b int) int { return a + b },
 			"lines": func(s string) []string { // un párrafo por línea
 				var out []string
@@ -252,6 +256,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"serie-cambiada": "Esa serie se ha cambiado en otro sitio: no se ha tocado. Aquí está como ha quedado.",
 			"apuntado":       "Apuntado.", "borrada": "Sesión borrada.", "nada": "No se ha apuntado nada.",
 			"guardada": "Rutina guardada.", "rutina-borrada": "Rutina borrada.",
+			"plan-seguido": "Sigues este plan.", "plan-dejado": "Plan dejado: sigue aquí por si vuelves.", "plan-borrado": "Plan borrado. Lo que has entrenado sigue ahí.",
 			"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
 			"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
 			"foto": "Foto guardada.", "foto-borrada": "Foto borrada.",
@@ -293,6 +298,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /rutina/{id}", w.User(w.routineSave))
 	w.HandleFunc("POST /rutina/{id}/borrar", w.User(w.routineDelete))
 	w.HandleFunc("POST /rutinas/agenda", w.User(w.agendaPost))
+	w.planRoutes()
 	w.HandleFunc("POST /interno/hoy", w.internalToday)
 	w.HandleFunc("GET /gimnasio", w.User(w.gymPage))
 	w.HandleFunc("POST /gimnasio/serie", w.User(w.gymSetPost))
@@ -1299,7 +1305,7 @@ func (w *web) importConfirm(rw http.ResponseWriter, r *http.Request, who app.Ide
 
 // FormErrs es el error de los números de una fila de la rutina, que van juntos.
 func (d *pageData) FormErrs(i int) (out []template.HTML) {
-	for _, p := range []string{"s", "mn", "mx", "r", "d", "n"} {
+	for _, p := range []string{"s", "mn", "mx", "kg", "r", "d", "n"} {
 		if e := d.FieldError(fmt.Sprintf("%s_%d", p, i)); e != "" {
 			out = append(out, e)
 		}

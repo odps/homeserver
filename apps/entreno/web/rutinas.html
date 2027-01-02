@@ -1,25 +1,64 @@
-{{define "rutinas.html"}}{{template "head" .}}
-{{if .Routines}}
-<section class="hero hero-top">
-  <h1 class="titular">Rutinas</h1>
-  <nav class="enlaces" aria-label="Más de tus rutinas"><a class="link" href="{{.Base}}/ejercicios">Ejercicios</a><a class="link" href="{{.Base}}/rutinas/detectar">Sacar del historial</a></nav>
-</section>
-<ul class="rutinas">{{range .Routines}}
+{{- /* Unas rutinas: recibe un listCtx. */ -}}
+{{define "rutinas-lista"}}{{$p := .P}}<ul class="rutinas">{{range .List}}
   <li class="rutina">
     <div class="rutina-top">
-      <h2><a href="{{$.Base}}/rutina/{{.ID}}">{{.Name}}</a></h2>
-      <p class="muted">{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}{{if .Agenda}} · en la agenda{{end}}</p>
+      <h3><a href="{{$p.Base}}/rutina/{{.ID}}">{{.Name}}</a></h3>
+      <p class="muted">{{with .Due}}<strong class="toca">{{.}}</strong> · {{end}}{{with .Days}}{{.}}{{else}}Sin día fijo{{end}}{{if .Optional}} · opcional{{end}}{{if .Agenda}} · en la agenda{{end}}{{if not .Items}} · esta semana no toca{{end}}</p>
     </div>
-    <a class="btn linea" href="{{$.Base}}/gimnasio?rutina={{.ID}}">Empezar</a>
+    {{if .Items}}<a class="btn linea" href="{{$p.Base}}/gimnasio?rutina={{.ID}}">{{if $p.Plan}}Abrir{{else}}Empezar{{end}}</a>
     <details class="fold">
       <summary>{{len .Items}} ejercicio{{if ne (len .Items) 1}}s{{end}}</summary>
       <ol class="rutina-items">{{range .Items}}
         <li><strong>{{.Name}}</strong> <span>{{.Text}}</span>{{with .Note}} <span class="muted">{{.}}</span>{{end}}</li>{{end}}
       </ol>
-      <a class="link" href="{{$.Base}}/rutina/{{.ID}}">Editar</a>
-    </details>
+      <a class="link" href="{{$p.Base}}/rutina/{{.ID}}">Editar</a>
+    </details>{{end}}
   </li>{{end}}
-</ul>
+</ul>{{end}}
+
+{{- /* Lo que se puede hacer con un plan: recibe un planCtx. */ -}}
+{{define "plan-pie"}}{{if .Plan.Deleting}}<form class="dangerzone confirm" id="borrar" method="post" action="{{.P.Base}}/plan/{{.Plan.UID}}/borrar">
+  <p><strong>¿Borrar este plan?</strong> Se van el plan y sus sesiones. Lo que has entrenado no se toca.</p>
+  <div class="actions"><a class="btn" href="{{.P.Base}}/rutinas">No</a><button class="btn danger">Sí, borrar el plan</button></div>
+</form>{{else}}<div class="actions">
+  <form method="post" action="{{.P.Base}}/plan/{{.Plan.UID}}/{{if .Plan.Active}}dejar{{else}}seguir{{end}}"><button class="btn">{{if .Plan.Active}}Dejar el plan{{else}}Seguir este plan{{end}}</button></form>
+  <a class="btn danger" href="{{.P.Base}}/rutinas?borrar={{.Plan.UID}}#borrar">Borrar el plan…</a>
+</div>{{end}}{{end}}
+
+{{define "rutinas.html"}}{{template "head" .}}
+{{$d := .}}
+{{if or .Routines .Plan .Plans}}
+<section class="hero hero-top">
+  <h1 class="titular">Rutinas</h1>
+  <nav class="enlaces" aria-label="Más de tus rutinas"><a class="link" href="{{.Base}}/ejercicios">Ejercicios</a><a class="link" href="{{.Base}}/rutinas/detectar">Sacar del historial</a><a class="link" href="{{.Base}}/plan/importar">Importar un plan</a><a class="link" href="{{.Base}}/llevar">Llevarte el historial</a><a class="link" href="{{.Base}}/ia">Copiar para una IA</a></nav>
+</section>
+{{with .Plan}}
+<section class="plan">
+  <p class="label">Tu plan</p>
+  <h2 class="titulo">{{.Name}}</h2>
+  <p class="gym-plan">{{.Line}}</p>
+  {{if .Sessions}}{{template "rutinas-lista" (lista $d .Sessions)}}{{else}}<p class="muted">Ya no tiene sesiones.</p>{{end}}
+  {{if .Changes}}<details class="fold">
+    <summary>{{.Next}}</summary>
+    {{range .Changes}}<p class="label">{{.Session}}</p>
+    <ul class="rutina-items cambia">{{range .Lines}}
+      <li><strong>{{.Name}}</strong> <span>{{.Text}}</span>{{with .Note}} <span class="muted">{{.}}</span>{{end}}</li>{{end}}
+    </ul>{{end}}
+  </details>{{else}}{{with .Next}}<p class="muted">{{.}}</p>{{end}}{{end}}
+  {{template "plan-pie" (plan $d .)}}
+</section>
+{{end}}
+{{if and .Plan .Routines}}<h2 class="titulo otras">Otras rutinas</h2>
+<p class="help">Mientras sigas el plan no salen en «Hoy toca» ni en la Agenda. Puedes abrirlas cuando quieras.</p>{{else if .Routines}}<h2 class="vh">Tus rutinas</h2>{{end}}
+{{with .Routines}}{{template "rutinas-lista" (lista $d .)}}{{end}}
+{{if .Plans}}<details class="fold"{{range .Plans}}{{if .Deleting}} open{{end}}{{end}}>
+  <summary>Planes que has dejado</summary>
+  {{range .Plans}}<section class="plan">
+    <h2 class="titulo">{{.Name}}</h2>
+    {{with .Sessions}}{{template "rutinas-lista" (lista $d .)}}{{end}}
+    {{template "plan-pie" (plan $d .)}}
+  </section>{{end}}
+</details>{{end}}
 <div class="actions"><a class="btn acento" href="{{.Base}}/rutinas/nueva">Nueva rutina</a></div>
 <form class="agenda-sync" method="post" action="{{$.Base}}/rutinas/agenda">
   <p class="help">Las que tienen días fijos salen en la Agenda y en el resumen de la mañana. Se actualizan solas al guardar.</p>
@@ -29,7 +68,7 @@
 <section class="empty">
   <p class="big">Aún no tienes rutinas.</p>
   <p>Una rutina son tus ejercicios de un día, con sus series y su descanso.</p>
-  <div class="actions"><a class="btn acento" href="{{.Base}}/rutinas/detectar">Sacarlas de tu historial</a><a class="btn" href="{{.Base}}/rutinas/nueva">Nueva rutina</a></div>
+  <div class="actions"><a class="btn acento" href="{{.Base}}/rutinas/detectar">Sacarlas de tu historial</a><a class="btn" href="{{.Base}}/plan/importar">Importar un plan</a><a class="btn" href="{{.Base}}/rutinas/nueva">Nueva rutina</a></div>
   <a class="link" href="{{.Base}}/ejercicios">Ver los ejercicios</a>
 </section>
 {{end}}

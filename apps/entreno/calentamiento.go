@@ -246,6 +246,16 @@ func autoWarmup(items []routineItem) []warmStep {
 	return out
 }
 
+// mobility son los pasos de después. Llevan otro id: uno puede estar también al principio, y lo
+// marcado entonces no es esto.
+func (r routine) mobility() []warmStep {
+	out := ownWarmup(r.Mobility)
+	for i := range out {
+		out[i].ID = "m_" + out[i].ID
+	}
+	return out
+}
+
 // ownWarmup son los pasos de la persona: los conocidos, con su id y su explicación.
 func ownWarmup(lines []warmLine) []warmStep {
 	var out []warmStep

@@ -1,0 +1,607 @@
+{
+  "day": "2026-11-03",
+  "week": [
+    {
+      "day": "2026-11-03",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000004"
+    },
+    {
+      "day": "2026-11-04",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000004"
+    },
+    {
+      "day": "2026-11-05"
+    },
+    {
+      "day": "2026-11-06",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000005"
+    },
+    {
+      "day": "2026-11-07"
+    },
+    {
+      "day": "2026-11-08"
+    },
+    {
+      "day": "2026-11-09",
+      "routine_id": "019b5a60-3f1c-7d2a-8a51-000000000004"
+    }
+  ],
+  "routines": [
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000004",
+      "name": "Torso",
+      "days": [
+        1
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "cat_cow",
+          "name": "Gato y camello",
+          "amount": "8 veces",
+          "how": "A cuatro patas, redondea la espalda y luego arquéala, al ritmo de la respiración."
+        },
+        {
+          "id": "open_book",
+          "name": "Libro abierto",
+          "amount": "8 por lado",
+          "how": "Tumbado de lado con las rodillas dobladas, abre el brazo de arriba hasta el otro lado."
+        },
+        {
+          "id": "band_external_rotation",
+          "name": "Rotación externa con banda",
+          "amount": "12 por lado",
+          "how": "Con el codo pegado al cuerpo, gira la mano hacia fuera. Sin banda, tumbado de lado."
+        }
+      ],
+      "items": [
+        {
+          "exercise": "bench_press",
+          "name": "Press de banca con barra",
+          "kind": "reps",
+          "sets": 4,
+          "target": {
+            "reps": 6,
+            "kg": 62.5,
+            "rir": 2
+          },
+          "goal": "4×6 · 62,5 kg · RIR 2",
+          "advice": "Llegaste a 8 con RIR 2 o más en todas las series: sube a 62,5 kg y vuelve a 6.",
+          "stalled": false,
+          "rest_s": 150,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×8 · 60 kg · RIR 2"
+          },
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 20
+            },
+            {
+              "reps": 6,
+              "kg": 37.5
+            },
+            {
+              "reps": 3,
+              "kg": 52.5
+            }
+          ]
+        },
+        {
+          "exercise": "lat_pulldown",
+          "name": "Jalón al pecho",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 9,
+            "kg": 50,
+            "rir": 2
+          },
+          "goal": "3×9 · 50 kg · RIR 2",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 60,
+          "last": {
+            "day": "2026-10-29",
+            "summary": "3×8 · 50 kg · RIR 2"
+          },
+          "ramp": [
+            {
+              "reps": 6,
+              "kg": 30
+            }
+          ],
+          "group": "1"
+        },
+        {
+          "exercise": "dumbbell_row",
+          "name": "Remo con mancuerna a una mano",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 10,
+            "kg": 20
+          },
+          "goal": "3×10 por lado · 20 kg",
+          "advice": "El plan empieza con 20 kg: busca 10–15 repeticiones por lado.",
+          "stalled": false,
+          "rest_s": 60,
+          "group": "1",
+          "each_side": true
+        }
+      ],
+      "in_plan": true,
+      "mobility": [
+        {
+          "id": "m_dead_hang",
+          "name": "Colgarse de la barra",
+          "amount": "30 s",
+          "how": "Con los brazos estirados y los hombros sueltos; si cuesta, apoya los pies."
+        },
+        {
+          "id": "m_t2418da6da8b3",
+          "name": "Comba",
+          "amount": ""
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000005",
+      "name": "Pierna",
+      "days": [
+        3
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "ankle_rocks",
+          "name": "Balanceo de tobillo",
+          "amount": "10 por lado",
+          "how": "Con un pie delante, lleva la rodilla más allá de la punta sin levantar el talón."
+        },
+        {
+          "id": "adductor_rocks",
+          "name": "Balanceo de aductores",
+          "amount": "8 por lado",
+          "how": "A cuatro patas con una pierna estirada hacia el lado, lleva la cadera atrás y vuelve."
+        },
+        {
+          "id": "bodyweight_squat",
+          "name": "Sentadilla sin peso",
+          "amount": "10 veces",
+          "how": "Baja en tres segundos y sube, con todo el pie apoyado."
+        }
+      ],
+      "items": [
+        {
+          "exercise": "back_squat",
+          "name": "Sentadilla trasera con barra",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 5,
+            "kg": 60,
+            "rir": 2
+          },
+          "goal": "3×5 · 60 kg · RIR 2",
+          "advice": "El plan empieza con 60 kg: busca 5–7 repeticiones dejando 2 en reserva.",
+          "stalled": false,
+          "rest_s": 180,
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 20
+            },
+            {
+              "reps": 6,
+              "kg": 35
+            },
+            {
+              "reps": 3,
+              "kg": 50
+            }
+          ]
+        }
+      ],
+      "in_plan": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000006",
+      "name": "Extra",
+      "days": [
+        5
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "inchworm",
+          "name": "Oruga",
+          "amount": "6 veces",
+          "how": "Agáchate, camina con las manos hasta la plancha y vuelve con los pies hacia ellas."
+        },
+        {
+          "id": "cat_cow",
+          "name": "Gato y camello",
+          "amount": "8 veces",
+          "how": "A cuatro patas, redondea la espalda y luego arquéala, al ritmo de la respiración."
+        },
+        {
+          "id": "dead_bug",
+          "name": "Dead bug",
+          "amount": "6 por lado",
+          "how": "Boca arriba, baja un brazo y la pierna contraria sin despegar la lumbar."
+        }
+      ],
+      "items": [
+        {
+          "exercise": "hollow_hold",
+          "name": "Hollow hold",
+          "kind": "time",
+          "sets": 3,
+          "target": {
+            "seconds": 40
+          },
+          "goal": "3×40 s",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 45,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×35 s"
+          }
+        }
+      ],
+      "in_plan": true,
+      "optional": true
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000001",
+      "name": "Empuje",
+      "days": [
+        2,
+        5
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "inchworm",
+          "name": "Oruga",
+          "amount": "6 veces",
+          "how": "Agáchate, camina con las manos hasta la plancha y vuelve con los pies hacia ellas."
+        },
+        {
+          "id": "arm_circles",
+          "name": "Círculos de brazos",
+          "amount": "10 por sentido",
+          "how": "Con los brazos estirados, de pequeños a grandes, hacia delante y hacia atrás."
+        },
+        {
+          "id": "wrist_rocks",
+          "name": "Muñecas en el suelo",
+          "amount": "10 por lado",
+          "how": "A cuatro patas con las manos apoyadas, lleva el peso adelante, atrás y a los lados."
+        },
+        {
+          "id": "wall_slides",
+          "name": "Brazos por la pared",
+          "amount": "10 veces",
+          "how": "Con la espalda en la pared, sube y baja los brazos sin despegarlos."
+        },
+        {
+          "id": "band_external_rotation",
+          "name": "Rotación externa con banda",
+          "amount": "12 por lado",
+          "how": "Con el codo pegado al cuerpo, gira la mano hacia fuera. Sin banda, tumbado de lado."
+        }
+      ],
+      "items": [
+        {
+          "exercise": "bench_press",
+          "name": "Press de banca con barra",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 6,
+            "kg": 62.5,
+            "rir": 2
+          },
+          "goal": "3×6 · 62,5 kg · RIR 2",
+          "advice": "Llegaste a 8 con RIR 2 o más en todas las series: sube a 62,5 kg y vuelve a 6.",
+          "stalled": false,
+          "rest_s": 150,
+          "note": "Pausa abajo y escápulas juntas durante toda la serie, sin rebotar en el pecho",
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×8 · 60 kg · RIR 2"
+          },
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 20
+            },
+            {
+              "reps": 6,
+              "kg": 37.5
+            },
+            {
+              "reps": 3,
+              "kg": 52.5
+            }
+          ]
+        },
+        {
+          "exercise": "overhead_press",
+          "name": "Press militar con barra",
+          "kind": "reps",
+          "sets": 2,
+          "target": {
+            "reps": 6,
+            "kg": 35,
+            "rir": 2
+          },
+          "goal": "2×6 · 35 kg · RIR 2",
+          "advice": "Llevas 4 sesiones sin progresar con 40 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.",
+          "stalled": true,
+          "rest_s": 120,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×6 · 40 kg · RIR 0"
+          },
+          "ramp": [
+            {
+              "reps": 6,
+              "kg": 20
+            }
+          ]
+        },
+        {
+          "exercise": "u1",
+          "name": "Máquina de press inclinado convergente con agarre neutro y apoyo en el pecho",
+          "kind": "reps",
+          "sets": 4,
+          "target": {
+            "reps": 10,
+            "rir": 1
+          },
+          "goal": "4×10 · RIR 1",
+          "advice": "Primera vez: elige una carga con la que llegues a 10–12 repeticiones dejando 1 en reserva.",
+          "stalled": false,
+          "rest_s": 90
+        },
+        {
+          "exercise": "hollow_hold",
+          "name": "Hollow hold",
+          "kind": "time",
+          "sets": 3,
+          "target": {
+            "seconds": 40,
+            "rir": 1
+          },
+          "goal": "3×40 s · RIR 1",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 60,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×35 s"
+          }
+        },
+        {
+          "exercise": "farmer_carry",
+          "name": "Paseo del granjero",
+          "kind": "distance",
+          "sets": 3,
+          "target": {
+            "meters": 25,
+            "kg": 22,
+            "rir": 2
+          },
+          "goal": "3×25 m · 22 kg · RIR 2",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 90,
+          "last": {
+            "day": "2026-10-27",
+            "summary": "3×20 m · 22 kg por lado"
+          }
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000003",
+      "name": "Tirón",
+      "days": [],
+      "warmup": [
+        {
+          "id": "t65a69408817f",
+          "name": "Remo suave",
+          "amount": "500 m"
+        },
+        {
+          "id": "cat_cow",
+          "name": "Gato y camello",
+          "amount": "8 veces",
+          "how": "A cuatro patas, redondea la espalda y luego arquéala, al ritmo de la respiración."
+        },
+        {
+          "id": "dead_hang",
+          "name": "Colgarse de la barra",
+          "amount": "40 s",
+          "how": "Con los brazos estirados y los hombros sueltos; si cuesta, apoya los pies."
+        },
+        {
+          "id": "tb8d6cc233ad0",
+          "name": "Lo de la fisio",
+          "amount": ""
+        }
+      ],
+      "items": [
+        {
+          "exercise": "lat_pulldown",
+          "name": "Jalón al pecho",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 9,
+            "kg": 50,
+            "rir": 2
+          },
+          "goal": "3×9 · 50 kg · RIR 2",
+          "advice": "Misma carga y un poco más que la última vez.",
+          "stalled": false,
+          "rest_s": 90,
+          "last": {
+            "day": "2026-10-29",
+            "summary": "3×8 · 50 kg · RIR 2"
+          },
+          "ramp": [
+            {
+              "reps": 10,
+              "kg": 15
+            },
+            {
+              "reps": 6,
+              "kg": 30
+            },
+            {
+              "reps": 3,
+              "kg": 40
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "019b5a60-3f1c-7d2a-8a51-000000000002",
+      "name": "Pierna larga de los sábados, también con cadena posterior",
+      "days": [
+        6
+      ],
+      "warmup": [
+        {
+          "id": "easy_cardio",
+          "name": "Bici, remo o cinta",
+          "amount": "5 min",
+          "how": "Suave: tienes que poder hablar sin parar."
+        },
+        {
+          "id": "ankle_rocks",
+          "name": "Balanceo de tobillo",
+          "amount": "10 por lado",
+          "how": "Con un pie delante, lleva la rodilla más allá de la punta sin levantar el talón."
+        },
+        {
+          "id": "adductor_rocks",
+          "name": "Balanceo de aductores",
+          "amount": "8 por lado",
+          "how": "A cuatro patas con una pierna estirada hacia el lado, lleva la cadera atrás y vuelve."
+        },
+        {
+          "id": "bodyweight_squat",
+          "name": "Sentadilla sin peso",
+          "amount": "10 veces",
+          "how": "Baja en tres segundos y sube, con todo el pie apoyado."
+        }
+      ],
+      "items": [
+        {
+          "exercise": "back_squat",
+          "name": "Sentadilla trasera con barra",
+          "kind": "reps",
+          "sets": 3,
+          "target": {
+            "reps": 5,
+            "rir": 2
+          },
+          "goal": "3×5 · RIR 2",
+          "advice": "Primera vez: elige una carga con la que llegues a 5–7 repeticiones dejando 2 en reserva.",
+          "stalled": false,
+          "rest_s": 180
+        }
+      ]
+    }
+  ],
+  "session": {
+    "day": "2026-11-03",
+    "started_at": "2026-11-03T18:40:00+01:00",
+    "finished_at": "2026-11-03T19:25:00+01:00",
+    "exercises": [
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "aaaaaaaaaaaaaaaa",
+            "reps": 5,
+            "kg": 62.5
+          }
+        ]
+      },
+      {
+        "exercise": "back_squat",
+        "name": "Sentadilla trasera con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "cccccccccccccccc",
+            "reps": 5,
+            "kg": 80,
+            "rir": 0
+          }
+        ]
+      },
+      {
+        "exercise": "bench_press",
+        "name": "Press de banca con barra",
+        "kind": "reps",
+        "per_side": false,
+        "sets": [
+          {
+            "id": "0000000000120000",
+            "reps": 12,
+            "kg": 40
+          }
+        ]
+      }
+    ]
+  },
+  "weight": {
+    "day": "2026-11-03",
+    "kg": 78.4,
+    "avg7": 78.6,
+    "week_change": -0.6
+  },
+  "plan": {
+    "name": "Ciclo de prueba",
+    "week": 3,
+    "weeks": 6,
+    "phase": "Fuerza",
+    "starts": "2026-10-19",
+    "state": "running"
+  }
+}

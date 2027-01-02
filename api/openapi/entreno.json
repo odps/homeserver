@@ -779,7 +779,7 @@
                           },
                           "routine_id": {
                             "type": "string",
-                            "description": "la que toca; falta si no hay rutinas"
+                            "description": "la que toca; falta si no toca ninguna"
                           }
                         },
                         "required": [
@@ -942,6 +942,14 @@
                                     ]
                                   },
                                   "description": "series de aproximación, antes de la primera y de menos a más; no se apuntan ni cuentan"
+                                },
+                                "group": {
+                                  "type": "string",
+                                  "description": "los de la rutina que tienen el mismo se hacen alternando: una serie de cada uno, con su descanso"
+                                },
+                                "each_side": {
+                                  "type": "boolean",
+                                  "description": "lo de target es de cada lado"
                                 }
                               },
                               "required": [
@@ -956,6 +964,43 @@
                                 "rest_s"
                               ]
                             }
+                          },
+                          "in_plan": {
+                            "type": "boolean",
+                            "description": "es una sesión de plan"
+                          },
+                          "optional": {
+                            "type": "boolean",
+                            "description": "si no se hace, no retrasa a las demás"
+                          },
+                          "mobility": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "description": "no cambia: con él se recuerda lo marcado, que no se manda"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "amount": {
+                                  "type": "string",
+                                  "description": "«10 por lado», «30 s»; vacío si la persona no lo ha puesto"
+                                },
+                                "how": {
+                                  "type": "string",
+                                  "description": "cómo se hace, en una frase; falta en lo escrito por la persona"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "amount"
+                              ]
+                            },
+                            "description": "al acabar, en orden; no se apunta ni cuenta"
                           }
                         },
                         "required": [
@@ -965,7 +1010,7 @@
                           "items"
                         ]
                       },
-                      "description": "todas, con lo propuesto para hoy"
+                      "description": "con lo propuesto para hoy, las del plan primero y en su orden; las suyas que esta semana no tocan, no salen"
                     },
                     "session": {
                       "type": [
@@ -1090,6 +1135,66 @@
                         "day",
                         "kg"
                       ]
+                    },
+                    "plan": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "week": {
+                          "type": "integer",
+                          "description": "la de day: 1 también antes de empezar, y la última si se ha acabado"
+                        },
+                        "weeks": {
+                          "type": "integer"
+                        },
+                        "phase": {
+                          "type": "string"
+                        },
+                        "starts": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "description": "waiting (aún no ha empezado), running o done"
+                        }
+                      },
+                      "description": "el plan en marcha; falta si no se sigue ninguno",
+                      "required": [
+                        "name",
+                        "week",
+                        "weeks",
+                        "starts",
+                        "state"
+                      ]
+                    },
+                    "notes_for_you": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "description": "jump, idle o pain"
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "exercise": {
+                            "type": "string",
+                            "description": "su clave, si es de uno"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "text"
+                        ]
+                      },
+                      "description": "avisos, 3 como mucho"
                     }
                   },
                   "required": [

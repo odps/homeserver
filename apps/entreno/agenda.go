@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/fmtes"
 	"homeserver/platform/httpx"
 )
 
@@ -78,10 +80,21 @@ func (a *agendaClient) push(ctx context.Context, owner string, list []agendaRout
 	return res, nil
 }
 
-// agendaRoutines son las rutinas que van al calendario.
-func agendaRoutines(list []routine) []agendaRoutine {
+// agendaRoutines son las rutinas que van al calendario: las que deciden lo que toca. De un plan,
+// las sesiones de esta semana en sus días, que son los suyos aunque alguna se haya retrasado: la
+// Agenda solo sabe de días de la semana. Los de antes de empezar no se ponen.
+func agendaRoutines(pr program, now time.Time) []agendaRoutine {
 	out := []agendaRoutine{}
-	for _, r := range list {
+	for _, r := range pr.mine {
+		if t := pr.turn; t != nil {
+			if len(r.on(*t).Items) == 0 {
+				continue
+			}
+			wait := fmtes.DaysBetween(dayOf(now), t.start(1))
+			r.Days = slices.DeleteFunc(slices.Clone(r.Days), func(d int) bool {
+				return (d-int(now.In(madrid).Weekday())+7)%7 < wait
+			})
+		}
 		if len(r.Days) == 0 || r.NoAgenda {
 			continue
 		}
@@ -95,11 +108,11 @@ func (s *service) syncAgenda(ctx context.Context, owner string) (agendaResult, e
 	if s.agenda == nil {
 		return agendaResult{}, errNoAgenda
 	}
-	list, err := s.store.routines(ctx, owner)
+	pr, err := s.program(ctx, owner, s.now())
 	if err != nil {
 		return agendaResult{}, err
 	}
-	return s.agenda.push(ctx, owner, agendaRoutines(list))
+	return s.agenda.push(ctx, owner, agendaRoutines(pr, s.now()))
 }
 
 // syncAgendaQuiet es syncAgenda tras guardar o borrar una rutina: si la
@@ -137,19 +150,30 @@ func (s *service) syncAll(ctx context.Context) error {
 const maxTodayItems = 8
 
 // todayLines son las líneas de Entreno para el resumen de la mañana: la
-// rutina de hoy (solo si tiene hoy como día fijo) con lo propuesto, y la
+// rutina de hoy (solo si tiene hoy como día fijo, o es día de plan) con lo propuesto, y la
 // comida de ayer frente a los objetivos. Sin nada que decir, ninguna.
 func (s *service) todayLines(ctx context.Context, owner string, now time.Time) ([]string, error) {
 	var lines []string
-	list, err := s.store.routines(ctx, owner)
+	pr, err := s.program(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	wd := int(now.In(madrid).Weekday())
-	for _, r := range list {
-		if !containsInt(r.Days, wd) {
-			continue
+	var today []routine
+	if pr.turn == nil {
+		i := slices.IndexFunc(pr.mine, func(r routine) bool { return r.falls(now.In(madrid)) })
+		if i >= 0 {
+			today = pr.mine[i : i+1]
 		}
+	} else if pr.turn.state != planWaiting {
+		d, err := s.planDue(ctx, owner, pr, now)
+		if err != nil {
+			return nil, err
+		}
+		if d.days[0] != nil && !d.free {
+			today = []routine{*d.days[0]}
+		}
+	}
+	for _, r := range today {
 		items, err := s.plan(ctx, owner, r, now)
 		if err != nil {
 			return nil, err
@@ -157,6 +181,9 @@ func (s *service) todayLines(ctx context.Context, owner string, now time.Time) (
 		head := "Toca " + r.Name
 		if r.Hour != "" {
 			head += " a las " + r.Hour
+		}
+		if r.turn != nil {
+			head += " (" + r.turn.text(now) + ")"
 		}
 		lines = append(lines, head+":")
 		for i, it := range items {
@@ -170,7 +197,6 @@ func (s *service) todayLines(ctx context.Context, owner string, now time.Time) (
 			}
 			lines = append(lines, line)
 		}
-		break
 	}
 
 	g, err := s.store.goals(ctx, owner)

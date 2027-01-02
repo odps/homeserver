@@ -34,12 +34,12 @@ func TestRoutineHour(t *testing.T) {
 			t.Fatalf("acepta %+v (%v)", bad, err)
 		}
 	}
-	got := agendaRoutines([]routine{
+	got := agendaRoutines(program{mine: []routine{
 		{ID: 1, Name: "A", Days: []int{1, 4}, Hour: "18:00", Minutes: 60, Items: base.Items},
 		{ID: 2, Name: "B", Items: base.Items},                                 // rotación: no va
 		{ID: 3, Name: "C", Days: []int{3}, NoAgenda: true, Items: base.Items}, // quitada
 		{ID: 4, Name: "D", Days: []int{6}, Items: base.Items},
-	})
+	}}, time.Time{})
 	if len(got) != 2 || got[0].ID != 1 || got[0].Start != "18:00" || got[1].ID != 4 || got[1].Start != "" {
 		t.Fatalf("a la agenda: %+v", got)
 	}

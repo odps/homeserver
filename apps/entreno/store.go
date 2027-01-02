@@ -265,14 +265,14 @@ func (s store) history(ctx context.Context, owner, key string, limit int) ([]don
 const pastTimes = 6
 
 // pastFor son, para cada ejercicio de una rutina, sus últimas veces antes de
-// hoy (pastTimes como mucho), de la más reciente a la más antigua. Un ejercicio
+// hoy (limit como mucho), de la más reciente a la más antigua. Un ejercicio
 // que se hace en dos rutinas (jalón 3x10 el jueves y 3x8 el sábado) progresa con
 // lo de la suya: si en los últimos seis meses hay sesiones que se parecen a esta
 // rutina (overlap de 0,5 o más) y lo tienen, solo cuentan esas.
 //
 // El parecido sale de las huellas de los ejercicios, sin descifrar las sesiones:
 // 2 × los comunes ≥ los de una más los de la otra menos los comunes.
-func (s store) pastFor(ctx context.Context, owner string, keys []string, today time.Time) (map[string][]done, error) {
+func (s store) pastFor(ctx context.Context, owner string, keys []string, today time.Time, limit int) (map[string][]done, error) {
 	byToken := map[int64]string{}
 	tokens := []int64{}
 	for _, k := range keys {
@@ -297,7 +297,7 @@ func (s store) pastFor(ctx context.Context, owner string, keys []string, today t
 			FROM past
 		)
 		SELECT ex_token, session_id, day, sealed FROM ranked WHERE n <= $5 AND own = any_own ORDER BY ex_token, n`,
-		owner, tokens, today.Format("2006-01-02"), today.AddDate(0, -6, 0).Format("2006-01-02"), pastTimes)
+		owner, tokens, today.Format("2006-01-02"), today.AddDate(0, -6, 0).Format("2006-01-02"), limit)
 	out := map[string][]done{}
 	var tok int64
 	var d done

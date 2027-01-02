@@ -80,7 +80,7 @@ func TestPastForMatchesFullHistory(t *testing.T) {
 			r.Items = append(r.Items, routineItem{Key: k})
 		}
 		today := dayOf(now).AddDate(0, 0, -rnd.IntN(90)+1)
-		got, err := svc.store.pastFor(ctx, "ana", names, today)
+		got, err := svc.store.pastFor(ctx, "ana", names, today, pastTimes)
 		if err != nil {
 			t.Fatal(err)
 		}

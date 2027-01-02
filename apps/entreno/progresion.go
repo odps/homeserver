@@ -22,7 +22,8 @@ import (
 //     repeticiones) con el RIR ya en el objetivo o por debajo. Se propone una
 //     semana de descarga (−10 % y una serie menos) o cambiar de variante.
 //
-// En tiempo y distancia se progresa en segundos o metros (+5).
+// En tiempo y distancia se progresa en segundos o metros (+5). Siguiendo un plan, su objetivo de la
+// semana manda sobre la carga cuando la dice (turn.progress).
 
 // planItem es un ejercicio de la rutina de hoy, con lo que se propone.
 type planItem struct {
@@ -40,6 +41,7 @@ type planItem struct {
 	DoneToday []setLog    `json:"-"`
 	RestSec   int         `json:"descanso_s"`
 	Ramp      []rampSet   `json:"aproximacion,omitempty" jsonschema:"series suaves antes de la primera; no cuentan"` // lo pone routine.warmup
+	Group     string      `json:"pareja,omitempty" jsonschema:"los que tienen el mismo valor se hacen alternando, una serie de cada uno"`
 }
 
 // plan prepara la rutina para hoy: por ejercicio, lo de la última vez, lo
@@ -59,13 +61,17 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 	for i, it := range r.Items {
 		keys[i] = it.Key
 	}
-	pasts, err := s.store.pastFor(ctx, owner, keys, today)
+	times := pastTimes
+	if r.turn != nil {
+		times *= 2 // las de una descarga no cuentan
+	}
+	pasts, err := s.store.pastFor(ctx, owner, keys, today, times)
 	if err != nil {
 		return nil, err
 	}
 	var out []planItem
 	for _, it := range r.Items {
-		p := planItem{Item: it, Key: it.Key, Name: exerciseName(it.Key, "", custom), Kind: "reps", Sets: it.Sets, RestSec: it.RestSec}
+		p := planItem{Item: it, Key: it.Key, Name: exerciseName(it.Key, "", custom), Kind: "reps", Sets: it.Sets, RestSec: it.RestSec, Group: it.Group}
 		e, ok := lookup(it.Key)
 		if ok {
 			p.Kind = e.Kind
@@ -79,7 +85,11 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 				}
 			}
 		}
-		p.Target, p.Advice, p.Stalled = progress(it, e, past)
+		if it.goal != nil {
+			p.Target, p.Advice, p.Stalled = r.turn.progress(it, e, past)
+		} else {
+			p.Target, p.Advice, p.Stalled = progress(it, e, past[:min(len(past), pastTimes)])
+		}
 		if len(past) > 0 {
 			p.Last = &past[0]
 			p.LastText = past[0].Day.Format("2006-01-02") + ": " + summarize(past[0].Entry)
@@ -89,6 +99,12 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 			p.Sets = max(1, it.Sets-1)
 		}
 		p.Goal = setText(p.Sets, p.Target, false)
+		if it.EachSide {
+			sets, rest, more := strings.Cut(p.Goal, " · ")
+			if p.Goal = sets + " por lado"; more {
+				p.Goal += " · " + rest
+			}
+		}
 		out = append(out, p)
 	}
 	return out, nil
@@ -113,25 +129,131 @@ func working(e exerciseLog) []setLog {
 // progress decide la propuesta de hoy a partir de las últimas veces (de la
 // más reciente a la más antigua).
 func progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
-	rir := it.RIR
-	target := setLog{RIR: &rir}
-	setAmount := func(st *setLog, v int) {
-		switch e.Kind {
-		case "time":
-			st.Seconds = v
-		case "distance":
-			st.Meters = float64(v)
-		default:
-			st.Reps = v
+	return advance(it, e, past, past)
+}
+
+// target es una serie con esa cantidad y el RIR que se busca, aún sin carga.
+func (it routineItem) target(e exercise, amount int) setLog {
+	st := setLog{}
+	if !it.NoRIR {
+		st.RIR = new(it.RIR)
+	}
+	switch e.Kind {
+	case "time":
+		st.Seconds = amount
+	case "distance":
+		st.Meters = float64(amount)
+	default:
+		st.Reps = amount
+	}
+	return st
+}
+
+// reserve es « dejando 2 en reserva», si se busca algún RIR.
+func (it routineItem) reserve() string {
+	if it.NoRIR {
+		return ""
+	}
+	return fmt.Sprintf(" dejando %d en reserva", it.RIR)
+}
+
+// progress es la propuesta con el objetivo de la semana. Con carga en el plan, la primera vez es
+// justo esa, aunque antes levantara más: es una vuelta. Al cambiar de tramo, la mayor entre la
+// del plan y la que toque. En una descarga, un tanto por ciento de la última, y lo hecho en ella
+// no cuenta después.
+func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
+	g := it.goal
+	var before, within []done // antes del plan y en él, sin descargas
+	for _, d := range past {
+		if len(working(d.Entry)) == 0 {
+			continue
+		}
+		if d.Day.Before(t.start(1)) {
+			before = append(before, d)
+		} else if was := it.goalAt(t.plan.week(d.Day)); was == nil || was.LoadPct == 0 {
+			within = append(within, d)
 		}
 	}
+	hist := within
+	if len(hist) == 0 {
+		hist = before
+	}
+	target := it.target(e, it.Min)
+	if g.Kg != nil {
+		target.Kg = *g.Kg
+	}
+	switch {
+	case g.LoadPct > 0:
+		msg := "Esta semana, suave: no llegues cerca del límite."
+		if len(hist) > 0 {
+			if kg := working(hist[0].Entry)[0].Kg; kg > 0 {
+				target.Kg = share(kg, g.LoadPct, e)
+				msg = fmt.Sprintf("Esta semana, el %d %% de lo último (%s). Hoy no se sube.", g.LoadPct, loadText(kg))
+			}
+		}
+		return target, msg, false
+	case g.Kg != nil && len(within) == 0:
+		return target, "El plan empieza " + withLoad(*g.Kg) + ": busca " + rangeText(it, e) + it.reserve() + ".", false
+	}
+	same := 0 // veces en este tramo, que son las primeras
+	for same < len(within) && !within[same].Day.Before(t.start(g.Weeks[0])) {
+		same++
+	}
+	hist = hist[:min(len(hist), pastTimes)]
+	next, advice, stuck := advance(it, e, hist, within[:min(same, len(hist))])
+	switch {
+	case same > 0:
+	case g.Kg != nil && *g.Kg > next.Kg:
+		return target, "Objetivo nuevo, " + withLoad(*g.Kg) + ": busca " + rangeText(it, e) + it.reserve() + ".", false
+	case advice == it.harder(): // costó lo que se pedía entonces
+		target.Kg = next.Kg
+		return target, "Objetivo nuevo, con la misma carga: busca " + rangeText(it, e) + it.reserve() + ".", false
+	}
+	return next, advice, stuck
+}
+
+func withLoad(kg float64) string {
+	if kg == 0 {
+		return "sin carga"
+	}
+	return "con " + loadText(kg)
+}
+
+// share es un tanto por ciento de una carga, con lo que se puede poner.
+func share(kg float64, pct int, e exercise) float64 {
+	step := stepOf(e)
+	return max(roundTo(kg*float64(pct)/100, step), min(kg, step))
+}
+
+func stepOf(e exercise) float64 {
+	if e.Step == 0 {
+		return 2.5
+	}
+	return e.Step
+}
+
+// harder es lo que se dice cuando la última vez costó más de lo que se busca.
+func (it routineItem) harder() string {
+	if it.NoRIR {
+		return "La última vez fue más duro de la cuenta: mantén la carga."
+	}
+	return "La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo."
+}
+
+// advance es progress mirando si se ha estancado solo en same: al cambiar de objetivo se empieza
+// a contar otra vez.
+func advance(it routineItem, e exercise, past, same []done) (setLog, string, bool) {
+	target := it.target(e, it.Min)
+	setAmount := func(st *setLog, v int) {
+		kg := st.Kg
+		*st = it.target(e, v)
+		st.Kg = kg
+	}
 	if len(past) == 0 {
-		setAmount(&target, it.Min)
-		return target, "Primera vez: elige una carga con la que llegues a " + rangeText(it, e) + " dejando " + fmt.Sprint(it.RIR) + " en reserva.", false
+		return target, "Primera vez: elige una carga con la que llegues a " + rangeText(it, e) + it.reserve() + ".", false
 	}
 	last := working(past[0].Entry)
 	if len(last) == 0 {
-		setAmount(&target, it.Min)
 		return target, "La última vez no tiene series apuntadas.", false
 	}
 	kg := last[0].Kg
@@ -145,7 +267,7 @@ func progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
 		}
 		if st.RIR != nil {
 			anyRIR = true
-			if *st.RIR < it.RIR {
+			if *st.RIR < it.RIR && !it.NoRIR {
 				harder = true
 			}
 		}
@@ -153,16 +275,13 @@ func progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
 			harder = true
 		}
 	}
-	step := e.Step
-	if step == 0 {
-		step = 2.5
-	}
+	step := stepOf(e)
 
 	// Estancado: tres veces sin mejorar, ya en el RIR objetivo o por debajo.
-	if stalled(past, it) {
+	if stalled(same, it) {
 		target.Kg = roundTo(kg*0.9, step)
 		setAmount(&target, it.Min)
-		return target, fmt.Sprintf("Llevas %d sesiones sin progresar con %s y costándote. Toca una semana de descarga (−10 %%, una serie menos) o cambiar de variante; luego vuelve a intentarlo.", stallRun(past, it), loadText(kg)), true
+		return target, fmt.Sprintf("Llevas %d sesiones sin progresar con %s y costándote. Toca una semana de descarga (−10 %%, una serie menos) o cambiar de variante; luego vuelve a intentarlo.", stallRun(same, it), loadText(kg)), true
 	}
 	switch {
 	case allTop && !harder:
@@ -177,13 +296,15 @@ func progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
 		}
 		target.Kg = kg + step
 		msg := fmt.Sprintf("Llegaste a %d con RIR %d o más en todas las series: sube a %s y vuelve a %d.", it.Max, it.RIR, loadText(target.Kg), it.Min)
-		if !anyRIR {
+		if it.NoRIR {
+			msg = fmt.Sprintf("Llegaste a %d en todas las series: sube a %s y vuelve a %d.", it.Max, loadText(target.Kg), it.Min)
+		} else if !anyRIR {
 			msg = fmt.Sprintf("Llegaste a %d en todas las series: sube a %s y vuelve a %d (apunta el RIR para afinar).", it.Max, loadText(target.Kg), it.Min)
 		}
 		return target, msg, false
 	case harder:
 		setAmount(&target, max(it.Min, minAmt))
-		return target, "La última vez fue más duro de la cuenta: mantén la carga y busca el RIR objetivo.", false
+		return target, it.harder(), false
 	default:
 		setAmount(&target, min(it.Max, minAmt+1))
 		if e.Kind == "time" || e.Kind == "distance" {
@@ -202,7 +323,7 @@ func stalled(past []done, it routineItem) bool { return stallRun(past, it) >= 3 
 // haber intentado subir.
 func hard(e exerciseLog, it routineItem) bool {
 	for _, st := range working(e) {
-		if (st.RIR != nil && *st.RIR < it.RIR) || amount(st) < it.Min {
+		if (st.RIR != nil && *st.RIR < it.RIR && !it.NoRIR) || amount(st) < it.Min {
 			return true
 		}
 	}
@@ -246,6 +367,14 @@ func loadText(kg float64) string {
 	return trimNum(kg) + " kg"
 }
 
+// amountRange es «8–10», o «8» si no hay rango.
+func amountRange(it routineItem) string {
+	if it.Max > it.Min {
+		return fmt.Sprintf("%d–%d", it.Min, it.Max)
+	}
+	return fmt.Sprint(it.Min)
+}
+
 func rangeText(it routineItem, e exercise) string {
 	unit := " repeticiones"
 	switch e.Kind {
@@ -254,7 +383,10 @@ func rangeText(it routineItem, e exercise) string {
 	case "distance":
 		unit = " m"
 	}
-	return fmt.Sprintf("%d–%d%s", it.Min, it.Max, unit)
+	if it.EachSide {
+		unit += " por lado"
+	}
+	return amountRange(it) + unit
 }
 
 // ---- Registro serie a serie (modo gimnasio) ----

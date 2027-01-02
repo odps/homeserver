@@ -11,11 +11,13 @@
 
 {{- /* Una serie hecha: una línea, y al abrirla se corrige o se quita. Recibe un setCtx. */ -}}
 {{define "serie-hecha"}}{{$s := .S}}<li class="serie hecha">
-  {{if $s.Fixed}}<p class="serie-linea"><span class="serie-n">{{$s.N}}</span><span class="serie-val">{{$s.Text}}</span></p>
+  {{if $s.Fixed}}<p class="serie-linea"><span class="serie-n">{{if $s.Ramp}}–{{else}}{{$s.N}}{{end}}</span><span class="serie-val">{{$s.Text}}{{if $s.Ramp}} <span class="muted">aproximación</span>{{end}}</span></p>
   {{else}}<details id="s-{{$s.ID}}"{{if $s.Open}} open{{end}}>
-    <summary class="serie-linea"><span class="serie-n">{{$s.N}}</span><span class="serie-val">{{$s.Text}}</span><span class="serie-ok">Corregir</span></summary>
+    <summary class="serie-linea"><span class="serie-n">{{if $s.Ramp}}–{{else}}{{$s.N}}{{end}}</span><span class="serie-val">{{$s.Text}}{{if $s.Ramp}} <span class="muted">aproximación</span>{{end}}</span><span class="serie-ok">Corregir</span></summary>
     <form method="post" action="{{.P.Base}}/serie/{{$s.ID}}">
       {{template "serie-campos" .}}
+      <label class="check-line"><input type="checkbox" name="tipo" value="aproximacion"{{if $s.Ramp}} checked{{end}}> Era de aproximación: no cuenta</label>
+      {{if $s.Work}}<input type="hidden" name="tipo" value="trabajo">{{end}}
       <input type="hidden" name="antes" value="{{$s.Seen}}">
       {{with $s.Session}}<input type="hidden" name="sesion" value="{{.}}">{{end}}
       {{/* «Guardar» va antes en el orden, para que Intro guarde; se pinta a la derecha. */}}
@@ -23,6 +25,21 @@
     </form>
   </details>{{end}}
 </li>{{end}}
+
+{{- /* Unos pasos que solo se marcan: el calentamiento y la movilidad. */ -}}
+{{define "pasos"}}<ul class="series">{{range .}}
+        <li class="serie"><label class="paso"><input type="checkbox" data-paso="{{.ID}}"><span><strong>{{.Name}}</strong>{{with .Amount}} {{.}}{{end}}{{with .How}}<span class="como">{{.}}</span>{{end}}</span></label></li>{{end}}
+      </ul>{{end}}
+
+{{define "gym-otras"}}{{$p := .}}{{$g := .Gym}}<nav class="chips" aria-label="{{if $g.Free}}Sesiones del plan{{else}}Cambiar de rutina{{end}}">
+      {{range $g.Others}}<a class="chip" href="{{$p.Base}}/gimnasio?rutina={{.ID}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+      {{if not $g.Free}}<a class="chip" href="{{.Base}}/apuntar">Sesión libre</a>{{end}}
+    </nav>
+    {{if $g.Free}}<p class="label">Otras rutinas</p>
+    <nav class="chips" aria-label="Otras rutinas">
+      {{range $g.Free}}<a class="chip" href="{{$p.Base}}/gimnasio?rutina={{.ID}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+      <a class="chip" href="{{.Base}}/apuntar">Sesión libre</a>
+    </nav>{{end}}{{end}}
 
 {{define "gimnasio.html"}}{{template "head" .}}
 {{$g := .Gym}}
@@ -36,16 +53,23 @@
   </div>
   <a class="link" href="{{.Base}}/apuntar">Sesión libre</a>
 </section>
+{{else if or $g.Rest $g.Off}}
+<section class="hero">
+  {{with $g.Plan}}<p class="gym-plan">{{.}}</p>{{end}}
+  <h1 class="titular">{{if $g.Rest}}Hoy no toca nada{{else}}{{$g.Name}}{{end}}</h1>
+  <p class="hoy-datos">{{if $g.Off}}Esta semana no toca.{{else if $g.Next}}Lo siguiente: {{$g.Next}}.{{else}}Si vas, elige qué hacer.{{end}}</p>
+</section>
+<div class="gym-elige">
+    {{template "gym-otras" .}}
+</div>
 {{else}}
 <section class="hero gym-top">
+  {{with $g.Plan}}<p class="gym-plan">{{.}}</p>{{end}}
   <h1 class="titular">{{$g.Name}}</h1>
   <p class="gym-van"><strong><span id="gym-hechas">{{$g.Done}}</span> de {{$g.Total}}</strong> series</p>
   <details class="fold gym-mas">
-    <summary>{{if $g.Chosen}}Rutina elegida{{else}}Hoy toca esta{{end}}{{with $g.Days}} · {{.}}{{end}}</summary>
-    <nav class="chips" aria-label="Cambiar de rutina">
-      {{range $g.Others}}<a class="chip" href="{{$.Base}}/gimnasio?rutina={{.ID}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
-      <a class="chip" href="{{.Base}}/apuntar">Sesión libre</a>
-    </nav>
+    <summary>{{if $g.Chosen}}Rutina elegida{{else}}{{or $g.Label "Hoy toca esta"}}{{end}}{{with $g.Days}} · {{.}}{{end}}</summary>
+    {{template "gym-otras" .}}
     <a class="link" href="{{.Base}}/rutina/{{$g.RoutineID}}">Editar esta rutina</a>
   </details>
 </section>
@@ -53,20 +77,19 @@
 <div class="gym" data-api="{{.Base}}/api/serie" data-user="{{.User}}" data-dia="{{.Today}}" data-corregir="{{.Base}}/gimnasio?rutina={{$g.RoutineID}}">
   {{with $g.Warm}}
   <details class="calienta" name="ejercicio" id="calienta"{{if $g.WarmOpen}} open{{end}}>
-    <summary><h2>Calentamiento</h2><span class="gym-n" id="calienta-n">{{len .}} paso{{if ne (len .) 1}}s{{end}}</span></summary>
+    <summary><h2>Calentamiento</h2><span class="gym-n">{{len .}} paso{{if ne (len .) 1}}s{{end}}</span></summary>
     <div>
-      <ul class="series">{{range .}}
-        <li class="serie"><label class="paso"><input type="checkbox" data-paso="{{.ID}}"><span><strong>{{.Name}}</strong>{{with .Amount}} {{.}}{{end}}{{with .How}}<span class="como">{{.}}</span>{{end}}</span></label></li>{{end}}
-      </ul>
+      {{template "pasos" .}}
       {{with $g.First}}<div class="actions"><a class="btn acento" id="empezar" href="{{$.Base}}/gimnasio?rutina={{$g.RoutineID}}&amp;en={{.}}#toca">Empezar</a></div>{{end}}
     </div>
   </details>
   {{end}}
   {{range $g.Items}}{{$it := .}}
-  <details class="gym-ex{{if ge .Done .Total}} hecho{{end}}" name="ejercicio" id="ex-{{.Key}}" data-key="{{.Key}}" data-rest="{{.RestSec}}" data-name="{{.Name}}"{{if .Open}} open{{end}}>
+  <details class="gym-ex{{if ge .Done .Total}} hecho{{end}}" name="ejercicio" id="ex-{{.Key}}" data-key="{{.Key}}" data-rest="{{.RestSec}}" data-name="{{.Name}}"{{with .Group}} data-pareja="{{.}}"{{end}}{{if .Open}} open{{end}}>
     <summary><h2>{{.Name}}</h2><span class="gym-n" title="Series hechas hoy"><span class="gym-count">{{.Done}}</span>/{{.Total}}</span></summary>
     <div{{if .Open}} id="toca"{{end}}>
       <p class="antes">{{with .Last}}<span class="muted">La última vez</span> {{.}}{{else}}Primera vez.{{end}}</p>
+      {{with .Partners}}<p class="antes"><span class="muted">En pareja con</span> {{.}}</p>{{end}}
       {{with .Ramp}}<fieldset class="aprox">
         <legend>Aproximación, antes de la serie 1</legend>
         {{range .}}<label class="paso"><input type="checkbox" data-paso="{{$it.Key}}:{{.Kg}}">{{.Text}}</label>{{end}}
@@ -76,7 +99,7 @@
         {{else}}<li class="serie pend" data-n="{{.N}}">
           <p class="serie-linea prop"><span class="serie-n">{{.N}}</span><span class="serie-val">{{.Text}}</span></p>
           <form class="serie-form" method="post" action="{{$.Base}}/gimnasio/serie">
-            <p class="serie-toca">Serie {{.N}} de {{$it.Total}}</p>
+            <p class="serie-toca">Serie {{.N}} de {{$it.Total}}{{if $it.EachSide}}, por lado{{end}}</p>
             {{template "serie-campos" (serie $ .)}}
             <input type="hidden" name="id" value="{{.ID}}">
             <button class="btn acento serie-btn">Hecha</button>
@@ -89,10 +112,18 @@
     </div>
   </details>
   {{end}}
+  {{with $g.After}}
+  <details class="calienta" name="ejercicio" id="movilidad"{{if $g.AfterOpen}} open{{end}}>
+    <summary><h2>Movilidad</h2><span class="gym-n">{{len .}} paso{{if ne (len .) 1}}s{{end}}</span></summary>
+    <div{{if $g.AfterOpen}} id="toca"{{end}}>
+      {{template "pasos" .}}
+    </div>
+  </details>
+  {{end}}
 </div>
 
 <section class="fin" id="gym-fin"{{if lt $g.Done $g.Total}} hidden{{end}}>
-  <p class="titular"{{if ge $g.Done $g.Total}} id="toca"{{end}}>Hecho. {{$g.Total}} series.</p>
+  <p class="titular"{{if and (ge $g.Done $g.Total) (not $g.AfterOpen)}} id="toca"{{end}}>Hecho. {{$g.Total}} series.</p>
   <a class="btn" href="{{.Base}}/">Volver al inicio</a>
 </section>
 

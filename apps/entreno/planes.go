@@ -270,8 +270,10 @@ func (s store) savePlan(ctx context.Context, owner string, p plan, sessions []ro
 // setPlanActive sigue un plan (y para el que hubiera) o lo deja.
 func (s store) setPlanActive(ctx context.Context, owner, uid string, active bool) error {
 	return s.change(ctx, owner, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE plans SET active = false, updated_at = now() WHERE owner = $1 AND active`, owner); err != nil {
-			return err
+		if active {
+			if _, err := tx.Exec(ctx, `UPDATE plans SET active = false, updated_at = now() WHERE owner = $1 AND active`, owner); err != nil {
+				return err
+			}
 		}
 		tag, err := tx.Exec(ctx, `UPDATE plans SET active = $3, updated_at = now() WHERE owner = $1 AND uid::text = $2`, owner, uid, active)
 		if err == nil && tag.RowsAffected() == 0 {

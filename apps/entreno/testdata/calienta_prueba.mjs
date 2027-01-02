@@ -20,12 +20,12 @@ function open(user, day) {
   const on = {}
   const button = { addEventListener: (_, f) => { button.click = () => f({ preventDefault() {} }) } }
   const count = { textContent: '2 pasos' }
-  const warm = { open: true, done: false, classList: { toggle: (_, v) => { warm.done = v } }, contains: s => steps.indexOf(s) < 2, querySelectorAll: () => steps.slice(0, 2) }
+  const warm = { open: true, done: false, classList: { toggle: (_, v) => { warm.done = v } }, contains: s => steps.indexOf(s) < 2, querySelectorAll: () => steps.slice(0, 2), querySelector: () => count }
   const first = { open: false, scrollIntoView() {}, querySelector: () => ({ focus() {} }) }
   globalThis.document = {
     querySelector: q => q.startsWith('.gym[') ? attrs({ 'data-api': '/api/serie', 'data-user': user, 'data-dia': day }) : q.startsWith('.gym-ex') ? first : null,
     querySelectorAll: q => q === '[data-paso]' ? steps : [],
-    getElementById: id => ({ calienta: warm, 'calienta-n': count, empezar: button })[id] ?? null,
+    getElementById: id => ({ calienta: warm, empezar: button })[id] ?? null,
     addEventListener: (type, f) => { on[type] = f }, visibilityState: 'hidden',
   }
   new Function(script)()

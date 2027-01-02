@@ -8,11 +8,16 @@
 </section>
 {{end}}{{else}}
 <section class="hoy">
-  <p class="label">Hoy toca</p>
+  {{with .Plan}}<p class="gym-plan">{{.}}</p>{{end}}
+  {{if .Rest}}<h1 class="titular">Hoy no toca nada</h1>
+  {{with .Next}}<p class="hoy-datos">Lo siguiente: {{.}}.</p>{{end}}
+  <div class="actions"><a class="btn" href="{{$.Base}}/gimnasio">Elegir una rutina</a><a class="btn" href="{{$.Base}}/apuntar">Apuntar a mano</a></div>
+  {{else}}
+  <p class="label">{{or .Label "Hoy toca"}}</p>
   <h1 class="manda num">{{.Name}}</h1>
   <p class="hoy-datos">{{if .Done}}<strong>{{.Done}} de {{.Total}} series</strong> hechas{{else}}{{.Count}} ejercicio{{if ne .Count 1}}s{{end}} · {{.Total}} serie{{if ne .Total 1}}s{{end}} · unos {{.Minutes}} min{{end}}</p>
   {{with .Stalled}}<p class="hoy-stall"><strong>{{len .}} estancado{{if ne (len .) 1}}s{{end}}:</strong> {{join . ", "}}.</p>{{end}}
-  <div class="actions"><a class="btn acento" href="{{$.Base}}/gimnasio">{{if not .Done}}Empezar{{else if lt .Done .Total}}Seguir{{else}}Repasar{{end}}</a><a class="btn" href="{{$.Base}}/apuntar">Apuntar a mano</a></div>
+  <div class="actions"><a class="btn{{if not .Waiting}} acento{{end}}" href="{{$.Base}}/gimnasio">{{if .Waiting}}Ver la sesión{{else if not .Done}}Empezar{{else if lt .Done .Total}}Seguir{{else}}Repasar{{end}}</a><a class="btn" href="{{$.Base}}/apuntar">Apuntar a mano</a></div>{{end}}
 </section>
 {{end}}{{end}}
 
