@@ -56,6 +56,7 @@ type pageData struct {
 	// Inicio: sesiones y cardio, mezclados por fecha
 	Sessions []sessionCard
 	Hoy      *todayCard // «Hoy toca»
+	Notices  []notice
 	BodyCard *bodyCard
 	FoodCard *foodCard
 
@@ -63,6 +64,8 @@ type pageData struct {
 	Body  *bodyView
 	Day   *bodyDayForm
 	Photo *photoPage
+
+	Pains *painPage
 
 	// Cardio
 	Cardio *cardioPage
@@ -265,6 +268,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
 			"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
 			"foto": "Foto guardada.", "foto-borrada": "Foto borrada.", "plan-importado": "Plan guardado: ya lo sigues.",
+			"molestia": "Molestia apuntada.", "molestia-borrada": "Molestia borrada.",
 			"cardio": "Cardio apuntado.", "cardio-borrado": "Cardio borrado.",
 			"comida-borrada": "Borrado.", "copiado": "Copiado a hoy.", "habitual": "Guardado en tus alimentos.",
 			"cambiado": "Hecho: lo apuntado está ahora en este ejercicio, y lo que apuntes con esos nombres vendrá aquí.",
@@ -322,6 +326,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("POST /fotos/{id}/borrar", w.User(w.photoDelete))
 	w.HandleFunc("GET /foto/{id}", w.User(w.photoFile(false)))
 	w.HandleFunc("GET /foto/{id}/mini", w.User(w.photoFile(true)))
+	w.HandleFunc("GET /molestias", w.User(w.painsPage))
+	w.HandleFunc("POST /molestias", w.User(w.painPost))
+	w.HandleFunc("POST /molestias/{id}/borrar", w.User(w.painDelete))
 	w.HandleFunc("GET /cardio", w.User(w.cardioPage))
 	w.HandleFunc("POST /cardio", w.User(w.cardioPost))
 	w.HandleFunc("POST /cardio/{id}/borrar", w.User(w.cardioDelete))
@@ -432,6 +439,9 @@ func (w *web) home(rw http.ResponseWriter, r *http.Request, who app.Identity) {
 		w.svc.logErr("hoy toca", err)
 	} else {
 		d.Hoy = card
+	}
+	if d.Notices, err = w.svc.notices(ctx, who.User, w.now()); err != nil {
+		w.svc.logErr("avisos", err)
 	}
 	today := w.now()
 	logs, err := w.svc.store.bodyLogs(ctx, who.User, dayOf(today).AddDate(0, 0, -60), dayOf(today).AddDate(0, 0, 1))

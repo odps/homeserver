@@ -160,7 +160,7 @@ html:has(.timer:not([hidden])) { scroll-padding-bottom: calc(6rem + var(--tabbar
 .mio-paso { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 8rem); gap: .5rem; margin-top: .5rem; }
 .mio-paso .field { margin: 0; }
 main > .rutina-form { max-width: none; }
-@media (max-width: 63.99rem) { .rutina-form .lado { margin-top: 1.8rem; } }
+@media (max-width: 63.99rem) { .rutina-form .lado { margin-top: 1.8rem; } #apuntar-molestia { margin-top: 1.2rem; } }
 
 /* Importar un plan */
 .elige-que { margin: 0; overflow-wrap: anywhere; }

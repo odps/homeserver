@@ -83,6 +83,7 @@ var reviewed = map[string]trait{
 	"entreno_cardio_registrar": safe, "entreno_cardio": safe, "entreno_cardio_borrar": deletes,
 	"entreno_comida_registrar": safe, "entreno_nutricion": safe, "entreno_comida_borrar": deletes, "entreno_comida_copiar": safe,
 	"entreno_alimentos_buscar": safe, "entreno_nutricion_objetivos": safe,
+	"entreno_molestia": safe, // solo apunta; lo apuntado no vuelve al modelo
 
 	"gastos_apuntar": safe, "gastos_lista": safe, "gastos_resumen": safe, "gastos_presupuesto": safe, "gastos_suscripciones": safe,
 	"gastos_suscripcion_crear": safe, "gastos_suscripcion_cobrar": safe, "gastos_borrar": deletes | asks, "gastos_suscripcion_borrar": deletes | asks,

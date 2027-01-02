@@ -22,12 +22,12 @@ type planImportPage struct {
 	Target string // uid del plan que cambia
 	Plans  []plan
 	Draft  *planDraft
-	View   *planView
+	View   *importView
 	Names  []string // los ejercicios que se pueden elegir
 }
 
-// planView es un borrador para enseñar.
-type planView struct {
+// importView es un borrador para enseñar.
+type importView struct {
 	Starts   string // «Empieza el lunes 4 de enero»
 	Counts   string // «30 ejercicios: 28 exactos y 2 por confirmar»
 	Ask      []*planPick
@@ -176,7 +176,7 @@ func (w *web) planSave(rw http.ResponseWriter, r *http.Request, who app.Identity
 
 // ---- Lo que se enseña ----
 
-func weeksText(w [2]int, all int) string {
+func spanText(w [2]int, all int) string {
 	switch {
 	case w[0] == w[1]:
 		return fmt.Sprintf("Semana %d", w[0])
@@ -188,8 +188,8 @@ func weeksText(w [2]int, all int) string {
 	return fmt.Sprintf("Semanas %d a %d", w[0], w[1])
 }
 
-func (w *web) viewPlan(d *planDraft) *planView {
-	v := &planView{Changes: d.changes(w.now())}
+func (w *web) viewPlan(d *planDraft) *importView {
+	v := &importView{Changes: d.changes(w.now())}
 	now := w.now()
 	if from, err := time.ParseInLocation(time.DateOnly, d.plan.From, madrid); err == nil {
 		switch week := d.plan.week(now); {
@@ -234,7 +234,7 @@ func (w *web) viewPlan(d *planDraft) *planView {
 	}
 	v.Effects = append(v.Effects, "Lo que has entrenado no se toca, y no se apunta ninguna serie.")
 	for _, p := range d.plan.Phases {
-		v.Phases = append(v.Phases, planLineView{weeksText(p.Weeks, 0), p.Name})
+		v.Phases = append(v.Phases, planLineView{spanText(p.Weeks, 0), p.Name})
 	}
 	for i, r := range d.sessions {
 		x := planSessionView{Name: r.Name, Days: daysText(r.Days), Optional: r.Optional, Mobility: stepTexts(r.Mobility)}
@@ -269,7 +269,7 @@ func (d *planDraft) viewItem(i, j int, it routineItem) planItemView {
 	kilos := false
 	for _, g := range it.Goals {
 		kilos = kilos || g.Kg != nil && *g.Kg > 0
-		v.Goals = append(v.Goals, planLineView{weeksText(g.Weeks, d.plan.Weeks), goalText(g, kind, it.EachSide, hand == loadHand)})
+		v.Goals = append(v.Goals, planLineView{spanText(g.Weeks, d.plan.Weeks), goalText(g, kind, it.EachSide, hand == loadHand)})
 	}
 	v.More = append(v.More, "descanso "+restText(it.RestSec))
 	var with []string

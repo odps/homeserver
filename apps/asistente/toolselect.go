@@ -46,7 +46,7 @@ var appWords = map[string][]string{
 	"agenda":     {"agenda", "evento", "cita", "reunion", "calendario", "tarea", "recuerdame", "recordatorio", "avisa", "cumple", "rutina", "hoy", "manana", "semana", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo", "finde", "resumen", "hueco", "libre", "quedar", "quedado", "dentista", "medico"},
 	grupoCorreo:  {"correo", "email", "mail", "gmail", "bandeja", "remitente", "contacto", "telefono", "direccion", "llamar", "envio", "paquete", "pedido"},
 	grupoLugares: {"cerca", "ubicacion", "llue", "llov", "lluv", "tiempo", "temperatura", "calor", "frio", "paraguas", "bus", "autobus", "metro", "tranvia", "parada", "farmacia", "restaurante", "llegar"},
-	"entreno":    {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "corrido", "comi", "huevo", "arroz", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion", "progres", "analisis", "volumen", "1rm", "plan"},
+	"entreno":    {"entreno", "entrena", "gimnasio", "gym", "ejercicio", "press", "sentadilla", "peso", "kg", "rir", "cardio", "correr", "corrido", "comi", "huevo", "arroz", "cena", "desayuno", "almuerzo", "kcal", "caloria", "proteina", "macros", "medida", "nutricion", "progres", "analisis", "volumen", "1rm", "plan", "molest", "duele"},
 	"compra":     {"compra", "lista", "super", "mercadona", "leche", "huevos", "pan", "comprar"},
 	"papeles":    {"papeles", "documento", "dni", "pasaporte", "carne", "nie", "tie", "itv", "seguro", "garantia", "contrato", "caduca", "vence", "renovar"},
 	"libros":     {"libro", "leyendo", "novela", "autor", "capitulo", "comic", "manga", "manhwa", "biblioteca", "isbn"},

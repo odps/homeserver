@@ -343,6 +343,7 @@ func addTools(env *app.Env, svc *service) {
 		func(ctx context.Context, who app.Identity, in idIn) (map[string]bool, error) {
 			return map[string]bool{"borrada": true}, svc.store.deleteSession(ctx, who.User, in.ID)
 		})
+	addPainTool(env, svc)
 	addBodyTools(env, svc)
 	addNutritionTools(env, svc)
 }
