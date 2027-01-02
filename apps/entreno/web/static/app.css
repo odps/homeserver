@@ -162,6 +162,23 @@ html:has(.timer:not([hidden])) { scroll-padding-bottom: calc(6rem + var(--tabbar
 main > .rutina-form { max-width: none; }
 @media (max-width: 63.99rem) { .rutina-form .lado { margin-top: 1.8rem; } }
 
+/* Importar un plan */
+.elige-que { margin: 0; overflow-wrap: anywhere; }
+.elige > .help { margin: .2rem 0 0; }
+.elige .check-line { margin: 0; padding-block: .2rem; }
+.elige .check-line span { min-width: 0; overflow-wrap: anywhere; }
+.elige:not(:has([value=otro]:checked)) .otro { display: none; }
+.tramos { margin: .3rem 0; font-size: .93rem; font-variant-numeric: tabular-nums; }
+.tramos > div { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
+.tramos dt { flex: 0 0 7em; color: var(--ink-2); }
+.plan-sesion { border-top: 1px solid var(--rule-soft); }
+.plan-sesion > summary { padding-block: .5rem; }
+.plan-sesion .muted { display: block; font-size: var(--t-small); }
+.plan-items { list-style: none; margin: 0; padding: 0; }
+.plan-items li { padding: .7rem 0; border-top: 1px solid var(--rule-soft); overflow-wrap: anywhere; }
+.plan-items .help { margin: .15rem 0 0; }
+@media (min-width: 64rem) { form.lado > section:first-of-type { margin-top: 0; } }
+
 /* Comida */
 .comida-dia { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .comida-dia h1 { flex: 1 1 9rem; min-width: 0; font-size: min(1.6rem, 11vw); }

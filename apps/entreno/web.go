@@ -259,7 +259,7 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 			"plan-seguido": "Sigues este plan.", "plan-dejado": "Plan dejado: sigue aquí por si vuelves.", "plan-borrado": "Plan borrado. Lo que has entrenado sigue ahí.",
 			"detectadas": "Rutinas guardadas: revísalas y ajústalas a tu gusto.",
 			"peso":       "Peso apuntado.", "guardado": "Guardado.", "dia-borrado": "Día borrado.",
-			"foto": "Foto guardada.", "foto-borrada": "Foto borrada.",
+			"foto": "Foto guardada.", "foto-borrada": "Foto borrada.", "plan-importado": "Plan guardado: ya lo sigues.",
 			"cardio": "Cardio apuntado.", "cardio-borrado": "Cardio borrado.",
 			"comida-borrada": "Borrado.", "copiado": "Copiado a hoy.", "habitual": "Guardado en tus alimentos.",
 			"cambiado": "Hecho: lo apuntado está ahora en este ejercicio, y lo que apuntes con esos nombres vendrá aquí.",
@@ -289,6 +289,9 @@ func newWeb(env *app.Env, svc *service) (*web, error) {
 	w.HandleFunc("GET /importar", w.User(w.importPage))
 	w.HandleFunc("POST /importar", w.User(w.importUpload))
 	w.HandleFunc("POST /importar/{id}", w.User(w.importConfirm))
+	w.HandleFunc("GET /plan/importar", w.User(w.planImportPage))
+	w.HandleFunc("POST /plan/importar", w.User(w.planUpload))
+	w.HandleFunc("POST /plan/importar/guardar", w.User(w.planSave))
 	w.HandleFunc("GET /api/hoy/texto", w.User(w.todayText))
 	w.HandleFunc("GET /rutinas", w.User(w.routinesPage))
 	w.HandleFunc("GET /rutinas/nueva", w.User(w.routineNew))
