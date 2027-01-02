@@ -140,6 +140,11 @@ func (s *service) program(ctx context.Context, owner string, now time.Time) (pr 
 				return pr, err
 			}
 			for _, p := range plans {
+				for _, x := range list {
+					if x.Plan == p.UID {
+						p.sessions = append(p.sessions, x)
+					}
+				}
 				t := p.turn(now)
 				turns[p.UID] = &t
 				if p.Active {
@@ -181,12 +186,15 @@ func (pr program) all() []routine {
 
 // ---- Qué toca ----
 
-// pace es por dónde va un plan en secuencia: la última sesión hecha (-1, ninguna) y las
-// opcionales que se han hecho después.
+// pace es por dónde va un plan: la última sesión hecha (-1, ninguna) y las opcionales que se han
+// hecho después.
 type pace struct {
 	last  int
 	extra map[int]bool
+	byDay bool // el plan va por días de la semana
 }
+
+func (p plan) pace() pace { return pace{last: -1, extra: map[int]bool{}, byDay: p.Order == orderDays} }
 
 // did apunta una sesión como hecha. Una opcional no mueve el turno de las demás.
 func (p *pace) did(list []routine, i int) {
@@ -210,8 +218,9 @@ func (p *pace) next(list []routine, keys []keySet, day time.Time) int {
 }
 
 // trained reconoce las sesiones del plan en lo que se hizo un día y las apunta: la mitad de sus
-// ejercicios o más. Puede haber varias; si dos se parecen igual, es la que tocaba antes.
-func (p *pace) trained(list []routine, keys []keySet, done keySet) bool {
+// ejercicios o más. Puede haber varias; si dos se parecen igual, es la de ese día de la semana
+// en un plan por días y, si no, la que tocaba antes.
+func (p *pace) trained(list []routine, keys []keySet, done keySet, day time.Time) map[int]bool {
 	left, taken := maps.Clone(done), map[int]bool{}
 	ahead := -1
 	for {
@@ -221,7 +230,8 @@ func (p *pace) trained(list []routine, keys []keySet, done keySet) bool {
 			if n := common(keys[i], left); taken[i] || n == 0 || 2*n < len(keys[i]) {
 				continue
 			}
-			if sc := jaccard(keys[i], left); sc > most {
+			sc := jaccard(keys[i], left)
+			if sc > most || sc == most && p.byDay && list[i].falls(day) && !list[(p.last+1+best)%len(list)].falls(day) {
 				best, most = k, sc
 			}
 		}
@@ -243,7 +253,7 @@ func (p *pace) trained(list []routine, keys []keySet, done keySet) bool {
 			p.did(list, i)
 		}
 	}
-	return len(taken) > 0
+	return taken
 }
 
 // keySet son unos ejercicios, por su clave.
@@ -282,23 +292,14 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 	if err != nil || len(list) == 0 {
 		return d, err
 	}
-	weeks := map[int][]keySet{} // los ejercicios de cada sesión, por semana
-	keysOn := func(day time.Time) []keySet {
-		t := p.turn(day)
-		if weeks[t.week] == nil {
-			for _, r := range list {
-				weeks[t.week] = append(weeks[t.week], r.on(t).keys())
-			}
-		}
-		return weeks[t.week]
-	}
-	pc := pace{last: -1, extra: map[int]bool{}}
+	keysOn := p.keysOn(list)
+	pc := p.pace()
 	var started keySet // lo de hoy
 	for _, x := range days {
 		if x.day.Equal(today) {
 			started = x.keys
 		} else {
-			pc.trained(list, keysOn(x.day), x.keys)
+			pc.trained(list, keysOn(x.day), x.keys, x.day)
 		}
 	}
 	for i := range d.days {
@@ -330,11 +331,54 @@ func (s *service) planDue(ctx context.Context, owner string, pr program, now tim
 		}
 		r := list[pick].on(t)
 		d.days[i] = &r
-		if (i > 0 || !pc.trained(list, keys, started)) && uses {
+		if (i > 0 || len(pc.trained(list, keys, started, today)) == 0) && uses {
 			pc.did(list, pick)
 		}
 	}
 	return d, nil
+}
+
+// keysOn da los ejercicios de cada sesión un día, según su semana.
+func (p plan) keysOn(list []routine) func(day time.Time) []keySet {
+	weeks := map[int][]keySet{}
+	return func(day time.Time) []keySet {
+		t := p.turn(day)
+		if weeks[t.week] == nil {
+			for _, r := range list {
+				weeks[t.week] = append(weeks[t.week], r.on(t).keys())
+			}
+		}
+		return weeks[t.week]
+	}
+}
+
+// otherDays son los días en que se hizo otra sesión del plan de r, y no ella, antes de hoy.
+func (s *service) otherDays(ctx context.Context, owner string, r routine, today time.Time) (out []string, err error) {
+	p := r.turn.plan
+	days, err := s.store.trainedDays(ctx, owner, p.sessions, p.start(1), today.AddDate(0, 0, -1))
+	if err != nil {
+		return nil, err
+	}
+	me := slices.IndexFunc(p.sessions, func(x routine) bool { return x.ID == r.ID })
+	keysOn, pc := p.keysOn(p.sessions), p.pace()
+	for _, x := range days {
+		if did := pc.trained(p.sessions, keysOn(x.day), x.keys, x.day); len(did) > 0 && !did[me] {
+			out = append(out, x.day.Format("2006-01-02"))
+		}
+	}
+	return out, nil
+}
+
+// eased dice si esa semana alguna sesión del plan llevaba el ejercicio en descarga.
+func (p plan) eased(key string, week int) bool {
+	for _, r := range p.sessions {
+		for _, it := range r.Items {
+			if g := it.goalAt(week); it.Key == key && g != nil && g.LoadPct > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // onDay es la sesión de ese día de la semana, o -1.

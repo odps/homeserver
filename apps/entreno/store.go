@@ -275,11 +275,12 @@ const pastTimes = 6
 // from es cuándo empezó el plan de la rutina (hoy, si no es de ninguno). Lo de antes y lo de
 // después se eligen por separado, hasta limit de cada, y lo del plan va delante. En él, una
 // sesión también se parece si comparte más de la mitad de la más corta de las dos: de un tramo
-// a otro cambian los ejercicios, y un día se puede hacer algo más.
+// a otro cambian los ejercicios, y un día se puede hacer algo más. Los días de others
+// (service.otherDays) son de otra sesión suya: no se parecen, compartan lo que compartan.
 //
 // El parecido sale de las huellas de los ejercicios, sin descifrar las sesiones:
 // 2 × los comunes ≥ los de una más los de la otra menos los comunes.
-func (s store) pastFor(ctx context.Context, owner string, keys []string, from, today time.Time, limit int) (map[string][]done, error) {
+func (s store) pastFor(ctx context.Context, owner string, keys []string, from, today time.Time, others []string, limit int) (map[string][]done, error) {
 	byToken := map[int64]string{}
 	tokens := []int64{}
 	for _, k := range keys {
@@ -293,8 +294,8 @@ func (s store) pastFor(ctx context.Context, owner string, keys []string, from, t
 			SELECT e.session_id FROM sessions s JOIN entries e ON e.session_id = s.id
 			WHERE s.owner = $1 AND e.owner = $1 AND s.day >= $4 AND s.day < $3
 			GROUP BY e.session_id, s.day
-			HAVING 3 * count(DISTINCT e.ex_token) FILTER (WHERE e.ex_token = ANY($2)) >= cardinality($2::bigint[]) + count(DISTINCT e.ex_token)
-				OR s.day >= $6 AND 2 * count(DISTINCT e.ex_token) FILTER (WHERE e.ex_token = ANY($2)) > least(cardinality($2::bigint[]), count(DISTINCT e.ex_token))
+			HAVING s.day <> ALL(coalesce($7::date[], '{}')) AND (3 * count(DISTINCT e.ex_token) FILTER (WHERE e.ex_token = ANY($2)) >= cardinality($2::bigint[]) + count(DISTINCT e.ex_token)
+				OR s.day >= $6 AND 2 * count(DISTINCT e.ex_token) FILTER (WHERE e.ex_token = ANY($2)) > least(cardinality($2::bigint[]), count(DISTINCT e.ex_token)))
 		), past AS (
 			SELECT e.ex_token, e.session_id, s.day, s.started_at, e.position, e.sealed, e.session_id IN (SELECT session_id FROM mine) AS own, s.day >= $6 AS in_plan
 			FROM entries e JOIN sessions s ON s.id = e.session_id
@@ -305,7 +306,7 @@ func (s store) pastFor(ctx context.Context, owner string, keys []string, from, t
 			FROM past
 		)
 		SELECT ex_token, session_id, day, sealed, in_plan AND NOT own FROM ranked WHERE n <= $5 AND own = any_own ORDER BY ex_token, in_plan DESC, n`,
-		owner, tokens, today.Format("2006-01-02"), today.AddDate(0, -6, 0).Format("2006-01-02"), limit, from.Format("2006-01-02"))
+		owner, tokens, today.Format("2006-01-02"), today.AddDate(0, -6, 0).Format("2006-01-02"), limit, from.Format("2006-01-02"), others)
 	out := map[string][]done{}
 	var tok int64
 	var d done

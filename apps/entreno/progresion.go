@@ -21,6 +21,7 @@ import (
 //   - Estancado: tres sesiones seguidas sin mejorar el 1RM estimado (ni las
 //     repeticiones) con el RIR ya en el objetivo o por debajo. Se propone una
 //     semana de descarga (−10 % y una serie menos) o cambiar de variante.
+//   - Con ayuda (dominadas asistidas), al revés: menos kilos es más duro.
 //
 // En tiempo y distancia se progresa en segundos o metros (+5). Siguiendo un plan, su objetivo de la
 // semana manda sobre la carga cuando la dice (turn.progress).
@@ -62,11 +63,15 @@ func (s *service) plan(ctx context.Context, owner string, r routine, now time.Ti
 		keys[i] = it.Key
 	}
 	times, from := pastTimes, today
+	var others []string
 	if r.turn != nil {
 		times *= 2 // las de una descarga no cuentan
 		from = r.turn.start(1)
+		if others, err = s.otherDays(ctx, owner, r, today); err != nil {
+			return nil, err
+		}
 	}
-	pasts, err := s.store.pastFor(ctx, owner, keys, from, today, times)
+	pasts, err := s.store.pastFor(ctx, owner, keys, from, today, others, times)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +164,8 @@ func (it routineItem) reserve() string {
 
 // progress es la propuesta con el objetivo de la semana. Con carga en el plan, la primera vez en
 // esa sesión es justo esa, aunque antes levantara más: es una vuelta. Al cambiar de tramo, la mayor entre la
-// del plan y la que toque. En una descarga, un tanto por ciento de la última, y lo hecho en ella
-// no cuenta después.
+// del plan y la que toque (con ayuda, la menor). En una descarga, un tanto por ciento de la última
+// (con ayuda, la misma), y lo hecho en ella no cuenta después.
 func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string, bool) {
 	g := it.goal
 	var before, within []done // antes del plan y en él, sin descargas
@@ -170,7 +175,11 @@ func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string,
 		}
 		if d.Day.Before(t.start(1)) {
 			before = append(before, d)
-		} else if was := it.goalAt(t.plan.week(d.Day)); was == nil || was.LoadPct == 0 {
+			continue
+		}
+		week := t.plan.week(d.Day)
+		was := it.goalAt(week)
+		if was != nil && was.LoadPct == 0 || was == nil && !t.eased(it.Key, week) { // pudo ser en otra sesión
 			within = append(within, d)
 		}
 	}
@@ -186,7 +195,10 @@ func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string,
 	case g.LoadPct > 0:
 		msg := "Esta semana, suave: no llegues cerca del límite."
 		if len(hist) > 0 {
-			if kg := working(hist[0].Entry)[0].Kg; kg > 0 {
+			if kg := working(hist[0].Entry)[0].Kg; kg > 0 && e.Assisted { // con menos ayuda sería más duro
+				target.Kg = kg
+				msg = fmt.Sprintf("Esta semana, suave: con la misma ayuda que la última vez (%s). Hoy no se baja.", loadText(kg))
+			} else if kg > 0 {
 				target.Kg = share(kg, g.LoadPct, e)
 				msg = fmt.Sprintf("Esta semana, el %d %% de lo último (%s). Hoy no se sube.", g.LoadPct, loadText(kg))
 			}
@@ -203,7 +215,7 @@ func (t turn) progress(it routineItem, e exercise, past []done) (setLog, string,
 	next, advice, stuck := advance(it, e, hist, within[:min(same, len(hist))])
 	switch {
 	case same > 0:
-	case g.Kg != nil && *g.Kg > next.Kg:
+	case g.Kg != nil && (!e.Assisted && *g.Kg > next.Kg || e.Assisted && *g.Kg < next.Kg):
 		return target, "Objetivo nuevo, " + withLoad(*g.Kg) + ": busca " + rangeText(it, e) + it.reserve() + ".", false
 	case advice == it.harder(): // costó lo que se pedía entonces
 		target.Kg = next.Kg
@@ -282,9 +294,12 @@ func advance(it routineItem, e exercise, past, same []done) (setLog, string, boo
 
 	// Estancado: tres veces sin mejorar, ya en el RIR objetivo o por debajo.
 	if stalled(same, it) {
-		target.Kg = roundTo(kg*0.9, step)
+		less := "−10 %"
+		if target.Kg = roundTo(kg*0.9, step); e.Assisted {
+			target.Kg, less = kg+step, "más ayuda"
+		}
 		setAmount(&target, it.Min)
-		return target, fmt.Sprintf("Llevas %d sesiones sin progresar con %s y costándote. Toca una semana de descarga (−10 %%, una serie menos) o cambiar de variante; luego vuelve a intentarlo.", stallRun(same, it), loadText(kg)), true
+		return target, fmt.Sprintf("Llevas %d sesiones sin progresar con %s y costándote. Toca una semana de descarga (%s, una serie menos) o cambiar de variante; luego vuelve a intentarlo.", stallRun(same, it), loadText(kg), less), true
 	}
 	switch {
 	case allTop && !harder:

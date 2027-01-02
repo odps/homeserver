@@ -253,6 +253,35 @@ func TestPlanLoads(t *testing.T) {
 	}
 }
 
+// Con ayuda, más kilos es más fácil: en la descarga no se quitan, y al estancarse se añaden.
+func TestPlanAssisted(t *testing.T) {
+	p, _ := cycle("2026-11-02")
+	ex, _ := lookup("assisted_pull_up")
+	did := func(day string, reps int) done {
+		return done{Day: apptest.Day(day), Entry: exerciseLog{Sets: rep(3, reps, 40, nil)}}
+	}
+	stuck := []done{did("2026-11-13", 6), did("2026-11-11", 6), did("2026-11-09", 6)}
+	for _, c := range []struct {
+		name string
+		next goal // desde la semana 3
+		day  string
+		past []done
+		kg   float64
+		says string
+	}{
+		{"descarga", goal{LoadPct: 60}, "2026-11-16", []done{did("2026-11-09", 8)}, 40, "con la misma ayuda que la última vez (40 kg)"},
+		{"estancado", goal{}, "2026-11-15", stuck, 45, "(más ayuda, una serie menos)"},
+		{"tramo nuevo con menos ayuda", goal{Kg: new(20.0)}, "2026-11-16", []done{did("2026-11-09", 10)}, 20, "Objetivo nuevo, con 20 kg"},
+		{"y con más de la que ya necesita", goal{Kg: new(45.0)}, "2026-11-16", []done{did("2026-11-09", 10)}, 35, "baja la ayuda a 35 kg"},
+	} {
+		c.next.Weeks, c.next.Sets, c.next.Min, c.next.Max = [2]int{3, 6}, 3, 8, 10
+		r := routine{Items: []routineItem{{Key: ex.Key, Goals: []goal{{Weeks: [2]int{1, 2}, Sets: 3, Min: 8, Max: 10}, c.next}}}}.on(p.turn(apptest.Day(c.day)))
+		if got, says, _ := r.turn.progress(r.Items[0], ex, c.past); got.Kg != c.kg || got.Reps != 8 || !strings.Contains(says, c.says) {
+			t.Errorf("%s: %+v %q", c.name, got, says)
+		}
+	}
+}
+
 // El contrato con la app, y que sin plan no cambia nada.
 func TestPlanTodayOp(t *testing.T) {
 	e := newWebEnv(t)
@@ -618,6 +647,23 @@ func TestPlanPast(t *testing.T) {
 	ab := []routine{{Slot: "a", Name: "A", Items: []routineItem{item("bench_press", g(1, 6, 3, 5, 80)), item("back_squat", g(1, 6, 3, 5, 60)), item("face_pull", g(1, 6, 10, 12, 15))}},
 		{Slot: "b", Name: "B", Items: []routineItem{item("bench_press", g(1, 6, 10, 12, 50)), item("lat_pulldown", g(1, 6, 8, 10, 40)), item("dumbbell_row", g(1, 6, 10, 12, 20))}}}
 	heavy := "Bench press 3x5 80kg\nSquat 3x5 60kg\nFace pull 3x12 15kg"
+	// Comparten tres de cinco, con más carga en la primera; y una corta que cabe entera en la otra.
+	light := routine{Slot: "b", Name: "B", Items: []routineItem{item("leg_press", g(1, 6, 10, 12, 80)), item("lying_leg_curl", g(1, 6, 10, 12, 30)),
+		item("bench_press", g(1, 6, 10, 12, 50)), item("lat_pulldown", g(1, 6, 10, 12, 40)), item("face_pull", g(1, 6, 15, 20, 10))}}
+	shared := []routine{{Slot: "a", Name: "A", Items: []routineItem{item("back_squat", g(1, 6, 3, 5, 60)), item("dumbbell_row", g(1, 6, 6, 8, 30)),
+		item("bench_press", g(1, 6, 3, 5, 80)), item("lat_pulldown", g(1, 6, 3, 5, 70)), item("face_pull", g(1, 6, 6, 8, 20))}}, light}
+	short := []routine{{Slot: "x", Name: "Extra", Optional: true, Items: []routineItem{item("bench_press", g(1, 6, 3, 5, 80)), item("lat_pulldown", g(1, 6, 3, 5, 70))}}, light}
+	const sharedA, lightB = "Squat 3x5 60kg\nDumbbell row 3x8 30kg\nBench press 3x5 80kg\nLat machine 3x5 70kg\nFace pull 3x8 20kg",
+		"Leg press 3x10 80kg\nLeg curl 3x10 30kg\nBench press 3x12 50kg\nLat machine 3x11 40kg\nFace pull 3x15 10kg"
+	// Casi iguales: cuatro de cinco.
+	twin := light
+	twin.Items = append([]routineItem{item("dumbbell_row", g(1, 6, 10, 12, 20))}, light.Items[1:]...)
+	twins := []routine{{Slot: "a", Name: "A", Items: append([]routineItem{item("lying_leg_curl", g(1, 6, 6, 8, 40))}, shared[0].Items[1:]...)}, twin}
+	const twinA = "Leg curl 3x8 40kg\nDumbbell row 3x8 30kg\nBench press 3x5 80kg\nLat machine 3x5 70kg\nFace pull 3x8 20kg"
+	const shortX = "Bench press 3x5 80kg\nLat machine 3x5 70kg"
+	// Una misma sesión que cambia dos de sus cinco ejercicios en la semana 3.
+	swaps := []routine{{Slot: "a", Name: "Torso", Items: []routineItem{item("bench_press", g(1, 6, 8, 10, 40)), item("lat_pulldown", g(1, 6, 8, 10, 40)), item("face_pull", g(1, 6, 10, 12, 15)),
+		item("dumbbell_row", g(1, 2, 10, 12, 20)), item("lateral_raise", g(1, 2, 10, 12, 8)), item("back_squat", g(3, 6, 5, 8, 60)), item("leg_press", g(3, 6, 10, 12, 80))}}}
 	for _, c := range []struct {
 		name, today string
 		list        []routine
@@ -632,6 +678,14 @@ func TestPlanPast(t *testing.T) {
 		{"tampoco con historial", "2026-11-04", ab, map[string]string{"2026-10-20": before, "2026-11-02": heavy}, "50 2026-11-02 40 2026-10-20"},
 		{"y desde la segunda vez, lo suyo", "2026-11-11", ab, map[string]string{"2026-11-02": heavy, "2026-11-04": "Bench press 3x12 50kg\nLat machine 3x9 40kg\nDumbbell row 3x10 20kg",
 			"2026-11-09": heavy}, "52.5 2026-11-04 40 2026-11-04"},
+		{"ni aunque compartan más de la mitad", "2026-11-04", shared, map[string]string{"2026-11-02": sharedA}, "50 2026-11-02 40 2026-11-02"},
+		{"y la segunda vez, igual", "2026-11-11", shared, map[string]string{"2026-11-02": sharedA, "2026-11-04": lightB, "2026-11-09": sharedA}, "52.5 2026-11-04 40 2026-11-04"},
+		{"ni siendo casi iguales", "2026-11-04", twins, map[string]string{"2026-11-02": twinA}, "50 2026-11-02 40 2026-11-02"},
+		{"ni una corta que cabe en esta", "2026-11-04", short, map[string]string{"2026-11-02": shortX}, "50 2026-11-02 40 2026-11-02"},
+		{"tampoco la segunda vez", "2026-11-11", short, map[string]string{"2026-11-02": shortX, "2026-11-04": lightB, "2026-11-09": shortX}, "52.5 2026-11-04 40 2026-11-04"},
+		{"la semana 3 cambia dos de cinco", "2026-11-16", swaps, map[string]string{
+			"2026-11-02": "Bench press 3x10 50kg\nLat machine 3x10 55kg\nFace pull 3x10 15kg\nDumbbell row 3x10 20kg\nLateral raise 3x10 8kg",
+			"2026-11-09": "Bench press 3x10 55kg\nLat machine 3x9 60kg\nFace pull 3x10 15kg\nDumbbell row 3x10 20kg\nLateral raise 3x10 8kg"}, "57.5 2026-11-09 60 2026-11-09"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newWebEnv(t)
@@ -650,6 +704,50 @@ func TestPlanPast(t *testing.T) {
 					}
 					got = append(got, fmt.Sprint(it.Target.Kg), last)
 				}
+			}
+			if s := strings.Join(got, " "); s != c.want {
+				t.Errorf("%q, y no %q", s, c.want)
+			}
+		})
+	}
+}
+
+// Por días, dos sesiones con los mismos ejercicios se distinguen por el día de la semana, aunque
+// se salte alguno.
+func TestPlanPastByDays(t *testing.T) {
+	item := func(key string, lo, hi int, kg float64) routineItem {
+		return routineItem{Key: key, RestSec: 90, Goals: []goal{{Weeks: [2]int{1, 6}, Sets: 3, Min: lo, Max: hi, Kg: &kg}}}
+	}
+	same := []routine{
+		{Slot: "a", Name: "Pesado", Days: []int{1}, Items: []routineItem{item("bench_press", 3, 5, 80), item("back_squat", 3, 5, 100), item("dumbbell_row", 3, 5, 30)}},
+		{Slot: "b", Name: "Ligero", Days: []int{4}, Items: []routineItem{item("bench_press", 10, 12, 50), item("back_squat", 10, 12, 60), item("dumbbell_row", 10, 12, 20)}}}
+	shared := slices.Clone(same)
+	shared[0].Items = append(slices.Clone(same[0].Items), item("lat_pulldown", 3, 5, 70), item("face_pull", 6, 8, 20))
+	shared[1].Items = append(slices.Clone(same[1].Items), item("leg_press", 10, 12, 80), item("lying_leg_curl", 10, 12, 30))
+	const heavy, heavier, light = "Bench press 3x5 80kg\nSquat 3x5 100kg\nDumbbell row 3x5 30kg", "Bench press 3x5 82.5kg\nSquat 3x5 102.5kg\nDumbbell row 3x5 30kg",
+		"Bench press 3x12 50kg\nSquat 3x12 60kg\nDumbbell row 3x12 20kg"
+	for _, c := range []struct {
+		name, today string
+		list        []routine
+		done        map[string]string
+		want        string // la carga del press en cada una
+	}{
+		{"sin saltarse ninguno", "2026-11-12", same, map[string]string{"2026-11-02": heavy, "2026-11-05": light, "2026-11-09": heavier}, "Pesado 85 Ligero 52.5"},
+		{"se salta un jueves", "2026-11-12", same, map[string]string{"2026-11-02": heavy, "2026-11-09": heavier}, "Pesado 85 Ligero 50"},
+		{"y el siguiente se hace", "2026-11-16", same, map[string]string{"2026-11-02": heavy, "2026-11-09": heavier, "2026-11-12": light}, "Pesado 85 Ligero 52.5"},
+		{"se empieza un jueves", "2026-11-09", same, map[string]string{"2026-11-05": light}, "Pesado 80 Ligero 52.5"},
+		{"un lunes, solo lo que comparten", "2026-11-12", shared, map[string]string{"2026-11-02": heavy + "\nLat machine 3x5 70kg\nFace pull 3x8 20kg", "2026-11-09": heavier}, "Pesado 85 Ligero 50"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at(c.today)
+			for day, text := range c.done {
+				e.did("ana", day, text)
+			}
+			e.follow("ana", plan{Name: "Ciclo", From: "2026-11-02", Weeks: 6, Order: orderDays}, c.list)
+			var got []string
+			for _, r := range e.today("ana").Routines {
+				got = append(got, r.Name, fmt.Sprint(r.Items[0].Target.Kg))
 			}
 			if s := strings.Join(got, " "); s != c.want {
 				t.Errorf("%q, y no %q", s, c.want)

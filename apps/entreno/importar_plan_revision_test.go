@@ -114,6 +114,25 @@ func TestImportKeepsPastDeload(t *testing.T) {
 	}
 }
 
+// Tampoco si la revisión pasa el ejercicio a otra sesión, diga o no el fichero lo ya hecho.
+func TestImportMovesPastDeload(t *testing.T) {
+	squat, press := planEx("Sentadilla", "1,8"), planEx("Press de banca", "1,1", `2,2,"carga_pct":60`)
+	for name, a := range map[string]string{"solo lo que queda": planSes("A", squat), "completo": planSes("A", squat, press)} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			e.importPlan("ana", planDoc(planSes("A", squat, planEx("Press de banca", "1,1", `2,2,"carga_pct":60`, "3,8")), planSes("B", planEx("Peso muerto", "1,8"))))
+			e.did("ana", "2026-11-02", "Sentadilla 3x8 60kg\nPress de banca 3x8 100kg")
+			e.did("ana", "2026-11-09", "Sentadilla 3x8 60kg\nPress de banca 3x8 60kg")
+			e.at("2026-11-16")
+			e.importPlan("ana", planDoc(a, planSes("B", planEx("Peso muerto", "1,8"), planEx("Press de banca", "3,8"))))
+			if b := e.today("ana").Routines[1]; b.Name != "B" || len(b.Items) != 2 || !strings.Contains(b.Items[1].Goal, "100 kg") {
+				t.Errorf("%+v", b)
+			}
+		})
+	}
+}
+
 // Los tramos pasados que no caben no impiden guardar el cambio.
 func TestImportPastWeeksLimits(t *testing.T) {
 	e := newWebEnv(t)

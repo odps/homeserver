@@ -39,6 +39,8 @@ type plan struct {
 	Weeks  int         `json:"semanas"`
 	Order  string      `json:"orden"`
 	Phases []planPhase `json:"fases,omitempty"`
+
+	sessions []routine // las suyas, enteras, si se está siguiendo (service.program)
 }
 
 // planPhase son unas semanas seguidas, las dos incluidas.
