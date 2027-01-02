@@ -823,6 +823,13 @@ var catalog = []exercise{
 		Wger:    465, Fedb: "Preacher_Curl",
 	},
 	{
+		Key: "dumbbell_preacher_curl", Name: "Curl en banco Scott con mancuerna",
+		Aliases: []string{"dumbbell preacher curl", "db preacher curl", "dumbbell scott curl", "curl scott con mancuernas", "curl predicador con mancuerna", "curl banco predicador mancuerna", "one arm preacher curl", "curl scott a una mano", "curl en banco scott a un brazo"},
+		Kind:    "reps", Equipment: "mancuerna", Step: 2, PerSide: true,
+		Muscles: []string{"biceps"},
+		Wger:    584, Fedb: "One_Arm_Dumbbell_Preacher_Curl",
+	},
+	{
 		Key: "machine_curl", Name: "Curl de bíceps en máquina",
 		Aliases: []string{"machine curl", "biceps machine", "bicep machine", "machine preacher curl", "curl en maquina", "curl maquina"},
 		Kind:    "reps", Equipment: "maquina", Step: 5,

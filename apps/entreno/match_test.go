@@ -75,7 +75,7 @@ func TestMatchGym(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{ // estos ya se llaman así
-		"Curl en banco predicador": "preacher_curl", "curl banco predicador": "preacher_curl", "curl inverso": "reverse_curl", "press plano con barra": "bench_press",
+		"Curl en banco predicador": "preacher_curl", "curl banco predicador": "preacher_curl", "curl en banco predicador con mancuerna": "dumbbell_preacher_curl", "curl inverso": "reverse_curl", "press plano con barra": "bench_press",
 		"Rotación interna": "w1728", "Flexión de cuello con peso": "w2676", "Estiramiento de cuádriceps": "w2687", "Sentadilla profunda con apoyo": "w2696",
 	} {
 		if key, how := m.match(name); key != want || how < matchSure {
@@ -83,7 +83,7 @@ func TestMatchGym(t *testing.T) {
 		}
 	}
 	for _, name := range []string{ // pueden ser otro
-		"rotacion interna de hombro con mancuerna", "flexion de cuello", "flexión de cuello con resistencia", "curl en banco predicador con mancuerna",
+		"rotacion interna de hombro con mancuerna", "flexion de cuello", "flexión de cuello con resistencia",
 		"estiramiento de pecho", "sentadilla profunda", "sentadilla con salto", "sentadilla con pausa", "press militar sentado", "press inclinado en maquina",
 		"press declinado mancuernas", "hip thrust a una pierna", "curl femoral de pie", "elevacion lateral inclinado", "curl martillo en polea", "aductores en polea", "remo polea agarre estrecho",
 		"jalón al pecho cerrado", "dominadas con goma", "plancha con rotacion", "extension cuadriceps unilateral", "press frances barra z", "puente de gluteo con barra",
