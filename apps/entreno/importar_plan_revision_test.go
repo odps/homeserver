@@ -391,3 +391,15 @@ func TestExportJoinsRepeated(t *testing.T) {
 		t.Errorf("%+v", its[0].Goals)
 	}
 }
+
+// Una sesión opcional solo se ofrece en sus días: sin ninguno, se avisa.
+func TestImportOptionalWithoutDays(t *testing.T) {
+	const says = "«B» es opcional y no tiene día"
+	e := newWebEnv(t)
+	opt := strings.Replace(planSes("B", planEx("Sentadilla", "1,8")), `{`, `{"opcional":true,`, 1)
+	text := planDoc(planSes("A", planEx("Press de banca", "1,8")), opt)
+	wants(t, e.planUpload("ana", text, "", ""), says)
+	if b := e.planUpload("ana", strings.Replace(text, `"opcional":true`, `"opcional":true,"dias":[6]`, 1), "", ""); strings.Contains(b, says) {
+		t.Error("tiene día")
+	}
+}

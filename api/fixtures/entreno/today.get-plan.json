@@ -68,11 +68,11 @@
           "sets": 4,
           "target": {
             "reps": 6,
-            "kg": 62.5,
+            "kg": 50,
             "rir": 2
           },
-          "goal": "4×6 · 62,5 kg · RIR 2",
-          "advice": "Llegaste a 8 con RIR 2 o más en todas las series: sube a 62,5 kg y vuelve a 6.",
+          "goal": "4×6 · 50 kg · RIR 2",
+          "advice": "El plan empieza con 50 kg: busca 6–8 repeticiones dejando 2 en reserva.",
           "stalled": false,
           "rest_s": 150,
           "last": {
@@ -86,11 +86,11 @@
             },
             {
               "reps": 6,
-              "kg": 37.5
+              "kg": 30
             },
             {
               "reps": 3,
-              "kg": 52.5
+              "kg": 42.5
             }
           ]
         },

@@ -240,6 +240,9 @@ func recentMarks(list []session, today time.Time, custom map[string]string) []re
 					continue
 				}
 				ex, _ := lookup(e.Key)
+				if ex.Assisted {
+					continue
+				}
 				for _, st := range e.inKind(ex.Kind).Sets {
 					if st.Type == setRamp || st.Kg <= 0 {
 						continue

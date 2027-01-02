@@ -801,7 +801,7 @@
                           },
                           "routine_id": {
                             "type": "string",
-                            "description": "la que toca; falta si no toca ninguna"
+                            "description": "la que toca; falta si no toca ninguna, y hoy también si no es día del plan o aún no ha empezado"
                           }
                         },
                         "required": [
@@ -972,6 +972,10 @@
                                 "each_side": {
                                   "type": "boolean",
                                   "description": "lo de target es de cada lado"
+                                },
+                                "pain": {
+                                  "type": "string",
+                                  "description": "la molestia apuntada hace poco en lo que carga, para recordarla al llegar a él"
                                 }
                               },
                               "required": [

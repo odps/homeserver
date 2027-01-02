@@ -297,6 +297,14 @@ func advance(it routineItem, e exercise, past, same []done) (setLog, string, boo
 			return target, "Llegaste arriba del rango: hoy un poco más.", false
 		}
 		target.Kg = kg + step
+		if e.Assisted {
+			target.Kg = max(0, kg-step)
+			less := "baja la ayuda a " + loadText(target.Kg)
+			if target.Kg == 0 {
+				less = "prueba sin ayuda"
+			}
+			return target, fmt.Sprintf("Llegaste a %d en todas las series: %s y vuelve a %d.", it.Max, less, it.Min), false
+		}
 		top, low := fmt.Sprint(it.Max)+unitSuffix(e.Kind), fmt.Sprint(it.Min)+unitSuffix(e.Kind)
 		msg := fmt.Sprintf("Llegaste a %s con RIR %d o más en todas las series: sube a %s y vuelve a %s.", top, it.RIR, loadText(target.Kg), low)
 		if it.NoRIR {

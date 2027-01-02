@@ -237,6 +237,9 @@ func (w *web) viewPlan(d *planDraft) *importView {
 		v.Phases = append(v.Phases, planLineView{spanText(p.Weeks, 0), p.Name})
 	}
 	for i, r := range d.sessions {
+		if r.Optional && len(r.Days) == 0 {
+			v.Effects = append(v.Effects, fmt.Sprintf("«%s» es opcional y no tiene día: no te saldrá sola, ábrela tú.", r.Name))
+		}
 		x := planSessionView{Name: r.Name, Days: daysText(r.Days), Optional: r.Optional, Mobility: stepTexts(r.Mobility)}
 		if r.Warmup != nil {
 			x.Warmup = stepTexts(*r.Warmup)

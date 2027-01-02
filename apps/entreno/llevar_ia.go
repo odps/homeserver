@@ -33,7 +33,7 @@ Ayúdame con mi entrenamiento. Uso una app que importa planes en el formato de a
 - "desde": el día en que empieza la semana 1, mejor un lunes. "semanas": de 1 a %[1]d.
 - "orden": "secuencia" (toca la sesión siguiente a la última que hice, aunque me salte un día) o "dias" (manda el día de la semana).
 - "fases": "nombre" y "semanas": [primera, última], las dos incluidas.
-- "sesiones": de 1 a %[2]d, en orden. Cada una, "id", "nombre" (hasta 60 letras), "dias", "opcional" (true si saltársela no retrasa a las demás) y "ejercicios", 20 como mucho.
+- "sesiones": de 1 a %[2]d, en orden. Cada una, "id", "nombre" (hasta 60 letras), "dias", "opcional" (true si saltársela no retrasa a las demás; lleva siempre "dias", porque solo se ofrece en los suyos) y "ejercicios", 20 como mucho.
 
 ## Cada ejercicio
 - "clave" y "nombre".

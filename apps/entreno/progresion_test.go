@@ -150,6 +150,7 @@ func TestProgressTimed(t *testing.T) {
 		{"farmer_carry", 30, 40, setLog{Meters: 40, Kg: 22}, setLog{Meters: 30, Kg: 24}, "Llegaste a 40 m en todas las series: sube a 24 kg y vuelve a 30 m."},
 		{"plank", 30, 45, setLog{Seconds: 45}, setLog{Seconds: 45}, "lo más alto del rango"},
 		{"plank", 30, 45, setLog{Seconds: 60}, setLog{Seconds: 45}, "lo más alto del rango"},
+		{"assisted_pull_up", 6, 8, setLog{Reps: 8, Kg: 20}, setLog{Reps: 6, Kg: 15}, "baja la ayuda a 15 kg"},
 		{"push_up", 10, 15, setLog{Reps: 15}, setLog{Reps: 16}, "un poco más"},
 	} {
 		e, _ := lookup(c.key)
