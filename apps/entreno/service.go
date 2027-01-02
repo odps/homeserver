@@ -389,7 +389,7 @@ func setText(n int, st setLog, perSide bool) string {
 	return s
 }
 
-// rampText va detrás de una serie que no cuenta; parseRamp lo lee.
+// rampText va detrás de una serie que no cuenta; parseWarm lo lee.
 const rampText = " · aproximación"
 
 // trimNum es una cifra con los decimales que tenga (dos como mucho) y coma. Sin punto de
