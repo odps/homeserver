@@ -7,6 +7,8 @@ var exports = []app.Export{
 	{Name: "sesiones", Table: "sessions", Columns: "id, day, started_at, finished_at, source, created_at", Sealed: "sealed"},
 	{Name: "ejercicios", Table: "entries", Columns: "id, session_id, position", Sealed: "sealed"},
 	{Name: "rutinas", Table: "routines", Columns: "id, position, updated_at", Sealed: "sealed"},
+	{Name: "planes", Table: "plans", Columns: "uid, active, created_at, updated_at", Sealed: "sealed"},
+	{Name: "molestias", Table: "pains", Columns: "uid, day, created_at", Sealed: "sealed"},
 	{Name: "ejercicios_propios", Table: "custom_exercises", Columns: "id", Sealed: "sealed"},
 	{Name: "alias", Table: "aliases", Sealed: "sealed"},
 	{Name: "cuerpo", Table: "body_logs", Columns: "day, updated_at", Sealed: "sealed"},

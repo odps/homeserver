@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"homeserver/platform/app"
+	"homeserver/platform/textx"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -28,6 +29,12 @@ type routineItem struct {
 	RIR     int    `json:"rir"`  // RIR objetivo
 	RestSec int    `json:"rest"` // descanso entre series
 	Note    string `json:"note,omitempty"`
+
+	// De un plan (planes.go). Con Goals, mandan ellos sobre lo de arriba en su semana.
+	Goals    []goal `json:"objetivos,omitempty"`
+	NoRIR    bool   `json:"sin_rir,omitempty"`   // no se busca ningún RIR
+	EachSide bool   `json:"cada_lado,omitempty"` // las repeticiones son de cada lado
+	Group    string `json:"pareja,omitempty"`    // los que comparten valor se hacen alternando
 }
 
 // routine es una rutina.
@@ -42,12 +49,18 @@ type routine struct {
 	Items    []routineItem `json:"ejercicios"`
 	Warmup   *[]warmLine   `json:"calentamiento,omitempty"` // nil, automático; vacío, ninguno
 	Position int           `json:"-"`
+
+	Plan     string     `json:"plan,omitempty"`      // uid del suyo (planes.go)
+	Slot     string     `json:"sesion,omitempty"`    // cuál es dentro de él
+	Optional bool       `json:"opcional,omitempty"`  // no retrasa a las demás si no se hace
+	Mobility []warmLine `json:"movilidad,omitempty"` // al acabar
 }
 
 const errRoutine = app.Bad("la rutina necesita un nombre y al menos un ejercicio")
 
 // check valida y corrige lo que viene de un formulario o del asistente.
 func (r *routine) check() error {
+	var err error
 	r.Name = strings.TrimSpace(r.Name)
 	if r.Name == "" || len(r.Items) == 0 || len(r.Items) > 20 {
 		return errRoutine
@@ -92,7 +105,13 @@ func (r *routine) check() error {
 			it.RestSec = 90
 		}
 		it.RestSec = clamp(it.RestSec, 15, 600)
-		it.Note = strings.TrimSpace(it.Note)
+		it.Note, it.Group = strings.TrimSpace(it.Note), textx.Line(it.Group, 20)
+		if err := it.checkGoals(); err != nil {
+			return err
+		}
+	}
+	if r.Mobility, err = checkLines(r.Mobility, "La movilidad"); err != nil {
+		return err
 	}
 	return r.checkWarmup()
 }

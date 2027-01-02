@@ -32,9 +32,16 @@ type setLog struct {
 	Seconds int     `json:"seg,omitempty"`
 	Meters  float64 `json:"m,omitempty"`
 	Kg      float64 `json:"kg,omitempty"`
-	RIR     *int    `json:"rir,omitempty"` // nil: no apuntado
-	ID      string  `json:"id,omitempty"`  // de la web en el gimnasio: evita duplicar al reenviar
+	RIR     *int    `json:"rir,omitempty"`  // nil: no apuntado
+	Type    string  `json:"tipo,omitempty"` // setWork o setRamp; vacío, sale de la carga (workingSets)
+	ID      string  `json:"id,omitempty"`   // de la web en el gimnasio: evita duplicar al reenviar
 }
+
+// Los tipos de serie que se pueden decir. Sin decirlo, cuentan las del 80 % de la carga o más.
+const (
+	setWork = "trabajo"
+	setRamp = "aproximacion" // o calentamiento: no cuenta
+)
 
 // exerciseLog es un ejercicio de una sesión.
 type exerciseLog struct {

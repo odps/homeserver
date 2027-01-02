@@ -81,9 +81,9 @@ type warmLine struct {
 func (l warmLine) bad() string {
 	switch {
 	case l.Name == "":
-		return "A un paso del calentamiento le falta el nombre."
+		return "A un paso le falta el nombre."
 	case utf8.RuneCountInString(l.Name) > maxWarmName || utf8.RuneCountInString(l.Amount) > maxWarmAmount:
-		return fmt.Sprintf("Un paso del calentamiento es demasiado largo: %d letras el nombre y %d la cantidad.", maxWarmName, maxWarmAmount)
+		return fmt.Sprintf("Un paso es demasiado largo: %d letras el nombre y %d la cantidad.", maxWarmName, maxWarmAmount)
 	}
 	return ""
 }
@@ -93,22 +93,30 @@ func (r *routine) checkWarmup() error {
 	if r.Warmup == nil {
 		return nil
 	}
+	lines, err := checkLines(*r.Warmup, "El calentamiento")
+	if err == nil {
+		r.Warmup = &lines
+	}
+	return err
+}
+
+// checkLines limpia unos pasos y quita los vacíos; de es de qué son.
+func checkLines(list []warmLine, de string) ([]warmLine, error) {
 	lines := []warmLine{}
-	for _, l := range *r.Warmup {
+	for _, l := range list {
 		l.Name, l.Amount = textx.Line(l.Name, 200), textx.Line(l.Amount, 200)
 		if l == (warmLine{}) {
 			continue
 		}
 		if msg := l.bad(); msg != "" {
-			return app.Bad(msg)
+			return nil, app.Bad(msg)
 		}
 		lines = append(lines, l)
 	}
 	if len(lines) > maxWarmLines {
-		return app.Bad(fmt.Sprintf("El calentamiento tiene %d pasos como mucho.", maxWarmLines))
+		return nil, app.Bad(fmt.Sprintf("%s tiene %d pasos como mucho.", de, maxWarmLines))
 	}
-	r.Warmup = &lines
-	return nil
+	return lines, nil
 }
 
 // warmStep es un paso tal como se enseña.
