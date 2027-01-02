@@ -68,7 +68,8 @@ func TestMatchGym(t *testing.T) {
 		"curl biceps barra z": "ez_bar_curl", "dumbel curl": "dumbbell_curl", "triceps en polea con cuerda": "triceps_pushdown", "elevacion laterales": "lateral_raise",
 		"face pulls con cuerda": "face_pull", "plancha copenhage": "copenhagen_plank", "farmer walks": "farmer_carry", "press palof": "pallof_press",
 		"arnol press": "arnold_press", "cruces de polea": "cable_fly", "patada triceps": "triceps_kickback", "fondos lastrados": "dip", "dominadas lastradas": "pull_up",
-		"curl muñeca inverso": "reverse_wrist_curl", "Flexión de rodilla": "lying_leg_curl", "flexion de rodillas": "lying_leg_curl", "flexiones de rodillas": "w1218", "bench press incline": "incline_dumbbell_press", "press banco inclinado": "incline_dumbbell_press", "bulgarian split squad": "bulgarian_split_squat", "Press banca (la de siempre)": "bench_press",
+		"curl muñeca inverso": "reverse_wrist_curl", "Flexión de rodilla": "lying_leg_curl", "flexion de rodillas": "lying_leg_curl", "flexiones de rodillas": "w1218", "Flexiones en rodillas": "w1218", "flexiones con rodillas": "w1218", "flexiones rodillas": "w1218", "flexiones apoyando las rodillas": "w1218", "flexiones en rodillas lento": "w1218", "flexion de rodillas en maquina": "lying_leg_curl", "remo en maquina del fondo": "seated_row",
+		"bench press incline": "incline_dumbbell_press", "press banco inclinado": "incline_dumbbell_press", "bulgarian split squad": "bulgarian_split_squat", "Press banca (la de siempre)": "bench_press",
 	} {
 		if key, how := m.match(name); key != want || how < matchSure {
 			t.Errorf("%q: %s (%d), y no %s", name, key, how, want)
@@ -102,7 +103,8 @@ func TestMatchGym(t *testing.T) {
 // Los nombres de la persona mandan, también con una falta; y uno suyo corto no se queda con lo que
 // otro explica mejor.
 func TestMatchOwnNames(t *testing.T) {
-	m := newMatcher(map[string]string{"squat": "hack_squat", "Maquinón raro": "u3", "press": "machine_chest_press", "Flexión de cuello": "u4"})
+	m := newMatcher(map[string]string{"squat": "hack_squat", "Maquinón raro": "u3", "press": "machine_chest_press", "Flexión de cuello": "u4",
+		"Flexiones con rodillas": "u5", "Máquina al fondo": "u6"})
 	m.customs = map[string]customData{"u3": {Name: "Maquinón raro", Kind: "time"}}
 	for _, c := range []struct {
 		name, key string
@@ -114,6 +116,8 @@ func TestMatchOwnNames(t *testing.T) {
 		{"maquinonraro", "u3", matchSure},
 		{"maquinon raro cuello", "u3", matchLikely},
 		{"flexion de cuelo", "u4", matchSure},
+		{"flexiones con rodillas lento", "u5", matchSure},
+		{"maquina del fondo", "u6", matchSure},
 		{"press", "machine_chest_press", matchExact},
 		{"press plano banca", "machine_chest_press", matchLikely},
 		{"press bancs", "bench_press", matchSure},

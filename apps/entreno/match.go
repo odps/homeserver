@@ -145,9 +145,21 @@ func (m *matcher) terms(text string) (n int) {
 }
 
 // resembles dice si un texto es el nombre de un ejercicio que habría que preguntar. Muchas notas
-// también se parecen a uno («agarre ancho», «dolor lumbar»): tiene que empezar como un ejercicio.
+// también se parecen a uno («agarre ancho», «dolor lumbar»): tiene que empezar como un ejercicio o,
+// con tres palabras del catálogo, decir un movimiento («single leg hip thrust», no «a una mano»). O
+// empezar por un músculo y decir el aparato («glúteo en polea baja», no «gemelo cargado»).
 func (m *matcher) resembles(text string) bool {
 	words := strings.Fields(fold(text))
+	if m.terms(text) >= 3 && slices.ContainsFunc(words, func(w string) bool {
+		return slices.Contains(moveWords, root(w)) || slices.Contains(lateMoves, root(w))
+	}) {
+		return true
+	}
+	if len(words) > 1 && (muscleWords[root(words[0])] != "" || root(words[0]) == "femoral") && slices.ContainsFunc(words[1:], func(w string) bool {
+		return slices.Contains(gearNames, root(w))
+	}) && !slices.ContainsFunc(words, func(w string) bool { return slices.Contains(soreWords, root(w)) }) {
+		return true
+	}
 	if len(words) < 2 || !slices.Contains(moveWords, root(words[0])) && (words[0] != "peso" || root(words[1]) != "muerto") {
 		return false
 	}
@@ -156,8 +168,18 @@ func (m *matcher) resembles(text string) bool {
 }
 
 // moveWords son las palabras (root) con las que empieza el nombre de un ejercicio.
-var moveWords = strings.Fields("pres remo row curl sentadila squat jalon pulldown elevacion raise extension flexion zancada lunge deadlift " +
+var moveWords = strings.Fields("pres remo row curl sentadila squat jalon puldown elevacion raise extension flexion zancada lunge deadlift " +
 	"fondo dip dominada plancha plank apertura fly maquina machine prensa crunch encogimiento shrug patada kickback puente bridge cruce rotacion aducion abducion")
+
+// lateMoves son las que dicen un movimiento detrás de otras.
+var lateMoves = strings.Fields("muerto pul push thrust cary swing")
+
+// gearNames es con qué se hace un ejercicio que se nombra por el músculo, y soreWords, lo que se dice
+// de un músculo que duele.
+var (
+	gearNames = strings.Fields("polea maquina cuerda mancuerna bara sentado sentada cable machine dumbel seated")
+	soreWords = strings.Fields("cargado cargada molesto molesta tocado tocada dolor duele dolorido dolorida tenso tensa fatigado fatigada recto recta")
+)
 
 func (m *matcher) name(key string) string { return exerciseName(key, m.customs[key].Name, nil) }
 
@@ -185,6 +207,13 @@ func (m *matcher) ask(name string) (string, error) {
 	return key, nil
 }
 
+var (
+	// «Flexiones en rodillas» son de pecho; «flexión de rodilla», un curl femoral. Sin el plural no
+	// se distinguen (root).
+	rePushUp = lazyRe(`(?i)\bflexiones\b(.*\brodillas\b)`)
+	rePlace  = lazyRe(`(?i)(?:^|\s+)(?:(?:del|al|el) fondo|de al lado)\b`) // «máquina del fondo»
+)
+
 // maxNameWords: un nombre con más palabras es una frase.
 const maxNameWords = 12
 
@@ -201,10 +230,20 @@ func (m *matcher) match(name string) (string, matchKind) {
 	if key, ok := m.glued(folded); ok {
 		return key, matchSure
 	}
+	h, how := m.similar(name)
+	plain := rePlace().ReplaceAllString(rePushUp().ReplaceAllString(name, "push up$1"), "")
+	if plain != name && (how < matchSure || h.from != fromUser) {
+		h, how = m.similar(plain)
+	}
+	return h.key, how
+}
+
+// similar es match sin los nombres tal cual.
+func (m *matcher) similar(name string) (hit, matchKind) {
 	main, aside, _ := strings.Cut(name, "(")
 	words := m.read(main, aside)
 	if len(words) == 0 || len(words) > maxNameWords {
-		return "", matchNone
+		return hit{}, matchNone
 	}
 	var sure, likely hit
 	two := false // dos ejercicios igual de seguros
@@ -235,13 +274,13 @@ func (m *matcher) match(name string) (string, matchKind) {
 	}
 	switch {
 	case two:
-		return sure.key, matchLikely
+		return sure, matchLikely
 	case sure.key != "":
-		return sure.key, matchSure
+		return sure, matchSure
 	case likely.key != "" && likely.score >= .4:
-		return likely.key, matchLikely
+		return likely, matchLikely
 	}
-	return "", matchNone
+	return hit{}, matchNone
 }
 
 // word es una palabra escrita y las del catálogo que pueden ser.

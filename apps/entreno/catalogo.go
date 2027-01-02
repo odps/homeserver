@@ -862,7 +862,7 @@ var catalog = []exercise{
 	// --- Tríceps ---
 	{
 		Key: "triceps_pushdown", Name: "Jalón de tríceps en polea (pushdown)",
-		Aliases: []string{"triceps pushdown", "tricep pushdown", "pushdown", "pushdowns", "push down", "rope pushdown", "cable pushdown", "triceps rope", "triceps polea", "jalon de triceps", "pushdown al cavo"},
+		Aliases: []string{"triceps pushdown", "tricep pushdown", "pushdown", "pushdowns", "push down", "rope pushdown", "cable pushdown", "triceps rope", "triceps polea", "extension de triceps en polea", "jalon de triceps", "pushdown al cavo"},
 		Kind:    "reps", Equipment: "polea", Step: 5,
 		Muscles: []string{"triceps"},
 		Wger:    805, Fedb: "Triceps_Pushdown_-_Rope_Attachment",

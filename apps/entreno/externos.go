@@ -117,6 +117,7 @@ func loadExternal() {
 
 // moreNames son otros nombres, en español, para algunos de wger.
 var moreNames = map[int][]string{
+	1218: {"flexiones en rodillas", "push up de rodillas", "push up apoyando rodillas", "push up con rodillas apoyadas"}, // y rePushUp
 	1728: {"rotacion interna", "rotacion interna en polea"},
 	2676: {"flexion de cuello con peso"},
 	2687: {"estiramiento de cuadriceps"},
