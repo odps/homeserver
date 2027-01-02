@@ -276,6 +276,8 @@ Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Compra y Hábitos, que se t
   (`adb shell am freeze --sticky io.github.odps.homeserver`): la alarma espera. Por eso la cuenta la lleva un servicio en primer plano
   (`ServicioDescanso`), que Android no congela, y que la acaba él mismo si la alarma no llega. Si la persona ha restringido la app en
   Ajustes, el servicio no puede estar en primer plano: queda la alarma.
+- El calentamiento llega hecho del servidor (`warmup` en la rutina, `ramp` en el ejercicio; sin ellos no sale nada) y no se apunta: lo
+  marcado está en `EntrenoMesa.calentado`, así que no cuenta en las series ni empieza un descanso. Se cambia en la web.
 - El catálogo se trae una vez al día y no se `mira`: si no, bajaría entero detrás de cada serie.
 
 ## Agenda

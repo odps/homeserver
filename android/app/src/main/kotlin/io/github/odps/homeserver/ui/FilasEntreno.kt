@@ -121,6 +121,9 @@ fun rutinaAhora(v: EntrenoHoy, elegida: String?, hoy: LocalDate, mesa: EntrenoMe
 /** Empieza [rutina]: lo que se añadiera a otra no va con ella. */
 fun EntrenoMesa.empieza(rutina: String) = if (this.rutina == rutina) this else copy(rutina = rutina, anadidos = emptyList())
 
+/** Una serie de aproximación, en [EntrenoMesa.calentado]. */
+fun marcaDe(p: EntrenoPlan, s: EntrenoSerie) = "${p.clave} ${textoSerie(s)}"
+
 /** Series hechas de las que tocan. Las de más no cuentan. */
 fun hechasDe(r: EntrenoRutina, v: EntrenoHoy) = r.ejercicios.sumOf { minOf(v.hechas(it.clave).size, it.series) }
 fun seriesDe(r: EntrenoRutina) = r.ejercicios.sumOf { it.series }

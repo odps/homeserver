@@ -56,6 +56,17 @@ data class EntrenoRutina(
     @SerialName("items") val ejercicios: List<EntrenoPlan> = emptyList(),
     /** Lo que dura, si la persona lo ha dicho. */
     @SerialName("minutes") val minutos: Int? = null,
+    @SerialName("warmup") val calentamiento: List<EntrenoPaso> = emptyList(),
+)
+
+/** Un paso del calentamiento. */
+@Serializable
+data class EntrenoPaso(
+    val id: String,
+    @SerialName("name") val nombre: String,
+    /** «10 por lado», «5 min». */
+    @SerialName("amount") val cantidad: String = "",
+    @SerialName("how") val como: String? = null,
 )
 
 @Serializable
@@ -79,6 +90,8 @@ data class EntrenoPlan(
     @SerialName("rest_s") val descanso: Int = 0,
     @SerialName("note") val nota: String? = null,
     @SerialName("last") val ultima: EntrenoUltima? = null,
+    /** Antes de la primera serie, con menos peso. No se apuntan. */
+    @SerialName("ramp") val aproximacion: List<EntrenoSerie> = emptyList(),
 )
 
 @Serializable
@@ -150,6 +163,8 @@ data class EntrenoMesa(
     /** Con cuál se ha empezado. */
     val rutina: String? = null,
     val anadidos: List<EntrenoPlan> = emptyList(),
+    /** Lo marcado del calentamiento. Si se cambia de rutina, sigue hecho. */
+    val calentado: Set<String> = emptySet(),
 )
 
 @Serializable
