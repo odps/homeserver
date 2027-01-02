@@ -80,7 +80,11 @@ func (a *agent) gotLocation(ctx context.Context, tg telegram, chat int64, m *tgM
 	}
 	now := time.Now()
 	l := location{Lat: m.Location.Latitude, Lon: m.Location.Longitude, At: now, Until: now.Add(locationTTL)}
-	if old, ok := a.store.location(ctx, chat); ok && old.Live && quiet {
+	old, ok := a.store.location(ctx, chat)
+	if quiet && !ok { // se ha borrado: que no vuelva sola
+		return
+	}
+	if ok && old.Live && quiet {
 		l.Until, l.Live, l.Zone = old.Until, true, old.Zone
 	}
 	if m.Location.LivePeriod > 0 && !quiet {

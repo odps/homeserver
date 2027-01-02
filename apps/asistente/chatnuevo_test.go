@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +108,8 @@ func TestBorrarElChat(t *testing.T) {
 	}
 	if code, body := x.api("chat.send", campos{"id": "llena-uno-1", "text": "llama al 612 345 678"}); code != 200 {
 		t.Errorf("repetido desde la app: %d %s", code, body)
+	} else if !strings.Contains(body, fmt.Sprintf(`"seq":%d`, r.Seq)) { // con él, la app lo da ya por hecho
+		t.Errorf("repetido desde la app, sin el último seq: %s", body)
 	}
 
 	// Y se sigue hablando, con seq hacia delante y las etiquetas desde el principio.
@@ -379,12 +383,23 @@ func TestBorrarEnTelegram(t *testing.T) {
 	for len(x.llegado) > 0 {
 		<-x.llegado
 	}
-	m := msg(42, "")
-	m.Date = time.Now().Add(-time.Hour).Unix()
-	x.pressed(ctx, tg, x.conf, &tgCallback{ID: "q", From: tgUser{ID: 42}, Data: "b:Llama a «TEL_1»", Message: m})
-	if len(x.llegado) != 0 || !strings.Contains(x.tg.last(), "ya no vale") {
-		t.Errorf("%d turnos: %s", len(x.llegado), x.tg.last())
+	deAntes := func(cuando string) {
+		t.Helper()
+		m := msg(42, "")
+		m.Date = time.Now().Add(-time.Hour).Unix()
+		x.pressed(ctx, tg, x.conf, &tgCallback{ID: "q", From: tgUser{ID: 42}, Data: "b:Llama a «TEL_1»", Message: m})
+		if len(x.llegado) != 0 || !strings.Contains(x.tg.last(), "ya no vale") {
+			t.Errorf("%s: %d turnos: %s", cuando, len(x.llegado), x.tg.last())
+		}
 	}
+	deAntes("recién borrada")
+	// Ni cuando la etiqueta ya es de otro, ni empezando otra vez sin borrar.
+	x.contes = func(context.Context, turno) (cierre, []ask) { return cierre{Estado: turnoHecho, Texto: "vale"}, nil }
+	x.espera(x.escribe("otra-uno-1", "llama al 699 111 222"))
+	<-x.llegado
+	deAntes("hablado después")
+	x.bien("chat.clear", campos{"keep": true})
+	deAntes("y empezada otra")
 	apptest.NoPlain(t, x.store.db, "events", "612 345", "La colmena")
 }
 
@@ -408,5 +423,50 @@ func TestElModeloNoBorraElChat(t *testing.T) {
 		if strings.Contains(s, "Leer después") {
 			t.Errorf("%s: %s", app, s)
 		}
+	}
+}
+
+// Lo que esperaba un sí se retira también en su app: el botón de Telegram puede seguir ahí.
+func TestBorrarRetiraLasPreguntas(t *testing.T) {
+	x := nuevoChat(t)
+	pedido := make(chan ops.ConfirmRequest, 5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in ops.ConfirmRequest
+		json.NewDecoder(r.Body).Decode(&in)
+		pedido <- in
+		json.NewEncoder(w).Encode(ops.ConfirmReply{})
+	}))
+	t.Cleanup(srv.Close)
+	x.apps.ops = map[string]opsApp{"libros": {srv.URL, func(*http.Request) {}}}
+	x.conf.Apps = append(x.conf.Apps, "libros")
+	x.config.Store(&x.conf)
+	x.llenaChat()
+	x.bien("chat.clear", campos{})
+	select {
+	case in := <-pedido:
+		if !in.Cancel || in.User != "ana" {
+			t.Errorf("%+v", in)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("la app no se entera")
+	}
+}
+
+// Una actualización de la ubicación en tiempo real renueva la que hay; no trae de vuelta la borrada.
+func TestBorrarLaUbicacionEnDirecto(t *testing.T) {
+	x := nuevoChat(t)
+	x.geo.Nominatim = fakeGeo(t).URL
+	ctx, tg := t.Context(), x.agent.tg(x.conf)
+	m := msg(42, "")
+	m.Location = &tgLocation{Latitude: 40.5, Longitude: -3.6, LivePeriod: 3600}
+	x.gotLocation(ctx, tg, 42, m, false)
+	x.gotLocation(ctx, tg, 42, m, true)
+	if x.cuenta(`SELECT count(*) FROM locations`) != 1 {
+		t.Fatal("no la guarda")
+	}
+	x.bien("chat.clear", campos{})
+	x.gotLocation(ctx, tg, 42, m, true)
+	if n := x.cuenta(`SELECT count(*) FROM locations`); n != 0 {
+		t.Errorf("vuelve sola: %d", n)
 	}
 }

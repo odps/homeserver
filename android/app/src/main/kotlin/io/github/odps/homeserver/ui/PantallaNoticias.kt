@@ -80,8 +80,9 @@ import kotlinx.coroutines.launch
 
 private enum class SeccionNoticias(val nombre: String) { HOY("Hoy"), GUARDADOS("Guardados"), ARCHIVO("Archivo") }
 
+/** [vuelve]: a donde estaba el enlace que ha abierto Guardados. Al tocar una solapa, [olvida]. */
 @Composable
-fun PantallaNoticias(nucleo: Homeserver, alDia: (String) -> Unit) {
+fun PantallaNoticias(nucleo: Homeserver, vuelve: (() -> Unit)?, olvida: () -> Unit, alDia: (String) -> Unit) {
     val inicio by nucleo.inicio.estado.collectAsStateWithLifecycle()
     val conGuardados = inicio.valor?.dentroDe("leer") == "noticias"
     val app = LocalContext.current.aplicacion
@@ -100,7 +101,7 @@ fun PantallaNoticias(nucleo: Homeserver, alDia: (String) -> Unit) {
         }
         app.seccionTocada.value = null
     }
-    BackHandler(esta != SeccionNoticias.HOY) { elegida = SeccionNoticias.HOY }
+    BackHandler(esta != SeccionNoticias.HOY) { if (vuelve != null && esta == SeccionNoticias.GUARDADOS) vuelve() else elegida = SeccionNoticias.HOY }
     val web = web(nucleo)
     Column(Modifier.fillMaxSize()) {
         // Un artículo se lee sin nada encima.
@@ -108,7 +109,10 @@ fun PantallaNoticias(nucleo: Homeserver, alDia: (String) -> Unit) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(start = Medida.s3, end = 4.dp)) {
                     FlowRow(Modifier.weight(1f).selectableGroup(), Arrangement.spacedBy(22.dp)) {
-                        SeccionNoticias.entries.filter { it != SeccionNoticias.GUARDADOS || conGuardados }.forEach { s -> Solapa(s.nombre, s == esta) { elegida = s } }
+                        SeccionNoticias.entries.filter { it != SeccionNoticias.GUARDADOS || conGuardados }.forEach { s -> Solapa(s.nombre, s == esta) {
+                            olvida()
+                            elegida = s
+                        } }
                     }
                     if (esta == SeccionNoticias.GUARDADOS) MenuALaWeb(GUARDADOS_EN_LA_WEB) { web.abre(app = "leer") }
                     else BotonIcono(Iconos.ajustes, "Ajustes de Noticias, en el navegador") { web.abre(ruta = "/noticias/ajustes") }

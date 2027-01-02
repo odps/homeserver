@@ -206,6 +206,9 @@ func (s *subidas) apiSend(ctx context.Context, c config, in pideEnvio) (any, err
 		p.Opcion = &opcionElegida{in.Message, *in.Option}
 	}
 	rec, seq, err := s.a.recibeWeb(ctx, c, p)
+	if err == nil && rec.Borrado {
+		seq, err = s.a.store.ultimoSeq(ctx, conversacion(c))
+	}
 	return recibido{Turn: rec.Turno, Seq: seq}, err
 }
 
@@ -220,6 +223,9 @@ func (s *subidas) apiAttach(rw http.ResponseWriter, r *http.Request) {
 		var rec recibo
 		_, rec, out.Text, err = s.recibeSubida(rw, r, c)
 		out.Turn = rec.Turno
+		if err == nil && rec.Borrado {
+			out.Seq, err = s.a.store.ultimoSeq(r.Context(), conversacion(c))
+		}
 	}
 	s.contestaAPI(rw, r, out, err)
 }

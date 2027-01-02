@@ -215,7 +215,11 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     fun dentroDe(id: String) = nucleo.inicio.estado.value.valor?.dentroDe(id)
     fun sitio(enlace: String) = sitioDe(enlace, suyas(), nucleo.inicio.estado.value.valor?.chat == true)
 
+    /** A Guardados se ha entrado por un enlace de aquí, y «atrás» vuelve. */
+    var vuelveA by rememberSaveable { mutableStateOf<String?>(null) }
+
     fun ve(a: String) {
+        vuelveA = null
         // Las apps cuelgan de donde se abrieron: no se guardan, o su pestaña volvería a ellas en vez de a lo suyo.
         if (nav.popBackStack(APP, inclusive = true) && nav.currentDestination?.route == a) return
         nav.navigate(a) {
@@ -227,6 +231,7 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     /** A su portada, y no al día que se dejó abierto. [seccion]: la suya o la de la app que lleva dentro. */
     fun aNoticias(seccion: String) {
         app.seccionTocada.value = seccion
+        vuelveA = null
         if (nav.currentDestination?.route == NOTICIAS) return
         ve(NOTICIAS)
         nav.popBackStack(NOTICIAS, inclusive = false)
@@ -252,7 +257,12 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
     fun abre(ruta: String) {
         val id = ruta.substringAfter("app/", "")
         val donde = dentroDe(id)
-        if (ruta == NOTICIAS || donde == NOTICIAS) return aNoticias(id.ifEmpty { NOTICIAS })
+        if (ruta == NOTICIAS || donde == NOTICIAS) {
+            val de = nav.currentDestination?.route
+            aNoticias(id.ifEmpty { NOTICIAS })
+            if (donde == NOTICIAS && (de == AVISOS || de == TALIA)) vuelveA = de
+            return
+        }
         if (ruta in RAICES) return ve(ruta)
         if (ruta.startsWith("$NOTICIAS/")) ve(NOTICIAS) // un día cuelga de su pestaña
         if (id.isNotEmpty()) app.seccionTocada.value = id
@@ -362,7 +372,7 @@ private fun Dentro(nucleo: Homeserver, union: Union) {
                     popExitTransition = { if (initialState.destination.route in DENTRO) saleDeLado() else fadeOut(corto(120)) },
                 ) {
                     composable(INICIO) { PantallaInicio(nucleo, inicioOtraVez, { ve(NOTICIAS) }, { ve(AVISOS) }, { ve(TALIA) }) { aApp(it) } }
-                    composable(NOTICIAS) { Tema(AcentoNoticias) { PantallaNoticias(nucleo) { nav.navigate(Rutas.dia(it)) } } }
+                    composable(NOTICIAS) { Tema(AcentoNoticias) { PantallaNoticias(nucleo, vuelveA?.let { { ve(it) } }, { vuelveA = null }) { nav.navigate(Rutas.dia(it)) } } }
                     composable(DIA) { e ->
                         Tema(AcentoNoticias) { PantallaDia(nucleo, e.arguments?.getString("dia").orEmpty()) { nav.popBackStack(DIA, inclusive = true) } }
                     }

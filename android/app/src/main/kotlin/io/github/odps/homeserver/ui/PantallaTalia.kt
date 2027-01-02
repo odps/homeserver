@@ -78,6 +78,7 @@ import io.github.odps.homeserver.nucleo.EstadoChat
 import io.github.odps.homeserver.nucleo.EstadoPendiente
 import io.github.odps.homeserver.nucleo.Homeserver
 import io.github.odps.homeserver.nucleo.fallo
+import java.time.Instant
 import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,7 +147,11 @@ fun PantallaTalia(nucleo: Homeserver, aqui: (String) -> Boolean) {
                 empieza = { borra ->
                     app.ambito.launch {
                         val no = chat.empieza(borra).fallo()
-                        if (no != null) voz.di(no.texto) else if (borra) app.notificaciones.quitaChat()
+                        if (no != null) voz.di(no.texto)
+                        else if (borra) {
+                            app.notificaciones.quitaChat()
+                            voz.di("Conversación borrada.")
+                        }
                     }
                 },
                 prueba = chat::hayRed,
@@ -229,7 +234,9 @@ fun Conversacion(e: EstadoChat, manos: Manos, barra: SnackbarHostState) {
     }
 
     val voz = LocalVoz.current
-    val nada = e.de != null && e.elementos.isEmpty()
+    // Lo guardado puede ser de esta mañana, y haberse hablado después por otro sitio.
+    val desde = remember { Instant.now() }
+    val nada = e.de?.isAfter(desde) == true && !e.cargando && e.fallo == null && e.elementos.isEmpty()
     LaunchedEffect(aMano.vaciar, nada) {
         if (!aMano.vaciar || !nada) return@LaunchedEffect
         aMano.vaciar = false

@@ -559,9 +559,9 @@ func (w *web) markPost(rw http.ResponseWriter, r *http.Request, who app.Identity
 }
 
 // markBack vuelve a donde se pulsó: Hoy, la ficha del hábito o la portada de la Agenda. Un
-// error lo cuenta Hoy.
+// error, o un día que no es hoy (la página se quedó abierta), lo cuenta Hoy.
 func (w *web) markBack(rw http.ResponseWriter, r *http.Request, id int64, day time.Time, problem string) {
-	if problem == "" && origin(r, r.PostForm.Get("desde")) != "" {
+	if problem == "" && day.Equal(w.svc.today()) && origin(r, r.PostForm.Get("desde")) != "" {
 		httpx.BackTo(rw, r, juntas.Agenda.App, "/#h"+idStr(id), "")
 		return
 	}

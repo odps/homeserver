@@ -370,7 +370,8 @@ fun PantallaAgenda(nucleo: Homeserver, vuelve: () -> Unit) {
         }
     }
     if (nuevaTarea) HojaTareaAgenda("Tarea nueva", AgendaEscrito("", deSerie), hoy, { nuevaTarea = false }, { x -> manos.apunta(x, hoy, seVe = x.dia == deSerie) })
-    hojaHabito?.let { h ->
+    // Igual que abajo: sin los hábitos leídos del disco, la hoja se cerraría sola.
+    hojaHabito?.takeIf { it == NUEVO_HABITO || deHabitos?.valor != null }?.let { h ->
         HojasHabitos(h, { hojaHabito = it }, deHabitos?.valor ?: HabitosPantalla(), noDeHabitos, hoy, hoy, manosHabitos) { voz.di("Hábito creado: ${it.nombre}", "Ver", { ve(Pestana.HABITOS) }) }
     }
     nuevo?.let { (dia, hora) ->

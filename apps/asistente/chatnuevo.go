@@ -37,7 +37,7 @@ func (a *agent) chatNuevo(ctx context.Context, c config, guarda bool) (seq int64
 		return 0, errOcupada
 	}
 	dueno := c.AppsUser
-	var enTelegram []filaAsk
+	var pendientes []filaAsk
 	err = pgx.BeginFunc(ctx, a.store.db, func(tx pgx.Tx) error {
 		if err := cogeRecuerdos(ctx, tx, dueno); err != nil { // lo primero, como en enRecuerdos
 			return err
@@ -67,7 +67,7 @@ func (a *agent) chatNuevo(ctx context.Context, c config, guarda bool) (seq int64
 			}
 			return err
 		}
-		if enTelegram, err = a.store.borraConversacion(ctx, tx, chat, dueno); err != nil {
+		if pendientes, err = a.store.borraConversacion(ctx, tx, chat, dueno); err != nil {
 			return err
 		}
 		if tipoEvento(ultimo) != evBorrada {
@@ -84,10 +84,20 @@ func (a *agent) chatNuevo(ctx context.Context, c config, guarda bool) (seq int64
 		a.answered = nil
 		a.mu.Unlock()
 		q.olvidaOrdenes()
-		if c.TelegramToken != "" && len(enTelegram) > 0 {
-			a.once("quitar botones", func(ctx context.Context) {
-				for _, p := range enTelegram {
-					a.quitaBotones(ctx, a.tg(c), chat, p.TgMessage, p.Texto+" — "+saidGone)
+		if len(pendientes) > 0 {
+			a.once("quitar preguntas", func(ctx context.Context) {
+				// Primero en su app: si en Telegram no se puede quitar un botón, que ya no haga nada.
+				for _, p := range pendientes {
+					if p.App != appPropia && time.Now().Before(p.Caduca) {
+						if _, _, err := a.confirmAny(ctx, c, p.App, p.Codigo, true); err != nil {
+							a.log.Warn("retirar una pregunta", "app", p.App, "err", app.Cause(err))
+						}
+					}
+				}
+				for _, p := range pendientes {
+					if c.TelegramToken != "" && p.TgMessage != 0 {
+						a.quitaBotones(ctx, a.tg(c), chat, p.TgMessage, p.Texto+" — "+saidGone)
+					}
 				}
 			})
 		}
@@ -97,16 +107,15 @@ func (a *agent) chatNuevo(ctx context.Context, c config, guarda bool) (seq int64
 }
 
 // borraConversacion borra lo que es de la cuenta: de los mensajes, lo de cuando el chat era de otra
-// no lo ve nadie, y se va solo a los treinta días. Devuelve las preguntas que siguen con sus
-// botones en Telegram.
-func (s store) borraConversacion(ctx context.Context, tx pgx.Tx, chat int64, dueno string) (enTelegram []filaAsk, err error) {
-	rows, err := tx.Query(ctx, `DELETE FROM asks WHERE chat_id = $1 AND owner IN ($2, '') RETURNING state, coalesce(tg_message, 0), sealed`, chat, dueno)
+// no lo ve nadie, y se va solo a los treinta días. Devuelve las preguntas que seguían pendientes.
+func (s store) borraConversacion(ctx context.Context, tx pgx.Tx, chat int64, dueno string) (pendientes []filaAsk, err error) {
+	rows, err := tx.Query(ctx, `DELETE FROM asks WHERE chat_id = $1 AND owner IN ($2, '') RETURNING state, coalesce(tg_message, 0), expires_at, sealed`, chat, dueno)
 	if err != nil {
 		return nil, err
 	}
 	todas, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (q filaAsk, err error) {
 		var sealed []byte
-		if err := r.Scan(&q.Estado, &q.TgMessage, &sealed); err != nil || q.Estado != askPendiente || q.TgMessage == 0 {
+		if err := r.Scan(&q.Estado, &q.TgMessage, &q.Caduca, &sealed); err != nil || q.Estado != askPendiente {
 			return q, err
 		}
 		return q, s.box.OpenJSON(sealAsk, sealed, &q.askGuardada)
@@ -115,8 +124,8 @@ func (s store) borraConversacion(ctx context.Context, tx pgx.Tx, chat int64, due
 		return nil, err
 	}
 	for _, q := range todas {
-		if q.Estado == askPendiente && q.TgMessage != 0 {
-			enTelegram = append(enTelegram, q)
+		if q.Estado == askPendiente {
+			pendientes = append(pendientes, q)
 		}
 	}
 	for _, q := range []string{
@@ -139,8 +148,12 @@ func (s store) borraConversacion(ctx context.Context, tx pgx.Tx, chat int64, due
 			return nil, err
 		}
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO kv (key, value) VALUES ($1, (extract(epoch FROM clock_timestamp()) * 1000000)::bigint::text)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, claveBorrado(chat)); err != nil {
+		return nil, err
+	}
 	_, err = tx.Exec(ctx, `DELETE FROM memories WHERE owner = $1 AND state = 'pendiente'`, dueno)
-	return enTelegram, err
+	return pendientes, err
 }
 
 // olvidaOrdenes quita lo que se contestó a las órdenes. Su id se queda: un /gasto que el móvil
@@ -221,11 +234,12 @@ func (a *agent) pulsaBorrar(ctx context.Context, c config, dato string) aviso {
 // deLoBorrado dice si un mensaje de Telegram es de antes de borrar la conversación. Las etiquetas de
 // sus botones ya no son de nadie, o son de otro dato. Sin fecha es que es muy viejo.
 func (s store) deLoBorrado(ctx context.Context, chat, fecha int64) (si bool) {
-	s.db.QueryRow(ctx, `SELECT c.reset_at > to_timestamp($2::bigint) AND NOT EXISTS
-			(SELECT 1 FROM messages m WHERE m.chat_id = c.chat_id AND m.created_at <= c.reset_at)
-		FROM chats c WHERE c.chat_id = $1`, chat, fecha).Scan(&si)
+	s.db.QueryRow(ctx, `SELECT value::bigint > $2::bigint * 1000000 FROM kv WHERE key = $1`, claveBorrado(chat), fecha).Scan(&si)
 	return si
 }
+
+// claveBorrado guarda en kv cuándo se borró la conversación. reset_at no vale: también lo mueve /nuevo.
+func claveBorrado(chat int64) string { return "borrado:" + strconv.FormatInt(chat, 10) }
 
 // ---- En la página ----
 

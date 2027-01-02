@@ -14,9 +14,12 @@ import (
 // dice con cuáles van, y solo entre ellas puede una mandar a la otra.
 func TestAppsJuntas(t *testing.T) {
 	h := newHarness(t)
-	var visto http.Header
+	visto := make(chan http.Header, 1)
 	app := atiende(t, func(w http.ResponseWriter, r *http.Request) {
-		visto = r.Header.Clone()
+		if r.URL.Path == "/health" { // Administración la mira por su cuenta
+			return
+		}
+		visto <- r.Header.Clone()
 		if to := r.URL.Query().Get("a"); to != "" {
 			w.Header().Set(httpx.VuelveHeader, to)
 		}
@@ -80,7 +83,7 @@ func TestAppsJuntas(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if got := strings.Join(visto.Values(httpx.JuntasHeader), ","); got != c.juntas {
+		if got := strings.Join((<-visto).Values(httpx.JuntasHeader), ","); got != c.juntas {
 			t.Errorf("%s en %s: va con %q", c.user, c.path, got)
 		}
 		if got := resp.Header.Get("Location"); got != c.loc || resp.Header.Get(httpx.VuelveHeader) != "" {

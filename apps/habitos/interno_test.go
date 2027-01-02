@@ -119,6 +119,7 @@ func TestBackToAgenda(t *testing.T) {
 		{"crear sin venir de allí", "ana", true, "/habito/nuevo", form("nombre", "Andar", "tipo", "si_no", "frecuencia", "diaria"), "/habito/3?ok=creado", ""},
 		{"marcar", "ana", true, "/marcar", form("habito", "1", "dia", today, "accion", "hecho", "desde", "agenda"), "/#h1", "agenda"},
 		{"marcar lo de mañana", "ana", true, "/marcar", form("habito", "1", "dia", fmtes.ISODay(ago(-1)), "accion", "hecho", "desde", "agenda"), "/?dia=2026-11-13&mal=dia#h1", ""},
+		{"marcar lo de ayer, en una página de ayer", "ana", true, "/marcar", form("habito", "1", "dia", fmtes.ISODay(ago(1)), "accion", "hecho", "desde", "agenda"), "/?dia=2026-11-11#h1", ""},
 		{"marcar con una dirección", "ana", true, "/marcar", form("habito", "1", "dia", today, "accion", "hecho", "desde", "//example.com"), "/#h1", ""},
 		{"marcar sin la Agenda", "ana", false, "/marcar", form("habito", "1", "dia", today, "accion", "hecho", "desde", "agenda"), "/#h1", ""},
 	} {

@@ -53,8 +53,8 @@ class FilasTest {
 
     @Test
     fun `borrar la conversacion es una orden, y borrar una nota es otra`() {
-        assertEquals(listOf(true, true, true), listOf("/borrar", " /Borrar\n", "/borrar todo").map(::pideBorrar))
-        assertEquals(listOf(false, false, false), listOf("/borrarnota 3", "borrar", "¿qué hace /borrar?").map(::pideBorrar))
+        assertEquals(listOf(true, true), listOf("/borrar", " /Borrar\n").map(::pideBorrar))
+        assertEquals(listOf(false, false, false, false), listOf("/borrarnota 3", "/borrar 12", "borrar", "¿qué hace /borrar?").map(::pideBorrar))
     }
 
     @Test
