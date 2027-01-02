@@ -133,7 +133,7 @@ func (s store) moveExercise(ctx context.Context, owner, from, to string, names [
 			return nil
 		}
 		// Las rutinas: el ejercicio cambia de clave (si la rutina ya tiene el
-		// bueno, se deja como está).
+		// bueno, se juntan o se deja como está).
 		rows, _ = tx.Query(ctx, `SELECT id, sealed FROM routines WHERE owner = $1 FOR UPDATE`, owner)
 		type rrow struct {
 			id int64
@@ -152,10 +152,24 @@ func (s store) moveExercise(ctx context.Context, owner, from, to string, names [
 		}
 		for _, x := range rs {
 			i := slices.IndexFunc(x.r.Items, func(it routineItem) bool { return it.Key == from })
-			if i < 0 || slices.ContainsFunc(x.r.Items, func(it routineItem) bool { return it.Key == to }) {
+			if i < 0 {
 				continue
 			}
+			j := slices.IndexFunc(x.r.Items, func(it routineItem) bool { return it.Key == to })
+			if j >= 0 {
+				one, ok := takeTurns(x.r.Items[i], x.r.Items[j])
+				if !ok {
+					continue
+				}
+				if one.Key == to {
+					i, j = j, i
+				}
+				x.r.Items[i] = one
+			}
 			x.r.Items[i].Key = to
+			if j >= 0 {
+				x.r.Items = slices.Delete(x.r.Items, j, j+1)
+			}
 			sealed, err := s.box.SealJSON(sealRoutine, x.r)
 			if err != nil {
 				return err
@@ -168,6 +182,19 @@ func (s store) moveExercise(ctx context.Context, owner, from, to string, names [
 		return nil
 	})
 	return res, err
+}
+
+// takeTurns junta dos ejercicios de una sesión que no coinciden ninguna semana, como el que dejó
+// una revisión del plan y el que lo cambió. Es el que acaba más tarde, con las semanas de los dos.
+func takeTurns(a, b routineItem) (routineItem, bool) {
+	if len(a.Goals) == 0 || len(b.Goals) == 0 {
+		return a, false
+	}
+	if a.Goals[len(a.Goals)-1].Weeks[1] < b.Goals[len(b.Goals)-1].Weeks[1] {
+		a, b = b, a
+	}
+	a.Goals = slices.Concat(b.Goals, a.Goals)
+	return a, a.checkGoals() == nil
 }
 
 // validExercise dice si la clave es del catálogo o un ejercicio propio.

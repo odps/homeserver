@@ -410,3 +410,16 @@ func (f planFile) lastWeek() (last int, open bool) {
 	}
 	return last, open
 }
+
+// firstWeek es la primera semana de la que hablan sus ejercicios.
+func (f planFile) firstWeek() int {
+	first := maxPlanWeeks
+	for _, s := range f.sessions {
+		for _, it := range s.items {
+			for _, g := range it.Goals {
+				first = min(first, g.Weeks[0])
+			}
+		}
+	}
+	return first
+}

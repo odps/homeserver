@@ -58,9 +58,14 @@ type routine struct {
 	Slot     string     `json:"sesion,omitempty"`    // cuál es dentro de él
 	Optional bool       `json:"opcional,omitempty"`  // no retrasa a las demás si no se hace
 	Mobility []warmLine `json:"movilidad,omitempty"` // al acabar
+	Left     bool       `json:"fuera,omitempty"`     // ya no está en el plan: sigue solo en las semanas que le quedaban
 
 	turn *turn // en qué semana se está viendo (routine.on)
 }
+
+// gone dice si, vista en su semana (routine.on), ya no está: la quitó una revisión del plan. Solo
+// cuenta para saber qué tocaba antes.
+func (r routine) gone() bool { return r.Left && len(r.Items) == 0 }
 
 const errRoutine = app.Bad("la rutina necesita un nombre y al menos un ejercicio")
 
