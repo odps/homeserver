@@ -69,6 +69,7 @@ type gymItem struct {
 	Done, Total  int
 	Open         bool // el que toca: uno, como mucho
 	Ramp         []rampSet
+	Pain         string // la molestia apuntada hace poco en lo que carga
 	Sets         []gymSet
 }
 
@@ -214,8 +215,13 @@ func (w *web) renderGym(rw http.ResponseWriter, r *http.Request, who app.Identit
 	for _, x := range list {
 		g.Others = append(g.Others, routineLink{ID: x.ID, Name: x.Name, Current: x.ID == cur.ID})
 	}
+	hurt, err := w.svc.recentPains(ctx, who.User, w.now())
+	if err != nil { // sin el recuerdo se entrena igual
+		w.svc.logErr("molestias", err)
+	}
 	for _, p := range plan {
 		it := w.gymItemOf(p)
+		it.Pain = painNote(hurt, p.Key, p.Name, w.now())
 		g.Done, g.Total = g.Done+min(it.Done, it.Total), g.Total+it.Total
 		for i := range it.Sets {
 			it.Sets[i].Routine = cur.ID

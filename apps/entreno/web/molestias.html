@@ -1,0 +1,57 @@
+{{define "molestias.html"}}{{template "head" .}}
+{{$p := .Pains}}{{$f := $p.Form}}
+<section class="hero">
+  <p class="eyebrow"><a href="{{.Base}}/cuerpo">Cuerpo</a></p>
+  <div class="hero-top"><h1 class="titular">Molestias</h1>{{if $p.List}}<a class="link solo-movil" href="#apuntar-molestia">Apuntar molestia</a>{{end}}</div>
+</section>
+
+{{with $p.Confirm}}
+<form class="dangerzone confirm" id="borrar" method="post" action="{{$.Base}}/molestias/{{.UID}}/borrar">
+  <p><strong>¿Borrar esta molestia?</strong> {{.Zone}}, {{.Level}} de 10, {{.Date}}. No se puede deshacer.</p>
+  <div class="actions">
+    <a class="btn" href="{{$.Base}}/molestias">No</a>
+    <button class="btn danger">Sí, borrar</button>
+  </div>
+</form>
+{{end}}
+
+<div class="reparto">
+<div>
+<section class="group">
+  <h2 class="label">Las últimas</h2>
+  {{with $p.List}}
+  <ul class="rows">{{range .}}
+    <li class="row">
+      <div class="row-body"><span class="row-main row-title">{{.Zone}}</span><span class="row-side tnum">{{.Level}} de 10</span><span class="row-meta">{{.Date}}{{with .Note}} · {{.}}{{end}}</span></div>
+      <span class="row-actions"><a class="btn ghost small" href="{{$.Base}}/molestias?borrar={{.UID}}#borrar" aria-label="Borrar: {{.Zone}}, {{.Date}}">Borrar…</a></span>
+    </li>{{end}}
+  </ul>
+  {{if $p.More}}<p class="quiet">Hay más, de antes. Están todas en «Exportar mis datos».</p>{{end}}
+  {{else}}
+  <p class="quiet">No has apuntado ninguna.</p>
+  {{end}}
+</section>
+</div>
+<div class="lado">
+<form class="panel" id="apuntar-molestia" method="post" action="{{.Base}}/molestias">
+  <h2 class="titulo">Apuntar molestia</h2>
+  <p class="help">Si es de 4 o más, te la recuerdo 7 días en los ejercicios que cargan esa zona. Cuando cambie, apunta otra: cuenta la última.</p>
+  <div class="form-grid">
+    <label class="field">Zona
+      <select name="zona" required {{$.Invalid "zona"}}><option value="">Elige…</option>{{range $p.Zones}}<option value="{{.Key}}"{{if eq .Key $f.Zone}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{$.FieldError "zona"}}</label>
+    <label class="field">Lado <span class="help">opcional</span>
+      <select name="lado" {{$.Invalid "lado"}}><option value="">—</option><option value="izquierdo"{{if eq $f.Side "izquierdo"}} selected{{end}}>Izquierdo</option><option value="derecho"{{if eq $f.Side "derecho"}} selected{{end}}>Derecho</option></select>{{$.FieldError "lado"}}</label>
+    <label class="field">Cuánto <span class="help">0, nada; 10, lo peor</span>
+      <select name="nivel" required {{$.Invalid "nivel"}}><option value="">Elige…</option>{{range $p.Levels}}<option{{if eq . $f.Level}} selected{{end}}>{{.}}</option>{{end}}</select>{{$.FieldError "nivel"}}</label>
+    <label class="field">Fecha
+      <input type="date" name="fecha" value="{{$f.Date}}" max="{{.Today}}" required {{$.Invalid "fecha"}}>{{$.FieldError "fecha"}}</label>
+  </div>
+  <label class="field">Nota <span class="help">opcional</span>
+    <input name="nota" value="{{$f.Note}}" maxlength="300" autocomplete="off" {{$.Invalid "nota"}}>{{$.FieldError "nota"}}</label>
+  <div class="actions">
+    <button class="btn acento">Apuntar</button>
+  </div>
+</form>
+</div>
+</div>
+{{template "foot" .}}{{end}}

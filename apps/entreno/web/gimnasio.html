@@ -47,6 +47,7 @@
       <a class="chip" href="{{.Base}}/apuntar">Sesión libre</a>
     </nav>
     <a class="link" href="{{.Base}}/rutina/{{$g.RoutineID}}">Editar esta rutina</a>
+    <a class="link" href="{{.Base}}/molestias">Apuntar una molestia</a>
   </details>
 </section>
 
@@ -67,6 +68,7 @@
     <summary><h2>{{.Name}}</h2><span class="gym-n" title="Series hechas hoy"><span class="gym-count">{{.Done}}</span>/{{.Total}}</span></summary>
     <div{{if .Open}} id="toca"{{end}}>
       <p class="antes">{{with .Last}}<span class="muted">La última vez</span> {{.}}{{else}}Primera vez.{{end}}</p>
+      {{with .Pain}}<p class="note warn">{{.}}</p>{{end}}
       {{with .Ramp}}<fieldset class="aprox">
         <legend>Aproximación, antes de la serie 1</legend>
         {{range .}}<label class="paso"><input type="checkbox" data-paso="{{$it.Key}}:{{.Kg}}">{{.Text}}</label>{{end}}

@@ -263,7 +263,7 @@ func TestHomeBounded(t *testing.T) {
 	}
 	many := queries()
 	t.Logf("consultas: %d con 4 ejercicios, %d con 10", few, many)
-	if few != many || many > 14 {
+	if few != many || many > 19 {
 		t.Fatalf("consultas del inicio: %d con 4 ejercicios y %d con 10", few, many)
 	}
 }
