@@ -97,7 +97,8 @@ val EntrenoPlan.libre get() = series == 0
 /** Uno del buscador, para hacerlo hoy: si está en alguna rutina, con lo que ella propone. */
 fun planLibre(v: EntrenoHoy, x: EntrenoConocido) = enRutina(v, x.clave) ?: x.plan()
 
-private fun enRutina(v: EntrenoHoy, clave: String) = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }?.copy(series = 0)
+// Las de aproximación son para el sitio que tiene en ella.
+private fun enRutina(v: EntrenoHoy, clave: String) = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }?.copy(series = 0, aproximacion = emptyList())
 
 private fun EntrenoRutina.con(mas: List<EntrenoPlan>) = copy(ejercicios = ejercicios + mas.filter { x -> ejercicios.none { it.clave == x.clave } }.distinctBy { it.clave })
 
@@ -120,6 +121,9 @@ fun rutinaAhora(v: EntrenoHoy, elegida: String?, hoy: LocalDate, mesa: EntrenoMe
 
 /** Empieza [rutina]: lo que se añadiera a otra no va con ella. */
 fun EntrenoMesa.empieza(rutina: String) = if (this.rutina == rutina) this else copy(rutina = rutina, anadidos = emptyList())
+
+/** Se ha tocado «Empezar»: también en [EntrenoMesa.calentado]. */
+const val SALTADO = "empezar"
 
 /** Una serie de aproximación, en [EntrenoMesa.calentado]. */
 fun marcaDe(p: EntrenoPlan, s: EntrenoSerie) = "${p.clave} ${textoSerie(s)}"

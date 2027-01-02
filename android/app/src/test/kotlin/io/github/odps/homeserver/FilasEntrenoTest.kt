@@ -140,6 +140,8 @@ class FilasEntrenoTest {
         // Al pasar a otra rutina, lo que se ha calentado sigue hecho; una sesión libre no lleva calentamiento.
         assertEquals(mesa.calentado, mesa.empieza("t").calentado)
         assertEquals(emptyList<EntrenoPaso>(), rutinaAhora(v, LIBRE, hoy, mesa).calentamiento)
+        // Añadido a otra, sin las de aproximación: eran para su sitio en esta.
+        assertEquals(0, planLibre(v, EntrenoConocido("banca", "Banca")).aproximacion.size)
     }
 
     @Test fun `se busca por el principio de las palabras, sin tildes`() {

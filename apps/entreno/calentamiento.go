@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"homeserver/platform/app"
@@ -52,16 +53,16 @@ var warmMoves = []warmMove{
 	{"elbow_pumps", "Doblar y estirar codos", "15 veces", "Con los brazos junto al cuerpo, dobla y estira del todo, apretando arriba y abajo.", []string{"biceps", "triceps", "antebrazo"}},
 
 	{"dead_hang", "Colgarse de la barra", "20 s", "Con los brazos estirados y los hombros sueltos; si cuesta, apoya los pies.", []string{"espalda", "antebrazo"}},
-	{"scap_pull", "Escápulas, colgado", "8 veces", "Sin doblar los codos, baja los hombros y suéltalos; si cuesta, apoya los pies.", []string{"espalda", "trapecio", "biceps"}},
+	{"scapular_pull", "Escápulas, colgado", "8 veces", "Sin doblar los codos, baja los hombros y suéltalos; si cuesta, apoya los pies.", []string{"espalda", "trapecio", "biceps"}},
 	{"wall_slides", "Brazos por la pared", "10 veces", "Con la espalda en la pared, sube y baja los brazos sin despegarlos.", []string{"hombro", "trapecio"}},
 	{"band_pull_apart", "Abrir la banda", "15 veces", "Con los brazos estirados, ábrela hasta el pecho. Sin banda, junta las escápulas igual.", []string{"espalda", "hombro", "trapecio"}},
 	{"band_external_rotation", "Rotación externa con banda", "12 por lado", "Con el codo pegado al cuerpo, gira la mano hacia fuera. Sin banda, tumbado de lado.", []string{"hombro"}},
 	{"prone_ytw", "Y, T y W boca abajo", "5 de cada una", "Tumbado, dibuja cada letra con los brazos levantándolos del suelo.", []string{"espalda", "trapecio"}},
-	{"scap_push_up", "Flexión de escápulas", "10 veces", "En plancha y sin doblar los codos, junta las escápulas y sepáralas.", []string{"pecho"}},
+	{"scapular_push_up", "Flexión de escápulas", "10 veces", "En plancha y sin doblar los codos, junta las escápulas y sepáralas.", []string{"pecho"}},
 	{"incline_push_up", "Flexiones en un banco", "8 veces", "Con las manos en el banco, baja despacio y sube. Que te sobren muchas.", []string{"pecho", "triceps"}},
 	{"glute_bridge", "Puente de glúteo", "12 veces", "Boca arriba con las rodillas dobladas, sube la cadera y aguanta un segundo apretando.", []string{"gluteo", "isquios", "lumbar"}},
 	{"clamshell", "Almeja", "12 por lado", "De lado con las rodillas dobladas, abre la de arriba sin mover la cadera.", []string{"gluteo"}},
-	{"lateral_walk", "Pasos laterales con banda", "10 por lado", "Con la banda sobre las rodillas y algo agachado. Sin banda, igual y un poco más abajo.", []string{"gluteo"}},
+	{"band_lateral_walk", "Pasos laterales con banda", "10 por lado", "Con la banda sobre las rodillas y algo agachado. Sin banda, igual y un poco más abajo.", []string{"gluteo"}},
 	{"bodyweight_squat", "Sentadilla sin peso", "10 veces", "Baja en tres segundos y sube, con todo el pie apoyado.", []string{"cuadriceps", "gluteo", "cuerpo entero"}},
 	{"good_morning", "Buenos días sin peso", "10 veces", "Con las manos en la cadera y las rodillas algo dobladas, lleva la cadera atrás y vuelve.", []string{"isquios", "lumbar"}},
 	{"calf_raise", "Subir talones", "15 veces", "De pie, sube despacio, aguanta un segundo arriba y baja del todo.", []string{"gemelo", "tibial"}},
@@ -149,13 +150,41 @@ func (r routine) warmup(plan []planItem) []warmStep {
 	return ownWarmup(*r.Warmup)
 }
 
-// autoWarmup es lo suave y los movimientos que más series de hoy preparan: tres, y un cuarto
-// si aún queda algún músculo sin el suyo. Lo ya preparado pesa menos en el siguiente, y lo que
-// hoy es un ejercicio de la rutina no se propone.
+// warmAlways son los que no faltan un día de esos músculos: lo que preparan trabaja siempre ahí
+// y casi ninguna rutina lleva un ejercicio suyo.
+var warmAlways = []struct {
+	id  string
+	day []string
+}{
+	{"adductor_rocks", []string{"cuadriceps", "isquios", "gluteo", "aductores"}},
+	{"band_external_rotation", []string{"pecho", "espalda", "hombro"}},
+}
+
+// warmTwins dice qué movimiento es cada ejercicio del catálogo que también sirve para calentar,
+// por su clave o por cualquiera de sus nombres.
+var warmTwins = sync.OnceValue(func() map[string]string {
+	ids := map[string]string{}
+	for _, m := range warmMoves {
+		ids[fold(m.Name)], ids[fold(strings.ReplaceAll(m.ID, "_", " "))] = m.ID, m.ID
+	}
+	twins := map[string]string{}
+	for _, e := range allExercises() {
+		for _, n := range append([]string{e.Name, strings.ReplaceAll(e.Key, "_", " ")}, e.Aliases...) {
+			if id := ids[fold(n)]; id != "" {
+				twins[e.Key] = id
+			}
+		}
+	}
+	return twins
+})
+
+// autoWarmup es lo suave, los de warmAlways y los movimientos que más series de hoy preparan:
+// tres, y hasta cinco si queda algún músculo sin el suyo. Lo ya preparado pesa menos en el
+// siguiente, y lo que hoy es un ejercicio de la rutina no se propone.
 func autoWarmup(items []routineItem) []warmStep {
 	need, pending, today := map[string]float64{}, map[string]bool{}, map[string]bool{}
 	for _, it := range items {
-		today[it.Key] = true
+		today[warmTwins()[it.Key]] = true
 		e, _ := lookup(it.Key)
 		for _, m := range e.Muscles {
 			need[m] += float64(it.Sets)
@@ -163,10 +192,25 @@ func autoWarmup(items []routineItem) []warmStep {
 		}
 	}
 	var picks []int
-	for len(picks) < 3 || (len(picks) < 4 && len(pending) > 0) {
+	pick := func(i int) {
+		for _, g := range warmMoves[i].For {
+			need[g] /= 4
+			delete(pending, g)
+		}
+		picks = append(picks, i)
+	}
+	for _, a := range warmAlways {
+		if slices.ContainsFunc(a.day, func(g string) bool { return need[g] > 0 }) && !today[a.id] {
+			pick(slices.IndexFunc(warmMoves, func(m warmMove) bool { return m.ID == a.id }))
+		}
+	}
+	for len(picks) < 3 || (len(picks) < 5 && len(pending) > 0) {
 		best, most := -1, 0.0
 		for i, m := range warmMoves {
 			if today[m.ID] || slices.Contains(picks, i) {
+				continue
+			}
+			if len(picks) >= 3 && !slices.ContainsFunc(m.For, func(g string) bool { return pending[g] }) {
 				continue
 			}
 			sum := 0.0
@@ -177,15 +221,14 @@ func autoWarmup(items []routineItem) []warmStep {
 				best, most = i, sum
 			}
 		}
+		if best < 0 && len(picks) >= 3 { // lo que falta es de la persona, o ya se hace hoy
+			break
+		}
 		if best < 0 { // nada más para lo de hoy, o músculos que no se conocen: lo general
 			need["cuerpo entero"] = 1
 			continue
 		}
-		for _, g := range warmMoves[best].For {
-			need[g] /= 4
-			delete(pending, g)
-		}
-		picks = append(picks, best)
+		pick(best)
 	}
 	slices.Sort(picks)
 	out := []warmStep{warmEasy.step()}
@@ -237,7 +280,7 @@ func addRamps(plan []planItem) {
 			if first || fresh {
 				p.Ramp = ramp(e, p.Target.Kg, !first)
 			}
-			first = false
+			first = first && len(p.Ramp) == 0 // uno muy ligero, o asistido, no calienta para el que venga
 		}
 		for _, m := range e.Muscles {
 			worked[m] = true

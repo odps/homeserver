@@ -146,8 +146,14 @@ fun GimnasioEntreno(
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
     val empezado = v.sesion?.series ?: 0 > 0
     val caliente = r.calentamiento.all { it.id in calentado }
-    var calentando by rememberSaveable(r.id) { mutableStateOf(!empezado && !caliente) }
-    LaunchedEffect(empezado, caliente) { if (empezado || caliente) calentando = false }
+    var calentando by rememberSaveable(r.id) { mutableStateOf(!empezado && !caliente && SALTADO !in calentado) }
+    // Se pliega al empezar o al acabarlo, una vez: si se abre después, es para mirarlo.
+    val listo = empezado || caliente
+    var estaba by rememberSaveable(r.id) { mutableStateOf(listo) }
+    LaunchedEffect(listo) {
+        if (listo && !estaba) calentando = false
+        estaba = listo
+    }
     fun ve(i: Int) {
         cual = r.ejercicios[i].clave
         calentando = false
@@ -178,7 +184,10 @@ fun GimnasioEntreno(
     }
     val calentamiento = @Composable {
         // Con algo ya hecho, solo en el primero: en los demás estorba.
-        if (r.calentamiento.isNotEmpty() && (donde == 0 || !empezado)) Calentamiento(r.calentamiento, calentado, calienta, calentando) { calentando = it }
+        if (r.calentamiento.isNotEmpty() && (donde == 0 || !empezado)) Calentamiento(r.calentamiento, calentado, calienta, calentando, { calentando = it }) {
+            calentando = false
+            calienta(SALTADO, true)
+        }
     }
     val aproximacion = @Composable {
         if (hechas.isEmpty() && p.aproximacion.isNotEmpty()) Column {
@@ -298,7 +307,7 @@ fun GimnasioEntreno(
 }
 
 @Composable
-private fun Calentamiento(pasos: List<EntrenoPaso>, hecho: Set<String>, marca: (String, Boolean) -> Unit, abierto: Boolean, abre: (Boolean) -> Unit) {
+private fun Calentamiento(pasos: List<EntrenoPaso>, hecho: Set<String>, marca: (String, Boolean) -> Unit, abierto: Boolean, abre: (Boolean) -> Unit, empieza: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(color.card, RoundedCornerShape(Medida.r)).padding(horizontal = 14.dp, vertical = Medida.s1)) {
         val van = pasos.count { it.id in hecho }
         Plegable("Calentamiento · " + if (van == pasos.size) "hecho" else "$van de ${pasos.size}", abierto) { abre(!abierto) }
@@ -314,7 +323,7 @@ private fun Calentamiento(pasos: List<EntrenoPaso>, hecho: Set<String>, marca: (
                         x.como?.let { Text(it, style = Estilo.menor, color = color.ink2) }
                     }
                 }
-                Boton("Empezar", Modifier.fillMaxWidth().padding(vertical = Medida.s2)) { abre(false) }
+                Boton("Empezar", Modifier.fillMaxWidth().padding(vertical = Medida.s2), onClick = empieza)
             }
         }
     }

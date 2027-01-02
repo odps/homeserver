@@ -68,6 +68,12 @@
           "name": "Brazos por la pared",
           "amount": "10 veces",
           "how": "Con la espalda en la pared, sube y baja los brazos sin despegarlos."
+        },
+        {
+          "id": "band_external_rotation",
+          "name": "Rotación externa con banda",
+          "amount": "12 por lado",
+          "how": "Con el codo pegado al cuerpo, gira la mano hacia fuera. Sin banda, tumbado de lado."
         }
       ],
       "items": [
@@ -267,10 +273,10 @@
           "how": "Con un pie delante, lleva la rodilla más allá de la punta sin levantar el talón."
         },
         {
-          "id": "leg_swings",
-          "name": "Balanceo de pierna",
-          "amount": "10 por lado",
-          "how": "Agarrado a algo, lleva la pierna adelante y atrás, cada vez un poco más alto."
+          "id": "adductor_rocks",
+          "name": "Balanceo de aductores",
+          "amount": "8 por lado",
+          "how": "A cuatro patas con una pierna estirada hacia el lado, lleva la cadera atrás y vuelve."
         },
         {
           "id": "bodyweight_squat",

@@ -50,19 +50,19 @@ func TestWarmCatalog(t *testing.T) {
 			t.Errorf("nada para %s", g)
 		}
 	}
-	// Cualquier ejercicio solo, y cualquier par: lo suave y tres o cuatro sin repetir.
 	all := allExercises()
+	// Cualquier ejercicio solo, y cualquier par: lo suave y de tres a cinco sin repetir.
 	for i, e := range all {
 		for _, keys := range []string{e.Key, e.Key + " " + all[(i*7+3)%len(all)].Key} {
 			steps := autoWarmup(itemsOf(keys))
 			seen := map[string]bool{}
 			for _, s := range steps {
-				if seen[s.ID] || slices.Contains(strings.Fields(keys), s.ID) {
+				if seen[s.ID] || slices.ContainsFunc(strings.Fields(keys), func(k string) bool { return k == s.ID || warmTwins()[k] == s.ID }) {
 					t.Errorf("%s: %s", keys, stepIDs(steps))
 				}
 				seen[s.ID] = true
 			}
-			if len(steps) < 4 || len(steps) > 5 || steps[0].ID != warmEasy.ID {
+			if len(steps) < 4 || len(steps) > 6 || steps[0].ID != warmEasy.ID {
 				t.Errorf("%s: %s", keys, stepIDs(steps))
 			}
 		}
@@ -71,13 +71,14 @@ func TestWarmCatalog(t *testing.T) {
 
 func TestAutoWarmup(t *testing.T) {
 	for name, c := range map[string]struct{ keys, want string }{
-		"pierna":                 {"back_squat romanian_deadlift leg_extension seated_calf_raise", "ankle_rocks leg_swings bodyweight_squat"},
-		"empuje":                 {"bench_press overhead_press lateral_raise triceps_pushdown", "thoracic_extension arm_circles incline_push_up"},
-		"tirón":                  {"lat_pulldown barbell_row face_pull barbell_curl", "thoracic_extension arm_circles scap_pull"},
-		"cuerpo entero":          {"back_squat bench_press lat_pulldown", "ankle_rocks open_book bodyweight_squat"},
-		"abdomen, y uno ya toca": {"dead_bug plank", "inchworm cat_cow bird_dog"},
-		"solo propios":           {"u1 u2", "lunge_twist inchworm arm_circles"},
-		"uno propio":             {"u1 back_squat", "ankle_rocks leg_swings bodyweight_squat"},
+		"pierna":                   {"back_squat romanian_deadlift leg_extension seated_calf_raise", "ankle_rocks leg_swings adductor_rocks bodyweight_squat"},
+		"empuje":                   {"bench_press overhead_press lateral_raise triceps_pushdown", "arm_circles band_external_rotation incline_push_up"},
+		"tirón":                    {"lat_pulldown barbell_row face_pull barbell_curl", "thoracic_extension scapular_pull band_external_rotation"},
+		"cuerpo entero":            {"back_squat bench_press lat_pulldown", "adductor_rocks open_book band_external_rotation bodyweight_squat"},
+		"abdomen, y uno ya toca":   {"dead_bug plank", "inchworm cat_cow bird_dog"},
+		"uno que también calienta": {"pull_up barbell_row scapular_pull barbell_curl", "cat_cow arm_circles band_external_rotation"},
+		"solo propios":             {"u1 u2", "lunge_twist inchworm arm_circles"},
+		"uno propio":               {"u1 back_squat", "ankle_rocks adductor_rocks bodyweight_squat"},
 	} {
 		if got := stepIDs(autoWarmup(itemsOf(c.keys))); got != "easy_cardio "+c.want {
 			t.Errorf("%s: %s", name, got)
@@ -144,6 +145,13 @@ func TestRampPlaces(t *testing.T) {
 		{Key: "u1", Kind: "reps", Target: setLog{Reps: 10, Kg: 40}}, // no se sabe qué trabaja
 	}
 	r.warmup(plan)
+	// Uno asistido o muy ligero no gasta las del primero.
+	for _, light := range []planItem{{Key: "assisted_pull_up", Kind: "reps", Target: setLog{Reps: 8, Kg: 30}}, {Key: "cable_external_rotation", Kind: "reps", Target: setLog{Reps: 15, Kg: 5}}} {
+		two := []planItem{light, {Key: "back_squat", Kind: "reps", Target: setLog{Reps: 5, Kg: 100}}}
+		if r.warmup(two); len(two[0].Ramp) != 0 || len(two[1].Ramp) != 3 {
+			t.Errorf("tras %s: %v", light.Key, two[1].Ramp)
+		}
+	}
 	var got []int
 	for _, p := range plan {
 		got = append(got, len(p.Ramp))
@@ -215,7 +223,7 @@ func TestWebWarmup(t *testing.T) {
 		t.Fatalf("automático:\n%s", body)
 	}
 	save(form("calienta", "auto", "c_0", "Comba")) // lo escrito no cuenta si no es «El mío»
-	want("automático", "easy_cardio open_book arm_circles scap_push_up", 3)
+	want("automático", "easy_cardio open_book arm_circles band_external_rotation", 3)
 	save(form("calienta", "mio", "c_0", "Comba de Marta", "q_0", "3 min", "c_3", "almeja"))
 	own, _ := now()
 	if !strings.HasSuffix(own, " clamshell") || len(strings.Fields(own)) != 2 {

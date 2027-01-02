@@ -42,7 +42,7 @@
       <label class="chip"><input class="vh" type="radio" name="calienta" value="mio"{{if eq $f.Warm "mio"}} checked{{end}}>El mío</label>
       <label class="chip"><input class="vh" type="radio" name="calienta" value="no"{{if eq $f.Warm "no"}} checked{{end}}>Sin calentamiento</label>
     </div>
-    <p class="help">El automático sale de los ejercicios de la rutina. Con él y con el tuyo, los de más carga llevan antes series de aproximación. Nada de esto cuenta en tus series.</p>
+    <p class="help">El automático sale de los ejercicios de la rutina. Con él y con el tuyo, el primer ejercicio con carga lleva antes series de aproximación; los de músculos aún sin trabajar, una. Nada de esto cuenta en tus series.</p>
     <div class="mio">
       <datalist id="calentamientos">{{range .Warmups}}<option value="{{.Name}}">{{.Amount}}</option>{{end}}</datalist>
       {{range $i, $l := $f.Warms}}
