@@ -48,7 +48,7 @@ type (
 		Target   amountDTO `json:"target" jsonschema:"lo propuesto para cada una"`
 		Goal     string    `json:"goal" jsonschema:"lo mismo, escrito: «4×6 · 20 kg · RIR 2»"`
 		Advice   string    `json:"advice" jsonschema:"por qué"`
-		Stalled  bool      `json:"stalled" jsonschema:"no progresa, y lo propuesto es una descarga"`
+		Stalled  bool      `json:"stalled" jsonschema:"no progresa: lo propuesto baja la carga o las series"`
 		RestS    int       `json:"rest_s" jsonschema:"descanso entre series, en segundos"`
 		Note     string    `json:"note,omitempty" jsonschema:"la de la rutina"`
 		Last     *lastDTO  `json:"last,omitempty" jsonschema:"la última vez antes de hoy; falta si es la primera"`

@@ -49,18 +49,16 @@ func (e *webEnv) importPlan(user, text string) (string, []routine) {
 // «90/90» no lleva letras, pero es un ejercicio: se crea o se elige otro, y no se recuerda.
 func TestImportNameWithoutLetters(t *testing.T) {
 	doc := planDoc(planSes("A", planEx("90/90", "1,8")))
-	for _, key := range []string{newKey, "back_squat"} {
+	for choice, want := range map[string]string{"nuevo": "u", "otro": "back_squat"} {
 		e := newWebEnv(t)
 		e.at("2026-11-02")
 		body := e.planUpload("ana", doc, "", "")
-		form, field := formOfPlan(body, doc), regexp.MustCompile(`name="(e_\w+)"`).FindStringSubmatch(body)
-		if field == nil {
-			t.Fatal("no lo pregunta")
-		}
-		form.Set(field[1], key)
+		form := formOfPlan(body, doc)
+		form.Set(regexp.MustCompile(`name="(e_\w+)" value="nuevo"`).FindStringSubmatch(body)[1], choice)
+		form.Set(regexp.MustCompile(`<input name="(\w+)" value="" list="ejercicios"`).FindStringSubmatch(body)[1], "Sentadilla trasera con barra")
 		_, list := e.planSaved("ana", form)
-		if got := list[0].Items[0].Key; got != key && (key != newKey || got[0] != 'u') {
-			t.Errorf("%s: %s", key, got)
+		if got := list[0].Items[0].Key; !strings.HasPrefix(got, want) {
+			t.Errorf("%s: %s", choice, got)
 		}
 	}
 }

@@ -284,7 +284,7 @@ private fun FilaPlan(p: EntrenoPlan, pareja: String?, hechas: Int, hoy: LocalDat
             if (p.objetivo.isNotEmpty()) Text(sinPartir(objetivoEntreno(p)), style = Estilo.cuerpo, color = aspecto.accent)
             if (pareja != null) Text(pareja, style = Estilo.menor, color = color.ink2)
             Text(p.ultima?.let { sinPartir("Antes, ${conComas(it.texto)} · ${diaEntreno(it.dia, hoy)}") } ?: "Es la primera vez", style = Estilo.menor, color = color.muted)
-            if (p.estancado) Text("Estancado: hoy, descarga", style = Estilo.menor, color = color.warn)
+            if (p.estancado) Text("Estancado", style = Estilo.menor, color = color.warn)
         }
         if (hechas >= p.series && p.series > 0) Icon(Iconos.hecho, "Hecho", Modifier.size(22.dp * crece), aspecto.accent)
         else if (hechas > 0 && p.libre) Text(cuantasSeries(hechas), style = Estilo.menor, color = color.ink2)

@@ -916,7 +916,7 @@
                                 },
                                 "stalled": {
                                   "type": "boolean",
-                                  "description": "no progresa, y lo propuesto es una descarga"
+                                  "description": "no progresa: lo propuesto baja la carga o las series"
                                 },
                                 "rest_s": {
                                   "type": "integer",
