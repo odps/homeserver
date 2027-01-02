@@ -9,7 +9,7 @@
 <form class="dangerzone confirm" id="borrar" method="post" action="{{$.Base}}/molestias/{{.UID}}/borrar">
   <p><strong>¿Borrar esta molestia?</strong> {{.Zone}}, {{.Level}} de 10, {{.Date}}. No se puede deshacer.</p>
   <div class="actions">
-    <a class="btn" href="{{$.Base}}/molestias">No</a>
+    <a class="btn" href="{{$.Base}}/molestias{{if $p.All}}?todas=1{{end}}">No</a>
     <button class="btn danger">Sí, borrar</button>
   </div>
 </form>
@@ -18,15 +18,15 @@
 <div class="reparto">
 <div>
 <section class="group">
-  <h2 class="label">Las últimas</h2>
+  <h2 class="label">{{if $p.All}}Todas{{else}}Las últimas{{end}}</h2>
   {{with $p.List}}
   <ul class="rows">{{range .}}
     <li class="row">
       <div class="row-body"><span class="row-main row-title">{{.Zone}}</span><span class="row-side tnum">{{.Level}} de 10</span><span class="row-meta">{{.Date}}{{with .Note}} · {{.}}{{end}}</span></div>
-      <span class="row-actions"><a class="btn ghost small" href="{{$.Base}}/molestias?borrar={{.UID}}#borrar" aria-label="Borrar: {{.Zone}}, {{.Date}}">Borrar…</a></span>
+      <span class="row-actions"><a class="btn ghost small" href="{{$.Base}}/molestias?{{if $p.All}}todas=1&amp;{{end}}borrar={{.UID}}#borrar" aria-label="Borrar: {{.Zone}}, {{.Date}}">Borrar…</a></span>
     </li>{{end}}
   </ul>
-  {{if $p.More}}<p class="quiet">Hay más, de antes. Están todas en «Exportar mis datos».</p>{{end}}
+  {{if $p.More}}<p class="quiet">Hay más, de antes. <a class="link" href="{{$.Base}}/molestias?todas=1">Ver todas</a></p>{{end}}
   {{else}}
   <p class="quiet">No has apuntado ninguna.</p>
   {{end}}

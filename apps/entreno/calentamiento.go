@@ -83,7 +83,7 @@ func (l warmLine) bad() string {
 	case l.Name == "":
 		return "A un paso le falta el nombre."
 	case utf8.RuneCountInString(l.Name) > maxWarmName || utf8.RuneCountInString(l.Amount) > maxWarmAmount:
-		return fmt.Sprintf("Un paso es demasiado largo: %d letras el nombre y %d la cantidad.", maxWarmName, maxWarmAmount)
+		return fmt.Sprintf("El paso «%s» es demasiado largo: %d letras el nombre y %d la cantidad.", textx.Line(l.Name, 40), maxWarmName, maxWarmAmount)
 	}
 	return ""
 }

@@ -32,7 +32,8 @@ var (
 	reBullet   = lazyRe(`^(?:[-*•]|\d+[.)])\s+`)
 	reWeeks    = lazyRe(`(?i)^(desde la semana|semanas?)\s+(\d+)(?:(\s+y\s+|\s+al?\s+|` + dash + `)(\d+))?(?:\s*[:·(—–-]\s*([^)]*)\)?)?$`)
 	reExercise = lazyRe(`^(.+?)\s*:\s*(\d+)\s*[x×X]\s*(\d+)(?:(?:` + dash + `|\s+a\s+)(\d+))?\s*(.*)$`)
-	rePlanKg   = lazyRe(`(?i)^(\d+(?:[.,]\d+)?)\s*kg\b\s*(.*)$`)
+	rePlanKg   = lazyRe(`(?i)^\+?\s*(\d+(?:[.,]\d+)?)\s*kg\b\s*(.*)$`)
+	rePlanWith = lazyRe(`(?i)^(?:con|lastre)\s+(\d+(?:[.,]\d+)?\s*kg)$`) // y nada más: «con 5 kg menos» es una nota
 	rePlanRIR  = lazyRe(`(?i)^rir\s*(.*)$`)
 	rePlanPct  = lazyRe(`(?i)^(?:al\s+)?(\d+)\s*%$`)
 )
@@ -112,6 +113,9 @@ func readPlanText(text string) (planFile, error) {
 		items := &f.sessions[sess].items
 		n := slices.IndexFunc(*items, func(x fileItem) bool { return fold(x.name) == fold(it.name) })
 		if n < 0 {
+			if len(*items) == maxPlanItems { // ya: buscar entre miles no acaba
+				return bad(fmt.Sprintf("una sesión lleva %d ejercicios como mucho.", maxPlanItems))
+			}
 			prev++
 			*items = slices.Insert(*items, prev, it)
 			continue
@@ -197,6 +201,9 @@ func readPlanLine(l string) (it fileItem, msg string) {
 	var notes []string
 	for _, p := range parts[1:] {
 		p = textx.Line(p, maxItemNote)
+		if with := rePlanWith().FindStringSubmatch(p); with != nil && g.Kg == nil {
+			p = with[1]
+		}
 		kg, rir, pct := rePlanKg().FindStringSubmatch(p), rePlanRIR().FindStringSubmatch(p), rePlanPct().FindStringSubmatch(p)
 		switch {
 		case p == "":
@@ -218,7 +225,7 @@ func readPlanLine(l string) (it fileItem, msg string) {
 			g.RIR = &n
 		case pct != nil:
 			g.LoadPct, _ = strconv.Atoi(pct[1])
-		case strings.Contains(" "+fold(p)+" ", " kg ") && g.Kg == nil && p[0] >= '0' && p[0] <= '9':
+		case strings.Contains(" "+fold(p)+" ", " kg ") && g.Kg == nil && strings.IndexAny(strings.TrimLeft(p, "+ "), "0123456789") == 0:
 			return it, "no entiendo «" + p + "». Los kilos son un solo número: «20 kg»."
 		case slices.Contains([]string{"por lado", "cada lado", "repeticiones por lado"}, fold(p)):
 			it.EachSide = true

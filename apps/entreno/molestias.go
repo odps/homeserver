@@ -2,6 +2,7 @@ package entreno
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -173,18 +174,29 @@ func (s store) pains(ctx context.Context, owner string, from time.Time, limit in
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
 	rows, _ := s.db.Query(ctx, q, owner, from.Format("2006-01-02"))
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (pain, error) {
-		var uid string
-		var day time.Time
-		var sealed []byte
-		if err := row.Scan(&uid, &day, &sealed); err != nil {
-			return pain{}, err
-		}
-		var p pain
-		err := s.box.OpenJSON(sealPain, sealed, &p)
-		p.UID, p.Day = uid, day
+	return pgx.CollectRows(rows, s.openPain)
+}
+
+// pain es una de las suyas, o errNotFound.
+func (s store) pain(ctx context.Context, owner, uid string) (pain, error) {
+	rows, _ := s.db.Query(ctx, `SELECT uid::text, day, sealed FROM pains WHERE owner = $1 AND uid::text = $2`, owner, uid)
+	p, err := pgx.CollectExactlyOneRow(rows, s.openPain)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, errNotFound
+	}
+	return p, err
+}
+
+func (s store) openPain(row pgx.CollectableRow) (p pain, err error) {
+	var uid string
+	var day time.Time
+	var sealed []byte
+	if err := row.Scan(&uid, &day, &sealed); err != nil {
 		return p, err
-	})
+	}
+	err = s.box.OpenJSON(sealPain, sealed, &p)
+	p.UID, p.Day = uid, day
+	return p, err
 }
 
 // addPain apunta una molestia que ya ha pasado por check.

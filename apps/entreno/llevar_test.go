@@ -42,15 +42,14 @@ func TestExportPlan(t *testing.T) {
 	}
 	const want = `{"formato":"entreno","version":1,"tipo":"plan","id":"ciclo-de-prueba","nombre":"Ciclo «de prueba» <1>","desde":"2026-11-02","semanas":6,"orden":"dias","fases":[{"nombre":"Base","semanas":[1,4]},{"nombre":"Descarga","semanas":[5,6]}],"sesiones":[
 {"id":"a","nombre":"Torso","dias":[1,4],"ejercicios":[
-{"clave":null,"nombre":"Comba","tipo":"calentamiento","medida":"tiempo","objetivos":[{"semanas":[1,6],"series":1,"min":180,"max":180}]},
+{"clave":null,"nombre":"Comba","tipo":"calentamiento","nota":"3 min"},
 {"clave":null,"nombre":"Círculos de brazo","tipo":"calentamiento","medida":"repeticiones","cantidad_por_lado":true,"objetivos":[{"semanas":[1,6],"series":2,"min":10,"max":12}]},
 {"clave":null,"nombre":"Y, T y W","tipo":"calentamiento","nota":"5 de cada una"},
 {"clave":null,"nombre":"Colgarse","tipo":"calentamiento"},
 {"clave":"dumbbell_bench_press","nombre":"Press de banca con mancuernas","tipo":"trabajo","medida":"repeticiones","carga":"por_mano","grupo":"1","descanso_s":150,"nota":"sin prisa","objetivos":[{"semanas":[1,4],"series":3,"min":6,"max":10,"kg":22.5,"rir":0},{"semanas":[5,6],"series":2,"min":6,"max":10,"carga_pct":80}]},
-{"clave":null,"nombre":"Plancha rara","tipo":"trabajo","medida":"tiempo","cantidad_por_lado":true,"grupo":"1","descanso_s":60,"objetivos":[{"semanas":[1,6],"series":2,"min":30,"max":45}]},
-{"clave":null,"nombre":"Plancha rara","tipo":"trabajo","medida":"tiempo","carga":"sin_carga","descanso_s":60,"objetivos":[{"semanas":[2,3],"series":1,"min":20,"max":30,"kg":0}]},
+{"clave":null,"nombre":"Plancha rara","tipo":"trabajo","medida":"tiempo","carga":"sin_carga","cantidad_por_lado":true,"grupo":"1","descanso_s":60,"objetivos":[{"semanas":[1,1],"series":2,"min":30,"max":45},{"semanas":[2,3],"series":3,"min":20,"max":45,"kg":0},{"semanas":[4,6],"series":2,"min":30,"max":45}]},
 {"clave":"push_up","nombre":"Flexiones","tipo":"trabajo","medida":"repeticiones","carga":"sin_carga","descanso_s":60,"objetivos":[{"semanas":[1,6],"series":2,"min":10,"max":15,"rir":2}]},
-{"clave":null,"nombre":"Cadera 90/90","tipo":"movilidad","medida":"tiempo","cantidad_por_lado":true,"objetivos":[{"semanas":[1,6],"series":1,"min":30,"max":30}]}]},
+{"clave":null,"nombre":"Cadera 90/90","tipo":"movilidad","nota":"30 s por lado"}]},
 {"id":"b","nombre":"Pierna","opcional":true,"ejercicios":[
 {"clave":"back_squat","nombre":"Sentadilla trasera con barra","tipo":"trabajo","medida":"repeticiones","carga":"total_con_barra","descanso_s":180,"objetivos":[{"semanas":[1,6],"series":3,"min":5,"max":8,"rir":2}]}]}]}
 `
@@ -355,8 +354,7 @@ func TestPlanRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list[0].Items[1].Key = key
-	list[0].Items = slices.Delete(list[0].Items, 2, 3) // el formato no admite dos veces el mismo
+	list[0].Items[1].Key, list[0].Items[2].Key = key, key
 	list[0].Items[0].Hand = "total"
 	for i := range list {
 		list[i].ID, list[i].UID, list[i].Plan = 0, "", ""

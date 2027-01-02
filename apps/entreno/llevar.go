@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homeserver/platform/textx"
 )
 
 // Llevarse lo de uno en el formato de intercambio (formato.go): el historial, en JSON o en
@@ -95,15 +97,8 @@ func exportPlan(p plan, sessions []routine, custom map[string]customData) ([]byt
 				s.Items = append(s.Items, l.item("calentamiento", all))
 			}
 		}
-		for _, it := range r.Items {
+		for _, it := range joined(r.Items, p.Weeks) {
 			goals := it.Goals
-			if len(goals) == 0 {
-				g := goal{Weeks: all, Sets: it.Sets, Min: it.Min, Max: it.Max}
-				if !it.NoRIR {
-					g.RIR = &it.RIR
-				}
-				goals = []goal{g}
-			}
 			weighted := slices.ContainsFunc(goals, func(g goal) bool { return g.Kg != nil && *g.Kg > 0 })
 			e, ok := outExerciseOf(it.Key, custom, weighted, false)
 			if !ok {
@@ -123,10 +118,64 @@ func exportPlan(p plan, sessions []routine, custom map[string]customData) ([]byt
 	return outJSON(out)
 }
 
+// goals son los objetivos de un ejercicio de un plan; si se añadió a mano, uno para todas las semanas.
+func (it routineItem) goals(weeks int) []goal {
+	if len(it.Goals) > 0 {
+		return it.Goals
+	}
+	g := goal{Weeks: [2]int{1, weeks}, Sets: it.Sets, Min: it.Min, Max: it.Max}
+	if !it.NoRIR {
+		g.RIR = new(it.RIR)
+	}
+	return []goal{g}
+}
+
+// joined da a cada ejercicio sus objetivos y junta los repetidos, que no se pueden importar: la
+// app cuenta lo hecho por ejercicio, y la misma serie valdría para los dos. Se suman las series;
+// la carga, el RIR, el descanso y la pareja, los del primero.
+func joined(items []routineItem, weeks int) (out []routineItem) {
+	for _, it := range items {
+		it.Goals = it.goals(weeks)
+		n := slices.IndexFunc(out, func(o routineItem) bool { return o.Key == it.Key })
+		if n < 0 {
+			out = append(out, it)
+			continue
+		}
+		was := &out[n]
+		was.EachSide = was.EachSide || it.EachSide
+		was.Note = textx.Line(strings.Trim(was.Note+"; "+it.Note, "; "), maxItemNote)
+		var goals []goal
+		for w := 1; w <= weeks; w++ {
+			a, b := was.goalAt(w), it.goalAt(w)
+			if a == nil {
+				a, b = b, nil
+			}
+			if a == nil {
+				continue
+			}
+			g := *a
+			if b != nil {
+				g.Sets, g.Min, g.Max = min(10, a.Sets+b.Sets), min(a.Min, b.Min), max(a.Max, b.Max)
+				g.Kg, g.RIR, g.LoadPct = cmp.Or(a.Kg, b.Kg), cmp.Or(a.RIR, b.RIR), cmp.Or(a.LoadPct, b.LoadPct)
+			}
+			if n := len(goals); n > 0 && goals[n-1].Weeks[1] == w-1 { // lo mismo que la anterior
+				if g.Weeks = goals[n-1].Weeks; g == goals[n-1] {
+					goals[n-1].Weeks[1] = w
+					continue
+				}
+			}
+			g.Weeks = [2]int{w, w}
+			goals = append(goals, g)
+		}
+		was.Goals = goals
+	}
+	return out
+}
+
 var reWarmAmount = lazyRe(`(?i)^(?:(\d+)\s*[x×]\s*)?(\d+)(?:\s*[-–]\s*(\d+))?\s*(s|seg|min|m|veces|reps?|repeticiones)?( por lado)?$`)
 
-// item es un paso de calentamiento o de movilidad. Su cantidad es texto libre: si se entiende
-// va como objetivo, y si no, en la nota.
+// item es un paso de calentamiento o de movilidad. Su cantidad es texto libre: va como objetivo si
+// al importarlo queda escrita igual, y si no («5 min»), en la nota.
 func (l warmLine) item(kind string, weeks [2]int) outItem {
 	it := outItem{outExercise: outExercise{Name: l.Name, Type: kind}}
 	m := reWarmAmount().FindStringSubmatch(l.Amount)
@@ -152,7 +201,7 @@ func (l warmLine) item(kind string, weeks [2]int) outItem {
 	case "m":
 		unit = "distance"
 	}
-	if (&routineItem{Goals: []goal{g}}).checkGoals() != nil {
+	if g.fault() != "" || goalText(g, unit, m[5] != "", false) != l.Amount {
 		it.Note = l.Amount
 		return it
 	}

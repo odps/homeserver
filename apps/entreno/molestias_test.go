@@ -176,3 +176,42 @@ func TestPainTool(t *testing.T) {
 		t.Fatalf("%+v %v", list, err)
 	}
 }
+
+// Por muchas que haya, todas se pueden ver y borrar.
+func TestPainsAll(t *testing.T) {
+	e := newWebEnv(t)
+	s, ctx := e.svc.store, t.Context()
+	for i := range painsShown + 1 {
+		if err := s.addPain(ctx, "ana", pain{Day: dayOf(e.svc.now()).AddDate(0, 0, -i), Zone: "codo", Level: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := s.pains(ctx, "ana", time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := list[painsShown].UID
+	_, body := e.get("/molestias", "ana")
+	if strings.Contains(body, old) || !strings.Contains(body, `/molestias?todas=1"`) {
+		t.Error("no lleva a todas")
+	}
+	_, body = e.get("/molestias?todas=1", "ana")
+	if !strings.Contains(body, "?todas=1&amp;borrar="+old+"#borrar") || strings.Contains(body, "Ver todas") {
+		t.Error("no están todas")
+	}
+	if code, body := e.get("/molestias?todas=1&borrar="+old, "ana"); code != 200 || !strings.Contains(body, "/molestias/"+old+"/borrar") || !strings.Contains(body, `href="/molestias?todas=1">No<`) {
+		t.Error("no pregunta", code)
+	}
+	if code, _ := e.get("/molestias?borrar="+old, "ana"); code != 200 {
+		t.Error("solo busca entre las que enseña", code)
+	}
+	if code, _ := e.get("/molestias?todas=1&borrar="+old, "luis"); code != 404 {
+		t.Error("luis la ve", code)
+	}
+	if code, _, _ := e.post("/molestias/"+old+"/borrar", "ana", nil); code != 303 {
+		t.Error(code)
+	}
+	if code, _ := e.get("/molestias?borrar="+old, "ana"); code != 404 {
+		t.Error("sigue ahí", code)
+	}
+}
