@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -71,7 +72,11 @@ type planDraft struct {
 	left                       []routine       // las que ya no vienen: siguen en las semanas que se quedan
 	lost                       []string        // y las que no caben y tocaban todavía
 	past                       int             // las semanas del plan que cambia que se quedan: las hechas y las de antes de la primera del fichero
-	keeps                      bool            // y alguna no venía en el fichero
+	week                       int             // la de ahora en él, si va por alguna
+	done                       map[string]bool // las sesiones ya hechas en ella, por Slot: también se queda
+	loose                      keySet          // y los ejercicios hechos sueltos
+	held                       []string        // de lo ya hecho, lo que el fichero cambiaba esta semana
+	keeps                      bool            // y en alguna pedía algo
 	moved                      bool            // pero en ellas no toca lo mismo que antes: los días y el orden valen desde que se guarda
 	soon                       []string        // y entonces, lo que toca: «el lunes, Torso»
 	of                         [][]*planPick   // de quién es cada ejercicio de sessions
@@ -138,11 +143,44 @@ func (s *service) draftPlan(ctx context.Context, owner, text string, in planForm
 			d.before = append(d.before, r)
 		}
 	}
+	if d.was != nil {
+		if err := s.doneThisWeek(ctx, owner, d, s.now()); err != nil {
+			return nil, err
+		}
+	}
 	bad := d.fill(in, s.now())
 	if err := s.foresee(ctx, owner, d, s.now()); err != nil {
 		return nil, err
 	}
 	return d, bad
+}
+
+// doneThisWeek apunta qué se ha hecho ya esta semana del plan que cambia.
+func (s *service) doneThisWeek(ctx context.Context, owner string, d *planDraft, now time.Time) error {
+	p, list := *d.was, d.before
+	week := p.week(now)
+	if week < 1 || week > p.Weeks {
+		return nil
+	}
+	days, err := s.store.trainedDays(ctx, owner, list, p.start(1), dayOf(now))
+	if err != nil {
+		return err
+	}
+	d.week, d.done, d.loose = week, map[string]bool{}, keySet{}
+	keysOn, pc := p.keysOn(list), p.pace()
+	for _, x := range days {
+		keys := keysOn(x.day)
+		did := pc.trained(list, keys, x.keys, x.day)
+		if p.week(x.day) != week {
+			continue
+		}
+		for i := range did {
+			d.done[list[i].Slot] = true
+			maps.DeleteFunc(x.keys, func(k string, _ bool) bool { return keys[i][k] })
+		}
+		maps.Copy(d.loose, x.keys)
+	}
+	return nil
 }
 
 // foresee mira si hasta que empieza el fichero sigue tocando lo mismo: reparte esos días con lo de
@@ -174,16 +212,26 @@ func (s *service) foresee(ctx context.Context, owner string, d *planDraft, now t
 	if err != nil {
 		return err
 	}
-	will, names, err := slots(d.plan, d.withLeft(d.whole()))
+	will, names, err := slots(d.plan, d.withLeft(d.whole(nil)))
 	d.moved, d.soon = !slices.Equal(was, will), names
 	return err
 }
 
-// whole son las sesiones como se guardan: también con los ejercicios que salen.
-func (d *planDraft) whole() []routine {
+// whole son las sesiones como se guardan: también con los ejercicios que salen, y sin los que no
+// llegan a entrar. made son las claves de los que se han creado, por su nombre.
+func (d *planDraft) whole(made map[string]string) []routine {
 	out := slices.Clone(d.sessions)
 	for i := range out {
-		out[i].Items = slices.Concat(out[i].Items, d.kept[i])
+		var items []routineItem
+		for j, it := range out[i].Items {
+			if it.Key == newKey {
+				it.Key = cmp.Or(made[fold(d.of[i][j].New)], newKey)
+			}
+			if len(it.Goals) > 0 {
+				items = append(items, it)
+			}
+		}
+		out[i].Items = append(items, d.kept[i]...)
 	}
 	return out
 }
@@ -204,7 +252,9 @@ func (d *planDraft) fill(in planForm, now time.Time) error {
 	var bad firstBad
 	d.fillPlan(in, now, &bad)
 	if d.was != nil && d.was.From == d.plan.From {
-		d.past = min(max(d.plan.week(now), d.file.firstWeek())-1, d.plan.Weeks)
+		if d.past = d.file.firstWeek() - 1; d.plan.week(now) <= d.plan.Weeks { // acabado, se sigue con lo que diga el fichero
+			d.past = min(max(d.plan.week(now)-1, d.past), d.plan.Weeks)
+		}
 		d.keepPhases()
 	}
 	for i := range d.file.sessions {
@@ -326,7 +376,7 @@ func (d *planDraft) leave(week int) {
 		var items []routineItem
 		for _, b := range r.Items {
 			it := b
-			if it.Goals = nil; d.keepPast(&it, b, to) {
+			if it.Goals = nil; d.keepPast(&it, b.goals(d.was.Weeks), to) {
 				it.sumUp()
 				items = append(items, it)
 			}
@@ -419,6 +469,17 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	if d.file.short { // lo que el texto no puede decir se queda como estaba
 		r.Days, r.Optional, r.Mobility = was.Days, was.Optional, was.Mobility
 	}
+	// Lo que ya se ha hecho esta semana se queda como estaba hasta el domingo.
+	whole, same := d.past, d.was != nil && d.was.From == d.plan.From && d.week <= d.plan.Weeks
+	if same && d.done[r.Slot] {
+		whole = max(whole, d.week)
+	}
+	keep := func(it *routineItem, old []goal, to int, name string) bool {
+		if to > d.past && !sameGoal(it.goalAt(to), routineItem{Goals: old}.goalAt(to)) && !slices.Contains(d.held, name) {
+			d.held = append(d.held, name)
+		}
+		return d.keepPast(it, old, to)
+	}
 	var of []*planPick
 	seen := map[string]string{}
 	for _, fi := range f.items {
@@ -441,12 +502,22 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 		}
 		if k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key }); k >= 0 {
 			b := was.Items[k]
-			d.keepPast(&it, b, d.past)
+			if to := d.week; same && whole < to && d.loose[it.Key] {
+				keep(&it, b.goals(d.was.Weeks), to, name)
+			} else {
+				keep(&it, b.goals(d.was.Weeks), whole, was.Name)
+			}
 			if d.file.short {
 				it.RestSec, it.Group, it.EachSide, it.Hand = b.RestSec, b.Group, b.EachSide || it.EachSide, cmp.Or(it.Hand, b.Hand)
 			}
+		} else if n >= 0 {
+			keep(&it, nil, whole, was.Name)
 		}
-		it.sumUp()
+		if len(it.Goals) == 0 { // solo salía en semanas que se quedan como estaban
+			it.Group = ""
+		} else {
+			it.sumUp()
+		}
 		r.Items, of = append(r.Items, it), append(of, p)
 	}
 	unpair(r.Items)
@@ -459,7 +530,7 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 			continue
 		}
 		it := b
-		if it.Goals = nil; d.keepPast(&it, b, d.past) {
+		if it.Goals = nil; keep(&it, b.goals(d.was.Weeks), whole, was.Name) {
 			it.Group = ""
 			it.sumUp()
 			kept = append(kept, it)
@@ -468,44 +539,44 @@ func (d *planDraft) addSession(i int, in planForm, bad *firstBad) {
 	d.sessions, d.of, d.kept = append(d.sessions, r), append(d.of, of), append(d.kept, kept)
 }
 
-// keepPast deja en it lo que pedía was hasta la semana to y de lo que el fichero no habla: de ahí
-// salen la sesión que toca y qué fue una descarga. Si no caben todas, las últimas.
-func (d *planDraft) keepPast(it *routineItem, was routineItem, to int) bool {
-	var past []goal
-	old, from := was.goals(d.was.Weeks), -1 // from es el tramo que se está copiando
-	for w := 1; w <= to; w++ {
-		i := slices.IndexFunc(old, func(g goal) bool { return g.Weeks[0] <= w && w <= g.Weeks[1] })
-		if i < 0 || it.goalAt(w) != nil {
-			from = -1
-			continue
+// keepPast deja en it lo que pedía old hasta la semana to, diga lo que diga el fichero: de ahí salen
+// la sesión que toca y qué fue una descarga. Lo que no estaba entra después. Si no caben todos los
+// tramos, los últimos. Dice si se ha quedado con alguno.
+func (d *planDraft) keepPast(it *routineItem, old []goal, to int) bool {
+	to = min(to, d.was.Weeks) // las de después de su final son del fichero
+	past := cutGoals(old, 1, to)
+	it.Goals = joinGoals(append(past, cutGoals(it.Goals, to+1, maxPlanWeeks)...))
+	it.Goals = it.Goals[max(0, len(it.Goals)-maxGoals):]
+	d.keeps = d.keeps || len(past) > 0
+	return len(past) > 0
+}
+
+// cutGoals son los tramos, recortados a esas semanas.
+func cutGoals(list []goal, from, to int) (out []goal) {
+	for _, g := range list {
+		if g.Weeks = [2]int{max(from, g.Weeks[0]), min(to, g.Weeks[1])}; g.Weeks[0] <= g.Weeks[1] {
+			out = append(out, g)
 		}
-		if i != from {
-			g := old[i]
-			g.Weeks[0] = w
-			past, from = append(past, g), i
-		}
-		past[len(past)-1].Weeks[1] = w
 	}
-	past = past[min(len(past), max(0, len(past)+len(it.Goals)-maxGoals)):]
-	if len(past) == 0 {
-		return false
+	return out
+}
+
+// sameGoal dice si dos tramos piden lo mismo, sin mirar en qué semanas.
+func sameGoal(a, b *goal) bool {
+	if a == nil || b == nil {
+		return a == b
 	}
-	it.Goals = append(past, it.Goals...)
-	slices.SortFunc(it.Goals, func(a, b goal) int { return a.Weeks[0] - b.Weeks[0] })
-	it.Goals = joinGoals(it.Goals)
-	d.keeps = true
-	return true
+	x := *a
+	x.Weeks = b.Weeks
+	return reflect.DeepEqual(x, *b)
 }
 
 // joinGoals hace uno de los tramos seguidos que piden lo mismo.
 func joinGoals(list []goal) (out []goal) {
 	for _, g := range list {
-		if n := len(out) - 1; n >= 0 && out[n].Weeks[1]+1 == g.Weeks[0] {
-			was := out[n]
-			if was.Weeks = g.Weeks; reflect.DeepEqual(was, g) {
-				out[n].Weeks[1] = g.Weeks[1]
-				continue
-			}
+		if n := len(out) - 1; n >= 0 && out[n].Weeks[1]+1 == g.Weeks[0] && sameGoal(&out[n], &g) {
+			out[n].Weeks[1] = g.Weeks[1]
+			continue
 		}
 		out = append(out, g)
 	}
@@ -666,15 +737,7 @@ func (s *service) savePlanDraft(ctx context.Context, owner string, d *planDraft)
 			}
 		}
 	}
-	sessions := d.whole()
-	for i, r := range sessions {
-		for j, p := range d.of[i] {
-			if r.Items[j].Key = p.key; p.key == newKey {
-				r.Items[j].Key = made[fold(p.New)]
-			}
-		}
-	}
-	_, err := s.store.savePlan(ctx, owner, d.plan, d.withLeft(sessions))
+	_, err := s.store.savePlan(ctx, owner, d.plan, d.withLeft(d.whole(made)))
 	return err
 }
 

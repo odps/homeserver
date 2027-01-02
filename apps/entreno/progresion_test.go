@@ -2,6 +2,7 @@ package entreno
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestProgress(t *testing.T) {
 
 	// Arriba del rango con RIR objetivo: sube carga.
 	tg, adv, st := progress(it, bench, pastOf(rep(4, 8, 20, ir(2))))
-	if st || tg.Kg != 22.5 || tg.Reps != 6 || !strings.Contains(adv, "sube a 22,5 kg") {
+	if st != 0 || tg.Kg != 22.5 || tg.Reps != 6 || !strings.Contains(adv, "sube a 22,5 kg") {
 		t.Fatalf("subir: %+v %q %v", tg, adv, st)
 	}
 	// En el rango: misma carga, una más.
@@ -45,13 +46,13 @@ func TestProgress(t *testing.T) {
 	if tg, adv, _ := progress(it, bench, pastOf(rep(4, 6, 20, ir(0)))); tg.Kg != 20 || tg.Reps != 6 || !strings.Contains(adv, "más duro") {
 		t.Fatalf("mantener: %+v %q", tg, adv)
 	}
-	// Estancado: tres veces igual (como la banca del usuario, 4x6 20 kg a RIR 0).
+	// Estancado: tres veces igual (4x6 20 kg a RIR 0).
 	tg, adv, st = progress(it, bench, pastOf(rep(4, 6, 20, ir(0)), rep(4, 6, 20, ir(0)), rep(4, 6, 20, ir(0)), rep(4, 6, 20, ir(0))))
-	if !st || tg.Kg != 17.5 || !strings.Contains(adv, "4 sesiones sin progresar") {
+	if st != fewerSets || tg.Kg != 20 || !strings.Contains(adv, "4 sesiones sin progresar") {
 		t.Fatalf("estancado: %+v %q %v", tg, adv, st)
 	}
 	// Si la anterior era peor, sí progresa.
-	if _, _, st := progress(it, bench, pastOf(rep(4, 6, 20, ir(0)), rep(4, 6, 20, ir(0)), rep(4, 6, 17.5, ir(2)))); st {
+	if _, _, st := progress(it, bench, pastOf(rep(4, 6, 20, ir(0)), rep(4, 6, 20, ir(0)), rep(4, 6, 17.5, ir(2)))); st != 0 {
 		t.Fatal("no está estancado: venía de menos")
 	}
 	// Por tiempo: +5 s.
@@ -155,8 +156,134 @@ func TestProgressTimed(t *testing.T) {
 	} {
 		e, _ := lookup(c.key)
 		got, says, stuck := progress(routineItem{Key: c.key, Sets: 1, Min: c.min, Max: c.max, NoRIR: true}, e, []done{{Entry: exerciseLog{Key: c.key, Sets: []setLog{c.st}}}})
-		if got != c.want || !strings.Contains(says, c.says) || stuck {
+		if got != c.want || !strings.Contains(says, c.says) || stuck != 0 {
 			t.Errorf("%s %+v: %+v %q %v", c.key, c.st, got, says, stuck)
 		}
+	}
+}
+
+// Estancado, con escalones pequeños y grandes: cuánto se baja y con cuántas series.
+func TestProgressStalled(t *testing.T) {
+	const same = "Hoy, igual pero con una serie menos."
+	for _, c := range []struct {
+		step     float64
+		assisted bool
+		kg       float64
+		reps     int // de 15 a 20
+		want     setLog
+		how      stall
+		says     string
+	}{
+		// El escalón es el 10 % o menos: como siempre.
+		{2.5, false, 100, 12, setLog{Reps: 15, Kg: 90}, fewerSets, "(baja a 90 kg, una serie menos)"},
+		{2.5, false, 25, 12, setLog{Reps: 15, Kg: 22.5}, fewerSets, "(baja a 22,5 kg, una serie menos)"},
+		{5, true, 60, 12, setLog{Reps: 15, Kg: 65}, fewerSets, "(más ayuda, una serie menos)"},
+		// Grande y por debajo del mínimo: un escalón entero y las mismas series.
+		{5, false, 15, 12, setLog{Reps: 15, Kg: 10}, stepBack, "Llevas 3 sesiones sin progresar con 15 kg y no llegas a 15 repeticiones: baja a 10 kg, con las mismas series."},
+		{5, false, 7.5, 12, setLog{Reps: 15, Kg: 5}, stepBack, "baja a 5 kg"},
+		{5, true, 20, 12, setLog{Reps: 15, Kg: 25}, stepBack, "con 20 kg de ayuda y no llegas a 15 repeticiones: sube la ayuda a 25 kg, con las mismas series."},
+		{5, true, 0, 12, setLog{Reps: 15, Kg: 5}, stepBack, "sin ayuda y no llegas"},
+		// Dentro del rango: igual, con una serie menos.
+		{5, false, 15, 16, setLog{Reps: 16, Kg: 15}, fewerSets, same},
+		{5, true, 20, 16, setLog{Reps: 16, Kg: 20}, fewerSets, same},
+		// No queda más que un escalón, o nada.
+		{5, false, 5, 12, setLog{Reps: 15, Kg: 5}, fewerSets, same},
+		{2.5, false, 2, 12, setLog{Reps: 15, Kg: 2}, fewerSets, same},
+		{2.5, false, 0, 12, setLog{Reps: 15}, fewerSets, "sin progresar sin carga y costándote. " + same},
+	} {
+		it := routineItem{Sets: 3, Min: 15, Max: 20, RIR: 2}
+		c.want.RIR = ir(2)
+		day := rep(3, c.reps, c.kg, ir(1))
+		got, says, how := progress(it, exercise{Kind: "reps", Step: c.step, Assisted: c.assisted}, pastOf(day, day, day))
+		if how != c.how || !sameSet(got, c.want) || !strings.Contains(says, c.says) {
+			t.Errorf("%v de %v en %v: %+v %q %v", c.kg, c.step, c.step, got, says, how)
+		}
+	}
+	// La serie menos es solo de esa sesión: después se empieza a contar otra vez.
+	it := routineItem{Sets: 3, Min: 8, Max: 10, RIR: 2}
+	ex := exercise{Kind: "reps", Step: 5}
+	full, less := rep(3, 8, 15, ir(1)), rep(2, 8, 15, ir(1))
+	for i, c := range []struct {
+		past [][]setLog
+		how  stall
+	}{
+		{[][]setLog{full, full, full}, fewerSets},
+		{[][]setLog{less, full, full, full}, moving},
+		{[][]setLog{full, full, less, full, full, full}, moving},
+		{[][]setLog{full, full, full, less, full, full}, fewerSets},
+		{[][]setLog{less, less, less}, fewerSets}, // siempre hace dos
+		{[][]setLog{less, less, less, less}, fewerSets},
+		{[][]setLog{less, less, less, less, less}, fewerSets},
+	} {
+		if _, says, how := progress(it, ex, pastOf(c.past...)); how != c.how {
+			t.Errorf("serie menos, %d: %q %v", i, says, how)
+		}
+	}
+}
+
+// Tras un salto que no salió, para volver a subir se pide más; y si tampoco, otra cosa.
+func TestProgressFailedJump(t *testing.T) {
+	const between = "No llegaste a 10 repeticiones con 15 kg, ni viniendo de 20 con 10 kg. Prueba algo intermedio (un disco pequeño, otra polea) o haz con 15 kg solo la primera serie."
+	it := routineItem{Sets: 3, Min: 10, Max: 15, RIR: 2}
+	poly, help := exercise{Kind: "reps", Step: 5}, exercise{Kind: "reps", Step: 5, Assisted: true}
+	at := func(reps int, kg float64) []setLog { return rep(3, reps, kg, ir(2)) }
+	for _, c := range []struct {
+		name string
+		e    exercise
+		max  int
+		past [][]setLog
+		reps int
+		kg   float64
+		how  stall
+		says string
+	}{
+		{"al bajar, a lo que ya hacía", poly, 15, [][]setLog{at(8, 15), at(8, 15), at(8, 15), at(15, 10)}, 15, 10, stepBack, "baja a 10 kg"},
+		{"arriba otra vez, no se repite", poly, 15, [][]setLog{at(15, 10), at(8, 15), at(8, 15), at(8, 15), at(15, 10)}, 16, 10, moving, "No llegaste a 10 repeticiones con 15 kg: antes de volver a subir, llega a 20 repeticiones en todas las series."},
+		{"hasta 5 más", poly, 15, [][]setLog{at(19, 10), at(15, 10), at(8, 15)}, 20, 10, moving, "llega a 20"},
+		{"y entonces sí", poly, 15, [][]setLog{at(20, 10), at(15, 10), at(8, 15), at(15, 10)}, 10, 15, moving, "Llegaste a 20 con RIR 2 o más en todas las series: sube a 15 kg y vuelve a 10."},
+		{"30 como mucho", poly, 28, [][]setLog{at(28, 10), at(8, 15), at(28, 10)}, 29, 10, moving, "llega a 30"},
+		{"un salto que salió no cuenta", poly, 15, [][]setLog{at(15, 10), at(10, 15), at(8, 15), at(15, 10)}, 10, 15, moving, "sube a 15 kg"},
+		{"ni uno a más kilos que los de ahora", poly, 15, [][]setLog{at(15, 10), at(8, 20)}, 10, 15, moving, "sube a 15 kg"},
+		{"si no se ve, no se aplica", poly, 15, [][]setLog{at(15, 10), at(14, 10)}, 10, 15, moving, "sube a 15 kg"},
+		{"el primer salto que falla se vuelve a intentar", poly, 15, [][]setLog{at(8, 15), at(15, 10)}, 10, 15, moving, "más duro"},
+		{"el segundo, no", poly, 15, [][]setLog{at(8, 15), at(20, 10), at(8, 15)}, 20, 10, moving, between},
+		{"aunque insista", poly, 15, [][]setLog{at(8, 15), at(8, 15), at(8, 15), at(21, 10)}, 20, 10, moving, "ni viniendo de 21 con 10 kg"},
+		{"ni de vuelta abajo", poly, 15, [][]setLog{at(20, 10), at(8, 15), at(20, 10)}, 20, 10, moving, between},
+		{"con ayuda, lo mismo", help, 15, [][]setLog{at(15, 20), at(8, 15), at(15, 20)}, 16, 20, moving, "No llegaste a 10 repeticiones con 15 kg de ayuda: antes de volver a bajarla, llega a 20"},
+		{"y la ayuda intermedia", help, 15, [][]setLog{at(8, 15), at(20, 20)}, 20, 20, moving, "No llegaste a 10 repeticiones con 15 kg de ayuda, ni viniendo de 20 con 20 kg de ayuda. Prueba una ayuda intermedia o haz con 15 kg de ayuda solo la primera serie."},
+		{"con un escalón pequeño, como siempre", exercise{Kind: "reps", Step: 2.5}, 15, [][]setLog{at(15, 50), at(8, 52.5), at(15, 50)}, 10, 52.5, moving, "sube a 52,5 kg"},
+	} {
+		x := it
+		x.Max = c.max
+		got, says, how := progress(x, c.e, pastOf(c.past...))
+		if got.Reps != c.reps || got.Kg != c.kg || how != c.how || !strings.Contains(says, c.says) {
+			t.Errorf("%s: %+v %q %v", c.name, got, says, how)
+		}
+	}
+}
+
+// Quien hace lo que se le propone no va y viene: con 10 kg puede con 22 y con 15 no llega a 10.
+func TestProgressNoLoop(t *testing.T) {
+	it := routineItem{Sets: 3, Min: 10, Max: 15, RIR: 2}
+	ex := exercise{Kind: "reps", Step: 5}
+	past := pastOf(rep(3, 15, 10, ir(2)))
+	best, jumps := 15, []int{}
+	for range 40 {
+		want, says, _ := progress(it, ex, past[:min(len(past), pastTimes)])
+		did := min(want.Reps, 22)
+		if want.Kg == 15 {
+			did = min(want.Reps, 8)
+			if topKg(past[0].Entry) == 10 {
+				jumps = append(jumps, best)
+			}
+			best = 0
+		} else if want.Kg != 10 {
+			t.Fatalf("%+v %q", want, says)
+		}
+		best = max(best, did)
+		past = append(pastOf(rep(3, did, want.Kg, ir(2))), past...)
+	}
+	if len(jumps) < 2 || jumps[0] != 15 || slices.Min(jumps[1:]) < 20 || len(jumps) > 8 {
+		t.Errorf("sube viniendo de %v", jumps)
 	}
 }

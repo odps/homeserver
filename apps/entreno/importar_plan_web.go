@@ -1,6 +1,7 @@
 package entreno
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -133,6 +134,12 @@ func (w *web) renderDraft(rw http.ResponseWriter, r *http.Request, who app.Ident
 		return
 	}
 	d := planImportPage{Page: ui.Page{Error: err, Field: draft.field}, Text: text, Draft: draft, View: w.viewPlan(draft)}
+	stays, err := w.svc.stays(r.Context(), who.User, draft, w.now())
+	if err != nil {
+		w.fail(rw, r, "importar plan", err)
+		return
+	}
+	d.View.Changes = append(d.View.Changes, stays...)
 	if draft.was != nil {
 		d.Target = draft.was.UID
 	}
@@ -231,10 +238,13 @@ func (w *web) viewPlan(d *planDraft) *importView {
 			next = strings.Join(d.soon, "; ")
 		}
 		v.Effects = append(v.Effects, fmt.Sprintf("Hasta la semana %d los ejercicios son los de antes, pero los días y el orden nuevos valen ya: %s.", d.past, next))
-	case d.keeps && d.past >= d.plan.week(now):
+	case d.keeps && d.past != d.plan.week(now)-1:
 		v.Effects = append(v.Effects, fmt.Sprintf("Hasta la semana %d, se queda como estaba.", d.past))
 	case d.keeps:
 		v.Effects = append(v.Effects, "Las semanas ya hechas se quedan como estaban.")
+	}
+	if len(d.held) > 0 {
+		v.Effects = append(v.Effects, fmt.Sprintf("Lo que ya has hecho esta semana sigue igual hasta el domingo: %s.", listText(d.held)))
 	}
 	var still []string // de una revisión anterior, que empezaba más tarde
 	until := max(d.past, d.plan.week(now)-1)
@@ -275,7 +285,9 @@ func (w *web) viewPlan(d *planDraft) *importView {
 			x.Warmup = stepTexts(*r.Warmup)
 		}
 		for j, it := range r.Items {
-			x.Items = append(x.Items, d.viewItem(i, j, it))
+			if len(it.Goals) > 0 {
+				x.Items = append(x.Items, d.viewItem(i, j, it))
+			}
 		}
 		v.Sessions = append(v.Sessions, x)
 	}
@@ -384,12 +396,76 @@ func (d *planDraft) changes(now time.Time) (out []string) {
 	return out
 }
 
+// stays dice qué ejercicios siguen con lo que la persona ya levanta, porque los kilos que les pone
+// el plan se quedan cortos y no son una bajada (routineItem.eases).
+func (s *service) stays(ctx context.Context, owner string, d *planDraft, now time.Time) (out []string, err error) {
+	week := d.plan.week(now)
+	if d.was == nil || d.was.From != d.plan.From || week < 1 || week > d.plan.Weeks {
+		return nil, nil // se empieza con los del plan
+	}
+	p, old, seen := d.plan, *d.was, keySet{}
+	p.sessions, old.sessions = d.withLeft(d.whole(nil)), d.before
+	for _, r := range d.sessions {
+		n := slices.IndexFunc(d.before, func(b routine) bool { return b.Slot == r.Slot })
+		if n < 0 {
+			continue
+		}
+		was := d.before[n].on(old.turn(now))
+		var pasts map[string][]done
+		for _, it := range r.Items {
+			k := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key })
+			if k < 0 || seen[it.Key] {
+				continue
+			}
+			g := newLoad(it, was.Items[k], week, p.Weeks)
+			if g == nil {
+				continue
+			}
+			if pasts == nil {
+				if pasts, err = s.pasts(ctx, owner, was, dayOf(now)); err != nil {
+					return nil, err
+				}
+			}
+			_, within := p.turn(now).since(it, pasts[it.Key])
+			if len(within) == 0 || within[0].other {
+				continue
+			}
+			e, _ := lookup(it.Key)
+			kg := topKg(within[0].Entry)
+			if !e.tougher(kg, *g.Kg) || it.eases(g, e, p.week(within[0].Day)) {
+				continue
+			}
+			seen[it.Key] = true
+			help := ""
+			if e.Assisted {
+				help = " de ayuda"
+			}
+			out = append(out, fmt.Sprintf("%s: llevas %s kg%s y el plan pone %s; sigues con %[2]s.", exerciseName(it.Key, "", d.custom), trimNum(kg), help, trimNum(*g.Kg)))
+		}
+	}
+	return out, nil
+}
+
+// newLoad es el primer tramo, desde esa semana, que pone otros kilos que antes.
+func newLoad(it, was routineItem, week, weeks int) *goal {
+	for ; week <= weeks; week++ {
+		g, b := it.goalAt(week), was.goalAt(week)
+		if g != nil && g.Kg != nil && (b == nil || b.Kg == nil || *b.Kg != *g.Kg) {
+			return g
+		}
+	}
+	return nil
+}
+
 func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 	r := d.sessions[i]
 	same := func(a, b routineItem) bool { return sameItem(a.plain(d.was.Weeks), b.plain(d.was.Weeks)) }
 	var in, changed, gone []string
 	last, moved := -1, false
 	for j, it := range r.Items {
+		if len(it.Goals) == 0 { // no llega a entrar
+			continue
+		}
 		n := slices.IndexFunc(was.Items, func(b routineItem) bool { return b.Key == it.Key })
 		name := d.of[i][j].appName(d.custom)
 		if n < 0 {
@@ -402,7 +478,7 @@ func (d *planDraft) sessionChanges(i int, was routine) (parts []string) {
 		moved, last = moved || n < last, n
 	}
 	for n, b := range was.Items {
-		isIt := func(it routineItem) bool { return b.Key == it.Key }
+		isIt := func(it routineItem) bool { return b.Key == it.Key && len(it.Goals) > 0 }
 		switch {
 		case slices.ContainsFunc(d.kept[i], func(it routineItem) bool { return same(it, b) }): // ya había salido
 		case !slices.ContainsFunc(r.Items, isIt), slices.ContainsFunc(was.Items[:n], isIt): // o estaba repetido

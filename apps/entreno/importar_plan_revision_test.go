@@ -102,6 +102,220 @@ func TestImportKeepsPastWeeks(t *testing.T) {
 	}
 }
 
+// Los kilos nuevos de una revisión a media semana se usan, suban o bajen y parta o no el fichero el
+// tramo: desde esta semana o, lo que ya se ha hecho en ella, desde la que viene. La vista previa lo dice.
+func TestImportNewLoads(t *testing.T) {
+	const held = "Lo que ya has hecho esta semana sigue igual hasta el domingo: "
+	doc := func(from int, bench, squat float64) string {
+		goals := func(kg float64) []string {
+			if from > 1 {
+				return []string{fmt.Sprintf(`1,%d,"kg":40`, from-1), fmt.Sprintf(`%d,8,"kg":%v`, from, kg)}
+			}
+			return []string{fmt.Sprintf(`1,8,"kg":%v`, kg)}
+		}
+		return planDoc(planSes("A", planEx("Press de banca", goals(bench)...)), planSes("B", planEx("Sentadilla", goals(squat)...)))
+	}
+	for name, c := range map[string]struct {
+		rev          string
+		bench, squat string
+		week         int // la última que pide lo de antes en press
+	}{
+		"suben, tramo partido": {doc(3, 50, 60), "50 kg", "60 kg", 3},
+		"suben, tramo entero":  {doc(1, 50, 60), "50 kg", "60 kg", 3},
+		"bajan, tramo partido": {doc(3, 30, 25), "30 kg", "25 kg", 3},
+		"bajan, tramo entero":  {doc(1, 30, 25), "30 kg", "25 kg", 3},
+		"desde la que viene":   {doc(4, 30, 60), "30 kg", "60 kg", 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			e.importPlan("ana", doc(1, 40, 40))
+			for _, day := range []string{"2026-11-02", "2026-11-09", "2026-11-16"} {
+				e.did("ana", day, "Press de banca 3x8 40kg")
+				if day != "2026-11-16" {
+					e.did("ana", apptest.Day(day).AddDate(0, 0, 2).Format(time.DateOnly), "Sentadilla 3x8 40kg")
+				}
+			}
+			e.at("2026-11-18") // miércoles de la tercera: A, hecha; B, no
+			body, list := e.importPlan("ana", c.rev)
+			next := strings.Contains(name, "viene")
+			if strings.Contains(body, held+"A.") == next || strings.Contains(body, "A y B") {
+				t.Error("no dice qué sigue igual")
+			}
+			a, b := list[0].Items[0], list[1].Items[0]
+			if *a.goalAt(1).Kg != 40 || *a.goalAt(c.week).Kg != 40 || *a.goalAt(c.week + 1).Kg == 40 || *b.goalAt(2).Kg != 40 || (*b.goalAt(3).Kg == 40) != next {
+				t.Errorf("%+v\n%+v", a.Goals, b.Goals)
+			}
+			if g := e.today("ana").Routines[1].Items[0].Goal; strings.Contains(g, c.squat) == next {
+				t.Error("sentadilla, hoy:", g)
+			}
+			body, _ = e.importPlan("ana", c.rev)
+			wants(t, body, "Nada: es igual que el que tienes")
+			e.at("2026-11-23")
+			d := e.today("ana")
+			if g := d.Routines[0].Items[0].Goal; !strings.Contains(g, c.bench) {
+				t.Error("press, el lunes:", g)
+			}
+			if g := d.Routines[1].Items[0].Goal; !strings.Contains(g, c.squat) {
+				t.Error("sentadilla, el lunes:", g)
+			}
+			body, _ = e.importPlan("ana", c.rev)
+			wants(t, body, "Nada: es igual que el que tienes")
+		})
+	}
+}
+
+// Si los kilos nuevos se quedan por debajo de lo que levanta y no son una bajada, la vista previa lo dice.
+func TestImportSaysYouKeepYours(t *testing.T) {
+	const press, help = "Press de banca con barra: llevas 80 kg y el plan pone %s; sigues con 80.", "llevas 15 kg de ayuda y el plan pone 25; sigues con 15."
+	doc := func(goals ...string) string { return planDoc(planSes("A", planEx("Press de banca", goals...))) }
+	for name, c := range map[string]struct {
+		rev  string
+		says string // lo que pone el plan
+		goal string // el lunes
+	}{
+		"sube sin llegar":          {doc(`1,8,"kg":72.5`), "72,5", "80 kg"},
+		"desde la que viene":       {doc(`1,3,"kg":70`, `4,8,"kg":72.5`), "72,5", "80 kg"},
+		"es una bajada":            {doc(`1,8,"kg":60`), "", "60 kg"},
+		"sube y luego baja":        {doc(`1,3,"kg":75`, `4,8,"kg":72.5`), "75", "72,5 kg"},
+		"pide más que lo que hace": {doc(`1,8,"kg":85`), "", "85 kg"},
+		"solo cambia una nota":     {strings.Replace(doc(`1,8,"kg":70`), `"objetivos"`, `"nota":"codos","objetivos"`, 1), "", "80 kg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			e.importPlan("ana", doc(`1,8,"kg":70`))
+			e.did("ana", "2026-11-09", "Press de banca 3x8 80kg")
+			e.at("2026-11-16")
+			body, _ := e.importPlan("ana", c.rev)
+			if strings.Contains(body, fmt.Sprintf(press, c.says)) != (c.says != "") || strings.Count(body, "sigues con") > 1 || c.says == "" && strings.Contains(body, "sigues con") || strings.Contains(body, "Nada: es igual") {
+				t.Error("en la vista previa no dice lo que toca")
+			}
+			if again, _ := e.importPlan("ana", c.rev); !strings.Contains(again, "Nada: es igual") || strings.Contains(again, "sigues con") {
+				t.Error("al repetirlo no cambia nada")
+			}
+			e.at("2026-11-23")
+			if g := e.today("ana").Routines[0].Items[0].Goal; !strings.Contains(g, c.goal) {
+				t.Error("el lunes:", g)
+			}
+		})
+	}
+	// Con ayuda es al revés, y en dos sesiones se dice una vez.
+	two := func(kg int) string {
+		x := planEx("Dominadas asistidas", fmt.Sprintf(`1,8,"kg":%d`, kg))
+		return planDoc(planSes("A", x), planSes("B", x))
+	}
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	e.importPlan("ana", two(30))
+	e.did("ana", "2026-11-09", "Dominadas asistidas 3x8 15kg")
+	e.did("ana", "2026-11-10", "Dominadas asistidas 3x8 15kg")
+	e.at("2026-11-16")
+	if body, _ := e.importPlan("ana", two(25)); strings.Count(body, help) != 1 {
+		t.Error("con ayuda:", strings.Count(body, help))
+	}
+}
+
+// Un ejercicio suelto hecho esta semana también espera, aunque su sesión no se diera por hecha.
+func TestImportNewLoadsLoose(t *testing.T) {
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	doc := func(kg int) string {
+		with := func(name string) string { return planEx(name, fmt.Sprintf(`1,8,"kg":%d`, kg)) }
+		return planDoc(planSes("A", with("Press de banca"), with("Lat machine"), with("Face pull")))
+	}
+	e.importPlan("ana", doc(40))
+	e.did("ana", "2026-11-09", "Press de banca 3x8 40kg")
+	e.at("2026-11-11")
+	body, list := e.importPlan("ana", doc(50))
+	wants(t, body, "sigue igual hasta el domingo: Press de banca con barra.")
+	if its := list[0].Items; *its[0].goalAt(2).Kg != 40 || *its[0].goalAt(3).Kg != 50 || *its[1].goalAt(1).Kg != 40 || *its[1].goalAt(2).Kg != 50 {
+		t.Errorf("%+v", its)
+	}
+	e.at("2026-11-16")
+	if g := e.today("ana").Routines[0].Items[0].Goal; !strings.Contains(g, "50 kg") {
+		t.Error(g)
+	}
+}
+
+// Una sesión hecha esta semana lo sigue estando aunque la revisión le cambie casi todo.
+func TestImportKeepsDoneSession(t *testing.T) {
+	const held = "Lo que ya has hecho esta semana sigue igual hasta el domingo: B."
+	all := func(names ...string) (out []string) {
+		for _, n := range names {
+			out = append(out, planEx(n, "1,8"))
+		}
+		return out
+	}
+	old := all("Sentadilla", "Peso muerto", "Hip thrust", "Face pull", "Curl con barra", "Plancha")
+	alt := all("Prensa de piernas", "Peso muerto rumano", "Lat machine", "Dumbbell row", "Elevaciones laterales", "Dead bug")
+	a, c := planSes("A", all("Press de banca")...), planSes("C", all("Dominadas")...)
+	doc := func(b []string) string { return planDoc(a, planSes("B", b...), c) }
+	for n := 3; n <= 6; n++ {
+		t.Run(fmt.Sprint(n, " de 6"), func(t *testing.T) {
+			e := newWebEnv(t)
+			e.at("2026-11-02")
+			e.importPlan("ana", doc(old))
+			e.did("ana", "2026-11-09", "Press de banca 3x8 40kg")
+			e.did("ana", "2026-11-10", "Sentadilla 3x8 40kg\nPeso muerto 3x8 40kg\nHip thrust 3x8 40kg\nFace pull 3x8 20kg\nCurl con barra 3x8 20kg") // le faltó una
+			e.at("2026-11-11")
+			const want = "C A B C A B C"
+			if got := weekNames(e.today("ana")); got != want {
+				t.Fatal(got)
+			}
+			rev := doc(append(slices.Clone(alt[:n]), old[n:]...))
+			body, _ := e.importPlan("ana", rev)
+			wants(t, body, held, "B: entra ")
+			if got := weekNames(e.today("ana")); got != want {
+				t.Error("vuelve a tocar:", got)
+			}
+			if b := e.today("ana").Routines[1]; len(b.Items) != 6 {
+				t.Errorf("esta semana lleva %d", len(b.Items))
+			}
+			body, _ = e.importPlan("ana", rev)
+			wants(t, body, "Nada: es igual que el que tienes", held)
+			e.at("2026-11-16")
+			if d := e.today("ana"); weekNames(d) != want || len(d.Routines[1].Items) != 6 || d.Routines[1].Items[0].Name != "Prensa de piernas" {
+				t.Errorf("el lunes: %s %+v", weekNames(d), d.Routines[1].Items)
+			}
+			body, _ = e.importPlan("ana", rev)
+			if wants(t, body, "Nada: es igual que el que tienes"); strings.Contains(body, "sigue igual hasta") {
+				t.Error("no se ha hecho nada esta semana")
+			}
+		})
+	}
+	// Acortado antes de esta semana, se guarda igual.
+	short := newWebEnv(t)
+	short.at("2026-11-02")
+	short.importPlan("ana", doc(old))
+	short.did("ana", "2026-11-16", "Press de banca 3x8 40kg")
+	short.at("2026-11-18")
+	if p, _ := short.planSaved("ana", url.Values{"texto": {strings.NewReplacer(`"semanas":8`, `"semanas":2`, `[1,8]`, `[1,2]`).Replace(doc(old))}}); p.Weeks != 2 {
+		t.Error(p.Weeks)
+	}
+	// En la última semana lo nuevo ya no llega a tocar: ni se guarda ni se dice que entra.
+	e := newWebEnv(t)
+	e.at("2026-11-02")
+	e.importPlan("ana", doc(old))
+	e.did("ana", "2026-12-22", "Sentadilla 3x8 40kg\nPeso muerto 3x8 40kg\nHip thrust 3x8 40kg")
+	e.at("2026-12-23")
+	body, list := e.importPlan("ana", doc(append(slices.Clone(alt[:1]), old[1:]...)))
+	if wants(t, body, held, "Nada: es igual que el que tienes"); len(list[1].Items) != 6 || strings.Contains(body, "<strong>Prensa") || strings.Contains(body, "entra ") {
+		t.Errorf("%+v", list[1].Items)
+	}
+	// Acabado, manda el fichero: se sigue con lo último que pide.
+	e.at("2026-12-30")
+	body, list = e.importPlan("ana", doc(append(slices.Clone(alt[:1]), old[1:]...)))
+	if wants(t, body, "B: entra Prensa de piernas; sale "); strings.Contains(body, "se quedan como estaban") || list[1].Items[0].goalAt(8) == nil {
+		t.Errorf("%+v", list[1].Items)
+	}
+	// Y alargado, las semanas de después del final son del fichero.
+	_, list = e.importPlan("ana", strings.NewReplacer(`"semanas":8`, `"semanas":12`, `[1,8]`, `[1,12]`).Replace(doc(old)))
+	if it := list[1].Items[1]; it.goalAt(9) == nil || it.goalAt(12) == nil {
+		t.Errorf("%+v", it.Goals)
+	}
+}
+
 // Una descarga ya hecha sigue siéndolo: no baja la carga.
 func TestImportKeepsPastDeload(t *testing.T) {
 	e := newWebEnv(t)

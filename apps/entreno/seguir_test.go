@@ -220,8 +220,42 @@ func TestPlanLoads(t *testing.T) {
 	} {
 		r := routine{Items: []routineItem{c.it}}.on(p.turn(apptest.Day(c.today)))
 		got, says, stuck := r.turn.progress(r.Items[0], ex, c.past)
-		if got.Kg != c.kg || got.Reps != c.reps || !strings.Contains(says, c.says) || stuck || (got.RIR == nil) != r.Items[0].NoRIR || got.RIR == nil && strings.Contains(says, "RIR") {
+		if got.Kg != c.kg || got.Reps != c.reps || !strings.Contains(says, c.says) || stuck != 0 || (got.RIR == nil) != r.Items[0].NoRIR || got.RIR == nil && strings.Contains(says, "RIR") {
 			t.Errorf("%s: %+v %q %v", c.name, got, says, stuck)
+		}
+	}
+	// Un tramo que pide menos kilos que el anterior es una bajada a propósito: manda, y se sigue desde ahí.
+	g := func(a, b int, kg float64) goal {
+		return goal{Weeks: [2]int{a, b}, Sets: 3, Min: 8, Max: 10, Kg: &kg, RIR: rir(2)}
+	}
+	light := goal{Weeks: [2]int{3, 3}, Sets: 2, Min: 8, Max: 8, LoadPct: 60}
+	for _, c := range []struct {
+		name     string
+		goals    []goal
+		assisted bool
+		today    string
+		past     []done
+		kg       float64
+		says     string
+	}{
+		{"baja", []goal{g(1, 2, 70), g(3, 6, 55)}, false, "2026-11-16", []done{past("2026-11-09", 72.5, 8, rir(2)), old}, 55, "Objetivo nuevo, con 55 kg"},
+		{"y se progresa desde ahí", []goal{g(1, 2, 70), g(3, 6, 55)}, false, "2026-11-18", []done{past("2026-11-16", 55, 10, rir(2)), past("2026-11-09", 72.5, 8, rir(2))}, 57.5, "sube a 57,5 kg"},
+		{"baja tras una descarga", []goal{g(1, 2, 70), light, g(4, 6, 55)}, false, "2026-11-23", []done{past("2026-11-16", 42.5, 8, rir(4)), past("2026-11-09", 72.5, 8, rir(2))}, 55, "Objetivo nuevo, con 55 kg"},
+		{"igual, la suya", []goal{g(1, 2, 70), g(3, 6, 70)}, false, "2026-11-16", []done{past("2026-11-09", 72.5, 8, rir(2))}, 72.5, "Misma carga"},
+		{"sube menos de lo que lleva, la suya", []goal{g(1, 2, 60), g(3, 6, 65)}, false, "2026-11-16", []done{past("2026-11-09", 72.5, 8, rir(2))}, 72.5, "Misma carga"},
+		{"baja aunque falte a esa semana: la siguiente igual", []goal{g(1, 2, 70), g(3, 3, 60), g(4, 6, 60)}, false, "2026-11-23", []done{past("2026-11-09", 72.5, 8, rir(2)), old}, 60, "Objetivo nuevo, con 60 kg"},
+		{"o la siguiente algo más", []goal{g(1, 2, 72.5), g(3, 3, 60), g(4, 6, 62.5)}, false, "2026-11-23", []done{past("2026-11-09", 72.5, 8, rir(2)), old}, 62.5, "Objetivo nuevo, con 62,5 kg"},
+		{"y hecha la bajada, lo suyo de entonces", []goal{g(1, 2, 72.5), g(3, 3, 60), g(4, 6, 60)}, false, "2026-11-23", []done{past("2026-11-16", 62.5, 8, rir(2)), past("2026-11-09", 72.5, 8, rir(2))}, 62.5, "Misma carga"},
+		{"una bajada que no llegó a tocar y vuelve a lo mismo", []goal{g(1, 2, 70), g(3, 3, 60), g(4, 6, 70)}, false, "2026-11-23", []done{past("2026-11-09", 80, 8, rir(2))}, 80, "Misma carga"},
+		{"con ayuda, igual si falta", []goal{g(1, 2, 20), g(3, 3, 35), g(4, 6, 30)}, true, "2026-11-23", []done{past("2026-11-09", 15, 8, rir(2))}, 30, "Objetivo nuevo, con 30 kg"},
+		{"con ayuda, más es bajar", []goal{g(1, 2, 20), g(3, 6, 35)}, true, "2026-11-16", []done{past("2026-11-09", 15, 8, rir(2))}, 35, "Objetivo nuevo, con 35 kg"},
+		{"y menos, no", []goal{g(1, 2, 35), g(3, 6, 30)}, true, "2026-11-16", []done{past("2026-11-09", 15, 8, rir(2))}, 15, "Misma carga"},
+	} {
+		x := ex
+		x.Assisted = c.assisted
+		r := routine{Items: []routineItem{{Key: "bench_press", Goals: c.goals}}}.on(p.turn(apptest.Day(c.today)))
+		if got, says, _ := r.turn.progress(r.Items[0], x, c.past); got.Kg != c.kg || !strings.Contains(says, c.says) {
+			t.Errorf("%s: %+v %q", c.name, got, says)
 		}
 	}
 	// Sin carga, las repeticiones del tramo nuevo; después, como siempre.
@@ -241,14 +275,22 @@ func TestPlanLoads(t *testing.T) {
 			t.Errorf("sin carga, %s: %+v %q", c.today, got, says)
 		}
 	}
+	// Lo que no llegaba al mínimo de un tramo de menos repeticiones no fue un salto fallido.
+	wide := []goal{{Weeks: [2]int{1, 2}, Sets: 3, Min: 5, Max: 6, RIR: rir(2)}, {Weeks: [2]int{3, 6}, Sets: 3, Min: 10, Max: 15, RIR: rir(2)}}
+	for reps, want := range map[int]float64{6: 15, 3: 10} {
+		r := routine{Items: []routineItem{{Key: "face_pull", Goals: wide}}}.on(p.turn(apptest.Day("2026-11-20")))
+		if got, says, _ := r.turn.progress(r.Items[0], exercise{Kind: "reps", Step: 5}, []done{past("2026-11-18", 10, 15, rir(2)), past("2026-11-09", 15, reps, rir(2)), past("2026-11-04", 10, 6, rir(2))}); got.Kg != want {
+			t.Errorf("tras %d en otro tramo: %+v %q", reps, got, says)
+		}
+	}
 	// Estancarse se cuenta dentro de un tramo: tres veces costando y sin mejorar.
 	hard := []done{past("2026-11-18", 60, 5, rir(1)), past("2026-11-11", 60, 5, rir(1)), past("2026-11-04", 60, 5, rir(1))}
 	r := routine{Items: []routineItem{squat}}.on(p.turn(apptest.Day("2026-11-25")))
-	if got, _, stuck := r.turn.progress(r.Items[0], ex, hard); !stuck || got.Kg != 55 {
+	if got, _, stuck := r.turn.progress(r.Items[0], ex, hard); stuck != fewerSets || got.Kg != 55 {
 		t.Errorf("no se ve estancado: %+v", got)
 	}
 	r = routine{Items: []routineItem{squat}}.on(p.turn(apptest.Day("2026-12-07")))
-	if _, says, stuck := r.turn.progress(r.Items[0], ex, hard); stuck {
+	if _, says, stuck := r.turn.progress(r.Items[0], ex, hard); stuck != 0 {
 		t.Errorf("estancado con otro objetivo: %q", says)
 	}
 }
@@ -270,7 +312,7 @@ func TestPlanAssisted(t *testing.T) {
 		says string
 	}{
 		{"descarga", goal{LoadPct: 60}, "2026-11-16", []done{did("2026-11-09", 8)}, 40, "con la misma ayuda que la última vez (40 kg)"},
-		{"estancado", goal{}, "2026-11-15", stuck, 45, "(más ayuda, una serie menos)"},
+		{"estancado", goal{}, "2026-11-15", stuck, 45, "sube la ayuda a 45 kg, con las mismas series"},
 		{"tramo nuevo con menos ayuda", goal{Kg: new(20.0)}, "2026-11-16", []done{did("2026-11-09", 10)}, 20, "Objetivo nuevo, con 20 kg"},
 		{"y con más de la que ya necesita", goal{Kg: new(45.0)}, "2026-11-16", []done{did("2026-11-09", 10)}, 35, "baja la ayuda a 35 kg"},
 	} {

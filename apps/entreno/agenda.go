@@ -193,7 +193,7 @@ func (s *service) todayLines(ctx context.Context, owner string, now time.Time) (
 			}
 			line := "• " + it.Name + ": " + it.Goal
 			if it.Stalled {
-				line += " (estancado: semana de descarga)"
+				line += " (estancado)"
 			}
 			lines = append(lines, line)
 		}

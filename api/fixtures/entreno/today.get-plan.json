@@ -362,7 +362,7 @@
             "rir": 2
           },
           "goal": "2×6 · 35 kg · RIR 2",
-          "advice": "Llevas 4 sesiones sin progresar con 40 kg y costándote. Toca una semana de descarga (−10 %, una serie menos) o cambiar de variante; luego vuelve a intentarlo.",
+          "advice": "Llevas 4 sesiones sin progresar con 40 kg y costándote. Toca una semana de descarga (baja a 35 kg, una serie menos) o cambiar de variante; luego vuelve a intentarlo.",
           "stalled": true,
           "rest_s": 120,
           "last": {

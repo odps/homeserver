@@ -241,6 +241,7 @@ type done struct {
 	Entry     exerciseLog `json:"ejercicio"`
 
 	other bool // en el plan que se sigue, pero en otra de sus sesiones (pastFor)
+	min   int  // lo mínimo que pedía el plan entonces; 0, no se sabe (turn.progress)
 }
 
 // history son las veces que se hizo un ejercicio, de la más reciente a la
