@@ -4,12 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +24,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,7 +51,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,7 +66,7 @@ import io.github.odps.homeserver.notificaciones
 import io.github.odps.homeserver.nucleo.Entreno
 import io.github.odps.homeserver.nucleo.EntrenoDescanso
 import io.github.odps.homeserver.nucleo.EntrenoHoy
-import io.github.odps.homeserver.nucleo.EntrenoPaso
+import io.github.odps.homeserver.nucleo.EntrenoCiclo
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
@@ -99,8 +95,8 @@ class ManosEntreno(private val entreno: Entreno, private val app: Aplicacion, pr
         val p = r.ejercicios[i]
         val id = idSerieEntreno()
         haz { entreno.apunta(p.clave, s, id, p.nombre.takeIf { p.libre }, p.tipo) }
-        val n = v.hechas(p.clave).size + 1
-        val sigue = if (p.libre || n < p.series) p to n + 1 else faltaEntreno(r, v, i + 1)?.takeIf { it != i }?.let { j -> r.ejercicios[j].let { it to v.hechas(it.clave).size + 1 } }
+        val seguido = r.parejaDe(i).isEmpty() && (p.libre || v.van(p.clave) + 1 < p.series)
+        val sigue = (if (seguido) i else sigueEntreno(r, v, i, mas = 1))?.let { j -> r.ejercicios[j].let { it to v.van(it.clave) + if (j == i) 2 else 1 } }
         // Después de la última no hay que esperar a nada.
         if (sigue == null) DescansoEntreno.quita(app) else DescansoEntreno.empieza(app, p.descanso, "${sigue.first.nombre} · serie ${sigue.second}" + if (sigue.first.libre) "" else " de ${sigue.first.series}")
         return id
@@ -124,7 +120,7 @@ class ManosEntreno(private val entreno: Entreno, private val app: Aplicacion, pr
 /**
  * Un ejercicio cada vez: arriba lo de la última vez y lo de hoy; abajo, al alcance del pulgar, la serie. Con el móvil
  * tumbado, el ejercicio a la izquierda y sus series a la derecha. [quita]: saca uno que se ha añadido. Antes de la
- * primera serie, el calentamiento, que se puede saltar: [calentado] es lo marcado.
+ * primera serie, el calentamiento, que se puede saltar: [calentado] es lo marcado. En una pareja, tras cada serie se pasa al otro.
  */
 @Composable
 fun GimnasioEntreno(
@@ -138,13 +134,16 @@ fun GimnasioEntreno(
     val hechas = v.hechas(p.clave)
     var mia by rememberSaveable { mutableStateOf<String?>(null) } // la última que se ha apuntado aquí
     val ultima = ultimaEntreno(hechas, mia)
-    var demas by rememberSaveable(p.clave, hechas.size) { mutableStateOf(false) } // una más de las que tocaban
+    val cuentan = hechas.filter { !it.deAproximacion }
+    val anterior = ultimaEntreno(cuentan, mia)
+    val van = cuentan.size
+    var demas by rememberSaveable(p.clave, van) { mutableStateOf(false) } // una más de las que tocaban
     var deshecha by rememberSaveable(p.clave, stateSaver = GuardaAjuste) { mutableStateOf(AjusteEntreno(0.0, 0.0, null)) } // la recién quitada: se propone otra vez
-    var a by rememberSaveable(r.id, p.clave, hechas.size, ultima?.kg, stateSaver = GuardaAjuste) {
-        mutableStateOf(deshecha.takeIf { it.cantidad > 0 } ?: propuestaEntreno(p, ultima))
+    var a by rememberSaveable(r.id, p.clave, van, anterior?.kg, stateSaver = GuardaAjuste) {
+        mutableStateOf(deshecha.takeIf { it.cantidad > 0 } ?: propuestaEntreno(p, anterior))
     }
     var corrigiendo by rememberSaveable { mutableStateOf<String?>(null) }
-    val empezado = v.sesion?.series ?: 0 > 0
+    val empezado = v.sesion?.ejercicios.orEmpty().any { it.series.isNotEmpty() }
     val caliente = r.calentamiento.all { it.id in calentado }
     var calentando by rememberSaveable(r.id) { mutableStateOf(!empezado && !caliente && SALTADO !in calentado) }
     // Se pliega al empezar o al acabarlo, una vez: si se abre después, es para mirarlo.
@@ -165,37 +164,49 @@ fun GimnasioEntreno(
         onDispose { vista.keepScreenOn = false }
     }
     val contexto = LocalContext.current
+    val semana = v.ciclo?.takeIf { r.enPlan && it.estado == EntrenoCiclo.EN_MARCHA && !bajo }?.let { semanaEntreno(it, hoy) }.orEmpty()
     val descanso by DescansoEntreno.estado(contexto).collectAsStateWithLifecycle()
 
-    val quedan = p.series - hechas.size
+    val quedan = p.series - van
     val apuntando = p.libre || quedan > 0 || demas
-    val falta = faltaEntreno(r, v, donde + 1)
-    val sigue = falta?.takeIf { it != donde }
+    val sigue = sigueEntreno(r, v, donde)?.takeIf { it != donde }
+    val pareja = textoPareja(r, donde)
     val ajustes: @Composable () -> Unit = {
-        Etiqueta(if (quedan > 0) "Serie ${hechas.size + 1} de ${p.series}" else "Serie ${hechas.size + 1}", tinta = aspecto.accent)
-        AjustesEntreno(a, p.tipo) { a = it }
+        Etiqueta(if (quedan > 0) "Serie ${van + 1} de ${p.series}" else "Serie ${van + 1}", tinta = aspecto.accent)
+        AjustesEntreno(a, p.tipo, p.cadaLado, p.conRir) { a = it }
     }
-    val nombre = @Composable { Text(p.nombre, Modifier.padding(top = Medida.s1).semantics { heading() }, style = Estilo.portada.copy(fontSize = if (bajo) Letra.value else Letra.head), color = color.ink) }
+    val nombre = @Composable {
+        Column(Modifier.padding(top = Medida.s1), Arrangement.spacedBy(Medida.s1)) {
+            Text(
+                // En una pareja cambia solo, sin tocarlo: que TalkBack lo diga.
+                p.nombre, Modifier.semantics { heading(); if (pareja != null) liveRegion = LiveRegionMode.Polite },
+                style = Estilo.portada.copy(fontSize = if (bajo) Letra.value else Letra.head), color = color.ink,
+            )
+            if (pareja != null) Text(pareja, style = Estilo.cuerpo, color = aspecto.accent)
+            if (van == 0) v.avisos.filter { it.ejercicio == p.clave }.forEach { AvisoEnEntreno(it) } // con una hecha ya se ha leído
+        }
+    }
     val series: @Composable () -> Unit = {
         Hechas(p, hechas, ultima, { corrigiendo = it }) { s ->
-            deshecha = s.ajuste()
+            if (!s.deAproximacion) deshecha = s.ajuste()
             manos.quita(s)
         }
     }
     val calentamiento = @Composable {
         // Con algo ya hecho, solo en el primero: en los demás estorba.
-        if (r.calentamiento.isNotEmpty() && (donde == 0 || !empezado)) Calentamiento(r.calentamiento, calentado, calienta, calentando, { calentando = it }) {
+        if (r.calentamiento.isNotEmpty() && (donde == 0 || !empezado)) PasosEntreno("Calentamiento", r.calentamiento, calentado, calienta, calentando, { calentando = it }) {
             calentando = false
             calienta(SALTADO, true)
         }
     }
     val aproximacion = @Composable {
-        if (hechas.isEmpty() && p.aproximacion.isNotEmpty()) Column {
+        if (van == 0 && p.aproximacion.isNotEmpty()) Column {
             Etiqueta("Aproximación")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Medida.s3)) {
                 p.aproximacion.forEach { s ->
                     val marca = marcaDe(p, s)
-                    Paso(marca in calentado, { calienta(marca, it) }) { Text(textoSerie(s), Modifier.semantics { contentDescription = "Aproximación, ${textoSerie(s)}" }, style = Estilo.cuerpo, color = color.ink2) }
+                    val texto = textoSerie(s, cadaLado = p.cadaLado)
+                    PasoEntreno(marca in calentado, { calienta(marca, it) }) { Text(texto, Modifier.semantics { contentDescription = "Aproximación, $texto" }, style = Estilo.cuerpo, color = color.ink2) }
                 }
             }
         }
@@ -232,10 +243,11 @@ fun GimnasioEntreno(
                         if (!justo) ajustes()
                         // Con el calentamiento abierto, el ejercicio queda más abajo: de cuál es la serie.
                         if (calentando) Text(p.nombre, style = Estilo.menor, color = color.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        BotonEntreno(if (justo) sinPartir("Hecha · ${textoSerie(a.serie(p.tipo))}") else "Hecha", vale = a.cantidad > 0) {
+                        BotonEntreno(if (justo) sinPartir("Hecha · ${textoSerie(a.serie(p.tipo), cadaLado = p.cadaLado)}") else "Hecha", vale = a.cantidad > 0) {
                             manos.apunta(r, v, donde, a.serie(p.tipo))?.let {
                                 mia = it
                                 deshecha = AjusteEntreno(0.0, 0.0, null)
+                                sigueEntreno(r, v, donde, mas = 1)?.takeIf { j -> j in r.parejaDe(donde) }?.let(::ve)
                             }
                         }
                     } else {
@@ -246,7 +258,7 @@ fun GimnasioEntreno(
             }
         }
         Column(Modifier.fillMaxSize()) {
-            AltoApp(r.nombre, listOf(vanEntreno(r, v), estado).filter { it.isNotEmpty() }.joinToString(" · "), vuelve)
+            AltoApp(r.nombre, puntosPegados(listOf(vanEntreno(r, v), semana, estado).filter { it.isNotEmpty() }.joinToString(" · ")), vuelve)
             val rueda = rememberScrollState()
             LaunchedEffect(p.clave, calentando) { rueda.scrollTo(0) }
             if (aLosLados) Row(Modifier.weight(1f)) {
@@ -301,46 +313,9 @@ fun GimnasioEntreno(
         key(id) {
             val s = remember { hechas.find { it.id == id } }
             if (s == null) LaunchedEffect(Unit) { corrigiendo = null }
-            else HojaSerieEntreno(p.nombre, s, p.tipo, { corrigiendo = null }, { manos.corrige(p.clave, it) }) { manos.quita(s) }
+            else HojaSerieEntreno(p.nombre, s, p.tipo, { corrigiendo = null }, { manos.corrige(p.clave, it) }, { manos.quita(s) }, p.cadaLado, p.conRir)
         }
     }
-}
-
-@Composable
-private fun Calentamiento(pasos: List<EntrenoPaso>, hecho: Set<String>, marca: (String, Boolean) -> Unit, abierto: Boolean, abre: (Boolean) -> Unit, empieza: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(color.card, RoundedCornerShape(Medida.r)).padding(horizontal = 14.dp, vertical = Medida.s1)) {
-        val van = pasos.count { it.id in hecho }
-        Plegable("Calentamiento · " + if (van == pasos.size) "hecho" else "$van de ${pasos.size}", abierto) { abre(!abierto) }
-        AnimatedVisibility(abierto, enter = expandVertically(corto()), exit = shrinkVertically(corto(120))) {
-            Column {
-                pasos.forEach { x ->
-                    Linea()
-                    Paso(x.id in hecho, { marca(x.id, it) }, Modifier.fillMaxWidth()) {
-                        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text(x.nombre, Modifier.padding(end = Medida.s2), style = Estilo.fila, color = color.ink)
-                            if (x.cantidad.isNotEmpty()) Text(x.cantidad, style = Estilo.cuerpo, color = aspecto.accent)
-                        }
-                        x.como?.let { Text(it, style = Estilo.menor, color = color.ink2) }
-                    }
-                }
-                Boton("Empezar", Modifier.fillMaxWidth().padding(vertical = Medida.s2), onClick = empieza)
-            }
-        }
-    }
-}
-
-/** Algo del calentamiento. Todo ello es la casilla. */
-@Composable
-private fun Paso(hecho: Boolean, marca: (Boolean) -> Unit, modifier: Modifier = Modifier, que: @Composable () -> Unit) = Row(
-    modifier.clip(RoundedCornerShape(Medida.rS)).toggleable(hecho, role = Role.Checkbox, onValueChange = marca).heightIn(min = Medida.tap).padding(vertical = 7.dp),
-    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-) {
-    val lleno by animateColorAsState(if (hecho) aspecto.accent else color.card, corto(120), label = "casilla")
-    val forma = RoundedCornerShape(7.dp)
-    Box(Modifier.size(24.dp * crece).background(lleno, forma).border(2.dp, if (hecho) aspecto.accent else color.field, forma), Alignment.Center) {
-        if (hecho) Icon(Iconos.hecho, null, Modifier.size(18.dp * crece), aspecto.accentInk)
-    }
-    Column(Modifier.weight(1f, fill = false), Arrangement.spacedBy(1.dp)) { que() }
 }
 
 /** Una raya por ejercicio, que se llena con sus series. Tocarla va a él. */
@@ -348,7 +323,7 @@ private fun Paso(hecho: Boolean, marca: (Boolean) -> Unit, modifier: Modifier = 
 private fun Avance(r: EntrenoRutina, v: EntrenoHoy, donde: Int, ve: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Medida.s3 - 3.dp).selectableGroup()) {
         r.ejercicios.forEachIndexed { i, p ->
-            val hechas = v.hechas(p.clave).size
+            val hechas = v.van(p.clave)
             Box(
                 Modifier.weight(1f).height(Medida.tap).selectable(i == donde, role = Role.Tab) { ve(i) }
                     .semantics { contentDescription = p.nombre + ", " + if (p.libre) cuantasSeries(hechas) else "$hechas de ${cuantasSeries(p.series)}" }.padding(horizontal = 3.dp),
@@ -367,7 +342,7 @@ private fun Antes(p: EntrenoPlan, hoy: LocalDate) {
     val ultima = p.ultima
     if (p.objetivo.isEmpty() && ultima == null) return // recién añadido: nada que decir
     val uno = @Composable { m: Modifier -> Ficha("La última vez" + (ultima?.let { " · ${sinPartir(diaEntreno(it.dia, hoy))}" } ?: ""), ultima?.let { sinPartir(conComas(it.texto)) } ?: "Es la primera", m) }
-    val otro = @Composable { m: Modifier -> Ficha("Hoy", sinPartir(conComas(p.objetivo)), m, destaca = true) }
+    val otro = @Composable { m: Modifier -> Ficha("Hoy", sinPartir(objetivoEntreno(p)), m, destaca = true) }
     if (p.objetivo.isEmpty()) uno(Modifier.fillMaxWidth())
     else if (letraGrande) Column(verticalArrangement = Arrangement.spacedBy(Medida.s2)) {
         uno(Modifier.fillMaxWidth())
@@ -393,26 +368,31 @@ private fun Ficha(titulo: String, texto: String, modifier: Modifier, destaca: Bo
 @Composable
 private fun Hechas(p: EntrenoPlan, hechas: List<EntrenoSerie>, ultima: EntrenoSerie?, corrige: (String) -> Unit, deshaz: (EntrenoSerie) -> Unit) {
     if (hechas.isEmpty()) return
+    val numeros = numerosEntreno(hechas)
+    val faltan = p.series - numeros.count { it != null }
     Column {
         hechas.forEachIndexed { n, s ->
-            key(s.id) { FilaSerieEntreno(n + 1, s, { corrige(s.id) }, if (s.id == ultima?.id) ({ deshaz(s) }) else null) }
+            key(s.id) { FilaSerieEntreno(numeros[n], s, { corrige(s.id) }, if (s.id == ultima?.id) ({ deshaz(s) }) else null, cadaLado = p.cadaLado) }
             if (n < hechas.lastIndex) Linea()
         }
-        if (hechas.size < p.series) Text(faltanSeries(p.series - hechas.size), Modifier.padding(top = Medida.s1), style = Estilo.menor, color = color.muted)
+        if (faltan > 0) Text(faltanSeries(faltan), Modifier.padding(top = Medida.s1), style = Estilo.menor, color = color.muted)
     }
 }
 
-/** Una serie hecha: tocarla la corrige. [deshaz]: solo en la última; con la letra grande, debajo. */
+/** Una serie hecha: tocarla la corrige. [n]: null, de aproximación. [deshaz]: solo en la última; con la letra grande, debajo. */
 @Composable
-fun FilaSerieEntreno(n: Int, s: EntrenoSerie, corrige: () -> Unit, deshaz: (() -> Unit)? = null, porLado: Boolean = false) {
+fun FilaSerieEntreno(n: Int?, s: EntrenoSerie, corrige: () -> Unit, deshaz: (() -> Unit)? = null, porLado: Boolean = false, cadaLado: Boolean = false) {
     val fila = @Composable { m: Modifier ->
         Row(
             m.clip(RoundedCornerShape(Medida.rS)).clickable(onClickLabel = "Corregir", role = Role.Button, onClick = corrige).heightIn(min = 56.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
-            Text("$n", Modifier.widthIn(min = 18.dp).semantics { contentDescription = "Serie $n" }, style = Estilo.fila, color = color.muted)
-            Text(sinPartir(textoSerie(s, porLado)), Modifier.weight(1f), style = Estilo.fila, color = color.ink)
-            Icon(Iconos.hecho, null, Modifier.size(20.dp * crece), aspecto.accent)
+            Text(n?.toString() ?: "–", Modifier.widthIn(min = 18.dp).semantics { contentDescription = if (n == null) "De aproximación" else "Serie $n" }, style = Estilo.fila, color = color.muted)
+            Column(Modifier.weight(1f)) {
+                Text(sinPartir(textoSerie(s, porLado, cadaLado)), style = Estilo.fila, color = if (n == null) color.ink2 else color.ink)
+                if (n == null) Text("De aproximación", Modifier.clearAndSetSemantics {}, style = Estilo.menor, color = color.muted)
+            }
+            if (n != null) Icon(Iconos.hecho, null, Modifier.size(20.dp * crece), aspecto.accent)
         }
     }
     if (letraGrande) Column {

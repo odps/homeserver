@@ -1,6 +1,8 @@
 package io.github.odps.homeserver
 
+import io.github.odps.homeserver.nucleo.EntrenoCiclo
 import io.github.odps.homeserver.nucleo.EntrenoConocido
+import io.github.odps.homeserver.nucleo.EntrenoDia
 import io.github.odps.homeserver.nucleo.EntrenoEjercicio
 import io.github.odps.homeserver.nucleo.EntrenoHoy
 import io.github.odps.homeserver.nucleo.EntrenoMesa
@@ -15,8 +17,11 @@ import io.github.odps.homeserver.ui.IndiceEntreno
 import io.github.odps.homeserver.ui.LIBRE
 import io.github.odps.homeserver.ui.ajuste
 import io.github.odps.homeserver.ui.cambioEntreno
+import io.github.odps.homeserver.ui.comoAproximacion
 import io.github.odps.homeserver.ui.conComas
+import io.github.odps.homeserver.ui.conRir
 import io.github.odps.homeserver.ui.conocidosEntreno
+import io.github.odps.homeserver.ui.cuandoToca
 import io.github.odps.homeserver.ui.cuentaAtras
 import io.github.odps.homeserver.ui.diaEntreno
 import io.github.odps.homeserver.ui.duraEntreno
@@ -30,10 +35,16 @@ import io.github.odps.homeserver.ui.masPeso
 import io.github.odps.homeserver.ui.menosPeso
 import io.github.odps.homeserver.ui.minutosEntreno
 import io.github.odps.homeserver.ui.numEntreno
+import io.github.odps.homeserver.ui.numerosEntreno
+import io.github.odps.homeserver.ui.objetivoEntreno
+import io.github.odps.homeserver.ui.parejaDe
 import io.github.odps.homeserver.ui.planLibre
 import io.github.odps.homeserver.ui.propuestaEntreno
 import io.github.odps.homeserver.ui.rutinaAhora
+import io.github.odps.homeserver.ui.semanaEntreno
+import io.github.odps.homeserver.ui.sigueEntreno
 import io.github.odps.homeserver.ui.sinPartir
+import io.github.odps.homeserver.ui.textoPareja
 import io.github.odps.homeserver.ui.textoSerie
 import io.github.odps.homeserver.ui.tipo
 import io.github.odps.homeserver.ui.ultimaEntreno
@@ -144,6 +155,95 @@ class FilasEntrenoTest {
         assertEquals(0, planLibre(v, EntrenoConocido("banca", "Banca")).aproximacion.size)
     }
 
+    @Test fun `una pareja se alterna serie a serie`() {
+        fun par(clave: String, series: Int, con: String? = "1") = plan(clave, series).copy(pareja = con)
+        val r = EntrenoRutina("p", "Torso", ejercicios = listOf(par("press", 3), par("curl", 2, null), par("remo", 2)))
+        /** Por dónde pasa quien va siempre a donde se le lleva. */
+        fun orden(r: EntrenoRutina, desde: Int = 0): String {
+            val van = LinkedHashMap<String, Int>()
+            val dicho = StringBuilder()
+            var i: Int? = desde
+            while (i != null) {
+                val p = r.ejercicios[i]
+                // Como en la pantalla: se pregunta antes de que la serie salga en lo hecho.
+                val sigue = if (r.parejaDe(i).isEmpty() && (van[p.clave] ?: 0) + 1 < p.series) i else sigueEntreno(r, v(*van.toList().toTypedArray()), i, mas = 1)
+                van.merge(p.clave, 1, Int::plus)
+                dicho.append(p.clave[0])
+                i = sigue
+            }
+            return "$dicho"
+        }
+        assertEquals("prprpcc", orden(r))
+        assertEquals("ccrprpp", orden(r, 1))
+        assertEquals("rprppcc", orden(r, 2)) // empezando por el segundo; lo que le sobre a uno, seguido
+        assertEquals("En pareja con remo" to null, textoPareja(r, 0) to textoPareja(r, 1))
+        // Tres también, en su orden.
+        val tres = r.copy(ejercicios = listOf(par("a", 2), par("b", 1), par("c", 2)))
+        assertEquals("abcac", orden(tres))
+        assertEquals("En pareja con c y a", textoPareja(tres, 1))
+        // Su pareja no sale esta semana, o es el mismo ejercicio dos veces: va solo.
+        assertNull(textoPareja(r.copy(ejercicios = listOf(par("a", 2), par("b", 2, "2"))), 0))
+        assertNull(textoPareja(r.copy(ejercicios = listOf(par("a", 2), par("a", 2))), 0))
+        // Desde el botón «Siguiente», con este hecho: antes al otro que al de después.
+        assertEquals(0, sigueEntreno(r, v("remo" to 2, "press" to 1), 2))
+        assertEquals(1, sigueEntreno(r, v("remo" to 2, "press" to 3), 2))
+        assertNull(sigueEntreno(r, v("remo" to 2, "press" to 3, "curl" to 2), 2))
+        // Añadido suelto a otra sesión, va por su cuenta.
+        assertNull(planLibre(EntrenoHoy("$hoy", rutinas = listOf(r)), EntrenoConocido("remo", "Remo")).pareja)
+    }
+
+    @Test fun `las de aproximacion se ven y no cuentan`() {
+        val hechas = listOf("ramp", null, "work").mapIndexed { i, t -> EntrenoSerie("$i", repes = 6, clase = t) }
+        val v = EntrenoHoy("$hoy", rutinas = listOf(empuje), sesion = EntrenoSesion("$hoy", Instant.EPOCH, ejercicios = listOf(EntrenoEjercicio("militar", "Militar", series = hechas))))
+        assertEquals(listOf(null, 1, 2), numerosEntreno(hechas))
+        assertEquals("2 de 5 series", vanEntreno(empuje, v))
+        assertEquals(1, faltaEntreno(empuje, v, 1))
+        assertEquals(2, v.sesion!!.series)
+        // Sin tocar la casilla, lo no dicho sigue sin decirse; quitarla es decir que cuenta.
+        assertEquals(listOf(null, "ramp"), listOf(false, true).map { hechas[1].comoAproximacion(it).clase })
+        assertEquals(listOf("work", "ramp"), listOf(false, true).map { hechas[0].comoAproximacion(it).clase })
+    }
+
+    @Test fun `por lado, y sin RIR si el plan no lo busca`() {
+        val p = plan("zancada").copy(cadaLado = true, objetivo = "3×12 · 10.5 kg por mano")
+        assertEquals("3×12 por lado · 10,5 kg por mano", objetivoEntreno(p))
+        assertEquals("3×10–15 por lado · 10 kg", objetivoEntreno(p.copy(objetivo = "3×10–15 por lado · 10 kg")))
+        assertEquals("3×12", objetivoEntreno(p.copy(cadaLado = false, objetivo = "3×12")))
+        assertEquals("", objetivoEntreno(p.copy(objetivo = "")))
+        assertEquals("12 por lado × 10 kg · RIR 2", textoSerie(EntrenoSerie(repes = 12, kg = 10.0, rir = 2), cadaLado = true))
+        assertEquals(listOf("12 reps por lado", "30 s por lado", "20 m por lado"), listOf(EntrenoSerie(repes = 12), EntrenoSerie(segundos = 30), EntrenoSerie(metros = 20.0)).map { textoSerie(it, cadaLado = true) })
+        val sinRir = p.copy(propuesta = EntrenoSerie(repes = 12))
+        assertEquals(listOf(true, false, true), listOf(p, sinRir, sinRir.copy(series = 0)).map { it.conRir })
+        assertNull(propuestaEntreno(sinRir, EntrenoSerie(repes = 9, kg = 8.0, rir = 1)).rir)
+    }
+
+    @Test fun `por donde va el plan, y cuando toca cada sesion`() {
+        val c = EntrenoCiclo("Ciclo", 3, 12, "Acumulación", "2026-10-19")
+        assertEquals("Semana 3 de 12 · Acumulación", semanaEntreno(c, hoy))
+        assertEquals("Semana 3 de 12", semanaEntreno(c.copy(fase = ""), hoy))
+        assertEquals("Semana 1 de 12 · Empieza el lunes 9", semanaEntreno(c.copy(semana = 1, estado = "waiting", empieza = "2026-11-09"), hoy))
+        assertEquals("Semana 1 de 12 · Empieza el 11 de enero", semanaEntreno(c.copy(semana = 1, estado = "waiting", empieza = "2027-01-11"), hoy))
+        assertEquals("Plan acabado", semanaEntreno(c.copy(estado = "done"), hoy))
+        val semana = mapOf(0L to "a", 1L to "b", 3L to "c").map { (d, id) -> EntrenoDia("${hoy.plusDays(d)}", id) }
+        fun r(id: String) = empuje.copy(id = id, enPlan = true)
+        val rutinas = listOf(r("a"), r("b").copy(opcional = true), r("c"), r("d"), r("e").copy(ejercicios = emptyList()), tiron)
+        val v = EntrenoHoy("$hoy", semana, rutinas, ciclo = c)
+        assertEquals(listOf("Hoy toca", "Toca mañana · opcional", "Toca el viernes", "Otra del plan", "Esta semana no toca", "Otra rutina"), rutinas.map { cuandoToca(v, it, hoy) })
+        assertEquals("La siguiente", cuandoToca(v.copy(semana = emptyList()), rutinas[0], hoy))
+        assertEquals(listOf("Hoy toca", "Otra rutina"), v.copy(ciclo = null).let { x -> listOf(rutinas[0], rutinas[1]).map { cuandoToca(x, it, hoy) } })
+        assertEquals("Otra rutina", cuandoToca(EntrenoHoy("$hoy", rutinas = listOf(tiron), ciclo = c), tiron, hoy)) // de él no toca nada esta semana
+        // Hacer a mano una de las otras: es la que se ve, también con el plan en marcha.
+        assertEquals("t", rutinaAhora(v, null, hoy, EntrenoMesa("$hoy", "t")).id)
+    }
+
+    @Test fun `la movilidad se marca aparte del calentamiento`() {
+        val gato = EntrenoPaso("cat_cow", "Gato y camello")
+        val r = empuje.copy(calentamiento = listOf(gato), movilidad = listOf(gato))
+        val mesa = EntrenoMesa("$hoy", "e", calentado = setOf(gato.id))
+        assertEquals(false, marcaDe(gato) in mesa.calentado)
+        assertEquals(minutosEntreno(empuje) to "0 de 5 series", minutosEntreno(r) to vanEntreno(r, v()))
+    }
+
     @Test fun `se busca por el principio de las palabras, sin tildes`() {
         val banca = EntrenoConocido("b", "Press de banca", que = "Pecho · barra", otros = listOf("bench press"), ultima = EntrenoUltima("2026-10-20", "3×6"))
         val mancuernas = EntrenoConocido("m", "Press de banca con mancuernas", que = "Pecho · mancuernas")
@@ -185,5 +285,8 @@ class FilasEntrenoTest {
     }
 
     @Test
-    fun `una linea solo se parte tras sus puntos`() = assertEquals("8\u00a0×\u00a075\u00a0kg\u00a0· RIR\u00a02", sinPartir("8 × 75 kg · RIR 2"))
+    fun `una linea solo se parte tras sus puntos`() {
+        assertEquals("8\u00a0×\u00a075\u00a0kg\u00a0· RIR\u00a02", sinPartir("8 × 75 kg · RIR 2"))
+        assertEquals("3×12 por\u00a0lado\u00a0· 10\u00a0kg por\u00a0mano", sinPartir("3×12 por lado · 10 kg por mano"))
+    }
 }

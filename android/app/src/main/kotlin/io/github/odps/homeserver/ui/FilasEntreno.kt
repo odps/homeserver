@@ -1,9 +1,11 @@
 package io.github.odps.homeserver.ui
 
 import io.github.odps.homeserver.nucleo.EntrenoCatalogo
+import io.github.odps.homeserver.nucleo.EntrenoCiclo
 import io.github.odps.homeserver.nucleo.EntrenoConocido
 import io.github.odps.homeserver.nucleo.EntrenoHoy
 import io.github.odps.homeserver.nucleo.EntrenoMesa
+import io.github.odps.homeserver.nucleo.EntrenoPaso
 import io.github.odps.homeserver.nucleo.EntrenoPlan
 import io.github.odps.homeserver.nucleo.EntrenoRutina
 import io.github.odps.homeserver.nucleo.EntrenoSerie
@@ -14,12 +16,17 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
 // Cómo se cuenta un entreno, y qué se propone para la siguiente serie.
 
-private val diaCorto = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-ES"))
+private val es = Locale.forLanguageTag("es-ES")
+private val diaCorto = DateTimeFormatter.ofPattern("d MMM", es)
+private val diaDeSemana = DateTimeFormatter.ofPattern("EEEE", es)
+private val diaYNumero = DateTimeFormatter.ofPattern("EEEE d", es)
+private val diaYMes = DateTimeFormatter.ofPattern("d 'de' MMMM", es)
 private val marcas = Regex("\\p{M}+")
 private val noLetras = Regex("[^\\p{L}\\p{N}]+")
 private val decimal = Regex("(?<=\\d)\\.(?=\\d)")
@@ -29,8 +36,8 @@ fun numEntreno(v: Double): String = BigDecimal.valueOf(v).stripTrailingZeros().t
 /** Lo que escribe la persona: «62,5». null si no es un número. */
 fun leeNumEntreno(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
-/** Que «75 kg» o «RIR 2» no se partan entre dos líneas. */
-fun sinPartir(s: String) = puntosPegados(s.split(" · ").joinToString(" · ") { it.replace(' ', '\u00a0') })
+/** Que «75 kg» o «RIR 2» no se partan entre dos líneas. «Por lado» sí puede pasar entero a la siguiente. */
+fun sinPartir(s: String) = puntosPegados(s.split(" · ").joinToString(" · ") { it.replace(' ', '\u00a0').replace("\u00a0por\u00a0", " por\u00a0") })
 
 /** El punto, con lo de antes: una línea no empieza por él. */
 fun puntosPegados(s: String) = s.replace(" · ", "\u00a0· ")
@@ -50,6 +57,15 @@ data class AjusteEntreno(val cantidad: Double, val kg: Double, val rir: Int?) {
 
 fun EntrenoSerie.ajuste() = AjusteEntreno(segundos?.toDouble() ?: metros ?: repes?.toDouble() ?: 0.0, kg ?: 0.0, rir)
 
+/** Dice si es de aproximación. Sin cambiarlo, se queda como estaba: lo que no se ha dicho lo decide el servidor. */
+fun EntrenoSerie.comoAproximacion(si: Boolean) = if (si == deAproximacion) this else copy(clase = if (si) EntrenoSerie.APROXIMACION else EntrenoSerie.TRABAJO)
+
+/** Qué número lleva cada una; null, de aproximación. */
+fun numerosEntreno(series: List<EntrenoSerie>): List<Int?> {
+    var n = 0
+    return series.map { s -> if (s.deAproximacion) null else ++n }
+}
+
 /** Cómo se midió una ya hecha: aunque la rutina pida otra cosa. */
 fun EntrenoSerie.tipo(si: EntrenoTipo) = when {
     segundos != null -> EntrenoTipo.TIEMPO
@@ -61,7 +77,7 @@ fun EntrenoSerie.tipo(si: EntrenoTipo) = when {
 /** La última que se ha hecho: [mia], si se ha apuntado aquí. Una dicha a Talia puede venir detrás sin ser de después. */
 fun ultimaEntreno(hechas: List<EntrenoSerie>, mia: String?) = hechas.find { it.id == mia } ?: hechas.lastOrNull()
 
-/** Lo previsto, con el peso de la serie anterior: si hoy se ha cambiado, se sigue con él. Sin nada previsto, otra igual. */
+/** Lo previsto, con el peso de la serie anterior, que no es una de aproximación: si hoy se ha cambiado, se sigue con él. Sin nada previsto, otra igual. */
 fun propuestaEntreno(p: EntrenoPlan, anterior: EntrenoSerie?) =
     if (p.libre) (anterior ?: p.propuesta).ajuste() else p.propuesta.ajuste().run { if (anterior == null) this else copy(kg = anterior.kg ?: 0.0) }
 
@@ -76,14 +92,15 @@ fun unidadEntreno(t: EntrenoTipo) = when (t) {
     EntrenoTipo.DISTANCIA -> "m"
 }
 
-/** «6 × 62,5 kg · RIR 2», «40 s», «25 m · 22 kg». */
-fun textoSerie(s: EntrenoSerie, porLado: Boolean = false): String {
+/** «6 × 62,5 kg · RIR 2», «40 s», «25 m · 22 kg». [porLado]: el peso; [cadaLado]: lo que se hace, «12 por lado × 10 kg». */
+fun textoSerie(s: EntrenoSerie, porLado: Boolean = false, cadaLado: Boolean = false): String {
+    val lado = if (cadaLado) " por lado" else ""
     val kg = s.kg?.takeIf { it > 0 }?.let { "${numEntreno(it)} kg" + if (porLado) " por lado" else "" }
     val hecho = when {
-        s.segundos != null -> listOfNotNull("${s.segundos} s", kg)
-        s.metros != null -> listOfNotNull("${numEntreno(s.metros!!)} m", kg)
-        s.repes != null && kg != null -> listOf("${s.repes} × $kg")
-        else -> listOfNotNull(s.repes?.let { "$it reps" }, kg)
+        s.segundos != null -> listOfNotNull("${s.segundos} s$lado", kg)
+        s.metros != null -> listOfNotNull("${numEntreno(s.metros!!)} m$lado", kg)
+        s.repes != null && kg != null -> listOf("${s.repes}$lado × $kg")
+        else -> listOfNotNull(s.repes?.let { "$it reps$lado" }, kg)
     }
     return (hecho + listOfNotNull(s.rir?.let { "RIR $it" })).joinToString(" · ").ifEmpty { "Sin apuntar" }
 }
@@ -97,8 +114,8 @@ val EntrenoPlan.libre get() = series == 0
 /** Uno del buscador, para hacerlo hoy: si está en alguna rutina, con lo que ella propone. */
 fun planLibre(v: EntrenoHoy, x: EntrenoConocido) = enRutina(v, x.clave) ?: x.plan()
 
-// Las de aproximación son para el sitio que tiene en ella.
-private fun enRutina(v: EntrenoHoy, clave: String) = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }?.copy(series = 0, aproximacion = emptyList())
+// Las de aproximación y la pareja son para el sitio que tiene en ella.
+private fun enRutina(v: EntrenoHoy, clave: String) = v.rutinas.firstNotNullOfOrNull { r -> r.ejercicios.find { it.clave == clave } }?.copy(series = 0, aproximacion = emptyList(), pareja = null)
 
 private fun EntrenoRutina.con(mas: List<EntrenoPlan>) = copy(ejercicios = ejercicios + mas.filter { x -> ejercicios.none { it.clave == x.clave } }.distinctBy { it.clave })
 
@@ -128,19 +145,77 @@ const val SALTADO = "empezar"
 /** Una serie de aproximación, en [EntrenoMesa.calentado]. */
 fun marcaDe(p: EntrenoPlan, s: EntrenoSerie) = "${p.clave} ${textoSerie(s)}"
 
+/** Un paso de la movilidad, en [EntrenoMesa.calentado]: puede ser el mismo que uno del calentamiento. */
+fun marcaDe(x: EntrenoPaso) = "movilidad ${x.id}"
+
 /** Series hechas de las que tocan. Las de más no cuentan. */
-fun hechasDe(r: EntrenoRutina, v: EntrenoHoy) = r.ejercicios.sumOf { minOf(v.hechas(it.clave).size, it.series) }
+fun hechasDe(r: EntrenoRutina, v: EntrenoHoy) = r.ejercicios.sumOf { minOf(v.van(it.clave), it.series) }
 fun seriesDe(r: EntrenoRutina) = r.ejercicios.sumOf { it.series }
 
 /** El primer ejercicio con series por hacer, empezando en [desde] y dando la vuelta. null: están todas. */
 fun faltaEntreno(r: EntrenoRutina, v: EntrenoHoy, desde: Int = 0): Int? {
     val n = r.ejercicios.size
-    return (0 until n).map { (desde + it) % n }.firstOrNull { i -> r.ejercicios[i].let { v.hechas(it.clave).size < it.series } }
+    return (0 until n).map { (desde + it) % n }.firstOrNull { i -> r.ejercicios[i].let { v.van(it.clave) < it.series } }
+}
+
+/** Con cuáles se alterna el ejercicio [i], empezando por el que va después. */
+fun EntrenoRutina.parejaDe(i: Int): List<Int> {
+    val p = ejercicios[i]
+    if (p.pareja.isNullOrEmpty()) return emptyList()
+    return (1 until ejercicios.size).map { (i + it) % ejercicios.size }.filter { ejercicios[it].run { pareja == p.pareja && clave != p.clave } }
+}
+
+/**
+ * El que viene después de [i]: en una pareja, el otro, o él mismo si es el único que queda; si no, el primero con series por
+ * hacer. [mas]: las de [i] que aún no salen en [v]. null: están todas.
+ */
+fun sigueEntreno(r: EntrenoRutina, v: EntrenoHoy, i: Int, mas: Int = 0): Int? {
+    fun falta(j: Int) = r.ejercicios[j].let { v.van(it.clave) + (if (j == i) mas else 0) < it.series }
+    val pareja = r.parejaDe(i)
+    return pareja.firstOrNull(::falta) ?: i.takeIf { pareja.isNotEmpty() && falta(it) } ?: r.ejercicios.indices.map { (i + 1 + it) % r.ejercicios.size }.firstOrNull(::falta)
+}
+
+/** «En pareja con Remo con barra». null: va solo. */
+fun textoPareja(r: EntrenoRutina, i: Int) = r.parejaDe(i).takeIf { it.isNotEmpty() }?.let { con -> "En pareja con " + con.joinToString(" y ") { r.ejercicios[it].nombre } }
+
+/** Lo de hoy, escrito. El «por lado» es de lo que se hace: «3×12 por lado · 10 kg». */
+fun objetivoEntreno(p: EntrenoPlan): String {
+    val (hace, resto) = conComas(p.objetivo).run { substringBefore(" · ") to substringAfter(" · ", "") }
+    return listOf(if (p.cadaLado && hace.isNotEmpty() && "lado" !in hace) "$hace por lado" else hace, resto).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+/** Si el plan no busca ningún RIR, no se habla de él. */
+val EntrenoPlan.conRir get() = libre || propuesta.rir != null
+
+// ---- El plan ----
+
+/** «Semana 3 de 12 · Acumulación», «Semana 1 de 12 · Empieza el lunes 4», «Plan acabado». */
+fun semanaEntreno(c: EntrenoCiclo, hoy: LocalDate): String {
+    if (c.estado == EntrenoCiclo.ACABADO) return "Plan acabado"
+    val empieza = if (c.estado == EntrenoCiclo.EN_ESPERA) runCatching { LocalDate.parse(c.empieza) }.getOrNull()?.let { "Empieza el " + (if (it < hoy.plusDays(28)) diaYNumero else diaYMes).format(it) } else null
+    return listOf("Semana ${c.semana} de ${c.semanas}", empieza ?: c.fase).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+/** Qué es [r] hoy: «Hoy toca», «Toca el jueves», «Otra rutina». Las de un plan, con su día si lo tienen esta semana. */
+fun cuandoToca(v: EntrenoHoy, r: EntrenoRutina, hoy: LocalDate): String {
+    val esta = r.id == v.rutinaDe(hoy)?.id
+    if (v.delPlan.none { it.id == r.id }) return if (esta && v.ciclo == null) "Hoy toca" else "Otra rutina" // con un plan solo tocan las suyas
+    val dia = v.semana.find { it.rutina == r.id && it.dia >= "$hoy" }?.let { runCatching { LocalDate.parse(it.dia) }.getOrNull() }
+    val cuando = when {
+        r.ejercicios.isEmpty() -> "Esta semana no toca"
+        dia == null -> if (esta) "La siguiente" else "Otra del plan"
+        else -> when (val faltan = ChronoUnit.DAYS.between(hoy, dia)) {
+            0L -> "Hoy toca"
+            1L -> "Toca mañana"
+            else -> "Toca el " + (if (faltan < 7) diaDeSemana else diaYNumero).format(dia)
+        }
+    }
+    return cuando + if (r.opcional) " · opcional" else ""
 }
 
 /** «3 de 19 series»; en una sesión libre, «7 series». */
 fun vanEntreno(r: EntrenoRutina, v: EntrenoHoy) = seriesDe(r).let { tocan ->
-    if (tocan == 0) cuantasSeries(r.ejercicios.sumOf { v.hechas(it.clave).size }) else "${hechasDe(r, v)} de ${cuantasSeries(tocan)}"
+    if (tocan == 0) cuantasSeries(r.ejercicios.sumOf { v.van(it.clave) }) else "${hechasDe(r, v)} de ${cuantasSeries(tocan)}"
 }
 
 /** Lo que dice la persona o, como en la web, 40 segundos por serie y su descanso, de cinco en cinco. */

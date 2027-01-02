@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -31,18 +32,74 @@ data class EntrenoHoy(
     @SerialName("routines") val rutinas: List<EntrenoRutina> = emptyList(),
     @SerialName("session") val sesion: EntrenoSesion? = null,
     @SerialName("weight") val peso: EntrenoPeso? = null,
+    /** El que se sigue: con él, lo que toca sale de sus sesiones. */
+    @SerialName("plan") val ciclo: EntrenoCiclo? = null,
+    @SerialName("notes_for_you") val avisos: List<EntrenoAviso> = emptyList(),
 ) {
-    /** Como se ve [hoy]: lo que se hizo otro día no cuenta. */
-    fun en(hoy: LocalDate) = if (dia == "$hoy") this else copy(sesion = null)
+    /** Como se ve [hoy]: lo que se hizo otro día no cuenta, y puede haber empezado otra semana. */
+    fun en(hoy: LocalDate) = copy(sesion = sesion.takeIf { dia == "$hoy" }, ciclo = ciclo?.en(hoy))
 
+    /** Las sesiones del plan que se sigue, en su orden. */
+    val delPlan get() = if (ciclo == null) emptyList() else rutinas.filter { it.enPlan }
+
+    /** La de [hoy] o, si el plan hoy no tiene ninguna, la que viene. */
     fun rutinaDe(hoy: LocalDate): EntrenoRutina? {
-        val toca = semana.find { it.dia == "$hoy" }?.rutina
-        return rutinas.find { it.id == toca } ?: rutinas.find { hoy.dayOfWeek.value % 7 in it.dias } ?: rutinas.firstOrNull()
+        fun una(id: String?) = rutinas.find { it.id == id }
+        una(semana.find { it.dia == "$hoy" }?.rutina)?.let { return it }
+        val suyas = delPlan.filter { it.ejercicios.isNotEmpty() } // sin ninguno, esta semana no toca
+        if (suyas.isNotEmpty()) semana.firstNotNullOfOrNull { d -> una(d.rutina)?.takeIf { d.dia > "$hoy" } }?.let { return it }
+        return suyas.ifEmpty { rutinas }.let { de -> de.find { hoy.dayOfWeek.value % 7 in it.dias } ?: de.firstOrNull() }
     }
 
     /** Las de hoy de un ejercicio, también si está apuntado dos veces (aquí y a Talia). */
     fun hechas(ejercicio: String): List<EntrenoSerie> = sesion?.ejercicios.orEmpty().filter { it.clave == ejercicio }.flatMap { it.series }
+
+    /** Cuántas cuentan: las de aproximación, no. */
+    fun van(ejercicio: String) = hechas(ejercicio).count { !it.deAproximacion }
 }
+
+/** Un plan de varias semanas. Lo de cada una lo decide el servidor; aquí solo se sabe en cuál se está. */
+@Serializable
+data class EntrenoCiclo(
+    @SerialName("name") val nombre: String,
+    @SerialName("week") val semana: Int = 1,
+    @SerialName("weeks") val semanas: Int = 1,
+    @SerialName("phase") val fase: String = "",
+    /** El primer día de la semana 1. */
+    @SerialName("starts") val empieza: String = "",
+    @SerialName("state") val estado: String = EN_MARCHA,
+    /** La semana de lo guardado, si ya se está en otra: los objetivos aún son los suyos. */
+    @Transient val atrasada: Int? = null,
+) {
+    /** Sin red, lo guardado puede ser de otra semana. */
+    fun en(hoy: LocalDate): EntrenoCiclo {
+        val dias = runCatching { ChronoUnit.DAYS.between(LocalDate.parse(empieza), hoy) }.getOrNull() ?: return this
+        val todas = 1..semanas.coerceAtLeast(1)
+        val va = Math.floorDiv(dias, 7L).toInt() + 1
+        val es = if (va < 1) EN_ESPERA else if (va > todas.last) ACABADO else EN_MARCHA
+        val antes = semana.coerceIn(todas)
+        val ahora = va.coerceIn(todas)
+        return copy(
+            semana = ahora, estado = es, fase = if (ahora == antes) fase else "",
+            atrasada = atrasada ?: antes.takeIf { ahora != antes || es == ACABADO && estado != ACABADO },
+        )
+    }
+
+    companion object {
+        const val EN_ESPERA = "waiting"
+        const val EN_MARCHA = "running"
+        const val ACABADO = "done"
+    }
+}
+
+/** Algo que conviene saber antes de entrenar. */
+@Serializable
+data class EntrenoAviso(
+    @SerialName("kind") val que: String = "",
+    @SerialName("text") val texto: String,
+    /** Su clave, si es de uno. */
+    @SerialName("exercise") val ejercicio: String? = null,
+)
 
 @Serializable
 data class EntrenoDia(@SerialName("day") val dia: String, @SerialName("routine_id") val rutina: String? = null)
@@ -57,9 +114,13 @@ data class EntrenoRutina(
     /** Lo que dura, si la persona lo ha dicho. */
     @SerialName("minutes") val minutos: Int? = null,
     @SerialName("warmup") val calentamiento: List<EntrenoPaso> = emptyList(),
+    @SerialName("in_plan") val enPlan: Boolean = false,
+    @SerialName("optional") val opcional: Boolean = false,
+    /** Al acabar. */
+    @SerialName("mobility") val movilidad: List<EntrenoPaso> = emptyList(),
 )
 
-/** Un paso del calentamiento. */
+/** Un paso del calentamiento o de la movilidad. */
 @Serializable
 data class EntrenoPaso(
     val id: String,
@@ -92,6 +153,10 @@ data class EntrenoPlan(
     @SerialName("last") val ultima: EntrenoUltima? = null,
     /** Antes de la primera serie, con menos peso. No se apuntan. */
     @SerialName("ramp") val aproximacion: List<EntrenoSerie> = emptyList(),
+    /** Los que llevan el mismo se hacen alternando. */
+    @SerialName("group") val pareja: String? = null,
+    /** Las repeticiones son de cada lado. */
+    @SerialName("each_side") val cadaLado: Boolean = false,
 )
 
 @Serializable
@@ -105,9 +170,18 @@ data class EntrenoSerie(
     @SerialName("meters") val metros: Double? = null,
     val kg: Double? = null,
     val rir: Int? = null,
+    /** [TRABAJO] o [APROXIMACION]; null, no se ha dicho. */
+    @SerialName("type") val clase: String? = null,
     /** Cuándo se hizo, si se ha apuntado aquí. No es del servidor. */
     @Serializable(Hora::class) val hecha: Instant? = null,
-)
+) {
+    val deAproximacion get() = clase == APROXIMACION
+
+    companion object {
+        const val TRABAJO = "work"
+        const val APROXIMACION = "ramp"
+    }
+}
 
 @Serializable
 data class EntrenoEjercicio(
@@ -125,7 +199,8 @@ data class EntrenoSesion(
     @SerialName("finished_at") @Serializable(Hora::class) val acaba: Instant? = null,
     @SerialName("exercises") val ejercicios: List<EntrenoEjercicio> = emptyList(),
 ) {
-    val series get() = ejercicios.sumOf { it.series.size }
+    /** Las que cuentan. */
+    val series get() = ejercicios.sumOf { x -> x.series.count { !it.deAproximacion } }
 }
 
 /** Todo lo que se puede apuntar, para buscarlo sin red. */
@@ -163,7 +238,7 @@ data class EntrenoMesa(
     /** Con cuál se ha empezado. */
     val rutina: String? = null,
     val anadidos: List<EntrenoPlan> = emptyList(),
-    /** Lo marcado del calentamiento. Si se cambia de rutina, sigue hecho. */
+    /** Lo marcado del calentamiento y de la movilidad. Si se cambia de rutina, sigue hecho. */
     val calentado: Set<String> = emptySet(),
 )
 

@@ -31,6 +31,23 @@ private const val BANCA = "bench_press"
 private const val MILITAR = "overhead_press"
 private val HOY = LocalDate.parse("2026-11-03")
 
+/** El contrato de un plan, con algo que esta app aún no conoce. */
+private const val PLAN = """{"day":"2026-11-03","week":[{"day":"2026-11-03","routine_id":"a"}],
+"plan":{"name":"Ciclo de otoño","week":3,"weeks":6,"phase":"Carga","starts":"2026-10-19","state":"running","nuevo":1},
+"notes_for_you":[{"kind":"jump","text":"Press de banca: 60 % más que lo normal.","exercise":"bench_press"},{"kind":"nuevo","text":"Algo."}],
+"routines":[
+ {"id":"a","name":"Torso","days":[2],"in_plan":true,"mobility":[{"id":"cat_cow","name":"Gato y camello","amount":"8 veces"}],"items":[
+  {"exercise":"bench_press","name":"Press de banca con barra","kind":"reps","sets":3,"target":{"reps":6,"kg":60,"rir":2},"goal":"3×6 · 60 kg · RIR 2","advice":"","stalled":false,"rest_s":120,"group":"1"},
+  {"exercise":"side_plank","name":"Plancha lateral","kind":"time","sets":3,"target":{"seconds":30},"goal":"3×30 s por lado","advice":"","stalled":false,"rest_s":60,"group":"1","each_side":true},
+  {"exercise":"overhead_press","name":"Press militar","kind":"reps","sets":2,"target":{"reps":8},"goal":"2×8","advice":"","stalled":false,"rest_s":90}]},
+ {"id":"b","name":"Pierna","days":[5],"in_plan":true,"optional":true,"items":[]},
+ {"id":"c","name":"Otra","days":[],"in_plan":true,"items":null},
+ {"id":"d","name":"La de antes","days":[3],"items":[]}],
+"session":{"day":"2026-11-03","started_at":"2026-11-03T19:00:00+01:00","exercises":[
+ {"exercise":"bench_press","name":"Press de banca con barra","kind":"reps","per_side":false,"sets":[
+  {"id":"00000001","reps":10,"kg":20,"type":"ramp"},{"id":"00000002","reps":5,"kg":40,"type":"ramp"},{"id":"00000003","reps":6,"kg":60,"type":"work"}]},
+ {"exercise":"overhead_press","name":"Press militar","kind":"reps","per_side":false,"sets":[{"id":"00000004","reps":8,"type":"otra"}]}]}}"""
+
 /** Como el servidor: cada serie por su id, idempotencia, y la sesión sale de las series. */
 private class Gimnasio(private val s: Servidor, private val reloj: RelojDePrueba) {
     class Suya(val ejercicio: String, val at: Instant, var como: JsonObject)
@@ -94,7 +111,7 @@ private class Gimnasio(private val s: Servidor, private val reloj: RelojDePrueba
                 val set = p.cuerpo["set"]!!.jsonObject
                 val id = set.texto("id")!!
                 check(id.matches(Regex("[0-9a-f]{8,32}"))) { id }
-                check(set.keys.all { it in setOf("id", "reps", "seconds", "meters", "kg", "rir") }) { "$set" }
+                check(set.keys.all { it in setOf("id", "reps", "seconds", "meters", "kg", "rir", "type") }) { "$set" }
                 if (listOf("reps", "seconds", "meters").none { it in set }) return null
                 val esta = series[id]
                 if (esta != null) esta.como = set else series[id] = Suya(p.texto("exercise")!!, OffsetDateTime.parse(p.texto("at")!!).toInstant(), set)
@@ -158,6 +175,86 @@ class EntrenoTest {
         s.responde["entreno/today.get"] = { bien(fixture("entreno/today.get-vacio")) }
         assertTrue(e.hoy.refresca())
         assertNull(e.ve.rutinaDe(HOY))
+    }
+
+    @Test fun `entiende un plan por semanas, y sin el todo sigue igual`() = runBlocking {
+        s.responde["entreno/today.get"] = { p -> if (p.token !in s.valen) null else bien(PLAN) }
+        val e = m.unido().entreno
+        assertTrue(e.hoy.refresca())
+        val v = e.ve
+        assertEquals(EntrenoCiclo("Ciclo de otoño", 3, 6, "Carga", "2026-10-19", "running"), v.ciclo)
+        assertEquals(v.ciclo, v.en(HOY).ciclo)
+        assertEquals(listOf("a", "b", "c"), v.delPlan.map { it.id })
+        val a = v.rutinas[0]
+        assertEquals(listOf("1", "1", null), a.ejercicios.map { it.pareja })
+        assertTrue(a.ejercicios[1].cadaLado)
+        assertNull(a.ejercicios[1].propuesta.rir)
+        assertEquals("Gato y camello", a.movilidad.single().nombre)
+        assertTrue(v.rutinas[1].opcional)
+        assertEquals(listOf("jump" to BANCA, "nuevo" to null), v.avisos.map { it.que to it.ejercicio })
+        assertEquals(3 to 1, v.hechas(BANCA).size to v.van(BANCA)) // dos son de aproximación
+        assertEquals(2, v.sesion!!.series)
+        assertEquals("otra", v.hechas(MILITAR).single().clase) // una que no se conoce cuenta, y se guarda tal cual
+        s.responde["entreno/today.get"] = { bien(fixture("entreno/today.get")) }
+        assertTrue(e.hoy.refresca())
+        assertNull(e.ve.ciclo)
+        assertEquals(emptyList<EntrenoRutina>(), e.ve.delPlan)
+        assertEquals(emptyList<EntrenoAviso>(), e.ve.avisos)
+    }
+
+    @Test fun `lo que toca sale del plan, y un dia sin nada es lo que viene`() {
+        fun r(id: String, dias: List<Int> = emptyList(), plan: Boolean = true, n: Int = 1) =
+            EntrenoRutina(id, id, dias, List(n) { EntrenoPlan("$id$it", id, series = 3) }, enPlan = plan)
+        val semana = (0..6L).map { EntrenoDia("${HOY.plusDays(it)}", mapOf(0L to "b", 2L to "c")[it]) }
+        val v = EntrenoHoy("$HOY", semana, listOf(r("vacia", n = 0), r("a", listOf(1)), r("b"), r("c"), r("vieja", listOf(3, 2), plan = false)), ciclo = EntrenoCiclo("x"))
+        fun toca(dias: Long, de: EntrenoHoy = v) = de.rutinaDe(HOY.plusDays(dias))?.id
+        assertEquals("b", toca(0))
+        assertEquals("c", toca(1)) // el miércoles es de «vieja», que no es del plan
+        assertEquals("c", toca(2))
+        assertEquals("a", toca(6 + 7)) // un lunes que ya no llega en la semana
+        assertEquals("a", toca(3)) // y uno sin día, la primera que lleve algo
+        val sinPlan = v.copy(ciclo = null)
+        assertEquals("vieja", toca(1, sinPlan))
+        // Un plan del que esta semana no toca nada: lo de siempre.
+        assertEquals("vieja", toca(1, v.copy(semana = emptyList(), rutinas = listOf(r("vacia", n = 0), r("vieja", listOf(3), plan = false)))))
+    }
+
+    @Test fun `la semana del plan se sabe tambien sin red`() {
+        val c = EntrenoCiclo("x", 2, 4, "Base", "2027-03-22", "running") // el 28 cambia la hora
+        fun en(dia: String, de: EntrenoCiclo = c) = de.en(LocalDate.parse(dia)).run { listOf(semana, estado, fase, atrasada) }
+        assertEquals(listOf(2, "running", "Base", null), en("2027-03-29"))
+        assertEquals(listOf(2, "running", "Base", null), en("2027-04-04"))
+        assertEquals(listOf(3, "running", "", 2), en("2027-04-05"))
+        assertEquals(listOf(4, "done", "", 2), en("2027-04-19"))
+        val antes = EntrenoCiclo("x", 1, 4, "Base", "2027-03-22", "waiting")
+        assertEquals(listOf(1, "waiting", "Base", null), en("2027-03-21", antes))
+        assertEquals(listOf(1, "running", "Base", null), en("2027-03-22", antes)) // ya ha empezado, y es la misma
+        val ultima = EntrenoCiclo("x", 4, 4, "Descarga", "2027-03-22", "running")
+        assertEquals(listOf(4, "done", "Descarga", 4), en("2027-04-19", ultima))
+        assertEquals(listOf(4, "done", "", null), en("2027-04-19", EntrenoCiclo("x", 5, 4, "", "2027-03-22", "done")))
+        listOf(c, antes, ultima).forEach { x -> LocalDate.parse("2027-04-06").let { assertEquals(x.en(it), x.en(it).en(it)) } }
+        assertEquals(c.copy(empieza = ""), c.copy(empieza = "").en(HOY)) // sin comienzo, lo que diga el servidor
+        assertEquals(1, c.copy(semanas = 0).en(HOY).semana)
+    }
+
+    @Test fun `una serie pasa a ser de aproximacion, tambien sin red`() = runBlocking {
+        val e = abierto()
+        m.sinRed = true
+        e.apunta(BANCA, rep(10, 20.0))
+        e.apunta(BANCA, rep(6))
+        e.corrige(BANCA, e.ve.hechas(BANCA)[0].copy(clase = EntrenoSerie.APROXIMACION))
+        val d = otra()
+        assertEquals(2 to 1, d.ve.hechas(BANCA).size to d.ve.van(BANCA))
+        m.sinRed = false
+        assertTrue(d.casa.vaciaCola())
+        assertEquals(listOf("ramp", null), g.series.values.map { it.como.texto("type") }) // lo no dicho no se manda
+        assertTrue(d.hoy.refresca())
+        assertEquals(1, d.ve.van(BANCA))
+        d.corrige(BANCA, d.ve.hechas(BANCA)[0].copy(clase = EntrenoSerie.TRABAJO))
+        assertTrue(d.casa.vaciaCola())
+        assertEquals(listOf("work", null), g.series.values.map { it.como.texto("type") })
+        assertEquals(2, d.ve.van(BANCA))
+        assertEquals(0, g.choques)
     }
 
     @Test fun `un entreno entero sin red, y luego sale en orden`() = runBlocking {
