@@ -68,7 +68,7 @@ func (s *service) notices(ctx context.Context, owner string, now time.Time) ([]n
 		if err != nil {
 			return nil, err
 		}
-		r, _, err := s.today(ctx, owner, pr, now)
+		r, d, err := s.today(ctx, owner, pr, now)
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +76,7 @@ func (s *service) notices(ctx context.Context, owner string, now time.Time) ([]n
 			r = &routine{} // hoy no toca nada
 		}
 		for _, p := range hurt {
-			if n := painNotice(p, *r, custom, now); n.Exercise != "" || len(pr.mine) == 0 && p.where() != "" { // sin rutinas no se sabe qué hará hoy
+			if n := painNotice(p, *r, d.free, custom, now); n.Exercise != "" || len(pr.mine) == 0 && p.where() != "" { // sin rutinas no se sabe qué hará hoy
 				out = append(out, n)
 			}
 		}
@@ -86,9 +86,9 @@ func (s *service) notices(ctx context.Context, owner string, now time.Time) ([]n
 	return out[:min(len(out), maxNotices)], nil
 }
 
-// painNotice recuerda una molestia con lo que carga esa zona en la rutina de hoy. Va con el
-// primero de ellos, si hay alguno: la app del móvil lo enseña al llegar a él.
-func painNotice(p pain, r routine, custom map[string]string, now time.Time) notice {
+// painNotice recuerda una molestia con lo que carga esa zona en la rutina de hoy, o en la
+// siguiente si es día libre (free). Va con el primero de ellos, si hay alguno.
+func painNotice(p pain, r routine, free bool, custom map[string]string, now time.Time) notice {
 	z, _ := zoneOf(p.Zone)
 	var keys []string
 	for _, it := range r.Items {
@@ -107,7 +107,11 @@ func painNotice(p pain, r routine, custom map[string]string, now time.Time) noti
 	if strings.HasPrefix(z.In, "la ") {
 		pronoun = "la"
 	}
-	return notice{noticePain, fmt.Sprintf("%s Hoy %s %s %s%s.", p.text(now), pronoun, verb, exerciseName(keys[0], "", custom), more), keys[0]}
+	when := "Hoy"
+	if free {
+		when = "En la próxima sesión"
+	}
+	return notice{noticePain, fmt.Sprintf("%s %s %s %s %s%s.", p.text(now), when, pronoun, verb, exerciseName(keys[0], "", custom), more), keys[0]}
 }
 
 // asked es lo que pide el plan en marcha en las semanas que tocan los últimos 7 días. El cero
@@ -242,12 +246,12 @@ func jumps(list []session, a asked, custom map[string]string, now time.Time) []n
 		kg := math.Max(top.kg, a.kg[key])
 		text, ratio := "", 0.0
 		switch {
-		case top.kg > 0 && !e.Bodyweight && week.kg >= kg*jumpTop && week.kg-kg > cmp.Or(e.Step, 2.5):
+		case top.kg > 0 && !e.Bodyweight && !e.Assisted && week.kg >= kg*jumpTop && week.kg-kg > cmp.Or(e.Step, 2.5):
 			text, ratio = fmt.Sprintf("%s kg en los últimos 7 días; en las cuatro semanas de antes, %s como mucho.", trimNum(week.kg), trimNum(top.kg)), week.kg/top.kg
 		case a.sets[key] > 0 && week.sets < float64(a.sets[key]+jumpSets): // las del plan, o casi
 		case jumped(week.sets, last.sets, mean.sets, top.sets, jumpSets):
 			text, ratio = fmt.Sprintf("%.0f series en los últimos 7 días; antes, %.0f por semana de media.", week.sets, mean.sets), week.sets/mean.sets
-		case !e.Bodyweight && jumped(week.volume, last.volume, mean.volume, top.volume, jumpVolume):
+		case !e.Bodyweight && !e.Assisted && jumped(week.volume, last.volume, mean.volume, top.volume, jumpVolume):
 			text, ratio = fmt.Sprintf("%s kg movidos en los últimos 7 días; antes, %s por semana de media.", thousands(week.volume), thousands(mean.volume)), week.volume/mean.volume
 		}
 		if text != "" {

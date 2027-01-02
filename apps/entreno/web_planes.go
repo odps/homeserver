@@ -106,12 +106,11 @@ func (w *web) fillPlans(ctx context.Context, owner string, d *pageData, deleting
 // nextWeek es lo que cambia de una semana a la siguiente.
 func nextWeek(t turn, list []routine, custom map[string]string) (string, []planChange) {
 	next := t.plan.turn(t.start(t.week + 1))
-	if next.state == planDone {
-		return "La semana que viene el plan se ha acabado: si sigues, vuelve lo de antes de la descarga.", nil
-	}
 	var out []planChange
+	light := false // esta semana es de descarga
 	for _, r := range list {
 		now, then := r.on(t).Items, r.on(next).Items
+		light = light || slices.ContainsFunc(now, func(it routineItem) bool { return it.goal != nil && it.goal.LoadPct > 0 })
 		c := planChange{Session: r.Name}
 		for _, it := range then {
 			i := slices.IndexFunc(now, func(o routineItem) bool { return o.Key == it.Key })
@@ -130,6 +129,15 @@ func nextWeek(t turn, list []routine, custom map[string]string) (string, []planC
 		if len(c.Lines) > 0 {
 			out = append(out, c)
 		}
+	}
+	if next.state == planDone {
+		back := "vuelve lo último de cada sesión"
+		if light {
+			back = "vuelve lo de antes de la descarga"
+		} else if len(out) == 0 {
+			back = "queda como esta semana"
+		}
+		return "La semana que viene el plan se ha acabado: si sigues, " + back + ".", nil
 	}
 	switch f := next.phase(next.week); {
 	case len(out) == 0:

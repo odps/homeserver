@@ -1,6 +1,7 @@
 package entreno
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -54,6 +55,7 @@ type (
 		Ramp     []rampSet `json:"ramp,omitempty" jsonschema:"series de aproximación, antes de la primera y de menos a más; no se apuntan ni cuentan"`
 		Group    string    `json:"group,omitempty" jsonschema:"los de la rutina que tienen el mismo se hacen alternando: una serie de cada uno, con su descanso"`
 		EachSide bool      `json:"each_side,omitzero" jsonschema:"lo de target es de cada lado"`
+		Pain     string    `json:"pain,omitempty" jsonschema:"la molestia apuntada hace poco en lo que carga, para recordarla al llegar a él"`
 	}
 	routineDTO struct {
 		ID      string     `json:"id"`
@@ -78,7 +80,7 @@ type (
 
 	dayDTO struct {
 		Day       string `json:"day"`
-		RoutineID string `json:"routine_id,omitempty" jsonschema:"la que toca; falta si no toca ninguna"`
+		RoutineID string `json:"routine_id,omitempty" jsonschema:"la que toca; falta si no toca ninguna, y hoy también si no es día del plan o aún no ha empezado"`
 	}
 	exerciseDTO struct {
 		Exercise string   `json:"exercise"`
@@ -259,7 +261,7 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 		day := now.AddDate(0, 0, i)
 		if pr.turn != nil {
 			w := dayDTO{Day: fmtes.ISODay(day)}
-			if d.days[i] != nil {
+			if d.days[i] != nil && (i > 0 || !d.free) {
 				w.RoutineID = d.days[i].UID
 			}
 			out.Week = append(out.Week, w)
@@ -277,6 +279,10 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 		}
 		out.Week = append(out.Week, dayDTO{fmtes.ISODay(day), r.UID})
 	}
+	hurt, err := svc.recentPains(ctx, owner, now)
+	if err != nil {
+		return out, err
+	}
 	for _, r := range pr.all() {
 		if len(r.Items) == 0 { // esta semana no toca
 			continue
@@ -290,7 +296,7 @@ func (o *operations) today(ctx context.Context, c *ops.Call, _ ops.Empty) (out g
 		for _, p := range plan {
 			it := planDTO{Exercise: p.Key, Name: p.Name, Kind: p.Kind, Sets: p.Sets, Target: doneDTO(p.Target), Goal: p.Goal,
 				Advice: p.Advice, Stalled: p.Stalled, RestS: p.RestSec, Note: p.Item.Note, Ramp: p.Ramp,
-				Group: p.Group, EachSide: p.Item.EachSide}
+				Group: p.Group, EachSide: p.Item.EachSide, Pain: painNote(hurt, p.Key, p.Name, now)}
 			if p.Last != nil {
 				it.Last = &lastDTO{fmtes.ISODay(p.Last.Day), summarize(p.Last.Entry)}
 			}
@@ -359,7 +365,7 @@ func (o *operations) exercises(ctx context.Context, c *ops.Call, _ ops.Empty) (o
 	if err != nil {
 		return out, err
 	}
-	custom, err := svc.store.customNames(ctx, c.Owner())
+	custom, err := svc.store.customs(ctx, c.Owner())
 	if err != nil {
 		return out, err
 	}
@@ -373,7 +379,9 @@ func (o *operations) exercises(ctx context.Context, c *ops.Call, _ ops.Empty) (o
 	}
 	add := func(d knownDTO) {
 		if was, ok := last[d.Exercise]; ok {
-			d.Kind = loggedKind(was.Entry)
+			if d.Kind == "reps" { // si se creó por tiempo o distancia, una mal apuntada no lo cambia
+				d.Kind = loggedKind(was.Entry)
+			}
 			d.Last = &lastDTO{fmtes.ISODay(was.Day), summarize(was.Entry)}
 			if sets := working(was.Entry); len(sets) > 0 && measured(sets[0]) == d.Kind {
 				st := sets[0]
@@ -405,7 +413,7 @@ func (o *operations) exercises(ctx context.Context, c *ops.Call, _ ops.Empty) (o
 		add(d)
 	}
 	for _, key := range slices.Sorted(maps.Keys(custom)) {
-		add(knownDTO{Exercise: key, Name: custom[key], Kind: "reps", About: "Tuyo"})
+		add(knownDTO{Exercise: key, Name: custom[key].Name, Kind: cmp.Or(custom[key].Kind, "reps"), About: "Tuyo"})
 	}
 	return out, nil
 }

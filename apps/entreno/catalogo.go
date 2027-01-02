@@ -15,6 +15,7 @@ type exercise struct {
 	Step       float64  // subida de carga típica en kg (2.5 barra, 2 mancuerna, 5 máquina/polea, 4 kettlebell, 0 sin carga)
 	PerSide    bool     // se registra la carga por lado/mano (búlgaras, remo a una mano, paseo del granjero con dos pesos…)
 	Bodyweight bool     // se hace sin carga externa por defecto (flexiones, dead bug…)
+	Assisted   bool     // los kg ayudan: con más, cuesta menos
 	Wger       int      // id del ejercicio en wger (0 si no hay equivalente)
 	Fedb       string   // id en free-exercise-db ("" si no hay)
 }
@@ -181,7 +182,7 @@ var catalog = []exercise{
 	{
 		Key: "assisted_pull_up", Name: "Dominadas asistidas en máquina",
 		Aliases: []string{"assisted pull up", "assisted pull ups", "assisted pullups", "dominadas asistidas", "gravitron", "trazioni assistite"},
-		Kind:    "reps", Equipment: "maquina", Step: 5,
+		Kind:    "reps", Equipment: "maquina", Step: 5, Assisted: true,
 		Muscles: []string{"espalda"}, Secondary: []string{"biceps"},
 		Wger: 477,
 	},

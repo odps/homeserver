@@ -176,6 +176,10 @@ func TestOpsExercises(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	still, err := e.svc.store.addCustom(ctx, "ana", "Postura rara", "time")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for day, text := range map[string]string{
 		"2026-10-20": "Bench press 3x8 55kg",
 		"2026-10-27": "Bench press 3x6 60kg rir 0\nAparato raro 2x40s",
@@ -209,6 +213,9 @@ func TestOpsExercises(t *testing.T) {
 	if x := ana[own]; x.Name != "Aparato raro" || x.Kind != "time" || x.Start == nil || x.Start.Seconds != 40 {
 		t.Errorf("el suyo: %+v", x)
 	}
+	if x := ana[still]; x.Name != "Postura rara" || x.Kind != "time" || x.Last != nil {
+		t.Errorf("el suyo por tiempo, sin hacer: %+v", x)
+	}
 	if x := ana["hollow_hold"]; x.Kind != "time" || x.Last != nil || x.Start != nil {
 		t.Errorf("uno sin hacer: %+v", x)
 	}
@@ -222,6 +229,13 @@ func TestOpsExercises(t *testing.T) {
 			t.Errorf("falta %s", key)
 		}
 		e.op("ana", "set.save", saveIn(newSetID(), key, atNow, 8, 20), 200, nil)
+	}
+	// Una serie mal apuntada no cambia cómo se mide el suyo.
+	if _, err := e.svc.logSet(ctx, "ana", still, setLog{Reps: 40}, apptest.Day("2026-10-27").Add(18*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if x := get("ana")[still]; x.Kind != "time" || x.Start != nil || x.Last == nil {
+		t.Errorf("el suyo, mal apuntado: %+v", x)
 	}
 }
 
