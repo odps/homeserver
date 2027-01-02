@@ -278,6 +278,11 @@ Agenda, Noticias, «Hoy toca» y «Seguir leyendo». Compra y Hábitos, que se t
   Ajustes, el servicio no puede estar en primer plano: queda la alarma.
 - El calentamiento llega hecho del servidor (`warmup` en la rutina, `ramp` en el ejercicio; sin ellos no sale nada) y no se apunta: lo
   marcado está en `EntrenoMesa.calentado`, así que no cuenta en las series ni empieza un descanso. Se cambia en la web.
+- Con un plan en marcha (`plan` en `today.get`) lo que toca sale de sus sesiones (`in_plan`), y las demás van aparte. Lo de cada
+  semana lo decide el servidor; la app solo cuenta en cuál se está, desde `starts`: sin red, si lo guardado es de otra, lo dice.
+- En una pareja (`group`), al apuntar una serie se pasa al otro ejercicio (`sigueEntreno`). Cada uno lleva su descanso.
+- Una serie de aproximación (`type: "ramp"`) se ve y no cuenta: para contar, `van`, y para enseñarlas, `hechas`. Una sin `type` cuenta.
+- La movilidad sale al terminar y se marca en `EntrenoMesa.calentado`, con otra clave: un paso puede estar también en el calentamiento.
 - El catálogo se trae una vez al día y no se `mira`: si no, bajaría entero detrás de cada serie.
 
 ## Agenda
